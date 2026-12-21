@@ -1,0 +1,53 @@
+[package]
+name = "inflect-llm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["local-llama"]
+local-llama = ["dep:libc", "dep:windows-sys"]
+local-llama-worker = ["local-llama", "dep:llama-cpp-2"]
+
+[[bin]]
+name = "inflect-llm-worker"
+path = "src/bin/inflect_llm_worker.rs"
+required-features = ["local-llama-worker"]
+
+[[example]]
+name = "llm_polish"
+path = "examples/polish.rs"
+required-features = ["local-llama"]
+
+[[example]]
+name = "fake_llm_worker"
+path = "examples/fake_llm_worker.rs"
+required-features = ["local-llama"]
+
+[dependencies]
+inflect-core.workspace = true
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+ureq = { version = "3.6", default-features = false, features = ["rustls", "gzip"] }
+url = "2.5"
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", optional = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_IO",
+    "Win32_System_JobObjects",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+llama-cpp-2 = { version = "0.1.161", default-features = false, features = ["metal"], optional = true }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+llama-cpp-2 = { version = "0.1.161", default-features = false, optional = true }

@@ -1,0 +1,74 @@
+name: Inflect
+options:
+  deploymentTarget:
+    macOS: "14.0"
+configs:
+  Debug: debug
+  Local: release
+  Release: release
+packages:
+  InflectCore:
+    path: InflectCore
+targets:
+  Inflect:
+    type: application
+    productName: Onset
+    platform: macOS
+    dependencies:
+      - package: InflectCore
+    entitlements:
+      path: Inflect.entitlements
+      properties:
+        com.apple.security.device.audio-input: true
+    postBuildScripts:
+      - name: Embed model workers
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          helpers="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
+          mkdir -p "$helpers"
+          for worker in inflect-llm-worker inflect-stt-worker; do
+              if test -x "$SRCROOT/.build/Helpers/$worker"; then
+                  cp "$SRCROOT/.build/Helpers/$worker" "$helpers/$worker"
+              else
+                  rm -f "$helpers/$worker"
+                  if test "$CONFIGURATION" = Release; then
+                      echo "error: Missing $worker. Run apps/macos/build.sh --release." >&2
+                      exit 1
+                  fi
+              fi
+          done
+    sources:
+      - Inflect
+      - path: Resources
+        excludes: [generate-recording-sounds.py]
+        buildPhase: resources
+      - Checks/Walkthrough.swift
+      - Checks/Behavior.swift
+      - Checks/Live.swift
+      - Checks/Latency.swift
+      - Checks/Dictation.swift
+      - path: ../../LICENSE
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.onset.mac
+        PRODUCT_NAME: Onset
+        INFOPLIST_KEY_CFBundleDisplayName: Onset
+        INFOPLIST_FILE: Info.plist
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_LSUIElement: YES
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: Onset uses your microphone to transcribe your speech on this Mac.
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: 1
+        SWIFT_VERSION: "6.0"
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        ENABLE_HARDENED_RUNTIME: YES
+schemes:
+  Inflect:
+    build:
+      targets:
+        Inflect: all

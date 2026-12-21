@@ -1,0 +1,207 @@
+import Foundation
+import InflectCore
+
+// Private pipes connect two instances of this exact executable. Reuse the generated
+// binary codecs so no second description of a UniFFI record can drift from Rust.
+private nonisolated protocol BindingRecord {
+    static var readValue: (inout (data: Data, offset: Int)) throws -> Self { get }
+    static var writeValue: (Self, inout [UInt8]) -> Void { get }
+}
+
+extension BindingRecord {
+    public init(from decoder: Decoder) throws {
+        var cursor = (data: try Data(from: decoder), offset: 0)
+        self = try Self.readValue(&cursor)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var bytes = [UInt8]()
+        Self.writeValue(self, &bytes)
+        try Data(bytes).encode(to: encoder)
+    }
+}
+
+extension FfiActivation: BindingRecord, @retroactive Codable {
+    nonisolated static var readValue: (inout (data: Data, offset: Int)) throws -> Self { FfiConverterTypeFfiActivation.read }
+    nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiActivation.write }
+}
+
+extension FfiAppStyles: BindingRecord, @retroactive Codable {
+    nonisolated static var readValue: (inout (data: Data, offset: Int)) throws -> Self { FfiConverterTypeFfiAppStyles.read }
+    nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiAppStyles.write }
+}
+
+extension FfiAppliedStyle: BindingRecord, @retroactive Codable {
+    nonisolated static var readValue: (inout (data: Data, offset: Int)) throws -> Self { FfiConverterTypeFfiAppliedStyle.read }
+    nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiAppliedStyle.write }
+}
+
+extension FfiAudioDevice: BindingRecord, @retroactive Codable {
+    nonisolated static var readValue: (inout (data: Data, offset: Int)) throws -> Self { FfiConverterTypeFfiAudioDevice.read }
+    nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiAudioDevice.write }
+}
+
+extension FfiAudioLevel: BindingRecord, @retroactive Codable {
+    nonisolated static var readValue: (inout (data: Data, offset: Int)) throws -> Self { FfiConverterTypeFfiAudioLevel.read }
+    nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiAudioLevel.write }
+}
+
+extension FfiConnectionVerdict: BindingRecord, @retroactive Codable {
+    nonisolated static var readValue: (inout (data: Data, offset: Int)) throws -> Self { FfiConverterTypeFfiConnectionVerdict.read }
+    nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiConnectionVerdict.write }
+}
+
+extension FfiDownloadPhase: BindingRecord, @retroactive Codable {
+    nonisolated static var readValue: (inout (data: Data, offset: Int)) throws -> Self { FfiConverterTypeFfiDownloadPhase.read }
+    nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiDownloadPhase.write }
+}
+
+extension FfiHotkeyBinding: BindingRecord, @retroactive Codable {
+    nonisolated static var readValue: (inout (data: Data, offset: Int)) throws -> Self { FfiConverterTypeFfiHotkeyBinding.read }
+    nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiHotkeyBinding.write }
+}
+
+extension FfiHuggingFaceCandidate: BindingRecord, @retroactive Codable {
+    nonisolated static var readValue: (inout (data: Data, offset: Int)) throws -> Self { FfiConverterTypeFfiHuggingFaceCandidate.read }
+    nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiHuggingFaceCandidate.write }
+}
+
+extension FfiModeKind: BindingRecord, @retroactive Codable {
+    nonisolated static var readValue: (inout (data: Data, offset: Int)) throws -> Self { FfiConverterTypeFfiModeKind.read }
+    nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiModeKind.write }
+}
+
+extension FfiModelBenchmarks: BindingRecord, @retroactive Codable {
+    nonisolated static var readValue: (inout (data: Data, offset: Int)) throws -> Self { FfiConverterTypeFfiModelBenchmarks.read }
+    nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiModelBenchmarks.write }
+}
+
+extension FfiModelCapabilities: BindingRecord, @retroactive Codable {
+    nonisolated static var readValue: (inout (data: Data, offset: Int)) throws -> Self { FfiConverterTypeFfiModelCapabilities.read }
+    nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiModelCapabilities.write }
+}
+
+extension FfiModelSource: BindingRecord, @retroactive Codable {
+    nonisolated static var readValue: (inout (data: Data, offset: Int)) throws -> Self { FfiConverterTypeFfiModelSource.read }
+    nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiModelSource.write }
+}
+
+extension FfiPermissionState: BindingRecord, @retroactive Codable {
+    nonisolated static var readValue: (inout (data: Data, offset: Int)) throws -> Self { FfiConverterTypeFfiPermissionState.read }
+    nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiPermissionState.write }
+}
+
+extension FfiRecordingTrigger: BindingRecord, @retroactive Codable {
+    nonisolated static var readValue: (inout (data: Data, offset: Int)) throws -> Self { FfiConverterTypeFfiRecordingTrigger.read }
+    nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiRecordingTrigger.write }
+}
+
+extension FfiStyleChoice: BindingRecord, @retroactive Codable {
+    nonisolated static var readValue: (inout (data: Data, offset: Int)) throws -> Self { FfiConverterTypeFfiStyleChoice.read }
+    nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiStyleChoice.write }
+}
+
+nonisolated struct PanelRequest: Codable {
+    let id: UUID
+    let operation: EngineOperation
+}
+
+nonisolated enum PanelMessage: Codable {
+    case result(UUID, Data)
+    case failure(UUID, String)
+    case event(EngineEvent)
+    case menu(CGRect, TakeSignal?)
+    case openWindow, chooseModel
+}
+
+nonisolated struct ModelInventory: Codable {
+    let catalog: [ModelSpec]
+    let installed: [InstalledModel]
+    let diskBytes: UInt64
+}
+
+// FileHandle writes can block on a full pipe. Keep them off both main threads.
+nonisolated final class PipeWriter: Sendable {
+    private let queue = DispatchQueue(label: "app.inflect.panel-writes")
+    private let output: FileHandle
+
+    init(_ output: FileHandle) { self.output = output }
+
+    func close() {
+        queue.async { [output] in try? output.close() }
+    }
+
+    func send(_ message: some Encodable & Sendable) {
+        queue.async { [output] in
+            do {
+                var data = try JSONEncoder().encode(message)
+                data.append(10)
+                try output.write(contentsOf: data)
+            } catch {
+                // End the session so the reader sees EOF even if encoding failed.
+                try? output.close()
+            }
+        }
+    }
+}
+
+// A dedicated reader handles replies even while the panel is waiting on a
+// synchronous store mutation. Network and model work may complete out of order.
+nonisolated final class PanelConnection: @unchecked Sendable {
+    private let output: PipeWriter
+    init() {
+        // Preserve stdout for packets and send ordinary app diagnostics to stderr.
+        output = PipeWriter(FileHandle(fileDescriptor: dup(STDOUT_FILENO), closeOnDealloc: true))
+        dup2(STDERR_FILENO, STDOUT_FILENO)
+    }
+    private let lock = NSCondition()
+    private var replies: [UUID: Result<Data, EngineFailure>] = [:]
+
+    func listen(_ receive: @escaping @MainActor @Sendable (PanelMessage) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            while let line = readLine() {
+                guard let message = try? JSONDecoder().decode(PanelMessage.self, from: Data(line.utf8)) else { exit(1) }
+                switch message {
+                case let .result(id, data): finish(id, .success(data))
+                case let .failure(id, text): finish(id, .failure(EngineFailure(message: text)))
+                default: DispatchQueue.main.async { receive(message) }
+                }
+            }
+            exit(0)
+        }
+    }
+
+    private func finish(_ id: UUID, _ reply: Result<Data, EngineFailure>) {
+        lock.lock()
+        replies[id] = reply
+        lock.broadcast()
+        lock.unlock()
+    }
+
+    func call<T: Decodable>(_ operation: EngineOperation) throws -> T {
+        let id = UUID()
+        output.send(PanelRequest(id: id, operation: operation))
+        lock.lock()
+        while replies[id] == nil { lock.wait() }
+        let reply = replies.removeValue(forKey: id)
+        lock.unlock()
+        guard let reply else { throw EngineFailure(message: "No response from Onset.") }
+        return try JSONDecoder().decode(T.self, from: reply.get())
+    }
+
+    @concurrent func run<T: Decodable & Sendable>(_ operation: EngineOperation) async throws -> T {
+        try call(operation)
+    }
+
+    func menuFrame(_ frame: CGRect?) {
+        output.send(PanelRequest(id: UUID(), operation: .menuFrame(frame)))
+    }
+
+    func quit() {
+        output.send(PanelRequest(id: UUID(), operation: .quit))
+    }
+
+    func perform(_ operation: EngineOperation) throws {
+        let _: Bool = try call(operation)
+    }
+}

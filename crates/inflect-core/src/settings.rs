@@ -1,0 +1,742 @@
+use crate::ids::{ModeId, ModelId};
+use crate::mode::Mode;
+use crate::provider::ProviderConfig;
+use crate::style::AppStyles;
+use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::str::FromStr;
+use thiserror::Error;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Modifier {
+    Control,
+    LeftControl,
+    RightControl,
+    Option,
+    LeftOption,
+    RightOption,
+    Shift,
+    LeftShift,
+    RightShift,
+    Command,
+    LeftCommand,
+    RightCommand,
+    Fn,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModifierFamily {
+    Control,
+    Option,
+    Shift,
+    Command,
+    Fn,
+}
+
+impl Modifier {
+    fn family(self) -> ModifierFamily {
+        match self {
+            Self::Control | Self::LeftControl | Self::RightControl => ModifierFamily::Control,
+            Self::Option | Self::LeftOption | Self::RightOption => ModifierFamily::Option,
+            Self::Shift | Self::LeftShift | Self::RightShift => ModifierFamily::Shift,
+            Self::Command | Self::LeftCommand | Self::RightCommand => ModifierFamily::Command,
+            Self::Fn => ModifierFamily::Fn,
+        }
+    }
+
+    fn sort_order(self) -> u8 {
+        match self.family() {
+            ModifierFamily::Control => 0,
+            ModifierFamily::Option => 1,
+            ModifierFamily::Shift => 2,
+            ModifierFamily::Command => 3,
+            ModifierFamily::Fn => 4,
+        }
+    }
+
+    pub fn is_side_specific(self) -> bool {
+        matches!(
+            self,
+            Self::LeftControl
+                | Self::RightControl
+                | Self::LeftOption
+                | Self::RightOption
+                | Self::LeftShift
+                | Self::RightShift
+                | Self::LeftCommand
+                | Self::RightCommand
+        )
+    }
+
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Self::Control => "⌃",
+            Self::LeftControl => "Left ⌃",
+            Self::RightControl => "Right ⌃",
+            Self::Option => "⌥",
+            Self::LeftOption => "Left ⌥",
+            Self::RightOption => "Right ⌥",
+            Self::Shift => "⇧",
+            Self::LeftShift => "Left ⇧",
+            Self::RightShift => "Right ⇧",
+            Self::Command => "⌘",
+            Self::LeftCommand => "Left ⌘",
+            Self::RightCommand => "Right ⌘",
+            Self::Fn => "Fn",
+        }
+    }
+
+    pub fn parse(input: &str) -> std::result::Result<Self, HotkeyParseError> {
+        let trimmed = input.trim();
+        if trimmed.is_empty() {
+            return Err(HotkeyParseError::EmptyToken);
+        }
+        let normalized = normalize_token(trimmed);
+        match normalized.as_str() {
+            "ctrl" | "control" | "⌃" => Ok(Self::Control),
+            "lctrl" | "leftctrl" | "leftcontrol" => Ok(Self::LeftControl),
+            "rctrl" | "rightctrl" | "rightcontrol" => Ok(Self::RightControl),
+            "opt" | "option" | "alt" | "⌥" => Ok(Self::Option),
+            "lopt" | "lalt" | "leftopt" | "leftoption" | "leftalt" => Ok(Self::LeftOption),
+            "ropt" | "ralt" | "rightopt" | "rightoption" | "rightalt" => Ok(Self::RightOption),
+            "shift" | "⇧" => Ok(Self::Shift),
+            "lshift" | "leftshift" => Ok(Self::LeftShift),
+            "rshift" | "rightshift" => Ok(Self::RightShift),
+            "cmd" | "command" | "meta" | "super" | "⌘" => Ok(Self::Command),
+            "lcmd" | "leftcmd" | "leftcommand" => Ok(Self::LeftCommand),
+            "rcmd" | "rightcmd" | "rightcommand" => Ok(Self::RightCommand),
+            "fn" | "globe" | "function" | "🌐" => Ok(Self::Fn),
+            _ => Err(HotkeyParseError::UnknownToken(trimmed.to_owned())),
+        }
+    }
+}
+
+impl fmt::Display for Modifier {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let label = match self {
+            Self::Control => "Control",
+            Self::LeftControl => "Left Control",
+            Self::RightControl => "Right Control",
+            Self::Option => "Option",
+            Self::LeftOption => "Left Option",
+            Self::RightOption => "Right Option",
+            Self::Shift => "Shift",
+            Self::LeftShift => "Left Shift",
+            Self::RightShift => "Right Shift",
+            Self::Command => "Command",
+            Self::LeftCommand => "Left Command",
+            Self::RightCommand => "Right Command",
+            Self::Fn => "Fn",
+        };
+        f.write_str(label)
+    }
+}
+
+fn normalize_token(raw: &str) -> String {
+    raw.chars()
+        .filter(|ch| !ch.is_whitespace() && *ch != '-' && *ch != '_')
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn canonicalize_key(raw: &str) -> std::result::Result<(String, bool), HotkeyParseError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(HotkeyParseError::EmptyToken);
+    }
+    let normalized = normalize_token(trimmed);
+    match normalized.as_str() {
+        "esc" | "escape" | "capslock" | "caps" => {
+            return Err(HotkeyParseError::ReservedKey(trimmed.to_owned()));
+        }
+        _ => {}
+    }
+
+    if let Some(num_str) = normalized.strip_prefix('f')
+        && !num_str.is_empty()
+        && num_str.bytes().all(|b| b.is_ascii_digit())
+        && let Ok(n) = num_str.parse::<u8>()
+        && (1..=20).contains(&n)
+    {
+        return Ok((format!("F{n}"), true));
+    }
+
+    if trimmed.len() == 1 {
+        let ch = trimmed.chars().next().unwrap();
+        if ch.is_ascii_alphabetic() {
+            return Ok((ch.to_ascii_uppercase().to_string(), false));
+        }
+        if ch.is_ascii_digit() {
+            return Ok((ch.to_string(), false));
+        }
+    }
+
+    let named = match normalized.as_str() {
+        "space" | "spacebar" => "Space",
+        "return" | "enter" => "Return",
+        "tab" => "Tab",
+        "delete" | "backspace" => "Delete",
+        "forwarddelete" | "del" => "ForwardDelete",
+        "left" | "leftarrow" => "Left",
+        "right" | "rightarrow" => "Right",
+        "up" | "uparrow" => "Up",
+        "down" | "downarrow" => "Down",
+        "home" => "Home",
+        "end" => "End",
+        "pageup" | "pgup" => "PageUp",
+        "pagedown" | "pgdn" => "PageDown",
+        "minus" => "Minus",
+        "equal" | "equals" | "=" => "Equal",
+        "leftbracket" | "[" => "LeftBracket",
+        "rightbracket" | "]" => "RightBracket",
+        "backslash" | "\\" => "Backslash",
+        "semicolon" | ";" => "Semicolon",
+        "quote" | "apostrophe" | "'" => "Quote",
+        "comma" | "," => "Comma",
+        "period" | "dot" | "." => "Period",
+        "slash" | "/" => "Slash",
+        "grave" | "backtick" | "`" => "Grave",
+        _ => {
+            if trimmed == "-" {
+                "Minus"
+            } else {
+                return Err(HotkeyParseError::UnknownToken(trimmed.to_owned()));
+            }
+        }
+    };
+    Ok((named.to_owned(), false))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum HotkeyParseError {
+    #[error("hotkey binding cannot be empty")]
+    Empty,
+    #[error("empty token in hotkey binding")]
+    EmptyToken,
+    #[error("unknown key or modifier: {0}")]
+    UnknownToken(String),
+    #[error("duplicate or conflicting modifier: {0}")]
+    DuplicateModifier(Modifier),
+    #[error("multiple non-modifier keys in one binding: {0}")]
+    MultipleKeys(String),
+    #[error("key '{0}' cannot be used in a global hotkey")]
+    ReservedKey(String),
+    #[error("modifier-only hotkey must use a single modifier")]
+    MultipleStandaloneModifiers,
+    #[error("key '{0}' requires at least one non-shift modifier")]
+    MissingModifier(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HotkeyBinding {
+    pub modifiers: Vec<Modifier>,
+    pub key: Option<String>,
+}
+
+impl HotkeyBinding {
+    pub fn right_option() -> Self {
+        Self::modifier_only(Modifier::RightOption)
+    }
+
+    pub fn right_control() -> Self {
+        Self::modifier_only(Modifier::RightControl)
+    }
+
+    pub fn fn_key() -> Self {
+        Self::modifier_only(Modifier::Fn)
+    }
+
+    pub fn modifier_only(modifier: Modifier) -> Self {
+        Self {
+            modifiers: vec![modifier],
+            key: None,
+        }
+    }
+
+    pub fn is_modifier_only(&self) -> bool {
+        self.key.is_none() && self.modifiers.len() == 1
+    }
+
+    pub fn validate(&self) -> std::result::Result<(), HotkeyParseError> {
+        if self.modifiers.is_empty() && self.key.is_none() {
+            return Err(HotkeyParseError::Empty);
+        }
+
+        let mut seen_families = Vec::with_capacity(self.modifiers.len());
+        for &modifier in &self.modifiers {
+            let family = modifier.family();
+            if seen_families.contains(&family) {
+                return Err(HotkeyParseError::DuplicateModifier(modifier));
+            }
+            seen_families.push(family);
+        }
+
+        match &self.key {
+            None => {
+                if self.modifiers.len() != 1 {
+                    return Err(HotkeyParseError::MultipleStandaloneModifiers);
+                }
+                Ok(())
+            }
+            Some(raw_key) => {
+                let (canonical, is_function_key) = canonicalize_key(raw_key)?;
+                let has_non_shift = self
+                    .modifiers
+                    .iter()
+                    .any(|modifier| modifier.family() != ModifierFamily::Shift);
+                if !is_function_key && !has_non_shift {
+                    return Err(HotkeyParseError::MissingModifier(canonical));
+                }
+                Ok(())
+            }
+        }
+    }
+
+    pub fn parse(input: &str) -> std::result::Result<Self, HotkeyParseError> {
+        let trimmed = input.trim();
+        if trimmed.is_empty() {
+            return Err(HotkeyParseError::Empty);
+        }
+
+        let mut modifiers = Vec::new();
+        let mut seen_families = Vec::new();
+        let mut key: Option<String> = None;
+
+        for part in trimmed.split('+') {
+            let token = part.trim();
+            if token.is_empty() {
+                return Err(HotkeyParseError::EmptyToken);
+            }
+            if let Ok(modifier) = Modifier::parse(token) {
+                let family = modifier.family();
+                if seen_families.contains(&family) {
+                    return Err(HotkeyParseError::DuplicateModifier(modifier));
+                }
+                seen_families.push(family);
+                modifiers.push(modifier);
+                continue;
+            }
+            let (canonical_key, _) = canonicalize_key(token)?;
+            if key.is_some() {
+                return Err(HotkeyParseError::MultipleKeys(canonical_key));
+            }
+            key = Some(canonical_key);
+        }
+
+        modifiers.sort_by_key(|modifier| modifier.sort_order());
+        let binding = Self { modifiers, key };
+        binding.validate()?;
+        Ok(binding)
+    }
+
+    pub fn display_symbols(&self) -> String {
+        if self.key.is_none() && self.modifiers.len() == 1 {
+            return self.modifiers[0].symbol().to_owned();
+        }
+        let mut out = String::new();
+        for (idx, modifier) in self.modifiers.iter().enumerate() {
+            let sym = modifier.symbol();
+            if idx > 0 && (modifier.is_side_specific() || matches!(modifier, Modifier::Fn)) {
+                out.push(' ');
+            }
+            out.push_str(sym);
+            if modifier.is_side_specific() || matches!(modifier, Modifier::Fn) {
+                out.push(' ');
+            }
+        }
+        if let Some(key) = &self.key {
+            out.push_str(key);
+        }
+        out
+    }
+}
+
+impl FromStr for HotkeyBinding {
+    type Err = HotkeyParseError;
+
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        Self::parse(s)
+    }
+}
+
+impl fmt::Display for HotkeyBinding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (idx, modifier) in self.modifiers.iter().enumerate() {
+            if idx > 0 {
+                f.write_str("+")?;
+            }
+            write!(f, "{modifier}")?;
+        }
+        if let Some(key) = &self.key {
+            if !self.modifiers.is_empty() {
+                f.write_str("+")?;
+            }
+            f.write_str(key)?;
+        }
+        Ok(())
+    }
+}
+
+impl Default for HotkeyBinding {
+    fn default() -> Self {
+        #[cfg(target_os = "windows")]
+        {
+            Self::right_control()
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            Self::right_option()
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Activation {
+    Hold,
+    Toggle,
+    #[default]
+    HoldAndDoubleTap,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PasteBehavior {
+    pub paste_at_cursor: bool,
+    pub restore_clipboard: bool,
+}
+
+impl Default for PasteBehavior {
+    fn default() -> Self {
+        Self {
+            paste_at_cursor: true,
+            restore_clipboard: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WarmPolicy {
+    pub unload_after_idle_secs: Option<u32>,
+    /// Audio kept from before the key press. Above zero the microphone stays open between
+    /// dictations while the speech model is loaded, and the system shows it as in use.
+    pub preroll_ms: u32,
+}
+
+impl Default for WarmPolicy {
+    fn default() -> Self {
+        Self {
+            unload_after_idle_secs: Some(300),
+            preroll_ms: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HistoryPolicy {
+    pub enabled: bool,
+    pub max_entries: Option<u32>,
+    pub retention_days: Option<u32>,
+}
+
+impl Default for HistoryPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_entries: None,
+            retention_days: None,
+        }
+    }
+}
+
+pub const DEFAULT_LLM_TIMEOUT_MS: u32 = 2_500;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub hotkey: HotkeyBinding,
+    pub activation: Activation,
+    pub mic_device: Option<String>,
+    pub speech_model: Option<ModelId>,
+    pub mode: ModeId,
+    pub modes: Vec<Mode>,
+    pub providers: Vec<ProviderConfig>,
+    pub paste: PasteBehavior,
+    pub warm: WarmPolicy,
+    pub history: HistoryPolicy,
+    pub llm_timeout_ms: u32,
+    pub sounds: bool,
+    pub launch_at_login: bool,
+    pub learn_from_corrections: bool,
+    /// Writes spoken lists, numbers, formatting commands and spelled-out words the way the
+    /// speaker meant them. Every mode but Raw, which the list no longer shows. Off unless the
+    /// user turns it on: an independent set of ordinary dictations still came out changed
+    /// (.audit/review/smart-formatting-recheck).
+    /// A file written before the setting existed loads with it off, through the struct's
+    /// `serde(default)`.
+    pub smart_formatting: bool,
+    /// The app a dictation goes to picks its style. A file written before this existed loads
+    /// with the built-in rules enabled. An explicit opt-out stays off.
+    pub app_styles: AppStyles,
+    /// Words in the recording bar keep up while the user talks: the speech helper decodes
+    /// short previews between pauses. Off unless the user turns it on, because a release in
+    /// the middle of a sentence can wait for a preview's last few milliseconds. Off, the bar
+    /// gets its words at pauses. A file written before this existed loads with it off.
+    pub live_words: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            hotkey: HotkeyBinding::default(),
+            activation: Activation::default(),
+            mic_device: None,
+            speech_model: None,
+            mode: ModeId::clean(),
+            modes: Mode::built_in(),
+            providers: Vec::new(),
+            paste: PasteBehavior::default(),
+            warm: WarmPolicy::default(),
+            history: HistoryPolicy::default(),
+            llm_timeout_ms: DEFAULT_LLM_TIMEOUT_MS,
+            sounds: true,
+            launch_at_login: false,
+            learn_from_corrections: false,
+            smart_formatting: false,
+            app_styles: AppStyles::default(),
+            live_words: false,
+        }
+    }
+}
+
+impl Settings {
+    /// The mode with this id: one from the list, else a built-in one the list does not show.
+    pub fn find_mode(&self, id: &ModeId) -> Option<Mode> {
+        self.modes
+            .iter()
+            .find(|mode| &mode.id == id)
+            .cloned()
+            .or_else(|| Mode::built_in_by_id(id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_single_modifiers_including_left_right_and_aliases() {
+        let cases = [
+            ("Right Option", Modifier::RightOption),
+            ("ropt", Modifier::RightOption),
+            ("right-alt", Modifier::RightOption),
+            ("Left Option", Modifier::LeftOption),
+            ("Right Command", Modifier::RightCommand),
+            ("rcmd", Modifier::RightCommand),
+            ("Right Control", Modifier::RightControl),
+            ("rctrl", Modifier::RightControl),
+            ("Left Control", Modifier::LeftControl),
+            ("Left Shift", Modifier::LeftShift),
+            ("Right Shift", Modifier::RightShift),
+            ("Fn", Modifier::Fn),
+            ("Globe", Modifier::Fn),
+            ("globe", Modifier::Fn),
+        ];
+
+        for (input, expected_mod) in cases {
+            let parsed = HotkeyBinding::parse(input)
+                .unwrap_or_else(|err| panic!("failed to parse '{input}': {err}"));
+            assert_eq!(parsed, HotkeyBinding::modifier_only(expected_mod));
+            assert!(parsed.is_modifier_only());
+        }
+    }
+
+    #[test]
+    fn parses_combinations_and_normalizes_order_and_case() {
+        let parsed = HotkeyBinding::parse("  opt + CTRL + space ").unwrap();
+        assert_eq!(
+            parsed,
+            HotkeyBinding {
+                modifiers: vec![Modifier::Control, Modifier::Option],
+                key: Some("Space".to_owned()),
+            }
+        );
+        assert!(!parsed.is_modifier_only());
+
+        let cmd_shift_k = HotkeyBinding::parse("shift+cmd+k").unwrap();
+        assert_eq!(
+            cmd_shift_k,
+            HotkeyBinding {
+                modifiers: vec![Modifier::Shift, Modifier::Command],
+                key: Some("K".to_owned()),
+            }
+        );
+
+        let side_combo = HotkeyBinding::parse("Right Option + Return").unwrap();
+        assert_eq!(
+            side_combo,
+            HotkeyBinding {
+                modifiers: vec![Modifier::RightOption],
+                key: Some("Return".to_owned()),
+            }
+        );
+
+        let bare_fn_key = HotkeyBinding::parse("f12").unwrap();
+        assert_eq!(
+            bare_fn_key,
+            HotkeyBinding {
+                modifiers: Vec::new(),
+                key: Some("F12".to_owned()),
+            }
+        );
+    }
+
+    #[test]
+    fn display_round_trips_through_parse() {
+        let bindings = [
+            HotkeyBinding::right_option(),
+            HotkeyBinding::fn_key(),
+            HotkeyBinding::modifier_only(Modifier::RightCommand),
+            HotkeyBinding::modifier_only(Modifier::RightControl),
+            HotkeyBinding::default(),
+            HotkeyBinding {
+                modifiers: vec![Modifier::LeftControl, Modifier::Shift, Modifier::Command],
+                key: Some("D".to_owned()),
+            },
+            HotkeyBinding {
+                modifiers: Vec::new(),
+                key: Some("F18".to_owned()),
+            },
+        ];
+
+        for binding in bindings {
+            let rendered = binding.to_string();
+            let reparsed: HotkeyBinding = rendered
+                .parse()
+                .unwrap_or_else(|err| panic!("failed to reparse '{rendered}': {err}"));
+            assert_eq!(reparsed, binding);
+        }
+
+        let combo = HotkeyBinding {
+            modifiers: vec![Modifier::Control, Modifier::Option],
+            key: Some("Space".to_owned()),
+        };
+        assert_eq!(HotkeyBinding::right_option().to_string(), "Right Option");
+        assert_eq!(HotkeyBinding::right_control().to_string(), "Right Control");
+        #[cfg(target_os = "windows")]
+        {
+            assert_eq!(HotkeyBinding::default(), HotkeyBinding::right_control());
+            assert_eq!(HotkeyBinding::default().to_string(), "Right Control");
+            assert_eq!(HotkeyBinding::default().display_symbols(), "Right ⌃");
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            assert_eq!(HotkeyBinding::default(), HotkeyBinding::right_option());
+            assert_eq!(HotkeyBinding::default().to_string(), "Right Option");
+            assert_eq!(HotkeyBinding::default().display_symbols(), "Right ⌥");
+        }
+        assert_eq!(combo.to_string(), "Control+Option+Space");
+        assert_eq!(HotkeyBinding::fn_key().to_string(), "Fn");
+        assert_eq!(HotkeyBinding::right_option().display_symbols(), "Right ⌥");
+        assert_eq!(combo.display_symbols(), "⌃⌥Space");
+    }
+
+    #[test]
+    fn rejects_empty_and_malformed_bindings() {
+        assert_eq!(HotkeyBinding::parse(""), Err(HotkeyParseError::Empty));
+        assert_eq!(HotkeyBinding::parse("   "), Err(HotkeyParseError::Empty));
+        assert_eq!(
+            HotkeyBinding::parse("Control++Space"),
+            Err(HotkeyParseError::EmptyToken)
+        );
+        assert_eq!(
+            HotkeyBinding::parse("+Space"),
+            Err(HotkeyParseError::EmptyToken)
+        );
+        assert_eq!(
+            HotkeyBinding::parse("Control+"),
+            Err(HotkeyParseError::EmptyToken)
+        );
+        assert_eq!(
+            HotkeyBinding::parse("Control+Banana"),
+            Err(HotkeyParseError::UnknownToken("Banana".to_owned()))
+        );
+    }
+
+    #[test]
+    fn rejects_duplicate_and_conflicting_modifiers() {
+        assert_eq!(
+            HotkeyBinding::parse("Option+Option+Space"),
+            Err(HotkeyParseError::DuplicateModifier(Modifier::Option))
+        );
+        assert_eq!(
+            HotkeyBinding::parse("Option+Right Option+Space"),
+            Err(HotkeyParseError::DuplicateModifier(Modifier::RightOption))
+        );
+        assert_eq!(
+            HotkeyBinding::parse("Left Command+Right Command+K"),
+            Err(HotkeyParseError::DuplicateModifier(Modifier::RightCommand))
+        );
+    }
+
+    #[test]
+    fn rejects_multiple_keys_reserved_keys_and_unmodified_typing_keys() {
+        assert_eq!(
+            HotkeyBinding::parse("Control+A+B"),
+            Err(HotkeyParseError::MultipleKeys("B".to_owned()))
+        );
+        assert_eq!(
+            HotkeyBinding::parse("Control+Escape"),
+            Err(HotkeyParseError::ReservedKey("Escape".to_owned()))
+        );
+        assert_eq!(
+            HotkeyBinding::parse("Esc"),
+            Err(HotkeyParseError::ReservedKey("Esc".to_owned()))
+        );
+        assert_eq!(
+            HotkeyBinding::parse("CapsLock"),
+            Err(HotkeyParseError::ReservedKey("CapsLock".to_owned()))
+        );
+        assert_eq!(
+            HotkeyBinding::parse("Space"),
+            Err(HotkeyParseError::MissingModifier("Space".to_owned()))
+        );
+        assert_eq!(
+            HotkeyBinding::parse("Shift+A"),
+            Err(HotkeyParseError::MissingModifier("A".to_owned()))
+        );
+        assert_eq!(
+            HotkeyBinding::parse("Control+Option"),
+            Err(HotkeyParseError::MultipleStandaloneModifiers)
+        );
+    }
+
+    #[test]
+    fn validate_catches_programmatically_constructed_invalid_bindings() {
+        let empty = HotkeyBinding {
+            modifiers: Vec::new(),
+            key: None,
+        };
+        assert_eq!(empty.validate(), Err(HotkeyParseError::Empty));
+
+        let bare_letter = HotkeyBinding {
+            modifiers: Vec::new(),
+            key: Some("A".to_owned()),
+        };
+        assert_eq!(
+            bare_letter.validate(),
+            Err(HotkeyParseError::MissingModifier("A".to_owned()))
+        );
+
+        let multi_mod_only = HotkeyBinding {
+            modifiers: vec![Modifier::Control, Modifier::Option],
+            key: None,
+        };
+        assert_eq!(
+            multi_mod_only.validate(),
+            Err(HotkeyParseError::MultipleStandaloneModifiers)
+        );
+    }
+}

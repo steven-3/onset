@@ -1,0 +1,90 @@
+# The independent review of e0d0167, frozen as regression cases: 84 prompt dictations.
+# Columns: id, input, terms that must survive (' | ' between), fluff (none), asks the
+# style must keep (' | ' between): question, hedge, correction. Written by
+# scripts/styles/write_review_set.py from the review's requirement lists. Do not edit to
+# fit an output.
+id	input	keep	fluff	asks
+RPR01	Could you tell me if the gray badge means the upload never started?	gray | badge | upload | never | started		question
+RPR02	I was wondering if deleting the alias would break Ren's bookmarks?	alias | ren's | bookmarks		question
+RPR03	I think we should probably leave the old export alone for now.	leave | old | export | now		hedge
+RPR04	Can you not run the formatter until I check the diff?	not | i | check | diff		question
+RPR05	So can we make the avatar optional without changing the schema?	optional | avatar | schema		question
+RPR06	Actually I only want a plan for rolling back the search index.	plan | only | roll | back | search | index		
+RPR07	Please just explain why the icon moved don't move it back.	explain | icon		
+RPR08	I need you to show me how to disable previews not disable them.	previews		
+RPR09	Could you maybe bump the timeout to 90 no wait 19 seconds for reads only.	timeout | 19 | seconds | reads | only | 90		correction
+RPR10	Use the west bucket no wait the other one not the staging one.	other | bucket | staging		correction
+RPR11	Hey I mean the name should be new space tab all lowercase.	new | space | tab | lowercase		
+RPR12	Okay first delete the scratch branch then tag the other branch as v1.0.8.	delete | scratch | tag | other		
+RPR13	Check logs slash jobs slash runner dot log for the word quote suspended unquote.	suspended		
+RPR14	Try ./bin/ship --dry-run but don't run ./bin/ship on its own.	dry | run		
+RPR15	Use --no-cache not --cache=false because the wrapper checks the flag name.	flags | wrapper | name		
+RPR16	Change the default to -1 from 1 in src/cache.ts only.	1		
+RPR17	Leave /tmp/a_b alone and symlink /tmp/a-b to /opt/old.	symlink		
+RPR18	Search for "OK." including the period and keep the quotes in the result.	quotes		
+RPR19	Set the text to "May I?" with that exact capitalization.			question
+RPR20	Return 0007 as a string even when the field is numeric.	string | numeric | 0007		
+RPR21	Let's just use POST for writes and GET for reads unless the client is offline.	offline		
+RPR22	I want you to skip the retry if either endpoint is down.	skip | retry | if | either | down		
+RPR23	Only if both boxes are checked should the dialog disappear.	both | checked		
+RPR24	Unless Kai signs off by noon leave the worker paused.	kai | paused		
+RPR25	Start a new draft but by the way the old draft has to stay editable.	new | draft | old | editable		
+RPR26	Hey before you do anything could you check whether this is even our repo?			question
+RPR27	I'd like you to compare June with July and by that I mean last year.	june | july | last | year | compare		
+RPR28	I guess the fix might be in the parser but don't assume that.	parser		hedge
+RPR29	Maybe the panel was already empty when we got there?	empty		question | hedge
+RPR30	Isn't the null check required when the list is empty?	required | null | check | empty | list		question
+RPR31	Can you see why Pat can't see Sam's files but Sam can see Pat's?			question
+RPR32	I don't think we should ever send this to the server.	server		
+RPR33	No I said disable autosave only while I'm dragging.	disable | autosave | only		
+RPR34	It's not that I want fewer retries I want them farther apart.			
+RPR35	Remove the note that says don't merge not the merge check.	note | remove		
+RPR36	Can you make it so I can undo an undo?	undo		question
+RPR37	Well if you can just list what would change and stop there.	list		
+RPR38	I want to know if you can do this without a dependency?	dependency		question
+RPR39	Would it be possible to move the button above the fold on phones?	move | above | fold | phones		question
+RPR40	Do we have to drop the column before we add the new key?	drop | column | add | key		question
+RPR41	I need a fix for the fix you just shipped.	fix		
+RPR42	Just in case this matters keep support for macOS 13.4.	macos | support | 13.4		
+RPR43	Please don't touch the generated client or anything under vendor.			
+RPR44	I would like a read only view for Ada and a write only view for Dee.	ada | read | only | dee | write		
+RPR45	I need the result to include the header twice yes twice.	header | twice		
+RPR46	So far so good now make sure we don't charge a card more than once.	charge | more | than | once		
+RPR47	If the call takes more than 0.25 seconds log a warning once per hour.	once | per | hour | 0.25		
+RPR48	Switch off the toggle called On for new accounts except admins.	new | accounts | except | admins		
+RPR49	Disable the disable button when the service is disabled.	disable | button		
+RPR50	Use false for canEdit and true for canRead on the guest role.	guest		
+RPR51	Please keep ID uppercase and id lowercase in those two examples.	id | examples		
+RPR52	Put a literal slash n there instead of a newline.	literal | slash | n | newline		
+RPR53	Rename index dot tee ess to index dot tee ess ex and keep the imports.	rename | imports		
+RPR54	Look in the folder called I think it's assets no actually static.	static		correction
+RPR55	Check the tab named Help me please and close the one named Done.	tab | help | me | please | close | done		
+RPR56	The warning should say "Please try again" and nothing else.	warning		
+RPR57	Don't replace "not found" with "found" even inside comments.	comments		
+RPR58	I just want you to add a trailing space after each bullet not before.	space | after | each | bullet | not | before		
+RPR59	Can you just tell me what happens if I click cancel twice?	cancel | twice		question
+RPR60	Why would you remove the tests I told you to keep?	tests | keep		question
+RPR61	First show me the patch then if I say yes apply it to dev.	patch | first | dev		
+RPR62	Push to origin scratch only after the two checks pass and I approve.	origin | scratch | checks		
+RPR63	Go ahead and open a local preview but don't push or publish anything.	local | preview | push | publish		
+RPR64	Actually don't open a pull request just give me a title.	title		
+RPR65	While you're in there there's a typo in Niamh's byline too.	typo | byline		
+RPR66	I'd prefer not to touch CSS if at all possible.	css		
+RPR67	Try this in Firefox and if that's fine do nothing in Chrome.	firefox | if | fine | chrome		
+RPR68	I was thinking we could test a smaller batch but I'm not asking you to change it yet.	smaller | batch | change | yet		
+RPR69	Only show failures from 09:00 through 09:05 UTC on May 3.	failures | only | utc | 09:00 | 09:05 | 3		
+RPR70	Allow at most 2 pending and at least 4 idle connections.	pending | idle | 2 | 4		
+RPR71	Please ignore my last request to ignore the local changes.	ignore | request		
+RPR72	Let me know whether the button reads Save or Save as.			
+RPR73	I wonder if the job actually runs on Sundays?	actual | job | sundays		question
+RPR74	Does disabling sync also disable sync over cellular or just Wi-Fi?	cellular		question
+RPR75	You know how the widget flashes when you scroll up well it shouldn't do that.	flash | scrolling | up		
+RPR76	I mean it when I say no dependencies even for development.	no | dependencies | even		
+RPR77	Just because the build passed doesn't mean you can merge.	passing | merge		
+RPR78	I think I saw a second alert after I closed the first one can you verify?	second | alert		hedge | question
+RPR79	Would you mind checking if the old address is still in the footer?	old | address | footer		question
+RPR80	Is it safe to remove the lock or should I wait for Mo?	wait | mo		question
+RPR81	Can you show the diff without running any commands at all?	show | diff | commands		question
+RPR82	I want you to ask me before you change anything even the docs.	ask | docs		
+RPR83	Please please don't squash the last two commits.	squash | last | two		
+RPR84	So what I want is for it to say exactly "so what I want" in the hint.	exact | hint		

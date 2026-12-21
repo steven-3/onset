@@ -1,0 +1,145 @@
+//! Smart formatting writes spoken lists, numbers, formatting commands and spelled-out words
+//! the way the speaker meant them. Every rule decides without a model, so Clean mode gets it
+//! at no cost, and every rule leaves the text alone when its cue is ambiguous: a wrong change
+//! costs the speaker more than a missed one.
+
+mod commands;
+mod cues;
+mod english;
+mod lists;
+mod numbers;
+mod spelling;
+mod words;
+
+use cues::{Cues, cues};
+pub(crate) use english::{is_foreign_word, is_spoken_english_word, looks_english};
+use std::borrow::Cow;
+
+/// Whether the rules format what the speaker dictated, or only clean it up.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Formatting {
+    /// Filler removal, vocabulary and the mode's spacing, capitals and punctuation.
+    Plain,
+    /// Plain, plus lists, numbers, formatting commands and spelled-out words.
+    #[default]
+    Smart,
+}
+
+/// A rule: its name, the cue words it reads, and a function that returns the rewritten text,
+/// or nothing when it found no cue.
+type Rule = (&'static str, Cues, fn(&str) -> Option<String>);
+
+/// The rules that run after filler removal and vocabulary, in order.
+const SHAPERS: &[Rule] = &[
+    ("breaks", Cues::BREAKS, commands::format_breaks),
+    ("quotes", Cues::QUOTES, commands::format_quotes),
+    ("numbers", Cues::NUMBERS, numbers::format_numbers),
+    ("lists", Cues::LISTS, lists::format_lists),
+];
+
+/// The formatting a dictation gets. The rules read English cues, so a dictation that does not
+/// read as English gets plain formatting. Decided once, on the transcript.
+pub(crate) fn for_text(text: &str, formatting: Formatting) -> Formatting {
+    if formatting == Formatting::Smart && english::looks_english(text) {
+        Formatting::Smart
+    } else {
+        Formatting::Plain
+    }
+}
+
+/// Whether a dictation reads as another language than English. See [`english::looks_foreign`].
+pub(crate) fn looks_foreign(text: &str) -> bool {
+    english::looks_foreign(text)
+}
+
+/// What the rules before filler removal made of the transcript: the text, and the words the
+/// speaker spelled out, in lower case, which the vocabulary must keep.
+pub(crate) struct Respelled<'a> {
+    pub text: Cow<'a, str>,
+    pub spelled: Vec<String>,
+}
+
+/// Applies the rules that must read the transcript before filler removal, which takes the
+/// doubled letters of a spelling ("S E E K") and the doubled number of a year ("twenty twenty
+/// four") for a stutter: spelled words, the pause after a list marker, then spoken years.
+pub(crate) fn respell<'a>(
+    text: &'a str,
+    formatting: Formatting,
+    fired: &mut Vec<&'static str>,
+) -> Respelled<'a> {
+    let mut spelled = Vec::new();
+    if formatting == Formatting::Plain {
+        return Respelled {
+            text: Cow::Borrowed(text),
+            spelled,
+        };
+    }
+    let found = cues(text);
+    let mut text = Cow::Borrowed(text);
+    if found.has(Cues::SPELLING)
+        && let Some(respelled) = spelling::respell(&text)
+    {
+        fired.push("spelling");
+        spelled = respelled.words;
+        text = Cow::Owned(respelled.text);
+    }
+    if found.has(Cues::LISTS)
+        && let Some(changed) = lists::keep_marker_pauses(&text)
+    {
+        fired.push("lists");
+        text = Cow::Owned(changed);
+    }
+    if found.has(Cues::YEARS)
+        && let Some(changed) = numbers::format_spoken_years(&text)
+    {
+        fired.push("years");
+        text = Cow::Owned(changed);
+    }
+    Respelled { text, spelled }
+}
+
+/// Applies the spoken formatting commands, numbers and lists.
+pub(crate) fn shape<'a>(
+    text: &'a str,
+    formatting: Formatting,
+    fired: &mut Vec<&'static str>,
+) -> Cow<'a, str> {
+    run(text, formatting, SHAPERS, fired)
+}
+
+/// Applies the shaping rules for a language model to rewrite: as [`shape`], with every list
+/// item ended with a full stop when `end_items` says the rewrite ends them so.
+pub(crate) fn shape_for_model(text: &str, formatting: Formatting, end_items: bool) -> Cow<'_, str> {
+    let mut fired = Vec::new();
+    let shaped = shape(text, formatting, &mut fired);
+    if end_items && fired.contains(&"lists") {
+        Cow::Owned(lists::end_items(&shaped))
+    } else {
+        shaped
+    }
+}
+
+/// Runs `rules` in order and appends the name of each one that changed the text to `fired`.
+fn run<'a>(
+    text: &'a str,
+    formatting: Formatting,
+    rules: &[Rule],
+    fired: &mut Vec<&'static str>,
+) -> Cow<'a, str> {
+    if formatting == Formatting::Plain {
+        return Cow::Borrowed(text);
+    }
+    // The rules make no cue word another rule reads, so the cues of the input hold for all.
+    let found = cues(text);
+    let mut text = Cow::Borrowed(text);
+    for (name, cue, rule) in rules {
+        if found.has(*cue)
+            && let Some(changed) = rule(&text)
+            && changed != *text
+        {
+            fired.push(name);
+            text = Cow::Owned(changed);
+        }
+    }
+    text
+}

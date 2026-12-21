@@ -1,0 +1,315 @@
+import Foundation
+import ServiceManagement
+
+final class MockEngineClient: EngineClient {
+    let isDemo: Bool
+    func shutdown() {}
+    func openSettings(_ kind: PermissionKind) {}
+    var observer: ((EngineEvent) -> Void)?
+    var status = EngineStatus.ready { didSet { observer?(.statusChanged(status)) } }
+    var settings = Settings(
+        hotkey: HotkeyBinding(modifiers: [.option], key: "Space"),
+        speechModel: "nano",
+        modes: [
+            Mode(id: "casual", name: "Casual", kind: .casual),
+            Mode(id: "clean", name: "Clean", kind: .clean, polish: .llm("local")),
+            Mode(id: "professional", name: "Professional", kind: .professional, polish: .llm("local")),
+            Mode(id: "prompt", name: "Prompt", kind: .prompt, polish: .llm("local")),
+            Mode(id: "meeting", name: "Meeting notes", kind: .custom(instructions:
+                "Turn my notes into short action items. Start each item with a verb. Keep names, owners and due dates exactly as I said them. If I didn’t mention a deadline, leave it out."), polish: .llm("local"))
+        ],
+        history: HistoryPolicy(retentionDays: 7)
+    )
+    var vocabulary = [
+        VocabEntry(term: "NoteSector", heardAs: ["note secret", "note sektor"], source: .learned),
+        VocabEntry(term: "Onset", heardAs: ["on set"], source: .learned),
+        VocabEntry(term: "Hugging Face", heardAs: ["hugging phase"]),
+        VocabEntry(term: "SwiftUI", heardAs: ["swift you eye", "swift UI"]),
+        VocabEntry(term: "Ollama", heardAs: ["oh llama"], source: .learned),
+        VocabEntry(term: "macOS", heardAs: ["mac oh ess"])
+    ]
+    var entries: [HistoryEntry] = {
+        let day = Calendar.current.startOfDay(for: Date())
+        func entry(_ minutes: Int, _ app: String, _ text: String, _ seconds: UInt32,
+                   _ mode: ModeId = "clean", raw: String? = nil) -> HistoryEntry {
+            let date = Calendar.current.date(byAdding: .minute, value: minutes, to: day) ?? day
+            return HistoryEntry(createdAt: UInt64(date.timeIntervalSince1970 * 1000), rawText: raw ?? text,
+                                finalText: text, mode: mode, model: "nano", app: AppContext(appName: app),
+                                audioMs: seconds * 1000)
+        }
+        return [
+            entry(642, "Notes", "Send me the note secret report before our call.", 6,
+                  raw: "Um, send me the note secret report before, uh, before our call."),
+            entry(618, "Messages", "Could we meet at two instead?", 4),
+            entry(593, "Mail", "Thanks for the proposal. I’ll send my edits by Friday afternoon.", 12, "professional"),
+            entry(-396, "Notes", "I’ll pick up coffee on my way.", 3, "raw")
+        ]
+    }()
+    var catalog: [ModelSpec] = [
+        .init(id: "nano", kind: .speech, name: "Cohere Transcribe 2 Nano",
+              source: .huggingFace(repo: "CohereLabs/cohere-transcribe-2-nano", revision: "main", filename: "model.gguf"),
+              sizeBytes: 528_000_000, license: "Apache 2.0",
+              languages: ["en","es","fr","de","it","pt","nl","pl","el","ar","ja","ko","zh","vi"]),
+        .init(id: "parakeet", kind: .speech, name: "Parakeet Unified English",
+              source: .huggingFace(repo: "nvidia/parakeet-unified-en", revision: "main", filename: "model.gguf"),
+              sizeBytes: 731_000_000, license: "License", languages: ["en"]),
+        .init(id: "transcribe", kind: .speech, name: "Cohere Transcribe 2",
+              source: .huggingFace(repo: "CohereLabs/cohere-transcribe-2", revision: "main", filename: "model.gguf"),
+              sizeBytes: 2_350_000_000, license: "License", languages: []),
+        .init(id: "whisper", kind: .speech, name: "Whisper large-v3-turbo",
+              source: .huggingFace(repo: "openai/whisper-large-v3-turbo", revision: "main", filename: "model.gguf"),
+              sizeBytes: 886_000_000, license: "MIT", languages: [])
+    ]
+    var installed: [InstalledModel] = []
+    var permissions: [PermissionKind: PermissionState] = [.microphone: .granted, .accessibility: .granted]
+    var microphones = [
+        AudioDevice(id: "internal", name: "MacBook Pro Microphone", isDefault: true),
+        AudioDevice(id: "external", name: "Studio Display Microphone", isDefault: false)
+    ]
+    var failNextDownload = false
+    private var downloads: [ModelId: Task<Void, Never>] = [:]
+    private var session: Task<Void, Never>?
+    private var paused = false
+
+    init(setup: Bool = false, isDemo: Bool = true) {
+        self.isDemo = isDemo
+        catalog[0].recommended = true
+        settings.launchAtLogin = SMAppService.mainApp.status == .enabled
+        if setup {
+            permissions = [:]
+            installed = []
+            settings.speechModel = nil
+            status = .needsPermission(.microphone)
+            entries = []
+        } else {
+            install(catalog[0])
+        }
+    }
+
+    func updateSettings(_ settings: Settings) { self.settings = settings }
+    func createMode(_ mode: Mode) { settings.modes.append(mode) }
+    func updateMode(_ mode: Mode) {
+        settings.modes = settings.modes.map { $0.id == mode.id ? mode : $0 }
+    }
+    func deleteMode(_ id: ModeId) {
+        settings.modes.removeAll { $0.id == id }
+        if settings.mode == id { settings.mode = "clean" }
+    }
+    func createWord(_ entry: VocabEntry) { vocabulary.insert(entry, at: 0) }
+    func updateWord(_ entry: VocabEntry) {
+        vocabulary = vocabulary.map { $0.id == entry.id ? entry : $0 }
+    }
+    func deleteWord(_ id: VocabId) { vocabulary.removeAll { $0.id == id } }
+    func learnCorrection(_ id: HistoryId, heard: String, replacement: String) -> VocabEntry {
+        if let i = vocabulary.firstIndex(where: { $0.term == replacement }) {
+            if !vocabulary[i].heardAs.contains(heard) { vocabulary[i].heardAs.append(heard) }
+            return vocabulary[i]
+        }
+        let word = VocabEntry(term: replacement, heardAs: [heard], source: .learned)
+        createWord(word)
+        return word
+    }
+    func models() -> (catalog: [ModelSpec], installed: [InstalledModel], diskBytes: UInt64) {
+        (catalog, installed, installed.reduce(0) { $0 + $1.sizeBytes })
+    }
+
+    /// Every History request, so a check can see what was fetched.
+    var historyRequests: [(search: String, before: HistoryId?, limit: Int?)] = []
+    func history(search: String, before: HistoryId?, limit: Int?) -> [HistoryEntry] {
+        historyRequests.append((search, before, limit))
+        // As the engine: a cursor on a missing dictation finds nothing older.
+        let start = before.map { id in entries.firstIndex { $0.id == id }.map { $0 + 1 } ?? entries.count } ?? 0
+        let older = entries[start...]
+        let found = older.filter { search.isEmpty || $0.finalText.localizedStandardContains(search) || $0.rawText.localizedStandardContains(search) }
+        return limit.map { Array(found.prefix($0)) } ?? found
+    }
+    func deleteHistory(_ id: HistoryId) { entries.removeAll { $0.id == id } }
+    func clearHistory() { entries.removeAll() }
+
+    func install(_ model: ModelSpec) {
+        installed.append(InstalledModel(spec: model, path: model.name, sizeBytes: model.sizeBytes,
+                                        installedAt: UInt64(Date().timeIntervalSince1970)))
+    }
+
+    func download(_ model: ModelSpec) throws {
+        let id = model.id
+        if !catalog.contains(where: { $0.id == id }) { catalog.append(model) }
+        guard downloads[id] == nil, !installed.contains(where: { $0.spec.id == id }) else { return }
+        let fail = failNextDownload
+        failNextDownload = false
+        downloads[id] = Task {
+            defer { if !Task.isCancelled { downloads[id] = nil } }
+            for i in 0...50 {
+                if Task.isCancelled { return }
+                let interrupted = fail && i == 31
+                if i == 50 { install(model) }
+                let phase: DownloadPhase = interrupted ? .failed(message: "Check your internet connection, then try again.")
+                    : i == 50 ? .completed : .downloading
+                observer?(.downloadProgress(.init(modelId: id, downloadedBytes: model.sizeBytes * UInt64(i) / 50,
+                                                   totalBytes: model.sizeBytes, phase: phase)))
+                if interrupted || i == 50 { return }
+                try? await Task.sleep(for: .milliseconds(85))
+            }
+        }
+    }
+    func cancelDownload(_ id: ModelId) { downloads.removeValue(forKey: id)?.cancel() }
+    func deleteModel(_ id: ModelId) {
+        installed.removeAll { $0.spec.id == id }
+        if settings.speechModel == id {
+            settings.speechModel = nil
+            status = .noModel
+        }
+    }
+    func lookup(_ link: String) async throws -> [ModelCandidate] {
+        guard let url = URL(string: link), url.pathComponents.count >= 3 else { throw URLError(.badURL) }
+        return [ModelCandidate(repo: url.pathComponents[1...2].joined(separator: "/"), revision: "main",
+                               filename: "model.gguf", sizeBytes: 886_000_000, sha256: nil,
+                               downloadUrl: link, license: "License", languages: [])]
+    }
+    func inspect(_ file: ModelCandidate, kind: ModelKind) async -> ModelSpec {
+        ModelSpec(id: ModelId(), kind: kind, name: file.repo,
+                  source: .huggingFace(repo: file.repo, revision: file.revision, filename: file.filename),
+                  sizeBytes: file.sizeBytes, license: file.license, languages: [])
+    }
+    func searchModels(_ query: String) async -> [String] { [] }
+    func importModel(_ path: String) async throws -> ModelKind { throw CocoaError(.featureUnsupported) }
+
+    func selectModel(_ id: ModelId) throws {
+        guard installed.contains(where: { $0.spec.id == id }) else { throw CocoaError(.fileNoSuchFile) }
+        settings.speechModel = id
+        status = .ready
+    }
+    func createProvider(_ provider: ProviderConfig) { settings.providers.append(provider) }
+    func updateProvider(_ provider: ProviderConfig) {
+        settings.providers = settings.providers.map { $0.id == provider.id ? provider : $0 }
+    }
+    func deleteProvider(_ id: ProviderId) {
+        settings.providers.removeAll { $0.id == id }
+        for i in settings.modes.indices where settings.modes[i].polish == .llm(id) {
+            settings.modes[i].polish = .rules
+        }
+    }
+    func testConnection(_ id: ProviderId) async throws -> ConnectionVerdict {
+        try await Task.sleep(for: .milliseconds(350))
+        return id == "custom" ? .unreachable(detail: "Check the endpoint URL and try again.") : .works
+    }
+    func saveAPIKey(_ key: String, for ref: SecretRef) {}
+    func polish(_ text: String, mode: ModeId) async -> PreviewResult {
+        PreviewResult(text: text, fallback: "Demo mode does not run a model.")
+    }
+
+    func check(_ permission: PermissionKind) -> PermissionState { permissions[permission] ?? .notDetermined }
+    func request(_ permission: PermissionKind) async -> PermissionState {
+        permissions[permission] = .granted
+        let access: PermissionKind = settings.paste.pasteAtCursor || check(.accessibility) == .granted ? .accessibility : .inputMonitoring
+        if let missing = [PermissionKind.microphone, access].first(where: { check($0) != .granted }) {
+            status = .needsPermission(missing)
+        } else {
+            status = settings.speechModel == nil ? .noModel : .ready
+        }
+        return .granted
+    }
+    func setPaused(_ paused: Bool) { self.paused = paused }
+    func beginDictation(_ trigger: RecordingTrigger) throws {
+        guard !paused, status == .ready else { throw CocoaError(.userCancelled) }
+        status = .recording(trigger)
+        session = Task {
+            var index = 0
+            while !Task.isCancelled {
+                let rms = 0.45 + 0.35 * sin(Float(index) * 0.8)
+                observer?(.audioLevel(AudioLevel(rms: rms, peak: rms + 0.1)))
+                if index == 5 { observer?(.partialText("See you")) }
+                index += 1
+                try? await Task.sleep(for: .milliseconds(60))
+            }
+        }
+    }
+    func endDictation() {
+        guard case .recording = status else { return }
+        session?.cancel()
+        status = .transcribing
+        session = Task {
+            try? await Task.sleep(for: .milliseconds(570))
+            guard !Task.isCancelled else { return }
+            let entry = HistoryEntry(createdAt: UInt64(Date().timeIntervalSince1970 * 1000),
+                                      rawText: "see you this afternoon", finalText: "See you this afternoon.",
+                                      mode: settings.mode, model: settings.speechModel ?? "nano",
+                                      app: AppContext(appName: "Notes"), audioMs: 3000)
+            if settings.history.enabled { entries.insert(entry, at: 0) }
+            observer?(.dictationFinished(entry))
+            status = .ready
+        }
+    }
+    func cancelDictation() {
+        session?.cancel()
+        session = nil
+        status = .ready
+    }
+    func diagnostics() -> DiagnosticsSnapshot {
+        DiagnosticsSnapshot(
+            process: .app,
+            microphone: check(.microphone),
+            accessibilityTrusted: check(.accessibility) == .granted,
+            listenEventAccess: check(.inputMonitoring) == .granted,
+            postEventAccess: check(.accessibility) == .granted,
+            secureKeyboardInput: false,
+            hotkey: paused ? .notStarted : .active(.listenOnly),
+            tapReceivedEvent: false,
+            tapReenableCount: 0,
+            speechModel: settings.speechModel,
+            speechModelLoaded: settings.speechModel != nil,
+            lastDictation: entries.first.map {
+                LastDictation(
+                    atMs: $0.createdAt,
+                    outcome: .completed,
+                    audioMs: $0.audioMs,
+                    sttMs: $0.timings.sttMs,
+                    polishMs: $0.timings.polishMs,
+                    deliverMs: $0.timings.deliverMs,
+                    releaseToInsertMs: $0.timings.releaseToInsertMs,
+                    charCount: UInt32($0.finalText.unicodeScalars.count),
+                    delivery: .pasted,
+                    errorReason: nil
+                )
+            }
+        )
+    }
+    func diagnosticsJSON() throws -> String {
+        let snap = diagnostics()
+        let mic = switch snap.microphone {
+        case .granted: "granted"
+        case .denied: "denied"
+        case .notDetermined: "not_determined"
+        }
+        let payload: [String: Any] = [
+            "microphone": mic,
+            "accessibility_trusted": snap.accessibilityTrusted,
+            "listen_event_access": snap.listenEventAccess,
+            "post_event_access": snap.postEventAccess,
+            "secure_keyboard_input": snap.secureKeyboardInput,
+            "hotkey": ["state": paused ? "not_started" : "active"],
+            "tap_received_event": snap.tapReceivedEvent,
+            "tap_reenable_count": snap.tapReenableCount,
+            "speech_model": snap.speechModel?.value as Any,
+            "speech_model_loaded": snap.speechModelLoaded,
+            "last_dictation": NSNull()
+        ]
+        let data = try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
+        return String(decoding: data, as: UTF8.self)
+    }
+    func logHotkeyArmState(_ state: HotkeyArmState, reason: String?) {}
+}
+
+extension EngineClient {
+    func playDemo() {
+        guard isDemo else { return }
+        Task {
+            do {
+                try await Task.sleep(for: .milliseconds(450))
+                try beginDictation(.hold)
+                try await Task.sleep(for: .seconds(2))
+                if status == .recording(.hold) { try endDictation() }
+            } catch { observer?(.error(error.userMessage)) }
+        }
+    }
+}

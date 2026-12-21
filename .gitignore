@@ -1,0 +1,6 @@
+/target/
+/.audit/
+/fixtures/*.wav
+/fixtures/*.aiff
+.DS_Store
+*.swp

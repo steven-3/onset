@@ -1,0 +1,331 @@
+use crate::audio::{AudioDevice, AudioLevel};
+use crate::diagnostics::{HotkeyTapCheck, HotkeyTapHooks, HotkeyTapStats};
+use crate::error::{InflectError, PermissionKind, Result};
+use crate::history::{AppContext, HistoryEntry};
+use crate::ids::ProviderId;
+use crate::ids::SecretRef;
+use crate::model::{DownloadProgress, ModelCapabilities};
+use crate::session::EngineStatus;
+use crate::settings::{HotkeyBinding, PasteBehavior, WarmPolicy};
+use crate::style::StyleChoice;
+use crate::transcript::Transcript;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+pub trait AudioSource: Send {
+    fn start(&mut self, device: Option<&str>) -> Result<()>;
+    fn drain(&mut self, out: &mut Vec<f32>) -> Result<usize>;
+    fn stop(&mut self) -> Result<Vec<f32>>;
+    fn level(&self) -> AudioLevel;
+    fn list_devices(&self) -> Result<Vec<AudioDevice>> {
+        Ok(Vec::new())
+    }
+    fn set_warm_policy(&mut self, _policy: WarmPolicy) -> Result<()> {
+        Ok(())
+    }
+    fn disarm(&mut self) {}
+    fn is_exhausted(&self) -> bool {
+        false
+    }
+    fn requires_microphone_permission(&self) -> bool {
+        true
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SttOptions {
+    pub language: Option<String>,
+    pub hints: Vec<String>,
+    pub word_timings: bool,
+    /// Decode display-only previews of continuing speech for `LiveText::shown`. They take
+    /// recognizer time, and a release waits for one in flight, so the engine asks only when
+    /// the user turned live words on and its observer shows them. Pause decodes and
+    /// `LiveText::settled` do not depend on it.
+    #[serde(default)]
+    pub live_preview: bool,
+}
+
+/// What a stream can show while the key is held. Never delivered.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveText {
+    /// Increases whenever `shown` or `settled` changes.
+    pub revision: u64,
+    /// The newest transcript of everything heard so far, for the recording bar.
+    pub shown: Option<String>,
+    /// The transcript a release now would deliver, decoded once the speaker went quiet.
+    /// Cleared when speech resumes.
+    pub settled: Option<String>,
+}
+
+pub trait SttStream: Send {
+    fn feed(&mut self, audio: &[f32]) -> Result<()>;
+    /// Returns at once: never waits for the recognizer or a helper process.
+    fn live(&self) -> LiveText {
+        LiveText::default()
+    }
+    fn finish(self: Box<Self>) -> Result<Transcript>;
+}
+
+/// Lets work that can wait, such as transcribing a cancelled dictation for History, hand the
+/// recognizer back the moment a dictation needs it.
+pub trait SttInterrupt: Send + Sync {
+    /// The current turn. A pass that `SttEngine::transcribe_unless_interrupted` started in it
+    /// ends early once `interrupt` is called.
+    fn turn(&self) -> u64;
+    /// Ends the current turn. A pass started in it returns `Ok(None)` as soon as it can, and
+    /// one not yet started does not start.
+    fn interrupt(&self);
+    /// Stops whatever runs the recognizer, for quitting when a pass will not end. The next
+    /// `load` starts it again.
+    fn stop(&self) {}
+}
+
+pub trait SttEngine: Send {
+    fn load(&mut self, model_path: &Path) -> Result<()>;
+    fn unload(&mut self);
+    fn is_loaded(&self) -> bool;
+    fn capabilities(&self) -> ModelCapabilities;
+    fn transcribe(&mut self, audio: &[f32], opts: &SttOptions) -> Result<Transcript>;
+    fn start_stream(&mut self, opts: &SttOptions) -> Result<Box<dyn SttStream>>;
+    fn warm_up(&mut self, model_path: &Path) -> Result<()> {
+        let was_loaded = self.is_loaded();
+        self.load(model_path)?;
+        if !was_loaded {
+            self.unload();
+        }
+        Ok(())
+    }
+    fn worker_pid(&self) -> Option<u32> {
+        None
+    }
+    /// The handle that ends passes started with `transcribe_unless_interrupted`, or `None` when
+    /// this engine cannot end a pass early.
+    fn interrupter(&self) -> Option<Arc<dyn SttInterrupt>> {
+        None
+    }
+    /// Like `transcribe`, but returns `Ok(None)` once the interrupter has ended `turn`.
+    fn transcribe_unless_interrupted(
+        &mut self,
+        audio: &[f32],
+        opts: &SttOptions,
+        _turn: u64,
+    ) -> Result<Option<Transcript>> {
+        self.transcribe(audio, opts).map(Some)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LlmRequest {
+    pub system_prompt: String,
+    pub user_prompt: String,
+    pub max_tokens: u32,
+    pub temperature: f32,
+    pub deadline: Instant,
+}
+
+impl LlmRequest {
+    pub fn remaining(&self) -> Duration {
+        self.deadline.saturating_duration_since(Instant::now())
+    }
+
+    pub fn is_expired(&self) -> bool {
+        Instant::now() >= self.deadline
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LlmResponse {
+    pub text: String,
+    pub infer_ms: u32,
+    pub prompt_tokens: Option<u32>,
+    pub completion_tokens: Option<u32>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct LlmCancel(Arc<AtomicBool>);
+
+impl LlmCancel {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+pub trait LlmProvider: Send + Sync {
+    fn id(&self) -> &ProviderId;
+    fn warm(&self, _deadline: Instant) -> Result<()> {
+        Ok(())
+    }
+    fn unload(&self) {}
+    fn worker_pid(&self) -> Option<u32> {
+        None
+    }
+    /// Whether this provider is already loaded and idle right now, so a latency-sensitive pass
+    /// can consult it without waiting on cold start or a busy worker. Remote/stateless providers
+    /// and test fakes default to `true`; local workers override this from live slot state.
+    fn is_ready_now(&self) -> bool {
+        true
+    }
+    /// Whether this provider is already loaded, idle, and primed with `system_prompt` so a
+    /// latency-sensitive pass can run without cold-loading, waiting on a busy worker, or
+    /// re-prefilling a different system prompt.
+    fn is_primed_now(&self, _system_prompt: &str) -> bool {
+        self.is_ready_now()
+    }
+    /// Reads the start of a request that is about to come, so the request itself has less to
+    /// read. `req` holds the instructions and no transcript. A provider that keeps nothing
+    /// between requests has nothing to do here.
+    fn prime(&self, _req: &LlmRequest) -> Result<()> {
+        Ok(())
+    }
+    /// Best-effort cooperative cancellation of the currently active or queued
+    /// `complete_cancellable` request whose `LlmCancel` is already set, without unloading the
+    /// worker. Does nothing for plain `complete` calls or requests whose `LlmCancel` has not
+    /// been cancelled.
+    fn cancel_in_flight(&self) {}
+    fn complete(&self, req: &LlmRequest, on_token: &mut dyn FnMut(&str)) -> Result<LlmResponse>;
+    /// Runs a completion that can be cancelled cooperatively via `cancel`. Callers signal
+    /// cancellation by calling `cancel.cancel()` and then `cancel_in_flight()` to interrupt a
+    /// waiting or active request promptly. Plain `complete` calls cannot be cancelled this way.
+    /// Providers that do not override this method ignore `cancel` and delegate to `complete`.
+    fn complete_cancellable(
+        &self,
+        req: &LlmRequest,
+        cancel: &LlmCancel,
+        on_token: &mut dyn FnMut(&str),
+    ) -> Result<LlmResponse> {
+        let _ = cancel;
+        self.complete(req, on_token)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HotkeyEventKind {
+    Down,
+    Up,
+    DoubleTap,
+    Cancel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HotkeyEvent {
+    pub kind: HotkeyEventKind,
+    pub at_ms: u64,
+}
+
+pub trait HotkeyListener: Send {
+    fn start(
+        &mut self,
+        binding: &HotkeyBinding,
+        callback: Box<dyn Fn(HotkeyEvent) + Send + Sync>,
+    ) -> Result<()>;
+    fn update_binding(&mut self, binding: &HotkeyBinding) -> Result<()>;
+    fn validate_binding(&self, binding: &HotkeyBinding) -> Result<()> {
+        binding
+            .validate()
+            .map_err(|err| InflectError::Deliver(format!("invalid hotkey binding: {err}")))
+    }
+    fn stop(&mut self) -> Result<()>;
+    fn tap_stats(&self) -> HotkeyTapStats {
+        HotkeyTapStats::default()
+    }
+    fn set_tap_hooks(&mut self, _hooks: HotkeyTapHooks) {}
+    fn ensure_active(&mut self) -> Result<HotkeyTapCheck> {
+        Ok(HotkeyTapCheck::AlreadyEnabled)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeliveryOutcome {
+    Pasted,
+    CopiedToClipboard,
+    /// The focused field takes secret text, or macOS secure input is on. Nothing was pasted or
+    /// copied, and nothing may be: the words stay out of the clipboard.
+    RefusedSecureInput,
+}
+
+pub trait TextInjector: Send + Sync {
+    fn deliver(&self, text: &str, behavior: &PasteBehavior) -> Result<DeliveryOutcome>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionState {
+    Granted,
+    Denied,
+    NotDetermined,
+}
+
+impl PermissionState {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Granted => "granted",
+            Self::Denied => "denied",
+            Self::NotDetermined => "not_determined",
+        }
+    }
+}
+
+pub trait Permissions: Send + Sync {
+    fn check(&self, kind: PermissionKind) -> PermissionState;
+    fn request(&self, kind: PermissionKind) -> Result<PermissionState>;
+    fn open_settings(&self, _kind: PermissionKind) -> Result<()> {
+        Err(InflectError::not_implemented("Permissions::open_settings"))
+    }
+    fn can_post_events(&self) -> bool {
+        self.check(PermissionKind::Accessibility) == PermissionState::Granted
+    }
+    fn is_secure_keyboard_input_enabled(&self) -> bool {
+        false
+    }
+}
+
+pub trait FrontApp: Send + Sync {
+    fn current(&self) -> Result<Option<AppContext>>;
+
+    /// Whether the focused field takes secret text. Cheaper than `current` where the platform
+    /// can skip what it does not need.
+    fn is_secure_field(&self) -> Result<bool> {
+        Ok(self.current()?.is_some_and(|app| app.is_secure_field))
+    }
+}
+
+pub trait SecretStore: Send + Sync {
+    fn get(&self, key: &SecretRef) -> Result<Option<String>>;
+    fn set(&self, key: &SecretRef, secret: &str) -> Result<()>;
+    fn delete(&self, key: &SecretRef) -> Result<()>;
+}
+
+pub trait EngineObserver: Send + Sync {
+    fn on_status_changed(&self, status: EngineStatus);
+    fn on_audio_level(&self, level: AudioLevel);
+    fn on_partial_text(&self, text: String);
+    /// A dictation was delivered. `entry` is what History holds for it.
+    fn on_dictation_finished(&self, entry: HistoryEntry);
+    /// History kept a dictation that was not delivered: its text was not pasted, or the user
+    /// cancelled it. `entry.status` says which. When the text could not be pasted, this follows
+    /// the `on_error` for the same dictation. A cancelled dictation can arrive after the next one
+    /// has started, because its text is worked out in the background.
+    fn on_dictation_saved(&self, _entry: HistoryEntry) {}
+    /// The style of the dictation under way is known: once per dictation while app styles are
+    /// on, shortly after the key goes down.
+    fn on_style_chosen(&self, _choice: StyleChoice) {}
+    fn on_download_progress(&self, progress: DownloadProgress);
+    fn on_error(&self, error: InflectError);
+    /// Whether this observer shows `on_partial_text` while the speaker is still talking.
+    /// Streams decode display-only previews only for one that does, and only when the user
+    /// turned `Settings::live_words` on.
+    fn shows_live_text(&self) -> bool {
+        false
+    }
+}

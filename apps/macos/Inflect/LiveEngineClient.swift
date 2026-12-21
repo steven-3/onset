@@ -1,0 +1,216 @@
+import ApplicationServices
+import CoreGraphics
+import Foundation
+import InflectCore
+
+// The core calls these methods in order on its observer thread. Never block it on UI work.
+private nonisolated final class LiveObserver: FfiEngineObserver {
+    let receive: @MainActor @Sendable (EngineEvent) -> Void
+
+    init(_ receive: @escaping @MainActor @Sendable (EngineEvent) -> Void) {
+        self.receive = receive
+    }
+
+    func onStatusChanged(status: FfiEngineStatus) {
+        DispatchQueue.main.async { [receive] in receive(.statusChanged(EngineStatus(status))) }
+    }
+    func onAudioLevel(level: FfiAudioLevel) {
+        DispatchQueue.main.async { [receive] in receive(.audioLevel(level)) }
+    }
+    func onPartialText(text: String) {
+        DispatchQueue.main.async { [receive] in receive(.partialText(text)) }
+    }
+    func onDictationFinished(entry: FfiHistoryEntry) {
+        DispatchQueue.main.async { [receive] in receive(.dictationFinished(HistoryEntry(entry))) }
+    }
+    func onDictationSaved(entry: FfiHistoryEntry) {
+        DispatchQueue.main.async { [receive] in receive(.dictationSaved(HistoryEntry(entry))) }
+    }
+    func onStyleChosen(choice: FfiStyleChoice) {
+        DispatchQueue.main.async { [receive] in receive(.styleChosen(choice)) }
+    }
+    func onDownloadProgress(progress: FfiDownloadProgress) {
+        DispatchQueue.main.async { [receive] in
+            receive(.downloadProgress(DownloadProgress(modelId: ModelId(progress.modelId),
+                downloadedBytes: progress.downloadedBytes, totalBytes: progress.totalBytes, phase: progress.phase)))
+        }
+    }
+    func onError(error: FfiError) {
+        DispatchQueue.main.async { [receive] in
+            switch error {
+            case .NoModel: receive(.statusChanged(.noModel))
+            case .Permission(let kind): receive(.statusChanged(.needsPermission(PermissionKind(kind))))
+            default: receive(.error(error.userMessage))
+            }
+        }
+    }
+}
+
+final class LiveEngineClient: EngineClient {
+    let isDemo = false
+    var observer: ((EngineEvent) -> Void)?
+    private let handle: InflectHandle
+    private var customDownloads: [ModelId: ModelSpec] = [:]
+
+    init() throws {
+        // A nil root honors INFLECT_HOME and INFLECT_MODELS_DIR, then the platform defaults.
+        handle = try InflectHandle(dataDir: nil)
+        handle.setObserver(observer: LiveObserver { [weak self] event in
+            guard let self else { return }
+            if case .statusChanged(.ready) = event {
+                observer?(.statusChanged(status))
+            } else {
+                observer?(event)
+            }
+        })
+    }
+
+    @concurrent private func run<T: Sendable>(_ operation: @Sendable (InflectHandle) throws -> T) async throws -> T {
+        try Task.checkCancellation()
+        return try operation(handle)
+    }
+
+    func shutdown() throws {
+        handle.setObserver(observer: nil)
+        try handle.shutdown()
+    }
+    var status: EngineStatus {
+        let status = EngineStatus(handle.status())
+        // Rust checks the microphone and speech model. The Mac also needs
+        // permission to listen for the shortcut and, optionally, paste.
+        guard status == .ready, check(.accessibility) != .granted else { return status }
+        if handle.settings().paste.pasteAtCursor { return .needsPermission(.accessibility) }
+        return check(.inputMonitoring) == .granted ? .ready : .needsPermission(.inputMonitoring)
+    }
+    var settings: Settings { Settings(handle.settings()) }
+    func updateSettings(_ settings: Settings) throws {
+        var record = handle.settings()
+        settings.apply(to: &record)
+        try handle.updateSettings(settings: record)
+    }
+    func createMode(_ mode: Mode) throws { _ = try handle.createMode(mode: mode.record) }
+    func updateMode(_ mode: Mode) throws { _ = try handle.updateMode(mode: mode.record) }
+    func deleteMode(_ id: ModeId) throws { try handle.deleteMode(id: id.value) }
+    func polish(_ text: String, mode: ModeId) async throws -> PreviewResult {
+        let run = try await run { try $0.polishText(text: text, modeId: mode.value) }
+        return PreviewResult(text: run.finalText, fallback: run.fallbackReason)
+    }
+    var vocabulary: [VocabEntry] { get throws { try handle.listVocab().map(VocabEntry.init) } }
+    func createWord(_ entry: VocabEntry) throws { _ = try handle.createVocab(entry: entry.record) }
+    func updateWord(_ entry: VocabEntry) throws { _ = try handle.updateVocab(entry: entry.record) }
+    func deleteWord(_ id: VocabId) throws { _ = try handle.deleteVocab(id: id.value) }
+
+    func learnCorrection(_ id: HistoryId, heard: String, replacement: String) throws -> VocabEntry {
+        guard let entry = try handle.historyEntry(id: id.value).map(HistoryEntry.init),
+              let range = entry.finalText.range(of: heard) else {
+            throw EngineFailure(message: "The original phrase was not found in this dictation.")
+        }
+        let edited = entry.finalText.replacingCharacters(in: range, with: replacement)
+        guard let word = try handle.learnFromCorrection(historyId: id.value, editedText: edited) else {
+            throw EngineFailure(message: "Choose a shorter correction or add the word in Vocabulary.")
+        }
+        return VocabEntry(word)
+    }
+    func history(search: String, before: HistoryId?, limit: Int?) throws -> [HistoryEntry] {
+        let query = FfiHistoryQuery(search: search.isEmpty ? nil : search, modeId: nil,
+                                    limit: limit.map { UInt32(clamping: $0) }, offset: nil, beforeId: before?.value)
+        return try handle.queryHistory(query: query).map(HistoryEntry.init)
+    }
+    func deleteHistory(_ id: HistoryId) throws { _ = try handle.deleteHistoryEntry(id: id.value) }
+    func clearHistory() throws { try handle.clearHistory() }
+
+    func models() throws -> (catalog: [ModelSpec], installed: [InstalledModel], diskBytes: UInt64) {
+        let list = try handle.listModels()
+        var catalog = list.catalog.map(ModelSpec.init)
+        var ids = Set(catalog.map(\.id))
+        let installed = list.installed.map { model in
+            let spec = ModelSpec(model.spec)
+            if ids.insert(spec.id).inserted { catalog.append(spec) }
+            customDownloads[spec.id] = nil
+            return InstalledModel(spec: spec, path: model.path, sizeBytes: model.sizeBytes,
+                                  sha256: model.sha256, installedAt: model.installedAt)
+        }
+        catalog += customDownloads.values.filter { !ids.contains($0.id) }.sorted { $0.name < $1.name }
+        return (catalog, installed, try handle.modelDiskUsage().totalBytes)
+    }
+    func download(_ model: ModelSpec) throws {
+        try handle.startModelSpecDownload(spec: model.record)
+        customDownloads[model.id] = model
+    }
+    func cancelDownload(_ id: ModelId) throws {
+        _ = try handle.cancelModelDownload(id: id.value)
+        customDownloads[id] = nil
+    }
+    func deleteModel(_ id: ModelId) throws { try handle.deleteModel(id: id.value) }
+    func selectModel(_ id: ModelId) throws { try handle.selectModel(id: id.value) }
+    func lookup(_ link: String) async throws -> [ModelCandidate] {
+        let repo = try await run { try $0.lookupHuggingfaceModel(urlOrRef: link) }
+        return repo.selected.map { [$0] } ?? repo.candidates
+    }
+    func searchModels(_ query: String) async throws -> [String] {
+        try await run { try $0.searchHuggingfaceModels(query: query, limit: 12).filter { !$0.gated }.map(\.repo) }
+    }
+    func importModel(_ path: String) async throws -> ModelKind {
+        let model = try await run { try $0.importLocalModel(path: path, kind: nil) }
+        return model.spec.kind == .speech ? .speech : .llm
+    }
+    func inspect(_ candidate: ModelCandidate, kind: ModelKind) async throws -> ModelSpec {
+        let info = try await run { try $0.inspectHuggingfaceCandidate(candidate: candidate) }
+        let detected: ModelKind = switch info.kind {
+        case .speech: .speech
+        case .llm: .llm
+        case .unknown: kind
+        }
+        let name = URL(filePath: candidate.filename).deletingPathExtension().lastPathComponent
+        // Match HuggingFaceCandidate::model_id so a CLI install and the app share one model.
+        func slug(_ value: String) -> String {
+            value.replacingOccurrences(of: "[^a-zA-Z0-9._]+", with: "-", options: .regularExpression)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "-")).lowercased()
+        }
+        return ModelSpec(id: ModelId(slug(candidate.repo) + "--" + slug(name)), kind: detected, name: name,
+            source: .huggingFace(repo: candidate.repo, revision: candidate.revision, filename: candidate.filename),
+            sha256: candidate.sha256, sizeBytes: candidate.sizeBytes, license: info.license ?? candidate.license,
+            languages: info.languages.isEmpty ? candidate.languages : info.languages, description: info.reason,
+            capabilities: .init(vocabularyHints: false, wordTimings: info.wordTimestamps ?? false, streaming: info.streaming ?? false))
+    }
+
+    func createProvider(_ provider: ProviderConfig) throws { _ = try handle.createProvider(config: provider.record) }
+    func updateProvider(_ provider: ProviderConfig) throws { _ = try handle.updateProvider(config: provider.record) }
+    func deleteProvider(_ id: ProviderId) throws { try handle.deleteProvider(id: id.value) }
+    func testConnection(_ id: ProviderId) async throws -> ConnectionVerdict {
+        try await run { try $0.testProvider(id: id.value) }
+    }
+    func saveAPIKey(_ key: String, for ref: SecretRef) throws {
+        try handle.setProviderApiKey(keyRef: ref.value, secret: key)
+    }
+    func check(_ permission: PermissionKind) -> PermissionState { handle.checkPermission(kind: permission.record) }
+    func request(_ permission: PermissionKind) async throws -> PermissionState {
+        let kind = permission.record
+        return try await run { try $0.requestPermission(kind: kind) }
+    }
+    func openSettings(_ kind: PermissionKind) throws { try handle.openPermissionSettings(kind: kind.record) }
+    var microphones: [AudioDevice] { get throws { try handle.listMicrophones() } }
+    func setPaused(_ paused: Bool) throws {
+        if paused { try handle.stop() } else { try handle.start() }
+    }
+    func armHotkey() async throws { try await run { try $0.start() } }
+    func disarmHotkey() async throws { try await run { try $0.stop() } }
+    func ensureHotkeyActive() async throws { try await run { try $0.ensureHotkeyActive() } }
+    func fetchStatus() async -> EngineStatus {
+        guard let (rawStatus, pasteAtCursor) = try? await run({ ($0.status(), $0.settings().paste.pasteAtCursor) }) else {
+            return .noModel
+        }
+        let mapped = EngineStatus(rawStatus)
+        guard mapped == .ready, !AXIsProcessTrusted() else { return mapped }
+        if pasteAtCursor { return .needsPermission(.accessibility) }
+        return CGPreflightListenEventAccess() ? .ready : .needsPermission(.inputMonitoring)
+    }
+    func beginDictation(_ trigger: RecordingTrigger) throws { try handle.beginDictation(trigger: trigger) }
+    func endDictation() throws { try handle.endDictation() }
+    func cancelDictation() throws { try handle.cancelDictation() }
+    func diagnostics() -> DiagnosticsSnapshot { DiagnosticsSnapshot(handle.diagnostics()) }
+    func diagnosticsJSON() throws -> String { try handle.diagnosticsJson() }
+    func logHotkeyArmState(_ state: HotkeyArmState, reason: String?) {
+        handle.logHotkeyArmState(state: state, reason: reason)
+    }
+}

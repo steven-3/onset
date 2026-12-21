@@ -1,0 +1,744 @@
+#if BEHAVIOR
+import SwiftUI
+
+struct Behavior {
+    private static func press(_ name: String) throws {
+        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView is PillView }),
+              !window.canBecomeKey, !window.canBecomeMain,
+              let button = window.contentView?.subviews.first(where: { $0.accessibilityRole() == .button && $0.accessibilityLabel() == name })
+        else { throw EngineFailure(message: "No non-activating pill with " + name) }
+        if name == "Stop" {
+            precondition(button.accessibilityPerformPress())
+            return
+        }
+        let center = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+        click(center, in: window)
+    }
+
+    private static func click(_ center: CGPoint, in window: NSWindow) {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = NSEvent.mouseEvent(with: type, location: center, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            window.sendEvent(event)
+        }
+    }
+
+    private static func elements(_ view: NSObject) -> [NSObject] {
+        guard view.responds(to: NSSelectorFromString("accessibilityChildren")),
+              let children = view.value(forKey: "accessibilityChildren") as? [NSObject] else { return [] }
+        return children + children.flatMap { elements($0) }
+    }
+
+    private final class MenuRows: @unchecked Sendable { nonisolated(unsafe) var titles: [String]? }
+
+    /// Opens the menu with this accessibility label, or the menu button showing this value, and
+    /// returns the row names AppKit was given.
+    private static func menuRows(_ label: String, under root: NSObject, in window: NSWindow) async throws -> [String] {
+        await Task.detached {
+            var windows: CFTypeRef?
+            _ = AXUIElementCopyAttributeValue(AXUIElementCreateApplication(getpid()), kAXWindowsAttribute as CFString, &windows)
+        }.value
+        try await Task.sleep(for: .milliseconds(250))
+        let frames = elements(root).filter {
+            $0.value(forKey: "accessibilityLabel") as? String == label ||
+                ($0.value(forKey: "accessibilityRole") as? String == NSAccessibility.Role.menuButton.rawValue &&
+                    $0.value(forKey: "accessibilityValue") as? String == label)
+        }.compactMap { $0.value(forKey: "accessibilityFrame") as? CGRect }.filter { !$0.isEmpty }
+        guard let frame = frames.last else { throw EngineFailure(message: "Missing menu " + label) }
+        let rows = MenuRows()
+        let watch = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
+            guard let menu = note.object as? NSMenu else { return }
+            rows.titles = menu.items.filter { !$0.isSeparatorItem && !$0.isSectionHeader }.map(\.title)
+            // The open menu runs its own event loop, so close it from a timer that loop services.
+            RunLoop.main.add(Timer(timeInterval: 0.1, repeats: false) { _ in menu.cancelTracking() }, forMode: .common)
+        }
+        defer { NotificationCenter.default.removeObserver(watch) }
+        click(window.convertPoint(fromScreen: CGPoint(x: frame.midX, y: frame.midY)), in: window)
+        try await Task.sleep(for: .milliseconds(400))
+        guard let titles = rows.titles else { throw EngineFailure(message: "Menu \(label) did not open") }
+        return titles
+    }
+
+    // Use a separate app instance to take focus without posting clicks to the user's desktop.
+    private static func switchAway(from popover: StatusPopover) async throws {
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = true
+        config.arguments = ["--outside-probe"]
+        config.environment = ProcessInfo.processInfo.environment
+        let probe = try await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config)
+        defer { probe.terminate() }
+        NSApp.yieldActivation(to: probe)
+        probe.activate()
+        for _ in 0..<40 {
+            if probe.isActive && !popover.isShown { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard probe.isActive else { throw EngineFailure(message: "Outside probe did not take focus") }
+        guard !popover.isShown else { throw EngineFailure(message: "Popover stayed open after switching apps") }
+        print("PASS switching apps dismissed the popover after using All modes")
+    }
+
+    private static func checkMenuRows(_ store: Store) async throws {
+        let screen = NSScreen.screens[0]
+        let visible = ScreenLayout(screen).usable
+        let popover = StatusPopover()
+        popover.present(MenuPopover(open: { _ in }, setup: {}, demo: {}, correct: {}).onset(store),
+                        for: CGRect(x: visible.midX - 16, y: visible.maxY + 4, width: 32, height: 22), on: screen)
+        try await Task.sleep(for: .milliseconds(350))
+        guard let host = popover.contentViewController?.view, let window = host.window else {
+            throw EngineFailure(message: "Menu did not open")
+        }
+        let modes = try await menuRows("All modes", under: host, in: window)
+        guard popover.isShown else { throw EngineFailure(message: "Opening All modes closed the popover") }
+        let selected = store.settings.mode
+        for name in ["Prompt", "Professional", "Casual", "Clean"] {
+            guard let button = elements(host).first(where: { $0.value(forKey: "accessibilityLabel") as? String == name }),
+                  let frame = button.value(forKey: "accessibilityFrame") as? CGRect, !frame.isEmpty
+            else { throw EngineFailure(message: "Missing mode button " + name) }
+            click(window.convertPoint(fromScreen: CGPoint(x: frame.midX, y: frame.midY)), in: window)
+            try await Task.sleep(for: .milliseconds(250))
+            guard store.currentMode == name else { throw EngineFailure(message: "Could not select " + name) }
+        }
+        store.update { $0.mode = selected }
+        print("PASS all four modes switch with one click")
+        try await switchAway(from: popover)
+        let expected = store.settings.modes.map(\.name) + ["Manage modes…"]
+        guard modes == expected else { throw EngineFailure(message: "Mode menu rows \(modes), expected \(expected)") }
+
+        let panel = NSPanel(contentRect: CGRect(origin: .zero, size: LayoutSize.window),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let page = NSHostingView(rootView: SettingsPage(compact: false).onset(store))
+        panel.contentView = page
+        panel.orderFrontRegardless()
+        defer { panel.orderOut(nil) }
+        // A settings row hides its control's label, so the menu is found by the microphone it shows.
+        let microphones = try await menuRows(store.currentMic, under: page, in: panel)
+        let named = store.microphones.filter(\.isDefault).map(\.name) + store.microphones.filter { !$0.isDefault }.map(\.name)
+        guard microphones == named else { throw EngineFailure(message: "Microphone menu rows \(microphones), expected \(named)") }
+        print("PASS the mode and microphone menus name every row")
+    }
+
+    /// The menu's mode bar names Casual, Clean, Professional and Prompt, each with room on both sides of
+    /// its name in its slot. A picture shows the bar with each one selected.
+    private static func checkModeBar() throws {
+        let shown = MockEngineClient().settings.modes.filter { !$0.custom }
+        guard shown.map(\.name) == ["Casual", "Clean", "Professional", "Prompt"] else {
+            throw EngineFailure(message: "Mode bar \(shown.map(\.name))")
+        }
+        let font = NSFont.systemFont(ofSize: TypeSize.control, weight: .semibold)
+        let widths = shown.map(MenuLayout.modeWidth)
+        for (index, mode) in shown.enumerated() {
+            let width = NSAttributedString(string: mode.name, attributes: [.font: font]).size().width
+            guard width + 2 * Space.small <= widths[index] else {
+                throw EngineFailure(message: "\(mode.name) is \(width) points wide in a slot of \(widths[index])")
+            }
+        }
+        let gaps = CGFloat(shown.count + 1) * Space.unit
+        let available = LayoutSize.popover - 2 * (Space.menu + Space.unit) - LayoutSize.target - gaps
+        guard widths.reduce(0, +) <= available else {
+            throw EngineFailure(message: "Mode slots exceed the available \(available) points")
+        }
+        let pictures = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appending(path: ".build/Checks")
+        try FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
+        let menu = MenuPopover(open: { _ in }, setup: {}, demo: {}, correct: {})
+        let stores = shown.map { mode in
+            let client = MockEngineClient()
+            client.settings.mode = mode.id
+            return Store(client)
+        }
+        try SnapshotRenderer.writePair(to: pictures, name: "menu-modes", size: CGSize(width: LayoutSize.popover, height: 220)) {
+            VStack(spacing: Space.gap) {
+                ForEach(stores.indices, id: \.self) { index in
+                    menu.modes(stores[index]).onset(stores[index])
+                }
+            }.padding(.horizontal, Space.menu).frame(maxHeight: .infinity).background(Onset.canvas)
+        }
+        let settings = try RenderFixtures(in: pictures).store(.typical)
+        settings.section = .settings
+        guard settings.settings.appStyles.enabled else { throw EngineFailure(message: "App styles defaulted off") }
+        try SnapshotRenderer.writePair(to: pictures, name: "app-styles", size: CGSize(width: LayoutSize.window.width, height: 1360)) {
+            MainWindow { SettingsPage(compact: false) }.onset(settings)
+        }
+        print("PASS the mode bar fits Casual, Clean, Professional and Prompt")
+    }
+
+    private static func checkMenu(_ store: Store) async throws {
+        let screen = NSScreen.screens[0]
+        let layout = ScreenLayout(screen)
+        let visible = layout.usable
+        let contents = MenuPopover(open: { _ in }, setup: {}, demo: {}, correct: {}).onset(store)
+        for x in [visible.midX, visible.midX + 120, visible.maxX - 16, visible.minX + 16] {
+            let button = CGRect(x: x - 16, y: visible.maxY + 4, width: 32, height: 22)
+            let panel = StatusPopover()
+            panel.present(contents, for: button, on: screen)
+            try await Task.sleep(for: .milliseconds(350))
+            guard let host = panel.contentViewController?.view, let window = host.window else {
+                throw EngineFailure(message: "Menu did not open")
+            }
+            let popup = window.frame
+            let area = window.convertToScreen(host.convert(host.bounds, to: nil))
+            print("item", button, "popup", popup, "host", area, "fitting", host.fittingSize, "visible", visible)
+            guard visible.contains(popup), popup.contains(area), area.height >= host.fittingSize.height,
+                  popup.minX <= x, popup.maxX >= x, !layout.recordingFrame(avoiding: popup).intersects(popup)
+            else { throw EngineFailure(message: "Popup clipped or overlaps the recording bar") }
+            if x == visible.midX {
+                for _ in 0..<2 {
+                    store.togglePause()
+                    try await Task.sleep(for: .milliseconds(400))
+                    print("paused", store.paused, window.frame, host.bounds, host.fittingSize)
+                    guard visible.contains(window.frame), host.bounds.height >= host.fittingSize.height else {
+                        throw EngineFailure(message: "Menu escaped screen during resize")
+                    }
+                }
+            }
+            if x == visible.midX && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                panel.toggle()
+                try await Task.sleep(for: .milliseconds(55))
+                guard window.alphaValue < 1, window.alphaValue > 0 else {
+                    throw EngineFailure(message: "Menu did not fade on close")
+                }
+                panel.toggle()
+                try await Task.sleep(for: .milliseconds(250))
+                guard panel.isShown && window.alphaValue == 1 else {
+                    throw EngineFailure(message: "Menu did not reverse dismissal")
+                }
+                print("PASS reversed menu dismissal")
+            }
+            panel.performClose(nil)
+            try await Task.sleep(for: .milliseconds(250))
+            guard !panel.isShown else { throw EngineFailure(message: "Menu did not close") }
+        }
+        let book = ScreenLayout(usable: CGRect(x: 0, y: 60, width: 1800, height: 1070),
+                                notch: CGRect(x: 800, y: 1130, width: 200, height: 39))
+        for x: CGFloat in [16, 780, 1020, 1784] {
+            let button = CGRect(x: x - 16, y: 1136, width: 32, height: 26)
+            let anchor = book.anchor(for: button)
+            precondition(anchor.minY == 1130 && anchor.midX == x)
+        }
+        let bar = book.recordingFrame(avoiding: nil)
+        precondition(bar.midX == 900 && bar.maxY == 1130)
+        for width: CGFloat in [412, 512, 800] {
+            let usable = CGRect(x: 0, y: 0, width: width, height: 884)
+            let layout = ScreenLayout(usable: usable, notch: nil)
+            let item = CGRect(x: usable.midX - 16, y: usable.maxY, width: 32, height: 22)
+            let menu = CGRect(x: usable.midX - 201, y: layout.anchor(for: item).minY - 458, width: 402, height: 458)
+            let frame = layout.recordingFrame(avoiding: menu)
+            precondition(usable.contains(menu) && !menu.intersects(frame) && frame.minY > usable.midY)
+            precondition(frame.width >= 352 && frame.minX > usable.minX && frame.maxX < usable.maxX)
+        }
+        for width: CGFloat in [1280, 1512, 1920] {
+            let usable = CGRect(x: -width, y: 80, width: width, height: 884)
+            let notch = CGRect(x: usable.midX - 100, y: usable.maxY, width: 200, height: 38)
+            for cutout in [nil, notch] {
+                let layout = ScreenLayout(usable: usable, notch: cutout)
+                let centered = layout.recordingFrame(avoiding: nil)
+                precondition(centered.midX == usable.midX && centered.size == CGSize(width: 544, height: 64))
+                precondition(centered.maxY == usable.maxY - (cutout == nil ? 8 : 0))
+                for x in [usable.minX, usable.midX - 201, usable.midX - 81, usable.maxX - 402] {
+                    let menu = CGRect(x: x, y: usable.maxY - 458, width: 402, height: 458)
+                    let frame = layout.recordingFrame(avoiding: menu)
+                    precondition(usable.contains(frame) && !menu.intersects(frame))
+                    precondition(frame.minX > usable.minX && frame.maxX < usable.maxX)
+                    precondition(frame.minY > usable.midY && frame.maxY >= usable.maxY - 8)
+                    precondition(frame.width >= 352 && frame.width <= 544)
+                    if width >= 1512 { precondition(frame.width == 544) }
+                }
+            }
+        }
+        print("PASS menu placement and recording clearance")
+    }
+
+    /// A long History, paged, while dictations are saved.
+    private static func checkHistory() async throws {
+        let engine = MockEngineClient()
+        let start = UInt64(Date().timeIntervalSince1970 * 1000)
+        engine.entries = (0..<450).map { i in
+            HistoryEntry(createdAt: start - UInt64(i) * 60_000, rawText: "note \(i)", finalText: "Note \(i).",
+                         mode: "clean", model: "nano", app: AppContext(appName: "Notes"), audioMs: 1000)
+        }
+        let store = Store(engine)
+        precondition(store.history.count == Store.historyPage && store.hasOlderHistory)
+
+        engine.historyRequests.removeAll()
+        store.showOlderHistory()
+        precondition(store.history.map(\.id) == engine.entries.prefix(2 * Store.historyPage).map(\.id))
+        precondition(engine.historyRequests.allSatisfy { ($0.limit ?? .max) <= Store.historyPage + 1 },
+                     "Showing older dictations fetched again the ones already shown: \(engine.historyRequests.map(\.limit))")
+
+        // The oldest row shown is open. A dictation is saved meanwhile.
+        let opened = store.history[store.history.count - 1].id
+        let saved = HistoryEntry(createdAt: start + 60_000, rawText: "new", finalText: "New.", mode: "clean",
+                                 model: "nano", app: AppContext(appName: "Notes"), audioMs: 1000)
+        engine.entries.insert(saved, at: 0)
+        engine.observer?(.dictationSaved(saved))
+        precondition(store.history.first?.id == saved.id)
+        precondition(store.history.contains { $0.id == opened }, "A new dictation pushed the open row out")
+
+        // A search hit older than every row the list shows is deleted.
+        store.search("Note 42")
+        guard let hit = store.searchResults.first(where: { $0.finalText == "Note 425." }) else {
+            preconditionFailure("The search did not find Note 425")
+        }
+        precondition(!store.history.contains { $0.id == hit.id })
+        store.deleteHistory(hit.id)
+        precondition(!store.searchResults.contains { $0.id == hit.id }, "A deleted search hit stayed on screen")
+        precondition(!engine.entries.contains { $0.id == hit.id })
+        store.search("")
+
+        // Another process deletes the last row shown, then older dictations are asked for.
+        engine.entries.removeAll { $0.id == store.history.last?.id }
+        let before = store.history.count
+        store.showOlderHistory()
+        precondition(store.history.count == min(before + Store.historyPage, engine.entries.count),
+                     "Older dictations did not appear after the last row shown was deleted elsewhere")
+        precondition(store.history.map(\.id) == engine.entries.prefix(store.history.count).map(\.id))
+        print("PASS History pages from where it ends, keeps shown rows when a dictation is saved, and drops a deleted search hit")
+        store.search("note")
+        precondition(store.searchResults.count == Store.historyPage && store.searchHasOlder)
+        store.showOlderSearchResults()
+        precondition(store.searchResults.count == 2 * Store.historyPage)
+        store.perform { try $0.clearHistory() }
+        precondition(store.history.isEmpty && store.searchResults.isEmpty && !store.searchHasOlder && !store.hasOlderHistory)
+
+        var secret = saved
+        secret.rawText = "hunter two is my password"
+        secret.finalText = "Hunter2 is my password."
+        secret.status = .notPasted(.secureField)
+        // Released over a password field, pasted where focus moved, and cancelled over one.
+        var moved = secret
+        moved.status = .delivered
+        moved.sensitive = true
+        var cancelledSecret = secret
+        cancelledSecret.status = .cancelled
+        cancelledSecret.sensitive = true
+        var failedSecret = moved
+        failedSecret.status = .notPasted(.deliveryFailed)
+        for entry in [secret, moved, cancelledSecret, failedSecret] {
+            precondition(!HistoryPage.Disclosure.newest.shows(entry, newest: entry.id))
+            precondition(HistoryPage.Disclosure.open(entry.id).shows(entry, newest: entry.id))
+            precondition(!HistoryPage.Disclosure.closed.shows(entry, newest: entry.id))
+            for shown in [entry.recentText, entry.recentHelp, entry.recentAccessibilityLabel(time: "9:41")] {
+                precondition(!shown.localizedCaseInsensitiveContains("hunter"),
+                             "The menu shows words of a dictation that met a password field")
+            }
+        }
+        var cancelled = saved
+        cancelled.status = .cancelled
+        precondition(HistoryPage.Disclosure.newest.shows(cancelled, newest: cancelled.id))
+        precondition(cancelled.recentText == "New.")
+        precondition(cancelledSecret.recentAccessibilityLabel(time: "9:41").contains("Cancelled"))
+        precondition(cancelled.recentHelp.hasPrefix("Cancelled") && cancelled.recentAccessibilityLabel(time: "9:41").hasPrefix("Cancelled"))
+        var refused = saved
+        refused.status = .notPasted(.deliveryFailed)
+        precondition(refused.recentHelp.hasPrefix("Not pasted") && refused.recentAccessibilityLabel(time: "9:41").hasPrefix("Not pasted"))
+        print("PASS the menu hides words kept from a password field and labels cancelled and unpasted dictations")
+
+        // Pictures of both, with the password-field dictation newest, for a person to look at.
+        let shown = MockEngineClient()
+        secret.id = HistoryId()
+        secret.createdAt = UInt64(Date().timeIntervalSince1970 * 1000)
+        shown.entries.insert(secret, at: 0)
+        shown.entries[1].status = .cancelled
+        let pictures = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appending(path: ".build/Checks")
+        try FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
+        let pictured = Store(shown)
+        try await checkCopy(pictured)
+        try SnapshotRenderer.write(to: pictures, name: "history-password-field", size: CGSize(width: 1040, height: 760),
+                                   scheme: .light) { HistoryPage().onset(pictured) }
+        try SnapshotRenderer.write(to: pictures, name: "menu-password-field", size: CGSize(width: 376, height: 520),
+                                   scheme: .light) { MenuPopover(open: { _ in }, setup: {}, demo: {}, correct: {}).onset(pictured) }
+        print("PASS pictures in", pictures.path)
+    }
+
+    private static func checkCopy(_ store: Store) async throws {
+        guard deliveryBoard.name != .general else { throw EngineFailure(message: "History checks need a private pasteboard") }
+        let panel = NSPanel(contentRect: CGRect(origin: .zero, size: LayoutSize.window),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: HistoryPage().onset(store))
+        panel.contentView = host
+        panel.orderFrontRegardless()
+        defer { panel.orderOut(nil) }
+        await Task.detached {
+            var windows: CFTypeRef?
+            _ = AXUIElementCopyAttributeValue(AXUIElementCreateApplication(getpid()), kAXWindowsAttribute as CFString, &windows)
+        }.value
+        try await Task.sleep(for: .milliseconds(250))
+
+        for entry in store.history.prefix(2) {
+            let nodes = elements(host)
+            let labels = nodes.compactMap { $0.value(forKey: "accessibilityLabel") as? String }
+            precondition(!labels.contains { $0.localizedCaseInsensitiveContains("hunter") })
+            let action = entry.keptFromPasswordField ? "Copy sensitive dictation" : "Copy dictation"
+            let label = "\(action) from \(entry.date.formatted())"
+            guard let button = nodes.first(where: { $0.value(forKey: "accessibilityLabel") as? String == label }),
+                  let frame = button.value(forKey: "accessibilityFrame") as? CGRect, !frame.isEmpty else {
+                throw EngineFailure(message: "Missing \(label) among \(labels)")
+            }
+            let center = panel.convertPoint(fromScreen: CGPoint(x: frame.midX, y: frame.midY))
+            click(center, in: panel)
+            try await Task.sleep(for: .milliseconds(100))
+            precondition(deliveryBoard.string(forType: .string) == entry.finalText)
+            // Only words kept from a password field are marked as a secret for clipboard managers.
+            let concealed = deliveryBoard.types?.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) == true
+            precondition(concealed == entry.keptFromPasswordField)
+            precondition(elements(host).contains { $0.value(forKey: "accessibilityLabel") as? String == "Copied from \(entry.date.formatted())" })
+        }
+        print("PASS one-click copy and feedback on closed sensitive and cancelled History rows")
+    }
+
+    private static let sentence = "Could you send the revised proposal to the design team before our meeting tomorrow morning?"
+
+    private static func checkBarChanges() async throws {
+        let pill = RecordingPill(engine: MockEngineClient(), chooseModel: {})
+        pill.receive(.statusChanged(.recording(.hold)))
+        let window = NSApp.windows.first { $0.isVisible && $0.contentView is PillView }!
+        let view = window.contentView as! PillView
+        let wide = window.frame
+        let menu = ScreenLayout(window.screen!).usable.insetBy(dx: 430, dy: 0)
+        let button = view.subviews[0]
+        let event = NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        button.mouseEntered(with: event)
+        button.mouseDown(with: event)
+        pill.receive(.partialText(sentence))
+        button.mouseExited(with: event)
+        button.mouseUp(with: event)
+        try await Task.sleep(for: .milliseconds(240))
+        let shown = view.displayed.layers.last!.face
+        precondition(shown.hover == nil && shown.press == nil, "Cancel stayed highlighted after the bar grew")
+        pill.receive(.partialText("Shorter"))
+        pill.menuFrame = menu
+        try await Task.sleep(for: .milliseconds(240))
+        precondition(view.displayed.height == 64, "opening the popup collapsed the bar")
+        pill.menuFrame = nil
+        try await Task.sleep(for: .milliseconds(240))
+        precondition(view.displayed.height == 64 && view.displayed.width == wide.width, "closing the popup collapsed the bar")
+        pill.menuFrame = menu
+        pill.receive(.statusChanged(.ready))
+        try await Task.sleep(for: .milliseconds(200))
+        precondition(!window.isVisible)
+        for popup in [nil, menu] {
+            pill.menuFrame = popup
+            let prepared = window.frame.size
+            pill.receive(.statusChanged(.recording(.hold)))
+            precondition(window.frame.size == prepared, "first press resized the panel")
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                precondition(view.displayed.width == PillView.Frame.seed.width, "the bar skipped its opening dot")
+            }
+            pill.receive(.statusChanged(.ready))
+            pill.menuFrame = popup == nil ? menu : nil
+            try await Task.sleep(for: .milliseconds(200))
+            let expected = ScreenLayout(window.screen ?? NSScreen.screens[0]).recordingFrame(avoiding: pill.menuFrame)
+            precondition(!window.isVisible && window.frame.size == expected.size, "popup change during the fade left the wrong size")
+        }
+        print("PASS pointer release during growth, popup size and first press with popup open or closed")
+    }
+
+    private static func checkTranscript() {
+        precondition(RecordingPill.preview("one\r\ntwo\rthree\nfour") == "one two three four")
+        let hold = PillState.listening(.hold, "Clean")
+        let short = PillView.Face(state: hold, words: "Could you send")
+        let clause = PillView.Face(state: hold, words: "Could you send the revised proposal to the design team")
+        precondition(short.width == 352 && short.height == 48)
+        precondition(clause.width > short.width && clause.height == short.height)
+        let full = PillView.Face(state: hold, words: sentence)
+        for state in [hold, .listening(.handsFree, "Clean"), .working("Transcribing…")] {
+            let face = PillView.Face(state: state, words: sentence)
+            precondition(face.visibleLines.count == 2 && face.visibleLines.joined(separator: " ") == sentence)
+            precondition(face.visibleLines.allSatisfy { PillView.measure($0) <= face.width - face.leading - face.trailing })
+        }
+        let revised = PillView.Face(state: hold, words: "Could you send it?", previous: full)
+        precondition(revised.width == full.width && revised.height == full.height)
+        precondition(revised.visibleLines == ["Could you send it?"])
+        let mid = PillView.Frame.settled(clause).toward(.settled(full), fraction: 0.25)
+        let reversed = mid.toward(.settled(revised), fraction: 0)
+        precondition(mid.height > clause.height && mid.height < full.height && reversed.height == mid.height)
+        let locked = PillState.listening(.handsFree, "Clean")
+        let locking = PillView.Frame.settled(full).toward(.settled(.init(state: locked, words: sentence)), fraction: 30 / 190)
+        let partial = locking.toward(.settled(.init(state: locked, words: sentence + " Yes")), fraction: 1 / 190)
+        precondition(locking.locking && partial.locking && partial.layers.last?.face.words == sentence + " Yes",
+                     "the hands-free transition needs one transcript with the latest words")
+        precondition(partial.layers.count == 2 && partial.layers.last!.weight < locking.layers.last!.weight + 0.02,
+                     "a partial cut the hands-free fade short")
+        let correction = PillView.Frame.settled(full).toward(.settled(.init(state: hold, words: sentence + " Yes")), fraction: 1 / 190)
+        precondition(correction.lineOpacity.allSatisfy { $0 == 1 }, "a correction dimmed words already on screen")
+        let long = sentence + " We need time to review the estimates and confirm the dates with everyone."
+        let tail = PillView.Face(state: hold, words: long)
+        precondition(tail.visibleLines.count == 2 && tail.visibleLines.last?.hasSuffix("everyone.") == true)
+        // Compare both visible lines with one unbroken layout, including
+        // corrections and withdrawals on either side of a block boundary.
+        let take = (1...116).flatMap { "Point \($0) is that the team reviews item \($0) before we meet.".split(separator: " ") }
+        precondition(take.joined(separator: " ").count > 3 * PillView.block)
+        let font = NSFont.systemFont(ofSize: TypeSize.label, weight: .medium)
+        for state in [hold, locked] {
+            var face: PillView.Face?
+            func hear(_ said: String) {
+                let words = RecordingPill.preview(said)
+                let next = PillView.Face(state: state, words: words, previous: face)
+                face = next
+                let width = next.width - next.leading - next.trailing
+                let styled = NSAttributedString(string: words, attributes: [.font: font])
+                let path = CGPath(rect: CGRect(x: 0, y: 0, width: width, height: 20000), transform: nil)
+                let frame = CTFramesetterCreateFrame(CTFramesetterCreateWithAttributedString(styled),
+                                                     CFRange(location: 0, length: 0), path, nil)
+                let lines = CTFrameGetLines(frame) as! [CTLine]
+                let expected = lines.suffix(2).map { line in
+                    let range = CTLineGetStringRange(line)
+                    return (words as NSString).substring(with: NSRange(location: range.location, length: range.length))
+                        .trimmingCharacters(in: .whitespaces)
+                }
+                precondition(next.visibleLines == expected, "wrong lines at \(styled.length) characters, width \(width)")
+            }
+            for count in 30...take.count {
+                let said = take[..<count].joined(separator: " ")
+                hear(said + "s")
+                hear(said)
+                if count % 7 == 0 {
+                    hear(take[..<(count - 3)].joined(separator: " "))
+                    hear(take[..<(count - 2)].joined(separator: " ") + "s")
+                }
+            }
+            for sample in ["明日の会議で確認しましょう。", "请在明天开会之前确认这些日期。", "https://example.org/a-b/", "🪿👩🏾‍💻🤸🏼"] {
+                let unbroken = String(repeating: sample, count: 7000 / sample.utf16.count)
+                hear(unbroken)
+                hear(unbroken + " Yes")
+                hear(unbroken + " OK")
+                hear(unbroken)
+            }
+            print("PASS unbroken transcript at", face!.width - face!.leading - face!.trailing, "points")
+        }
+    }
+
+    private static func checkRecordingSounds() throws {
+        var requests: [RecordingSounds.Cue] = []
+        var clock = ContinuousClock.now
+        var sounds = RecordingSounds(enabled: true, now: { clock }) { requests.append($0) }
+        let level = EngineEvent.audioLevel(AudioLevel(rms: 0, peak: 0))
+        func record() {
+            sounds.receive(.statusChanged(.recording(.hold)))
+            sounds.receive(level)
+            sounds.receive(.statusChanged(.recording(.handsFree)))
+            sounds.receive(level)
+            clock += .seconds(2)
+            sounds.receive(.statusChanged(.transcribing))
+            sounds.receive(.statusChanged(.ready))
+            clock += .seconds(2)
+        }
+
+        record()
+        guard requests == [.start, .stop] else {
+            throw EngineFailure(message: "Expected one start and one stop sound, got \(requests)")
+        }
+        requests.removeAll()
+        sounds.enabled = false
+        record()
+        precondition(requests.isEmpty)
+        sounds.enabled = true
+        sounds.receive(.statusChanged(.recording(.hold)))
+        sounds.receive(.error("Microphone unavailable"))
+        sounds.receive(.statusChanged(.needsPermission(.microphone)))
+        sounds.receive(level)
+        precondition(requests.isEmpty)
+
+        sounds.receive(.statusChanged(.recording(.handsFree)))
+        precondition(requests.isEmpty)
+        sounds.receive(level)
+        precondition(requests == [.start])
+        clock += .seconds(2)
+        sounds.receive(.statusChanged(.ready))
+        precondition(requests == [.start, .stop])
+        requests.removeAll()
+        clock += .seconds(2)
+        sounds.receive(.statusChanged(.recording(.hold)))
+        sounds.receive(level)
+        sounds.enabled = false
+        clock += .seconds(2)
+        sounds.receive(.statusChanged(.transcribing))
+        precondition(requests == [.start])
+
+        // Double-tap to lock: the first tap is a short hold, then hands-free starts.
+        requests.removeAll()
+        sounds.enabled = true
+        clock += .seconds(2)
+        sounds.receive(.statusChanged(.recording(.hold)))
+        sounds.receive(level)
+        clock += .milliseconds(150)
+        sounds.receive(.statusChanged(.transcribing))
+        sounds.receive(.statusChanged(.ready))
+        clock += .milliseconds(150)
+        sounds.receive(.statusChanged(.recording(.handsFree)))
+        sounds.receive(level)
+        clock += .seconds(3)
+        sounds.receive(.statusChanged(.transcribing))
+        guard requests == [.start, .stop] else {
+            throw EngineFailure(message: "A double-tap should sound one start and one stop, got \(requests)")
+        }
+        print("PASS recording sounds follow first audio, stop, cancel, the switch, failed starts and a double-tap")
+    }
+
+    static func main() async throws {
+        if CommandLine.arguments.contains("--outside-probe") {
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate()
+            try await Task.sleep(for: .seconds(5))
+            return
+        }
+        try checkRecordingSounds()
+        try await checkHistory()
+        checkTranscript()
+        precondition(Shortcut.parse(key: "a", flags: []) == nil)
+        precondition(Shortcut.parse(key: "\u{1b}", flags: .option) == nil)
+        precondition(Shortcut.parse(key: " ", flags: [.option, .capsLock]) == HotkeyBinding(modifiers: [.option], key: "Space"))
+        precondition(Shortcut.parse(key: "r", flags: [.control, .shift]) == HotkeyBinding(modifiers: [.control, .shift], key: "R"))
+
+        let engine = MockEngineClient()
+        let store = Store(engine)
+        try await checkMenu(store)
+        try await checkMenuRows(store)
+        try checkModeBar()
+        try await checkBarChanges()
+        let pill = RecordingPill(engine: engine, chooseModel: {})
+        let receive = engine.observer
+        engine.observer = { event in
+            receive?(event)
+            pill.receive(event)
+        }
+        let count = store.history.count
+        try engine.beginDictation(.hold)
+        try await Task.sleep(for: .milliseconds(250))
+        precondition(store.status == .recording(.hold) && store.level > 0)
+        precondition(pill.state == .listening(.hold, "Clean"))
+        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView is PillView }),
+              let screen = window.screen, let view = window.contentView else {
+            throw EngineFailure(message: "Missing bar")
+        }
+        let layout = ScreenLayout(screen)
+        precondition(layout.usable.contains(window.frame) && window.frame.maxY >= layout.usable.maxY - 10)
+        let menu = CGRect(x: window.frame.midX - 180, y: layout.usable.maxY - 432, width: 376, height: 432)
+        pill.menuFrame = menu
+        precondition(!window.frame.intersects(menu))
+        pill.menuFrame = nil
+        precondition(window.frame == layout.recordingFrame(avoiding: nil))
+        pill.receive(.partialText("Testing live words"))
+        precondition(view.accessibilityValue() as? String == "Testing live words")
+        let panelFrame = window.frame
+        pill.receive(.partialText(sentence))
+        precondition(view.accessibilityValue() as? String == sentence && window.frame == panelFrame)
+        let wideMenu = layout.usable.insetBy(dx: 430, dy: 0)
+        pill.menuFrame = wideMenu
+        precondition(window.frame.width == 422 && view.bounds.width == 422 && !window.frame.intersects(wideMenu))
+        precondition(view.subviews.allSatisfy { view.bounds.contains($0.frame) })
+        pill.menuFrame = nil
+        precondition(window.frame == panelFrame && view.accessibilityValue() as? String == sentence)
+        let multi = String(repeating: sentence + "\n", count: 4)
+        pill.receive(.partialText(multi))
+        precondition(view.accessibilityValue() as? String == multi.replacingOccurrences(of: "\n", with: " "))
+        try press("Cancel")
+        pill.receive(.partialText("Late text"))
+        precondition(view.accessibilityValue() == nil)
+        try await Task.sleep(for: .milliseconds(100))
+        precondition(store.status == .ready && pill.state == nil && store.history.count == count)
+        try engine.beginDictation(.handsFree)
+        try press("Cancel")
+        precondition(engine.status == .ready && pill.state == nil)
+        try engine.beginDictation(.handsFree)
+        precondition(view.accessibilityValue() == nil)
+        pill.receive(.partialText(sentence))
+        precondition(view.subviews.count == 2 && view.subviews.allSatisfy { view.bounds.contains($0.frame) })
+        try await Task.sleep(for: .milliseconds(230))
+        precondition(view.subviews.map(\.frame.midY) == [32, 32])
+        try press("Stop")
+        precondition(store.status == .transcribing)
+        try await Task.sleep(for: .milliseconds(900))
+        precondition(store.status == .ready && store.history.count == count + 1)
+        precondition(pill.state == .inserted(.app("Notes")))
+        let confirmation = NSApp.windows.first { $0.isVisible && $0.contentView is PillView }
+        precondition(confirmation?.contentView?.accessibilityLabel() == "Inserted in Notes")
+        try engine.beginDictation(.hold)
+        try await Task.sleep(for: .seconds(1.2))
+        precondition(pill.state == .listening(.hold, "Clean"))
+        precondition(view.accessibilityValue() as? String == "See you")
+        print("PASS live words, cancellation, restart, top placement and popup avoidance", window.frame)
+        engine.cancelDictation()
+
+        engine.status = .delivering
+        engine.observer?(.error("Paste unavailable"))
+        engine.observer?(.dictationFinished(store.history[0]))
+        engine.status = .needsPermission(.inputMonitoring)
+        precondition(pill.state == .inserted(.clipboard))
+        engine.status = .ready
+
+        var entry = store.history[0]
+        for reason in [NotPastedReason.deliveryFailed, .secureField] {
+            entry.status = .notPasted(reason)
+            pill.receive(.statusChanged(.delivering))
+            pill.receive(.error("Paste unavailable"))
+            pill.receive(.statusChanged(.ready))
+            precondition(pill.state == .error("Paste unavailable"), "The bar promised a save before confirmation")
+            pill.receive(.dictationSaved(entry))
+            precondition(pill.state == .saved(reason))
+            let saved = PillView.Face(state: .saved(reason))
+            precondition(saved.width == 352 && saved.height == 48)
+            precondition(saved.label.contains("Saved in History") && PillView.measure(saved.label) <= saved.width - 2 * StripLayout.label)
+            precondition(view.accessibilityLabel() == saved.label && view.toolTip == saved.label)
+            try press("Dismiss")
+            pill.receive(.dictationSaved(entry))
+            precondition(pill.state == nil, "A late save reopened the bar")
+        }
+        pill.receive(.statusChanged(.delivering))
+        pill.receive(.error("Paste unavailable"))
+        pill.receive(.statusChanged(.recording(.hold)))
+        pill.receive(.dictationSaved(entry))
+        entry.status = .cancelled
+        pill.receive(.dictationSaved(entry))
+        precondition(pill.state == .listening(.hold, "Clean"))
+        pill.receive(.statusChanged(.ready))
+        print("PASS the bar confirms only saved delivery failures and ignores late History writes")
+        entry.status = .delivered
+        for app in [nil, AppContext(appName: "  "), AppContext(appName: "Private", isSecureField: true)] {
+            entry.app = app
+            pill.receive(.dictationFinished(entry))
+            precondition(pill.state == .inserted(.app(nil)))
+            precondition(confirmation?.contentView?.accessibilityLabel() == "Text inserted")
+        }
+
+        entry.app = AppContext(appName: "T3 Code")
+        entry.mode = "prompt"
+        entry.style = AppliedStyle(style: .prompt, ruleId: "assistants", appChanged: false)
+        pill.receive(.dictationFinished(entry))
+        precondition(view.accessibilityLabel() == "Prompt · Inserted in T3 Code")
+        if let state = pill.state {
+            let pictures = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appending(path: ".build/Checks")
+            try SnapshotRenderer.writePair(to: pictures, name: "prompt-confirmation", size: CGSize(width: 544, height: 96)) {
+                ZStack { Onset.desktop; PillExample(state: state, sample: nil).fixedSize() }
+            }
+        }
+        entry.app = AppContext(appName: "Notes")
+        entry.mode = "clean"
+        entry.style = AppliedStyle(style: .prompt, ruleId: "assistants", appChanged: true)
+        pill.receive(.dictationFinished(entry))
+        precondition(view.accessibilityLabel() == "Inserted in Notes")
+        print("PASS the confirmation names the app style only when it applied")
+
+        let message = "Microphone disconnected. Choose another input in Settings."
+        engine.observer?(.error(message))
+        let failure = NSApp.windows.first { $0.isVisible && $0.contentView is PillView }
+        precondition(failure?.frame == panelFrame)
+        let error = PillView.Face(state: .error(message))
+        precondition(error.width == 352 && error.height == 48)
+        precondition(failure?.contentView?.accessibilityLabel() == message)
+        try press("Dismiss")
+        precondition(pill.state == nil)
+
+        let model = store.catalog[1]
+        try engine.download(model)
+        try await Task.sleep(for: .milliseconds(260))
+        precondition(store.progress[model.id] != nil)
+        store.cancelDownload(model.id)
+        try await Task.sleep(for: .milliseconds(250))
+        precondition(store.progress[model.id] == nil && !store.installed.contains { $0.spec.id == model.id })
+        print("PASS shortcut validation, bar actions, delivery destinations, fixed-height errors, interrupted dismissal and download cancellation")
+    }
+}
+#endif

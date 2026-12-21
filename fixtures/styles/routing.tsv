@@ -1,0 +1,92 @@
+# The frozen routing set for app styles (crates/inflect-core/src/style.rs).
+# bundle id (Mac) or AppUserModelID or lowercased exe name (Windows) <TAB> window title or - <TAB> rule or -
+com.apple.mail	Inbox – iCloud (1 message)	mail
+com.microsoft.Outlook	Inbox • kim@example.com	mail
+com.readdle.SparkDesktop	-	mail
+org.mozilla.thunderbird	-	mail
+com.superhuman.electron	Superhuman	mail
+com.apple.MobileSMS	Messages	messages
+net.whatsapp.WhatsApp	WhatsApp	messages
+ru.keepcoder.Telegram	-	messages
+org.whispersystems.signal-desktop	Signal	messages
+com.facebook.archon	Messenger	messages
+com.tinyspeck.slackmacgap	general (Channel) - Acme - Slack	chat
+com.hnc.Discord	#dev | Friends - Discord	chat
+com.microsoft.teams2	Chat | Microsoft Teams	chat
+com.apple.Terminal	sam — -zsh — 80×24	terminals
+com.googlecode.iterm2	~/code (zsh)	terminals
+com.mitchellh.ghostty	claude	terminals
+dev.warp.Warp-Stable	-	terminals
+net.kovidgoyal.kitty	-	terminals
+com.microsoft.VSCode	main.rs — inflect	code
+com.todesktop.230313mzl4w4u92	pipeline.rs — inflect — Cursor	code
+dev.zed.Zed	inflect — style.rs	code
+com.apple.dt.Xcode	Onset — MenuBar.swift	code
+com.jetbrains.intellij	inflect – Main.kt	code
+com.jetbrains.pycharm.ce	-	code
+com.anthropic.claudefordesktop	Claude	assistants
+com.openai.chat	ChatGPT	assistants
+com.openai.codex	ChatGPT	assistants
+com.t3tools.t3code	T3 Code (Nightly)	assistants
+com.apple.Notes	Notes	-
+com.apple.iWork.Pages	Proposal.pages	-
+com.apple.TextEdit	Inbox - kim@example.com - Gmail	-
+com.jetbrains.toolbox	JetBrains Toolbox	-
+com.apple.mail.MailCompositionService	-	-
+com.microsoft.Word	Outlook draft.docx	-
+com.tinyspeck.slackmacgap.helper	-	-
+com.google.Chrome.app.Gmail	Gmail	mail
+com.google.Chrome	Inbox (3) - kim@example.com - Gmail	mail
+com.google.Chrome	Re: Q3 numbers - kim@example.com - Gmail	mail
+com.google.Chrome	Gmail	mail
+com.apple.Safari	Mail - Sam Lee - Outlook	mail
+com.microsoft.edgemac	Inbox - kim@contoso.com - Outlook	mail
+company.thebrowser.Browser	Inbox (12) - kim@example.com - Gmail	mail
+org.mozilla.firefox	Inbox | kim@example.org | Proton Mail — Mozilla Firefox	mail
+com.apple.Safari	(2) WhatsApp	messages
+com.google.Chrome	Debugging the login flow - Claude	assistants
+com.apple.Safari	ChatGPT	assistants
+com.google.Chrome	general (Channel) - Acme - Slack	chat
+com.google.Chrome	Gmail API notes - Google Docs	-
+com.google.Chrome	Notes - Gmail - Google Docs	-
+com.google.Chrome	gmail filters - Google Search	-
+com.apple.Safari	Gmail - Wikipedia	-
+com.google.Chrome	Economic Outlook 2026 - The Economist	-
+com.apple.Safari	How to use WhatsApp Web - YouTube	-
+company.thebrowser.Browser	Claude Monet - Wikipedia	-
+com.google.Chrome	-	-
+com.google.Chrome	Pull requests · acme/inflect · GitHub	-
+outlook.exe	Inbox - kim@contoso.com - Outlook	mail
+Microsoft.OutlookForWindows_8wekyb3d8bbwe!Microsoft.OutlookforWindows	Mail - Sam Lee - Outlook	mail
+thunderbird.exe	Inbox - Mozilla Thunderbird	mail
+5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App	WhatsApp	messages
+telegram.exe	Telegram	messages
+signal.exe	Signal	messages
+slack.exe	Slack | general | Acme	chat
+MSTeams_8wekyb3d8bbwe!MSTeams	Chat | Microsoft Teams	chat
+discord.exe	#general | Friends - Discord	chat
+Microsoft.WindowsTerminal_8wekyb3d8bbwe!App	Windows PowerShell	terminals
+windowsterminal.exe	Ubuntu	terminals
+cmd.exe	C:\WINDOWS\system32\cmd.exe	terminals
+pwsh.exe	PowerShell 7	terminals
+code.exe	main.rs - inflect - Visual Studio Code	code
+cursor.exe	pipeline.rs - inflect - Cursor	code
+idea64.exe	inflect – Main.kt	code
+devenv.exe	Onset - Microsoft Visual Studio	code
+claude.exe	Claude	assistants
+OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0!ChatGPT	ChatGPT	assistants
+chrome.exe	Inbox (3) - kim@example.com - Gmail - Google Chrome	mail
+msedge.exe	Inbox - kim@example.com - Gmail and 2 more pages - Personal - Microsoft​ Edge	mail
+msedge.exe	Mail - Sam Lee - Outlook - Microsoft​ Edge	mail
+firefox.exe	Inbox (1) - kim@example.com - Gmail — Mozilla Firefox	mail
+brave.exe	(1) Messenger - Brave	messages
+chrome.exe	Fix flaky test - Claude - Google Chrome	assistants
+chrome.exe	Gmail migration plan.docx - Google Docs - Google Chrome	-
+msedge.exe	Notes - Gmail - Google Docs and 3 more pages - Work - Microsoft​ Edge	-
+chrome.exe	Carmen - Opera - Google Chrome	-
+codex.exe	-	-
+winword.exe	Outlook memo.docx - Word	-
+notepad.exe	Inbox - kim@example.com - Gmail	-
+explorer.exe	Downloads	-
+outlook.exe.bak	-	-
+Microsoft.WindowsNotepad_8wekyb3d8bbwe!App	Untitled - Notepad	-

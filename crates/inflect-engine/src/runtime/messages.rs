@@ -1,0 +1,371 @@
+use crate::adapters::ModelRepository;
+use crate::engine::{HelperPids, ModelList, PolishRun, TranscriptionRun};
+use crate::history_store::HistoryQuery;
+use inflect_core::{
+    AppContext, AudioDevice, AudioLevel, DiagnosticsSnapshot, DownloadProgress, EngineObserver,
+    EngineStatus, FailureReason, HistoryEntry, HistoryId, HotkeyArmState, HotkeyEvent,
+    InflectError, InstalledModel, LastDelivery, LlmResponse, Mode, ModeId, ModelCapabilities,
+    ModelId, ModelKind, ModelSpec, NotPastedReason, PermissionKind, PermissionState,
+    ProviderConfig, ProviderId, RecordingTrigger, Result, SecretRef, SessionId, Settings,
+    StyleChoice, Transcript, VocabEntry, VocabId,
+};
+use inflect_llm::ConnectionVerdict;
+use inflect_models::{
+    DiskUsage, GgufInspection, HuggingFaceCandidate, HuggingFaceRepo, HuggingFaceSearchResult,
+};
+use std::path::PathBuf;
+use std::sync::{Arc, mpsc};
+
+pub(crate) enum ObserverEvent {
+    Status(EngineStatus),
+    AudioLevel(AudioLevel),
+    PartialText(String),
+    DictationFinished(HistoryEntry),
+    DictationSaved(HistoryEntry),
+    StyleChosen(StyleChoice),
+    DownloadProgress(DownloadProgress),
+    Error(InflectError),
+}
+
+pub(crate) type Reply<T> = mpsc::Sender<T>;
+
+pub(crate) enum EngineMsg {
+    Start {
+        reply: Reply<Result<()>>,
+    },
+    Stop {
+        reply: Reply<Result<()>>,
+    },
+    EnsureHotkeyActive {
+        reply: Reply<Result<()>>,
+    },
+    Shutdown {
+        reply: Reply<Result<()>>,
+    },
+    Status {
+        reply: Reply<EngineStatus>,
+    },
+    Diagnostics {
+        reply: Reply<DiagnosticsSnapshot>,
+    },
+    LogHotkeyArmState {
+        state: HotkeyArmState,
+        reason: Option<FailureReason>,
+    },
+    IsModelLoaded {
+        reply: Reply<bool>,
+    },
+    SpeechCapabilities {
+        reply: Reply<ModelCapabilities>,
+    },
+    HelperPids {
+        reply: Reply<HelperPids>,
+    },
+    UnloadModels {
+        reply: Reply<Result<()>>,
+    },
+    SetAudioWav {
+        path: Option<PathBuf>,
+        reply: Reply<Result<()>>,
+    },
+    SetObserver {
+        observer: Option<Arc<dyn EngineObserver>>,
+        reply: Reply<()>,
+    },
+    GetSettings {
+        reply: Reply<Settings>,
+    },
+    UpdateSettings {
+        settings: Settings,
+        reply: Reply<Result<()>>,
+    },
+    ListModes {
+        reply: Reply<Vec<Mode>>,
+    },
+    CreateMode {
+        mode: Mode,
+        reply: Reply<Result<Mode>>,
+    },
+    UpdateMode {
+        mode: Mode,
+        reply: Reply<Result<Mode>>,
+    },
+    DeleteMode {
+        id: ModeId,
+        reply: Reply<Result<()>>,
+    },
+    ListVocab {
+        reply: Reply<Result<Vec<VocabEntry>>>,
+    },
+    CreateVocab {
+        entry: VocabEntry,
+        reply: Reply<Result<VocabEntry>>,
+    },
+    UpdateVocab {
+        entry: VocabEntry,
+        reply: Reply<Result<VocabEntry>>,
+    },
+    DeleteVocab {
+        id: VocabId,
+        reply: Reply<Result<bool>>,
+    },
+    LearnFromCorrection {
+        final_text: String,
+        edited_text: String,
+        reply: Reply<Result<Option<VocabEntry>>>,
+    },
+    GetHistoryEntry {
+        id: HistoryId,
+        reply: Reply<Result<Option<HistoryEntry>>>,
+    },
+    QueryHistory {
+        query: HistoryQuery,
+        reply: Reply<Result<Vec<HistoryEntry>>>,
+    },
+    DeleteHistoryEntry {
+        id: HistoryId,
+        reply: Reply<Result<bool>>,
+    },
+    ClearHistory {
+        reply: Reply<Result<()>>,
+    },
+    SetHistoryPaused {
+        paused: bool,
+        reply: Reply<Result<()>>,
+    },
+    ListModels {
+        reply: Reply<Result<ModelList>>,
+    },
+    CatalogModels {
+        reply: Reply<Result<Vec<ModelSpec>>>,
+    },
+    InstalledModels {
+        reply: Reply<Result<Vec<InstalledModel>>>,
+    },
+    StartModelDownload {
+        id: ModelId,
+        reply: Reply<Result<()>>,
+    },
+    StartModelSpecDownload {
+        spec: ModelSpec,
+        reply: Reply<Result<()>>,
+    },
+    CancelModelDownload {
+        id: ModelId,
+        reply: Reply<Result<bool>>,
+    },
+    DeleteModel {
+        id: ModelId,
+        reply: Reply<Result<()>>,
+    },
+    ImportLocalModel {
+        path: PathBuf,
+        kind: Option<ModelKind>,
+        reply: Reply<Result<InstalledModel>>,
+    },
+    ModelDiskUsage {
+        reply: Reply<Result<DiskUsage>>,
+    },
+    LookupHuggingFaceModel {
+        url_or_ref: String,
+        reply: Reply<Result<HuggingFaceRepo>>,
+    },
+    SearchHuggingFaceModels {
+        query: String,
+        limit: usize,
+        reply: Reply<Result<Vec<HuggingFaceSearchResult>>>,
+    },
+    InspectHuggingFaceCandidate {
+        candidate: HuggingFaceCandidate,
+        reply: Reply<Result<GgufInspection>>,
+    },
+    AddHuggingFaceModel {
+        url_or_ref: String,
+        kind: Option<ModelKind>,
+        reply: Reply<Result<InstalledModel>>,
+    },
+    SelectModel {
+        id: ModelId,
+        reply: Reply<Result<()>>,
+    },
+    GetModelRepository {
+        reply: Reply<Result<Arc<dyn ModelRepository>>>,
+    },
+    ListProviders {
+        reply: Reply<Vec<ProviderConfig>>,
+    },
+    CreateProvider {
+        config: ProviderConfig,
+        reply: Reply<Result<ProviderConfig>>,
+    },
+    UpdateProvider {
+        config: ProviderConfig,
+        reply: Reply<Result<ProviderConfig>>,
+    },
+    DeleteProvider {
+        id: ProviderId,
+        reply: Reply<Result<()>>,
+    },
+    TestProvider {
+        id: ProviderId,
+        reply: Reply<Result<ConnectionVerdict>>,
+    },
+    SetProviderApiKey {
+        key_ref: SecretRef,
+        secret: String,
+        reply: Reply<Result<()>>,
+    },
+    DeleteProviderApiKey {
+        key_ref: SecretRef,
+        reply: Reply<Result<()>>,
+    },
+    HasProviderApiKey {
+        key_ref: SecretRef,
+        reply: Reply<Result<bool>>,
+    },
+    CheckPermission {
+        kind: PermissionKind,
+        reply: Reply<PermissionState>,
+    },
+    RequestPermission {
+        kind: PermissionKind,
+        reply: Reply<Result<PermissionState>>,
+    },
+    OpenPermissionSettings {
+        kind: PermissionKind,
+        reply: Reply<Result<()>>,
+    },
+    ListMicrophones {
+        reply: Reply<Result<Vec<AudioDevice>>>,
+    },
+    BeginDictation {
+        trigger: RecordingTrigger,
+        reply: Reply<Result<()>>,
+    },
+    EndDictation {
+        reply: Reply<Result<()>>,
+    },
+    CancelDictation {
+        reply: Reply<Result<()>>,
+    },
+    TranscribeFile {
+        wav_path: PathBuf,
+        model: Option<ModelId>,
+        mode: Option<ModeId>,
+        reply: Reply<Result<TranscriptionRun>>,
+    },
+    PolishText {
+        text: String,
+        mode: Option<ModeId>,
+        timeout_ms: Option<u32>,
+        reply: Reply<Result<PolishRun>>,
+    },
+    Hotkey {
+        generation: u64,
+        event: HotkeyEvent,
+    },
+    FirstAudioSample {
+        session: SessionId,
+        at_ms: u64,
+    },
+    PumpAudioLevel {
+        session: SessionId,
+        level: AudioLevel,
+    },
+    PumpPartialText {
+        session: SessionId,
+        text: String,
+    },
+    PumpAheadText {
+        session: SessionId,
+        text: Option<String>,
+    },
+    AheadPolishDone {
+        session: SessionId,
+        ahead_id: u64,
+        result: Result<LlmResponse>,
+    },
+    CaptureFailed {
+        session: SessionId,
+        error: InflectError,
+    },
+    AudioSourceExhausted {
+        session: SessionId,
+        at_ms: u64,
+    },
+    ModelLoaded {
+        model_id: ModelId,
+        load_ms: u32,
+        result: Result<ModelCapabilities>,
+    },
+    WarmUpFinished {
+        path: PathBuf,
+        ok: bool,
+    },
+    SpeechModelInstalled {
+        installed: InstalledModel,
+    },
+    /// History's thread finished saving `entry`.
+    HistorySaved {
+        entry: Box<HistoryEntry>,
+        result: Result<bool>,
+    },
+    TranscriptDone {
+        session: SessionId,
+        result: Result<Transcript>,
+        /// The audio, when a cancel ended the pass before it was heard.
+        unheard: Option<Vec<f32>>,
+    },
+    /// The kept worker turned a cancelled dictation into an entry for History.
+    KeptReady {
+        entry: Box<HistoryEntry>,
+        generation: u64,
+    },
+    /// Nothing cancelled waits for the recognizer any more.
+    KeptIdle,
+    /// The kept worker found the recognizer without a model.
+    KeptNeedsModel,
+    LlmPolishDone {
+        session: SessionId,
+        result: Result<LlmResponse>,
+    },
+    DeliverDone {
+        session: SessionId,
+        /// Why the text did not reach the app, and the error to report.
+        result: std::result::Result<(), (NotPastedReason, InflectError)>,
+        delivery: LastDelivery,
+        app: Option<AppContext>,
+        /// Why the rule's style gave way to the selected mode's text at the paste, if it did.
+        set_aside: Option<super::style::SetAside>,
+        fallback_error: Option<InflectError>,
+        deliver_ms: u32,
+        at_ms: u64,
+    },
+    DownloadProgressUpdate {
+        progress: DownloadProgress,
+    },
+    DownloadFinished {
+        model_id: ModelId,
+        cancelled: bool,
+        result: Result<InstalledModel>,
+    },
+    ExternalModelLoaded {
+        model_id: ModelId,
+        load_ms: u32,
+        capabilities: ModelCapabilities,
+    },
+    RecordVocabHits {
+        ids: Vec<VocabId>,
+    },
+    /// Open the recognizer stream for a capture that is already running.
+    AttachStream {
+        session: SessionId,
+    },
+    /// Start the local language model for the active mode, if it uses one.
+    WarmLocalLlm,
+    /// What the look at key down read of the app the words go to.
+    AppLooked {
+        session: SessionId,
+        app: Option<AppContext>,
+    },
+}

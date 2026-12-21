@@ -1,0 +1,82 @@
+<img src="assets/icon.svg" width="64" height="64" alt="">
+
+# Onset
+
+Onset is a free, open-source dictation app for the Mac menu bar. Hold a shortcut, speak, release, and the text is pasted where the cursor was. Speech recognition and cleanup run on your Mac.
+
+The core is Rust. The app is a thin SwiftUI and AppKit shell over it. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and [apps/macos/SHELL.md](apps/macos/SHELL.md) for the app.
+
+## What works
+
+- Hold-to-talk and hands-free dictation with a recording strip. Esc cancels. Text is pasted at the cursor or copied to the clipboard.
+- Local speech models downloaded from Hugging Face and checked against a SHA-256. Cohere Transcribe 2 Nano is the default. Parakeet and Whisper are in the catalog.
+- Four built-in modes and custom ones. Casual writes the way people text: fillers out, no full stops or commas between words, and lower case at the start of a sentence. Clean removes fillers, stutters and false starts with rules. Professional rewrites with a language model. Prompt turns a spoken request into a direct instruction for an AI assistant.
+- **Write for the app** is on by default. Mail uses Professional, messages and team chat use Casual, and terminals, code editors and AI assistants like T3 Code use Prompt. Change a rule or turn it off in **Settings > General > App styles**. Other apps use the mode you pick in the menu bar.
+- Smart formatting, on by default in every mode. A list you speak becomes a numbered list, spoken numbers, dates and times become digits where that reads better, "quote … unquote" or "in quotes" puts quotation marks around the words, and a word followed by its spelling ("Kaitlyn, K A I T L Y N") is written as spelled. Speech that only talks about these things is left alone. It applies to English, and a switch in Settings turns it off.
+- A personal vocabulary that fixes names the recognizer mishears, and learning a spelling from a correction.
+- History with timings for each dictation.
+- A local language model for Professional, or a remote provider you configure.
+- A headless CLI, `inflect`, for transcription, model management and benchmarks.
+
+## Build and run
+
+You need an Apple silicon Mac, macOS 14 or newer, the Rust toolchain pinned in `rust-toolchain.toml`, Xcode, XcodeGen, CMake and Python 3.
+
+```sh
+make check                       # format, lint, tests
+make build                       # CLI and both model helpers, release
+apps/macos/build.sh --release    # the app
+open apps/macos/.build/Build/Products/Release/Onset.app
+```
+
+The app opens setup on first run. It asks for Microphone and Accessibility permission and offers a speech model to download. Without the app:
+
+```sh
+target/release/inflect doctor            # checks paths, permissions, mics, models, stores, and latest app log lines
+target/release/inflect doctor --json     # diagnostics snapshot as JSON
+target/release/inflect models pull cohere-transcribe-2.0-nano
+target/release/inflect dictate --wav recording.wav --no-paste
+```
+
+## Where your data lives
+
+Everything is under `~/Library/Application Support/Onset`: `settings.json`, `vocab.json`, `history.jsonl`, the `models` folder, and `logs/inflect.log`. The resident menu bar app writes `logs/inflect.log` (mode `0600` in a `0700` folder) and rotates it; the CLI never opens it for writing and reads it read-only in `inflect doctor`. Set `INFLECT_HOME` to use another folder and `INFLECT_MODELS_DIR` to share models between folders. API keys for remote providers are stored in the macOS Keychain, never in these files.
+
+When you test or benchmark with clipboard-only delivery (`--no-paste`), set `INFLECT_PASTEBOARD` to any name and the text goes to a private pasteboard of that name instead of your clipboard. The test suite and the benchmark harness already do this.
+
+History holds the text of your dictations until you delete it or the retention setting removes it.
+
+## What leaves your Mac
+
+Nothing, by default. Audio is never written to disk and never sent anywhere.
+
+The network is used in two cases, and only when you ask:
+
+- Searching for or downloading a model talks to Hugging Face.
+- A mode that you point at a remote language-model provider sends the transcript text of each dictation in that mode to that provider.
+
+## Speed
+
+Measured on an Apple M4 Mac mini with the default speech model, from recorded speech played at speaking pace. The number is the time from key release to text ready to paste, median and 95th percentile. It leaves out the paste itself, which takes 1 to 5 ms.
+
+| Dictation | Release 0.3 s after the last word | Release as the last word ends |
+| --- | --- | --- |
+| 10 s, Clean | 2 ms, 2 ms | 150 ms, 167 ms |
+| 27 to 46 s, Clean | 1 ms, 2 ms | 143 ms, 165 ms |
+| 1 to 23 s, Professional with the local model | 2 ms, 88 ms, slowest 353 ms | 257 ms median on 10 s sentences |
+
+The left column is from 10, 5 and 24 dictations. The right column is from 10, 5 and 5. Before the performance work the left column read 156 ms, 464 ms and 456 ms.
+
+The speech helper starts recognizing as soon as you go quiet, and with a local model the rewrite starts then too. A release that follows a short pause finds the text ready. A release with no pause waits for one recognition pass over the last sentence, and in Professional mode for the rewrite after it. A long dictation keeps its finished sentences as you speak, so its commas and hyphens can differ slightly from a single pass over the whole recording.
+
+The other catalog models were not made faster. Parakeet takes about 0.1 s after release whatever the pause or length. Whisper large v3 turbo takes about 1.2 s for anything up to 30 seconds and about 2.4 s up to 46 seconds.
+
+`scripts/hillclimb/harness.py` reproduces these numbers from recorded speech.
+
+## Not verified
+
+The machine these numbers come from has no microphone, and its build shell has no Accessibility or Input Monitoring permission. A live microphone, the global shortcut and paste into another app were exercised only through recorded audio files and the clipboard. Only macOS on Apple silicon is built and tested.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

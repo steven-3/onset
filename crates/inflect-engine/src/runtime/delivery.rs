@@ -1,0 +1,284 @@
+use super::history::{self, HistoryCmd};
+use super::{EngineActor, EngineMsg, ObserverEvent, elapsed_ms, epoch_ms, next_unique_id};
+use crate::log::{DeliveredLogPayload, LogEvent};
+use inflect_core::{
+    AppContext, AppliedStyle, DeliveryOutcome, DictationOutcome, FailureKind, FailureReason,
+    HistoryEntry, HistoryId, HistoryStatus, InflectError, LastDelivery, LastDictation, Mode,
+    ModelId, NotPastedReason, PasteBehavior, PendingHistory, Result, SessionId,
+};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Instant;
+
+/// The mode, speech model, target app and app style of a dictation.
+pub(super) struct SessionContext {
+    pub(super) mode: Mode,
+    pub(super) model: ModelId,
+    pub(super) app: Option<AppContext>,
+    pub(super) style: Option<AppliedStyle>,
+}
+
+impl EngineActor {
+    pub(super) fn execute_deliver(&mut self, session: SessionId, text: String) {
+        let paste = self.settings.paste;
+        let front_app = self.front_app.clone();
+        let injector = self.injector.clone();
+        let home_root = self.home_root.clone();
+        let local_root = self.local_root.clone();
+        let cancel_flag = self
+            .active_meta
+            .as_ref()
+            .filter(|m| m.session == session)
+            .map(|m| m.cancel_flag.clone())
+            .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
+        let paste_claim = self
+            .active_meta
+            .as_ref()
+            .filter(|m| m.session == session)
+            .map(|m| m.paste.clone())
+            .unwrap_or_default();
+        let rule = self.rule_at_paste(session);
+        let tx = self.self_tx.clone();
+
+        let _ = thread::Builder::new()
+            .name("inflect-deliver".to_owned())
+            .spawn(move || {
+                if cancel_flag.load(Ordering::SeqCst) {
+                    return;
+                }
+                let started = Instant::now();
+                let app = match front_app.current() {
+                    Ok(app) => app,
+                    Err(InflectError::NotImplemented(_)) | Err(_) => None,
+                };
+                // A rule's style that no longer holds gives way to the selected mode's text.
+                let set_aside = rule.as_ref().and_then(|rule| rule.set_aside(app.as_ref()));
+                let text = match (set_aside, rule) {
+                    (Some(_), Some(rule)) => rule.selected_text,
+                    _ => text,
+                };
+                if paste.paste_at_cursor && app.as_ref().is_some_and(|ctx| ctx.is_secure_field) {
+                    let raw = "refused delivery into secure text field";
+                    let reason = FailureReason::new_with_homes(
+                        FailureKind::Delivery,
+                        raw,
+                        &[home_root.as_path(), local_root.as_path()],
+                    );
+                    let _ = tx.send(EngineMsg::DeliverDone {
+                        session,
+                        result: Err((
+                            NotPastedReason::SecureField,
+                            InflectError::Deliver(raw.to_owned()),
+                        )),
+                        delivery: LastDelivery::Failed { reason },
+                        app,
+                        set_aside,
+                        fallback_error: None,
+                        deliver_ms: elapsed_ms(started),
+                        at_ms: epoch_ms(),
+                    });
+                    return;
+                }
+                if !paste_claim.begin_paste() {
+                    return;
+                }
+
+                let (result, delivery, fallback_error) = match injector.deliver(&text, &paste) {
+                    Ok(DeliveryOutcome::Pasted) => (Ok(()), LastDelivery::Pasted, None),
+                    // Found at the paste itself. The words stay out of the clipboard too.
+                    Ok(DeliveryOutcome::RefusedSecureInput) => {
+                        let raw = "refused delivery into secure text field";
+                        let reason = FailureReason::new_with_homes(
+                            FailureKind::Delivery,
+                            raw,
+                            &[home_root.as_path(), local_root.as_path()],
+                        );
+                        (
+                            Err((
+                                NotPastedReason::SecureField,
+                                InflectError::Deliver(raw.to_owned()),
+                            )),
+                            LastDelivery::Failed { reason },
+                            None,
+                        )
+                    }
+                    Ok(DeliveryOutcome::CopiedToClipboard) => {
+                        if paste.paste_at_cursor {
+                            let raw = "paste unavailable; text left on clipboard";
+                            let reason = FailureReason::new_with_homes(
+                                FailureKind::Delivery,
+                                raw,
+                                &[home_root.as_path(), local_root.as_path()],
+                            );
+                            (
+                                Ok(()),
+                                LastDelivery::Clipboard {
+                                    reason: Some(reason),
+                                },
+                                Some(InflectError::Deliver(raw.to_owned())),
+                            )
+                        } else {
+                            (Ok(()), LastDelivery::Clipboard { reason: None }, None)
+                        }
+                    }
+                    Err(err) if paste.paste_at_cursor => {
+                        let reason = FailureReason::from_error_with_homes(
+                            &err,
+                            &[home_root.as_path(), local_root.as_path()],
+                        );
+                        let clipboard_only = PasteBehavior {
+                            paste_at_cursor: false,
+                            restore_clipboard: false,
+                        };
+                        match injector.deliver(&text, &clipboard_only) {
+                            Ok(_) => (
+                                Ok(()),
+                                LastDelivery::Clipboard {
+                                    reason: Some(reason),
+                                },
+                                Some(err),
+                            ),
+                            Err(_) => (
+                                Err((NotPastedReason::DeliveryFailed, err)),
+                                LastDelivery::Failed { reason },
+                                None,
+                            ),
+                        }
+                    }
+                    Err(err) => {
+                        let reason = FailureReason::from_error_with_homes(
+                            &err,
+                            &[home_root.as_path(), local_root.as_path()],
+                        );
+                        (
+                            Err((NotPastedReason::DeliveryFailed, err)),
+                            LastDelivery::Failed { reason },
+                            None,
+                        )
+                    }
+                };
+
+                let _ = tx.send(EngineMsg::DeliverDone {
+                    session,
+                    result,
+                    delivery,
+                    app,
+                    set_aside,
+                    fallback_error,
+                    deliver_ms: elapsed_ms(started),
+                    at_ms: epoch_ms(),
+                });
+            });
+    }
+
+    pub(super) fn execute_record_history(&mut self, pending: PendingHistory) {
+        let now = epoch_ms();
+        let SessionContext {
+            mode,
+            model,
+            app,
+            style,
+        } = self.session_context(pending.session);
+        if pending.status == HistoryStatus::Delivered {
+            self.record_dictation_delivered(&pending, now);
+        }
+        let sensitive = pending.status == HistoryStatus::NotPasted(NotPastedReason::SecureField)
+            || self.dictation_met_a_secret_field(pending.session);
+
+        self.keep_in_history(HistoryEntry {
+            id: HistoryId::new(next_unique_id("hist")),
+            created_at: now,
+            raw_text: pending.raw_text,
+            final_text: pending.final_text,
+            mode: mode.id,
+            model,
+            app,
+            audio_ms: pending.audio_ms,
+            timings: pending.timings,
+            status: pending.status,
+            sensitive,
+            style,
+        });
+    }
+
+    /// What History records of `session` besides its words.
+    pub(super) fn session_context(&self, session: SessionId) -> SessionContext {
+        match self.active_meta.as_ref().filter(|m| m.session == session) {
+            Some(m) => SessionContext {
+                mode: m.mode.clone(),
+                model: m.model.clone(),
+                app: m.app.clone(),
+                style: m.style.applied().cloned(),
+            },
+            None => SessionContext {
+                mode: self.resolve_mode(&self.settings.mode),
+                model: self
+                    .settings
+                    .speech_model
+                    .clone()
+                    .unwrap_or_else(|| ModelId::new("unknown")),
+                app: None,
+                style: None,
+            },
+        }
+    }
+
+    /// Hands `entry` to History's thread, which reports back when it is saved. A delivered
+    /// dictation is reported at once, even when History is off, because the app confirms the
+    /// paste with it.
+    pub(super) fn keep_in_history(&mut self, entry: HistoryEntry) {
+        if entry.status == HistoryStatus::Delivered {
+            self.emit_observer(ObserverEvent::DictationFinished(entry.clone()));
+        }
+        if self.settings.history.enabled {
+            self.history.send(HistoryCmd::Save(Box::new(entry)));
+        }
+    }
+
+    pub(super) fn history_saved(&mut self, entry: HistoryEntry, result: Result<bool>) {
+        if history::saved_event(&entry, &result) {
+            self.emit_observer(ObserverEvent::DictationSaved(entry));
+        } else if let Err(err) = result {
+            self.emit_observer(ObserverEvent::Error(err));
+        }
+    }
+
+    fn record_dictation_delivered(&mut self, pending: &PendingHistory, now: u64) {
+        let delivery = self
+            .active_meta
+            .as_ref()
+            .filter(|m| m.session == pending.session)
+            .map_or(LastDelivery::None, |m| {
+                m.last_delivery
+                    .clone()
+                    .unwrap_or(LastDelivery::Clipboard { reason: None })
+            });
+        let char_count = pending.final_text.chars().count().min(u32::MAX as usize) as u32;
+        self.last_dictation = Some(LastDictation {
+            at_ms: now,
+            outcome: DictationOutcome::Completed,
+            audio_ms: pending.audio_ms,
+            stt_ms: pending.timings.stt_ms,
+            polish_ms: pending.timings.polish_ms,
+            deliver_ms: pending.timings.deliver_ms,
+            release_to_insert_ms: pending.timings.release_to_insert_ms,
+            char_count,
+            delivery: delivery.clone(),
+            error_reason: None,
+        });
+        self.log.emit(LogEvent::DictationDelivered(Box::new(
+            DeliveredLogPayload {
+                at_ms: now,
+                session: pending.session.0,
+                audio_ms: pending.audio_ms,
+                stt_ms: pending.timings.stt_ms,
+                polish_ms: pending.timings.polish_ms,
+                deliver_ms: pending.timings.deliver_ms.unwrap_or(0),
+                release_to_insert_ms: pending.timings.release_to_insert_ms,
+                char_count,
+                delivery,
+            },
+        )));
+    }
+}

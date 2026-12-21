@@ -1,0 +1,173 @@
+{
+  "speech": [
+    {
+      "id": "cohere-transcribe-2.0-nano",
+      "kind": "Speech",
+      "name": "Cohere Transcribe 2 Nano",
+      "source": {
+        "HuggingFace": {
+          "repo": "handy-computer/cohere-transcribe-2.0-nano-gguf",
+          "revision": "e964315c3683c5c767418452ccce0819f455ac11",
+          "filename": "cohere-transcribe-2.0-nano-Q8_0.gguf"
+        }
+      },
+      "sha256": "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89",
+      "size_bytes": 527797280,
+      "license": "Apache 2.0",
+      "languages": [
+        "en", "fr", "de", "it", "es", "pt", "el",
+        "nl", "pl", "zh", "ja", "ko", "vi", "ar"
+      ],
+      "capabilities": {
+        "vocabulary_hints": false,
+        "word_timings": true,
+        "streaming": false
+      },
+      "description": "Fast, accurate dictation in a small download.",
+      "recommended": true,
+      "benchmarks": {
+        "label": "Recommended",
+        "word_errors": 189,
+        "reference_words": 6887,
+        "median_infer_ms": 67
+      }
+    },
+    {
+      "id": "cohere-transcribe-2.0",
+      "kind": "Speech",
+      "name": "Cohere Transcribe 2",
+      "source": {
+        "HuggingFace": {
+          "repo": "handy-computer/cohere-transcribe-2.0-gguf",
+          "revision": "c5ee570b152bafdede71a08da15a10526d889209",
+          "filename": "cohere-transcribe-2.0-Q8_0.gguf"
+        }
+      },
+      "sha256": "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca",
+      "size_bytes": 2352361856,
+      "license": "Apache 2.0",
+      "languages": [
+        "en", "fr", "de", "it", "es", "pt", "el",
+        "nl", "pl", "zh", "ja", "ko", "vi", "ar"
+      ],
+      "capabilities": {
+        "vocabulary_hints": false,
+        "word_timings": true,
+        "streaming": false
+      },
+      "description": "The fewest errors in our English test. A larger download.",
+      "recommended": false,
+      "benchmarks": {
+        "label": "Best accuracy",
+        "word_errors": 169,
+        "reference_words": 6887,
+        "median_infer_ms": 194
+      }
+    },
+    {
+      "id": "parakeet-unified-en-0.6b",
+      "kind": "Speech",
+      "name": "Parakeet Unified English",
+      "source": {
+        "HuggingFace": {
+          "repo": "handy-computer/parakeet-unified-en-0.6b-gguf",
+          "revision": "843b1b175ace04f5a89d379c79e2518c0d065b25",
+          "filename": "parakeet-unified-en-0.6b-Q8_0.gguf"
+        }
+      },
+      "sha256": "4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795",
+      "size_bytes": 731357568,
+      "license": "NVIDIA Open Model License",
+      "languages": ["en"],
+      "capabilities": {
+        "vocabulary_hints": true,
+        "word_timings": true,
+        "streaming": true
+      },
+      "description": "Uses your saved names and terms to recognize English speech.",
+      "recommended": false,
+      "benchmarks": {
+        "label": "Custom vocabulary",
+        "word_errors": 244,
+        "reference_words": 6887,
+        "median_infer_ms": 96
+      }
+    },
+    {
+      "id": "whisper-large-v3-turbo",
+      "kind": "Speech",
+      "name": "Whisper large-v3-turbo",
+      "source": {
+        "HuggingFace": {
+          "repo": "handy-computer/whisper-large-v3-turbo-gguf",
+          "revision": "18ada752005f5fddef499256f9a458d0b37a203a",
+          "filename": "whisper-large-v3-turbo-Q8_0.gguf"
+        }
+      },
+      "sha256": "257aa7ec9121c22c167d5e2c49e3e76b4ba0e6e27ebc13074eba0a80f8190220",
+      "size_bytes": 886381728,
+      "license": "MIT",
+      "languages": [
+        "af", "am", "ar", "as", "az", "ba", "be", "bg", "bn", "bo",
+        "br", "bs", "ca", "cs", "cy", "da", "de", "el", "en", "es",
+        "et", "eu", "fa", "fi", "fo", "fr", "gl", "gu", "haw", "ha",
+        "he", "hi", "hr", "ht", "hu", "hy", "id", "is", "it", "ja",
+        "jw", "ka", "kk", "km", "kn", "ko", "la", "lb", "ln", "lo",
+        "lt", "lv", "mg", "mi", "mk", "ml", "mn", "mr", "ms", "mt",
+        "my", "ne", "nl", "nn", "no", "oc", "pa", "pl", "ps", "pt",
+        "ro", "ru", "sa", "sd", "si", "sk", "sl", "sn", "so", "sq",
+        "sr", "su", "sv", "sw", "ta", "te", "tg", "th", "tk", "tl",
+        "tr", "tt", "uk", "ur", "uz", "vi", "yi", "yo", "yue", "zh"
+      ],
+      "capabilities": {
+        "vocabulary_hints": true,
+        "word_timings": false,
+        "streaming": false
+      },
+      "description": "Recognizes 100 languages, but lacks timing for individual words.",
+      "recommended": false,
+      "benchmarks": {
+        "label": "Most languages",
+        "word_errors": 239,
+        "reference_words": 6887,
+        "median_infer_ms": 301
+      }
+    }
+  ],
+  "llm": [
+    {
+      "id": "qwen2.5-1.5b-instruct-q4_k_m",
+      "kind": "Llm",
+      "name": "Qwen2.5 1.5B Instruct (Q4_K_M)",
+      "source": {
+        "HuggingFace": {
+          "repo": "Qwen/Qwen2.5-1.5B-Instruct-GGUF",
+          "revision": "91cad51170dc346986eccefdc2dd33a9da36ead9",
+          "filename": "qwen2.5-1.5b-instruct-q4_k_m.gguf"
+        }
+      },
+      "sha256": "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
+      "size_bytes": 1117320736,
+      "license": "Apache-2.0",
+      "description": "Fast, lightweight local model for text cleanup and polishing.",
+      "recommended": true
+    },
+    {
+      "id": "qwen3.5-4b-q4_k_m",
+      "kind": "Llm",
+      "name": "Qwen3.5 4B (Q4_K_M)",
+      "source": {
+        "HuggingFace": {
+          "repo": "unsloth/Qwen3.5-4B-GGUF",
+          "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+          "filename": "Qwen3.5-4B-Q4_K_M.gguf"
+        }
+      },
+      "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+      "size_bytes": 2740937888,
+      "license": "Apache-2.0",
+      "description": "Higher-capacity local model for stronger rewrites and custom prompts.",
+      "recommended": false
+    }
+  ]
+}

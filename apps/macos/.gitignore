@@ -1,0 +1,4 @@
+/.build/
+/.audit/
+/Inflect.xcodeproj/
+/Inflect.entitlements

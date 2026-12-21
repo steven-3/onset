@@ -1,0 +1,93 @@
+export PATH := $(HOME)/.cargo/bin:$(PATH)
+# The make that ships with macOS (3.81) runs a simple recipe line without a shell and looks the
+# command up on its own PATH, not the one exported above. Name cargo by its full path so the
+# targets work from a shell that does not have cargo on PATH.
+CARGO ?= $(shell command -v cargo 2>/dev/null || echo $(HOME)/.cargo/bin/cargo)
+INFLECT_HOME ?= $(CURDIR)/target/e2e-home
+INFLECT_MODELS_DIR ?= $(HOME)/Library/Application Support/Inflect/models
+SPIKE_MANIFEST ?= $(CURDIR)/.audit/fixtures/stt/manifest.json
+BENCH_WARM_REPEATS ?= 10
+BENCH_COLD_REPEATS ?= 3
+
+# check-windows lints the Windows build of the crates that need no Windows SDK. It runs nothing.
+# check-windows-wine runs the Windows executables under Wine inside a Linux Lima VM.
+WINE_BIN_DIR ?=
+GATE_TAG ?=
+.PHONY: gate check check-helpers check-windows check-windows-helpers check-windows-tests check-windows-wine windows-cross windows-installer build stt-worker llm-worker fixtures bench bench-quick bench-full apple doctor
+
+check:
+	$(CARGO) fmt --all -- --check
+	$(CARGO) clippy --workspace --all-targets -- -D warnings
+	$(CARGO) test --workspace
+
+# Every check for both apps, one line each. See scripts/gate.sh. The Wine check is skipped, and
+# says so, on a machine without the `onset-wine` VM.
+gate:
+	./scripts/gate.sh "$(GATE_TAG)"
+
+# `check` does not compile the inference code inside the two model helpers. This does. It builds
+# the model runtimes, so the first run takes minutes.
+check-helpers:
+	$(CARGO) clippy -p inflect-stt --features native --all-targets -- -D warnings
+	$(CARGO) clippy -p inflect-llm --features local-llama-worker --all-targets -- -D warnings
+	$(CARGO) test -p inflect-stt --features native
+
+check-windows:
+	./scripts/check-windows.sh
+
+check-windows-helpers:
+	./scripts/check-windows-helpers.sh
+
+check-windows-tests:
+	./scripts/check-windows-tests.sh
+
+windows-cross:
+	./scripts/build-windows-cross.sh
+
+# The Windows setup program, target/windows-cross/Onset-Setup-<version>.exe, built with NSIS
+# (brew install makensis) from the folder windows-cross makes. WINDOWS_BUNDLE names another folder.
+WINDOWS_BUNDLE ?=
+windows-installer:
+	./scripts/build-windows-installer.sh "$(WINDOWS_BUNDLE)"
+
+check-windows-wine:
+	./scripts/check-windows-wine.sh "$(WINE_BIN_DIR)"
+
+stt-worker:
+	$(CARGO) build --release -p inflect-stt --features native --bin inflect-stt-worker
+
+llm-worker:
+	$(CARGO) build --release -p inflect-llm --features local-llama-worker --bin inflect-llm-worker
+
+build: stt-worker llm-worker
+	$(CARGO) build --release --workspace
+
+fixtures:
+	./fixtures/generate.sh
+
+bench: bench-quick
+
+bench-quick: build
+	INFLECT_HOME="$(INFLECT_HOME)" INFLECT_MODELS_DIR="$(INFLECT_MODELS_DIR)" \
+		INFLECT_PASTEBOARD=app.inflect.bench \
+		./target/release/inflect bench fixtures \
+		--session \
+		--warm-repeats "$(BENCH_WARM_REPEATS)" \
+		--cold-repeats "$(BENCH_COLD_REPEATS)" \
+		--report target/e2e-report
+
+bench-full: build
+	INFLECT_HOME="$(INFLECT_HOME)" INFLECT_MODELS_DIR="$(INFLECT_MODELS_DIR)" \
+		INFLECT_PASTEBOARD=app.inflect.bench \
+		./target/release/inflect bench fixtures "$(SPIKE_MANIFEST)" \
+		--session \
+		--warm-repeats "$(BENCH_WARM_REPEATS)" \
+		--cold-repeats "$(BENCH_COLD_REPEATS)" \
+		--report target/e2e-report
+
+doctor:
+	$(CARGO) build --release -p inflect-cli
+	INFLECT_HOME="$(INFLECT_HOME)" ./target/release/inflect doctor
+
+apple:
+	./scripts/build-apple.sh

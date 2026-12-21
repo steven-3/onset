@@ -1,0 +1,120 @@
+# The independent reviewer's 113 everyday dictations (review of d555bdb, smart-formatting-astra.md).
+# Columns: id, judgment, input, expected (Clean mode), also. Vocabulary: NoteSector, heard as "note sector".
+# judgment is the reviewer's: unchanged (the rules left it alone, and must), wrong (the rules changed it
+# and must not), acceptable (a valid conversion, which must still convert), ambiguous (either output).
+# expected '=' means the output must equal the output with smart formatting off. also: a second
+# output that counts as right. In expected, \n is a line break.
+id	judgment	input	expected	also
+E001	unchanged	First of all I need a second opinion.	=	
+E002	unchanged	At first I thought it was a typo and then I looked at the second file.	=	
+E003	unchanged	I missed the first train by a second.	=	
+E004	unchanged	The first time I tried it worked the second time it crashed.	=	
+E005	unchanged	We lost the first game and won the second.	=	
+E006	unchanged	Number one priority is keeping the site online.	=	
+E007	unchanged	We interviewed number one on Monday and number two on Friday.	=	
+E008	wrong	Number one was sold out. Number two was still available.	=	
+E009	unchanged	One more thing before we go.	=	
+E010	unchanged	One of the two questions has no answer.	=	
+E011	unchanged	I have one or two ideas about the new page.	=	
+E012	acceptable	We have two options but one of them costs two hundred dollars.	We have two options but one of them costs $200.	
+E013	wrong	Of those two things one takes about two hours to finish.	=	
+E014	wrong	There are two problems with one account and two with the other.	=	
+E015	wrong	We had two issues on the first day and the second day went fine.	=	
+E016	wrong	The project has two parts and the first one is only two pages long.	=	
+E017	wrong	Here are two things I did the first time that I skipped the second time around.	=	
+E018	unchanged	Um one of us will have to call them.	=	
+E019	unchanged	I need two more minutes and one more coffee.	=	
+E020	unchanged	The number one song last year was number two this year.	=	
+E021	unchanged	Open the first file, then the second file.	=	
+E022	unchanged	Run npm install and check the logs.	=	
+E023	wrong	Run the tests on branch 1. Then repeat on branch 2. Send me the diff.	=	
+E024	wrong	Read issue 1. Then open issue 2. They look related.	=	
+E025	wrong	The kids are 1. My twins turn 2. When is the party?	=	
+E026	wrong	We lost by 1. They won by 2. That was close.	=	
+E027	wrong	Delete the trailing new line.	=	
+E028	wrong	Strip any new line from the response.	=	
+E029	wrong	Don't use new line as the delimiter.	=	
+E030	unchanged	Show me where the new line starts.	=	
+E031	wrong	Our new line ships tomorrow.	=	
+E032	unchanged	Their new line of products launches next week.	=	
+E033	unchanged	We're launching a new line of hats.	=	
+E034	wrong	The parser treats new line as whitespace.	=	
+E035	unchanged	Move to the next line and select it.	=	
+E036	wrong	Read next line out loud.	=	
+E037	wrong	Press next line twice to continue.	=	
+E038	wrong	Go to next paragraph and check the citation.	=	
+E039	wrong	I think our new paragraph needs a transition.	=	
+E040	unchanged	Please review the new paragraph I added to the draft.	=	
+E041	unchanged	That new paragraph was a mistake.	=	
+E042	unchanged	Can you compare each new paragraph with the original?	=	
+E043	wrong	Please don't put new paragraph markers in the output.	=	
+E044	unchanged	Send me a quote for the windows.	=	
+E045	unchanged	To quote the report we're almost done.	=	
+E046	wrong	Can you quote the first paragraph and quote the conclusion too?	=	
+E047	wrong	Please quote the price and quote the tax separately.	=	
+E048	wrong	I need a revised quote for labor and quote for parts.	=	
+E049	unchanged	Did you remember to put the title in quotes?	=	
+E050	wrong	We write in quotes when citing sources.	=	
+E051	wrong	I wrote it in quotes for emphasis.	=	
+E052	wrong	She said it in quotes because it's ironic.	=	
+E053	wrong	Why did you type it in quotation marks again?	=	
+E054	unchanged	He said quote we can meet tomorrow if that works for you.	=	
+E055	unchanged	Don't quote me on that.	=	
+E056	wrong	I said the phrase open quote and then close quote.	=	
+E057	wrong	Use an open parenthesis and a close parenthesis here.	=	
+E058	wrong	It says in quotes that it's optional.	=	
+E059	unchanged	I put the word in quotations so they get the joke.	=	
+E060	unchanged	The flight is three thirty from Seattle.	=	
+E061	unchanged	I counted three thirty packs in the garage.	=	
+E062	unchanged	See you at 3:30 PM on March 2, 2026.	=	
+E063	acceptable	The meeting starts at 11:15 a.m. sharp.	The meeting starts at 11:15 AM sharp.	
+E064	unchanged	My flight leaves at 06:30 and gets in at 08:30.	=	
+E065	wrong	March first to the left and then straight ahead.	=	
+E066	wrong	You may first need to check the logs.	=	
+E067	wrong	You may second the motion now.	=	
+E068	wrong	I may first want to read the contract.	=	
+E069	wrong	The first dollar goes to charity.	=	
+E070	wrong	Save every second dollar for taxes.	=	
+E071	acceptable	The last payment was for twenty five dollars.	The last payment was for $25.	
+E072	unchanged	The four of us each bought one twenty dollar ticket.	=	
+E073	unchanged	I paid with two ten dollar bills.	=	
+E074	wrong	We counted a total of twenty ten dollar bills.	=	
+E075	acceptable	Give me a couple of twenty five dollar gift cards.	Give me a couple of $25 gift cards.	
+E076	wrong	We increased it by twenty ten percent increments.	=	
+E077	acceptable	We can take a ten minute break.	We can take a 10 minute break.	
+E078	unchanged	It's a one second timeout.	=	
+E079	acceptable	It was a twenty second pause.	It was a 20 second pause.	
+E080	unchanged	I have a hundred and one reasons to wait.	=	
+E081	acceptable	I need one hundred and two separate checks.	I need 102 separate checks.	
+E082	acceptable	I have a twenty one year old son.	I have a 21 year old son.	
+E083	unchanged	Give me a high five.	=	
+E084	unchanged	The US team is waiting.	=	
+E085	unchanged	We're doing an A B test on the landing page.	=	
+E086	unchanged	I prefer options A, B and C.	=	
+E087	unchanged	Ask J D if he can make it.	=	
+E088	unchanged	It's still T B D who will run this.	=	
+E089	unchanged	She's based in the U S A now.	=	
+E090	unchanged	Send that to the P M before lunch.	=	
+E091	unchanged	Is the I O S build ready yet?	=	
+E092	unchanged	Grades A through F are supported.	=	
+E093	unchanged	Press C T R L C to cancel.	=	
+E094	unchanged	My daughter is practicing A B C.	=	
+E095	unchanged	Ask Sam S R E about the outage.	=	
+E096	unchanged	Please ask Bob H R about it.	=	
+E097	wrong	Please send the app A P I docs.	=	
+E098	ambiguous	Can you check the web W E B hook?	=	Can you check the web hook?
+E099	unchanged	Install the new AWS S D K today.	=	
+E100	wrong	Ask Dan D N A testing is his specialty.	=	
+E101	unchanged	Is that an iOS I D E issue?	=	
+E102	unchanged	I love the Mac M R I viewer.	=	
+E103	wrong	Show me the raw R A M usage.	=	
+E104	unchanged	Check the new N F T page.	=	
+E105	unchanged	Can you open the tab T S V file?	=	
+E106	ambiguous	Check the old O L D flag.	=	Check the old flag.
+E107	ambiguous	Please use the zip Z I P extension.	=	Please use the zip extension.
+E108	ambiguous	The red R E D light is on.	=	The red light is on.
+E109	unchanged	I see you are online.	=	
+E110	unchanged	I see why you asked.	=	
+E111	unchanged	Let's review note sector with Ana and José.	=	
+E112	unchanged	Please ask 李 about the first draft.	=	
+E113	unchanged	Um, uh, can we check note sector again?	=	

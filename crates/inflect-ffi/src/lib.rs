@@ -1,0 +1,492 @@
+pub mod diagnostics;
+pub mod types;
+
+pub use diagnostics::*;
+pub use types::*;
+
+use inflect_core::{
+    APP_BUNDLE_ID, AppStyles, AudioLevel, DataPaths, DownloadProgress, EngineObserver,
+    EngineStatus, HistoryEntry, HistoryId, HotkeyBinding, InflectError, ModeId, ModelId,
+    PROVIDER_PRESETS, ProviderId, SecretRef, StyleChoice, VocabId,
+};
+use inflect_engine::{Engine, LogMode};
+use std::path::Path;
+use std::sync::Arc;
+
+uniffi::setup_scaffolding!();
+
+#[uniffi::export(callback_interface)]
+pub trait FfiEngineObserver: Send + Sync {
+    fn on_status_changed(&self, status: FfiEngineStatus);
+    fn on_audio_level(&self, level: FfiAudioLevel);
+    fn on_partial_text(&self, text: String);
+    fn on_dictation_finished(&self, entry: FfiHistoryEntry);
+    /// A dictation that was not pasted (see `entry.status`) was saved to History.
+    fn on_dictation_saved(&self, entry: FfiHistoryEntry);
+    /// The style of the dictation under way is known. Once per dictation while app styles are
+    /// on, shortly after the key goes down.
+    fn on_style_chosen(&self, choice: FfiStyleChoice);
+    fn on_download_progress(&self, progress: FfiDownloadProgress);
+    fn on_error(&self, error: FfiError);
+}
+
+struct ObserverBridge(Box<dyn FfiEngineObserver>);
+
+impl EngineObserver for ObserverBridge {
+    fn on_status_changed(&self, status: EngineStatus) {
+        self.0.on_status_changed(status.into());
+    }
+
+    fn on_audio_level(&self, level: AudioLevel) {
+        self.0.on_audio_level(level.into());
+    }
+
+    fn on_partial_text(&self, text: String) {
+        self.0.on_partial_text(text);
+    }
+
+    // The Mac recording bar shows the words while the key is held.
+    fn shows_live_text(&self) -> bool {
+        true
+    }
+
+    fn on_dictation_finished(&self, entry: HistoryEntry) {
+        self.0.on_dictation_finished(entry.into());
+    }
+
+    fn on_dictation_saved(&self, entry: HistoryEntry) {
+        self.0.on_dictation_saved(entry.into());
+    }
+
+    fn on_style_chosen(&self, choice: StyleChoice) {
+        self.0.on_style_chosen(choice.into());
+    }
+
+    fn on_download_progress(&self, progress: DownloadProgress) {
+        self.0.on_download_progress(progress.into());
+    }
+
+    fn on_error(&self, error: InflectError) {
+        self.0.on_error(error.into());
+    }
+}
+
+#[derive(uniffi::Object)]
+pub struct InflectHandle {
+    engine: Engine,
+}
+
+#[uniffi::export]
+impl InflectHandle {
+    #[uniffi::constructor]
+    pub fn new(data_dir: Option<String>) -> Result<Arc<Self>, FfiError> {
+        Self::new_with_models_dir(data_dir, None)
+    }
+
+    #[uniffi::constructor]
+    pub fn new_with_models_dir(
+        data_dir: Option<String>,
+        models_dir: Option<String>,
+    ) -> Result<Arc<Self>, FfiError> {
+        let mut paths = match data_dir {
+            Some(dir) if !dir.trim().is_empty() => DataPaths::from_root(dir),
+            _ => DataPaths::resolve()?,
+        };
+        if let Some(dir) = models_dir
+            && !dir.trim().is_empty()
+        {
+            paths = paths.with_models_dir(dir);
+        }
+        let engine = Engine::new_with_log_mode(paths, LogMode::File)?;
+        Ok(Arc::new(Self { engine }))
+    }
+
+    pub fn start(&self) -> Result<(), FfiError> {
+        self.engine.start()?;
+        Ok(())
+    }
+
+    pub fn stop(&self) -> Result<(), FfiError> {
+        self.engine.stop()?;
+        Ok(())
+    }
+
+    pub fn ensure_hotkey_active(&self) -> Result<(), FfiError> {
+        self.engine.ensure_hotkey_active()?;
+        Ok(())
+    }
+
+    pub fn shutdown(&self) -> Result<(), FfiError> {
+        self.engine.shutdown()?;
+        Ok(())
+    }
+
+    pub fn status(&self) -> FfiEngineStatus {
+        self.engine.status().into()
+    }
+
+    pub fn diagnostics(&self) -> FfiDiagnosticsSnapshot {
+        self.engine.diagnostics().into()
+    }
+
+    pub fn diagnostics_json(&self) -> Result<String, FfiError> {
+        Ok(self.engine.diagnostics_json()?)
+    }
+
+    pub fn log_hotkey_arm_state(&self, state: FfiHotkeyArmState, reason: Option<String>) {
+        self.engine.log_hotkey_arm_state(state.into(), reason);
+    }
+
+    pub fn speech_capabilities(&self) -> FfiModelCapabilities {
+        self.engine.speech_capabilities().into()
+    }
+
+    pub fn set_observer(&self, observer: Option<Box<dyn FfiEngineObserver>>) {
+        let bridged = observer.map(|obs| Arc::new(ObserverBridge(obs)) as Arc<dyn EngineObserver>);
+        self.engine.set_observer(bridged);
+    }
+
+    pub fn settings(&self) -> FfiSettings {
+        self.engine.settings().into()
+    }
+
+    pub fn update_settings(&self, settings: FfiSettings) -> Result<(), FfiError> {
+        self.engine.update_settings(settings.into())?;
+        Ok(())
+    }
+
+    pub fn list_modes(&self) -> Vec<FfiMode> {
+        self.engine
+            .list_modes()
+            .into_iter()
+            .map(Into::into)
+            .collect()
+    }
+
+    pub fn create_mode(&self, mode: FfiMode) -> Result<FfiMode, FfiError> {
+        Ok(self.engine.create_mode(mode.into())?.into())
+    }
+
+    pub fn update_mode(&self, mode: FfiMode) -> Result<FfiMode, FfiError> {
+        Ok(self.engine.update_mode(mode.into())?.into())
+    }
+
+    pub fn delete_mode(&self, id: String) -> Result<(), FfiError> {
+        self.engine.delete_mode(&ModeId::new(id))?;
+        Ok(())
+    }
+
+    pub fn list_vocab(&self) -> Result<Vec<FfiVocabEntry>, FfiError> {
+        Ok(self
+            .engine
+            .list_vocab()?
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+
+    pub fn create_vocab(&self, entry: FfiVocabEntry) -> Result<FfiVocabEntry, FfiError> {
+        Ok(self.engine.create_vocab(entry.into())?.into())
+    }
+
+    pub fn update_vocab(&self, entry: FfiVocabEntry) -> Result<FfiVocabEntry, FfiError> {
+        Ok(self.engine.update_vocab(entry.into())?.into())
+    }
+
+    pub fn delete_vocab(&self, id: String) -> Result<bool, FfiError> {
+        Ok(self.engine.delete_vocab(&VocabId::new(id))?)
+    }
+
+    pub fn learn_from_correction(
+        &self,
+        history_id: String,
+        edited_text: String,
+    ) -> Result<Option<FfiVocabEntry>, FfiError> {
+        Ok(self
+            .engine
+            .learn_from_correction(&HistoryId::new(history_id), &edited_text)?
+            .map(Into::into))
+    }
+
+    pub fn query_history(&self, query: FfiHistoryQuery) -> Result<Vec<FfiHistoryEntry>, FfiError> {
+        Ok(self
+            .engine
+            .query_history(&query.into())?
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+
+    pub fn history_entry(&self, id: String) -> Result<Option<FfiHistoryEntry>, FfiError> {
+        Ok(self
+            .engine
+            .history_entry(&HistoryId::new(id))?
+            .map(Into::into))
+    }
+
+    pub fn delete_history_entry(&self, id: String) -> Result<bool, FfiError> {
+        Ok(self.engine.delete_history_entry(&HistoryId::new(id))?)
+    }
+
+    pub fn clear_history(&self) -> Result<(), FfiError> {
+        self.engine.clear_history()?;
+        Ok(())
+    }
+
+    pub fn set_history_paused(&self, paused: bool) -> Result<(), FfiError> {
+        self.engine.set_history_paused(paused)?;
+        Ok(())
+    }
+
+    pub fn list_models(&self) -> Result<FfiModelList, FfiError> {
+        Ok(self.engine.list_models()?.into())
+    }
+
+    pub fn catalog_models(&self) -> Result<Vec<FfiModelSpec>, FfiError> {
+        Ok(self
+            .engine
+            .catalog_models()?
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+
+    pub fn installed_models(&self) -> Result<Vec<FfiInstalledModel>, FfiError> {
+        Ok(self
+            .engine
+            .installed_models()?
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+
+    pub fn start_model_download(&self, id: String) -> Result<(), FfiError> {
+        self.engine.start_model_download(&ModelId::new(id))?;
+        Ok(())
+    }
+
+    pub fn start_model_spec_download(&self, spec: FfiModelSpec) -> Result<(), FfiError> {
+        self.engine.start_model_spec_download(spec.into())?;
+        Ok(())
+    }
+
+    pub fn cancel_model_download(&self, id: String) -> Result<bool, FfiError> {
+        Ok(self.engine.cancel_model_download(&ModelId::new(id))?)
+    }
+
+    pub fn delete_model(&self, id: String) -> Result<(), FfiError> {
+        self.engine.delete_model(&ModelId::new(id))?;
+        Ok(())
+    }
+
+    pub fn import_local_model(
+        &self,
+        path: String,
+        kind: Option<FfiModelKind>,
+    ) -> Result<FfiInstalledModel, FfiError> {
+        Ok(self
+            .engine
+            .import_local_model(Path::new(&path), kind.map(Into::into))?
+            .into())
+    }
+
+    pub fn model_disk_usage(&self) -> Result<FfiDiskUsage, FfiError> {
+        Ok(self.engine.model_disk_usage()?.into())
+    }
+
+    pub fn lookup_huggingface_model(
+        &self,
+        url_or_ref: String,
+    ) -> Result<FfiHuggingFaceRepo, FfiError> {
+        Ok(self.engine.lookup_huggingface_model(&url_or_ref)?.into())
+    }
+
+    pub fn search_huggingface_models(
+        &self,
+        query: String,
+        limit: u32,
+    ) -> Result<Vec<FfiHuggingFaceSearchResult>, FfiError> {
+        Ok(self
+            .engine
+            .search_huggingface_models(&query, limit as usize)?
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+
+    pub fn inspect_huggingface_candidate(
+        &self,
+        candidate: FfiHuggingFaceCandidate,
+    ) -> Result<FfiGgufInspection, FfiError> {
+        Ok(self
+            .engine
+            .inspect_huggingface_candidate(candidate.into())?
+            .into())
+    }
+
+    pub fn add_huggingface_model(
+        &self,
+        url_or_ref: String,
+        kind: Option<FfiModelKind>,
+    ) -> Result<FfiInstalledModel, FfiError> {
+        Ok(self
+            .engine
+            .add_huggingface_model(&url_or_ref, kind.map(Into::into))?
+            .into())
+    }
+
+    pub fn select_model(&self, id: String) -> Result<(), FfiError> {
+        self.engine.select_model(&ModelId::new(id))?;
+        Ok(())
+    }
+
+    pub fn list_providers(&self) -> Vec<FfiProviderConfig> {
+        self.engine
+            .list_providers()
+            .into_iter()
+            .map(Into::into)
+            .collect()
+    }
+
+    pub fn create_provider(
+        &self,
+        config: FfiProviderConfig,
+    ) -> Result<FfiProviderConfig, FfiError> {
+        Ok(self.engine.create_provider(config.into())?.into())
+    }
+
+    pub fn update_provider(
+        &self,
+        config: FfiProviderConfig,
+    ) -> Result<FfiProviderConfig, FfiError> {
+        Ok(self.engine.update_provider(config.into())?.into())
+    }
+
+    pub fn delete_provider(&self, id: String) -> Result<(), FfiError> {
+        self.engine.delete_provider(&ProviderId::new(id))?;
+        Ok(())
+    }
+
+    pub fn test_provider(&self, id: String) -> Result<FfiConnectionVerdict, FfiError> {
+        Ok(self.engine.test_provider(&ProviderId::new(id))?.into())
+    }
+
+    pub fn set_provider_api_key(&self, key_ref: String, secret: String) -> Result<(), FfiError> {
+        self.engine
+            .set_provider_api_key(&SecretRef::new(key_ref), &secret)?;
+        Ok(())
+    }
+
+    pub fn delete_provider_api_key(&self, key_ref: String) -> Result<(), FfiError> {
+        self.engine
+            .delete_provider_api_key(&SecretRef::new(key_ref))?;
+        Ok(())
+    }
+
+    pub fn has_provider_api_key(&self, key_ref: String) -> Result<bool, FfiError> {
+        Ok(self.engine.has_provider_api_key(&SecretRef::new(key_ref))?)
+    }
+
+    pub fn check_permission(&self, kind: FfiPermissionKind) -> FfiPermissionState {
+        self.engine.check_permission(kind.into()).into()
+    }
+
+    pub fn request_permission(
+        &self,
+        kind: FfiPermissionKind,
+    ) -> Result<FfiPermissionState, FfiError> {
+        Ok(self.engine.request_permission(kind.into())?.into())
+    }
+
+    pub fn open_permission_settings(&self, kind: FfiPermissionKind) -> Result<(), FfiError> {
+        self.engine.open_permission_settings(kind.into())?;
+        Ok(())
+    }
+
+    pub fn list_microphones(&self) -> Result<Vec<FfiAudioDevice>, FfiError> {
+        Ok(self
+            .engine
+            .list_microphones()?
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+
+    pub fn begin_dictation(&self, trigger: FfiRecordingTrigger) -> Result<(), FfiError> {
+        self.engine.begin_dictation(trigger.into())?;
+        Ok(())
+    }
+
+    pub fn end_dictation(&self) -> Result<(), FfiError> {
+        self.engine.end_dictation()?;
+        Ok(())
+    }
+
+    pub fn cancel_dictation(&self) -> Result<(), FfiError> {
+        self.engine.cancel_dictation()?;
+        Ok(())
+    }
+
+    pub fn transcribe_file(
+        &self,
+        wav_path: String,
+        model_id: Option<String>,
+        mode_id: Option<String>,
+    ) -> Result<FfiTranscriptionRun, FfiError> {
+        let model = model_id.map(ModelId::new);
+        let mode = mode_id.map(ModeId::new);
+        Ok(self
+            .engine
+            .transcribe_file(Path::new(&wav_path), model.as_ref(), mode.as_ref())?
+            .into())
+    }
+
+    pub fn polish_text(
+        &self,
+        text: String,
+        mode_id: Option<String>,
+    ) -> Result<FfiPolishRun, FfiError> {
+        let mode = mode_id.map(ModeId::new);
+        Ok(self.engine.polish_text(&text, mode.as_ref(), None)?.into())
+    }
+}
+
+#[uniffi::export]
+pub fn core_version() -> String {
+    env!("CARGO_PKG_VERSION").to_owned()
+}
+
+#[uniffi::export]
+pub fn app_bundle_id() -> String {
+    APP_BUNDLE_ID.to_owned()
+}
+
+/// The built-in app style rules and switch setting for a fresh install.
+#[uniffi::export]
+pub fn default_app_styles() -> FfiAppStyles {
+    AppStyles::default().into()
+}
+
+#[uniffi::export]
+pub fn provider_presets() -> Vec<FfiProviderPreset> {
+    PROVIDER_PRESETS.iter().map(Into::into).collect()
+}
+
+#[uniffi::export]
+pub fn parse_hotkey_binding(input: String) -> Result<FfiHotkeyBinding, FfiError> {
+    HotkeyBinding::parse(&input)
+        .map(Into::into)
+        .map_err(|err| FfiError::Io {
+            message: err.to_string(),
+        })
+}
+
+#[uniffi::export]
+pub fn format_hotkey_binding(binding: FfiHotkeyBinding) -> String {
+    HotkeyBinding::from(binding).to_string()
+}
+
+#[uniffi::export]
+pub fn format_hotkey_symbols(binding: FfiHotkeyBinding) -> String {
+    HotkeyBinding::from(binding).display_symbols()
+}

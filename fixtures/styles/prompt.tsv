@@ -1,0 +1,89 @@
+# The Prompt style set: spoken requests to a coding assistant, modeled on real dictated prompts.
+# Columns: id, input as a recognizer writes it, terms that must survive (' | ' between),
+# fluff the style should remove (' | ' between). Terms compare after lowercasing, expanding n't
+# to not, and dropping punctuation. Frozen: do not edit to fit an output.
+id	input	keep	fluff
+P01	Hey, can you take a look at the login page? It's throwing a 500 error when I submit the form with an empty password.	login page | 500 | submit | empty password	hey | can you
+P02	Okay so I was wondering if you could maybe add a dark mode toggle to the settings screen. It doesn't have to be fancy.	dark mode toggle | settings screen | doesn't have to be fancy	okay so | i was wondering if you could | maybe
+P03	So, um, I think the problem is in the token refresh. Can you check why the refresh token expires after 5 minutes instead of 30?	token refresh | refresh token expires | 5 minutes | 30	um | i think | can you
+P04	Can you please rename the function get user data to fetch user profile and update all the call sites?	rename | get user data | fetch user profile | call sites	can you please
+P05	I need you to make some small edits to the signup wizard. One thing is add support for other countries. And then the second thing is the phone number field should accept a plus sign.	signup wizard | support for other countries | phone number field | plus sign	i need you to
+P06	Yo, so the build is failing on CI with like a linker error. Could you figure out what's going on? I didn't change anything in the Cargo.toml.	build | CI | linker error | didn't change | Cargo.toml	yo | like | could you
+P07	I feel like the dashboard is kind of slow. Maybe we could cache the stats query for like 60 seconds or something.	dashboard | slow | cache the stats query | 60 seconds	i feel like | kind of | maybe | or something
+P08	Can you run the tests with cargo test dash dash release and tell me which ones fail?	tests | cargo test | release | which ones fail	can you
+P09	Hey Claude, quick question. Why does the useEffect in Header.tsx run twice on mount?	useEffect | Header.tsx | twice | mount	hey claude | quick question
+P10	Okay, yeah, I don't think reviewing these migrations should take that long. Just clean them up and fix the number ordering. You don't need to rerun the full end-to-end suite.	migrations | clean them up | fix the number ordering | don't need to rerun | end-to-end suite	okay | yeah
+P11	Could you add a retry to the upload function? Like three retries with a 500 millisecond delay. And don't retry on a 400 error.	retry | upload function | three retries | 500 millisecond delay | don't retry | 400	could you | like
+P12	So basically what I want is when the user clicks export, it should download a CSV of all their leads, not just the ones on the current page.	user clicks export | download a CSV | all their leads | not just the ones on the current page	so basically | what i want is
+P13	I was thinking, maybe we should move the API keys out of the config file and into environment variables. What do you think?	API keys | config file | environment variables	i was thinking | maybe
+P14	Can you update the README? The install section still says to use npm, but we switched to pnpm a while ago.	README | install section | npm | pnpm	can you
+P15	Please make sure the error log includes the search parameters, because right now when a search fails I can't tell what the user actually searched for.	error log | search parameters | search fails | can't tell | searched for	please
+P16	Hmm, let me think. Okay, so delete the old onboarding screens, the ones in src/onboarding/legacy, but keep the welcome screen.	delete | old onboarding screens | src/onboarding/legacy | keep the welcome screen	hmm | let me think | okay so
+P17	Would you mind refactoring the payment service? It's like 900 lines and it's really hard to follow. Split it into smaller modules, but don't change any behavior.	refactoring | payment service | 900 lines | smaller modules | don't change any behavior	would you mind | like
+P18	Hey, so the date picker shows the wrong month in Safari. It works fine in Chrome. Can you fix that?	date picker | wrong month | Safari | Chrome | fix	hey so | can you
+P19	I guess what I'm asking is, can we lazy load the images below the fold so the page loads faster?	lazy load | images below the fold | page loads faster	i guess | what i'm asking is
+P20	Okay, a few things. First, bump the version to 2.4.0. Second, update the changelog. And third, tag the release on main.	version | 2.4.0 | changelog | tag the release | main	okay
+P21	Can you write a script that goes through every markdown file in the docs folder and checks for broken links?	script | every markdown file | docs folder | broken links	can you
+P22	Honestly, the sidebar looks kind of cluttered. Could you remove the recent files section and make the icons a little smaller?	sidebar | cluttered | remove the recent files section | icons | smaller	honestly | kind of | could you
+P23	So I'm getting this error, cannot read property map of undefined, in the orders table. I think the API sometimes returns null instead of an empty array.	cannot read property map of undefined | orders table | API | null | empty array	so | i think
+P24	Please don't touch the database schema. Just change the query in the reports endpoint to filter out deleted rows.	don't touch the database schema | query | reports endpoint | filter out deleted rows	please | just
+P25	I want you to add a flag, dash dash dry run, to the deploy script so it prints what it would do without actually deploying.	flag | dry run | deploy script | prints what it would do | without actually deploying	i want you to
+P26	Could you maybe look into why the memory keeps growing? After like two hours the worker process is using 3 gigabytes.	memory | growing | two hours | worker process | 3 gigabytes	could you maybe | like
+P27	Um, so the webhook from Stripe is failing signature verification. Can you check if we're using the raw body?	webhook | Stripe | signature verification | raw body	um so | can you
+P28	Let's add pagination to the users endpoint. Page size should default to 50 and max out at 200.	pagination | users endpoint | page size | 50 | 200	
+P29	Can you explain what this regex does? The one in validate email. I didn't write it and I have no idea.	regex | validate email | didn't write it	can you
+P30	Wait, actually, not the header, I meant the footer. Change the copyright year in the footer to 2027.	footer | copyright year | 2027	wait | actually
+P31	I need to deploy this by Friday, so can you just make the smallest possible fix for the checkout bug and we'll clean it up later?	Friday | smallest possible fix | checkout bug | clean it up later	can you just
+P32	Hey, quick thing. The notifications email is going out twice. I think the cron job is registered in two places. Can you find where and remove the duplicate?	notifications email | twice | cron job | two places | remove the duplicate	hey | quick thing | i think | can you
+P33	So yeah, basically the mobile layout is broken below 375 pixels. The buttons overflow. Can you make them wrap instead?	mobile layout | 375 pixels | buttons overflow | wrap	so yeah | basically | can you
+P34	Can you convert the class components in the settings folder to function components with hooks? Leave the tests alone for now.	convert | class components | settings folder | function components | hooks | leave the tests alone	can you
+P35	I'm not sure if this is the right approach, but could we store the session in Redis instead of in memory? We have 3 servers now.	session | Redis | in memory | 3 servers	i'm not sure if this is the right approach but | could we
+P36	Please add a loading spinner to the submit button, and disable the button while the request is pending so people can't double submit.	loading spinner | submit button | disable the button | request is pending | can't double submit	please
+P37	Okay, so the thing is, when I run npm run dev, the hot reload doesn't work for CSS files. It works for the TSX files though.	npm run dev | hot reload | doesn't work | CSS files | TSX files	okay so | the thing is
+P38	Can you write unit tests for the parse duration function? Cover hours, minutes, and the case where the input is empty.	unit tests | parse duration | hours | minutes | input is empty	can you
+P39	Could you check the rate limiter? I'm pretty sure it's letting through more than 100 requests per minute per IP.	rate limiter | 100 requests per minute | per IP	could you | i'm pretty sure
+P40	Hi, I'd like you to generate a migration that adds a nullable column called archived at to the projects table.	migration | nullable column | archived at | projects table	hi | i'd like you to
+P41	You know what, just revert the last commit. It broke the staging deploy and I don't have time to debug it right now.	revert the last commit | staging deploy | don't have time	you know what | just
+P42	So I've been looking at the auth module and I think we should, you know, switch from JWT to session cookies. Can you sketch out what that would take?	auth module | JWT | session cookies | what that would take	you know | can you
+P43	Can you make the table sortable by name, date, and status? Default should be newest first.	table sortable | name | date | status | newest first	can you
+P44	Hey, I think there's a typo in the pricing page. It says 19 dollars a month but it should be 29.	typo | pricing page | 19 dollars a month | 29	hey | i think
+P45	Uh, can you find every place where we call console log and replace it with the logger? But not in the scripts folder.	console log | replace it with the logger | not in the scripts folder	uh | can you
+P46	I want the onboarding emails to go out on day 1, day 3, and day 7. Right now they all go out on the same day.	onboarding emails | day 1 | day 3 | day 7 | same day	i want
+P47	Could you, like, optimize the image pipeline? It's taking 40 seconds per batch and I feel like it should be under 10.	optimize | image pipeline | 40 seconds per batch | under 10	could you | like | i feel like
+P48	Okay, so for the A2P wizard, add support for Canada. Users from Canada couldn't finish the address step because the postal code field only accepts 5 digits.	A2P wizard | Canada | couldn't finish | address step | postal code | 5 digits	okay so
+P49	Can you double check that the backup job actually runs at 3 AM? I'm not seeing any backups in the bucket since Tuesday.	backup job | 3 AM | not seeing any backups | bucket | Tuesday	can you
+P50	Please, um, don't change the public API. I just want the internals cleaned up so the parse function isn't 300 lines.	don't change the public API | internals | parse function | 300 lines	please | um | i just want
+P51	Can you set up a GitHub action that runs lint and tests on every pull request to main?	GitHub action | lint | tests | every pull request | main	can you
+P52	So the search is case sensitive and it shouldn't be. Make it case insensitive and also ignore accents, like é should match e.	search | case sensitive | shouldn't be | case insensitive | ignore accents	so
+P53	Hey, can you help me figure out why the Docker image is 2 gigabytes? It should be way smaller. We're using the node 20 base image.	Docker image | 2 gigabytes | smaller | node 20 base image	hey | can you help me
+P54	I was wondering if it's possible to show a preview of the generated site before the user pays. Maybe like a blurred screenshot or something.	preview | generated site | before the user pays | blurred screenshot	i was wondering if it's possible to | maybe | like | or something
+P55	Okay, let's do this. Rename the column user name to username in the database, the API, and the frontend. And write a migration for it.	rename | user name | username | database | API | frontend | migration	okay | let's do this
+P56	Can you look at the flaky test in checkout.spec.ts? It fails maybe one out of five runs.	flaky test | checkout.spec.ts | one out of five runs	can you
+P57	Could you please add keyboard shortcuts? Command K for search and Command N for a new note.	keyboard shortcuts | Command K | search | Command N | new note	could you please
+P58	I think the timeout is too short. Can you bump the request timeout from 5 seconds to 15 seconds, but only for the export endpoint?	request timeout | 5 seconds | 15 seconds | only for the export endpoint	i think | can you
+P59	So, the thing I need is a way to impersonate a user from the admin panel, but it should be logged and it should never work for other admins.	impersonate a user | admin panel | logged | never work for other admins	so | the thing i need is
+P60	Can you check the bundle size? I think we're shipping all of lodash. Import only the functions we use.	bundle size | lodash | import only the functions we use	can you | i think
+P61	Hey, the Slack integration stopped posting messages yesterday around 4 PM. Can you check the logs and see what changed?	Slack integration | stopped posting messages | yesterday | 4 PM | logs | what changed	hey | can you
+P62	Could you add a confirm dialog before deleting a project? It should say how many tasks will be deleted too.	confirm dialog | deleting a project | how many tasks will be deleted	could you
+P63	So I want to add a feature where agencies can invite clients by email, and the client only sees their own sites, nothing else.	agencies | invite clients by email | only sees their own sites | nothing else	so | i want to
+P64	Uh, wait. Before you do that, can you commit what you have so far? Use the message fix date parsing.	commit what you have so far | fix date parsing	uh | wait | can you
+P65	Can you make the API return a 404 instead of a 500 when the project doesn't exist?	API | 404 | 500 | project doesn't exist	can you
+P66	I'd really like the charts to animate when they load, but nothing crazy, maybe like 300 milliseconds.	charts | animate | nothing crazy | 300 milliseconds	i'd really like | maybe like
+P67	Can you go through the codebase and find any hard-coded API URLs? They should all come from the config.	codebase | hard-coded API URLs | config	can you
+P68	Hey, so this is kind of a big one. I need you to add multi-tenant support. Every query needs to filter by the workspace ID. Don't forget the background jobs.	multi-tenant support | every query | filter by the workspace ID | don't forget the background jobs	hey so | kind of | i need you to
+P69	Okay, so first, run the linter and fix whatever it complains about. Then run the tests. If anything fails, don't fix it, just tell me.	run the linter | fix | run the tests | don't fix it | tell me	okay so
+P70	Can you make the toast notifications stay for 5 seconds instead of 2, and let people dismiss them by clicking?	toast notifications | 5 seconds | 2 | dismiss them by clicking	can you
+P71	I don't know why, but the PDF export cuts off the last row of every table. Can you fix it?	PDF export | cuts off the last row | every table | fix	can you
+P72	Could you add type hints to the utils module? We're on Python 3.12 so you can use the new syntax.	type hints | utils module | Python 3.12 | new syntax	could you
+P73	So, like, the user avatar doesn't update after they upload a new one until they refresh. Can you invalidate the cache after upload?	user avatar | doesn't update | upload | refresh | invalidate the cache	so like | can you
+P74	Please write a short summary of what changed in this PR for the release notes, like 3 bullet points max.	summary | what changed | PR | release notes | 3 bullet points max	please | like
+P75	Can you check if we're sending the welcome email twice? Sam said he got two of them this morning.	welcome email | twice | Sam | two of them | this morning	can you
+P76	I need the export to support XLSX, not just CSV. Use the existing column order.	export | XLSX | not just CSV | existing column order	i need
+P77	Hey, can you make the sign in button bigger on mobile? People keep missing it. Like 48 pixels tall at least.	sign in button | bigger | mobile | 48 pixels tall at least	hey | can you | like
+P78	Okay, um, can you add an index on the created at column of the events table? The dashboard query is doing a full scan.	index | created at | events table | dashboard query | full scan	okay | um | can you
+P79	Could you look at the git history and figure out when the dark mode colors changed? I think it was sometime last week.	git history | dark mode colors | changed | last week	could you | i think
+P80	So I need two things. Make the password reset link expire after 1 hour, and send an email when the password actually changes.	password reset link | expire after 1 hour | send an email | password actually changes	so
+P81	Can you, um, make the sidebar collapsible? And remember the state in local storage so it stays collapsed after a reload.	sidebar collapsible | remember the state | local storage | stays collapsed | reload	can you | um
+P82	I was thinking we could use Vercel's 20 dollar plan limits as a reference and set our limits a little lower, since we're not as big.	Vercel | 20 dollar plan limits | reference | a little lower | not as big	i was thinking
+P83	Can you add logging to the queue worker? Log the job ID, how long it took, and whether it failed. Don't log the payload, it has personal data.	logging | queue worker | job ID | how long it took | whether it failed | don't log the payload | personal data	can you
+P84	Hey, just a heads up, the staging database is almost full, like 95 percent. Can you write a script to delete test accounts older than 30 days?	staging database | almost full | 95 percent | script | delete test accounts | older than 30 days	hey | just a heads up | like | can you

@@ -1,0 +1,184 @@
+# Smart formatting fixture. Columns: id, kind, source, input, expected (Clean mode).
+# source: the speech model that wrote the input from a `say` clip (make-inputs.sh), or typed/owner.
+# expected '=' means nothing may change: the output must equal the output with smart formatting off.
+# In expected, \n is a line break. Vocabulary for every case: NoteSector, heard as "note sector".
+id	kind	source	input	expected
+L01	list	cohere	Here's three things you should do. 1. Book the room. 2. Send the invite. 3. Order lunch.	Here's three things you should do:\n1. Book the room\n2. Send the invite\n3. Order lunch
+L02	list	parakeet	Here's three things you should do. 1. Book the room. 2. Send the invite. 3. Order lunch.	Here's three things you should do:\n1. Book the room\n2. Send the invite\n3. Order lunch
+L03	list	cohere	Okay, here's three things that you should do. 1. Update the docs. 2. Run the tests. 3. Ship it.	Okay, here's three things that you should do:\n1. Update the docs\n2. Run the tests\n3. Ship it
+L04	list	cohere	First, book the room. Second, send the invite. Third, order lunch.	1. Book the room\n2. Send the invite\n3. Order lunch
+L05	list	parakeet	First, we fix the login bug. Second, we update the pricing page. Third, we email the beta users.	1. We fix the login bug\n2. We update the pricing page\n3. We email the beta users
+L06	list	cohere	Number one, backup the database. Number two, run the migration. Number three, check the logs.	1. Backup the database\n2. Run the migration\n3. Check the logs
+L07	list	parakeet	Number 1. Backup the database. Number 2. Run the migration. Number 3. Check the logs.	1. Backup the database\n2. Run the migration\n3. Check the logs
+L08	list	cohere	Okay, so here are the steps 1. Open the app 2. Click settings 3. Turn on sync.	Okay, so here are the steps:\n1. Open the app\n2. Click settings\n3. Turn on sync
+L09	list	parakeet	Okay three things one we ship it two we test it three we celebrate.	Okay three things:\n1. We ship it\n2. We test it\n3. We celebrate
+L10	list	cohere	We need three things. One, a venue. Two, a date. Three, a budget. Let me know by Friday.	We need three things:\n1. A venue\n2. A date\n3. A budget\n\nLet me know by Friday.
+L11	list	cohere	Um, so there are two options. One, we, uh, delay the launch. Two, we cut the feature.	So there are two options:\n1. We delay the launch\n2. We cut the feature
+L12	list	cohere	Two things. First, the build is broken. Second, the tests are slow.	Two things:\n1. The build is broken\n2. The tests are slow
+L13	list	parakeet	Firstly, we fix the bug. Secondly, we write the test. Thirdly, we ship	1. We fix the bug\n2. We write the test\n3. We ship
+L14	list	cohere	The agenda has four parts. One, introductions. Two, the roadmap. Three, the budget. Four, questions.	The agenda has four parts:\n1. Introductions\n2. The roadmap\n3. The budget\n4. Questions
+L15	list	cohere	My reasons are simple. 1. It's cheaper. 2. It's faster. 3. The team already knows it.	My reasons are simple:\n1. It's cheaper\n2. It's faster\n3. The team already knows it
+L16	list	cohere	For the trip, pack these. One, your passport. Two, a charger. Three, some cash.	For the trip, pack these:\n1. Your passport\n2. A charger\n3. Some cash
+L17	list	parakeet	To set it up, 1. Install a app, 2. Sign in, 3. Pick a model.	To set it up:\n1. Install a app\n2. Sign in\n3. Pick a model
+L18	list	cohere	So the plan is first we talk to legal second we draft the contract third we sign it.	So the plan is:\n1. We talk to legal\n2. We draft the contract\n3. We sign it
+L19	list	cohere	Here are the action items. Number one, Sam sends the deck. Number two, Priya books the venue.	Here are the action items:\n1. Sam sends the deck\n2. Priya books the venue
+L20	list	cohere	Three things to remember. 1. Be on time. 2. Bring your laptop. 3. Have fun. Thanks everyone.	Three things to remember:\n1. Be on time\n2. Bring your laptop\n3. Have fun\n\nThanks everyone.
+L21	list	parakeet	Three things to remember. 1. Be on time. 2. Bring your laptop. 3. Have fun. Thanks everyone.	Three things to remember:\n1. Be on time\n2. Bring your laptop\n3. Have fun\n\nThanks everyone.
+L22	list	cohere	Here's what I need from you. First, the final numbers. Second, the slide deck. And third, a short summary.	Here's what I need from you:\n1. The final numbers\n2. The slide deck\n3. A short summary
+L23	list	cohere	Two steps. One, open Note Sector. Two, check the crawl errors.	Two steps:\n1. Open NoteSector\n2. Check the crawl errors
+L24	list	cohere	Um, okay, here's three things that you should do one call the vendor, two ask about pricing, three get it in writing.	Okay, here's three things that you should do:\n1. Call the vendor\n2. Ask about pricing\n3. Get it in writing
+L25	list	parakeet	Before we ship, two things. One, update the change log. Two, tag the release.	Before we ship, two things:\n1. Update the change log\n2. Tag the release
+L26	list	cohere	There are two problems. Number one, the app is slow. Number two, it crashes on launch.	There are two problems:\n1. The app is slow\n2. It crashes on launch
+L27	list	parakeet	Here's my list. One, milk. Two, eggs. Three, bread	Here's my list:\n1. Milk\n2. Eggs\n3. Bread
+L28	list	cohere	I have three questions. First, when do we launch? Second, who owns support? Third, what's the budget?	I have three questions:\n1. When do we launch?\n2. Who owns support?\n3. What's the budget?
+L29	list	cohere	So, two things for tomorrow. One, call the bank. Two, pick up the dry cleaning.	So, two things for tomorrow:\n1. Call the bank\n2. Pick up the dry cleaning
+L30	list	typed	So the plan is first we book the room second we send the invite and third we order lunch.	So the plan is:\n1. We book the room\n2. We send the invite\n3. We order lunch
+LN01	negative	cohere	One of those things you just have to accept.	=
+LN02	negative	cohere	I have one dog and two cats and three fish.	=
+LN03	negative	cohere	One day we'll look back on this and laugh.	=
+LN04	negative	cohere	First, we need to talk about the budget.	=
+LN05	negative	cohere	The first thing I did was call her, and the second thing was send an email.	=
+LN06	negative	cohere	Count with me, one, two, three, go.	=
+LN07	negative	parakeet	We have two options and one of them is bad.	=
+LN08	negative	cohere	It was number one on the charts for two weeks.	=
+LN09	negative	cohere	First come, first served.	=
+LN10	negative	cohere	Version 2 is better than version 1.	=
+LN11	negative	cohere	Firstly, I want to thank everyone for coming tonight.	=
+LN12	negative	parakeet	At first I thought it was fine, but on second thought it was not.	=
+LN13	negative	cohere	I need one more day and two more people.	=
+N01	number	cohere	Let's meet at 3:30 p.m. on March 21.	Let's meet at 3:30 PM on March 21.
+N02	number	parakeet	Let's meet at 3.30pm on March 21.	Let's meet at 3:30 PM on March 21.
+N03	number	cohere	The call is at 9am tomorrow.	The call is at 9 AM tomorrow.
+N04	negative	parakeet	The call is at 9 of tomorrow.	=
+N05	number	cohere	Dinner is at 7.30 p.m. on Friday.	Dinner is at 7:30 PM on Friday.
+N06	number	parakeet	Can we push it to 4.15 p.m.	Can we push it to 4:15 PM.
+N07	negative	cohere	It costs $25.	=
+N08	negative	cohere	we grew 50% this year.	=
+N09	negative	parakeet	The deadline is March 21, 2026	=
+N10	negative	cohere	It takes about 45 minutes.	=
+N11	negative	parakeet	Upgrade to version 2.5	=
+N12	negative	cohere	The budget is $10,000.	=
+N13	negative	parakeet	The flight leaves at 11.45m.	=
+N14	number	cohere	Let's do lunch at 12.30 p.m.	Let's do lunch at 12:30 PM.
+N15	number	parakeet	Doors open at 6 p.m. sharp.	Doors open at 6 PM sharp.
+NT01	number	typed	it costs twenty five dollars	It costs $25
+NT02	number	typed	we grew fifty percent this year	We grew 50% this year
+NT03	number	typed	the deadline is march twenty first two thousand twenty six	The deadline is March 21, 2026
+NT04	number	typed	i have three hundred and forty two emails	I have 342 emails
+NT05	number	typed	we need twelve chairs and fifteen tables	We need 12 chairs and 15 tables
+NT06	number	typed	it takes about forty five minutes	It takes about 45 minutes
+NT07	number	typed	upgrade to version two point five	Upgrade to version 2.5
+NT08	number	typed	we shipped it in twenty twenty four	We shipped it in 2024
+NT09	number	typed	the budget is ten thousand dollars	The budget is $10,000
+NT10	number	typed	call me at three thirty pm	Call me at 3:30 PM
+NT11	number	typed	back in nineteen ninety nine we had dial up	Back in 1999 we had dial up
+NT12	number	typed	We hit 50 percent of the goal.	We hit 50% of the goal.
+NT13	number	typed	The meeting is at 5 pm.	The meeting is at 5 PM.
+NT14	number	typed	Send me the first twenty pages.	Send me the first 20 pages.
+NT15	number	typed	The meeting is on the twenty third.	The meeting is on the 23rd.
+NT16	number	typed	It's about five percent.	It's about 5%.
+NT17	number	typed	Tickets are thirty dollars each.	Tickets are $30 each.
+NN01	negative	cohere	One of us has to read them.	=
+NN02	negative	cohere	I need a couple of minutes to think.	=
+NN03	negative	cohere	That's the one thing I forgot.	=
+NN04	negative	cohere	We talked for two hours about it.	=
+NN05	negative	parakeet	Give me five minutes	=
+NN06	negative	cohere	It's a one-on-one meeting.	=
+NN07	negative	cohere	No one showed up to the party.	=
+NN08	negative	cohere	It costs $25.50.	=
+NN09	negative	cohere	we grew 50% in 2026.	=
+NN10	negative	parakeet	At that point five people left.	=
+NN11	negative	cohere	Thousands of people came to the show.	=
+NTN01	negative	typed	a hundred times better	=
+NTN02	negative	typed	she's in her twenties	=
+NTN03	negative	typed	we need a dozen eggs and one of the big pans	=
+NTN04	negative	typed	I'll be there in a second.	=
+NTN05	negative	typed	They won the first round and lost the second.	=
+C01	command	cohere	He said in quotations ship it, and then left.	He said "ship it", and then left.
+C02	command	parakeet	He said in quotations ship it, and then left.	He said "ship it", and then left.
+C03	command	cohere	Tell them quote we are not ready and quote and move on.	Tell them "we are not ready" and move on.
+C04	command	parakeet	seldom quote we are not ready and quote and move on.	Seldom "we are not ready" and move on.
+C05	command	cohere	The sign said open quote closed for lunch close quote.	The sign said "closed for lunch".
+C06	command	cohere	Thanks for the update. New paragraph. The next step is the review.	Thanks for the update.\n\nThe next step is the review.
+C07	command	parakeet	Thanks for the update. New paragraph. The next step is the review.	Thanks for the update.\n\nThe next step is the review.
+C08	command	cohere	Dear Sam, new line, thanks for coming yesterday.	Dear Sam,\nThanks for coming yesterday.
+C09	command	cohere	Add the verbose flag, open paren, optional, close paren, to the command.	Add the verbose flag (optional) to the command.
+C10	negative	cohere	I could say in quotations maybe and see what happens.	=
+C11	command	cohere	Her reply was, quote, sounds good, end quote.	Her reply was "sounds good".
+C12	command	cohere	First line done, new line, second line here.	First line done\nSecond line here.
+C13	command	parakeet	Call it quote Project Falcon unquote for now.	Call it "Project Falcon" for now.
+C14	command	cohere	The error says quote file not found unquote.	The error says "file not found".
+C15	command	cohere	Best, new line, Sam.	Best,\nSam.
+C16	command	cohere	And then in quotes we'll see end quote and that was it.	And then "we'll see" and that was it.
+C17	command	parakeet	The subject line should be quote quick question unquote.	The subject line should be "quick question".
+C18	command	cohere	Put this at the top, new paragraph, then the summary goes here.	Put this at the top\n\nThen the summary goes here.
+C19	command	parakeet	She wrote quote See you soon unquote at the bottom	She wrote "See you soon" at the bottom
+C20	negative	cohere	Hi team, a new paragraph. The launch moves to Monday.	=
+CN01	negative	cohere	Can you get me a quote for the new roof?	=
+CN02	negative	cohere	That's my favorite quote from the book.	=
+CN03	negative	cohere	was the title and quotes.	=
+CN04	negative	cohere	We need a new line of credit.	=
+CN05	negative	parakeet	Our new line of products launches Monday.	=
+CN06	negative	cohere	Start a new paragraph whenever the topic changes.	=
+CN07	negative	cohere	I will quote you on that.	=
+CN08	negative	cohere	He's a quote-unquote expert.	=
+CN09	negative	cohere	The closing parenthesis is missing.	=
+CN10	negative	parakeet	Let me quote the contract directly	=
+CN11	negative	cohere	The word was in quotes in the original email.	=
+S01	spelling	cohere	Send it to Caitlin. K A I T L Y N.	Send it to Kaitlyn.
+S02	spelling	parakeet	Send it to Caitlin, K, A, I, T, L, Y, N	Send it to Kaitlyn
+S03	spelling	cohere	I wrote comma. C-O-M-A.	I wrote coma.
+S04	spelling	parakeet	I wrote comma C O M A.	I wrote coma.
+S05	spelling	cohere	His name is John, J-O-N.	His name is Jon.
+S06	spelling	cohere	Use the word cash, spelled C-A-C-H-E, in the title.	Use the word cache in the title.
+S07	spelling	cohere	Email Michaela. That's M-I-K-A-E-L-A.	Email Mikaela.
+S08	spelling	cohere	My last name is Guyan, N-G-U-Y-E-N.	My last name is Nguyen.
+S09	spelling	cohere	I like the word comma, C-O-M-A.	I like the word coma.
+S10	negative	parakeet	Her name is Anne, An N.	=
+S11	spelling	cohere	The client is Sean, S-E-A-N, from the Boston office.	The client is Sean from the Boston office.
+S12	negative	cohere	Book a table at Nobu, Nobu, for aid.	=
+S13	spelling	cohere	Ask Siobhan, S-I-O-B-H-A-N, about it.	Ask Siobhan about it.
+S14	spelling	parakeet	The product is called Zapir, Z-A-P-I-E-R.	The product is called Zapier.
+S15	spelling	cohere	Send the invoice to Jeff, G-E-O-F-F.	Send the invoice to Geoff.
+S16	spelling	cohere	Our new hire is IFA, AOIFE.	Our new hire is Aoife.
+S17	spelling	parakeet	The town is Worcester, W-O-R-C-E-S-T-E-R.	The town is Worcester.
+S18	spelling	cohere	Ping Kristen, K-R-I-S-T-E-N, about the launch.	Ping Kristen about the launch.
+S19	spelling	parakeet	His name is John, J-O-N.	His name is Jon.
+S20	spelling	cohere	The company is called Note Sector, N-O-T-E-S-E-C-T-O-R.	The company is called NoteSector.
+S21	spelling	owner	I wrote comma, C O M A, in my notes.	I wrote coma in my notes.
+S22	spelling	typed	so the word is comma see oh em ay not the punctuation	So the word is coma not the punctuation
+S23	spelling	typed	send the file to kaitlyn k a i t l y n by friday	Send the file to kaitlyn by friday
+S24	spelling	typed	Send it to Caitlin K-A-I-T-L-Y-N by Friday.	Send it to Kaitlyn by Friday.
+S25	spelling	cohere	Invite Tebow, T-H-I-B-A-U-L-T, to the call.	Invite Thibault to the call.
+S26	spelling	cohere	The street is Dunsmuir, D-U-N-S-M-U-I-R.	The street is Dunsmuir.
+S27	spelling	cohere	Her name is Catherine, K-A-T-H-R-Y-N.	Her name is Kathryn.
+S28	spelling	cohere	Add Bryony, B-R-Y-O-N-Y, on the post.	Add Bryony on the post.
+SN01	negative	cohere	Plan A is better than Plan B.	=
+SN02	negative	cohere	We need an ABSS for the new page.	=
+SN03	negative	cohere	The US team won the game.	=
+SN04	negative	cohere	I got an A in math and a B in art.	=
+SN05	negative	parakeet	Press Ctrl C and then Ctrl V.	=
+SN06	negative	cohere	Grades go A, B, C, D, F.	=
+SN07	negative	cohere	Vitamin B and vitamin C are good for you.	=
+SN08	negative	cohere	Rose A through F are reserved.	=
+SN09	negative	parakeet	His initials are JRR	=
+SN10	negative	cohere	The DNA test came back positive.	=
+SN11	negative	cohere	API 95 North	=
+G01	negative	typed	Uno, dos, tres. Primero, compra el pan. Segundo, lava los platos.	=
+G02	negative	typed	Il a dit un, deux, trois, et puis il est parti.	=
+G03	negative	typed	我们有三个选项。一，开会。二，写代码。三，发布。	=
+G04	negative	typed	一つ目は会議、二つ目はコードです。	=
+G05	negative	typed	Erstens kaufen wir Brot. Zweitens waschen wir ab.	=
+G06	negative	typed	Se llama Ana, A N A.	=
+W01	negative	owner	if I'm like saying like, okay, here's three things that you should do, one, and I say blah, blah, blah, blah, then it should, actually write like one dot blah, blah, blah not like in a sentence.	=
+W02	negative	owner	And then if I'm saying like a number, obviously you should make it a number unless it's a different context, obviously be intelligent.	=
+W03	negative	owner	If I'm saying like I could say like in quotations maybe and it puts quotes around something	=
+W04	negative	owner	sometimes one thing I'll do with dictation is I'll say like a word, and then I'll think that AI doesn't know what I'm saying or the dictation doesn't know, so I'll like literally spell it out	=
+W05	negative	owner	then it knows to write out comma as C O M A because I just clarified what to say	=
+W06	negative	owner	if I said like, comma and then I'm like C O M A, right then it knows	=
+O01	negative	cohere	Update the landing page, but keep the checkout flow exactly as it is.	=
+O02	negative	cohere	Um, I think we should, like, refactor the audio ring buffer first, you know, before adding streaming.	=
+O03	negative	cohere	Open NoteSector and check the crawl errors on the staging domain right now.	=
+O04	negative	cohere	Can you send me the notes from yesterday's meeting?	=
+O05	negative	parakeet	I think the new design looks great, but the font is a bit small.	=
+O06	negative	cohere	We should probably wait until the numbers come in before deciding.	=

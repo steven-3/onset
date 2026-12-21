@@ -1,0 +1,141 @@
+id	kind	model	voice	rate	script
+L01	list	cohere	Samantha	180	Here's three things you should do. One, book the room. Two, send the invite. Three, order lunch.
+L02	list	parakeet	Samantha	180	Here's three things you should do. One, book the room. Two, send the invite. Three, order lunch.
+L03	list	cohere	Eddy (English (US))	190	Okay, here's three things that you should do. One, update the docs. Two, run the tests. Three, ship it.
+L04	list	cohere	Samantha	200	First, book the room. Second, send the invite. Third, order lunch.
+L05	list	parakeet	Eddy (English (US))	190	First, we fix the login bug. Second, we update the pricing page. Third, we email the beta users.
+L06	list	cohere	Flo (English (US))	180	Number one, back up the database. Number two, run the migration. Number three, check the logs.
+L07	list	parakeet	Samantha	180	Number one, back up the database. Number two, run the migration. Number three, check the logs.
+L08	list	cohere	Samantha	210	okay so here are the steps one open the app two click settings three turn on sync
+L09	list	parakeet	Eddy (English (US))	200	okay three things one we ship it two we test it three we celebrate
+L10	list	cohere	Eddy (English (US))	180	We need three things. One, a venue. Two, a date. Three, a budget. Let me know by Friday.
+L11	list	cohere	Samantha	190	Um, so there are two options. One, we, uh, delay the launch. Two, we cut the feature.
+L12	list	cohere	Flo (English (US))	190	Two things. First, the build is broken. Second, the tests are slow.
+L13	list	parakeet	Samantha	190	Firstly, we fix the bug. Secondly, we write the test. Thirdly, we ship.
+L14	list	cohere	Samantha	185	The agenda has four parts. One, introductions. Two, the roadmap. Three, the budget. Four, questions.
+L15	list	cohere	Eddy (English (US))	200	My reasons are simple. One, it's cheaper. Two, it's faster. Three, the team already knows it.
+L16	list	cohere	Flo (English (US))	180	For the trip, pack these. One, your passport. Two, a charger. Three, some cash.
+L17	list	parakeet	Flo (English (US))	200	To set it up, one, install the app, two, sign in, three, pick a model.
+L18	list	cohere	Samantha	220	so the plan is first we talk to legal second we draft the contract third we sign it
+L19	list	cohere	Eddy (English (US))	190	Here are the action items. Number one, Sam sends the deck. Number two, Priya books the venue.
+L20	list	cohere	Samantha	190	Three things to remember. One, be on time. Two, bring your laptop. Three, have fun. Thanks everyone.
+L21	list	parakeet	Samantha	190	Three things to remember. One, be on time. Two, bring your laptop. Three, have fun. Thanks everyone.
+L22	list	cohere	Flo (English (US))	185	Here's what I need from you. First, the final numbers. Second, the slide deck. And third, a short summary.
+L23	list	cohere	Samantha	190	Two steps. One, open note sector. Two, check the crawl errors.
+L24	list	cohere	Eddy (English (US))	200	um okay here's three things that you should do one call the vendor two ask about pricing three get it in writing
+L25	list	parakeet	Samantha	185	Before we ship, two things. One, update the changelog. Two, tag the release.
+LN01	negative	cohere	Samantha	190	One of those things you just have to accept.
+LN02	negative	cohere	Eddy (English (US))	190	I have one dog and two cats and three fish.
+LN03	negative	cohere	Flo (English (US))	190	One day we'll look back on this and laugh.
+LN04	negative	cohere	Samantha	190	First, we need to talk about the budget.
+LN05	negative	cohere	Eddy (English (US))	190	The first thing I did was call her, and the second thing was send an email.
+LN06	negative	cohere	Samantha	190	Count with me, one, two, three, go.
+LN07	negative	parakeet	Samantha	190	We have two options and one of them is bad.
+LN08	negative	cohere	Flo (English (US))	190	It was number one on the charts for two weeks.
+LN09	negative	cohere	Samantha	190	First come, first served.
+LN10	negative	cohere	Eddy (English (US))	190	Version two is better than version one.
+LN11	negative	cohere	Samantha	190	Firstly, I want to thank everyone for coming tonight.
+LN12	negative	parakeet	Flo (English (US))	190	At first I thought it was fine, but on second thought it was not.
+LN13	negative	cohere	Samantha	190	I need one more day and two more people.
+N01	number	cohere	Samantha	185	Let's meet at three thirty PM on March twenty first.
+N02	number	parakeet	Samantha	185	Let's meet at three thirty PM on March twenty first.
+N03	number	cohere	Eddy (English (US))	190	The call is at nine AM tomorrow.
+N04	number	parakeet	Eddy (English (US))	190	The call is at nine AM tomorrow.
+N05	number	cohere	Flo (English (US))	190	Dinner is at seven thirty PM on Friday.
+N06	number	parakeet	Flo (English (US))	190	Can we push it to four fifteen PM?
+N07	number	cohere	Samantha	190	It costs twenty five dollars.
+N08	number	cohere	Eddy (English (US))	190	We grew fifty percent this year.
+N09	number	parakeet	Samantha	190	The deadline is March twenty first, two thousand twenty six.
+N10	number	cohere	Flo (English (US))	190	It takes about forty five minutes.
+N11	number	parakeet	Eddy (English (US))	190	Upgrade to version two point five.
+N12	number	cohere	Samantha	190	The budget is ten thousand dollars.
+NN01	negative	cohere	Samantha	190	One of us has to read them.
+NN02	negative	cohere	Eddy (English (US))	190	I need a couple of minutes to think.
+NN03	negative	cohere	Flo (English (US))	190	That's the one thing I forgot.
+NN04	negative	cohere	Samantha	190	We talked for two hours about it.
+NN05	negative	parakeet	Eddy (English (US))	190	Give me five minutes.
+NN06	negative	cohere	Samantha	190	It's a one-on-one meeting.
+NN07	negative	cohere	Flo (English (US))	190	No one showed up to the party.
+NN08	negative	cohere	Samantha	190	It costs twenty five dollars and fifty cents.
+NN09	negative	cohere	Eddy (English (US))	190	We grew fifty percent in two thousand twenty six.
+NN10	negative	parakeet	Samantha	190	At that point five people left.
+NN11	negative	cohere	Flo (English (US))	190	Thousands of people came to the show.
+C01	command	cohere	Samantha	185	He said in quotations ship it, and then left.
+C02	command	parakeet	Samantha	185	He said in quotations ship it, and then left.
+C03	command	cohere	Eddy (English (US))	190	Tell them quote we are not ready unquote and move on.
+C04	command	parakeet	Eddy (English (US))	190	Tell them quote we are not ready unquote and move on.
+C05	command	cohere	Flo (English (US))	190	The sign said open quote closed for lunch close quote.
+C06	command	cohere	Samantha	190	Thanks for the update. New paragraph. The next step is the review.
+C07	command	parakeet	Samantha	190	Thanks for the update. New paragraph. The next step is the review.
+C08	command	cohere	Eddy (English (US))	190	Dear Sam, new line, thanks for coming yesterday.
+C09	command	cohere	Samantha	190	Add the verbose flag, open paren, optional, close paren, to the command.
+C10	command	cohere	Flo (English (US))	190	I could say in quotations maybe and see what happens.
+C11	command	cohere	Samantha	190	Her reply was quote sounds good end quote.
+C12	command	cohere	Eddy (English (US))	190	First line done. New line. Second line here.
+C13	command	parakeet	Flo (English (US))	190	Call it quote project falcon unquote for now.
+C14	command	cohere	Samantha	190	The error says quote file not found unquote.
+C15	command	cohere	Flo (English (US))	190	Best, new line, Sam.
+C16	command	cohere	Eddy (English (US))	200	and then in quotes we'll see end quote and that was it
+C17	command	parakeet	Samantha	190	The subject line should be quote quick question unquote.
+CN01	negative	cohere	Samantha	190	Can you get me a quote for the new roof?
+CN02	negative	cohere	Eddy (English (US))	190	That's my favorite quote from the book.
+CN03	negative	cohere	Flo (English (US))	190	Put the title in quotes.
+CN04	negative	cohere	Samantha	190	We need a new line of credit.
+CN05	negative	parakeet	Eddy (English (US))	190	Our new line of products launches Monday.
+CN06	negative	cohere	Samantha	190	Start a new paragraph whenever the topic changes.
+CN07	negative	cohere	Flo (English (US))	190	I'll quote you on that.
+CN08	negative	cohere	Samantha	190	He's a quote unquote expert.
+CN09	negative	cohere	Eddy (English (US))	190	The closing parenthesis is missing.
+CN10	negative	parakeet	Samantha	190	Let me quote the contract directly.
+CN11	negative	cohere	Flo (English (US))	190	The word was in quotes in the original email.
+S01	spelling	cohere	Samantha	180	Send it to Kaitlyn, K, A, I, T, L, Y, N.
+S02	spelling	parakeet	Samantha	180	Send it to Kaitlyn, K, A, I, T, L, Y, N.
+S03	spelling	cohere	Eddy (English (US))	180	I wrote comma. C, O, M, A.
+S04	spelling	parakeet	Eddy (English (US))	180	I wrote comma. C, O, M, A.
+S05	spelling	cohere	Samantha	180	His name is Jon. J. O. N.
+S06	spelling	cohere	Flo (English (US))	180	Use the word cache, spelled C A C H E, in the title.
+S07	spelling	cohere	Samantha	180	Email Mikaela. That's M I K A E L A.
+S08	spelling	cohere	Eddy (English (US))	180	My last name is Nguyen, N G U Y E N.
+S09	spelling	cohere	Samantha	180	I like the word comma, C O M A.
+S10	spelling	parakeet	Flo (English (US))	180	Her name is Ann, A N N.
+S11	spelling	cohere	Eddy (English (US))	180	The client is Sean, S E A N, from the Boston office.
+S12	spelling	cohere	Samantha	180	Book a table at Nobu, N O B U, for eight.
+S13	spelling	cohere	Flo (English (US))	180	Ask Siobhan, S I O B H A N, about it.
+S14	spelling	parakeet	Samantha	180	The product is called Zapier, Z A P I E R.
+S15	spelling	cohere	Eddy (English (US))	180	Send the invoice to Geoff, G E O F F.
+S16	spelling	cohere	Samantha	180	Our new hire is Aoife, A O I F E.
+S17	spelling	parakeet	Eddy (English (US))	180	The town is Worcester, W O R C E S T E R.
+S18	spelling	cohere	Flo (English (US))	180	Ping Kristen, K R I S T E N, about the launch.
+S19	spelling	parakeet	Samantha	180	His name is Jon. J. O. N.
+S20	spelling	cohere	Samantha	180	The company is called note sector, N O T E S E C T O R.
+SN01	negative	cohere	Samantha	190	Plan A is better than plan B.
+SN02	negative	cohere	Eddy (English (US))	190	We need an A B test for the new page.
+SN03	negative	cohere	Flo (English (US))	190	The U S team won the game.
+SN04	negative	cohere	Samantha	190	I got an A in math and a B in art.
+SN05	negative	parakeet	Eddy (English (US))	190	Press control C and then control V.
+SN06	negative	cohere	Samantha	190	Grades go A, B, C, D, F.
+SN07	negative	cohere	Flo (English (US))	190	Vitamin B and vitamin C are good for you.
+SN08	negative	cohere	Samantha	190	Rows A through F are reserved.
+SN09	negative	parakeet	Eddy (English (US))	190	His initials are J R R.
+SN10	negative	cohere	Samantha	190	The D N A test came back positive.
+SN11	negative	cohere	Eddy (English (US))	190	Take the I ninety five north.
+O01	negative	cohere	Samantha	185	Update the landing page, but keep the checkout flow exactly as it is.
+O02	negative	cohere	Samantha	200	Um, I think we should, like, refactor the audio ring buffer first, you know, before adding streaming.
+O03	negative	cohere	Eddy (English (US))	270	Open note sector and check the crawl errors on the staging domain right now.
+O04	negative	cohere	Flo (English (US))	190	Can you send me the notes from yesterday's meeting?
+O05	negative	parakeet	Samantha	190	I think the new design looks great, but the font is a bit small.
+O06	negative	cohere	Eddy (English (US))	190	We should probably wait until the numbers come in before deciding.
+L26	list	cohere	Samantha	190	There are two problems. Number one, the app is slow. Number two, it crashes on launch.
+L27	list	parakeet	Eddy (English (US))	190	Here's my list. One, milk. Two, eggs. Three, bread.
+L28	list	cohere	Flo (English (US))	200	I have three questions. First, when do we launch? Second, who owns support? Third, what's the budget?
+L29	list	cohere	Samantha	190	So two things for tomorrow. One, call the bank. Two, pick up the dry cleaning.
+C18	command	cohere	Eddy (English (US))	190	Put this at the top, new paragraph, then the summary goes here.
+C19	command	parakeet	Samantha	190	She wrote quote see you soon unquote at the bottom.
+C20	command	cohere	Flo (English (US))	190	Hi team, new paragraph, the launch moved to Monday.
+S25	spelling	cohere	Samantha	180	Invite Thibault, T H I B A U L T, to the call.
+S26	spelling	cohere	Eddy (English (US))	180	The street is Dunsmuir, D U N S M U I R.
+S27	spelling	cohere	Flo (English (US))	180	Her name is Catherine, K A T H R Y N.
+S28	spelling	cohere	Eddy (English (US))	180	Tag Bryony, B R Y O N Y, on the post.
+N13	number	parakeet	Flo (English (US))	190	The flight leaves at eleven forty five AM.
+N14	number	cohere	Samantha	190	Let's do lunch at twelve thirty PM.
+N15	number	parakeet	Samantha	190	Doors open at six PM sharp.

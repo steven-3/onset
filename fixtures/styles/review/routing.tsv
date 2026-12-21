@@ -1,0 +1,40 @@
+# The independent review's 38 app contexts, frozen. Columns: bundle id, AppUserModelID
+# or exe name; window title; the style that must apply (clean: none).
+com.google.Chrome	Draft Gmail help - Google Docs - Google Chrome	clean
+chrome.exe	How to configure Gmail - Google Docs - Google Chrome	clean
+com.apple.Safari	Notes - john@example.org - Gmail - Google Docs	clean
+msedge.exe	Notes - Gmail - Google Docs - Work - Microsoft Edge	clean
+com.google.Chrome	Notes - Gmail - Brave New World - Google Docs - Google Chrome	clean
+com.microsoft.VSCode	README - Setting up Gmail - Visual Studio Code	prompt
+Code.exe	PowerShell - Terminal - Visual Studio Code	prompt
+com.apple.Terminal	README about Mail	prompt
+Microsoft.WindowsTerminal_8wekyb3d8bbwe!App	Windows PowerShell	prompt
+com.tinyspeck.slackmacgap	general (Channel) - Acme - Slack	casual
+SLACK.EXE	#general | Acme | Slack	casual
+com.hnc.Discord	Discord | #general | Friends	casual
+Discord.exe	Discord | #general | Friends	casual
+com.google.Chrome	general (Channel) - Acme - Slack - Google Chrome	casual
+chrome.exe	Discord | #general | Friends - Google Chrome	casual
+org.mozilla.firefox	(3) Discord | @Alex — Mozilla Firefox	casual
+com.1password.1password	Gmail	clean
+1Password.exe	Alex - Gmail	clean
+org.unknown.Editor	Inbox - alex@test.net - Gmail	clean
+unknown.exe	Slack	clean
+notoutlook.exe	Inbox - Outlook	clean
+com.apple.mailbox	Draft	clean
+com.apple.mail	Compose	professional
+OLK.EXE	Draft	professional
+Microsoft.OutlookForWindows_8wekyb3d8bbwe!Microsoft.OutlookforWindows	Compose	professional
+com.google.Chrome	Inbox (2) - me@example.net - Gmail - Google Chrome	professional
+msedge.exe	Inbox - me@example.net - Gmail and 2 more pages - Work - Microsoft Edge	professional
+firefox.exe	(2) WhatsApp — Mozilla Firefox	casual
+com.apple.MobileSMS	Mika	casual
+MSTeams_8wekyb3d8bbwe!MSTeams	Chat	casual
+com.anthropic.claudefordesktop	New chat	prompt
+claude.exe	Project	prompt
+com.apple.Safari	Gmail - the problem with webmail	clean
+com.apple.Safari	Preparing for Gmail - Confluence	clean
+com.google.Chrome	Design - Gmail - Google Docs	clean
+chrome.exe	Support - me@shop.org - Slack - Google Docs - Google Chrome	clean
+com.google.Chrome	Gmail - Brave New World - Google Docs	clean
+com.t3tools.t3codefake	Notes	clean

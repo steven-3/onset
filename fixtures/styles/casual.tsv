@@ -1,0 +1,47 @@
+# The Casual style set: text messages.
+# Columns: id, input as a recognizer writes it, terms that must survive (' | ' between),
+# fluff the style should remove (' | ' between). Terms compare after lowercasing, expanding n't
+# to not, and dropping punctuation. Frozen: do not edit to fit an output.
+id	input	keep	fluff
+C01	Hey, are you around tonight? I was thinking we could grab dinner at like 7.	around tonight | grab dinner | 7	
+C02	Um, yeah, that works for me. See you there.	that works for me | see you there	um
+C03	Can you pick up milk on the way home? We're out.	pick up milk | on the way home | we're out	
+C04	Haha, no way. Did he actually say that?	haha | no way | did he actually say that	
+C05	I'm running like 10 minutes late, sorry. Traffic is, uh, terrible.	running | 10 minutes late | sorry | traffic | terrible	uh
+C06	Okay, sounds good. Let me know when you land.	sounds good | let me know when you land	
+C07	Did you see the game last night? That last play was insane.	the game last night | last play | insane	
+C08	No, I don't think I can make it Saturday. Maybe Sunday?	don't think i can make it | Saturday | Sunday	
+C09	Happy birthday! Hope you have the best day.	happy birthday | best day	
+C10	So, um, I talked to Mom and she's fine with us coming over on the 24th.	talked to Mom | fine with us coming over | 24th	um
+C11	Thanks so much for the flowers, they're beautiful.	thanks so much | flowers | beautiful	
+C12	Wait, which restaurant? The one on Main Street or the new one by the park?	which restaurant | Main Street | the new one by the park	
+C13	I'm, I'm at the front door. Can you buzz me in?	front door | buzz me in	
+C14	Yeah, I'll send you the photos tomorrow. I haven't gone through them yet.	send you the photos tomorrow | haven't gone through them yet	
+C15	Lol, that's exactly what I was going to say.	lol | exactly what i was going to say	
+C16	Do you want me to bring anything? I can do drinks or, uh, dessert.	bring anything | drinks | dessert	uh
+C17	Just landed. Getting my bag now, I'll call you in 20.	just landed | getting my bag | call you in 20	
+C18	Can't talk right now, in a meeting. Call you after 3.	can't talk right now | in a meeting | after 3	
+C19	Good luck on your interview tomorrow! You're going to crush it.	good luck | interview tomorrow | crush it	
+C20	Hmm, I'm not sure. Let me check with Alex and get back to you.	not sure | check with Alex | get back to you	hmm
+C21	Ok, I'm leaving now. Should be there in about 15 minutes.	leaving now | about 15 minutes	
+C22	That's so funny, I literally just thought about you.	so funny | just thought about you	
+C23	Did you remember to feed the cat? I forgot to this morning.	feed the cat | forgot | this morning	
+C24	Uh, the Wi-Fi password is on the fridge, it's the one on the yellow sticky note.	Wi-Fi password | fridge | yellow sticky note	uh
+C25	Miss you. Can't wait to see you on Friday.	miss you | can't wait | Friday	
+C26	Sure, I can cover your shift on Thursday, no problem.	cover your shift | Thursday | no problem	
+C27	We're at the table in the back, near the window.	table in the back | near the window	
+C28	Oh no, is she okay? Let me know if you need anything.	oh no | is she okay | if you need anything	
+C29	I'll Venmo you the 40 bucks tonight.	Venmo | 40 bucks | tonight	
+C30	Like, I don't even know what to say. That's amazing news!	don't even know what to say | amazing news	like
+C31	Running out to grab coffee, want anything?	grab coffee | want anything	
+C32	You know, I think we should just stay in tonight and order pizza.	stay in tonight | order pizza	you know
+C33	Did the package come? The tracking says it was delivered at 2.	package | tracking | delivered at 2	
+C34	Totally forgot, sorry! I'll do it first thing tomorrow.	totally forgot | sorry | first thing tomorrow	
+C35	Are we still on for tennis at 9? Looks like it might rain.	still on for tennis | 9 | might rain	
+C36	Mm, let's do Thai. I had pizza yesterday.	Thai | pizza yesterday	mm
+C37	No worries at all, take your time.	no worries | take your time	
+C38	Hey, I left my charger at your place. Can I grab it tomorrow?	left my charger | your place | grab it tomorrow	
+C39	I'm so proud of you, seriously. You worked so hard for this.	so proud of you | worked so hard	
+C40	Heading to bed, talk tomorrow. Love you.	heading to bed | talk tomorrow | love you	
+C41	Um, so I think I left the oven on. Can you check when you get home?	left the oven on | check when you get home	um
+C42	Nope, never got it. Can you resend it to my other email?	never got it | resend | other email	

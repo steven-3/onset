@@ -1,0 +1,1 @@
+Open NoteSector and check the crawl errors on the staging domain right now.

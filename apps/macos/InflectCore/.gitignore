@@ -1,0 +1,5 @@
+.build/
+.swiftpm/
+Artifacts/Helpers/
+Artifacts/InflectCoreFFI.xcframework/
+Sources/InflectCore/InflectCore.swift

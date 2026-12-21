@@ -1,0 +1,1 @@
+Ship the release build after running the checks and reviewing the latency report.

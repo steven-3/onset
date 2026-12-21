@@ -1,0 +1,48 @@
+# The independent review of e0d0167, frozen as regression cases: 42 professional dictations.
+# Columns: id, input, terms that must survive (' | ' between), fluff (none), asks the
+# style must keep (' | ' between): question, hedge, correction. Written by
+# scripts/styles/write_review_set.py from the review's requirement lists. Do not edit to
+# fit an output.
+id	input	keep	fluff	asks
+RPR01	Hi Dana can you confirm we haven't billed North Shore twice?	dana | billing | north | shore		question
+RPR02	Hey Luis I can offer 12 percent but not 20 and only through Friday.	luis | offer | 12 | 20		
+RPR03	I think the estimate may be too high but I haven't checked the hours yet.	hours		hedge
+RPR04	Please don't send the draft to Kim until Omar approves it.	kim | omar		
+RPR05	Would Monday the 4th at 10:30 Eastern work for you?	10:30		question
+RPR06	I'm not available on the 8th or the 9th unless we meet after 4.	after | 4		
+RPR07	Thanks for the offer I'm going to have to pass this time.	thanks | this | time		
+RPR08	Please bill account 00451 for $1,025.80 excluding tax.	account | excluding | tax | 00451 | $1,025.80		
+RPR09	Hi Sue the total is 540 sorry I mean 450 including delivery.	sue | 450 | delivery | included | 540		correction
+RPR10	We might miss the cutoff if we don't hear back by 2 PM Pacific.	2		
+RPR11	Can we hold the room without paying a deposit?	room | deposit		question
+RPR12	I didn't approve that invoice and neither did Ben.	did | approve		
+RPR13	I'd prefer a call but email is fine if you're busy.	call | email		
+RPR14	Just following up on PO-0872-A the second box hasn't arrived.	po | second | box | 0872		
+RPR15	Please use the subject line "No action needed" exactly.	subject		
+RPR16	I can join as an observer only I won't be voting.	observer | only		
+RPR17	Are you asking us to pause hiring or just delay onboarding?			question
+RPR18	I will cover Tuesday if Lee can take Thursday and Friday.			
+RPR19	We can ship up to 30 units a week starting June 1.	weekly | start | 30 | 1		
+RPR20	We need no fewer than 16 signed copies by noon tomorrow.	signed | copies | 16		
+RPR21	Please return the blue original and keep the yellow copy for your files.			
+RPR22	The new rate is 0.75% per month not per year.	rate | monthly | not | 0.75%		
+RPR23	Hi Mx Chen would you mind copying Priya but leaving me off the reply?	mx | chen | priya | copy | me		question
+RPR24	I'd like to cancel the cancellation request not the order.	cancellation | order		
+RPR25	I apologize for the delay on our end it wasn't your team's fault.	our | delay | fault		
+RPR26	I haven't ruled out renewing but this isn't a commitment.	commitment		
+RPR27	Can you reply to robin+ops@example.net instead of replying all?	reply | all		question
+RPR28	Please see section 2.1(b) on page 17 of the attached agreement.	section | page | 2.1 | 17		
+RPR29	It's okay to share the summary internally only please remove all client names first.	internal | only | remove | names | first		
+RPR30	Hello Jo I am out through Wednesday and back Thursday morning.	jo | through | morning		
+RPR31	Do you know whether the reimbursement includes parking as well as tolls?	parking | tolls		question
+RPR32	If the client says no please let me know don't offer a discount.	no | discount		
+RPR33	The quote expires at midnight on May 1 London time not local time.	1		
+RPR34	My understanding is this is optional for contractors is that still correct?	optional | contractors		hedge | question
+RPR35	I'm writing on behalf of Ana María López not on behalf of the entire team.			
+RPR36	We will pay half now and the rest only after delivery.	half | now | only | after | delivery		
+RPR37	Please reserve 3 seats no actually 2 and 1 wheelchair space.	seats | space | 3 | 2 | 1		correction
+RPR38	Could you clarify what you meant by "final" in your last note?	final | note		question
+RPR39	I don't want to reschedule unless that's the only option.	only | option		
+RPR40	Sorry I can't promise a date yet I'll check with legal tomorrow.	date | promise | check | legal | tomorrow		
+RPR41	Thanks again for helping my dad get home safely last night.	thanks | dad | last | night		
+RPR42	I can do the 14th or the 16th but please don't book either just yet.	book | yet		

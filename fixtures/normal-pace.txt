@@ -1,0 +1,1 @@
+Update the landing page, but keep the checkout flow exactly as it is.

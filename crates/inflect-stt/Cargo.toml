@@ -1,0 +1,43 @@
+[package]
+name = "inflect-stt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+native = ["dep:transcribe-cpp"]
+metal = ["native", "transcribe-cpp/metal"]
+vulkan = ["native", "transcribe-cpp/vulkan"]
+cuda = ["native", "transcribe-cpp/cuda"]
+rocm = ["native", "transcribe-cpp/rocm"]
+
+[[bin]]
+name = "inflect-stt-worker"
+path = "src/bin/inflect_stt_worker.rs"
+required-features = ["native"]
+
+[dependencies]
+inflect-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(any(all(target_os = "macos", target_arch = "aarch64"), target_os = "ios"))'.dependencies]
+transcribe-cpp = { version = "0.6.0", default-features = false, features = ["metal"], optional = true }
+
+[target.'cfg(not(any(all(target_os = "macos", target_arch = "aarch64"), target_os = "ios")))'.dependencies]
+transcribe-cpp = { version = "0.6.0", default-features = false, optional = true }
+
+[dev-dependencies]
+hound = "3.5"
+libc = "0.2"

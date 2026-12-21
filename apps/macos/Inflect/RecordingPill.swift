@@ -1,0 +1,223 @@
+import AppKit
+
+extension HistoryEntry {
+    var destinationName: String? {
+        guard let app, !app.isSecureField else { return nil }
+        let name = app.appName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : name
+    }
+}
+
+enum PillState: Equatable {
+    case hint(String, String)
+    case listening(RecordingTrigger, String)
+    case working(String)
+    enum Destination: Equatable {
+        case app(String?), clipboard
+        func title(style: Style?) -> String {
+            let confirmation = switch self {
+            case .app(let name?): "Inserted in " + name
+            case .app(nil): "Text inserted"
+            case .clipboard: "Copied to clipboard"
+            }
+            return style.map { $0.name + " · " + confirmation } ?? confirmation
+        }
+    }
+    case inserted(Destination, style: Style? = nil)
+    case saved(NotPastedReason)
+    case permission(PermissionKind), noModel, error(String)
+
+    var completed: Bool {
+        if case .inserted = self { true } else { false }
+    }
+}
+
+final class RecordingPill {
+    private let engine: any EngineClient
+    private let chooseModel: () -> Void
+    private let panel = FloatingPanel()
+    var menuFrame: CGRect? {
+        didSet {
+            panel.menuFrame = menuFrame
+            if panel.isVisible, let view = panel.contentView, state != nil {
+                panel.show(view, size: view.intrinsicContentSize)
+            }
+        }
+    }
+    private let view: PillView
+    private var words = ""
+    private var envelope = Envelope()
+    private(set) var signal: TakeSignal?
+    private var pending: Task<Void, Never>?
+    private var stage: String?
+    private var dismissal: Task<Void, Never>?
+    private enum Delivery { case pending, delivering, fallback }
+    private var delivery = Delivery.pending
+    private(set) var state: PillState?
+    var onCompletionChange: (() -> Void)?
+
+    init(engine: any EngineClient, chooseModel: @escaping () -> Void) {
+        self.engine = engine
+        self.chooseModel = chooseModel
+        let view = PillView(.listening(.hold, Self.mode(engine)), initial: .seed)
+        self.view = view
+        view.action = { [weak self] action in self?.perform(action) }
+        view.wantsLayer = true
+        panel.setContentSize(view.intrinsicContentSize)
+        panel.contentView = view
+        panel.displayIfNeeded()
+    }
+
+    private static func mode(_ engine: any EngineClient) -> String {
+        let settings = engine.settings
+        return settings.modes.first { $0.id == settings.mode }?.name ?? settings.mode.value
+    }
+
+    func hint() {
+        guard state == nil || state?.completed == true else { return }
+        show(.hint(engine.settings.hotkey.display, Self.mode(engine)), for: .seconds(3))
+    }
+
+    func forgetSignal() { signal = nil }
+
+    /// The whole take, on one line. Cutting it to its last characters here would
+    /// slide the text under the bar and move every line break as the user speaks.
+    static func preview(_ text: String) -> String {
+        // Most takes hold no line break. Do not copy the whole take three times to find that out.
+        guard text.utf8.contains(where: { $0 == 10 || $0 == 13 }) else { return text }
+        return text.replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+    }
+    static let processingDelay: Duration = .milliseconds(150)
+
+    private func processing(_ label: String) {
+        stage = label
+        if case .working = state { show(.working(label)); return }
+        guard pending == nil else { return }
+        pending = Task { [weak self] in
+            try? await Task.sleep(for: Self.processingDelay)
+            guard !Task.isCancelled, let self, let stage else { return }
+            show(.working(stage))
+        }
+    }
+
+    func receive(_ event: EngineEvent) {
+        switch event {
+        case .statusChanged(let status):
+            switch status {
+            case .recording(let trigger):
+                if case .listening(let previous, _) = state {
+                    if previous == trigger { return }
+                } else {
+                    words = ""
+                    envelope = Envelope()
+                    delivery = .pending
+                }
+                show(.listening(trigger, Self.mode(engine)))
+            case .transcribing: processing("Transcribing…")
+            case .polishing: processing("Rewriting…")
+            case .delivering:
+                delivery = .delivering
+                processing(engine.settings.paste.pasteAtCursor ? "Inserting…" : "Copying…")
+            case .ready, .loadingModel:
+                // The Mac can report missing shortcut access as soon as delivery finishes.
+                if delivery == .delivering { delivery = .pending }
+                switch state {
+                case .listening, .working, .permission, .noModel: hide()
+                default: break
+                }
+            case .needsPermission(let kind):
+                if delivery == .delivering { delivery = .fallback }
+                if case .error = state, delivery == .fallback { return }
+                if state?.completed != true { show(.permission(kind)) }
+            case .noModel: show(.noModel)
+            }
+        case .partialText(let text):
+            guard case .listening = state, stage == nil, !text.isEmpty else { return }
+            words = Self.preview(text)
+            view.hear(words)
+            panel.ignoresMouseEvents = !view.hasActions
+        case .audioLevel(let level):
+            guard case .listening = state else { return }
+            let now = CACurrentMediaTime()
+            envelope.append(level.rms, at: now)
+            view.update(envelope.levels)
+        case .dictationFinished(let entry):
+            let pasted = engine.settings.paste.pasteAtCursor && delivery != .fallback
+            signal = engine.settings.history.enabled ? TakeSignal(id: entry.id, levels: envelope.levels) : nil
+            envelope = Envelope()
+            delivery = .pending
+            let style = entry.style.flatMap { $0.appChanged ? nil : $0.style }
+            show(.inserted(pasted ? .app(entry.destinationName) : .clipboard, style: style), for: .milliseconds(900))
+        case .dictationSaved(let entry):
+            // A save can arrive during a later take. Only update a pending delivery failure.
+            guard case .notPasted(let reason) = entry.status, delivery == .fallback else { return }
+            delivery = .pending
+            show(.saved(reason))
+        case .error(let message):
+            if delivery == .delivering { delivery = .fallback }
+            show(.error(message))
+        default: break
+        }
+    }
+
+    private func show(_ value: PillState, for duration: Duration? = nil) {
+        pending?.cancel()
+        pending = nil
+        dismissal?.cancel()
+        let wasComplete = state?.completed == true
+        state = value
+        switch value {
+        case .listening: stage = nil
+        case .working: break
+        default: words = ""; stage = nil
+        }
+        view.show(value, words: words, levels: envelope.levels, appearing: !panel.isVisible)
+        panel.ignoresMouseEvents = !view.hasActions
+        panel.show(view, size: view.intrinsicContentSize)
+        if wasComplete != value.completed { onCompletionChange?() }
+        if let duration {
+            dismissal = Task { [weak self] in
+                try? await Task.sleep(for: duration)
+                if !Task.isCancelled { self?.hide() }
+            }
+        }
+    }
+
+    private func hide() {
+        pending?.cancel()
+        pending = nil
+        dismissal?.cancel()
+        let wasComplete = state?.completed == true
+        state = nil
+        delivery = .pending
+        envelope = Envelope()
+        words = ""
+        stage = nil
+        panel.ignoresMouseEvents = true
+        view.disappear { [weak self, menuFrame] in
+            guard let self else { return }
+            panel.hide()
+            // A popup change during the fade missed the hidden panel's pre-sizing.
+            if menuFrame != self.menuFrame { panel.menuFrame = self.menuFrame }
+        }
+        if wasComplete { onCompletionChange?() }
+    }
+
+    private func perform(_ action: PillView.Action) {
+        do {
+            switch action {
+            case .dismiss: hide()
+            case .stop: try engine.endDictation()
+            case .cancel: try engine.cancelDictation()
+            case .settings(let kind):
+                try engine.openSettings(kind)
+                hide()
+            case .models:
+                hide()
+                chooseModel()
+            }
+        } catch { receive(.error(error.userMessage)) }
+    }
+}

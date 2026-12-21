@@ -1,0 +1,64 @@
+pub mod audio;
+pub mod diagnostics;
+pub mod error;
+pub mod failure;
+pub mod fs_ops;
+pub mod history;
+pub mod ids;
+pub mod mode;
+pub mod model;
+pub mod paths;
+pub mod ports;
+pub mod provider;
+pub mod session;
+pub mod settings;
+pub mod style;
+pub mod transcript;
+pub mod vocab;
+
+pub use audio::{AudioDevice, AudioLevel, CHANNELS, SAMPLE_RATE};
+pub use diagnostics::{
+    DiagnosticsProcess, DiagnosticsSnapshot, DictationOutcome, HotkeyArmState, HotkeyState,
+    HotkeyTapCheck, HotkeyTapHooks, HotkeyTapKind, HotkeyTapStats, HotkeyTimestampUnit,
+    LastDelivery, LastDictation, ReadinessSnapshot,
+};
+pub use error::{InflectError, PermissionKind, Result};
+pub use failure::{FailureKind, FailureReason, MAX_FAILURE_DETAIL_CHARS};
+pub use fs_ops::{
+    FsRetryOutcome, FsRetryReport, FsRetryStats, WINDOWS_SHARING_RETRY_DELAYS_MS,
+    WINDOWS_SHARING_SHORT_RETRY_DELAYS_MS, format_fs_retry_report, fs_retry_stats,
+    is_windows_sharing_error, remove_file_retrying, remove_file_retrying_short, rename_replacing,
+    rename_replacing_short, retry_windows_sharing, retry_windows_sharing_with_delays,
+};
+pub use history::{
+    AppContext, HistoryEntry, HistoryStatus, MAX_VALID_LATENCY_MS, NotPastedReason, Timings,
+    checked_latency_ms,
+};
+pub use ids::{HistoryId, ModeId, ModelId, ProviderId, SecretRef, SessionId, VocabId, unique_id};
+pub use mode::{Mode, ModeKind, PolishBackend};
+pub use model::{
+    DownloadPhase, DownloadProgress, InstalledModel, ModelBenchmarks, ModelCapabilities, ModelKind,
+    ModelSource, ModelSpec,
+};
+pub use paths::{APP_BUNDLE_ID, DataPaths, INFLECT_HOME_ENV, INFLECT_MODELS_DIR_ENV};
+pub use ports::{
+    AudioSource, DeliveryOutcome, EngineObserver, FrontApp, HotkeyEvent, HotkeyEventKind,
+    HotkeyListener, LiveText, LlmCancel, LlmProvider, LlmRequest, LlmResponse, PermissionState,
+    Permissions, SecretStore, SttEngine, SttInterrupt, SttOptions, SttStream, TextInjector,
+};
+pub use provider::{
+    PROVIDER_PRESETS, ProviderConfig, ProviderKind, ProviderPreset, ProviderProtocol,
+    find_provider_preset,
+};
+pub use session::{
+    CancelReason, CancelledDictation, CancelledStage, Effect, Effects, EngineStatus,
+    PendingHistory, RecordingTrigger, SessionEvent, SessionNotification, SessionPhase,
+    SessionState, transition,
+};
+pub use settings::{
+    Activation, HistoryPolicy, HotkeyBinding, HotkeyParseError, Modifier, PasteBehavior, Settings,
+    WarmPolicy,
+};
+pub use style::{AddedRule, AppStyles, AppliedStyle, RuleChange, Style, StyleChoice, StyleRule};
+pub use transcript::{Segment, Transcript};
+pub use vocab::{VocabEntry, VocabSource};

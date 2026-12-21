@@ -1,0 +1,341 @@
+use crate::windows::front_app_logic::{
+    ChildWindowCandidate, FileDescriptionCache, build_app_context, file_description_subblocks,
+    is_application_frame_host, is_win32_password_edit, parse_translation_table,
+    select_hosted_child_pid, should_read_window_title,
+};
+use inflect_core::{AppContext, Result};
+use std::ffi::c_void;
+use std::mem::{size_of, zeroed};
+use std::ptr;
+use std::slice;
+use std::sync::{Mutex, OnceLock};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, GetLastError, HANDLE, HWND, LPARAM,
+};
+use windows_sys::Win32::Storage::FileSystem::{
+    GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+};
+use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    EnumChildWindows, GUITHREADINFO, GWL_STYLE, GetClassNameW, GetForegroundWindow,
+    GetGUIThreadInfo, GetWindowLongW, GetWindowTextLengthW, GetWindowTextW,
+    GetWindowThreadProcessId,
+};
+
+struct OwnedHandle(HANDLE);
+
+impl Drop for OwnedHandle {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: Owned process handle from `OpenProcess`.
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+fn to_wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+pub fn front_app_current() -> Result<Option<AppContext>> {
+    // SAFETY: Passive query for the current foreground window.
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.is_null() {
+        return Ok(None);
+    }
+
+    let mut fg_pid = 0u32;
+    // SAFETY: `fg_pid` is valid writable storage.
+    let fg_thread_id = unsafe { GetWindowThreadProcessId(hwnd, &mut fg_pid) };
+    if fg_pid == 0 {
+        return Ok(None);
+    }
+
+    let is_secure_field = is_focused_control_password(fg_thread_id);
+    // SAFETY: Passive query for this process's own ID.
+    let current_pid = unsafe { GetCurrentProcessId() };
+    let window_title = if should_read_window_title(is_secure_field, fg_pid, current_pid) {
+        read_window_title(hwnd)
+    } else {
+        None
+    };
+
+    let Some((mut process_handle, mut exe_path)) = open_and_query_exe(fg_pid) else {
+        return Ok(None);
+    };
+
+    if is_application_frame_host(&exe_path) {
+        let children = enumerate_child_windows(hwnd);
+        if let Some(child_pid) = select_hosted_child_pid(fg_pid, &children)
+            && let Some(resolved) = open_and_query_exe(child_pid)
+        {
+            process_handle = resolved.0;
+            exe_path = resolved.1;
+        }
+    }
+
+    let aumid = query_aumid(process_handle.0);
+    let file_description = cached_file_description(&exe_path);
+
+    Ok(build_app_context(
+        &exe_path,
+        file_description.as_deref(),
+        aumid.as_deref(),
+        window_title.as_deref(),
+        is_secure_field,
+    ))
+}
+
+fn is_focused_control_password(thread_id: u32) -> bool {
+    if thread_id == 0 {
+        return false;
+    }
+    // SAFETY: `GUITHREADINFO` is a plain Win32 POD struct; `cbSize` must be initialized before call.
+    let mut info: GUITHREADINFO = unsafe { zeroed() };
+    info.cbSize = size_of::<GUITHREADINFO>() as u32;
+    // SAFETY: Passive read-only query of GUI thread focus without attaching threads or COM.
+    if unsafe { GetGUIThreadInfo(thread_id, &mut info) } == 0 || info.hwndFocus.is_null() {
+        return false;
+    }
+    let mut class_buf = [0u16; 128];
+    // SAFETY: `class_buf` has `class_buf.len()` writable UTF-16 elements.
+    let class_len = unsafe {
+        GetClassNameW(
+            info.hwndFocus,
+            class_buf.as_mut_ptr(),
+            class_buf.len() as i32,
+        )
+    };
+    if class_len <= 0 {
+        return false;
+    }
+    let class_name = String::from_utf16_lossy(&class_buf[..class_len as usize]);
+    // SAFETY: Passive read of control window style bits.
+    let style = unsafe { GetWindowLongW(info.hwndFocus, GWL_STYLE) } as u32;
+    is_win32_password_edit(&class_name, style)
+}
+
+fn cached_file_description(exe_path: &str) -> Option<String> {
+    static CACHE: OnceLock<Mutex<FileDescriptionCache>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(FileDescriptionCache::default()));
+    if let Some(hit) = cache
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .get(exe_path)
+    {
+        return hit;
+    }
+    let loaded = read_file_description(exe_path);
+    cache
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .insert(exe_path, loaded.clone());
+    loaded
+}
+
+fn open_and_query_exe(pid: u32) -> Option<(OwnedHandle, String)> {
+    // SAFETY: Opening process strictly for limited read-only queries.
+    let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if raw.is_null() {
+        return None;
+    }
+    let handle = OwnedHandle(raw);
+    let exe_path = query_full_process_image_name(handle.0)?;
+    Some((handle, exe_path))
+}
+
+pub(crate) fn query_full_process_image_name(handle: HANDLE) -> Option<String> {
+    let mut capacity = 512usize;
+    while capacity <= 32_768 {
+        let mut buf = vec![0u16; capacity];
+        let mut len = buf.len() as u32;
+        // SAFETY: `buf` is valid writable UTF-16 storage of `len` elements.
+        let ok = unsafe { QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len) };
+        if ok != 0 {
+            return Some(String::from_utf16_lossy(&buf[..len as usize]));
+        }
+        if unsafe { GetLastError() } != ERROR_INSUFFICIENT_BUFFER {
+            return None;
+        }
+        capacity *= 2;
+    }
+    None
+}
+
+type GetApplicationUserModelIdFn = unsafe extern "system" fn(HANDLE, *mut u32, *mut u16) -> u32;
+
+/// Looks `GetApplicationUserModelId` up at run time. Wine does not export it, and a direct
+/// import would abort the whole process on the first call. Without it the front app simply has
+/// no package identity.
+fn application_user_model_id_fn() -> Option<GetApplicationUserModelIdFn> {
+    static LOOKUP: std::sync::OnceLock<Option<GetApplicationUserModelIdFn>> =
+        std::sync::OnceLock::new();
+    *LOOKUP.get_or_init(|| {
+        let module: Vec<u16> = "kernel32.dll\0".encode_utf16().collect();
+        // SAFETY: `module` is NUL-terminated. kernel32 is loaded in every Win32 process, so the
+        // handle stays valid for the life of the process.
+        let kernel32 = unsafe { GetModuleHandleW(module.as_ptr()) };
+        if kernel32.is_null() {
+            return None;
+        }
+        // SAFETY: `kernel32` is a live module handle and the name is a NUL-terminated ANSI string.
+        let proc = unsafe { GetProcAddress(kernel32, c"GetApplicationUserModelId".as_ptr().cast()) }?;
+        // SAFETY: The documented signature of `GetApplicationUserModelId` is
+        // `LONG (HANDLE, UINT32*, PWSTR)` with the system calling convention.
+        Some(unsafe {
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, GetApplicationUserModelIdFn>(
+                proc,
+            )
+        })
+    })
+}
+
+fn query_aumid(handle: HANDLE) -> Option<String> {
+    let get_aumid = application_user_model_id_fn()?;
+    let mut len = 0u32;
+    // SAFETY: Sizing query with null buffer per `GetApplicationUserModelId` contract.
+    let rc = unsafe { get_aumid(handle, &mut len, ptr::null_mut()) };
+    if rc != ERROR_INSUFFICIENT_BUFFER || len == 0 {
+        return None;
+    }
+    let mut buf = vec![0u16; len as usize];
+    // SAFETY: `buf` has `len` UTF-16 code units including NUL terminator.
+    let rc = unsafe { get_aumid(handle, &mut len, buf.as_mut_ptr()) };
+    if rc != ERROR_SUCCESS {
+        return None;
+    }
+    let trimmed_len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    Some(String::from_utf16_lossy(&buf[..trimmed_len]))
+}
+
+fn read_window_title(hwnd: HWND) -> Option<String> {
+    // SAFETY: Caller only invokes this for windows of other processes, where
+    // `GetWindowTextLengthW` and `GetWindowTextW` read internal window text without sending
+    // `WM_GETTEXT` across processes.
+    let len = unsafe { GetWindowTextLengthW(hwnd) };
+    if len <= 0 {
+        return None;
+    }
+    let mut buf = vec![0u16; len as usize + 1];
+    // SAFETY: `buf` holds `len + 1` UTF-16 units.
+    let copied = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+    if copied <= 0 {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&buf[..copied as usize]))
+}
+
+fn enumerate_child_windows(parent: HWND) -> Vec<ChildWindowCandidate> {
+    let mut children = Vec::new();
+    // SAFETY: `enum_child_proc` only borrows `children` synchronously during `EnumChildWindows`.
+    unsafe {
+        EnumChildWindows(
+            parent,
+            Some(enum_child_proc),
+            ptr::addr_of_mut!(children) as LPARAM,
+        );
+    }
+    children
+}
+
+unsafe extern "system" fn enum_child_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
+    if lparam == 0 {
+        return 0;
+    }
+    // SAFETY: `lparam` points to the `Vec<ChildWindowCandidate>` owned by `enumerate_child_windows`.
+    let children = unsafe { &mut *(lparam as *mut Vec<ChildWindowCandidate>) };
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, &mut pid);
+    }
+    let mut class_buf = [0u16; 128];
+    let class_len = unsafe { GetClassNameW(hwnd, class_buf.as_mut_ptr(), class_buf.len() as i32) };
+    let class_name = if class_len > 0 {
+        String::from_utf16_lossy(&class_buf[..class_len as usize])
+    } else {
+        String::new()
+    };
+    children.push(ChildWindowCandidate { pid, class_name });
+    1
+}
+
+fn read_file_description(exe_path: &str) -> Option<String> {
+    let path_w = to_wide(exe_path);
+    let mut dummy = 0u32;
+    // SAFETY: `path_w` is NUL-terminated UTF-16.
+    let size = unsafe { GetFileVersionInfoSizeW(path_w.as_ptr(), &mut dummy) };
+    if size == 0 {
+        return None;
+    }
+    let mut block = vec![0u8; size as usize];
+    // SAFETY: `block` has `size` writable bytes.
+    let ok = unsafe {
+        GetFileVersionInfoW(
+            path_w.as_ptr(),
+            0,
+            size,
+            block.as_mut_ptr().cast::<c_void>(),
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+
+    let translations = query_version_translations(&block);
+    for subblock in file_description_subblocks(&translations) {
+        if let Some(desc) = query_version_string(&block, &subblock)
+            && !desc.trim().is_empty()
+        {
+            return Some(desc);
+        }
+    }
+    None
+}
+
+fn query_version_translations(block: &[u8]) -> Vec<(u16, u16)> {
+    let subblock = to_wide(r"\VarFileInfo\Translation");
+    let mut ptr_out: *mut c_void = ptr::null_mut();
+    let mut byte_len = 0u32;
+    // SAFETY: `block` is a valid `VS_VERSIONINFO` buffer filled by `GetFileVersionInfoW`.
+    let ok = unsafe {
+        VerQueryValueW(
+            block.as_ptr().cast::<c_void>(),
+            subblock.as_ptr(),
+            &mut ptr_out,
+            &mut byte_len,
+        )
+    };
+    if ok == 0 || ptr_out.is_null() || byte_len == 0 {
+        return Vec::new();
+    }
+    // SAFETY: `ptr_out` points into `block` and is valid for `byte_len` bytes.
+    let bytes = unsafe { slice::from_raw_parts(ptr_out.cast::<u8>(), byte_len as usize) };
+    parse_translation_table(bytes)
+}
+
+fn query_version_string(block: &[u8], subblock: &str) -> Option<String> {
+    let subblock_w = to_wide(subblock);
+    let mut ptr_out: *mut c_void = ptr::null_mut();
+    let mut char_len = 0u32;
+    // SAFETY: `block` is a valid `VS_VERSIONINFO` buffer; `VerQueryValueW` returns UTF-16 char count.
+    let ok = unsafe {
+        VerQueryValueW(
+            block.as_ptr().cast::<c_void>(),
+            subblock_w.as_ptr(),
+            &mut ptr_out,
+            &mut char_len,
+        )
+    };
+    if ok == 0 || ptr_out.is_null() || char_len == 0 {
+        return None;
+    }
+    // SAFETY: `ptr_out` points to `char_len` UTF-16 code units inside `block`.
+    let units = unsafe { slice::from_raw_parts(ptr_out.cast::<u16>(), char_len as usize) };
+    let end = units.iter().position(|&c| c == 0).unwrap_or(units.len());
+    Some(String::from_utf16_lossy(&units[..end]))
+}

@@ -1,0 +1,58 @@
+# Probes from the review of d555bdb (smart-formatting-audit/probe and the review's examples), with the
+# output the rules should give. The Clean spacing rules join a lone full stop to the word before it, as
+# they do with the setting off ("git add ." is written "git add."). Same columns as cases.tsv. Vocabulary: NoteSector, heard as "note sector".
+id	kind	source	input	expected
+P01	list	review	First, run git add . Second, run git status.	1. Run git add.\n2. Run git status
+P02	list	review	One, run npm install. Two, run npm test. Thanks.	1. Run npm install\n2. Run npm test\n\nThanks.
+P03	list	review	First, type git add . Second, type git commit.	1. Type git add.\n2. Type git commit
+P04	list	review	First, check the output of ls -l. Second, run pwd.	1. Check the output of ls -l\n2. Run pwd
+P05	list	review	First, use the operator &&. Second, run the test.	1. Use the operator &&\n2. Run the test
+P06	list	review	First, change the value. Second, type &&.	1. Change the value\n2. Type &&
+P07	list	review	One, run git add . Two, push to main.	1. Run git add.\n2. Push to main
+P08	list	review	One, use the word and. Two, use the word then.	1. Use the word and\n2. Use the word then
+P09	list	review	One, um, update note sector. Two, uh, check the docs.	1. Update NoteSector\n2. Check the docs
+P10	list	review	First, call José. Second, email María.	1. Call José\n2. Email María
+P11	list	review	First, call José. Second, email 李.	1. Call José\n2. Email 李
+P12	list	review	First, back up the database. Second, delete the database.	1. Back up the database\n2. Delete the database
+P20	number	review	I paid one point five million dollars.	I paid $1,500,000.
+P21	number	review	Meet on June first twenty twenty six at noon.	Meet on June 1, 2026 at noon.
+P22	number	review	Meet on March twenty first twenty twenty four.	Meet on March 21, 2024.
+P23	number	review	Let's meet on June third twenty twenty five at three thirty pm.	Let's meet on June 3, 2025 at 3:30 PM.
+P24	number	review	Schedule for May fifth twenty twenty seven at six pm.	Schedule for May 5, 2027 at 6 PM.
+P25	number	review	Move it to June second two thousand and twenty four.	Move it to June 2, 2024.
+P26	number	review	The rent is fifteen hundred and fifty dollars.	The rent is $1,550.
+P27	number	review	We raised one million two hundred thousand dollars.	We raised $1,200,000.
+P28	number	review	We billed one hundred and twenty five dollars and fifty cents.	We billed $125.50.
+P29	number	review	It takes a thirty second pause.	It takes a 30 second pause.
+P30	negative	review	Give him twenty one dollar coins.	=
+P31	number	review	I paid twenty dollars and ten cents.	I paid $20.10.
+P32	negative	review	I will be there in twenty thirty minutes.	=
+P33	negative	review	We should be home in twenty fifteen minutes.	=
+P34	negative	review	My code is one two three four.	=
+P35	number	review	Let's meet at three oh five pm.	Let's meet at 3:05 PM.
+P36	number	review	Please ask 李 about the twenty five dollars.	Please ask 李 about the $25.
+P37	number	review	Open La Casa de Papel at seven pm.	Open La Casa de Papel at 7 PM.
+P40	spelling	review	Call Jon J O N I need him now.	Call Jon I need him now.
+P41	spelling	review	Call Jon J O N, I need him now.	Call Jon, I need him now.
+P42	spelling	review	Call Jon J O N and ask for a quote.	Call Jon and ask for a quote.
+P43	spelling	review	Ask Sara S A R A I can meet at noon.	Ask Sara I can meet at noon.
+P44	negative	review	Her name is Sarah S A R A not Sara.	=
+P45	spelling	review	My name is Jim J I M I work at the bank.	My name is Jim I work at the bank.
+P46	spelling	review	Send this to Jen J E N a friend of ours.	Send this to Jen a friend of ours.
+P47	spelling	review	Call Mike M I K E at noon.	Call Mike at noon.
+P48	spelling	review	Sam S A M I said wait.	Sam I said wait.
+P49	spelling	review	Her name is Anna A N N A I think.	Her name is Anna I think.
+P50	negative	review	It's Sean S H A W N I think.	=
+P51	spelling	review	My name is Kate K A T E you can reach me here.	My name is Kate you can reach me here.
+P52	spelling	review	Tell Matt M A T T I am running late.	Tell Matt I am running late.
+P53	negative	review	My name is Shawn S E A N and I live in London.	=
+P54	spelling	review	Tell Jon J O N to call me.	Tell Jon to call me.
+P55	spelling	review	Ask the dev D E V team.	Ask the dev team.
+P56	spelling	review	Please ask Tom T O M with marketing.	Please ask Tom with marketing.
+P57	spelling	review	Replace note sector N O T E S E C T O R with the new logo.	Replace NoteSector with the new logo.
+P58	spelling	cohere-live	Tell John J. O. N. to call me.	Tell Jon to call me.
+P59	spelling	cohere-live	Call John J. O. N. He will call back.	Call Jon. He will call back.
+P60	negative	review	Metti tutto in ordine e premi new line per continuare.	=
+P61	negative	review	Conozco New Line Cinema desde niño.	=
+P62	negative	review	I paid with two ten dollar bills.	=
+P63	negative	review	The first dollar goes to charity.	=

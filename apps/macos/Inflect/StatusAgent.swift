@@ -1,0 +1,607 @@
+import AppKit
+import ApplicationServices
+import CoreGraphics
+import ServiceManagement
+
+// The Rust handle, shortcut and downloads live as long as the menu bar item.
+// SwiftUI's process-wide rendering caches live only as long as its panels.
+final class StatusAgent: NSObject, NSApplicationDelegate {
+    private let engine: any EngineClient
+    private let setup: Bool
+    private var item: NSStatusItem?
+    private var panels: Process?
+    private var previousApp: NSRunningApplication?
+    private var previousExternalApp: NSRunningApplication?
+    private var writer: PipeWriter?
+    private lazy var pill = RecordingPill(engine: engine) { [weak self] in
+        self?.startPanels()
+        self?.writer?.send(PanelMessage.chooseModel)
+    }
+    private var sounds: RecordingSounds
+    private var paused = false
+    private var shortcutSuspended = false
+    private var hotkeyArmed = false
+    private var armingInFlightCount = 0
+    private var armingInFlight: Bool { armingInFlightCount > 0 }
+    private var lastStatus: EngineStatus = .noModel
+    private var hotkeyArmTask: Task<Void, Never>?
+    private var wakeObservers: [NSObjectProtocol] = []
+    private var lastArmState: HotkeyArmState?
+    private var lastArmReason: String?
+    private static let hotkeyArmPollInterval: Duration = .seconds(2)
+    #if WALKTHROUGH
+    private var reopening = false
+    private var launchedPanels = false
+    #endif
+    private var progress: [ModelId: DownloadProgress] = [:]
+    private let arguments = CommandLine.arguments
+
+    init(engine: any EngineClient, setup: Bool) {
+        self.engine = engine
+        self.setup = setup
+        sounds = RecordingSounds(enabled: engine.settings.sounds)
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.mainMenu = Application.quitMenu()
+        let item = NSStatusBar.system.statusItem(withLength: LayoutSize.statusItem)
+        self.item = item
+        item.button?.target = self
+        item.button?.action = #selector(menu)
+        item.button?.setAccessibilityLabel("Onset")
+        pill.onCompletionChange = { [weak self] in
+            guard let self else { return }
+            update(lastStatus)
+        }
+        engine.observer = { [weak self] event in self?.receive(event) }
+        #if WALKTHROUGH
+        if arguments.contains("--verify-live") && !(engine is LiveEngineClient) { exit(1) }
+        if arguments.contains("--verify-demo") && !engine.isDemo { exit(1) }
+        #endif
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(frontAppChanged(_:)),
+            name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        openOnLaunch()
+        installWakeObservers()
+        update(lastStatus)
+        Task { [weak self] in
+            guard let self else { return }
+            let latest = await self.engine.fetchStatus()
+            self.lastStatus = latest
+            self.update(latest)
+        }
+        listen()
+        if arguments.contains("--record") { engine.playDemo() }
+        #if WALKTHROUGH
+        if arguments.contains("--verify-live"),
+           arguments.contains("--dictate") || arguments.contains("--measure") || arguments.contains("--diagnostics"),
+           let button = item.button {
+            Task {
+                do {
+                    if arguments.contains("--dictate") {
+                        try await DictationCheck(engine: engine, button: button,
+                                                 launchedPanels: { self.launchedPanels }, state: { self.pill.state }).run()
+                    } else if arguments.contains("--diagnostics") {
+                        try await runDiagnosticsCheck()
+                    } else {
+                        try await Latency(engine: engine, button: button, panelPID: { self.panels?.processIdentifier }).run()
+                    }
+                    NSApp.terminate(nil)
+                } catch { print("FAIL", error); exit(1) }
+            }
+        }
+        #endif
+    }
+
+    @objc private func frontAppChanged(_ notification: Notification) {
+        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              app != .current else { return }
+        remember(app)
+    }
+
+    private func remember(_ app: NSRunningApplication) {
+        previousApp = app
+        if app.processIdentifier != panels?.processIdentifier { previousExternalApp = app }
+    }
+
+    private func openOnLaunch() {
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        let login = event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem ||
+            event?.paramDescriptor(forKeyword: keyAELaunchedAsLogInItem) != nil
+        // Service Management doesn't promise a login marker. Leave ambiguous starts
+        // silent until a reopen request or a switch from another active application.
+        let automatic = !engine.isDemo && !arguments.contains("--show") && !arguments.contains("--setup") &&
+            (getppid() != 1 || SMAppService.mainApp.status == .enabled)
+        if let app = NSWorkspace.shared.frontmostApplication, app != .current { previousExternalApp = app }
+        guard !login && !automatic else { return }
+        previousApp = previousExternalApp
+
+        var options = Array(arguments.dropFirst())
+        if setup && !options.contains("--setup") { options.append("--setup") }
+        if !setup && !engine.isDemo && !options.contains("--verify-live") && !options.contains("--show") {
+            options.append("--show")
+        }
+        if setup || options.contains("--show") || options.contains("--verify-demo") || options.contains("--correction") {
+            startPanels(options)
+        }
+    }
+
+    private var shouldArmHotkey: Bool {
+        !engine.isDemo && !paused && !shortcutSuspended && !arguments.contains("--verify-live")
+    }
+
+    private static func hasDirectHotkeyPermission() -> Bool {
+        AXIsProcessTrusted() || CGPreflightListenEventAccess()
+    }
+
+    private func installWakeObservers() {
+        guard !engine.isDemo && !arguments.contains("--verify-live") else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        wakeObservers = [
+            center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.handleSystemWakeOrSessionActive() }
+            },
+            center.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.handleSystemWakeOrSessionActive() }
+            },
+        ]
+    }
+
+    private func removeWakeObservers() {
+        let center = NSWorkspace.shared.notificationCenter
+        for observer in wakeObservers { center.removeObserver(observer) }
+        wakeObservers.removeAll()
+    }
+
+    private func recordArmTransition(_ state: HotkeyArmState, reason: String? = nil) {
+        guard lastArmState != state || lastArmReason != reason else { return }
+        lastArmState = state
+        lastArmReason = reason
+        engine.logHotkeyArmState(state, reason: reason)
+    }
+
+    private func stopHotkeyArmTimer() {
+        hotkeyArmTask?.cancel()
+        hotkeyArmTask = nil
+    }
+
+    private func startHotkeyArmTimerIfNeeded() {
+        guard hotkeyArmTask == nil, shouldArmHotkey, !hotkeyArmed else { return }
+        hotkeyArmTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.hotkeyArmPollInterval)
+                guard !Task.isCancelled, let self else { return }
+                self.attemptArmHotkey()
+            }
+        }
+    }
+
+    private func handleArmFailure(_ error: Error, notifyObserver: Bool) {
+        hotkeyArmed = false
+        let message = error.userMessage
+        if !Self.hasDirectHotkeyPermission() {
+            recordArmTransition(.waitingForPermission)
+        } else {
+            let isNewFailure = lastArmState != .failed || lastArmReason != message
+            recordArmTransition(.failed, reason: message)
+            if notifyObserver && isNewFailure { receive(.error(message)) }
+        }
+        startHotkeyArmTimerIfNeeded()
+    }
+
+    private func attemptArmHotkey() {
+        guard shouldArmHotkey, !hotkeyArmed else {
+            stopHotkeyArmTimer()
+            return
+        }
+        guard !armingInFlight else { return }
+
+        guard Self.hasDirectHotkeyPermission() else {
+            recordArmTransition(.waitingForPermission)
+            startHotkeyArmTimerIfNeeded()
+            return
+        }
+
+        armingInFlightCount += 1
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.armingInFlightCount -= 1 }
+            do {
+                try await self.engine.armHotkey()
+                guard self.shouldArmHotkey else {
+                    try? await self.engine.disarmHotkey()
+                    self.hotkeyArmed = false
+                    return
+                }
+                self.hotkeyArmed = true
+                self.stopHotkeyArmTimer()
+                self.recordArmTransition(.armed)
+                let latest = await self.engine.fetchStatus()
+                self.lastStatus = latest
+                self.update(latest)
+            } catch {
+                self.handleArmFailure(error, notifyObserver: true)
+            }
+        }
+    }
+
+    private func armHotkeyNow() async throws {
+        guard shouldArmHotkey, !hotkeyArmed else {
+            stopHotkeyArmTimer()
+            return
+        }
+        armingInFlightCount += 1
+        defer { armingInFlightCount -= 1 }
+        do {
+            try await engine.armHotkey()
+            guard shouldArmHotkey else {
+                try? await engine.disarmHotkey()
+                hotkeyArmed = false
+                return
+            }
+            hotkeyArmed = true
+            stopHotkeyArmTimer()
+            recordArmTransition(.armed)
+            let latest = await engine.fetchStatus()
+            lastStatus = latest
+            update(latest)
+        } catch {
+            handleArmFailure(error, notifyObserver: false)
+            throw error
+        }
+    }
+
+    private func handleSystemWakeOrSessionActive() {
+        guard shouldArmHotkey else { return }
+        if !hotkeyArmed {
+            attemptArmHotkey()
+            return
+        }
+        guard !armingInFlight else { return }
+        armingInFlightCount += 1
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.armingInFlightCount -= 1 }
+            do {
+                try await self.engine.ensureHotkeyActive()
+                guard self.shouldArmHotkey else {
+                    try? await self.engine.disarmHotkey()
+                    self.hotkeyArmed = false
+                    return
+                }
+                self.hotkeyArmed = true
+                self.recordArmTransition(.armed)
+            } catch {
+                self.handleArmFailure(error, notifyObserver: true)
+            }
+        }
+    }
+
+    private func listen() {
+        attemptArmHotkey()
+    }
+
+    private func update(_ status: EngineStatus) {
+        let label: String
+        if case .inserted(let destination, let style) = pill.state {
+            label = destination.title(style: style)
+            let image = NSImage(systemSymbolName: "checkmark.circle", accessibilityDescription: label)
+            image?.isTemplate = true
+            item?.button?.image = image
+        } else {
+            label = paused ? "Paused" : status.label
+            item?.button?.image = Glyph(status, paused: paused).image
+        }
+        item?.button?.toolTip = "Onset · " + label
+        item?.button?.setAccessibilityValue(label)
+    }
+
+    private func receive(_ event: EngineEvent) {
+        pill.receive(event)
+        sounds.receive(event)
+        switch event {
+        case let .statusChanged(status):
+            lastStatus = status
+            update(status)
+        case let .downloadProgress(value):
+            switch value.phase {
+            case .completed, .failed(message: "cancelled"): progress[value.modelId] = nil
+            default: progress[value.modelId] = value
+            }
+        case .partialText: return
+        default: break
+        }
+        writer?.send(PanelMessage.event(event))
+    }
+
+    @objc private func menu() {
+        guard let button = item?.button, let window = button.window else { return }
+        #if WALKTHROUGH
+        if reopening { startPanels(["--verify-demo", "--cold-menu"]) }
+        #endif
+        startPanels()
+        writer?.send(PanelMessage.menu(window.convertToScreen(button.convert(button.bounds, to: nil)), pill.signal))
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        // Command-Tab and automatic activation after another app quits arrive alike.
+        // Give Workspace time to publish the exit. Dock reopen requests bypass this wait.
+        guard let previousApp else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(200))
+            guard let self, NSApp.isActive, previousApp == self.previousApp,
+                  !previousApp.isTerminated, !previousApp.isHidden else { return }
+            showWorkspace()
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showWorkspace()
+        return false
+    }
+
+    private func showWorkspace() {
+        startPanels()
+        if let panels, let app = NSRunningApplication(processIdentifier: panels.processIdentifier) {
+            NSApp.yieldActivation(to: app)
+        }
+        writer?.send(PanelMessage.openWindow)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        removeWakeObservers()
+        stopHotkeyArmTimer()
+        if let panels, panels.isRunning { panels.terminate() }
+        do { try engine.shutdown() }
+        catch { NSLog("Onset shutdown failed: %@", error.userMessage) }
+    }
+
+    private func startPanels(_ options: [String] = []) {
+        guard panels == nil else { return }
+        let process = Process()
+        let input = Pipe()
+        let output = Pipe()
+        process.executableURL = Bundle.main.executableURL
+        var flags = ["--panels"] + options
+        if engine.isDemo && !flags.contains("--demo") { flags.append("--demo") }
+        if paused { flags.append("--paused") }
+        #if WALKTHROUGH
+        if arguments.contains("--check-focus") { flags.append("--check-focus") }
+        #endif
+        process.arguments = flags
+        process.standardInput = input
+        process.standardOutput = output
+        process.terminationHandler = { [weak self] child in
+            DispatchQueue.main.async {
+                self?.finished(child)
+            }
+        }
+        do {
+            try process.run()
+            panels = process
+            #if WALKTHROUGH
+            launchedPanels = true
+            #endif
+            let writer = PipeWriter(input.fileHandleForWriting)
+            self.writer = writer
+            for value in progress.values { writer.send(PanelMessage.event(.downloadProgress(value))) }
+            readRequests(output.fileHandleForReading, writer: writer)
+        } catch {
+            NSLog("Could not open Onset: %@", error.localizedDescription)
+        }
+    }
+
+    private func readRequests(_ file: FileHandle, writer: PipeWriter) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            defer { writer.close() }
+            var buffer = Data()
+            while true {
+                let data = file.availableData
+                if data.isEmpty { break }
+                buffer.append(data)
+                while let end = buffer.firstIndex(of: 10) {
+                    let line = buffer[..<end]
+                    defer { buffer.removeSubrange(...end) }
+                    guard let request = try? JSONDecoder().decode(PanelRequest.self, from: line) else {
+                        NSLog("Onset could not decode a panel request.")
+                        return
+                    }
+                    DispatchQueue.main.async { [weak self] in
+                        self?.respond(to: request, writer: writer)
+                    }
+                }
+            }
+        }
+    }
+
+    private func respond(to request: PanelRequest, writer: PipeWriter) {
+        Task {
+            do {
+                let response: Data
+                switch request.operation {
+                case .menuFrame(let frame):
+                    pill.menuFrame = frame
+                    return
+                case .previousApplication:
+                    let target = previousExternalApp.flatMap { $0.isTerminated ? nil : $0.processIdentifier }
+                    response = try JSONEncoder().encode(target)
+                case .showHint:
+                    pill.hint()
+                    response = try JSONEncoder().encode(true)
+                case .showMenu:
+                    guard let item, item.isVisible, let button = item.button, button.window?.isVisible == true,
+                          button.image?.isTemplate == true else { throw EngineFailure(message: "Status item unavailable") }
+                    button.performClick(nil)
+                    response = try JSONEncoder().encode(true)
+                case .quit:
+                    NSApp.terminate(nil)
+                    return
+                case .setShortcutSuspended(let suspended):
+                    shortcutSuspended = suspended
+                    if !arguments.contains("--verify-live") && !engine.isDemo {
+                        if suspended {
+                            stopHotkeyArmTimer()
+                            if hotkeyArmed || armingInFlight {
+                                try await engine.disarmHotkey()
+                                hotkeyArmed = false
+                            }
+                            if !paused {
+                                recordArmTransition(.suspended)
+                            }
+                        } else if !paused {
+                            if Self.hasDirectHotkeyPermission() {
+                                try await armHotkeyNow()
+                            } else {
+                                recordArmTransition(.waitingForPermission)
+                                startHotkeyArmTimerIfNeeded()
+                            }
+                        }
+                    }
+                    response = try JSONEncoder().encode(true)
+                case .setPaused(let value):
+                    paused = value
+                    if engine.isDemo {
+                        try engine.setPaused(value)
+                        update(lastStatus)
+                    } else if value {
+                        stopHotkeyArmTimer()
+                        if !arguments.contains("--verify-live") {
+                            try await engine.disarmHotkey()
+                            hotkeyArmed = false
+                        }
+                        recordArmTransition(.paused)
+                        update(lastStatus)
+                    } else if shortcutSuspended {
+                        stopHotkeyArmTimer()
+                        recordArmTransition(.suspended)
+                        update(lastStatus)
+                    } else if shouldArmHotkey {
+                        do {
+                            try await armHotkeyNow()
+                        } catch {
+                            update(lastStatus)
+                            throw error
+                        }
+                    } else {
+                        update(lastStatus)
+                    }
+                    response = try JSONEncoder().encode(true)
+                default:
+                    response = try await request.operation.execute(on: engine)
+                    if case .updateSettings(let value) = request.operation {
+                        sounds.enabled = value.sounds
+                        if !value.history.enabled { pill.forgetSignal() }
+                    }
+                    if case .clearHistory = request.operation { pill.forgetSignal() }
+                    if case .deleteHistory(let id) = request.operation, pill.signal?.id == id { pill.forgetSignal() }
+                }
+                writer.send(PanelMessage.result(request.id, response))
+            } catch {
+                writer.send(PanelMessage.failure(request.id, error.userMessage))
+            }
+        }
+    }
+
+    private func finished(_ child: Process) {
+        guard panels === child else { return }
+        panels = nil
+        pill.menuFrame = nil
+        writer = nil
+        if shortcutSuspended {
+            shortcutSuspended = false
+            listen()
+        } else if shouldArmHotkey {
+            attemptArmHotkey()
+        }
+        #if WALKTHROUGH
+        if arguments.contains("--verify-demo") || arguments.contains("--verify-live") {
+            if child.terminationStatus != 0 { exit(1) }
+            if arguments.contains("--reopen") && !reopening {
+                reopening = true
+                item?.button?.performClick(nil)
+            } else if !arguments.contains("--remain") { NSApp.terminate(nil) }
+        }
+        #endif
+    }
+
+    #if WALKTHROUGH
+    private func runDiagnosticsCheck() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard engine is LiveEngineClient,
+              let home = env["INFLECT_HOME"], !home.isEmpty,
+              let boardName = env["INFLECT_PASTEBOARD"], !boardName.isEmpty,
+              let wav = env["INFLECT_AUDIO_WAV"], FileManager.default.fileExists(atPath: wav),
+              let duration = env["INFLECT_CHECK_SECONDS"].flatMap(Double.init)
+        else { throw EngineFailure(message: "Diagnostics check requires isolated WAV and INFLECT_PASTEBOARD") }
+
+        var settings = engine.settings
+        settings.paste = PasteBehavior(pasteAtCursor: false, restoreClipboard: false)
+        settings.warm.unloadAfterIdleSecs = 60
+        settings.speechModel = "cohere-transcribe-2.0-nano"
+        try engine.updateSettings(settings)
+
+        let receive = engine.observer
+        defer { engine.observer = receive }
+        var failure: String?
+        var entry: HistoryEntry?
+        engine.observer = { event in
+            receive?(event)
+            switch event {
+            case .error(let message): failure = message
+            case .dictationFinished(let value): entry = value
+            default: break
+            }
+        }
+
+        try engine.beginDictation(.hold)
+        let releaseAt = ContinuousClock.now + .seconds(duration + 0.15)
+        while ContinuousClock.now < releaseAt && failure == nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try engine.endDictation()
+        let deadline = ContinuousClock.now + .seconds(30)
+        while entry == nil && failure == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        guard let entry else { throw EngineFailure(message: failure ?? "No finished dictation") }
+        if let failure { throw EngineFailure(message: failure) }
+
+        let board = NSPasteboard(name: NSPasteboard.Name(boardName))
+        guard board.string(forType: .string) == entry.finalText else {
+            throw EngineFailure(message: "Private pasteboard did not receive transcript")
+        }
+
+        let snapshot = engine.diagnostics()
+        guard snapshot.process == .app,
+              snapshot.speechModel == "cohere-transcribe-2.0-nano",
+              snapshot.speechModelLoaded,
+              let last = snapshot.lastDictation,
+              last.outcome == .completed,
+              last.audioMs > 0,
+              last.releaseToInsertMs != nil,
+              last.charCount == UInt32(entry.finalText.unicodeScalars.count),
+              last.delivery == .clipboard(reason: nil)
+        else {
+            throw EngineFailure(message: "Diagnostics snapshot missing expected dictation fields: \(snapshot)")
+        }
+
+        let json = try engine.diagnosticsJSON()
+        if let outPath = env["INFLECT_DIAGNOSTICS_OUT"], !outPath.isEmpty {
+            try json.write(to: URL(filePath: outPath), atomically: true, encoding: .utf8)
+        }
+        print("final", entry.finalText)
+        print("PASS diagnostics snapshot verified, char_count", last.charCount, "release_to_insert_ms", last.releaseToInsertMs ?? 0)
+
+        // Lower idle unload only after reading the snapshot so unload cannot race with the assertion.
+        settings.warm.unloadAfterIdleSecs = 1
+        try engine.updateSettings(settings)
+        let unloadDeadline = ContinuousClock.now + .seconds(5)
+        while engine.diagnostics().speechModelLoaded && ContinuousClock.now < unloadDeadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard !engine.diagnostics().speechModelLoaded else {
+            throw EngineFailure(message: "Speech model did not unload after idle timeout")
+        }
+    }
+    #endif
+}

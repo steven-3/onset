@@ -1,0 +1,16 @@
+[package]
+name = "inflect-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+pipewire = ["cpal/pipewire"]
+
+[dependencies]
+cpal = "0.18.2"
+hound = "3.5.1"
+inflect-core.workspace = true
+rtrb = "0.4.1"

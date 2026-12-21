@@ -1,0 +1,72 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+export PATH="$HOME/.cargo/bin:$PATH"
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
+export MACOSX_DEPLOYMENT_TARGET=14.0
+configuration=Local
+if [[ "${1:-}" == --release ]]; then configuration=Release; shift; fi
+condition=""
+case "${1:-}" in
+    --build-checks) condition=WALKTHROUGH; shift ;;
+    --verify-demo|--verify-live) condition=WALKTHROUGH ;;
+    --verify-behavior) condition=BEHAVIOR ;;
+esac
+
+mkdir -p .build/Helpers
+cargo metadata --no-deps --format-version 1 >.build/workspace.json
+workers=()
+for worker in inflect-llm-worker inflect-stt-worker; do
+    rm -f ".build/Helpers/$worker"
+    if python3 - "$worker" <<'PY'
+import json, sys
+workspace = json.load(open(".build/workspace.json"))
+sys.exit(0 if any(t["name"] == sys.argv[1] and "bin" in t["kind"]
+                  for p in workspace["packages"] for t in p["targets"]) else 1)
+PY
+    then
+        workers+=("$worker")
+    else
+        echo "$worker is missing from the Cargo workspace. Merge its crate before building for release." >&2
+        if [[ "$configuration" == Release ]]; then exit 1; fi
+    fi
+done
+
+# Rust passes -nodefaultlibs. The Metal backends use Clang's runtime
+# availability checks when targeting an older version of macOS.
+runtime=$(xcrun clang -print-file-name=libclang_rt.osx.a)
+export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="${CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS:-} -C link-arg=$runtime"
+touch .build/apple-build-start
+../../scripts/build-apple.sh
+
+sign_args=(--force --options runtime --sign "${CODESIGN_IDENTITY:--}")
+if [[ -n "${CODESIGN_IDENTITY:-}" && -n "${CODESIGN_KEYCHAIN:-}" ]]; then
+    sign_args+=(--keychain "$CODESIGN_KEYCHAIN")
+fi
+
+for worker in "${workers[@]}"; do
+    # Prefer a helper staged by this run of the package builder. Older
+    # revisions build only the bindings, so build available binaries here.
+    binary="InflectCore/Artifacts/Helpers/$worker"
+    if [[ ! -x "$binary" || ! "$binary" -nt .build/apple-build-start ]]; then
+        case "$worker" in
+            inflect-llm-worker) feature=local-llama-worker ;;
+            inflect-stt-worker) feature=native ;;
+        esac
+        cargo build --release --target aarch64-apple-darwin -p "${worker%-worker}" --features "$feature" --bin "$worker"
+        binary="../../target/aarch64-apple-darwin/release/$worker"
+    fi
+    install -m 755 "$binary" ".build/Helpers/$worker"
+    codesign "${sign_args[@]}" ".build/Helpers/$worker"
+done
+
+xcodegen generate
+xcodebuild -quiet -project Inflect.xcodeproj -scheme Inflect -configuration "$configuration" \
+    -destination 'platform=macOS,arch=arm64' -derivedDataPath .build ARCHS=arm64 "SWIFT_ACTIVE_COMPILATION_CONDITIONS=$condition" build
+app="$PWD/.build/Build/Products/$configuration/Onset.app"
+if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
+    codesign "${sign_args[@]}" --entitlements "$PWD/Inflect.entitlements" "$app"
+fi
+codesign --verify --deep --strict "$app"
+if (( $# )); then exec "$app/Contents/MacOS/Onset" "$@"; fi
+echo "$app"

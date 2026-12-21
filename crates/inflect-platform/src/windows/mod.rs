@@ -1,0 +1,41 @@
+//! Windows implementations of the platform ports.
+//!
+//! Each service lives in its own file and compiles only for Windows. Logic that needs no OS call
+//! belongs in a module without the `cfg`, so its tests run on any host.
+
+/// Tag carried in `dwExtraInfo` by every key event Onset sends, so the shortcut listener can tell
+/// Onset's own paste from the user's typing.
+pub const INPUT_MARKER: usize = 0x4F4E_5354;
+
+pub mod clipboard_logic;
+pub mod front_app_logic;
+pub mod hotkey_logic;
+pub mod input_logic;
+pub mod keycodes;
+pub mod permissions_logic;
+pub mod secrets_logic;
+
+#[cfg(target_os = "windows")]
+pub mod clipboard;
+#[cfg(target_os = "windows")]
+pub mod front_app;
+#[cfg(target_os = "windows")]
+pub(crate) mod hotkey;
+#[cfg(target_os = "windows")]
+pub mod inject;
+#[cfg(target_os = "windows")]
+pub mod permissions;
+#[cfg(target_os = "windows")]
+pub mod secrets;
+
+#[cfg(target_os = "windows")]
+pub use front_app::front_app_current;
+#[cfg(target_os = "windows")]
+pub use hotkey::{WindowsHotkeyListener, active_layout_has_altgr};
+pub use hotkey_logic::WindowsHotkeyHealth;
+#[cfg(target_os = "windows")]
+pub use inject::WindowsTextInjector;
+#[cfg(target_os = "windows")]
+pub use permissions::{permissions_check, permissions_open_settings, permissions_request};
+#[cfg(target_os = "windows")]
+pub use secrets::{CredentialSecretStore, secret_delete, secret_get, secret_set};

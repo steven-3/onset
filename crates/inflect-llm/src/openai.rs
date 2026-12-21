@@ -1,0 +1,382 @@
+use crate::http::{
+    ConnectionVerdict, ERROR_BODY_LIMIT, JSON_BODY_LIMIT, RemoteModel, ValidatedBaseUrl,
+    build_agent, classify_http_verdict, elapsed_ms_u32, map_http_status_error, map_transport_error,
+    read_bounded_string, read_sse_events, remaining_or_expired,
+};
+use inflect_core::{InflectError, LlmProvider, LlmRequest, LlmResponse, ProviderId, Result};
+use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::io::BufReader;
+use std::ops::ControlFlow;
+use std::time::{Duration, Instant};
+use ureq::Agent;
+
+#[derive(Clone)]
+pub struct OpenAiCompatibleProvider {
+    id: ProviderId,
+    base_url: ValidatedBaseUrl,
+    model: String,
+    api_key: Option<String>,
+    agent: Agent,
+}
+
+impl fmt::Debug for OpenAiCompatibleProvider {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OpenAiCompatibleProvider")
+            .field("id", &self.id)
+            .field("base_url", &self.base_url)
+            .field("model", &self.model)
+            .field("api_key", &self.api_key.as_ref().map(|_| "[REDACTED]"))
+            .finish()
+    }
+}
+
+impl OpenAiCompatibleProvider {
+    pub fn new(
+        id: ProviderId,
+        base_url: impl Into<String>,
+        model: impl Into<String>,
+        api_key: Option<String>,
+    ) -> Result<Self> {
+        let base_url = ValidatedBaseUrl::parse(&base_url.into())?;
+        let model = model.into().trim().to_owned();
+        if model.is_empty() {
+            return Err(InflectError::Llm("model name must not be empty".to_owned()));
+        }
+        let api_key = api_key.and_then(|k| {
+            let trimmed = k.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_owned())
+            }
+        });
+        let agent = build_agent(base_url.is_loopback());
+        Ok(Self {
+            id,
+            base_url,
+            model,
+            api_key,
+            agent,
+        })
+    }
+
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+
+    pub fn test_connection(&self, timeout: Duration) -> ConnectionVerdict {
+        let deadline = Instant::now() + timeout;
+        let Ok(remaining) = remaining_or_expired(deadline) else {
+            return ConnectionVerdict::Unreachable {
+                detail: "timeout expired".to_owned(),
+            };
+        };
+
+        let url = self.base_url.endpoint("chat/completions");
+        let payload = self.build_payload("", "ping", 1, 0.0, false);
+        let body = match serde_json::to_string(&payload) {
+            Ok(s) => s,
+            Err(err) => {
+                return ConnectionVerdict::Unreachable {
+                    detail: format!("failed to serialize probe: {err}"),
+                };
+            }
+        };
+
+        let mut req = self
+            .agent
+            .post(&url)
+            .config()
+            .timeout_global(Some(remaining))
+            .build()
+            .header("content-type", "application/json");
+        if let Some(key) = &self.api_key {
+            req = req.header("authorization", format!("Bearer {key}"));
+        }
+
+        match req.send(&body) {
+            Ok(mut resp) => {
+                let status = resp.status().as_u16();
+                let text = read_bounded_string(resp.body_mut(), ERROR_BODY_LIMIT);
+                classify_http_verdict(status, &text, false)
+            }
+            Err(err) => ConnectionVerdict::Unreachable {
+                detail: map_transport_error(err, deadline).to_string(),
+            },
+        }
+    }
+
+    pub fn list_models(&self, timeout: Duration) -> Result<Vec<RemoteModel>> {
+        let deadline = Instant::now() + timeout;
+        let remaining = remaining_or_expired(deadline)?;
+        let url = self.base_url.endpoint("models");
+
+        let mut req = self
+            .agent
+            .get(&url)
+            .config()
+            .timeout_global(Some(remaining))
+            .build();
+        if let Some(key) = &self.api_key {
+            req = req.header("authorization", format!("Bearer {key}"));
+        }
+
+        let mut resp = req
+            .call()
+            .map_err(|err| map_transport_error(err, deadline))?;
+        let status = resp.status().as_u16();
+        let retry_after = resp
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .map(ToOwned::to_owned);
+        let body = read_bounded_string(resp.body_mut(), JSON_BODY_LIMIT);
+        if !(200..300).contains(&status) {
+            return Err(map_http_status_error(
+                self.id.as_str(),
+                status,
+                &body,
+                retry_after.as_deref(),
+            ));
+        }
+
+        let parsed: ModelsListResponse = serde_json::from_str(&body)
+            .map_err(|err| InflectError::Llm(format!("invalid models list JSON: {err}")))?;
+        Ok(parsed
+            .data
+            .into_iter()
+            .map(|entry| RemoteModel {
+                id: entry.id,
+                display_name: entry.name,
+            })
+            .collect())
+    }
+
+    fn build_payload<'a>(
+        &'a self,
+        system_prompt: &'a str,
+        user_prompt: &'a str,
+        max_tokens: u32,
+        temperature: f32,
+        stream: bool,
+    ) -> ChatCompletionsRequest<'a> {
+        let mut messages = Vec::with_capacity(2);
+        if !system_prompt.is_empty() {
+            messages.push(ChatMessage {
+                role: "system",
+                content: system_prompt,
+            });
+        }
+        messages.push(ChatMessage {
+            role: "user",
+            content: user_prompt,
+        });
+
+        let use_completion_tokens = self.uses_max_completion_tokens();
+        let token_limit = if max_tokens > 0 {
+            Some(max_tokens)
+        } else {
+            None
+        };
+        let (max_tokens_field, max_completion_tokens_field) = if use_completion_tokens {
+            (None, token_limit)
+        } else {
+            (token_limit, None)
+        };
+
+        ChatCompletionsRequest {
+            model: &self.model,
+            messages,
+            stream,
+            temperature: if use_completion_tokens {
+                None
+            } else {
+                Some(temperature)
+            },
+            max_tokens: max_tokens_field,
+            max_completion_tokens: max_completion_tokens_field,
+        }
+    }
+
+    fn uses_max_completion_tokens(&self) -> bool {
+        if self.base_url.host() != "api.openai.com" {
+            return false;
+        }
+        let m = self.model.as_str();
+        m.starts_with("gpt-5") || m.starts_with("o1") || m.starts_with("o3") || m.starts_with("o4")
+    }
+}
+
+impl LlmProvider for OpenAiCompatibleProvider {
+    fn id(&self) -> &ProviderId {
+        &self.id
+    }
+
+    fn complete(&self, req: &LlmRequest, on_token: &mut dyn FnMut(&str)) -> Result<LlmResponse> {
+        let started = Instant::now();
+        let remaining = remaining_or_expired(req.deadline)?;
+        let url = self.base_url.endpoint("chat/completions");
+
+        let payload = self.build_payload(
+            &req.system_prompt,
+            &req.user_prompt,
+            req.max_tokens,
+            req.temperature,
+            true,
+        );
+        let body = serde_json::to_string(&payload)
+            .map_err(|err| InflectError::Llm(format!("failed to serialize request: {err}")))?;
+
+        let mut http_req = self
+            .agent
+            .post(&url)
+            .config()
+            .timeout_global(Some(remaining))
+            .build()
+            .header("content-type", "application/json")
+            .header("accept", "text/event-stream");
+        if let Some(key) = &self.api_key {
+            http_req = http_req.header("authorization", format!("Bearer {key}"));
+        }
+
+        let mut resp = http_req
+            .send(&body)
+            .map_err(|err| map_transport_error(err, req.deadline))?;
+
+        let status = resp.status().as_u16();
+        if !(200..300).contains(&status) {
+            let retry_after = resp
+                .headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok())
+                .map(ToOwned::to_owned);
+            let err_body = read_bounded_string(resp.body_mut(), ERROR_BODY_LIMIT);
+            return Err(map_http_status_error(
+                self.id.as_str(),
+                status,
+                &err_body,
+                retry_after.as_deref(),
+            ));
+        }
+
+        let mut full_text = String::new();
+        let mut prompt_tokens = None;
+        let mut completion_tokens = None;
+        let mut saw_done = false;
+        let mut saw_valid_chunk = false;
+
+        let reader = BufReader::new(resp.into_body().into_reader());
+        read_sse_events(reader, req.deadline, &mut |event| {
+            let data = event.data.trim();
+            if data.is_empty() {
+                return Ok(ControlFlow::Continue(()));
+            }
+            if data == "[DONE]" {
+                saw_done = true;
+                return Ok(ControlFlow::Break(()));
+            }
+
+            let chunk: ChatCompletionChunk = serde_json::from_str(data).map_err(|err| {
+                InflectError::Llm(format!("malformed OpenAI-compatible SSE chunk: {err}"))
+            })?;
+
+            if let Some(api_err) = chunk.error {
+                let msg = api_err
+                    .message
+                    .unwrap_or_else(|| "provider stream returned error".to_owned());
+                return Err(InflectError::Llm(msg));
+            }
+
+            saw_valid_chunk = true;
+            if let Some(usage) = chunk.usage {
+                prompt_tokens = usage.prompt_tokens.or(prompt_tokens);
+                completion_tokens = usage.completion_tokens.or(completion_tokens);
+            }
+
+            for choice in chunk.choices {
+                if let Some(text) = choice.delta.and_then(|d| d.content)
+                    && !text.is_empty()
+                {
+                    on_token(&text);
+                    full_text.push_str(&text);
+                }
+            }
+
+            Ok(ControlFlow::Continue(()))
+        })?;
+
+        if !saw_valid_chunk && !saw_done {
+            return Err(InflectError::Llm(
+                "provider stream ended without any completion chunks".to_owned(),
+            ));
+        }
+
+        Ok(LlmResponse {
+            text: full_text,
+            infer_ms: elapsed_ms_u32(started),
+            prompt_tokens,
+            completion_tokens,
+        })
+    }
+}
+
+#[derive(Serialize)]
+struct ChatCompletionsRequest<'a> {
+    model: &'a str,
+    messages: Vec<ChatMessage<'a>>,
+    stream: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_tokens: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_completion_tokens: Option<u32>,
+}
+
+#[derive(Serialize)]
+struct ChatMessage<'a> {
+    role: &'a str,
+    content: &'a str,
+}
+
+#[derive(Deserialize)]
+struct ChatCompletionChunk {
+    #[serde(default)]
+    choices: Vec<ChunkChoice>,
+    usage: Option<ChunkUsage>,
+    error: Option<InlineError>,
+}
+
+#[derive(Deserialize)]
+struct ChunkChoice {
+    delta: Option<ChunkDelta>,
+}
+
+#[derive(Deserialize)]
+struct ChunkDelta {
+    content: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ChunkUsage {
+    prompt_tokens: Option<u32>,
+    completion_tokens: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct InlineError {
+    message: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ModelsListResponse {
+    #[serde(default)]
+    data: Vec<ModelEntry>,
+}
+
+#[derive(Deserialize)]
+struct ModelEntry {
+    id: String,
+    name: Option<String>,
+}

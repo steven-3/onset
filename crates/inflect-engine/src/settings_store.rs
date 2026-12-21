@@ -1,0 +1,98 @@
+use crate::storage::{default_schema_version, read_json_if_exists, write_json_atomic};
+use inflect_core::{Mode, ModeId, ModeKind, Result, Settings};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// Version 2 changed the default of `warm.preroll_ms` from 250 to 0. Every version 1 file
+/// carries the old default, and no screen ever offered the setting, so it is reset on load.
+/// Version 3 changed the default of `history.max_entries` from 1,000 to no limit, for the same
+/// reasons, so a 1,000 saved before it is cleared on load.
+/// Version 4 put Casual in Raw's place at the top of the mode list. A list saved before it loads
+/// with Casual first and without Raw, and Raw selected moves to Casual (see
+/// [`move_raw_to_casual`]). The version keeps Raw chosen after the change, which the CLI can
+/// still do.
+/// Version 5 adds Prompt to the end of the list, including lists saved by version 4 builds.
+pub const SETTINGS_SCHEMA_VERSION: u32 = 5;
+const OLD_HISTORY_CAP: u32 = 1_000;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SettingsDocument {
+    #[serde(default = "default_schema_version")]
+    schema_version: u32,
+    #[serde(flatten)]
+    settings: Settings,
+}
+
+#[derive(Debug, Clone)]
+pub struct SettingsStore {
+    path: PathBuf,
+}
+
+impl SettingsStore {
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn load(&self) -> Result<Settings> {
+        let Some(doc): Option<SettingsDocument> = read_json_if_exists(&self.path)? else {
+            return Ok(Settings::default());
+        };
+        let mut settings = doc.settings;
+        if doc.schema_version < 2 {
+            settings.warm.preroll_ms = 0;
+        }
+        if doc.schema_version < 3 && settings.history.max_entries == Some(OLD_HISTORY_CAP) {
+            settings.history.max_entries = None;
+        }
+        if doc.schema_version < 4 {
+            move_raw_to_casual(&mut settings);
+        }
+        if doc.schema_version < 5 {
+            let end = settings.modes.len();
+            insert_missing_mode(&mut settings.modes, Mode::prompt(), end);
+        }
+        Ok(settings)
+    }
+
+    pub fn save(&self, settings: &Settings) -> Result<()> {
+        let doc = SettingsDocument {
+            schema_version: SETTINGS_SCHEMA_VERSION,
+            settings: settings.clone(),
+        };
+        write_json_atomic(&self.path, &doc)
+    }
+}
+
+/// Moves a mode list saved before version 4 from Raw to Casual. Modes are told apart by kind,
+/// because a custom mode may hold the id "raw" or "casual". The built-in Raw leaves the list.
+/// The built-in Casual joins it first, under the first of "casual", "casual-2", "casual-3"...
+/// that no mode holds. A selection that was the built-in Raw becomes the built-in Casual. A
+/// custom mode keeps its id, its name and its selection.
+fn move_raw_to_casual(settings: &mut Settings) {
+    let raw_selected = settings
+        .find_mode(&settings.mode)
+        .is_some_and(|mode| mode.kind == ModeKind::Raw);
+    settings.modes.retain(|mode| mode.kind != ModeKind::Raw);
+    let casual = insert_missing_mode(&mut settings.modes, Mode::casual(), 0);
+    if raw_selected {
+        settings.mode = casual;
+    }
+}
+
+/// Match built-ins by kind. A custom mode can own the usual id and must keep it.
+fn insert_missing_mode(modes: &mut Vec<Mode>, mut built_in: Mode, index: usize) -> ModeId {
+    if let Some(existing) = modes.iter().find(|mode| mode.kind == built_in.kind) {
+        return existing.id.clone();
+    }
+    let id = std::iter::once(built_in.id.clone())
+        .chain((2..).map(|n| ModeId::new(format!("{}-{n}", built_in.id))))
+        .find(|id| modes.iter().all(|mode| &mode.id != id))
+        .expect("an unused id");
+    built_in.id = id.clone();
+    modes.insert(index, built_in);
+    id
+}

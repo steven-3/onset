@@ -1,0 +1,114 @@
+# Run Onset on a Mac
+
+Use an Apple silicon Mac with macOS 14 or newer, the workspace Rust toolchain, Xcode, XcodeGen, CMake and Python 3. These commands run at the repository root.
+
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+apps/macos/build.sh --release
+open apps/macos/.build/Build/Products/Release/Onset.app
+```
+
+The Release build requires both model workers. Copy Onset.app to Applications on the target Mac before granting permissions. The script verifies a local signature. It does not notarize the app or sign it with Developer ID. Run `apps/macos/build.sh` for the optimized Local build at `apps/macos/.build/Build/Products/Local/Onset.app`. Local can build with a missing worker, but recognition requires `inflect-stt-worker` and local language models require `inflect-llm-worker`.
+
+## Opening and quitting Onset
+
+Opening Onset in Finder, Spotlight, or the Dock shows the workspace after setup. With Launch at login enabled, Onset starts without a window even if you launch it by hand. Click the Dock icon to open the workspace. Use Command-Tab to return to Onset while it runs. Closing the window returns focus to the previous app and leaves the shortcut and menu bar item available. Press Command-Q or choose **Quit** in the Dock or the popover to stop Onset.
+
+## First run
+
+Choose **Paste at cursor** or **Clipboard only** on the first setup screen. Then allow the microphone when macOS asks for permission. To insert at the cursor, grant Accessibility. To copy only, use Input Monitoring if Accessibility is unavailable. Return to Onset after changing permissions. Choose a model and try the shortcut in the test field. In the popover, open the Onset menu to run setup again.
+
+The bundle identifier is `app.onset.mac`. Settings, vocabulary, history and models default to `~/Library/Application Support/Onset`. Onset leaves previous installations alone. The new bundle can require new permission grants. An explicit `INFLECT_HOME` isolates data and skips setup persistence and login registration. `INFLECT_MODELS_DIR` overrides model storage independently.
+
+Hold Right Option and speak, then release to insert. Double-tap for hands-free use. Click the square on the right of the recording bar to finish. Click the cross on the left or press Esc to cancel. Open the menu bar item to switch modes, choose a device, or copy recent text. Pause is available when Onset can record. Command-1 through Command-5 navigate the workspace. Command-comma opens Settings. Smart formatting in Settings, off by default, writes spoken lists, numbers, quotes and spelled-out words the way they were meant. The recording bar shows the words as heard, so a list appears only in the inserted text. In History, use Copy on any row, including cancelled dictations and ones marked Not pasted. If a password field was focused, Recent hides the words and opens History. Choose Show hidden words to reveal them. Expand a row to inspect raw speech or fix a word. Fix a word teaches a spelling without changing the saved transcript. More provides deletion and Clear history. The automatic spelling suggestion is available in the demo only. The live observer has no suggestion event.
+
+The built-in provider picks a recommended installed model unless you select one. Set each rewrite mode’s provider in Models → Language. Provider keys use the core’s secret store. Save changes before testing a connection. Remote rewrite modes send transcript text to the chosen provider. Speech recognition stays on this Mac.
+
+**Play sounds when recording starts and stops** is on by default in Settings. A rising tone plays after the first microphone sample. A falling tone plays when you stop or cancel. Changes apply at the next sound, even during a recording. If the switch is on and Onset is silent, check the sound effects output, alert volume and interface sound effects in **System Settings > Sound**.
+
+## Processes and artwork
+
+The resident process owns the only Dock and Command-Tab entry, the menu bar item, the Rust handle, shortcuts, downloads, and the nonactivating AppKit recording bar. The first listening view is prepared offscreen. The prewarmed panel measures 544 × 64 points. Short phrases use 352 × 48 points. The bar widens, then adds a second line, and keeps its size through recognition corrections. It narrows only when a popup leaves too little room beside it. It waits 150 ms before showing processing. The delivery confirmation lasts 900 ms. The final 150 ms fade respects Reduce Motion. The waveform uses round bars sampled from the live RMS envelope. Only the latest 1.2 seconds of input levels are kept in memory. The menu passes them to the panel process with their history ID. Only the expanded matching History entry can show that waveform. Missing samples, disabled history or an ID mismatch hide it.
+
+The menu bar process registers two mono PCM files with macOS System Sound Services on a serial queue. Both peak at −11 dBFS. The 130 ms start sound rises from A5 to D6. Each note has a short attack and a quiet tail so the cue alone stays below the speech detector’s duration threshold. The 168 ms stop sound falls from A5 to D5. Run `python3 apps/macos/Resources/generate-recording-sounds.py` to regenerate both files.
+
+The bundle starts as an accessory so only the resident process promotes itself to a regular app. It forwards activation and reopen requests over private pipes. The same executable runs the SwiftUI popover, workspace, setup, and correction prompt in the accessory process. It exits 60 seconds after the last surface closes. A new instance reads current settings, history and pending downloads. Speech and language model workers start only when needed.
+
+Onset uses the macOS system font. Shortcut key caps use the system monospaced font. The Dock, menu, in-app and README artwork come from the two Pitch masters. To regenerate them on macOS with librsvg and iconutil, run
+
+```sh
+python3 apps/macos/Artwork/generate.py apps/macos/Artwork/pitch.svg apps/macos/Artwork/pitch-16.svg
+```
+
+## Isolated checks
+
+Use a separate shell for these commands. The legacy model cache below is a read-only fixture for this checkout. Do not install or remove models from that cache. The final live check switches to a temporary folder before its download and deletion. The Rust CLI tests import and remove a model, so run them without the shared model override. A private pasteboard keeps the system clipboard untouched.
+
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+export INFLECT_HOME="$(mktemp -d)"
+export INFLECT_PASTEBOARD="app.onset.check.$(uuidgen)"
+mkdir -p .audit
+env -u INFLECT_MODELS_DIR make check
+export INFLECT_MODELS_DIR="$HOME/Library/Application Support/Inflect/models"
+apps/macos/Checks/behavior.sh
+apps/macos/Checks/live.sh
+apps/macos/Checks/idle.sh --live
+apps/macos/build.sh --verify-demo --demo --setup --interrupt --keyboard
+apps/macos/build.sh --verify-demo --demo --reopen
+apps/macos/Checks/focus.sh
+```
+
+Run one build or timing check at a time. The live check requires installed speech and language models and Hugging Face access. It reads the Rust catalog, tests the local provider, enters a word through the real editor and checks persistence on relaunch. It also creates and deletes a mode, exercises cleanup and tests downloading a small GGUF in isolation. The demo simulates permissions, downloads, Option-Space and dictation. The walkthrough posts local clicks and keys. The behavior check captures sound requests without playing them. It checks the first audio level, stop, cancellation, disabled sounds, a failed start and a double-tap. The focus probe checks that a separate editor keeps its caret during recording and regains it after Command-W. It waits 60 seconds for the panel to exit and checks that the workspace stays closed. It also simulates a login launch and activation as another app quits.
+
+The idle check samples `proc_pid_rusage` 31 times at one-second intervals. Column three is physical footprint in bytes. Use `--live --show` to include a prior workspace launch and wait for the panel process to retire. Use `--live` immediately after a Local walkthrough build. For interactive examples, build with `--demo --show`, `--demo --setup --interrupt`, `--demo --record` or `--demo --correction`. Quit each example before the next.
+
+### WAV dictation and latency
+
+The fixtures directory must contain `manifest.json`, `dur_10s.wav` and `pause/pause_12s.wav`; the vocabulary case uses `fixtures/vocab-notesector.wav`. These checks use real workers, a private clipboard and isolated homes. Both build Release with walkthrough diagnostics. Finish with a normal build.
+
+```sh
+fixtures=/absolute/path/to/spikes/stt/fixtures
+export INFLECT_CHECK_TAKE="$PWD/.audit/take.json"
+apps/macos/Checks/dictation.sh "$fixtures"
+apps/macos/Checks/latency.sh "$fixtures/dur_10s.wav"
+apps/macos/build.sh --release
+```
+
+The dictation check pads temporary copies with silence, then calls end before EOF. It checks the visible glyph, recording and delivery bar, private clipboard contents and restoration, History, key-down to first sample, release to insertion, worker exit and zero panel launches. Results faster than 150 ms can bypass the processing message. The glyph must still report processing. The check rejects more than 10 percent word edits and verifies NoteSector vocabulary. The optional take file records the latest fixture transcript, timing and RMS levels for rendering. It contains no audio.
+
+The latency check measures 20 fresh processes. WindowServer reports the first visible, nontransparent 544 × 64 panel. `begin_ms` starts at the engine call. `pill_ms` starts at the recording callback. Five additional launches each open the menu twice. The results measure window visibility, excluding display scanout. See `apps/macos/.audit/latency.log` and `apps/macos/.audit/dictation.log`.
+
+## Native renders
+
+Use the environment above. To render without a recorded fixture, unset `INFLECT_CHECK_TAKE` first.
+
+```sh
+apps/macos/build.sh --render-scenarios .audit/scenarios-v4
+apps/macos/build.sh --render-snapshots .audit/snapshots-v4
+apps/macos/.build/Build/Products/Local/Onset.app/Contents/MacOS/Onset --contrast
+apps/macos/build.sh
+```
+
+The build wrapper changes into `apps/macos`. The native renderer uses the Rust catalog and isolated settings with demo records. The optional take file supplies actual dictation measurements. No model download, permission request or provider secret is needed to render.
+
+| Scenario | What to inspect |
+|---|---|
+| fresh | No permissions, models, history or words |
+| typical | Installed models, populated lists, search, compact workspace, setup trial, listening, paused, clipboard-only and disabled history |
+| worst | Mixed scripts, emoji, long selectors, a multi-modifier shortcut and 1,000 history entries |
+| no-model | Access granted without a speech model |
+| downloading, failed | Progress, disk space recovery and retry |
+| microphone, accessibility, input-monitoring | Each denied permission and its recovery instructions |
+| rejected | Saved provider with a rejected key |
+| engine | Disconnected input with a short message and full error available on hover |
+
+See [PARITY.md](PARITY.md) for the native screen checklist. If you have earlier native captures, compare matching files at their original size with ImageMagick 7. The snapshot filenames keep their original prefix for this script.
+
+```sh
+apps/macos/Checks/compare.sh /absolute/path/to/prior-snapshots apps/macos/.audit/snapshots-v4 apps/macos/.audit/comparison-v4
+```
+
+## On-device verification
+
+On an unlocked Mac with a microphone, use the installed app to grant the real permissions and try both delivery choices. In Notes, verify one insertion at the original caret and restoration of the previous clipboard. Check Esc during recording, hands-free Stop and Cancel, device removal, and opening the permission pane. With speakers on, start speaking as you press the shortcut. Check that the first word is intact and the start tone adds no words. Verify the switch in both positions. Posted keys and fixture audio cannot establish those results.

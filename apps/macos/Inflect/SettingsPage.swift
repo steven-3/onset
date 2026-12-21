@@ -1,0 +1,370 @@
+import SwiftUI
+
+struct MicMeter: View {
+    @Environment(Store.self) private var store
+    var body: some View {
+        ProgressView(value: min(1, sqrt(max(0, store.level))))
+            .progressViewStyle(OnsetProgress()).frame(width: Space.block)
+            .accessibilityHidden(true)
+    }
+}
+
+enum DeliveryChoice: String, CaseIterable {
+    case cursor = "Paste at cursor", clipboard = "Clipboard only"
+}
+
+extension Store {
+    var deliveryChoice: Binding<DeliveryChoice> {
+        Binding(get: { self.settings.paste.pasteAtCursor ? .cursor : .clipboard },
+                set: { choice in
+                    self.update { $0.paste.pasteAtCursor = choice == .cursor }
+                    self.refreshPermissions()
+                })
+    }
+}
+
+private enum ModelMemory: String, CaseIterable {
+    case keep = "Keep loaded", unload = "Unload when idle"
+}
+
+struct SettingsPage: View {
+    let compact: Bool
+    @Environment(Store.self) private var store
+    @State private var recording = false
+    @State private var license = false
+    private var repository: URL? {
+        (Bundle.main.object(forInfoDictionaryKey: "RepositoryURL") as? String).flatMap(URL.init(string:))
+    }
+    var body: some View {
+        @Bindable var store = store
+        VStack(alignment: .leading, spacing: 0) {
+            PageHeader(title: "Settings") { EmptyView() }
+            Segments(items: SettingsTab.allCases, selection: $store.tab, label: "Settings")
+                .frame(width: WorkspaceSize.tabs).padding(.top, compact ? Space.unit : Space.menu)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    switch store.tab {
+                    case .general: general
+                    case .privacy: privacy
+                    case .about: about
+                    }
+                }
+            }.id(store.tab).transition(.opacity)
+                .padding(.top, compact ? Space.unit : EditorSize.inset)
+            if store.tab == .privacy { privacyFooter }
+            else if store.tab == .about { aboutFooter }
+            else { Spacer().frame(height: Space.row) }
+        }.motion(store.tab)
+        .sheet(isPresented: $recording) { ShortcutRecorder() }
+        .sheet(isPresented: $license) {
+            LicenseView { license = false }
+        }
+    }
+
+    private func row(_ name: String, _ detail: String? = nil, _ height: CGFloat = EditorSize.action,
+                     @ViewBuilder control: () -> some View) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: Space.unit) {
+                Text(name).font(.system(size: TypeSize.label, weight: detail == nil ? .regular : .medium))
+                if let detail { Text(detail).muted() }
+            }
+            Spacer()
+            control().labelsHidden().toggleStyle(SwitchControl())
+        }.frame(minHeight: compact ? (detail == nil ? Space.setup : EditorSize.device) : height)
+    }
+
+    @ViewBuilder private var general: some View {
+        Text("Dictation").sectionTitle(compact ? LayoutSize.control : Space.setup)
+        VStack(spacing: 0) {
+            row("Hold to talk", store.settings.paste.pasteAtCursor ? "Release to insert text. Esc cancels." :
+                    "Release to copy text. Esc cancels.", EditorSize.detail) {
+                Keycap(text: store.settings.hotkey.display)
+                Button("Record shortcut") { recording = true }.buttonStyle(ActionButton())
+            }
+            Rule()
+            row("Double-tap for hands-free", "Press the shortcut again to finish.", EditorSize.detail) {
+                Toggle("Double-tap for hands-free", isOn: store.handsFree)
+            }
+            Rule()
+            row("Smart formatting", "Writes spoken lists, numbers, quotes and spelled-out words the way you meant them.",
+                EditorSize.detail) {
+                Toggle("Smart formatting", isOn: store.binding(\.smartFormatting))
+            }
+            Rule()
+            row("Live words keep up while you talk",
+                "Pasting can take a few hundredths of a second longer when you release mid-sentence.", EditorSize.detail) {
+                Toggle("Live words keep up while you talk", isOn: store.binding(\.liveWords))
+            }
+            Rule()
+            row("Microphone", nil, EditorSize.device) {
+                if store.microphones.isEmpty {
+                    Text("No microphone available").muted()
+                } else {
+                    if case .recording = store.status { MicMeter() }
+                    Menu {
+                        Picker("Microphone", selection: store.binding(\.micDevice)) {
+                            Text(store.microphones.first { $0.isDefault }?.name ?? "Default").tag(String?.none)
+                            ForEach(store.microphones.filter { !$0.isDefault }, id: \.id) { mic in Text(mic.name).tag(Optional(mic.id)) }
+                        }.pickerStyle(.inline)
+                    } label: {
+                        HStack {
+                            Text(store.currentMic).oneLine(store.currentMic)
+                            Image(systemName: "chevron.down").font(Type.small)
+                        }.frame(maxWidth: WorkspaceSize.microphone, minHeight: LayoutSize.target, alignment: .trailing)
+                    }.menuStyle(.button).buttonStyle(QuietButton()).menuIndicator(.hidden).toggleStyle(.automatic)
+                        .accessibilityLabel("Microphone").accessibilityValue(store.currentMic)
+                }
+            }
+        }
+        appStyles
+        Text("Text insertion").sectionTitle(compact ? LayoutSize.control : Space.setup)
+        VStack(spacing: 0) {
+            row("After dictation", nil, EditorSize.option) {
+                Segments(items: DeliveryChoice.allCases, selection: store.deliveryChoice, label: "After dictation")
+                    .frame(width: WorkspaceSize.insertion)
+            }
+            Rule()
+            row("Restore previous clipboard") {
+                Toggle("Restore previous clipboard", isOn: store.binding(\.paste.restoreClipboard))
+                    .disabled(!store.settings.paste.pasteAtCursor)
+            }
+        }
+        Text("Startup and sound").sectionTitle(compact ? LayoutSize.control : Space.setup)
+        VStack(spacing: 0) {
+            row("Launch at login") {
+                Toggle("Launch at login", isOn: Binding(get: { store.settings.launchAtLogin },
+                                                        set: { value in Task { await store.login(value) } }))
+            }
+            Rule()
+            row("Play sounds when recording starts and stops") {
+                Toggle("Play sounds when recording starts and stops", isOn: store.binding(\.sounds))
+            }
+        }
+    }
+
+    @ViewBuilder private var appStyles: some View {
+        Text("App styles").sectionTitle(compact ? LayoutSize.control : Space.setup)
+        VStack(spacing: 0) {
+            row("Write for the app", "Use the style below for matching apps. Other apps use your selected mode.",
+                EditorSize.detail) {
+                Toggle("Write for the app", isOn: store.binding(\.appStyles.enabled))
+            }
+            if store.settings.appStyles.enabled {
+                Rule()
+                HStack(spacing: Space.row) {
+                    Text("Apps")
+                    Spacer()
+                    Text("Style").frame(width: EditorSize.policy)
+                    Text("Use").frame(width: LayoutSize.toggle.width)
+                }.captionLabel().frame(height: Space.group)
+                let rules = store.settings.appStyles.rules
+                ForEach(rules.filter { !$0.builtIn } + rules.filter(\.builtIn), id: \.id) { rule in
+                    Rule()
+                    row(rule.name, rule.examples, rule.builtIn ? EditorSize.detail : EditorSize.option) {
+                        if !rule.builtIn {
+                            Button("Remove \(rule.name)", systemImage: "minus.circle") { store.removeRule(rule.id) }
+                                .buttonStyle(QuietButton()).labelStyle(.iconOnly)
+                        }
+                        Picker("Style for \(rule.name)", selection: store.ruleStyle(rule)) {
+                            ForEach(Style.allCases, id: \.self) { Text($0.name).tag($0) }
+                        }.toggleStyle(.automatic).frame(width: EditorSize.policy).disabled(!rule.enabled)
+                        Toggle("Use a style for \(rule.name)", isOn: store.ruleEnabled(rule))
+                            .padding(.leading, Space.small)
+                            .help(rule.enabled ? "Turn off this rule" : "Turn on this rule")
+                    }
+                }
+                Rule()
+                row("Add an app", "Choose an open app to give it its own style.", EditorSize.detail) {
+                    Menu("Choose app") {
+                        let candidates = StyleCandidate.running(excluding: rules)
+                        if candidates.isEmpty { Text("No other open apps") }
+                        ForEach(candidates) { app in Button(app.name) { store.addRule(for: app) } }
+                    }.menuStyle(.button).fixedSize()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var privacy: some View {
+        Text("Permissions").sectionTitle(compact ? LayoutSize.control : Space.group)
+        VStack(spacing: 0) {
+            ForEach(store.engine.isDemo ? [.microphone, .accessibility] : PermissionKind.allCases, id: \.self) { kind in
+                if kind != .microphone { Rule() }
+                row(kind.rawValue, kind == .microphone ? "Lets Onset hear you while you dictate." :
+                        kind == .accessibility ? "Lets Onset insert text into the active app." : "Allows shortcuts without Accessibility.", EditorSize.detail) {
+                    if store.permissions[kind] == .granted { Label("Allowed", systemImage: "checkmark").foregroundStyle(Onset.secondary) }
+                    else {
+                        Button(store.permissionAction(kind)) { Task { await store.request(kind) } }
+                            .accessibilityLabel(store.permissionAction(kind, includeName: true))
+                    }
+                }
+            }
+        }
+        Text("History").sectionTitle(compact ? LayoutSize.control : Space.group)
+        row("Keep dictations for", "Your history is stored on this Mac.", EditorSize.detail) {
+            Picker("History retention", selection: Binding(
+                get: { store.settings.history.enabled ? store.settings.history.retentionDays ?? 0 : UInt32.max },
+                set: { days in store.update {
+                    $0.history.enabled = days != .max
+                    $0.history.retentionDays = days == 0 || days == .max ? nil : days
+                }}
+            )) {
+                Text("Don’t save").tag(UInt32.max)
+                ForEach([UInt32(1),7,30,90], id: \.self) { Text($0 == 1 ? "1 day" : "\($0) days").tag($0) }
+                Text("Forever").tag(UInt32(0))
+            }.frame(width: EditorSize.policy)
+        }
+        Text("Memory").sectionTitle(compact ? LayoutSize.control : Space.group)
+        VStack(spacing: 0) {
+            row("Speech model", nil, EditorSize.option) {
+                Segments(items: ModelMemory.allCases, selection: Binding(
+                    get: { store.settings.warm.unloadAfterIdleSecs == nil ? .keep : .unload },
+                    set: { value in store.update { $0.warm.unloadAfterIdleSecs = value == .unload ? 300 : nil } }
+                ), label: "Speech model memory").frame(width: EditorSize.memory)
+            }
+            if store.settings.warm.unloadAfterIdleSecs != nil {
+                Rule()
+                row("Unload after", "Releases memory between dictations.", EditorSize.detail) {
+                    Picker("Unload after", selection: store.binding(\.warm.unloadAfterIdleSecs)) {
+                        ForEach([UInt32(1),5,10,30], id: \.self) { Text($0 == 1 ? "1 minute" : "\($0) minutes").tag(Optional($0 * 60)) }
+                    }.frame(width: EditorSize.policy)
+                }
+            }
+        }
+    }
+
+    private var privacyFooter: some View {
+        HStack {
+            Label("Audio never leaves this Mac.", systemImage: "lock").muted()
+            Spacer()
+            Menu("Open System Settings ↗") {
+                ForEach(PermissionKind.allCases, id: \.self) { kind in
+                    Button(kind.rawValue) { store.perform { try $0.openSettings(kind) } }
+                }
+            }.menuStyle(.borderlessButton).fixedSize().tint(Onset.secondary)
+        }.frame(height: Space.block)
+    }
+
+    @ViewBuilder private var about: some View {
+        HStack(spacing: Space.menu) {
+            Brand(size: Space.block)
+            VStack(alignment: .leading, spacing: Space.unit) {
+                Text("Onset").font(.system(size: TypeSize.brand, weight: .bold))
+                Text("Free, open-source dictation for Mac.").font(.system(size: TypeSize.label)).muted()
+            }
+        }.padding(.vertical, Space.row)
+        Text("Hold your shortcut to speak. Onset transcribes your voice on this Mac and inserts the words at your cursor. No account or subscription required.")
+            .font(.system(size: TypeSize.entry)).lineSpacing(EditorSize.paragraph).frame(width: EditorSize.about, alignment: .leading).padding(.bottom, Space.gap)
+        Text("Open source").sectionTitle(compact ? LayoutSize.control : Space.group)
+        VStack(spacing: 0) {
+            row("Source code", nil, EditorSize.option) {
+                Button("View on GitHub ↗") { if let repository { NSWorkspace.shared.open(repository) } }.link().disabled(repository == nil)
+                    .help(repository == nil ? "The repository link is unavailable in this build." : "View source code")
+            }
+            Rule()
+            row("Report an issue", nil, EditorSize.option) {
+                Button("Open issues ↗") { if let repository { NSWorkspace.shared.open(repository.appending(path: "issues")) } }
+                    .link().disabled(repository == nil)
+                    .help(repository == nil ? "The issues link is unavailable in this build." : "Open issues")
+            }
+            Rule()
+            row("Open-source licenses", nil, EditorSize.option) { Button("View licenses") { license = true }.link() }
+        }
+    }
+
+    private var aboutFooter: some View {
+        HStack {
+            Label("Your audio stays on this Mac.", systemImage: "lock").muted()
+            Spacer()
+            Button("Privacy settings") { store.tab = .privacy }.link()
+        }.frame(height: EditorSize.attribution)
+    }
+}
+
+struct LicenseView: View {
+    var close: () -> Void
+    var body: some View {
+        VStack {
+            ScrollView {
+                if let file = Bundle.main.url(forResource: "LICENSE", withExtension: nil),
+                   let text = try? String(contentsOf: file, encoding: .utf8) {
+                    Text(text.components(separatedBy: "\n\n").map { $0.replacingOccurrences(of: "\n", with: " ") }
+                        .joined(separator: "\n\n")).textSelection(.enabled).padding(.bottom, Space.section)
+                } else {
+                    Text("The license file is unavailable in this build.").muted()
+                }
+            }
+            Button("Done") { close() }.keyboardShortcut(.defaultAction)
+        }.padding(Space.section).frame(width: EditorSize.sheet, height: EditorSize.licenseHeight)
+    }
+}
+
+extension Store {
+    var handsFree: Binding<Bool> {
+        Binding(get: { self.settings.activation == .holdAndDoubleTap },
+                set: { value in self.update { $0.activation = value ? .holdAndDoubleTap : .hold } })
+    }
+}
+
+struct ShortcutRecorder: View {
+    @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var shortcut: HotkeyBinding?
+    @State private var pendingModifier: (UInt16, HotkeyBinding)?
+    @State private var invalid = false
+    @State private var monitor: Any?
+    var body: some View {
+        VStack(alignment: .leading, spacing: EditorSize.gap) {
+            Text("Record a shortcut").font(.system(size: TypeSize.section, weight: .bold))
+            Text("Press the keys you want to hold while dictating. You’ll use the same shortcut twice for hands-free recording.")
+                .lineSpacing(Space.bar).muted().fixedSize(horizontal: false, vertical: true)
+            Label(shortcut?.display ?? (invalid ? "Try Right Option or Control and Space" : "Press a shortcut…"),
+                  systemImage: "keyboard")
+                .frame(maxWidth: .infinity, minHeight: EditorSize.shortcutBox).card(Radius.control)
+                .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(Onset.focus, lineWidth: Space.optical))
+            HStack {
+                Text("Current shortcut")
+                Keycap(text: store.settings.hotkey.display)
+                Spacer()
+                Text("Esc to cancel").muted()
+            }.frame(height: LayoutSize.target)
+            Rule()
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.buttonStyle(ActionButton()).keyboardShortcut(.cancelAction)
+                Button("Save shortcut") {
+                    if let shortcut {
+                        store.update { $0.hotkey = shortcut }
+                        if store.error == nil { store.showHint(); dismiss() }
+                    }
+                }.keyboardShortcut(.defaultAction).action().disabled(shortcut == nil)
+            }.frame(height: Space.page)
+        }.padding(Space.section).frame(width: EditorSize.shortcut).background(Onset.canvas)
+        .onAppear {
+            store.setRecordingShortcut(true)
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
+                if event.type == .flagsChanged {
+                    if let binding = Shortcut.modifier(event) {
+                        pendingModifier = (event.keyCode, binding)
+                    } else if let (code, binding) = pendingModifier, code == event.keyCode {
+                        shortcut = binding
+                        invalid = false
+                        pendingModifier = nil
+                    }
+                    return event
+                }
+                pendingModifier = nil
+                if [53, 36, 48, 76].contains(event.keyCode) { return event }
+                if event.keyCode == 49 && event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty { return event }
+                shortcut = Shortcut.parse(key: event.charactersIgnoringModifiers ?? "", flags: event.modifierFlags)
+                invalid = shortcut == nil
+                return nil
+            }
+        }
+        .onDisappear {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            store.setRecordingShortcut(false)
+        }
+    }
+}

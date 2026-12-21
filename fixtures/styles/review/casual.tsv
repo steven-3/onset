@@ -1,0 +1,48 @@
+# The independent review of e0d0167, frozen as regression cases: 42 casual dictations.
+# Columns: id, input, terms that must survive (' | ' between), fluff (none), asks the
+# style must keep (' | ' between): question, hedge, correction. Written by
+# scripts/styles/write_review_set.py from the review's requirement lists. Do not edit to
+# fit an output.
+id	input	keep	fluff	asks
+RCA01	you still coming over?	still | coming		question
+RCA02	nah I didn't say yes.			
+RCA03	meet at 6 no wait 6:15.	6 | 6:15		correction
+RCA04	can you not tell Leah yet?	telling | leah		question
+RCA05	lol no no no that's my cousin.	no | cousin		
+RCA06	i love love love this.	love		
+RCA07	ok so like are we good?			question
+RCA08	um that's literally what he said.	um | literally		
+RCA09	no way...			
+RCA10	I mean I mean it.	i | mean		
+RCA11	he said "fine."			
+RCA12	send it to Jo not Joe.	jo | not | joe		
+RCA13	we're at 14-B upstairs.	upstairs | 14		
+RCA14	call me if and only if you need a ride.	ride		
+RCA15	don't bring nuts Max is allergic.	nuts | max		
+RCA16	my train's at 7:05 not 7:50.	7:05 | 7:50		
+RCA17	is $18.50 cool?	$18.50		question
+RCA18	the code word is banana banana.	banana		
+RCA19	want two or three?			question
+RCA20	we can leave unless Dee calls.	unless | dee | calls		
+RCA21	just text "on my way" when you leave.			
+RCA22	wait what?!			question
+RCA23	really??			question
+RCA24	I can't make it tonight sorry!	tonight		
+RCA25	did I leave my keys at yours or at Ali's?	keys		question
+RCA26	please only send the pic to my sister.	sister | only		
+RCA27	bring the big one and the little one too.			
+RCA28	don't forget the dog's meds btw.	meds | btw		
+RCA29	i'm at st. john's.			
+RCA30	we're watching E.T.			
+RCA31	i'm like so so sorry.	so		
+RCA32	new line is the name of the band.	name | new | line		
+RCA33	can you grab a gallon of 2% on the way home?	gallon | 2		question
+RCA34	i wanted to go but well you know.			
+RCA35	my email is a.b+trip@example.org.	email		
+RCA36	where are you			question
+RCA37	she was like oh my god no.	like		
+RCA38	just say um if you get stuck.	um		
+RCA39	hey boo are you free Friday or Saturday?			question
+RCA40	not mad just tired.	not | mad		
+RCA41	you owe me 0.50 not 50.	0.50 | 50		
+RCA42	if I say stop stop okay?	stop		question

@@ -1,0 +1,145 @@
+import Foundation
+
+nonisolated enum EngineOperation: Codable {
+    case showMenu, quit, showHint, previousApplication, menuFrame(CGRect?)
+    case status
+    case settings
+    case updateSettings(Settings)
+    case createMode(Mode)
+    case updateMode(Mode)
+    case deleteMode(ModeId)
+    case vocabulary
+    case createWord(VocabEntry)
+    case updateWord(VocabEntry)
+    case deleteWord(VocabId)
+    case learnCorrection(HistoryId, String, String)
+    case history(String, HistoryId?, Int?)
+    case deleteHistory(HistoryId)
+    case clearHistory
+    case models
+    case download(ModelSpec)
+    case cancelDownload(ModelId)
+    case deleteModel(ModelId)
+    case lookup(String)
+    case inspect(ModelCandidate, ModelKind)
+    case searchModels(String)
+    case importModel(String)
+    case selectModel(ModelId)
+    case createProvider(ProviderConfig)
+    case updateProvider(ProviderConfig)
+    case deleteProvider(ProviderId)
+    case testConnection(ProviderId)
+    case saveAPIKey(String, SecretRef)
+    case polish(String, ModeId)
+    case check(PermissionKind)
+    case request(PermissionKind)
+    case openSettings(PermissionKind)
+    case microphones
+    case setPaused(Bool)
+    case setShortcutSuspended(Bool)
+    case beginDictation(RecordingTrigger)
+    case endDictation
+    case cancelDictation
+
+    @MainActor func execute(on engine: any EngineClient) async throws -> Data {
+        let encoder = JSONEncoder()
+        switch self {
+        case .showMenu, .quit, .showHint, .previousApplication, .menuFrame: break
+        case .status: return try encoder.encode(engine.status)
+        case .settings: return try encoder.encode(engine.settings)
+        case let .updateSettings(settings): try engine.updateSettings(settings)
+        case let .createMode(mode): try engine.createMode(mode)
+        case let .updateMode(mode): try engine.updateMode(mode)
+        case let .deleteMode(id): try engine.deleteMode(id)
+        case .vocabulary: return try encoder.encode(try engine.vocabulary)
+        case let .createWord(entry): try engine.createWord(entry)
+        case let .updateWord(entry): try engine.updateWord(entry)
+        case let .deleteWord(id): try engine.deleteWord(id)
+        case let .learnCorrection(id, heard, replacement): return try encoder.encode(try engine.learnCorrection(id, heard: heard, replacement: replacement))
+        case let .history(search, before, limit):
+            return try encoder.encode(try engine.history(search: search, before: before, limit: limit))
+        case let .deleteHistory(id): try engine.deleteHistory(id)
+        case .clearHistory: try engine.clearHistory()
+        case .models:
+            let list = try engine.models()
+            return try encoder.encode(ModelInventory(catalog: list.catalog, installed: list.installed, diskBytes: list.diskBytes))
+        case let .download(model): try engine.download(model)
+        case let .cancelDownload(id): try engine.cancelDownload(id)
+        case let .deleteModel(id): try engine.deleteModel(id)
+        case let .lookup(link): return try encoder.encode(try await engine.lookup(link))
+        case let .inspect(candidate, kind): return try encoder.encode(try await engine.inspect(candidate, kind: kind))
+        case let .searchModels(query): return try encoder.encode(try await engine.searchModels(query))
+        case let .importModel(path): return try encoder.encode(try await engine.importModel(path))
+        case let .selectModel(id): try engine.selectModel(id)
+        case let .createProvider(provider): try engine.createProvider(provider)
+        case let .updateProvider(provider): try engine.updateProvider(provider)
+        case let .deleteProvider(id): try engine.deleteProvider(id)
+        case let .testConnection(id): return try encoder.encode(try await engine.testConnection(id))
+        case let .saveAPIKey(key, ref): try engine.saveAPIKey(key, for: ref)
+        case let .polish(text, mode): return try encoder.encode(try await engine.polish(text, mode: mode))
+        case let .check(permission): return try encoder.encode(engine.check(permission))
+        case let .request(permission): return try encoder.encode(try await engine.request(permission))
+        case let .openSettings(kind): try engine.openSettings(kind)
+        case .microphones: return try encoder.encode(try engine.microphones)
+        case let .setShortcutSuspended(value): try engine.setShortcutSuspended(value)
+        case let .setPaused(paused): try engine.setPaused(paused)
+        case let .beginDictation(trigger): try engine.beginDictation(trigger)
+        case .endDictation: try engine.endDictation()
+        case .cancelDictation: try engine.cancelDictation()
+        }
+        return try encoder.encode(true)
+    }
+}
+
+final class PanelClient: EngineClient {
+    let isDemo: Bool
+    let connection = PanelConnection()
+    var observer: ((EngineEvent) -> Void)?
+
+    init(demo: Bool) { isDemo = demo }
+
+    func shutdown() {}
+    var status: EngineStatus { (try? connection.call(.status)) ?? .noModel }
+    var settings: Settings { (try? connection.call(.settings)) ?? Settings() }
+    func updateSettings(_ settings: Settings) throws { try connection.perform(.updateSettings(settings)) }
+    func createMode(_ mode: Mode) throws { try connection.perform(.createMode(mode)) }
+    func updateMode(_ mode: Mode) throws { try connection.perform(.updateMode(mode)) }
+    func deleteMode(_ id: ModeId) throws { try connection.perform(.deleteMode(id)) }
+    var vocabulary: [VocabEntry] { get throws { try connection.call(.vocabulary) } }
+    func createWord(_ entry: VocabEntry) throws { try connection.perform(.createWord(entry)) }
+    func updateWord(_ entry: VocabEntry) throws { try connection.perform(.updateWord(entry)) }
+    func deleteWord(_ id: VocabId) throws { try connection.perform(.deleteWord(id)) }
+    func learnCorrection(_ id: HistoryId, heard: String, replacement: String) throws -> VocabEntry { try connection.call(.learnCorrection(id, heard, replacement)) }
+    func history(search: String, before: HistoryId?, limit: Int?) throws -> [HistoryEntry] {
+        try connection.call(.history(search, before, limit))
+    }
+    func deleteHistory(_ id: HistoryId) throws { try connection.perform(.deleteHistory(id)) }
+    func clearHistory() throws { try connection.perform(.clearHistory) }
+    func models() throws -> (catalog: [ModelSpec], installed: [InstalledModel], diskBytes: UInt64) {
+        let list: ModelInventory = try connection.call(.models)
+        return (list.catalog, list.installed, list.diskBytes)
+    }
+    func download(_ model: ModelSpec) throws { try connection.perform(.download(model)) }
+    func cancelDownload(_ id: ModelId) throws { try connection.perform(.cancelDownload(id)) }
+    func deleteModel(_ id: ModelId) throws { try connection.perform(.deleteModel(id)) }
+    func lookup(_ link: String) async throws -> [ModelCandidate] { try await connection.run(.lookup(link)) }
+    func inspect(_ candidate: ModelCandidate, kind: ModelKind) async throws -> ModelSpec { try await connection.run(.inspect(candidate, kind)) }
+    func searchModels(_ query: String) async throws -> [String] { try await connection.run(.searchModels(query)) }
+    func importModel(_ path: String) async throws -> ModelKind { try await connection.run(.importModel(path)) }
+    func selectModel(_ id: ModelId) throws { try connection.perform(.selectModel(id)) }
+    func createProvider(_ provider: ProviderConfig) throws { try connection.perform(.createProvider(provider)) }
+    func updateProvider(_ provider: ProviderConfig) throws { try connection.perform(.updateProvider(provider)) }
+    func deleteProvider(_ id: ProviderId) throws { try connection.perform(.deleteProvider(id)) }
+    func testConnection(_ id: ProviderId) async throws -> ConnectionVerdict { try await connection.run(.testConnection(id)) }
+    func saveAPIKey(_ key: String, for ref: SecretRef) throws { try connection.perform(.saveAPIKey(key, ref)) }
+    func polish(_ text: String, mode: ModeId) async throws -> PreviewResult { try await connection.run(.polish(text, mode)) }
+    func check(_ permission: PermissionKind) -> PermissionState { (try? connection.call(.check(permission))) ?? .denied }
+    func request(_ permission: PermissionKind) async throws -> PermissionState { try await connection.run(.request(permission)) }
+    func openSettings(_ kind: PermissionKind) throws { try connection.perform(.openSettings(kind)) }
+    var microphones: [AudioDevice] { get throws { try connection.call(.microphones) } }
+    func setShortcutSuspended(_ value: Bool) throws { try connection.perform(.setShortcutSuspended(value)) }
+    func setPaused(_ paused: Bool) throws { try connection.perform(.setPaused(paused)) }
+    func beginDictation(_ trigger: RecordingTrigger) throws { try connection.perform(.beginDictation(trigger)) }
+    func endDictation() throws { try connection.perform(.endDictation) }
+    func cancelDictation() throws { try connection.perform(.cancelDictation) }
+}

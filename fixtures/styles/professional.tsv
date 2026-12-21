@@ -1,0 +1,47 @@
+# The Professional style set: work email.
+# Columns: id, input as a recognizer writes it, terms that must survive (' | ' between),
+# fluff the style should remove (' | ' between). Terms compare after lowercasing, expanding n't
+# to not, and dropping punctuation. Frozen: do not edit to fit an output.
+id	input	keep	fluff
+M01	Hi Sarah, um, just following up on the proposal I sent last week. Let me know if you have any questions.	Sarah | following up | proposal | last week | any questions	um
+M02	Thanks for the call today. As discussed, we'll send the revised contract by Thursday.	thanks for the call | revised contract | Thursday	
+M03	I wanted to let you know that the invoice for March is attached. The total is 4,200 dollars.	invoice | March | attached | 4,200	
+M04	So, uh, unfortunately I won't be able to make the meeting on Monday. Could we move it to Tuesday at 10?	won't be able to make the meeting | Monday | Tuesday | 10	uh
+M05	Hi team, quick update. The launch is pushed to June 3rd because the payment provider needs another week.	launch | June 3rd | payment provider | another week	
+M06	Can you send me the signed NDA when you get a chance? We can't share the files until we have it.	signed NDA | can't share the files	
+M07	I, I really appreciate your patience while we sorted this out.	appreciate your patience | sorted this out	
+M08	Please find the quarterly report attached. Revenue is up 12 percent and churn is down to 3 percent.	quarterly report | attached | revenue | 12 percent | churn | 3 percent	
+M09	Just a reminder that the office will be closed on Friday for the holiday.	reminder | office | closed | Friday | holiday	
+M10	We, like, reviewed your application and we'd love to schedule a second interview.	reviewed your application | second interview	like
+M11	Hi David, I'm reaching out because we haven't received payment for invoice 1047. It was due on the 15th.	David | haven't received payment | invoice 1047 | due on the 15th	
+M12	Could you please confirm the delivery address? The courier said it doesn't match our records.	confirm the delivery address | courier | doesn't match our records	
+M13	Um, I'm sorry for the delay in getting back to you. I was out of the office last week.	sorry for the delay | out of the office | last week	um
+M14	The new pricing goes into effect on January 1st. Existing customers keep their current rate for 6 months.	new pricing | January 1st | existing customers | current rate | 6 months	
+M15	I'd like to introduce you to Priya, who leads our design team. I think you two should talk about the rebrand.	introduce you to Priya | design team | rebrand	
+M16	We are not able to offer a refund after 30 days, but we can give you store credit.	not able to offer a refund | 30 days | store credit	
+M17	Hey Tom, so, the client wants three changes to the homepage before they sign off.	Tom | client | three changes | homepage | sign off	
+M18	Attached is the agenda for Wednesday. Please add anything you want to discuss before noon tomorrow.	agenda | Wednesday | before noon tomorrow	
+M19	I'm happy to help, but I won't have time to review the draft until next Monday.	happy to help | won't have time | review the draft | next Monday	
+M20	Thank you for your order. It will ship within 2 business days and you'll get a tracking number by email.	thank you for your order | ship within 2 business days | tracking number	
+M21	Um, can we push our sync to 3 30? I have a conflict at 3.	push our sync | 3 30 | conflict at 3	um
+M22	As a reminder, expense reports are due by the 5th of each month. Late reports won't be reimbursed.	expense reports | 5th of each month | won't be reimbursed	
+M23	We decided not to move forward with the vendor. Their quote was almost twice the budget.	decided not to move forward | vendor | quote | twice the budget	
+M24	Hi Lisa, could you share the slides from yesterday's presentation with the whole team?	Lisa | share the slides | yesterday's presentation | whole team	
+M25	I just wanted to say thank you for all your work on the migration. It went really smoothly.	thank you | your work on the migration | smoothly	
+M26	So the server will be down for maintenance on Saturday from 1 AM to 4 AM Eastern.	server | down for maintenance | Saturday | 1 AM to 4 AM Eastern	
+M27	Please don't forward this email outside the company. The numbers are still preliminary.	don't forward this email | outside the company | preliminary	
+M28	We need the final copy by end of day Wednesday to stay on schedule for the print run.	final copy | end of day Wednesday | print run	
+M29	Uh, I noticed the contract lists the start date as May 1st, but we agreed on May 15th.	contract | start date | May 1st | May 15th	uh
+M30	Could we set up a 30 minute call next week to go over the roadmap?	30 minute call | next week | roadmap	
+M31	Your account has been upgraded to the Pro plan. The new features are available right away.	account | upgraded | Pro plan | new features | right away	
+M32	I'm writing to let you know that Mark will be taking over the account starting next month.	Mark | taking over the account | next month	
+M33	Thanks for flagging this. We're looking into it and should have an update by tomorrow afternoon.	thanks for flagging | looking into it | update | tomorrow afternoon	
+M34	Unfortunately the item you ordered is out of stock. We expect it back in about 3 weeks.	out of stock | about 3 weeks	
+M35	Hi all, the parking garage will be closed next week, so please plan to use the lot on Elm Street.	parking garage | closed next week | lot on Elm Street	
+M36	We can offer a 15 percent discount if you sign the annual contract before the end of the quarter.	15 percent discount | annual contract | end of the quarter	
+M37	Um, so I think there's an error in the budget spreadsheet. Row 42 is counted twice.	error | budget spreadsheet | Row 42 | counted twice	um
+M38	Please let me know your availability for a kickoff meeting sometime in the next two weeks.	availability | kickoff meeting | next two weeks	
+M39	I won't be renewing my subscription. Please cancel it at the end of the current billing period.	won't be renewing | cancel it | end of the current billing period	
+M40	Congratulations on the promotion, Jen! Very well deserved.	congratulations | promotion | Jen | well deserved	
+M41	The client approved the design, so we can start development on Monday. No changes to the timeline.	client approved the design | start development | Monday | no changes to the timeline	
+M42	Hi Mike, I'm, I'm afraid we can't accommodate the rush order. Our earliest ship date is the 20th.	Mike | can't accommodate | rush order | earliest ship date | 20th	

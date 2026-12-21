@@ -1,0 +1,40 @@
+minimumLimaVersion: 2.0.0
+vmType: vz
+arch: aarch64
+cpus: 4
+memory: 4GiB
+disk: 20GiB
+containerd:
+  system: false
+  user: false
+vmOpts:
+  vz:
+    rosetta:
+      enabled: false
+      binfmt: false
+base:
+  - template:_images/debian-13
+# No default mounts: the default shares the whole home folder with the guest. The check script
+# passes the few folders the guest needs (--mount-only), all read-only.
+provision:
+  - mode: system
+    script: |
+      #!/bin/bash
+      set -euxo pipefail
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update
+      apt-get install -y --no-install-recommends \
+        ca-certificates curl tar xz-utils \
+        xvfb openbox xdotool x11-utils dbus-x11 \
+        python3 procps fonts-liberation
+      if ! command -v wine >/dev/null 2>&1; then
+        tmpdir="$(mktemp -d)"
+        trap 'rm -rf "$tmpdir"' EXIT
+        curl -fsSL -o "$tmpdir/hangover.tar" \
+          "https://github.com/AndreRH/hangover/releases/download/hangover-11.16/hangover_11.16_debian13_trixie_arm64.tar"
+        tar -xf "$tmpdir/hangover.tar" -C "$tmpdir"
+        apt-get install -y --no-install-recommends "$tmpdir"/hangover*.deb
+      fi
+      apt-get clean
+      rm -rf /var/lib/apt/lists/*
+      wine --version

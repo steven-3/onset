@@ -1,0 +1,44 @@
+[workspace]
+resolver = "3"
+members = [
+    "apps/windows",
+    "crates/inflect-core",
+    "crates/inflect-audio",
+    "crates/inflect-stt",
+    "crates/inflect-text",
+    "crates/inflect-llm",
+    "crates/inflect-models",
+    "crates/inflect-platform",
+    "crates/inflect-engine",
+    "crates/inflect-ffi",
+    "crates/inflect-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.99.1"
+
+[workspace.dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+memchr = "2.8.4"
+thiserror = "2.0.21"
+uniffi = "0.33.0"
+
+inflect-core = { path = "crates/inflect-core" }
+inflect-audio = { path = "crates/inflect-audio" }
+inflect-stt = { path = "crates/inflect-stt" }
+inflect-text = { path = "crates/inflect-text" }
+inflect-llm = { path = "crates/inflect-llm" }
+inflect-models = { path = "crates/inflect-models" }
+inflect-platform = { path = "crates/inflect-platform" }
+inflect-engine = { path = "crates/inflect-engine" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

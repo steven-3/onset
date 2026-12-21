@@ -1,0 +1,5074 @@
+use inflect_audio::{WavAudioSource, write_wav_16k_mono};
+use inflect_core::{
+    AppContext, AppliedStyle, AudioDevice, AudioLevel, AudioSource, DataPaths, DeliveryOutcome,
+    DownloadPhase, DownloadProgress, EngineObserver, EngineStatus, FrontApp, HistoryEntry,
+    HistoryPolicy, HistoryStatus, HotkeyBinding, HotkeyEvent, HotkeyEventKind, HotkeyListener,
+    InflectError, InstalledModel, LiveText, LlmProvider, LlmRequest, LlmResponse, Mode, ModeId,
+    ModeKind, ModelCapabilities, ModelId, ModelKind, ModelSource, ModelSpec, NotPastedReason,
+    PasteBehavior, PermissionKind, PermissionState, Permissions, PolishBackend, ProviderConfig,
+    ProviderId, ProviderKind, RecordingTrigger, Result, SecretRef, SecretStore, SttEngine,
+    SttInterrupt, SttOptions, SttStream, Style, StyleChoice, TextInjector, Transcript, VocabEntry,
+    VocabId, VocabSource, WarmPolicy,
+};
+use inflect_engine::{
+    ClassificationConfidence, ClassificationKind, ConnectionVerdict, DiskUsage, DownloadCancel,
+    Engine, EngineAdapters, GgufInspection, HelperPids, HistoryQuery, HistoryStore,
+    HuggingFaceCandidate, HuggingFaceRepo, HuggingFaceSearchResult, LlmProviderFactory, LogMode,
+    ModelRepository,
+};
+use std::collections::{HashMap, VecDeque};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+fn temp_paths(label: &str) -> DataPaths {
+    let seq = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let dir = std::env::temp_dir().join(format!("inflect-engine-{label}-{pid}-{}-{seq}", now_ms()));
+    fs::create_dir_all(&dir).expect("create temp dir");
+    DataPaths::from_root(dir)
+}
+
+fn speech_samples(count: usize) -> Vec<f32> {
+    (0..count)
+        .map(|i| ((i as f32 / 16_000.0) * 440.0 * std::f32::consts::TAU).sin() * 0.2)
+        .collect()
+}
+
+fn silence_samples(count: usize) -> Vec<f32> {
+    vec![0.0; count]
+}
+
+/// Speech at a given loudness. The fake recognizer tells dictations apart by it.
+fn voice(count: usize, amplitude: f32) -> Vec<f32> {
+    (0..count)
+        .map(|i| ((i as f32 / 16_000.0) * 440.0 * std::f32::consts::TAU).sin() * amplitude)
+        .collect()
+}
+
+fn peak(audio: &[f32]) -> f32 {
+    audio.iter().fold(0.0, |max, s| max.max(s.abs()))
+}
+
+fn sample_model_spec(id: &str) -> ModelSpec {
+    ModelSpec {
+        id: ModelId::new(id),
+        kind: ModelKind::Speech,
+        name: format!("Model {id}"),
+        source: ModelSource::LocalFile {
+            path: PathBuf::from(format!("/fake/{id}.gguf")),
+        },
+        sha256: None,
+        size_bytes: 1_024,
+        license: "MIT".to_owned(),
+        languages: vec!["en".to_owned()],
+        capabilities: ModelCapabilities {
+            vocabulary_hints: true,
+            word_timings: false,
+            streaming: true,
+        },
+        description: None,
+        recommended: false,
+        benchmarks: None,
+    }
+}
+
+#[derive(Clone)]
+struct FakeAudioControl {
+    chunks: Arc<Mutex<VecDeque<Vec<f32>>>>,
+    tail: Arc<Mutex<Vec<f32>>>,
+    level: Arc<Mutex<AudioLevel>>,
+    devices: Arc<Mutex<Vec<AudioDevice>>>,
+    start_count: Arc<AtomicUsize>,
+    stop_count: Arc<AtomicUsize>,
+    is_capturing: Arc<AtomicBool>,
+}
+
+impl FakeAudioControl {
+    fn new() -> Self {
+        Self {
+            chunks: Arc::new(Mutex::new(VecDeque::new())),
+            tail: Arc::new(Mutex::new(Vec::new())),
+            level: Arc::new(Mutex::new(AudioLevel {
+                rms: 0.2,
+                peak: 0.4,
+            })),
+            devices: Arc::new(Mutex::new(vec![AudioDevice {
+                id: "mic-1".to_owned(),
+                name: "Built-in Mic".to_owned(),
+                is_default: true,
+            }])),
+            start_count: Arc::new(AtomicUsize::new(0)),
+            stop_count: Arc::new(AtomicUsize::new(0)),
+            is_capturing: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    fn push_chunk(&self, samples: Vec<f32>) {
+        self.chunks.lock().unwrap().push_back(samples);
+    }
+
+    fn build(&self) -> Box<dyn AudioSource> {
+        Box::new(FakeAudioSource { ctrl: self.clone() })
+    }
+}
+
+struct FakeAudioSource {
+    ctrl: FakeAudioControl,
+}
+
+impl AudioSource for FakeAudioSource {
+    fn start(&mut self, _device: Option<&str>) -> Result<()> {
+        self.ctrl.start_count.fetch_add(1, Ordering::SeqCst);
+        self.ctrl.is_capturing.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn drain(&mut self, out: &mut Vec<f32>) -> Result<usize> {
+        if let Some(chunk) = self.ctrl.chunks.lock().unwrap().pop_front() {
+            let n = chunk.len();
+            out.extend(chunk);
+            Ok(n)
+        } else {
+            Ok(0)
+        }
+    }
+
+    fn stop(&mut self) -> Result<Vec<f32>> {
+        self.ctrl.stop_count.fetch_add(1, Ordering::SeqCst);
+        self.ctrl.is_capturing.store(false, Ordering::SeqCst);
+        Ok(std::mem::take(&mut *self.ctrl.tail.lock().unwrap()))
+    }
+
+    fn level(&self) -> AudioLevel {
+        *self.ctrl.level.lock().unwrap()
+    }
+
+    fn list_devices(&self) -> Result<Vec<AudioDevice>> {
+        Ok(self.ctrl.devices.lock().unwrap().clone())
+    }
+}
+
+#[derive(Clone)]
+struct Gate {
+    inner: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl Gate {
+    fn closed() -> Self {
+        Self {
+            inner: Arc::new((Mutex::new(false), Condvar::new())),
+        }
+    }
+
+    fn open(&self) {
+        let (lock, cvar) = &*self.inner;
+        *lock.lock().unwrap() = true;
+        cvar.notify_all();
+    }
+
+    fn wait(&self) {
+        let (lock, cvar) = &*self.inner;
+        let mut open = lock.lock().unwrap();
+        while !*open {
+            open = cvar.wait(open).unwrap();
+        }
+    }
+}
+
+#[derive(Clone)]
+struct FakeSttControl {
+    loaded: Arc<AtomicBool>,
+    load_count: Arc<AtomicUsize>,
+    unload_count: Arc<AtomicUsize>,
+    load_gate: Arc<Mutex<Option<Gate>>>,
+    load_started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
+    finish_gate: Arc<Mutex<Option<Gate>>>,
+    finish_started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
+    live: Arc<Mutex<LiveText>>,
+    transcript_text: Arc<Mutex<String>>,
+    fed_sample_counts: Arc<Mutex<Vec<usize>>>,
+    live_fed_samples: Arc<AtomicUsize>,
+    seen_opts: Arc<Mutex<Vec<SttOptions>>>,
+    warm_up_paths: Arc<Mutex<Vec<PathBuf>>>,
+    streaming: Arc<AtomicBool>,
+    vocabulary_hints: Arc<AtomicBool>,
+    word_timings: Arc<AtomicBool>,
+    fake_pid: Arc<Mutex<Option<u32>>>,
+    /// What was said at each loudness. Other audio reads as `transcript_text`.
+    spoken: Arc<Mutex<Vec<(f32, String)>>>,
+    /// The loudness of every recording turned into text, in order.
+    transcribed: Arc<Mutex<Vec<f32>>>,
+    /// Streams dropped without being finished.
+    abandoned_streams: Arc<AtomicUsize>,
+    /// Whether the model is sent audio while the key is held. Whisper is not.
+    streams: Arc<AtomicBool>,
+    load_error: Arc<Mutex<Option<InflectError>>>,
+    unloaded: Arc<Mutex<Option<mpsc::Sender<()>>>>,
+    /// The model file loaded, and the one each pass ran on.
+    loaded_path: Arc<Mutex<Option<PathBuf>>>,
+    pass_paths: Arc<Mutex<Vec<PathBuf>>>,
+    /// Held while a stream finishes, like the helper's pipe: asking whether a model is loaded
+    /// waits for it.
+    slot: Arc<Mutex<()>>,
+    turns: Arc<FakeTurns>,
+}
+
+/// Turns of the recognizer that work which can wait is given, and passes held in them.
+#[derive(Default)]
+struct FakeTurns {
+    state: Mutex<TurnState>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct TurnState {
+    turn: u64,
+    /// Passes wait until they are let go or interrupted.
+    held: bool,
+    /// The fake helper stopped: every pass ends.
+    stopped: bool,
+    /// Passes that do not end when interrupted, like a helper that hangs.
+    deaf: bool,
+    passes: usize,
+    interrupted: usize,
+    stops: usize,
+}
+
+impl SttInterrupt for FakeTurns {
+    fn turn(&self) -> u64 {
+        self.state.lock().unwrap().turn
+    }
+
+    fn interrupt(&self) {
+        self.state.lock().unwrap().turn += 1;
+        self.changed.notify_all();
+    }
+
+    fn stop(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.stopped = true;
+        state.stops += 1;
+        self.changed.notify_all();
+    }
+}
+
+impl FakeTurns {
+    fn hold(&self) {
+        self.state.lock().unwrap().held = true;
+    }
+
+    fn let_go(&self) {
+        self.state.lock().unwrap().held = false;
+        self.changed.notify_all();
+    }
+
+    /// Runs a pass started in `turn`. `false` when it was interrupted.
+    fn pass(&self, turn: u64) -> bool {
+        let mut state = self.state.lock().unwrap();
+        state.passes += 1;
+        self.changed.notify_all();
+        loop {
+            if state.stopped || (state.turn != turn && !state.deaf) {
+                state.interrupted += 1;
+                self.changed.notify_all();
+                return false;
+            }
+            if !state.held {
+                return true;
+            }
+            state = self.changed.wait(state).unwrap();
+        }
+    }
+
+    /// Waits until `pred` holds. `false` if it does not within a few seconds, which means the
+    /// engine is stuck.
+    fn wait_until(&self, pred: impl Fn(&TurnState) -> bool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut state = self.state.lock().unwrap();
+        while !pred(&state) {
+            let now = Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            state = self.changed.wait_timeout(state, deadline - now).unwrap().0;
+        }
+        true
+    }
+
+    fn passes(&self) -> usize {
+        self.state.lock().unwrap().passes
+    }
+}
+
+impl FakeSttControl {
+    fn new(transcript: &str) -> Self {
+        Self {
+            loaded: Arc::new(AtomicBool::new(false)),
+            load_count: Arc::new(AtomicUsize::new(0)),
+            unload_count: Arc::new(AtomicUsize::new(0)),
+            load_gate: Arc::new(Mutex::new(None)),
+            load_started: Arc::new(Mutex::new(None)),
+            finish_gate: Arc::new(Mutex::new(None)),
+            finish_started: Arc::new(Mutex::new(None)),
+            live: Arc::new(Mutex::new(LiveText::default())),
+            transcript_text: Arc::new(Mutex::new(transcript.to_owned())),
+            fed_sample_counts: Arc::new(Mutex::new(Vec::new())),
+            live_fed_samples: Arc::new(AtomicUsize::new(0)),
+            seen_opts: Arc::new(Mutex::new(Vec::new())),
+            warm_up_paths: Arc::new(Mutex::new(Vec::new())),
+            streaming: Arc::new(AtomicBool::new(true)),
+            vocabulary_hints: Arc::new(AtomicBool::new(true)),
+            word_timings: Arc::new(AtomicBool::new(false)),
+            fake_pid: Arc::new(Mutex::new(None)),
+            spoken: Arc::new(Mutex::new(Vec::new())),
+            transcribed: Arc::new(Mutex::new(Vec::new())),
+            abandoned_streams: Arc::new(AtomicUsize::new(0)),
+            streams: Arc::new(AtomicBool::new(true)),
+            load_error: Arc::new(Mutex::new(None)),
+            unloaded: Arc::new(Mutex::new(None)),
+            loaded_path: Arc::new(Mutex::new(None)),
+            pass_paths: Arc::new(Mutex::new(Vec::new())),
+            slot: Arc::new(Mutex::new(())),
+            turns: Arc::new(FakeTurns::default()),
+        }
+    }
+
+    /// Audio at `amplitude` reads as `text`.
+    fn say(&self, amplitude: f32, text: &str) {
+        self.spoken
+            .lock()
+            .unwrap()
+            .push((amplitude, text.to_owned()));
+    }
+
+    fn text_heard(&self, loudness: f32) -> String {
+        self.transcribed.lock().unwrap().push(loudness);
+        self.spoken
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(amplitude, _)| (amplitude - loudness).abs() < 0.01)
+            .map_or_else(
+                || self.transcript_text.lock().unwrap().clone(),
+                |(_, text)| text.clone(),
+            )
+    }
+
+    fn build(&self) -> Box<dyn SttEngine> {
+        Box::new(FakeSttEngine { ctrl: self.clone() })
+    }
+
+    /// A preview of the speech so far.
+    fn show(&self, text: &str) {
+        let mut live = self.live.lock().unwrap();
+        live.shown = Some(text.to_owned());
+        live.revision += 1;
+    }
+
+    /// A decode made once the speaker went quiet. It is shown too.
+    fn settle(&self, text: &str) {
+        let mut live = self.live.lock().unwrap();
+        live.shown = Some(text.to_owned());
+        live.settled = Some(text.to_owned());
+        live.revision += 1;
+    }
+
+    /// Unloads the model, so the next key press loads it again.
+    fn unload_models_for_test(&self, engine: &Engine) {
+        engine.unload_models().unwrap();
+        assert!(!self.loaded.load(Ordering::SeqCst));
+    }
+}
+
+struct FakeSttEngine {
+    ctrl: FakeSttControl,
+}
+
+struct FakeSttStream {
+    ctrl: FakeSttControl,
+    fed: usize,
+    loudness: f32,
+    finished: bool,
+}
+
+impl Drop for FakeSttStream {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.ctrl.abandoned_streams.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+}
+
+impl SttStream for FakeSttStream {
+    fn feed(&mut self, audio: &[f32]) -> Result<()> {
+        self.fed += audio.len();
+        self.loudness = self.loudness.max(peak(audio));
+        self.ctrl
+            .live_fed_samples
+            .fetch_add(audio.len(), Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn live(&self) -> LiveText {
+        // A recognizer shows words only once it has heard audio, so a test that waits for them
+        // knows the audio before them reached the stream.
+        if self.fed == 0 {
+            return LiveText::default();
+        }
+        self.ctrl.live.lock().unwrap().clone()
+    }
+
+    fn finish(mut self: Box<Self>) -> Result<Transcript> {
+        self.finished = true;
+        let slot = self.ctrl.slot.clone();
+        let _slot = slot.lock().unwrap();
+        if let Some(tx) = self.ctrl.finish_started.lock().unwrap().take() {
+            let _ = tx.send(());
+        }
+        if let Some(gate) = self.ctrl.finish_gate.lock().unwrap().clone() {
+            gate.wait();
+        }
+        self.ctrl.fed_sample_counts.lock().unwrap().push(self.fed);
+        let text = self.ctrl.text_heard(self.loudness);
+        Ok(Transcript {
+            text,
+            segments: Vec::new(),
+            language: Some("en".to_owned()),
+            audio_ms: ((self.fed as u64 * 1_000) / 16_000) as u32,
+            infer_ms: 25,
+        })
+    }
+}
+
+impl SttEngine for FakeSttEngine {
+    fn load(&mut self, model_path: &Path) -> Result<()> {
+        if let Some(tx) = self.ctrl.load_started.lock().unwrap().take() {
+            let _ = tx.send(());
+        }
+        if let Some(gate) = self.ctrl.load_gate.lock().unwrap().clone() {
+            gate.wait();
+        }
+        if let Some(err) = self.ctrl.load_error.lock().unwrap().clone() {
+            self.ctrl.loaded.store(false, Ordering::SeqCst);
+            return Err(err);
+        }
+        self.ctrl.load_count.fetch_add(1, Ordering::SeqCst);
+        *self.ctrl.loaded_path.lock().unwrap() = Some(model_path.to_path_buf());
+        self.ctrl.loaded.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn unload(&mut self) {
+        self.ctrl.unload_count.fetch_add(1, Ordering::SeqCst);
+        self.ctrl.loaded.store(false, Ordering::SeqCst);
+        if let Some(tx) = self.ctrl.unloaded.lock().unwrap().take() {
+            let _ = tx.send(());
+        }
+    }
+
+    fn is_loaded(&self) -> bool {
+        let _slot = self.ctrl.slot.lock().unwrap();
+        self.ctrl.loaded.load(Ordering::SeqCst)
+    }
+
+    fn capabilities(&self) -> ModelCapabilities {
+        ModelCapabilities {
+            vocabulary_hints: self.ctrl.vocabulary_hints.load(Ordering::SeqCst),
+            word_timings: self.ctrl.word_timings.load(Ordering::SeqCst),
+            streaming: self.ctrl.streaming.load(Ordering::SeqCst),
+        }
+    }
+
+    fn transcribe(&mut self, audio: &[f32], opts: &SttOptions) -> Result<Transcript> {
+        self.ctrl.seen_opts.lock().unwrap().push(opts.clone());
+        if let Some(tx) = self.ctrl.finish_started.lock().unwrap().take() {
+            let _ = tx.send(());
+        }
+        if let Some(gate) = self.ctrl.finish_gate.lock().unwrap().clone() {
+            gate.wait();
+        }
+        self.ctrl
+            .fed_sample_counts
+            .lock()
+            .unwrap()
+            .push(audio.len());
+        let text = self.ctrl.text_heard(peak(audio));
+        Ok(Transcript {
+            text,
+            segments: Vec::new(),
+            language: Some("en".to_owned()),
+            audio_ms: ((audio.len() as u64 * 1_000) / 16_000) as u32,
+            infer_ms: 30,
+        })
+    }
+
+    fn start_stream(&mut self, opts: &SttOptions) -> Result<Box<dyn SttStream>> {
+        if !self.ctrl.streams.load(Ordering::SeqCst) {
+            return Err(InflectError::not_implemented("a stream for this model"));
+        }
+        self.ctrl.seen_opts.lock().unwrap().push(opts.clone());
+        Ok(Box::new(FakeSttStream {
+            ctrl: self.ctrl.clone(),
+            fed: 0,
+            loudness: 0.0,
+            finished: false,
+        }))
+    }
+
+    fn warm_up(&mut self, model_path: &Path) -> Result<()> {
+        self.ctrl
+            .warm_up_paths
+            .lock()
+            .unwrap()
+            .push(model_path.to_path_buf());
+        Ok(())
+    }
+
+    fn worker_pid(&self) -> Option<u32> {
+        if self.ctrl.loaded.load(Ordering::SeqCst) {
+            *self.ctrl.fake_pid.lock().unwrap()
+        } else {
+            None
+        }
+    }
+
+    fn interrupter(&self) -> Option<Arc<dyn SttInterrupt>> {
+        Some(self.ctrl.turns.clone())
+    }
+
+    fn transcribe_unless_interrupted(
+        &mut self,
+        audio: &[f32],
+        opts: &SttOptions,
+        turn: u64,
+    ) -> Result<Option<Transcript>> {
+        if self.ctrl.turns.turn() != turn {
+            return Ok(None);
+        }
+        if let Some(path) = self.ctrl.loaded_path.lock().unwrap().clone() {
+            self.ctrl.pass_paths.lock().unwrap().push(path);
+        }
+        if !self.ctrl.turns.pass(turn) {
+            return Ok(None);
+        }
+        self.transcribe(audio, opts).map(Some)
+    }
+}
+
+type HotkeyCallback = Box<dyn Fn(HotkeyEvent) + Send + Sync>;
+
+#[derive(Clone)]
+struct FakeHotkeyControl {
+    callback: Arc<Mutex<Option<HotkeyCallback>>>,
+    started: Arc<AtomicBool>,
+    bindings: Arc<Mutex<Vec<HotkeyBinding>>>,
+}
+
+impl FakeHotkeyControl {
+    fn new() -> Self {
+        Self {
+            callback: Arc::new(Mutex::new(None)),
+            started: Arc::new(AtomicBool::new(false)),
+            bindings: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    fn emit(&self, kind: HotkeyEventKind, at_ms: u64) {
+        if let Some(cb) = self.callback.lock().unwrap().as_ref() {
+            cb(HotkeyEvent { kind, at_ms });
+        }
+    }
+
+    fn build(&self) -> Box<dyn HotkeyListener> {
+        Box::new(FakeHotkeyListener { ctrl: self.clone() })
+    }
+}
+
+struct FakeHotkeyListener {
+    ctrl: FakeHotkeyControl,
+}
+
+impl HotkeyListener for FakeHotkeyListener {
+    fn start(
+        &mut self,
+        binding: &HotkeyBinding,
+        callback: Box<dyn Fn(HotkeyEvent) + Send + Sync>,
+    ) -> Result<()> {
+        self.ctrl.bindings.lock().unwrap().push(binding.clone());
+        *self.ctrl.callback.lock().unwrap() = Some(callback);
+        self.ctrl.started.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn update_binding(&mut self, binding: &HotkeyBinding) -> Result<()> {
+        self.ctrl.bindings.lock().unwrap().push(binding.clone());
+        Ok(())
+    }
+
+    fn stop(&mut self) -> Result<()> {
+        self.ctrl.started.store(false, Ordering::SeqCst);
+        *self.ctrl.callback.lock().unwrap() = None;
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+struct FakeInjectorControl {
+    pasted: Arc<Mutex<Vec<String>>>,
+    clipboard: Arc<Mutex<Option<String>>>,
+    fail_paste: Arc<AtomicBool>,
+    fail_clipboard: Arc<AtomicBool>,
+    /// macOS turned secure input on after the engine looked at the field, so the paste is
+    /// refused there.
+    secure_input: Arc<AtomicBool>,
+    deliver_gate: Arc<Mutex<Option<Gate>>>,
+    deliver_started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
+}
+
+impl FakeInjectorControl {
+    fn new() -> Self {
+        Self {
+            pasted: Arc::new(Mutex::new(Vec::new())),
+            clipboard: Arc::new(Mutex::new(None)),
+            fail_paste: Arc::new(AtomicBool::new(false)),
+            fail_clipboard: Arc::new(AtomicBool::new(false)),
+            secure_input: Arc::new(AtomicBool::new(false)),
+            deliver_gate: Arc::new(Mutex::new(None)),
+            deliver_started: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    fn build(&self) -> Box<dyn TextInjector> {
+        Box::new(FakeInjector { ctrl: self.clone() })
+    }
+}
+
+struct FakeInjector {
+    ctrl: FakeInjectorControl,
+}
+
+impl TextInjector for FakeInjector {
+    fn deliver(&self, text: &str, behavior: &PasteBehavior) -> Result<DeliveryOutcome> {
+        if let Some(tx) = self.ctrl.deliver_started.lock().unwrap().take() {
+            let _ = tx.send(());
+        }
+        if let Some(gate) = self.ctrl.deliver_gate.lock().unwrap().clone() {
+            gate.wait();
+        }
+        if behavior.paste_at_cursor {
+            // As the macOS injector refuses.
+            if self.ctrl.secure_input.load(Ordering::SeqCst) {
+                return Ok(DeliveryOutcome::RefusedSecureInput);
+            }
+            if self.ctrl.fail_paste.load(Ordering::SeqCst) {
+                return Err(InflectError::Deliver("paste rejected by target app".into()));
+            }
+            self.ctrl.pasted.lock().unwrap().push(text.to_owned());
+            Ok(DeliveryOutcome::Pasted)
+        } else {
+            if self.ctrl.fail_clipboard.load(Ordering::SeqCst) {
+                return Err(InflectError::Deliver("pasteboard unavailable".into()));
+            }
+            *self.ctrl.clipboard.lock().unwrap() = Some(text.to_owned());
+            Ok(DeliveryOutcome::CopiedToClipboard)
+        }
+    }
+}
+
+#[derive(Clone)]
+struct FakePermissions {
+    states: Arc<Mutex<HashMap<PermissionKind, PermissionState>>>,
+    opened_settings: Arc<Mutex<Vec<PermissionKind>>>,
+}
+
+impl FakePermissions {
+    fn granted_all() -> Self {
+        let mut map = HashMap::new();
+        map.insert(PermissionKind::Microphone, PermissionState::Granted);
+        map.insert(PermissionKind::Accessibility, PermissionState::Granted);
+        map.insert(PermissionKind::InputMonitoring, PermissionState::Granted);
+        Self {
+            states: Arc::new(Mutex::new(map)),
+            opened_settings: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    fn set(&self, kind: PermissionKind, state: PermissionState) {
+        self.states.lock().unwrap().insert(kind, state);
+    }
+}
+
+impl Permissions for FakePermissions {
+    fn check(&self, kind: PermissionKind) -> PermissionState {
+        *self
+            .states
+            .lock()
+            .unwrap()
+            .get(&kind)
+            .unwrap_or(&PermissionState::NotDetermined)
+    }
+
+    fn request(&self, kind: PermissionKind) -> Result<PermissionState> {
+        self.set(kind, PermissionState::Granted);
+        Ok(PermissionState::Granted)
+    }
+
+    fn open_settings(&self, kind: PermissionKind) -> Result<()> {
+        self.opened_settings.lock().unwrap().push(kind);
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+struct FakeFrontApp {
+    ctx: Arc<Mutex<Option<AppContext>>>,
+    lookup_gate: Arc<Mutex<Option<Gate>>>,
+    lookup_started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
+    /// A lookup found a password field.
+    saw_secure: Arc<AtomicBool>,
+}
+
+impl FakeFrontApp {
+    fn normal() -> Self {
+        Self {
+            ctx: Arc::new(Mutex::new(Some(AppContext {
+                bundle_id: Some("com.apple.Notes".to_owned()),
+                app_name: "Notes".to_owned(),
+                window_title: Some("Draft".to_owned()),
+                is_secure_field: false,
+            }))),
+            lookup_gate: Arc::new(Mutex::new(None)),
+            lookup_started: Arc::new(Mutex::new(None)),
+            saw_secure: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// Puts `app_name` in front, with a window title for a browser.
+    fn set_app(&self, bundle_id: &str, app_name: &str, window_title: Option<&str>) {
+        *self.ctx.lock().unwrap() = Some(AppContext {
+            bundle_id: Some(bundle_id.to_owned()),
+            app_name: app_name.to_owned(),
+            window_title: window_title.map(str::to_owned),
+            is_secure_field: false,
+        });
+    }
+
+    fn set_secure(&self, secure: bool) {
+        if let Some(ctx) = self.ctx.lock().unwrap().as_mut() {
+            ctx.is_secure_field = secure;
+        }
+    }
+
+    /// Waits until a lookup has found a password field, for at most `wait`.
+    fn wait_for_a_secure_lookup(&self, wait: Duration) -> bool {
+        let deadline = Instant::now() + wait;
+        while !self.saw_secure.load(Ordering::SeqCst) {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        true
+    }
+}
+
+impl FrontApp for FakeFrontApp {
+    fn current(&self) -> Result<Option<AppContext>> {
+        if let Some(tx) = self.lookup_started.lock().unwrap().take() {
+            let _ = tx.send(());
+        }
+        if let Some(gate) = self.lookup_gate.lock().unwrap().clone() {
+            gate.wait();
+        }
+        let ctx = self.ctx.lock().unwrap().clone();
+        if ctx.as_ref().is_some_and(|ctx| ctx.is_secure_field) {
+            self.saw_secure.store(true, Ordering::SeqCst);
+        }
+        Ok(ctx)
+    }
+}
+
+#[derive(Clone, Default)]
+struct FakeSecretStore {
+    values: Arc<Mutex<HashMap<SecretRef, String>>>,
+}
+
+impl SecretStore for FakeSecretStore {
+    fn get(&self, key: &SecretRef) -> Result<Option<String>> {
+        Ok(self.values.lock().unwrap().get(key).cloned())
+    }
+
+    fn set(&self, key: &SecretRef, secret: &str) -> Result<()> {
+        self.values
+            .lock()
+            .unwrap()
+            .insert(key.clone(), secret.to_owned());
+        Ok(())
+    }
+
+    fn delete(&self, key: &SecretRef) -> Result<()> {
+        self.values.lock().unwrap().remove(key);
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+struct FakeLlmBehavior {
+    response: Arc<Mutex<Result<String>>>,
+    verdict: Arc<Mutex<ConnectionVerdict>>,
+    delay: Arc<Mutex<Duration>>,
+    gate: Arc<Mutex<Option<Gate>>>,
+    started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
+    warm_count: Arc<AtomicUsize>,
+    unload_count: Arc<AtomicUsize>,
+    cancel_count: Arc<AtomicUsize>,
+    build_count: Arc<AtomicUsize>,
+    ready_now: Arc<AtomicBool>,
+    seen_user_prompts: Arc<Mutex<Vec<String>>>,
+    seen_system_prompts: Arc<Mutex<Vec<String>>>,
+    primed_with: Arc<Mutex<Vec<LlmRequest>>>,
+    fake_pid: Arc<Mutex<Option<u32>>>,
+    alive: Arc<AtomicBool>,
+}
+
+impl FakeLlmBehavior {
+    fn immediate(text: &str) -> Self {
+        Self {
+            response: Arc::new(Mutex::new(Ok(text.to_owned()))),
+            verdict: Arc::new(Mutex::new(ConnectionVerdict::Works)),
+            delay: Arc::new(Mutex::new(Duration::ZERO)),
+            gate: Arc::new(Mutex::new(None)),
+            started: Arc::new(Mutex::new(None)),
+            warm_count: Arc::new(AtomicUsize::new(0)),
+            unload_count: Arc::new(AtomicUsize::new(0)),
+            cancel_count: Arc::new(AtomicUsize::new(0)),
+            build_count: Arc::new(AtomicUsize::new(0)),
+            ready_now: Arc::new(AtomicBool::new(true)),
+            seen_user_prompts: Arc::new(Mutex::new(Vec::new())),
+            seen_system_prompts: Arc::new(Mutex::new(Vec::new())),
+            primed_with: Arc::new(Mutex::new(Vec::new())),
+            fake_pid: Arc::new(Mutex::new(None)),
+            alive: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
+struct FakeLlmProvider {
+    id: ProviderId,
+    behavior: FakeLlmBehavior,
+}
+
+impl LlmProvider for FakeLlmProvider {
+    fn id(&self) -> &ProviderId {
+        &self.id
+    }
+
+    fn warm(&self, _deadline: Instant) -> Result<()> {
+        self.behavior.warm_count.fetch_add(1, Ordering::SeqCst);
+        self.behavior.alive.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn unload(&self) {
+        self.behavior.unload_count.fetch_add(1, Ordering::SeqCst);
+        self.behavior.alive.store(false, Ordering::SeqCst);
+    }
+
+    fn worker_pid(&self) -> Option<u32> {
+        if self.behavior.alive.load(Ordering::SeqCst) {
+            *self.behavior.fake_pid.lock().unwrap()
+        } else {
+            None
+        }
+    }
+
+    fn is_ready_now(&self) -> bool {
+        self.behavior.ready_now.load(Ordering::SeqCst)
+    }
+
+    fn cancel_in_flight(&self) {
+        self.behavior.cancel_count.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn prime(&self, req: &LlmRequest) -> Result<()> {
+        self.behavior.primed_with.lock().unwrap().push(req.clone());
+        Ok(())
+    }
+
+    fn complete(&self, req: &LlmRequest, _on_token: &mut dyn FnMut(&str)) -> Result<LlmResponse> {
+        self.behavior
+            .seen_user_prompts
+            .lock()
+            .unwrap()
+            .push(req.user_prompt.clone());
+        self.behavior
+            .seen_system_prompts
+            .lock()
+            .unwrap()
+            .push(req.system_prompt.clone());
+        if let Some(tx) = self.behavior.started.lock().unwrap().take() {
+            let _ = tx.send(());
+        }
+        if let Some(gate) = self.behavior.gate.lock().unwrap().clone() {
+            gate.wait();
+        }
+        let delay = *self.behavior.delay.lock().unwrap();
+        if !delay.is_zero() {
+            std::thread::sleep(delay);
+        }
+        let resp = self.behavior.response.lock().unwrap().clone()?;
+        Ok(LlmResponse {
+            text: resp,
+            infer_ms: 15,
+            prompt_tokens: Some(12),
+            completion_tokens: Some(6),
+        })
+    }
+}
+
+impl LlmProviderFactory for FakeLlmBehavior {
+    fn build(
+        &self,
+        config: &ProviderConfig,
+        _secrets: &dyn SecretStore,
+        _warm: WarmPolicy,
+    ) -> Result<Arc<dyn LlmProvider>> {
+        self.build_count.fetch_add(1, Ordering::SeqCst);
+        Ok(Arc::new(FakeLlmProvider {
+            id: config.id.clone(),
+            behavior: self.clone(),
+        }))
+    }
+
+    fn test_connection(
+        &self,
+        _config: &ProviderConfig,
+        _secrets: &dyn SecretStore,
+        _timeout: Duration,
+    ) -> ConnectionVerdict {
+        self.verdict.lock().unwrap().clone()
+    }
+}
+
+#[derive(Clone)]
+struct FakeModelRepo {
+    catalog: Arc<Mutex<Vec<ModelSpec>>>,
+    installed: Arc<Mutex<Vec<InstalledModel>>>,
+    pull_gate: Arc<Mutex<Option<Gate>>>,
+    pull_started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
+}
+
+impl FakeModelRepo {
+    fn with_installed(id: &str) -> Self {
+        let spec = sample_model_spec(id);
+        let installed = InstalledModel {
+            spec: spec.clone(),
+            path: PathBuf::from(format!("/fake/{id}.gguf")),
+            size_bytes: 1_024,
+            sha256: None,
+            installed_at: 1_000,
+        };
+        Self {
+            catalog: Arc::new(Mutex::new(vec![spec])),
+            installed: Arc::new(Mutex::new(vec![installed])),
+            pull_gate: Arc::new(Mutex::new(None)),
+            pull_started: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    fn empty() -> Self {
+        Self {
+            catalog: Arc::new(Mutex::new(vec![sample_model_spec("cohere-nano")])),
+            installed: Arc::new(Mutex::new(Vec::new())),
+            pull_gate: Arc::new(Mutex::new(None)),
+            pull_started: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    fn add_installed_speech(&self, id: &str) {
+        let spec = sample_model_spec(id);
+        let item = InstalledModel {
+            spec: spec.clone(),
+            path: PathBuf::from(format!("/fake/{id}.gguf")),
+            size_bytes: 1_024,
+            sha256: None,
+            installed_at: 1_200,
+        };
+        self.catalog.lock().unwrap().push(spec);
+        self.installed.lock().unwrap().push(item);
+    }
+
+    fn add_installed_llm(&self, id: &str, recommended: bool) {
+        let mut spec = sample_model_spec(id);
+        spec.kind = ModelKind::Llm;
+        spec.recommended = recommended;
+        let item = InstalledModel {
+            spec: spec.clone(),
+            path: PathBuf::from(format!("/fake/{id}.gguf")),
+            size_bytes: 4_096,
+            sha256: None,
+            installed_at: 1_500,
+        };
+        self.catalog.lock().unwrap().push(spec);
+        self.installed.lock().unwrap().push(item);
+    }
+}
+
+impl ModelRepository for FakeModelRepo {
+    fn catalog(&self) -> Result<Vec<ModelSpec>> {
+        Ok(self.catalog.lock().unwrap().clone())
+    }
+
+    fn list_installed(&self) -> Result<Vec<InstalledModel>> {
+        Ok(self.installed.lock().unwrap().clone())
+    }
+
+    fn find_installed(&self, id: &ModelId) -> Result<Option<InstalledModel>> {
+        Ok(self
+            .installed
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|m| &m.spec.id == id)
+            .cloned())
+    }
+
+    fn pull_cancellable(
+        &self,
+        id: &ModelId,
+        cancel: &DownloadCancel,
+        on_progress: &mut dyn FnMut(DownloadProgress),
+    ) -> Result<InstalledModel> {
+        let spec = self
+            .catalog
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|s| &s.id == id)
+            .cloned()
+            .ok_or(InflectError::NoModel)?;
+        self.pull_spec(&spec, cancel, on_progress)
+    }
+
+    fn pull_spec(
+        &self,
+        spec: &ModelSpec,
+        cancel: &DownloadCancel,
+        on_progress: &mut dyn FnMut(DownloadProgress),
+    ) -> Result<InstalledModel> {
+        on_progress(DownloadProgress {
+            model_id: spec.id.clone(),
+            downloaded_bytes: 0,
+            total_bytes: Some(spec.size_bytes),
+            phase: DownloadPhase::Downloading,
+        });
+        if let Some(tx) = self.pull_started.lock().unwrap().take() {
+            let _ = tx.send(());
+        }
+        if let Some(gate) = self.pull_gate.lock().unwrap().clone() {
+            gate.wait();
+        }
+        if cancel.is_cancelled() {
+            return Err(InflectError::Network("download cancelled".into()));
+        }
+        on_progress(DownloadProgress {
+            model_id: spec.id.clone(),
+            downloaded_bytes: spec.size_bytes,
+            total_bytes: Some(spec.size_bytes),
+            phase: DownloadPhase::Completed,
+        });
+        let item = InstalledModel {
+            spec: spec.clone(),
+            path: PathBuf::from(format!("/fake/{}.gguf", spec.id)),
+            size_bytes: spec.size_bytes,
+            sha256: None,
+            installed_at: 2_000,
+        };
+        let mut installed = self.installed.lock().unwrap();
+        installed.retain(|m| m.spec.id != spec.id);
+        installed.push(item.clone());
+        Ok(item)
+    }
+
+    fn import_local(&self, path: &Path, kind: Option<ModelKind>) -> Result<InstalledModel> {
+        let mut spec = sample_model_spec("local-imported");
+        spec.kind = kind.unwrap_or(ModelKind::Speech);
+        spec.source = ModelSource::LocalFile {
+            path: path.to_path_buf(),
+        };
+        let item = InstalledModel {
+            spec,
+            path: path.to_path_buf(),
+            size_bytes: 1_024,
+            sha256: None,
+            installed_at: 3_000,
+        };
+        self.installed.lock().unwrap().push(item.clone());
+        Ok(item)
+    }
+
+    fn remove(&self, id: &ModelId) -> Result<bool> {
+        let mut installed = self.installed.lock().unwrap();
+        let before = installed.len();
+        installed.retain(|m| &m.spec.id != id);
+        Ok(installed.len() != before)
+    }
+
+    fn disk_usage(&self) -> Result<DiskUsage> {
+        let managed_bytes = self
+            .installed
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|m| m.size_bytes)
+            .sum();
+        Ok(DiskUsage {
+            managed_bytes,
+            partial_bytes: 0,
+            external_bytes: 0,
+            models_dir_bytes: managed_bytes,
+            total_bytes: managed_bytes,
+        })
+    }
+
+    fn lookup_huggingface(&self, _url_or_ref: &str) -> Result<HuggingFaceRepo> {
+        let candidate = HuggingFaceCandidate {
+            repo: "example/tiny-whisper-gguf".to_owned(),
+            revision: "0123456789abcdef0123456789abcdef01234567".to_owned(),
+            filename: "tiny.gguf".to_owned(),
+            size_bytes: 2_048,
+            sha256: None,
+            download_url: "https://huggingface.co/example/tiny-whisper-gguf/resolve/main/tiny.gguf"
+                .to_owned(),
+            license: "MIT".to_owned(),
+            languages: vec!["en".to_owned()],
+        };
+        Ok(HuggingFaceRepo {
+            repo: candidate.repo.clone(),
+            pinned_revision: candidate.revision.clone(),
+            license: "MIT".to_owned(),
+            languages: vec!["en".to_owned()],
+            pipeline_tag: Some("automatic-speech-recognition".to_owned()),
+            library_name: Some("gguf".to_owned()),
+            candidates: vec![candidate.clone()],
+            selected: Some(candidate),
+        })
+    }
+
+    fn search_huggingface(
+        &self,
+        _query: &str,
+        _limit: usize,
+    ) -> Result<Vec<HuggingFaceSearchResult>> {
+        Ok(vec![HuggingFaceSearchResult {
+            repo: "example/tiny-whisper-gguf".to_owned(),
+            downloads: 1_000,
+            likes: 10,
+            pipeline_tag: Some("automatic-speech-recognition".to_owned()),
+            license: Some("MIT".to_owned()),
+            gated: false,
+        }])
+    }
+
+    fn inspect_huggingface(&self, _candidate: &HuggingFaceCandidate) -> Result<GgufInspection> {
+        Ok(GgufInspection {
+            version: 3,
+            tensor_count: 10,
+            kv_count: 4,
+            kv_read: 4,
+            truncated: false,
+            architecture: Some("whisper".to_owned()),
+            name: Some("Tiny Whisper".to_owned()),
+            general_type: Some("model".to_owned()),
+            file_type: None,
+            license: Some("MIT".to_owned()),
+            languages: vec!["en".to_owned()],
+            word_timestamps: Some(false),
+            streaming: Some(false),
+            kind: ClassificationKind::Speech,
+            confidence: ClassificationConfidence::High,
+            reason: "fake whisper inspection".to_owned(),
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+enum ObservedEvent {
+    Status(EngineStatus),
+    Level(AudioLevel),
+    Partial(String),
+    Finished(HistoryEntry),
+    Saved(HistoryEntry),
+    Download(DownloadProgress),
+    Error(InflectError),
+    Style(StyleChoice),
+}
+
+struct RecordingObserver {
+    events: Mutex<Vec<ObservedEvent>>,
+    notify: Condvar,
+    shows_live_text: AtomicBool,
+}
+
+impl RecordingObserver {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            events: Mutex::new(Vec::new()),
+            notify: Condvar::new(),
+            shows_live_text: AtomicBool::new(false),
+        })
+    }
+
+    fn push(&self, ev: ObservedEvent) {
+        self.events.lock().unwrap().push(ev);
+        self.notify.notify_all();
+    }
+
+    fn wait_for<F>(&self, timeout: Duration, mut pred: F) -> bool
+    where
+        F: FnMut(&[ObservedEvent]) -> bool,
+    {
+        let deadline = Instant::now() + timeout;
+        let mut events = self.events.lock().unwrap();
+        loop {
+            if pred(&events) {
+                return true;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            let (guard, _) = self.notify.wait_timeout(events, deadline - now).unwrap();
+            events = guard;
+        }
+    }
+}
+
+impl EngineObserver for RecordingObserver {
+    fn on_status_changed(&self, status: EngineStatus) {
+        self.push(ObservedEvent::Status(status));
+    }
+
+    fn on_audio_level(&self, level: AudioLevel) {
+        self.push(ObservedEvent::Level(level));
+    }
+
+    fn on_partial_text(&self, text: String) {
+        self.push(ObservedEvent::Partial(text));
+    }
+
+    fn on_dictation_finished(&self, entry: HistoryEntry) {
+        self.push(ObservedEvent::Finished(entry));
+    }
+
+    fn on_dictation_saved(&self, entry: HistoryEntry) {
+        self.push(ObservedEvent::Saved(entry));
+    }
+
+    fn on_download_progress(&self, progress: DownloadProgress) {
+        self.push(ObservedEvent::Download(progress));
+    }
+
+    fn on_error(&self, error: InflectError) {
+        self.push(ObservedEvent::Error(error));
+    }
+
+    fn shows_live_text(&self) -> bool {
+        self.shows_live_text.load(Ordering::SeqCst)
+    }
+
+    fn on_style_chosen(&self, choice: StyleChoice) {
+        self.push(ObservedEvent::Style(choice));
+    }
+}
+
+struct Rig {
+    paths: DataPaths,
+    engine: Engine,
+    audio: FakeAudioControl,
+    stt: FakeSttControl,
+    hotkey: FakeHotkeyControl,
+    injector: FakeInjectorControl,
+    permissions: FakePermissions,
+    front_app: FakeFrontApp,
+    secrets: FakeSecretStore,
+    llm: FakeLlmBehavior,
+    models: FakeModelRepo,
+    observer: Arc<RecordingObserver>,
+}
+
+impl Rig {
+    fn new(label: &str, transcript: &str) -> Self {
+        Self::with_models(
+            label,
+            transcript,
+            FakeModelRepo::with_installed("cohere-nano"),
+            true,
+        )
+    }
+
+    /// An engine on a data folder the test has already written to.
+    fn at(paths: DataPaths, transcript: &str) -> Self {
+        Self::build(
+            paths,
+            transcript,
+            FakeModelRepo::with_installed("cohere-nano"),
+            true,
+            LogMode::Disabled,
+        )
+    }
+
+    /// An engine that writes its log, as the app's does.
+    fn logged(label: &str, transcript: &str) -> Self {
+        Self::build(
+            temp_paths(label),
+            transcript,
+            FakeModelRepo::with_installed("cohere-nano"),
+            true,
+            LogMode::File,
+        )
+    }
+
+    fn log(&self) -> String {
+        fs::read_to_string(self.paths.log_path()).unwrap_or_default()
+    }
+
+    fn with_models(
+        label: &str,
+        transcript: &str,
+        models: FakeModelRepo,
+        select_default: bool,
+    ) -> Self {
+        Self::build(
+            temp_paths(label),
+            transcript,
+            models,
+            select_default,
+            LogMode::Disabled,
+        )
+    }
+
+    fn build(
+        paths: DataPaths,
+        transcript: &str,
+        models: FakeModelRepo,
+        select_default: bool,
+        log_mode: LogMode,
+    ) -> Self {
+        let audio = FakeAudioControl::new();
+        let stt = FakeSttControl::new(transcript);
+        let hotkey = FakeHotkeyControl::new();
+        let injector = FakeInjectorControl::new();
+        let permissions = FakePermissions::granted_all();
+        let front_app = FakeFrontApp::normal();
+        let secrets = FakeSecretStore::default();
+        // An edit the acceptance check lets through, and one the rules alone would not make.
+        let llm = FakeLlmBehavior::immediate("A single session.");
+        let observer = RecordingObserver::new();
+
+        let adapters = EngineAdapters {
+            audio: audio.build(),
+            stt: stt.build(),
+            hotkey: hotkey.build(),
+            injector: injector.build(),
+            permissions: Box::new(permissions.clone()),
+            front_app: Box::new(front_app.clone()),
+            secrets: Box::new(secrets.clone()),
+            llm_factory: Arc::new(llm.clone()),
+            models: Arc::new(models.clone()),
+        };
+
+        let engine = Engine::with_adapters_and_log_mode(paths.clone(), adapters, log_mode)
+            .expect("create engine");
+        if select_default {
+            engine
+                .select_model(&ModelId::new("cohere-nano"))
+                .expect("select default model");
+        }
+        engine.set_observer(Some(observer.clone()));
+        engine.start().expect("start engine");
+
+        Self {
+            paths,
+            engine,
+            audio,
+            stt,
+            hotkey,
+            injector,
+            permissions,
+            front_app,
+            secrets,
+            llm,
+            models,
+            observer,
+        }
+    }
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let _ = self.engine.shutdown();
+        let _ = fs::remove_dir_all(self.paths.root());
+    }
+}
+
+#[test]
+fn full_hold_dictation_delivers_text_streams_partials_trims_silence_and_records_timings() {
+    let rig = Rig::new("hold-happy", "um hello world");
+    rig.stt.show("hello...");
+    // Leading silence, real speech, trailing silence.
+    rig.audio.push_chunk(silence_samples(8_000));
+    rig.audio.push_chunk(speech_samples(4_800));
+    rig.audio.push_chunk(silence_samples(8_000));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter()
+            .any(|e| matches!(e, ObservedEvent::Level(l) if l.peak > 0.0))
+            && evs
+                .iter()
+                .any(|e| matches!(e, ObservedEvent::Partial(t) if t == "hello..."))
+    }));
+
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter()
+            .any(|e| matches!(e, ObservedEvent::Finished(h) if h.final_text == "Hello world"))
+    }));
+
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["Hello world"]
+    );
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history.len(), 1);
+    let entry = &history[0];
+    assert_eq!(entry.raw_text, "um hello world");
+    assert_eq!(entry.final_text, "Hello world");
+    assert_eq!(entry.status, HistoryStatus::Delivered);
+    assert!(
+        !entry.sensitive,
+        "the words of an ordinary field are kept out of the menu"
+    );
+    assert_eq!(entry.app.as_ref().unwrap().app_name, "Notes");
+    let t = entry.timings;
+    assert!(t.key_down_to_first_sample_ms.is_some_and(|ms| ms < 5_000));
+    assert_eq!(t.stt_ms, Some(25));
+    assert!(t.polish_ms.is_some() && t.deliver_ms.is_some());
+    assert!(t.release_to_insert_ms.is_some_and(|ms| ms < 5_000));
+
+    // Silence outside the speech + padding should have been trimmed before STT.
+    let fed = *rig.stt.fed_sample_counts.lock().unwrap().last().unwrap();
+    assert!(
+        (4_800..20_800).contains(&fed),
+        "expected leading/trailing silence trimmed, got {fed} samples"
+    );
+    assert_eq!(rig.engine.status(), EngineStatus::Ready);
+}
+
+#[test]
+fn live_text_reaches_observers_while_speaking_and_never_becomes_the_delivered_text() {
+    // The default mode has no rewrite, so nothing but the live text consumes a preview.
+    let rig = Rig::new("live-preview", "send the notes before lunch");
+    rig.audio.push_chunk(speech_samples(4_800));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Level(_)))
+    }));
+
+    for (text, settled) in [
+        ("send the", false),
+        ("send the notes", false),
+        ("send the notes before", true),
+    ] {
+        if settled {
+            rig.stt.settle(text);
+        } else {
+            rig.stt.show(text);
+        }
+        assert!(
+            rig.observer.wait_for(Duration::from_secs(2), |evs| {
+                evs.iter()
+                    .any(|e| matches!(e, ObservedEvent::Partial(t) if t == text))
+            }),
+            "live text {text:?} must reach the bar while the key is held"
+        );
+    }
+
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
+    }));
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["Send the notes before lunch"]
+    );
+    let events = rig.observer.events.lock().unwrap();
+    let partials: Vec<&str> = events
+        .iter()
+        .filter_map(|e| match e {
+            ObservedEvent::Partial(t) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        partials,
+        ["send the", "send the notes", "send the notes before"],
+        "each change is shown once, in order"
+    );
+    let released = events
+        .iter()
+        .position(|e| matches!(e, ObservedEvent::Status(EngineStatus::Transcribing)))
+        .expect("the release was observed");
+    assert!(
+        events[released..]
+            .iter()
+            .all(|e| !matches!(e, ObservedEvent::Partial(_))),
+        "no live text after the release"
+    );
+}
+
+#[test]
+fn model_without_native_streaming_receives_audio_while_the_key_is_held() {
+    let rig = Rig::new("stream-every-model", "hello world");
+    rig.stt.streaming.store(false, Ordering::SeqCst);
+    rig.audio.push_chunk(speech_samples(4_800));
+
+    rig.hotkey.emit(HotkeyEventKind::Down, 100);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while rig.stt.live_fed_samples.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        rig.stt.live_fed_samples.load(Ordering::SeqCst) > 0,
+        "the recognizer received no audio before the key was released"
+    );
+
+    rig.hotkey.emit(HotkeyEventKind::Up, 400);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
+    }));
+    // Audio already at the recognizer is not sent again at release.
+    assert_eq!(
+        rig.stt.fed_sample_counts.lock().unwrap().as_slice(),
+        [rig.stt.live_fed_samples.load(Ordering::SeqCst)]
+    );
+}
+
+#[test]
+fn audio_sent_to_the_recognizer_does_not_depend_on_how_capture_was_chunked() {
+    // Speech, a pause long enough to close the gate, then more speech. Only the size of the
+    // chunks the pause arrives in differs between the two recordings.
+    let fed_with_pause_chunks_of = |label: &str, chunk: usize| {
+        let rig = Rig::new(label, "hello world");
+        rig.audio.push_chunk(speech_samples(8_000));
+        let mut left = 16_000;
+        while left > 0 {
+            let n = chunk.min(left);
+            rig.audio.push_chunk(silence_samples(n));
+            left -= n;
+        }
+        rig.audio.push_chunk(speech_samples(8_000));
+
+        rig.hotkey.emit(HotkeyEventKind::Down, 100);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !rig.audio.chunks.lock().unwrap().is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        rig.hotkey.emit(HotkeyEventKind::Up, 2_100);
+        assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+            evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
+        }));
+        *rig.stt.fed_sample_counts.lock().unwrap().last().unwrap()
+    };
+
+    assert_eq!(
+        fed_with_pause_chunks_of("gate-one-chunk", 16_000),
+        fed_with_pause_chunks_of("gate-small-chunks", 600)
+    );
+}
+
+#[test]
+fn release_before_any_audio_discards_without_transcribing() {
+    let rig = Rig::new("no-audio", "should not transcribe");
+    rig.hotkey.emit(HotkeyEventKind::Down, 100);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| {
+            matches!(
+                e,
+                ObservedEvent::Status(EngineStatus::Recording {
+                    trigger: RecordingTrigger::Hold
+                })
+            )
+        })
+    }));
+
+    rig.hotkey.emit(HotkeyEventKind::Up, 120);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.last()
+            .is_some_and(|e| matches!(e, ObservedEvent::Status(EngineStatus::Ready)))
+    }));
+
+    assert!(rig.injector.pasted.lock().unwrap().is_empty());
+    assert!(rig.stt.fed_sample_counts.lock().unwrap().is_empty());
+    assert!(rig.engine.history().unwrap().is_empty());
+}
+
+fn count(rig: &Rig, pred: impl Fn(&ObservedEvent) -> bool) -> usize {
+    rig.observer
+        .events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|e| pred(e))
+        .count()
+}
+
+/// Waits until `n` observed events match `pred`.
+fn wait_count(rig: &Rig, n: usize, pred: impl Fn(&ObservedEvent) -> bool) -> bool {
+    rig.observer.wait_for(Duration::from_secs(3), |evs| {
+        evs.iter().filter(|e| pred(e)).count() >= n
+    })
+}
+
+fn is_level(e: &ObservedEvent) -> bool {
+    matches!(e, ObservedEvent::Level(_))
+}
+
+fn is_partial(e: &ObservedEvent) -> bool {
+    matches!(e, ObservedEvent::Partial(_))
+}
+
+fn is_saved(e: &ObservedEvent) -> bool {
+    matches!(e, ObservedEvent::Saved(_))
+}
+
+fn saved_cancelled(rig: &Rig, final_text: &str) -> bool {
+    wait_count(rig, 1, |e| {
+        matches!(e, ObservedEvent::Saved(h)
+            if h.status == HistoryStatus::Cancelled && h.final_text == final_text)
+    })
+}
+
+/// Holds the key while `audio` is captured, then releases it and waits for the delivery.
+fn dictate(rig: &Rig, audio: Vec<f32>, delivered: &str) {
+    let levels = count(rig, is_level);
+    rig.audio.push_chunk(audio);
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(rig, levels + 1, is_level));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(
+        wait_count(rig, 1, |e| {
+            matches!(e, ObservedEvent::Finished(h) if h.final_text == delivered)
+        }),
+        "expected {delivered:?} to be delivered"
+    );
+}
+
+fn use_remote_rewrite(rig: &Rig) {
+    rig.engine
+        .create_provider(ProviderConfig {
+            id: ProviderId::new("fake"),
+            name: "Fake".to_owned(),
+            kind: ProviderKind::OpenAiCompatible {
+                base_url: "http://127.0.0.1:1234/v1".to_owned(),
+                model: "test".to_owned(),
+                key: None,
+            },
+        })
+        .unwrap();
+    rig.engine
+        .create_mode(Mode {
+            id: ModeId::new("llm-mode"),
+            name: "LLM".to_owned(),
+            kind: ModeKind::Professional,
+            polish: PolishBackend::Llm(ProviderId::new("fake")),
+        })
+        .unwrap();
+    let mut settings = rig.engine.settings();
+    settings.mode = ModeId::new("llm-mode");
+    rig.engine.update_settings(settings).unwrap();
+}
+
+#[test]
+fn cancel_while_recording_keeps_the_words_and_the_next_dictation_never_waits_for_them() {
+    let rig = Rig::new("cancel-recording-keeps", "unheard");
+    rig.stt.show("hearing");
+    rig.stt.say(0.3, "um send the draft");
+    rig.stt.say(0.4, "um hello again");
+    // The cancelled audio is held in the recognizer until the test lets it go.
+    rig.stt.turns.hold();
+
+    rig.audio.push_chunk(voice(3_200, 0.3));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_partial));
+    rig.engine.cancel_dictation().unwrap();
+    assert_eq!(rig.engine.status(), EngineStatus::Ready);
+    // With nothing else to do, the recognizer takes the cancelled audio.
+    assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
+
+    // The next dictation takes the recognizer back at key-down. Its live text comes while the
+    // cancelled audio is still held, so it waits for nothing.
+    rig.audio.push_chunk(voice(4_800, 0.4));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(rig.stt.turns.wait_until(|t| t.interrupted == 1));
+    assert!(wait_count(&rig, 2, is_partial));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| {
+        matches!(e, ObservedEvent::Finished(h) if h.final_text == "Hello again")
+    }));
+
+    // Idle again, the cancelled audio goes back to the recognizer, and is kept.
+    assert!(rig.stt.turns.wait_until(|t| t.passes == 2));
+    rig.stt.turns.let_go();
+    assert!(saved_cancelled(&rig, "Send the draft"));
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["Hello again"]
+    );
+    assert!(rig.injector.clipboard.lock().unwrap().is_none());
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history.len(), 2);
+    let cancelled = history
+        .iter()
+        .find(|e| e.status == HistoryStatus::Cancelled)
+        .expect("the cancelled dictation is in History");
+    assert_eq!(cancelled.raw_text, "um send the draft");
+    assert_eq!(cancelled.final_text, "Send the draft");
+    assert!(cancelled.audio_ms > 0);
+    assert_eq!(cancelled.timings.release_to_insert_ms, None);
+    assert_eq!(count(&rig, is_saved), 1);
+}
+
+#[test]
+fn escape_while_a_model_that_does_not_stream_transcribes_frees_it_at_once() {
+    let rig = Rig::new("escape-batch-frees", "unheard");
+    rig.stt.streams.store(false, Ordering::SeqCst);
+    rig.stt.streaming.store(false, Ordering::SeqCst);
+    rig.stt.say(0.3, "um the long note");
+    rig.stt.turns.hold();
+
+    rig.audio.push_chunk(voice(3_200, 0.3));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
+    rig.hotkey.emit(HotkeyEventKind::Cancel, now_ms());
+    assert!(
+        rig.stt.turns.wait_until(|t| t.interrupted == 1),
+        "Escape left the pass on the whole recording running"
+    );
+    assert_eq!(rig.engine.status(), EngineStatus::Ready);
+    rig.stt.turns.let_go();
+    rig.engine.shutdown().unwrap();
+}
+
+#[test]
+fn cancel_while_a_model_that_does_not_stream_transcribes_frees_it_at_once() {
+    let rig = Rig::new("cancel-batch-frees", "unheard");
+    rig.stt.streams.store(false, Ordering::SeqCst);
+    rig.stt.streaming.store(false, Ordering::SeqCst);
+    rig.stt.say(0.3, "um the long note");
+    rig.stt.say(0.4, "um the short note");
+    rig.stt.turns.hold();
+
+    rig.audio.push_chunk(voice(3_200, 0.3));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    // Whisper reads the whole recording after release. The cancel ends that pass.
+    assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
+    rig.engine.cancel_dictation().unwrap();
+    assert!(rig.stt.turns.wait_until(|t| t.interrupted == 1));
+    assert_eq!(rig.engine.status(), EngineStatus::Ready);
+
+    // Idle, the cancelled recording goes back for History, and the next key press takes the
+    // recognizer from it.
+    assert!(rig.stt.turns.wait_until(|t| t.passes == 2));
+    rig.audio.push_chunk(voice(3_200, 0.4));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(rig.stt.turns.wait_until(|t| t.interrupted == 2));
+    assert!(wait_count(&rig, 2, is_level));
+    rig.stt.turns.let_go();
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| {
+        matches!(e, ObservedEvent::Finished(h) if h.final_text == "The short note")
+    }));
+    assert!(saved_cancelled(&rig, "The long note"));
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["The short note"]
+    );
+}
+
+#[test]
+fn a_key_press_while_a_cancelled_dictation_finishes_its_stream_is_not_held_up() {
+    let rig = Rig::new("cancel-finish-key", "um late words");
+    let finish_gate = Gate::closed();
+    let (started_tx, started_rx) = mpsc::channel();
+    *rig.stt.finish_gate.lock().unwrap() = Some(finish_gate.clone());
+    *rig.stt.finish_started.lock().unwrap() = Some(started_tx);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    started_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("the stream is finishing");
+    rig.engine.cancel_dictation().unwrap();
+
+    // The recognizer is still finishing the cancelled stream when the key goes down again.
+    let levels = count(&rig, is_level);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    let heard = wait_count(&rig, levels + 1, is_level);
+    finish_gate.open();
+    assert!(
+        heard,
+        "the key did nothing while the cancelled stream finished"
+    );
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+    assert!(saved_cancelled(&rig, "Late words"));
+}
+
+/// Records cancelled while the model loads, which keeps each one waiting.
+fn cancel_while_loading(rig: &Rig, recordings: &[(f32, usize)]) {
+    for (amplitude, samples) in recordings {
+        rig.audio.push_chunk(voice(*samples, *amplitude));
+        let levels = count(rig, is_level);
+        rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+        assert!(wait_count(rig, levels + 1, is_level));
+        rig.engine.cancel_dictation().unwrap();
+    }
+}
+
+fn saved_texts(rig: &Rig) -> Vec<String> {
+    let mut texts: Vec<_> = rig
+        .engine
+        .history()
+        .unwrap()
+        .into_iter()
+        .map(|e| e.final_text)
+        .collect();
+    texts.sort();
+    texts
+}
+
+#[test]
+fn cancelled_audio_waiting_for_the_recognizer_is_bounded_and_the_oldest_goes_first() {
+    let rig = Rig::logged("kept-bound-count", "unheard");
+    let load_gate = Gate::closed();
+    *rig.stt.load_gate.lock().unwrap() = Some(load_gate.clone());
+    rig.stt.unload_models_for_test(&rig.engine);
+    let recordings: Vec<_> = (0..10)
+        .map(|i| {
+            let amplitude = 0.2 + 0.05 * i as f32;
+            rig.stt.say(amplitude, &format!("um note {i}"));
+            (amplitude, 3_200)
+        })
+        .collect();
+    cancel_while_loading(&rig, &recordings);
+
+    load_gate.open();
+    assert!(wait_count(&rig, 8, is_saved));
+    let expected: Vec<_> = (2..10).map(|i| format!("Note {i}")).collect();
+    assert_eq!(saved_texts(&rig), expected);
+    rig.engine.shutdown().unwrap();
+    let log = rig.log();
+    assert_eq!(
+        log.matches("event=history.kept_audio_dropped").count(),
+        2,
+        "{log}"
+    );
+    assert!(log.contains("reason=queue_full"));
+    assert!(!log.contains("note 0") && !log.contains("note 1"));
+}
+
+#[test]
+fn cancelled_audio_waiting_for_the_recognizer_is_bounded_in_minutes() {
+    let rig = Rig::logged("kept-bound-minutes", "unheard");
+    let load_gate = Gate::closed();
+    *rig.stt.load_gate.lock().unwrap() = Some(load_gate.clone());
+    rig.stt.unload_models_for_test(&rig.engine);
+    rig.stt.say(0.3, "um the first long one");
+    rig.stt.say(0.4, "um the second long one");
+    // Two recordings of two minutes and forty seconds each: five minutes and twenty seconds.
+    let long = 160 * 16_000;
+    cancel_while_loading(&rig, &[(0.3, long), (0.4, long)]);
+
+    load_gate.open();
+    assert!(wait_count(&rig, 1, is_saved));
+    assert_eq!(saved_texts(&rig), ["The second long one"]);
+    rig.engine.shutdown().unwrap();
+    assert_eq!(rig.log().matches("reason=queue_full").count(), 1);
+}
+
+#[test]
+fn a_kept_entry_names_the_model_that_transcribed_it() {
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_speech("whisper-small");
+    let rig = Rig::with_models("kept-model-name", "unheard", models, true);
+    rig.stt.say(0.3, "um the kept words");
+    rig.stt.say(0.4, "um the next words");
+    let load_gate = Gate::closed();
+    *rig.stt.load_gate.lock().unwrap() = Some(load_gate.clone());
+    rig.stt.unload_models_for_test(&rig.engine);
+    cancel_while_loading(&rig, &[(0.3, 3_200)]);
+
+    // The user picks another model while the first is still loading.
+    let mut settings = rig.engine.settings();
+    settings.speech_model = Some(ModelId::new("whisper-small"));
+    rig.engine.update_settings(settings).unwrap();
+    load_gate.open();
+    assert!(saved_cancelled(&rig, "The kept words"));
+    let kept = rig.engine.history().unwrap();
+    let ran_on = rig.stt.pass_paths.lock().unwrap().clone();
+    assert_eq!(ran_on.len(), 1);
+    let named = format!("/fake/{}.gguf", kept[0].model);
+    assert_eq!(ran_on[0], PathBuf::from(named));
+
+    dictate(&rig, voice(3_200, 0.4), "The next words");
+    let next = &rig.engine.history().unwrap()[0];
+    assert_eq!(next.model.as_str(), "whisper-small");
+}
+
+#[test]
+fn cancelled_audio_waiting_when_the_model_is_switched_is_heard_by_the_new_one() {
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_speech("whisper-small");
+    let rig = Rig::with_models("kept-model-switch", "unheard", models, true);
+    rig.stt.say(0.3, "um the kept words");
+    // The pass on the cancelled audio does not end on its own.
+    rig.stt.turns.hold();
+    rig.audio.push_chunk(voice(3_200, 0.3));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.engine.cancel_dictation().unwrap();
+    assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
+
+    // The user picks another model while the engine is idle.
+    let mut settings = rig.engine.settings();
+    settings.speech_model = Some(ModelId::new("whisper-small"));
+    rig.engine.update_settings(settings).unwrap();
+    assert!(
+        rig.stt.turns.wait_until(|t| t.interrupted == 1),
+        "the pass kept the old model's recognizer"
+    );
+    rig.stt.turns.let_go();
+
+    assert!(
+        saved_cancelled(&rig, "The kept words"),
+        "the audio was left waiting"
+    );
+    let kept = rig.engine.history().unwrap();
+    assert_eq!(kept[0].model.as_str(), "whisper-small");
+    assert_eq!(
+        rig.stt.pass_paths.lock().unwrap().last(),
+        Some(&PathBuf::from("/fake/whisper-small.gguf"))
+    );
+}
+
+#[test]
+fn cancelled_audio_waits_through_a_failed_model_load_for_the_next_one() {
+    let rig = Rig::logged("kept-load-fails", "unheard");
+    rig.stt.say(0.3, "um words with no model");
+    let load_gate = Gate::closed();
+    *rig.stt.load_gate.lock().unwrap() = Some(load_gate.clone());
+    rig.stt.unload_models_for_test(&rig.engine);
+    cancel_while_loading(&rig, &[(0.3, 3_200)]);
+    *rig.stt.load_error.lock().unwrap() = Some(InflectError::Stt("model broken".to_owned()));
+    load_gate.open();
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Error(_)
+    )));
+    // The engine does not try the load again on its own.
+    let loads = rig.stt.load_count.load(Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(rig.stt.load_count.load(Ordering::SeqCst), loads);
+
+    // The next dictation loads the model, and the cancelled audio is kept after it.
+    *rig.stt.load_error.lock().unwrap() = None;
+    rig.stt.say(0.4, "um words after");
+    dictate(&rig, voice(3_200, 0.4), "Words after");
+    assert!(
+        saved_cancelled(&rig, "Words with no model"),
+        "the cancelled audio was given up"
+    );
+    assert_eq!(saved_texts(&rig), ["Words after", "Words with no model"]);
+    rig.engine.shutdown().unwrap();
+    let log = rig.log();
+    assert!(!log.contains("event=history.kept_audio_dropped"), "{log}");
+    assert!(!log.contains("words with no model"));
+}
+
+#[test]
+fn the_model_stays_loaded_for_cancelled_audio_and_unloads_once_it_is_kept() {
+    let rig = Rig::new("kept-idle-unload", "um kept before unloading");
+    let (unloaded_tx, unloaded_rx) = mpsc::channel();
+    *rig.stt.unloaded.lock().unwrap() = Some(unloaded_tx);
+    let mut settings = rig.engine.settings();
+    settings.warm.unload_after_idle_secs = Some(0);
+    rig.engine.update_settings(settings).unwrap();
+    rig.stt.turns.hold();
+
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.engine.cancel_dictation().unwrap();
+    assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
+    assert!(rig.engine.is_model_loaded());
+    assert!(unloaded_rx.try_recv().is_err());
+
+    rig.stt.turns.let_go();
+    assert!(saved_cancelled(&rig, "Kept before unloading"));
+    unloaded_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("the model unloads once nothing waits for it");
+    assert!(!rig.engine.is_model_loaded());
+}
+
+#[test]
+fn turning_history_off_stops_the_work_on_cancelled_audio() {
+    let rig = Rig::new("kept-history-off", "um never kept");
+    rig.stt.turns.hold();
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.engine.cancel_dictation().unwrap();
+    assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
+
+    let mut settings = rig.engine.settings();
+    settings.history.enabled = false;
+    rig.engine.update_settings(settings.clone()).unwrap();
+    assert!(rig.stt.turns.wait_until(|t| t.interrupted == 1));
+    rig.stt.turns.let_go();
+
+    // Back on, History has nothing from before, and the audio was never tried again.
+    settings.history.enabled = true;
+    rig.engine.update_settings(settings).unwrap();
+    rig.stt.say(0.4, "um kept words");
+    dictate(&rig, voice(3_200, 0.4), "Kept words");
+    assert_eq!(saved_texts(&rig), ["Kept words"]);
+    assert_eq!(rig.stt.turns.passes(), 1);
+    assert_eq!(count(&rig, is_saved), 0);
+}
+
+#[test]
+fn a_cancel_before_the_first_audio_arrives_keeps_the_speech_the_microphone_still_held() {
+    let rig = Rig::new("cancel-before-drain", "um the last words");
+    // The speech is only in what the microphone hands over when it stops.
+    *rig.audio.tail.lock().unwrap() = speech_samples(3_200);
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter()
+            .any(|e| matches!(e, ObservedEvent::Status(EngineStatus::Recording { .. })))
+    }));
+    rig.engine.cancel_dictation().unwrap();
+    assert!(
+        saved_cancelled(&rig, "The last words"),
+        "the speech the microphone still held was thrown away"
+    );
+    rig.engine.shutdown().unwrap();
+}
+
+#[test]
+fn quitting_with_cancelled_audio_in_the_recognizer_does_not_hang() {
+    let rig = Rig::new("kept-quit", "um still working");
+    rig.stt.turns.hold();
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.engine.cancel_dictation().unwrap();
+    assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
+
+    let engine = rig.engine.clone();
+    let (done_tx, done_rx) = mpsc::channel();
+    std::thread::spawn(move || done_tx.send(engine.shutdown()));
+    done_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("quit returned")
+        .unwrap();
+    assert!(rig.stt.turns.wait_until(|t| t.interrupted == 1));
+    assert!(!rig.stt.loaded.load(Ordering::SeqCst));
+}
+
+#[test]
+fn quitting_right_after_a_cancel_saves_the_recording_before_it_returns() {
+    let rig = Rig::new("kept-quit-saves", "um still working");
+    rig.stt.turns.hold();
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.engine.cancel_dictation().unwrap();
+    assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
+
+    // Quit while the pass on the cancelled recording runs. The pass ends a moment later.
+    let engine = rig.engine.clone();
+    let (done_tx, done_rx) = mpsc::channel();
+    let quit_at = Instant::now();
+    std::thread::spawn(move || done_tx.send(engine.shutdown()));
+    std::thread::sleep(Duration::from_millis(300));
+    rig.stt.turns.let_go();
+    done_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("quit returned")
+        .unwrap();
+    assert!(
+        quit_at.elapsed() < Duration::from_millis(1_500),
+        "quit waited {:?} after the work was done",
+        quit_at.elapsed()
+    );
+
+    let kept = HistoryStore::new(rig.paths.history_path())
+        .list(&HistoryPolicy {
+            enabled: true,
+            max_entries: None,
+            retention_days: None,
+        })
+        .unwrap();
+    assert_eq!(kept.len(), 1, "quitting lost the cancelled recording");
+    assert_eq!(kept[0].status, HistoryStatus::Cancelled);
+    assert_eq!(kept[0].final_text, "Still working");
+}
+
+#[test]
+fn quitting_while_the_recognizer_ignores_the_interruption_stops_it_and_returns() {
+    let rig = Rig::new("kept-quit-deaf", "um still working");
+    rig.stt.turns.hold();
+    rig.stt.turns.state.lock().unwrap().deaf = true;
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.engine.cancel_dictation().unwrap();
+    assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
+
+    let engine = rig.engine.clone();
+    let (done_tx, done_rx) = mpsc::channel();
+    std::thread::spawn(move || done_tx.send(engine.shutdown()));
+    done_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("quit returned")
+        .unwrap();
+    assert!(rig.stt.turns.wait_until(|t| t.stops == 1));
+}
+
+#[test]
+fn cancel_while_transcribing_keeps_the_transcript_and_never_pastes_it() {
+    let rig = Rig::new("cancel-transcribing-keeps", "um late transcript");
+    let stt_gate = Gate::closed();
+    let (started_tx, started_rx) = mpsc::channel();
+    *rig.stt.finish_gate.lock().unwrap() = Some(stt_gate.clone());
+    *rig.stt.finish_started.lock().unwrap() = Some(started_tx);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    started_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("transcription started");
+
+    rig.engine.cancel_dictation().unwrap();
+    let status = rig.engine.status();
+    stt_gate.open();
+    assert_eq!(status, EngineStatus::Ready);
+
+    assert!(saved_cancelled(&rig, "Late transcript"));
+    assert!(rig.injector.pasted.lock().unwrap().is_empty());
+    assert!(rig.injector.clipboard.lock().unwrap().is_none());
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].raw_text, "um late transcript");
+    assert_eq!(history[0].status, HistoryStatus::Cancelled);
+}
+
+#[test]
+fn cancel_while_rewriting_keeps_the_clean_up_and_starts_no_rewrite() {
+    let rig = Rig::new("cancel-rewriting-keeps", "unheard");
+    use_remote_rewrite(&rig);
+    rig.stt.say(0.3, "um draft text");
+    rig.stt.say(0.4, "please keep this exact");
+    *rig.llm.response.lock().unwrap() = Ok("Please keep this exact.".to_owned());
+    let llm_gate = Gate::closed();
+    let (llm_tx, llm_rx) = mpsc::channel();
+    *rig.llm.gate.lock().unwrap() = Some(llm_gate.clone());
+    *rig.llm.started.lock().unwrap() = Some(llm_tx);
+
+    rig.audio.push_chunk(voice(3_200, 0.3));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    llm_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("rewrite started");
+
+    rig.engine.cancel_dictation().unwrap();
+    let status = rig.engine.status();
+    llm_gate.open();
+    assert_eq!(status, EngineStatus::Ready);
+    // The built-in clean-up had already run. Its text is kept, and the late rewrite changes
+    // nothing.
+    assert!(saved_cancelled(&rig, "Draft text."));
+
+    dictate(&rig, voice(3_200, 0.4), "Please keep this exact.");
+    assert_eq!(
+        rig.llm.seen_user_prompts.lock().unwrap().len(),
+        2,
+        "the cancelled dictation is rewritten no further"
+    );
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["Please keep this exact."]
+    );
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(count(&rig, is_saved), 1);
+}
+
+#[test]
+fn cancel_while_delivering_keeps_the_text_and_never_pastes_it() {
+    let rig = Rig::new("cancel-delivering-keeps", "unheard");
+    rig.stt.say(0.3, "um deliver text");
+    rig.stt.say(0.4, "um next one");
+    let lookup_gate = Gate::closed();
+    *rig.front_app.lookup_gate.lock().unwrap() = Some(lookup_gate.clone());
+
+    rig.audio.push_chunk(voice(3_200, 0.3));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| {
+        matches!(e, ObservedEvent::Status(EngineStatus::Delivering))
+    }));
+
+    rig.engine.cancel_dictation().unwrap();
+    let status = rig.engine.status();
+    lookup_gate.open();
+    assert_eq!(status, EngineStatus::Ready);
+    assert!(saved_cancelled(&rig, "Deliver text"));
+
+    dictate(&rig, voice(3_200, 0.4), "Next one");
+    assert_eq!(rig.injector.pasted.lock().unwrap().as_slice(), ["Next one"]);
+    assert!(rig.injector.clipboard.lock().unwrap().is_none());
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(count(&rig, is_saved), 1);
+}
+
+#[test]
+fn with_history_off_a_cancelled_dictation_is_neither_transcribed_nor_kept() {
+    let rig = Rig::new("cancel-history-off", "unheard");
+    let mut settings = rig.engine.settings();
+    settings.history.enabled = false;
+    rig.engine.update_settings(settings).unwrap();
+    rig.stt.show("hearing");
+    rig.stt.say(0.3, "um private words");
+    rig.stt.say(0.4, "um next words");
+
+    rig.audio.push_chunk(voice(3_200, 0.3));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_partial));
+    rig.engine.cancel_dictation().unwrap();
+    assert_eq!(rig.stt.abandoned_streams.load(Ordering::SeqCst), 1);
+    assert!(rig.stt.transcribed.lock().unwrap().is_empty());
+
+    dictate(&rig, voice(3_200, 0.4), "Next words");
+    let transcribed = rig.stt.transcribed.lock().unwrap().clone();
+    assert_eq!(
+        transcribed.len(),
+        1,
+        "only the delivered dictation: {transcribed:?}"
+    );
+    assert!((transcribed[0] - 0.4).abs() < 0.01);
+    assert!(rig.engine.history().unwrap().is_empty());
+    assert_eq!(count(&rig, is_saved), 0);
+}
+
+#[test]
+fn a_cancelled_dictation_without_words_is_not_kept() {
+    let rig = Rig::new("cancel-empty", "unheard");
+    rig.stt.say(0.3, "");
+    rig.stt.say(0.4, "um real words");
+    let cancel_after_audio = |audio: Vec<f32>| {
+        let levels = count(&rig, is_level);
+        rig.audio.push_chunk(audio);
+        rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+        assert!(wait_count(&rig, levels + 1, is_level));
+        rig.engine.cancel_dictation().unwrap();
+    };
+
+    // Silence, then speech the recognizer makes nothing of, then words.
+    cancel_after_audio(silence_samples(3_200));
+    cancel_after_audio(voice(3_200, 0.3));
+    cancel_after_audio(voice(3_200, 0.4));
+
+    // Cancelled dictations are kept in the order they were spoken, so the first two were
+    // already dealt with when the third arrives.
+    assert!(saved_cancelled(&rig, "Real words"));
+    assert_eq!(count(&rig, is_saved), 1);
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].final_text, "Real words");
+}
+
+#[test]
+fn history_saved_by_the_previous_build_is_still_there_and_grows() {
+    let rig = Rig::new("legacy-history", "um newer words");
+    // The previous build kept History as one document, newest first, without a status.
+    fs::write(
+        rig.paths.legacy_history_path(),
+        r#"{
+  "schema_version": 1,
+  "entries": [
+    { "id": "old-2", "created_at": 2000, "raw_text": "second", "final_text": "Second.",
+      "mode": "clean", "model": "cohere-nano", "app": null, "audio_ms": 900, "timings": {} },
+    { "id": "old-1", "created_at": 1000, "raw_text": "first", "final_text": "First.",
+      "mode": "clean", "model": "cohere-nano", "app": null, "audio_ms": 800, "timings": {} }
+  ]
+}"#,
+    )
+    .unwrap();
+
+    let history = rig.engine.history().unwrap();
+    assert_eq!(
+        history.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+        ["old-2", "old-1"]
+    );
+    assert!(history.iter().all(|e| e.status == HistoryStatus::Delivered));
+
+    dictate(&rig, speech_samples(3_200), "Newer words");
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history.len(), 3);
+    assert_eq!(history[0].final_text, "Newer words");
+    assert_eq!(history[2].id.as_str(), "old-1");
+}
+
+#[test]
+fn cancel_after_the_paste_has_started_cannot_unsay_it() {
+    // The target app already holds the text. Reporting a cancel and keeping no record of it
+    // would leave words on the page that Inflect denies having written.
+    let rig = Rig::new("cancel-mid-paste", "deliver text");
+    let deliver_gate = Gate::closed();
+    let (del_tx, del_rx) = mpsc::channel();
+    *rig.injector.deliver_gate.lock().unwrap() = Some(deliver_gate.clone());
+    *rig.injector.deliver_started.lock().unwrap() = Some(del_tx);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, 100);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Level(_)))
+    }));
+    rig.hotkey.emit(HotkeyEventKind::Up, 200);
+    del_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("paste started");
+
+    rig.hotkey.emit(HotkeyEventKind::Cancel, 250);
+    rig.engine.cancel_dictation().unwrap();
+    deliver_gate.open();
+
+    assert!(
+        rig.observer.wait_for(Duration::from_secs(2), |evs| {
+            evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
+        }),
+        "a dictation whose text reached the app must be reported as finished"
+    );
+    assert_eq!(rig.injector.pasted.lock().unwrap().len(), 1);
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap()[0],
+        history[0].final_text
+    );
+    assert_eq!(rig.engine.status(), EngineStatus::Ready);
+}
+
+#[test]
+fn second_key_down_during_hold_and_busy_stages_is_ignored() {
+    let rig = Rig::new("second-down", "single session");
+    rig.engine
+        .create_provider(ProviderConfig {
+            id: ProviderId::new("slow"),
+            name: "Slow".to_owned(),
+            kind: ProviderKind::OpenAiCompatible {
+                base_url: "http://127.0.0.1:1234/v1".to_owned(),
+                model: "test".to_owned(),
+                key: None,
+            },
+        })
+        .unwrap();
+    rig.engine
+        .create_mode(Mode {
+            id: ModeId::new("llm"),
+            name: "LLM".to_owned(),
+            kind: ModeKind::Professional,
+            polish: PolishBackend::Llm(ProviderId::new("slow")),
+        })
+        .unwrap();
+    let mut settings = rig.engine.settings();
+    settings.mode = ModeId::new("llm");
+    rig.engine.update_settings(settings).unwrap();
+
+    let stt_gate = Gate::closed();
+    let (stt_tx, stt_rx) = mpsc::channel();
+    *rig.stt.finish_gate.lock().unwrap() = Some(stt_gate.clone());
+    *rig.stt.finish_started.lock().unwrap() = Some(stt_tx);
+
+    let llm_gate = Gate::closed();
+    let (llm_tx, llm_rx) = mpsc::channel();
+    *rig.llm.gate.lock().unwrap() = Some(llm_gate.clone());
+    *rig.llm.started.lock().unwrap() = Some(llm_tx);
+
+    let deliver_gate = Gate::closed();
+    let (del_tx, del_rx) = mpsc::channel();
+    *rig.injector.deliver_gate.lock().unwrap() = Some(deliver_gate.clone());
+    *rig.injector.deliver_started.lock().unwrap() = Some(del_tx);
+
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, 100);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Level(_)))
+    }));
+    // Repeat key down while holding must be ignored (no second audio start).
+    rig.hotkey.emit(HotkeyEventKind::Down, 150);
+    assert_eq!(rig.audio.start_count.load(Ordering::SeqCst), 1);
+
+    rig.hotkey.emit(HotkeyEventKind::Up, 200);
+    stt_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("transcribing");
+    // Second key down while transcribing must be ignored.
+    rig.hotkey.emit(HotkeyEventKind::Down, 250);
+    assert_eq!(rig.engine.status(), EngineStatus::Transcribing);
+    assert_eq!(rig.audio.start_count.load(Ordering::SeqCst), 1);
+
+    stt_gate.open();
+    llm_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("polishing");
+    // Second key down while polishing must be ignored.
+    rig.hotkey.emit(HotkeyEventKind::Down, 300);
+    assert_eq!(rig.engine.status(), EngineStatus::Polishing);
+    assert_eq!(rig.audio.start_count.load(Ordering::SeqCst), 1);
+
+    llm_gate.open();
+    del_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("delivering");
+    // Second key down while delivering must be ignored.
+    rig.hotkey.emit(HotkeyEventKind::Down, 350);
+    assert_eq!(rig.engine.status(), EngineStatus::Delivering);
+    assert_eq!(rig.audio.start_count.load(Ordering::SeqCst), 1);
+
+    deliver_gate.open();
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
+    }));
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["A single session."]
+    );
+}
+
+#[test]
+fn hands_free_double_tap_ignores_key_up_and_finishes_on_next_key_down() {
+    let rig = Rig::new("hands-free", "hands free dictation");
+    rig.audio.push_chunk(speech_samples(4_000));
+
+    rig.hotkey.emit(HotkeyEventKind::DoubleTap, 100);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| {
+            matches!(
+                e,
+                ObservedEvent::Status(EngineStatus::Recording {
+                    trigger: RecordingTrigger::HandsFree
+                })
+            )
+        }) && evs.iter().any(|e| matches!(e, ObservedEvent::Level(_)))
+    }));
+
+    // Key up must NOT stop hands-free recording.
+    rig.hotkey.emit(HotkeyEventKind::Up, 140);
+    assert_eq!(
+        rig.engine.status(),
+        EngineStatus::Recording {
+            trigger: RecordingTrigger::HandsFree
+        }
+    );
+
+    // Next key down stops and transcribes.
+    rig.hotkey.emit(HotkeyEventKind::Down, 600);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
+    }));
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["Hands free dictation"]
+    );
+}
+
+#[test]
+fn missing_model_reports_no_model_and_notifies_error_on_hotkey() {
+    let rig = Rig::with_models("missing-model", "unused", FakeModelRepo::empty(), false);
+    assert_eq!(rig.engine.status(), EngineStatus::NoModel);
+
+    rig.hotkey.emit(HotkeyEventKind::Down, 100);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter()
+            .any(|e| matches!(e, ObservedEvent::Error(InflectError::NoModel)))
+    }));
+    assert_eq!(rig.audio.start_count.load(Ordering::SeqCst), 0);
+    assert_eq!(rig.engine.status(), EngineStatus::NoModel);
+}
+
+#[test]
+fn model_still_loading_at_key_up_completes_once_loaded() {
+    let rig = Rig::new("loading-at-keyup", "overlapped load works");
+    let load_gate = Gate::closed();
+    let (load_tx, load_rx) = mpsc::channel();
+    *rig.stt.load_gate.lock().unwrap() = Some(load_gate.clone());
+    *rig.stt.load_started.lock().unwrap() = Some(load_tx);
+
+    rig.audio.push_chunk(speech_samples(4_800));
+    rig.hotkey.emit(HotkeyEventKind::Down, 100);
+    load_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("model load started");
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Level(_)))
+    }));
+
+    // Release while model is STILL loading.
+    rig.hotkey.emit(HotkeyEventKind::Up, 300);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter()
+            .any(|e| matches!(e, ObservedEvent::Status(EngineStatus::Transcribing)))
+    }));
+    assert!(!rig.engine.is_model_loaded());
+
+    // Finish model load -> pending transcribe executes automatically.
+    load_gate.open();
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
+    }));
+    assert!(rig.engine.is_model_loaded());
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["Overlapped load works"]
+    );
+}
+
+#[test]
+fn llm_polish_deadline_miss_error_and_rejection_fall_back_to_rules() {
+    let rig = Rig::new("llm-fallback", "um keep this exact");
+    rig.engine
+        .create_provider(ProviderConfig {
+            id: ProviderId::new("slow"),
+            name: "Slow".to_owned(),
+            kind: ProviderKind::OpenAiCompatible {
+                base_url: "http://127.0.0.1:1234/v1".to_owned(),
+                model: "test".to_owned(),
+                key: None,
+            },
+        })
+        .unwrap();
+    rig.engine
+        .create_mode(Mode {
+            id: ModeId::new("pro-llm"),
+            name: "Pro LLM".to_owned(),
+            kind: ModeKind::Professional,
+            polish: PolishBackend::Llm(ProviderId::new("slow")),
+        })
+        .unwrap();
+    let mut settings = rig.engine.settings();
+    settings.mode = ModeId::new("pro-llm");
+    settings.llm_timeout_ms = 60;
+    rig.engine.update_settings(settings).unwrap();
+
+    // Case 1: LLM misses hard deadline -> rules output delivered promptly.
+    *rig.llm.delay.lock().unwrap() = Duration::from_millis(500);
+    rig.audio.push_chunk(speech_samples(3_200));
+    let started = Instant::now();
+    rig.hotkey.emit(HotkeyEventKind::Down, 100);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Level(_)))
+    }));
+    rig.hotkey.emit(HotkeyEventKind::Up, 200);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
+    }));
+    assert!(
+        started.elapsed() < Duration::from_millis(400),
+        "deadline fallback waited too long: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        rig.injector
+            .pasted
+            .lock()
+            .unwrap()
+            .last()
+            .map(String::as_str),
+        Some("Keep this exact.")
+    );
+
+    // Case 2: LLM returns rejected output -> falls back to rules output.
+    *rig.llm.delay.lock().unwrap() = Duration::ZERO;
+    *rig.llm.response.lock().unwrap() =
+        Ok("Sure! Here is the edited text: Keep this exact.".to_owned());
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, 1_000);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter()
+            .filter(|e| matches!(e, ObservedEvent::Level(_)))
+            .count()
+            >= 2
+    }));
+    rig.hotkey.emit(HotkeyEventKind::Up, 1_100);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter()
+            .filter(|e| matches!(e, ObservedEvent::Finished(_)))
+            .count()
+            >= 2
+    }));
+    assert_eq!(
+        rig.injector
+            .pasted
+            .lock()
+            .unwrap()
+            .last()
+            .map(String::as_str),
+        Some("Keep this exact.")
+    );
+
+    // Case 3: LLM returns an error -> falls back to rules output.
+    *rig.llm.response.lock().unwrap() = Err(InflectError::Llm("upstream 503".to_owned()));
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, 1_500);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter()
+            .filter(|e| matches!(e, ObservedEvent::Level(_)))
+            .count()
+            >= 3
+    }));
+    rig.hotkey.emit(HotkeyEventKind::Up, 1_600);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter()
+            .filter(|e| matches!(e, ObservedEvent::Finished(_)))
+            .count()
+            >= 3
+    }));
+    assert_eq!(
+        rig.injector
+            .pasted
+            .lock()
+            .unwrap()
+            .last()
+            .map(String::as_str),
+        Some("Keep this exact.")
+    );
+
+    // Case 4: LLM accepted output -> LLM text is delivered.
+    *rig.llm.response.lock().unwrap() = Ok("Please keep this exact.".to_owned());
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, 2_000);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter()
+            .filter(|e| matches!(e, ObservedEvent::Level(_)))
+            .count()
+            >= 4
+    }));
+    rig.hotkey.emit(HotkeyEventKind::Up, 2_100);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter()
+            .filter(|e| matches!(e, ObservedEvent::Finished(_)))
+            .count()
+            >= 4
+    }));
+    assert_eq!(
+        rig.injector
+            .pasted
+            .lock()
+            .unwrap()
+            .last()
+            .map(String::as_str),
+        Some("Please keep this exact.")
+    );
+}
+
+#[test]
+fn injector_failure_leaves_text_on_clipboard_and_notifies_observer() {
+    let rig = Rig::new("inject-fail", "fallback clipboard text");
+    rig.injector.fail_paste.store(true, Ordering::SeqCst);
+    rig.audio.push_chunk(speech_samples(3_200));
+
+    rig.hotkey.emit(HotkeyEventKind::Down, 100);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Level(_)))
+    }));
+    rig.hotkey.emit(HotkeyEventKind::Up, 200);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter()
+            .any(|e| matches!(e, ObservedEvent::Error(InflectError::Deliver(_))))
+            && evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
+    }));
+
+    assert!(rig.injector.pasted.lock().unwrap().is_empty());
+    assert_eq!(
+        rig.injector.clipboard.lock().unwrap().as_deref(),
+        Some("Fallback clipboard text")
+    );
+}
+
+#[test]
+fn text_that_could_not_be_pasted_or_copied_stays_in_history() {
+    let rig = Rig::new("inject-and-copy-fail", "keep these words");
+    rig.injector.fail_paste.store(true, Ordering::SeqCst);
+    rig.injector.fail_clipboard.store(true, Ordering::SeqCst);
+    rig.audio.push_chunk(speech_samples(3_200));
+
+    rig.hotkey.emit(HotkeyEventKind::Down, 100);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Level(_)))
+    }));
+    rig.hotkey.emit(HotkeyEventKind::Up, 200);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter()
+            .any(|e| matches!(e, ObservedEvent::Error(InflectError::Deliver(_))))
+    }));
+
+    assert!(rig.injector.pasted.lock().unwrap().is_empty());
+    assert!(rig.injector.clipboard.lock().unwrap().is_none());
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history.len(), 1, "the words must not be lost");
+    assert_eq!(history[0].raw_text, "keep these words");
+    assert_eq!(history[0].final_text, "Keep these words");
+    assert_eq!(
+        history[0].status,
+        HistoryStatus::NotPasted(NotPastedReason::DeliveryFailed)
+    );
+    assert_eq!(history[0].timings.release_to_insert_ms, None);
+    assert_saved_once_and_never_reported_delivered(&rig, &history[0]);
+    assert_eq!(rig.engine.status(), EngineStatus::Ready);
+}
+
+/// The app is told about the kept entry, after the error, and never that it was delivered.
+fn assert_saved_once_and_never_reported_delivered(rig: &Rig, entry: &HistoryEntry) {
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter()
+            .any(|e| matches!(e, ObservedEvent::Saved(saved) if saved == entry))
+    }));
+    let events = rig.observer.events.lock().unwrap();
+    let error_at = events
+        .iter()
+        .position(|e| matches!(e, ObservedEvent::Error(_)));
+    let saved_at = events
+        .iter()
+        .position(|e| matches!(e, ObservedEvent::Saved(_)));
+    assert!(error_at < saved_at, "the error comes first");
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| matches!(e, ObservedEvent::Saved(_)))
+            .count(),
+        1
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, ObservedEvent::Finished(_)))
+    );
+}
+
+#[test]
+fn secure_field_refuses_delivery_and_keeps_the_text_in_history() {
+    let rig = Rig::new("secure-field", "my secret password");
+    rig.front_app.set_secure(true);
+    rig.audio.push_chunk(speech_samples(3_200));
+
+    rig.hotkey.emit(HotkeyEventKind::Down, 100);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Level(_)))
+    }));
+    rig.hotkey.emit(HotkeyEventKind::Up, 200);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter()
+            .any(|e| matches!(e, ObservedEvent::Error(InflectError::Deliver(_))))
+    }));
+
+    assert!(rig.injector.pasted.lock().unwrap().is_empty());
+    assert!(rig.injector.clipboard.lock().unwrap().is_none());
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history.len(), 1, "the words must not be lost");
+    assert_eq!(history[0].final_text, "My secret password");
+    assert_eq!(
+        history[0].status,
+        HistoryStatus::NotPasted(NotPastedReason::SecureField)
+    );
+    assert_saved_once_and_never_reported_delivered(&rig, &history[0]);
+    assert_eq!(rig.engine.status(), EngineStatus::Ready);
+}
+
+#[test]
+fn a_paste_refused_for_secure_input_leaves_the_clipboard_alone_and_keeps_the_words() {
+    // The field looked ordinary to the engine. The injector then found secure input on.
+    let rig = Rig::new("secure-refusal", "my secret password");
+    rig.injector.secure_input.store(true, Ordering::SeqCst);
+    rig.audio.push_chunk(speech_samples(3_200));
+
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Saved(_) | ObservedEvent::Finished(_)
+    )));
+
+    assert!(rig.injector.pasted.lock().unwrap().is_empty());
+    assert_eq!(
+        *rig.injector.clipboard.lock().unwrap(),
+        None,
+        "words meant for a secure field went to the clipboard"
+    );
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history.len(), 1, "the words must not be lost");
+    assert_eq!(history[0].final_text, "My secret password");
+    assert_eq!(
+        history[0].status,
+        HistoryStatus::NotPasted(NotPastedReason::SecureField)
+    );
+    assert_saved_once_and_never_reported_delivered(&rig, &history[0]);
+}
+
+#[test]
+fn words_for_a_password_field_reach_no_language_model_and_no_log_line() {
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
+    let rig = Rig::build(
+        temp_paths("secure-llm"),
+        "um my hunter two secret",
+        models,
+        true,
+        LogMode::File,
+    );
+    let mut settings = rig.engine.settings();
+    settings.mode = ModeId::professional();
+    rig.engine.update_settings(settings).unwrap();
+    rig.front_app.set_secure(true);
+
+    rig.audio.push_chunk(speech_samples(4_800));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    // A pause while the key is held, which a local model rewrites ahead of release.
+    rig.stt.settle("my hunter two");
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Partial(t) if t == "my hunter two"
+    )));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Saved(_)
+    )));
+
+    assert_eq!(
+        *rig.llm.seen_user_prompts.lock().unwrap(),
+        Vec::<String>::new(),
+        "the words went to a language model"
+    );
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history.len(), 1);
+    assert!(
+        history[0].final_text.contains("hunter two"),
+        "got {:?}",
+        history[0].final_text
+    );
+    assert_eq!(
+        history[0].status,
+        HistoryStatus::NotPasted(NotPastedReason::SecureField)
+    );
+    rig.engine.shutdown().unwrap();
+    let log = rig.log().to_lowercase();
+    assert!(log.contains("event="), "the log was not written");
+    for word in ["hunter", "secret"] {
+        assert!(!log.contains(word), "the log holds {word:?}:\n{log}");
+    }
+}
+
+#[test]
+fn a_dictation_cancelled_with_a_password_field_focused_is_kept_out_of_sight() {
+    let rig = Rig::new("secure-cancel", "my hunter two");
+    rig.front_app.set_secure(true);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.engine.cancel_dictation().unwrap();
+    assert!(wait_count(&rig, 1, is_saved));
+
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history.len(), 1, "the words must not be lost");
+    assert_eq!(history[0].status, HistoryStatus::Cancelled);
+    assert!(
+        history[0].sensitive,
+        "the words of a password field show in the menu"
+    );
+    rig.engine.shutdown().unwrap();
+}
+
+#[test]
+fn a_dictation_released_over_a_password_field_stays_out_of_sight_when_focus_moves_before_the_paste()
+{
+    // The words go where they went before this rule: into the field focused at the paste.
+    for mode in [ModeId::clean(), ModeId::professional()] {
+        let models = FakeModelRepo::with_installed("cohere-nano");
+        models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
+        let rig = Rig::with_models(
+            &format!("secure-release-{mode}"),
+            "my hunter two",
+            models,
+            true,
+        );
+        let mut settings = rig.engine.settings();
+        settings.mode = mode.clone();
+        rig.engine.update_settings(settings).unwrap();
+        *rig.llm.response.lock().unwrap() = Ok("My hunter two.".to_owned());
+
+        rig.audio.push_chunk(speech_samples(3_200));
+        rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+        assert!(wait_count(&rig, 1, is_level));
+        let held = Gate::closed();
+        *rig.stt.finish_gate.lock().unwrap() = Some(held.clone());
+        rig.front_app.set_secure(true);
+        rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+        // The transcription is held. The look at release finds the password field, then focus
+        // moves to an ordinary field.
+        let _ = rig
+            .front_app
+            .wait_for_a_secure_lookup(Duration::from_secs(1));
+        rig.front_app.set_secure(false);
+        held.open();
+        assert!(wait_count(&rig, 1, |e| matches!(
+            e,
+            ObservedEvent::Finished(_)
+        )));
+
+        assert_eq!(rig.injector.pasted.lock().unwrap().len(), 1, "{mode}");
+        assert!(
+            rig.llm.seen_user_prompts.lock().unwrap().is_empty(),
+            "{mode}: the words went to a language model"
+        );
+        let history = rig.engine.history().unwrap();
+        assert_eq!(history.len(), 1, "{mode}");
+        assert_eq!(history[0].status, HistoryStatus::Delivered, "{mode}");
+        assert!(
+            history[0].sensitive,
+            "{mode}: the words of a password field show in the menu"
+        );
+        rig.engine.shutdown().unwrap();
+    }
+}
+
+#[test]
+fn with_paste_off_a_password_field_in_front_does_not_stop_the_rewrite() {
+    // Words for the clipboard never go into the focused field, so the field does not make them
+    // secret: they are copied as usual, and rewritten as the mode asks.
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
+    let rig = Rig::with_models(
+        "secure-clipboard-llm",
+        "send the report on friday",
+        models,
+        true,
+    );
+    let mut settings = rig.engine.settings();
+    settings.mode = ModeId::professional();
+    settings.paste = PasteBehavior {
+        paste_at_cursor: false,
+        restore_clipboard: false,
+    };
+    rig.engine.update_settings(settings).unwrap();
+    *rig.llm.response.lock().unwrap() = Ok("Send the report on Friday.".to_owned());
+    rig.front_app.set_secure(true);
+
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+
+    assert_eq!(rig.llm.seen_user_prompts.lock().unwrap().len(), 1);
+    assert_eq!(
+        rig.injector.clipboard.lock().unwrap().as_deref(),
+        Some("Send the report on Friday.")
+    );
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].status, HistoryStatus::Delivered);
+    assert!(
+        !history[0].sensitive,
+        "words for the clipboard are kept out of the menu"
+    );
+    rig.engine.shutdown().unwrap();
+}
+
+#[test]
+fn observer_reentering_engine_from_callback_does_not_deadlock() {
+    struct ReentrantObserver {
+        engine: Mutex<Option<Engine>>,
+        reentered: AtomicBool,
+        done: Arc<(Mutex<bool>, Condvar)>,
+    }
+
+    impl EngineObserver for ReentrantObserver {
+        fn on_status_changed(&self, status: EngineStatus) {
+            if matches!(status, EngineStatus::Recording { .. })
+                && let Some(engine) = self.engine.lock().unwrap().as_ref()
+            {
+                let _ = engine.status();
+                let _ = engine.settings();
+                let _ = engine.cancel_dictation();
+                self.reentered.store(true, Ordering::SeqCst);
+                let (lock, cvar) = &*self.done;
+                *lock.lock().unwrap() = true;
+                cvar.notify_all();
+            }
+        }
+        fn on_audio_level(&self, _level: AudioLevel) {}
+        fn on_partial_text(&self, _text: String) {}
+        fn on_dictation_finished(&self, _entry: HistoryEntry) {}
+        fn on_download_progress(&self, _progress: DownloadProgress) {}
+        fn on_error(&self, _error: InflectError) {}
+    }
+
+    let paths = temp_paths("reentrant");
+    let audio = FakeAudioControl::new();
+    let stt = FakeSttControl::new("hi");
+    let hotkey = FakeHotkeyControl::new();
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    let adapters = EngineAdapters {
+        audio: audio.build(),
+        stt: stt.build(),
+        hotkey: hotkey.build(),
+        injector: FakeInjectorControl::new().build(),
+        permissions: Box::new(FakePermissions::granted_all()),
+        front_app: Box::new(FakeFrontApp::normal()),
+        secrets: Box::new(FakeSecretStore::default()),
+        llm_factory: Arc::new(FakeLlmBehavior::immediate("ok")),
+        models: Arc::new(models),
+    };
+    let engine = Engine::with_adapters(paths.clone(), adapters).unwrap();
+    engine.select_model(&ModelId::new("cohere-nano")).unwrap();
+    let done = Arc::new((Mutex::new(false), Condvar::new()));
+    let obs = Arc::new(ReentrantObserver {
+        engine: Mutex::new(Some(engine.clone())),
+        reentered: AtomicBool::new(false),
+        done: done.clone(),
+    });
+    engine.set_observer(Some(obs.clone()));
+    engine.start().unwrap();
+
+    engine.begin_dictation(RecordingTrigger::HandsFree).unwrap();
+
+    let (lock, cvar) = &*done;
+    let mut finished = lock.lock().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !*finished {
+        let now = Instant::now();
+        assert!(now < deadline, "observer re-entrancy deadlocked");
+        let (guard, _) = cvar.wait_timeout(finished, deadline - now).unwrap();
+        finished = guard;
+    }
+    assert!(obs.reentered.load(Ordering::SeqCst));
+    // Drop extra handle stored inside observer before shutdown.
+    *obs.engine.lock().unwrap() = None;
+    engine.shutdown().unwrap();
+    let _ = fs::remove_dir_all(paths.root());
+}
+
+#[test]
+fn shutdown_while_recording_stops_capture_and_unloads_model() {
+    let rig = Rig::new("shutdown-recording", "in flight");
+    rig.audio.push_chunk(speech_samples(4_000));
+
+    rig.engine
+        .begin_dictation(RecordingTrigger::HandsFree)
+        .unwrap();
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Level(_)))
+    }));
+    assert!(rig.audio.is_capturing.load(Ordering::SeqCst));
+
+    rig.engine.shutdown().unwrap();
+    assert!(!rig.audio.is_capturing.load(Ordering::SeqCst));
+    assert!(rig.audio.stop_count.load(Ordering::SeqCst) >= 1);
+    assert!(!rig.stt.loaded.load(Ordering::SeqCst));
+    assert!(!rig.hotkey.started.load(Ordering::SeqCst));
+}
+
+#[test]
+fn idle_unload_unloads_model_after_configured_period() {
+    let rig = Rig::new("idle-unload", "unload me");
+    let mut settings = rig.engine.settings();
+    settings.warm = WarmPolicy {
+        unload_after_idle_secs: Some(1),
+        preroll_ms: 250,
+    };
+    rig.engine.update_settings(settings).unwrap();
+
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, 100);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Level(_)))
+    }));
+    rig.hotkey.emit(HotkeyEventKind::Up, 200);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
+    }));
+
+    assert!(rig.engine.is_model_loaded());
+    // Wait up to 2.5 seconds for the 1-second idle unload deadline to fire.
+    let deadline = Instant::now() + Duration::from_millis(2_500);
+    while rig.engine.is_model_loaded() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        !rig.engine.is_model_loaded(),
+        "expected speech model to unload after 1s idle"
+    );
+    assert!(rig.stt.unload_count.load(Ordering::SeqCst) >= 1);
+}
+
+#[test]
+fn management_apis_modes_vocab_learn_providers_models_permissions_and_transcribe_file() {
+    let rig = Rig::new("management-apis", "open cloud notes");
+
+    // 1. Modes CRUD.
+    let custom = rig
+        .engine
+        .create_mode(Mode {
+            id: ModeId::new("email"),
+            name: "Email".to_owned(),
+            kind: ModeKind::Custom {
+                instructions: "Sign politely".to_owned(),
+            },
+            polish: PolishBackend::Rules,
+        })
+        .unwrap();
+    assert_eq!(custom.name, "Email");
+    let updated = rig
+        .engine
+        .update_mode(Mode {
+            name: "Work Email".to_owned(),
+            ..custom
+        })
+        .unwrap();
+    assert_eq!(updated.name, "Work Email");
+    rig.engine.delete_mode(&ModeId::new("email")).unwrap();
+    assert!(
+        !rig.engine
+            .list_modes()
+            .iter()
+            .any(|m| m.id.as_str() == "email")
+    );
+
+    // 2. Vocab CRUD + learn from correction on a history entry.
+    let v = rig
+        .engine
+        .create_vocab(VocabEntry {
+            id: VocabId::new(""),
+            term: "NoteSector".to_owned(),
+            heard_as: vec!["note secret".to_owned()],
+            source: VocabSource::Manual,
+            enabled: true,
+            hits: 0,
+        })
+        .unwrap();
+    assert!(!v.id.as_str().is_empty());
+    let mut v_edit = v.clone();
+    v_edit.hits = 2;
+    rig.engine.update_vocab(v_edit).unwrap();
+    assert_eq!(rig.engine.list_vocab().unwrap()[0].hits, 2);
+
+    // Record a dictation so we have a history entry to learn from.
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.engine
+        .begin_dictation(RecordingTrigger::HandsFree)
+        .unwrap();
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Level(_)))
+    }));
+    rig.engine.end_dictation().unwrap();
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
+    }));
+    let hist = rig
+        .engine
+        .query_history(&HistoryQuery {
+            search: Some("cloud".to_owned()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(hist.len(), 1);
+
+    let learned = rig
+        .engine
+        .learn_from_correction(&hist[0].id, "Open Claude notes")
+        .unwrap()
+        .expect("should learn Claude correction");
+    assert_eq!(learned.term, "Claude");
+    assert_eq!(learned.source, VocabSource::Learned);
+    assert!(rig.engine.delete_vocab(&v.id).unwrap());
+
+    // 3. History delete, pause, clear.
+    rig.engine.set_history_paused(true).unwrap();
+    assert!(!rig.engine.settings().history.enabled);
+    assert!(rig.engine.delete_history_entry(&hist[0].id).unwrap());
+    rig.engine.clear_history().unwrap();
+    assert!(rig.engine.history().unwrap().is_empty());
+
+    // 4. Providers CRUD + secrets + test connection verdict.
+    let key_ref = SecretRef::new("provider:openai");
+    rig.engine
+        .set_provider_api_key(&key_ref, "sk-test-secret")
+        .unwrap();
+    assert!(rig.engine.has_provider_api_key(&key_ref).unwrap());
+    assert_eq!(
+        rig.secrets.get(&key_ref).unwrap().as_deref(),
+        Some("sk-test-secret")
+    );
+    let prov = rig
+        .engine
+        .create_provider(ProviderConfig {
+            id: ProviderId::new("openai"),
+            name: "OpenAI".to_owned(),
+            kind: ProviderKind::OpenAiCompatible {
+                base_url: "https://api.openai.com/v1".to_owned(),
+                model: "gpt-4o-mini".to_owned(),
+                key: Some(key_ref.clone()),
+            },
+        })
+        .unwrap();
+    let verdict = rig.engine.test_provider(&prov.id).unwrap();
+    assert_eq!(verdict, ConnectionVerdict::Works);
+    let prov2 = rig
+        .engine
+        .update_provider(ProviderConfig {
+            name: "OpenAI Prod".to_owned(),
+            ..prov
+        })
+        .unwrap();
+    assert_eq!(prov2.name, "OpenAI Prod");
+    rig.engine.delete_provider(&prov2.id).unwrap();
+    rig.engine.delete_provider_api_key(&key_ref).unwrap();
+    assert!(!rig.engine.has_provider_api_key(&key_ref).unwrap());
+
+    // 5. Models: lookup/add HF link, download with progress + cancel, disk usage, delete.
+    let hf_repo = rig
+        .engine
+        .lookup_huggingface_model(
+            "https://huggingface.co/example/tiny-whisper-gguf/blob/main/tiny.gguf",
+        )
+        .unwrap();
+    assert_eq!(hf_repo.candidates.len(), 1);
+    let hf_installed = rig
+        .engine
+        .add_huggingface_model(
+            "https://huggingface.co/example/tiny-whisper-gguf/blob/main/tiny.gguf",
+            None,
+        )
+        .unwrap();
+    let hf_spec = hf_installed.spec.clone();
+    assert!(
+        rig.engine
+            .installed_models()
+            .unwrap()
+            .iter()
+            .any(|m| m.spec.id == hf_spec.id)
+    );
+    assert!(rig.engine.model_disk_usage().unwrap().total_bytes > 0);
+    rig.engine.delete_model(&hf_spec.id).unwrap();
+
+    let pull_gate = Gate::closed();
+    let (pull_tx, pull_rx) = mpsc::channel();
+    *rig.models.pull_gate.lock().unwrap() = Some(pull_gate.clone());
+    *rig.models.pull_started.lock().unwrap() = Some(pull_tx);
+    rig.engine
+        .start_model_spec_download(hf_spec.clone())
+        .unwrap();
+    pull_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("download started");
+    assert!(rig.engine.cancel_model_download(&hf_spec.id).unwrap());
+    pull_gate.open();
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| {
+            matches!(
+                e,
+                ObservedEvent::Download(DownloadProgress {
+                    phase: DownloadPhase::Failed { .. },
+                    ..
+                })
+            )
+        })
+    }));
+
+    // Complete a real download without cancel, then select and delete.
+    *rig.models.pull_gate.lock().unwrap() = None;
+    rig.engine
+        .start_model_spec_download(hf_spec.clone())
+        .unwrap();
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    ObservedEvent::Download(DownloadProgress {
+                        model_id,
+                        phase: DownloadPhase::Completed,
+                        ..
+                    }) if model_id == &hf_spec.id
+                )
+            })
+            .count()
+            >= 2
+    }));
+    rig.engine.select_model(&hf_spec.id).unwrap();
+    assert_eq!(
+        rig.engine.settings().speech_model.as_ref(),
+        Some(&hf_spec.id)
+    );
+    rig.engine.delete_model(&hf_spec.id).unwrap();
+    assert!(rig.engine.settings().speech_model.is_none());
+
+    // 6. Permissions (including open_settings) & microphones.
+    rig.permissions
+        .set(PermissionKind::Microphone, PermissionState::NotDetermined);
+    assert_eq!(
+        rig.engine.check_permission(PermissionKind::Microphone),
+        PermissionState::NotDetermined
+    );
+    rig.engine
+        .open_permission_settings(PermissionKind::Accessibility)
+        .unwrap();
+    assert_eq!(
+        rig.permissions.opened_settings.lock().unwrap().as_slice(),
+        [PermissionKind::Accessibility]
+    );
+    assert_eq!(
+        rig.engine
+            .request_permission(PermissionKind::Microphone)
+            .unwrap(),
+        PermissionState::Granted
+    );
+    let mics = rig.engine.list_microphones().unwrap();
+    assert_eq!(mics.len(), 1);
+    assert_eq!(mics[0].name, "Built-in Mic");
+
+    // 7. transcribe_file with a real WAV file; Raw mode still applies learned vocabulary.
+    rig.engine
+        .select_model(&ModelId::new("cohere-nano"))
+        .unwrap();
+    let wav_path = rig.paths.root().join("sample.wav");
+    write_wav_16k_mono(&wav_path, &speech_samples(4_000)).unwrap();
+    let run = rig
+        .engine
+        .transcribe_file(&wav_path, None, Some(&ModeId::raw()))
+        .unwrap();
+    assert_eq!(run.raw_text, "open cloud notes");
+    assert_eq!(run.final_text, "open Claude notes");
+    assert!(run.timings.stt_ms.is_some());
+    assert!(run.timings.polish_ms.is_some());
+}
+
+#[test]
+fn local_llm_warms_on_key_down_runs_vocab_before_and_after_llm_records_hits_and_unloads() {
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
+    let rig = Rig::with_models(
+        "local-llm-warm",
+        "um open note secret and check note secret errors",
+        models,
+        true,
+    );
+
+    let vocab = rig
+        .engine
+        .create_vocab(VocabEntry {
+            id: VocabId::new("v-note"),
+            term: "NoteSector".to_owned(),
+            heard_as: vec!["note secret".to_owned(), "note sector".to_owned()],
+            source: VocabSource::Manual,
+            enabled: true,
+            hits: 0,
+        })
+        .unwrap();
+    assert_eq!(vocab.hits, 0);
+
+    let mut settings = rig.engine.settings();
+    settings.mode = ModeId::professional();
+    rig.engine.update_settings(settings).unwrap();
+
+    // The model split one of the names again. The pass after it must put it back.
+    *rig.llm.response.lock().unwrap() =
+        Ok("Open NoteSector and check note sector errors.".to_owned());
+
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, 100);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Level(_)))
+    }));
+
+    let warm_deadline = Instant::now() + Duration::from_secs(2);
+    while rig.llm.warm_count.load(Ordering::SeqCst) == 0 && Instant::now() < warm_deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        rig.llm.warm_count.load(Ordering::SeqCst) >= 1,
+        "expected local LLM to start warming on key down"
+    );
+
+    rig.hotkey.emit(HotkeyEventKind::Up, 200);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
+    }));
+
+    let prompts = rig.llm.seen_user_prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 1);
+    assert!(
+        prompts[0].contains("NoteSector"),
+        "expected pre-LLM vocab in prompt, got: {}",
+        prompts[0]
+    );
+    drop(prompts);
+
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["Open NoteSector and check NoteSector errors."]
+    );
+
+    let updated_vocab = rig.engine.list_vocab().unwrap();
+    assert_eq!(updated_vocab[0].hits, 2);
+
+    rig.engine.shutdown().unwrap();
+    assert!(
+        rig.llm.unload_count.load(Ordering::SeqCst) >= 1,
+        "expected local LLM to unload on shutdown"
+    );
+}
+
+#[test]
+fn local_llm_is_given_the_mode_instructions_while_the_key_is_held() {
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
+    let rig = Rig::with_models("local-llm-prime", "send the report on friday", models, true);
+    let mut settings = rig.engine.settings();
+    settings.mode = ModeId::professional();
+    rig.engine.update_settings(settings).unwrap();
+    *rig.llm.response.lock().unwrap() = Ok("Send the report on Friday.".to_owned());
+
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, 100);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Level(_)))
+    }));
+
+    // The key is still down. Nothing has been transcribed yet.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while rig.llm.primed_with.lock().unwrap().is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let primed = rig.llm.primed_with.lock().unwrap().clone();
+    assert_eq!(
+        primed.len(),
+        1,
+        "expected one read-ahead while the key is held"
+    );
+    assert!(
+        primed[0].system_prompt.contains("Mode: Professional"),
+        "expected the mode instructions, got: {}",
+        primed[0].system_prompt
+    );
+    assert!(
+        !primed[0].user_prompt.contains("report"),
+        "the read-ahead cannot hold words nobody has transcribed yet"
+    );
+    assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
+
+    rig.hotkey.emit(HotkeyEventKind::Up, 200);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
+    }));
+
+    // The request after release opens with exactly what was read ahead.
+    let primed = rig.llm.primed_with.lock().unwrap().clone();
+    assert_eq!(primed.len(), 1);
+    assert_eq!(rig.llm.seen_user_prompts.lock().unwrap().len(), 1);
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["Send the report on Friday."]
+    );
+    rig.engine.shutdown().unwrap();
+}
+
+#[test]
+fn clean_mode_does_not_start_or_read_ahead_with_a_local_llm() {
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
+    let rig = Rig::with_models("local-llm-no-prime", "send the report", models, true);
+
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, 100);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Level(_)))
+    }));
+    rig.hotkey.emit(HotkeyEventKind::Up, 200);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
+    }));
+
+    assert!(rig.llm.primed_with.lock().unwrap().is_empty());
+    assert_eq!(rig.llm.warm_count.load(Ordering::SeqCst), 0);
+    rig.engine.shutdown().unwrap();
+}
+
+#[test]
+fn clean_mode_uses_local_llm_only_for_detected_false_starts_and_guards_the_edit() {
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
+    let rig = Rig::with_models("clean-false-start-guard", "send the report", models, true);
+
+    // Ordinary dictation with a stutter never touches the local model.
+    let ordinary = rig
+        .engine
+        .polish_text(
+            "we can probably clean, clean that up",
+            Some(&ModeId::clean()),
+            None,
+        )
+        .unwrap();
+    assert!(!ordinary.used_llm);
+    assert_eq!(ordinary.final_text, "We can probably clean that up");
+    assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
+
+    // A detected false start runs the local model and accepts only the anchored cut.
+    *rig.llm.response.lock().unwrap() = Ok("Remove those rules that we set as well".to_owned());
+    let accepted = rig
+        .engine
+        .polish_text(
+            "remove those bash those rules that we set as well",
+            Some(&ModeId::clean()),
+            None,
+        )
+        .unwrap();
+    assert!(accepted.used_llm);
+    assert_eq!(
+        accepted.final_text,
+        "Remove those rules that we set as well"
+    );
+    assert_eq!(rig.llm.seen_user_prompts.lock().unwrap().len(), 1);
+
+    // A wrong-side or reworded model edit is rejected and falls back to the rules text.
+    *rig.llm.response.lock().unwrap() =
+        Ok("Remove those bash rules that we set as well".to_owned());
+    let rejected = rig
+        .engine
+        .polish_text(
+            "remove those bash those rules that we set as well",
+            Some(&ModeId::clean()),
+            None,
+        )
+        .unwrap();
+    assert!(!rejected.used_llm);
+    assert_eq!(
+        rejected.final_text,
+        "Remove those bash those rules that we set as well"
+    );
+
+    rig.engine.shutdown().unwrap();
+}
+
+#[test]
+fn clean_mode_live_dictation_uses_local_llm_for_detected_false_start() {
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
+    let rig = Rig::with_models(
+        "clean-live-false-start",
+        "remove those bash those rules that we set as well",
+        models,
+        true,
+    );
+    *rig.llm.response.lock().unwrap() = Ok("Remove those rules that we set as well".to_owned());
+
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, 100);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Level(_)))
+    }));
+    rig.hotkey.emit(HotkeyEventKind::Up, 200);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
+    }));
+
+    assert!(rig.llm.primed_with.lock().unwrap().is_empty());
+    assert_eq!(rig.llm.seen_user_prompts.lock().unwrap().len(), 1);
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["Remove those rules that we set as well"]
+    );
+    rig.engine.shutdown().unwrap();
+}
+
+#[test]
+fn clean_mode_never_waits_when_local_model_is_unloaded_or_busy() {
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
+    let rig = Rig::with_models(
+        "clean-no-cold-wait",
+        "remove those bash those rules that we set as well",
+        models,
+        true,
+    );
+    *rig.llm.response.lock().unwrap() = Ok("Remove those rules that we set as well".to_owned());
+    // Model is not loaded yet.
+    rig.llm.ready_now.store(false, Ordering::SeqCst);
+
+    let started = Instant::now();
+    let run = rig
+        .engine
+        .polish_text(
+            "remove those bash those rules that we set as well",
+            Some(&ModeId::clean()),
+            None,
+        )
+        .unwrap();
+    assert!(!run.used_llm);
+    assert_eq!(
+        run.final_text,
+        "Remove those bash those rules that we set as well"
+    );
+    assert!(
+        started.elapsed() < Duration::from_millis(100),
+        "Clean waited on unloaded model: {:?}",
+        started.elapsed()
+    );
+    assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
+
+    // Background warm + prime should run once (default unload_after_idle_secs is 300s).
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while rig.llm.primed_with.lock().unwrap().is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(rig.llm.warm_count.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.llm.primed_with.lock().unwrap().len(), 1);
+
+    // Model is loaded but busy (`ready_now = false`, `worker_pid = Some(...)`): paste rules
+    // immediately and do NOT spawn a duplicate warm.
+    *rig.llm.fake_pid.lock().unwrap() = Some(42_424);
+    rig.llm.alive.store(true, Ordering::SeqCst);
+    rig.llm.ready_now.store(false, Ordering::SeqCst);
+
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, 100);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Level(_)))
+    }));
+    let release_at = Instant::now();
+    rig.hotkey.emit(HotkeyEventKind::Up, 200);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
+    }));
+    assert!(release_at.elapsed() < Duration::from_millis(200));
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["Remove those bash those rules that we set as well"]
+    );
+    assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
+    assert_eq!(rig.llm.warm_count.load(Ordering::SeqCst), 1);
+
+    // Respect `unload_after_idle_secs == Some(0)`: never kick off background warm when unloaded.
+    let mut settings = rig.engine.settings();
+    settings.warm.unload_after_idle_secs = Some(0);
+    rig.engine.update_settings(settings).unwrap();
+    rig.llm.alive.store(false, Ordering::SeqCst);
+    rig.llm.ready_now.store(false, Ordering::SeqCst);
+    let warm_before = rig.llm.warm_count.load(Ordering::SeqCst);
+    let run2 = rig
+        .engine
+        .polish_text(
+            "remove those bash those rules that we set as well",
+            Some(&ModeId::clean()),
+            None,
+        )
+        .unwrap();
+    assert!(!run2.used_llm);
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(rig.llm.warm_count.load(Ordering::SeqCst), warm_before);
+
+    rig.engine.shutdown().unwrap();
+}
+
+#[test]
+fn clean_mode_caps_warm_local_model_pass_and_cancels_on_timeout() {
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
+    let rig = Rig::with_models(
+        "clean-short-cap",
+        "remove those bash those rules that we set as well",
+        models,
+        true,
+    );
+    // Large general llm_timeout_ms (2500 ms), slow model (700 ms): Clean must cut off at its
+    // short cap (~200 ms) and paste rules text instead of waiting 700..2500 ms.
+    let mut settings = rig.engine.settings();
+    settings.llm_timeout_ms = 2_500;
+    rig.engine.update_settings(settings).unwrap();
+    *rig.llm.delay.lock().unwrap() = Duration::from_millis(700);
+    *rig.llm.response.lock().unwrap() = Ok("Remove those rules that we set as well".to_owned());
+
+    let started = Instant::now();
+    let run = rig
+        .engine
+        .polish_text(
+            "remove those bash those rules that we set as well",
+            Some(&ModeId::clean()),
+            Some(2_500),
+        )
+        .unwrap();
+    let elapsed = started.elapsed();
+    assert!(!run.used_llm);
+    assert_eq!(
+        run.final_text,
+        "Remove those bash those rules that we set as well"
+    );
+    assert!(
+        elapsed < Duration::from_millis(500),
+        "Clean polish_text exceeded short cap: {elapsed:?}"
+    );
+    assert!(rig.llm.cancel_count.load(Ordering::SeqCst) >= 1);
+
+    // Same short cap on live dictation.
+    let cancels_before = rig.llm.cancel_count.load(Ordering::SeqCst);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, 100);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Level(_)))
+    }));
+    let release_at = Instant::now();
+    rig.hotkey.emit(HotkeyEventKind::Up, 200);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
+    }));
+    let live_elapsed = release_at.elapsed();
+    assert!(
+        live_elapsed < Duration::from_millis(500),
+        "Clean live dictation exceeded short cap: {live_elapsed:?}"
+    );
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["Remove those bash those rules that we set as well"]
+    );
+    assert!(rig.llm.cancel_count.load(Ordering::SeqCst) > cancels_before);
+
+    rig.engine.shutdown().unwrap();
+}
+
+#[test]
+fn clean_mode_does_not_drop_cached_provider_for_other_modes() {
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
+    let rig = Rig::with_models("clean-cache-coexist", "send the report", models, true);
+
+    // Configure an alternate local provider and a remote provider, each bound to its own mode.
+    let alt_local_id = ProviderId::new("local-alt");
+    let remote_id = ProviderId::new("remote-api");
+    let alt_local_mode_id = ModeId::new("custom-local");
+    let remote_mode_id = ModeId::new("custom-remote");
+    let mut settings = rig.engine.settings();
+    settings.providers.push(ProviderConfig {
+        id: alt_local_id.clone(),
+        name: "Alt Local".to_owned(),
+        kind: ProviderKind::LocalLlama {
+            model: ModelId::new("/fake/alt-local.gguf"),
+        },
+    });
+    settings.providers.push(ProviderConfig {
+        id: remote_id.clone(),
+        name: "Remote API".to_owned(),
+        kind: ProviderKind::OpenAiCompatible {
+            base_url: "https://example.invalid/v1".to_owned(),
+            model: "test-model".to_owned(),
+            key: None,
+        },
+    });
+    settings.modes.push(Mode {
+        id: alt_local_mode_id.clone(),
+        name: "Custom Local".to_owned(),
+        kind: ModeKind::Professional,
+        polish: PolishBackend::Llm(alt_local_id),
+    });
+    settings.modes.push(Mode {
+        id: remote_mode_id.clone(),
+        name: "Custom Remote".to_owned(),
+        kind: ModeKind::Professional,
+        polish: PolishBackend::Llm(remote_id),
+    });
+    rig.engine.update_settings(settings).unwrap();
+
+    // 1. Alternate between Custom Local (different LocalLlama provider) and Clean: Clean reuses
+    //    the already-cached local provider instead of unloading and forcing a reload.
+    *rig.llm.response.lock().unwrap() = Ok("Send the report.".to_owned());
+    let _ = rig
+        .engine
+        .polish_text("send the report", Some(&alt_local_mode_id), None)
+        .unwrap();
+    assert_eq!(rig.llm.build_count.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.llm.unload_count.load(Ordering::SeqCst), 0);
+
+    *rig.llm.response.lock().unwrap() = Ok("Remove those rules that we set as well".to_owned());
+    let clean_run = rig
+        .engine
+        .polish_text(
+            "remove those bash those rules that we set as well",
+            Some(&ModeId::clean()),
+            None,
+        )
+        .unwrap();
+    assert!(clean_run.used_llm);
+    assert_eq!(rig.llm.build_count.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.llm.unload_count.load(Ordering::SeqCst), 0);
+
+    *rig.llm.response.lock().unwrap() = Ok("Send the report.".to_owned());
+    let _ = rig
+        .engine
+        .polish_text("send the report", Some(&alt_local_mode_id), None)
+        .unwrap();
+    assert_eq!(rig.llm.build_count.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.llm.unload_count.load(Ordering::SeqCst), 0);
+
+    // 2. Alternate between Custom Remote and Clean: remote and local providers occupy separate
+    //    cache slots, so neither evicts or unloads the other.
+    let _ = rig
+        .engine
+        .polish_text("send the report", Some(&remote_mode_id), None)
+        .unwrap();
+    assert_eq!(rig.llm.build_count.load(Ordering::SeqCst), 2);
+    assert_eq!(rig.llm.unload_count.load(Ordering::SeqCst), 0);
+
+    *rig.llm.response.lock().unwrap() = Ok("Remove those rules that we set as well".to_owned());
+    let clean_run2 = rig
+        .engine
+        .polish_text(
+            "remove those bash those rules that we set as well",
+            Some(&ModeId::clean()),
+            None,
+        )
+        .unwrap();
+    assert!(clean_run2.used_llm);
+    assert_eq!(rig.llm.build_count.load(Ordering::SeqCst), 2);
+    assert_eq!(rig.llm.unload_count.load(Ordering::SeqCst), 0);
+
+    *rig.llm.response.lock().unwrap() = Ok("Send the report.".to_owned());
+    let _ = rig
+        .engine
+        .polish_text("send the report", Some(&remote_mode_id), None)
+        .unwrap();
+    assert_eq!(rig.llm.build_count.load(Ordering::SeqCst), 2);
+    assert_eq!(rig.llm.unload_count.load(Ordering::SeqCst), 0);
+
+    rig.engine.shutdown().unwrap();
+}
+
+#[test]
+fn professional_mode_falls_back_to_rules_when_no_local_llm_is_installed() {
+    let rig = Rig::new("pro-rules-fallback", "um open note secret now");
+    rig.engine
+        .create_vocab(VocabEntry {
+            id: VocabId::new("v-note"),
+            term: "NoteSector".to_owned(),
+            heard_as: vec!["note secret".to_owned()],
+            source: VocabSource::Manual,
+            enabled: true,
+            hits: 0,
+        })
+        .unwrap();
+
+    let run = rig
+        .engine
+        .polish_text(
+            "um open note secret now",
+            Some(&ModeId::professional()),
+            None,
+        )
+        .unwrap();
+    assert!(!run.used_llm);
+    assert_eq!(run.final_text, "Open NoteSector now.");
+    assert_eq!(rig.engine.list_vocab().unwrap()[0].hits, 1);
+}
+
+#[test]
+fn recommended_speech_model_is_used_when_none_selected() {
+    let models = FakeModelRepo::with_installed("cohere-transcribe-2.0-nano");
+    models.catalog.lock().unwrap()[0].recommended = true;
+    models.installed.lock().unwrap()[0].spec.recommended = true;
+
+    let rig = Rig::with_models(
+        "recommended-default",
+        "recommended model works",
+        models,
+        false,
+    );
+    assert!(rig.engine.settings().speech_model.is_none());
+    assert_eq!(rig.engine.status(), EngineStatus::Ready);
+
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, 100);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Level(_)))
+    }));
+    rig.hotkey.emit(HotkeyEventKind::Up, 200);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
+    }));
+
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].model, ModelId::new("cohere-transcribe-2.0-nano"));
+    assert_eq!(history[0].final_text, "Recommended model works");
+
+    let wav_path = rig.paths.root().join("rec.wav");
+    write_wav_16k_mono(&wav_path, &speech_samples(3_200)).unwrap();
+    let run = rig.engine.transcribe_file(&wav_path, None, None).unwrap();
+    assert_eq!(run.final_text, "Recommended model works");
+
+    // Explicitly selecting a missing model must not silently fall back to recommended.
+    let mut bad_settings = rig.engine.settings();
+    bad_settings.speech_model = Some(ModelId::new("missing-model"));
+    rig.engine.update_settings(bad_settings).unwrap();
+    assert_eq!(rig.engine.status(), EngineStatus::NoModel);
+    assert!(matches!(
+        rig.engine.begin_dictation(RecordingTrigger::Hold),
+        Err(InflectError::NoModel)
+    ));
+}
+
+#[test]
+fn warm_up_runs_once_in_background_after_download_and_selection() {
+    let models = FakeModelRepo::empty();
+    let mut llm_spec = sample_model_spec("local-llm");
+    llm_spec.kind = ModelKind::Llm;
+    models.catalog.lock().unwrap().push(llm_spec);
+    models
+        .catalog
+        .lock()
+        .unwrap()
+        .push(sample_model_spec("parakeet-en"));
+
+    let rig = Rig::with_models("warm-up-once", "hello", models.clone(), false);
+
+    // Downloading a speech model triggers warm_up once in the background.
+    rig.engine
+        .start_model_download(&ModelId::new("cohere-nano"))
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while rig.stt.warm_up_paths.lock().unwrap().is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        rig.stt.warm_up_paths.lock().unwrap().as_slice(),
+        [PathBuf::from("/fake/cohere-nano.gguf")]
+    );
+
+    // Selecting the same already-warmed model does not warm_up a second time.
+    rig.engine
+        .select_model(&ModelId::new("cohere-nano"))
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(80));
+    assert_eq!(rig.stt.warm_up_paths.lock().unwrap().len(), 1);
+
+    // Downloading an LLM model does not trigger STT warm_up.
+    rig.engine
+        .start_model_download(&ModelId::new("local-llm"))
+        .unwrap();
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| {
+            matches!(
+                e,
+                ObservedEvent::Download(p)
+                    if p.model_id == ModelId::new("local-llm")
+                        && p.phase == DownloadPhase::Completed
+            )
+        })
+    }));
+    std::thread::sleep(Duration::from_millis(80));
+    assert_eq!(rig.stt.warm_up_paths.lock().unwrap().len(), 1);
+
+    // Installing a second speech model outside download and selecting it runs warm_up once.
+    let second_spec = sample_model_spec("parakeet-en");
+    models.installed.lock().unwrap().push(InstalledModel {
+        spec: second_spec,
+        path: PathBuf::from("/fake/parakeet-en.gguf"),
+        size_bytes: 1_024,
+        sha256: None,
+        installed_at: 2_000,
+    });
+    rig.engine
+        .select_model(&ModelId::new("parakeet-en"))
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while rig.stt.warm_up_paths.lock().unwrap().len() < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        rig.stt.warm_up_paths.lock().unwrap().as_slice(),
+        [
+            PathBuf::from("/fake/cohere-nano.gguf"),
+            PathBuf::from("/fake/parakeet-en.gguf"),
+        ]
+    );
+}
+
+#[test]
+fn stt_options_receive_enabled_vocab_hints_and_capabilities_come_from_loaded_model() {
+    let models = FakeModelRepo::with_installed("custom-stt");
+    models.catalog.lock().unwrap()[0].capabilities = ModelCapabilities {
+        vocabulary_hints: false,
+        word_timings: false,
+        streaming: false,
+    };
+    models.installed.lock().unwrap()[0].spec.capabilities = ModelCapabilities {
+        vocabulary_hints: false,
+        word_timings: false,
+        streaming: false,
+    };
+
+    let rig = Rig::with_models("hints-and-caps", "open note secret", models, false);
+    rig.stt.vocabulary_hints.store(true, Ordering::SeqCst);
+    rig.stt.word_timings.store(true, Ordering::SeqCst);
+    rig.stt.streaming.store(false, Ordering::SeqCst);
+    rig.engine
+        .select_model(&ModelId::new("custom-stt"))
+        .unwrap();
+
+    rig.engine
+        .create_vocab(VocabEntry {
+            id: VocabId::new("v-enabled"),
+            term: "NoteSector".to_owned(),
+            heard_as: vec!["note secret".to_owned()],
+            source: VocabSource::Manual,
+            enabled: true,
+            hits: 0,
+        })
+        .unwrap();
+    rig.engine
+        .create_vocab(VocabEntry {
+            id: VocabId::new("v-disabled"),
+            term: "IgnoredTerm".to_owned(),
+            heard_as: Vec::new(),
+            source: VocabSource::Manual,
+            enabled: false,
+            hits: 0,
+        })
+        .unwrap();
+
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, 100);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Level(_)))
+    }));
+    rig.hotkey.emit(HotkeyEventKind::Up, 200);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
+    }));
+
+    let expected_caps = ModelCapabilities {
+        vocabulary_hints: true,
+        word_timings: true,
+        streaming: false,
+    };
+    assert_eq!(rig.engine.speech_capabilities(), expected_caps);
+    let installed = rig.engine.installed_models().unwrap();
+    assert_eq!(installed[0].spec.capabilities, expected_caps);
+    let listed = rig.engine.list_models().unwrap();
+    assert_eq!(listed.catalog[0].capabilities, expected_caps);
+    assert_eq!(listed.installed[0].spec.capabilities, expected_caps);
+
+    let opts = rig.stt.seen_opts.lock().unwrap();
+    assert!(!opts.is_empty());
+    assert_eq!(opts[0].hints, vec!["NoteSector".to_owned()]);
+}
+
+/// Previews make a release in the middle of speech wait a little longer, so they are the
+/// user's choice, and a bar that ignores live words never asks for them.
+#[test]
+fn streams_ask_for_previews_only_when_the_user_turned_live_words_on_and_the_bar_shows_them() {
+    let rig = Rig::new("live-preview-switch", "hello world");
+    let count = |evs: &[ObservedEvent], level: bool| {
+        evs.iter()
+            .filter(|e| {
+                if level {
+                    matches!(e, ObservedEvent::Level(_))
+                } else {
+                    matches!(e, ObservedEvent::Finished(_))
+                }
+            })
+            .count()
+    };
+    let hold = |finished: usize| {
+        let levels = count(&rig.observer.events.lock().unwrap(), true);
+        let down = now_ms();
+        rig.audio.push_chunk(speech_samples(3_200));
+        rig.hotkey.emit(HotkeyEventKind::Down, down);
+        assert!(
+            rig.observer
+                .wait_for(Duration::from_secs(2), |evs| count(evs, true) > levels)
+        );
+        // Held long enough to count as a hold, not a tap.
+        rig.hotkey.emit(HotkeyEventKind::Up, down + 600);
+        assert!(
+            rig.observer.wait_for(Duration::from_secs(2), |evs| {
+                count(evs, false) == finished
+            }),
+            "dictation {finished} did not finish: {:?}",
+            rig.observer.events.lock().unwrap()
+        );
+    };
+
+    // Off by default, whatever the bar shows.
+    rig.observer.shows_live_text.store(true, Ordering::SeqCst);
+    assert!(!rig.engine.settings().live_words);
+    hold(1);
+    let first = rig.stt.seen_opts.lock().unwrap().len();
+    // On, for a bar that ignores live words.
+    let mut settings = rig.engine.settings();
+    settings.live_words = true;
+    rig.engine.update_settings(settings).unwrap();
+    rig.observer.shows_live_text.store(false, Ordering::SeqCst);
+    hold(2);
+    let second = rig.stt.seen_opts.lock().unwrap().len();
+    // On, for a bar that shows them.
+    rig.observer.shows_live_text.store(true, Ordering::SeqCst);
+    hold(3);
+
+    let opts = rig.stt.seen_opts.lock().unwrap();
+    assert!(0 < first && first < second && second < opts.len());
+    assert!(
+        opts[..second].iter().all(|o| !o.live_preview),
+        "live words off, or a bar that ignores them: no stream may ask for previews: {opts:?}"
+    );
+    assert!(
+        opts[second..].iter().all(|o| o.live_preview),
+        "live words on and a bar that shows them: the stream must ask for previews: {opts:?}"
+    );
+}
+
+#[test]
+fn wav_audio_source_completes_session_at_eof_without_mic_permission() {
+    let paths = temp_paths("wav-eof");
+    let wav_path = paths.root().join("utterance.wav");
+    write_wav_16k_mono(&wav_path, &speech_samples(3_200)).unwrap();
+
+    let stt = FakeSttControl::new("wav audio session");
+    let hotkey = FakeHotkeyControl::new();
+    let injector = FakeInjectorControl::new();
+    let permissions = FakePermissions::granted_all();
+    permissions.set(PermissionKind::Microphone, PermissionState::Denied);
+    let front_app = FakeFrontApp::normal();
+    let secrets = FakeSecretStore::default();
+    let llm = FakeLlmBehavior::immediate("Wav audio session.");
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.installed.lock().unwrap()[0].spec.recommended = true;
+    let observer = RecordingObserver::new();
+
+    let adapters = EngineAdapters {
+        audio: Box::new(WavAudioSource::realtime(&wav_path)),
+        stt: stt.build(),
+        hotkey: hotkey.build(),
+        injector: injector.build(),
+        permissions: Box::new(permissions),
+        front_app: Box::new(front_app),
+        secrets: Box::new(secrets),
+        llm_factory: Arc::new(llm),
+        models: Arc::new(models),
+    };
+
+    let engine = Engine::with_adapters(paths.clone(), adapters).unwrap();
+    engine.set_observer(Some(observer.clone()));
+    assert_eq!(engine.status(), EngineStatus::Ready);
+
+    engine.begin_dictation(RecordingTrigger::Hold).unwrap();
+    assert!(
+        observer.wait_for(Duration::from_secs(3), |evs| {
+            evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
+        }),
+        "expected WAV session to end automatically at EOF and finish"
+    );
+
+    let history = engine.history().unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].final_text, "Wav audio session");
+    assert!(history[0].timings.release_to_insert_ms.is_some());
+
+    engine.shutdown().unwrap();
+    let _ = fs::remove_dir_all(paths.root());
+}
+
+#[test]
+fn clipboard_only_delivery_succeeds_even_when_front_app_is_secure_field() {
+    let rig = Rig::new("secure-clipboard-only", "clipboard text");
+    rig.front_app.set_secure(true);
+    let mut settings = rig.engine.settings();
+    settings.paste = PasteBehavior {
+        paste_at_cursor: false,
+        restore_clipboard: false,
+    };
+    rig.engine.update_settings(settings).unwrap();
+
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, 100);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Level(_)))
+    }));
+    rig.hotkey.emit(HotkeyEventKind::Up, 200);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
+    }));
+
+    assert_eq!(
+        rig.injector.clipboard.lock().unwrap().as_deref(),
+        Some("Clipboard text")
+    );
+    assert_eq!(rig.engine.history().unwrap().len(), 1);
+}
+
+#[test]
+fn helper_pids_and_unload_models_clear_helpers() {
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
+    let rig = Rig::with_models("helper-pids", "hello", models, true);
+    *rig.stt.fake_pid.lock().unwrap() = Some(4242);
+    *rig.llm.fake_pid.lock().unwrap() = Some(5353);
+
+    let mut settings = rig.engine.settings();
+    settings.mode = ModeId::professional();
+    rig.engine.update_settings(settings).unwrap();
+
+    assert_eq!(
+        rig.engine.helper_pids(),
+        HelperPids {
+            stt_worker: None,
+            llm_worker: None,
+        }
+    );
+
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, 100);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Level(_)))
+    }));
+    rig.hotkey.emit(HotkeyEventKind::Up, 200);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
+    }));
+
+    assert_eq!(
+        rig.engine.helper_pids(),
+        HelperPids {
+            stt_worker: Some(4242),
+            llm_worker: Some(5353),
+        }
+    );
+
+    rig.engine.unload_models().unwrap();
+    assert!(!rig.engine.is_model_loaded());
+    assert_eq!(
+        rig.engine.helper_pids(),
+        HelperPids {
+            stt_worker: None,
+            llm_worker: None,
+        }
+    );
+}
+
+const DAY_MS: u64 = 86_400_000;
+
+fn history_line(id: &str, created_at: u64, words: &str) -> String {
+    let entry = HistoryEntry {
+        id: inflect_core::HistoryId::new(id),
+        created_at,
+        raw_text: words.to_owned(),
+        final_text: words.to_owned(),
+        mode: ModeId::new("clean"),
+        model: ModelId::new("cohere-nano"),
+        app: None,
+        audio_ms: 900,
+        timings: Default::default(),
+        status: HistoryStatus::Delivered,
+        sensitive: false,
+        style: None,
+    };
+    serde_json::to_string(&entry).unwrap()
+}
+
+/// Writes History as the store keeps it, oldest first.
+fn write_history(paths: &DataPaths, lines: &[String]) {
+    let mut text = String::from("{\"schema_version\":2}\n");
+    for line in lines {
+        text.push_str(line);
+        text.push('\n');
+    }
+    fs::write(paths.history_path(), text).unwrap();
+}
+
+/// Every file in the data folder that holds `words`.
+fn data_files_holding(paths: &DataPaths, words: &str) -> Vec<String> {
+    fs::read_dir(paths.root())
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_file())
+        .filter(|e| String::from_utf8_lossy(&fs::read(e.path()).unwrap()).contains(words))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+fn history_ids(rig: &Rig) -> Vec<String> {
+    rig.engine
+        .history()
+        .unwrap()
+        .into_iter()
+        .map(|e| e.id.as_str().to_owned())
+        .collect()
+}
+
+fn set_history_policy(rig: &Rig, max_entries: Option<u32>, retention_days: Option<u32>) {
+    let mut settings = rig.engine.settings();
+    settings.history.max_entries = max_entries;
+    settings.history.retention_days = retention_days;
+    rig.engine.update_settings(settings).unwrap();
+}
+
+#[test]
+fn words_a_retention_period_hid_do_not_come_back_when_it_is_lifted() {
+    let rig = Rig::new("history-retention-lifted", "unused");
+    set_history_policy(&rig, None, Some(1));
+    // One dictation aged past the day while Onset was running.
+    write_history(
+        &rig.paths,
+        &[
+            history_line("aged", now_ms() - 2 * DAY_MS, "words from the day before"),
+            history_line("fresh", now_ms(), "words from today"),
+        ],
+    );
+    assert_eq!(history_ids(&rig), ["fresh"]);
+
+    set_history_policy(&rig, None, None);
+    assert_eq!(history_ids(&rig), ["fresh"]);
+    assert!(data_files_holding(&rig.paths, "words from the day before").is_empty());
+}
+
+#[test]
+fn deleting_under_a_cap_does_not_bring_back_what_the_cap_hid() {
+    let rig = Rig::new("history-cap-delete", "unused");
+    set_history_policy(&rig, Some(2), None);
+    write_history(
+        &rig.paths,
+        &[
+            history_line("e1", now_ms() - 3_000, "words past the cap"),
+            history_line("e2", now_ms() - 2_000, "second words"),
+            history_line("e3", now_ms() - 1_000, "third words"),
+        ],
+    );
+    assert_eq!(history_ids(&rig), ["e3", "e2"]);
+
+    assert!(
+        rig.engine
+            .delete_history_entry(&inflect_core::HistoryId::new("e3"))
+            .unwrap()
+    );
+    assert_eq!(history_ids(&rig), ["e2"]);
+    assert!(data_files_holding(&rig.paths, "words past the cap").is_empty());
+}
+
+#[test]
+fn words_past_the_retention_period_leave_the_disk_when_onset_starts() {
+    let paths = temp_paths("history-retention-start");
+    fs::write(
+        paths.settings_path(),
+        r#"{ "schema_version": 3, "history": { "enabled": true, "retention_days": 1 } }"#,
+    )
+    .unwrap();
+    write_history(
+        &paths,
+        &[
+            history_line("aged", now_ms() - 2 * DAY_MS, "words from last week"),
+            history_line("fresh", now_ms(), "words from today"),
+        ],
+    );
+    let rig = Rig::at(paths, "unused");
+    assert_eq!(history_ids(&rig), ["fresh"]);
+    assert!(data_files_holding(&rig.paths, "words from last week").is_empty());
+}
+
+#[test]
+fn words_a_cap_pushed_out_leave_the_disk_after_the_save() {
+    let rig = Rig::new("history-cap-save", "unused");
+    rig.stt.say(0.3, "um first words");
+    rig.stt.say(0.4, "um second words");
+    set_history_policy(&rig, Some(1), None);
+
+    dictate(&rig, voice(3_200, 0.3), "First words");
+    dictate(&rig, voice(3_200, 0.4), "Second words");
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].final_text, "Second words");
+    assert!(data_files_holding(&rig.paths, "first words").is_empty());
+}
+
+/// History that cannot be read at once, here a pipe nobody writes to, must not hold up the key.
+#[cfg(unix)]
+#[test]
+fn a_history_read_that_stalls_does_not_hold_up_a_dictation() {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let rig = Rig::new("history-stall", "um while history waits");
+    let history = rig.paths.history_path();
+    let alias = rig.paths.root().join("history-pipe");
+    let c_path = CString::new(history.as_os_str().as_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+    fs::hard_link(&history, &alias).unwrap();
+
+    let engine = rig.engine.clone();
+    let reader = std::thread::spawn(move || engine.history());
+    // The read takes History's lock, the first thing to create it here, then opens the pipe
+    // and waits there for a writer.
+    let lock = history.with_extension("lock");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !lock.exists() {
+        assert!(Instant::now() < deadline, "the read never reached History");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    std::thread::sleep(Duration::from_millis(20));
+    // The read is waiting on the pipe. A dictation goes through all the same.
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    let recorded = wait_count(&rig, 1, is_level);
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    let delivered = wait_count(
+        &rig,
+        1,
+        |e| matches!(e, ObservedEvent::Finished(h) if h.final_text == "While history waits"),
+    );
+
+    // Let the read go, whatever happened: the pipe leaves History's path, and a writer opens
+    // and closes it. A writer can open it only while a read waits on it.
+    fs::remove_file(&history).unwrap();
+    let released = fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(&alias);
+    assert!(
+        released.is_ok(),
+        "no read was waiting on History's file: {released:?}"
+    );
+    drop(released);
+    reader.join().unwrap().unwrap();
+    assert!(recorded, "the key did nothing while History was being read");
+    assert!(
+        delivered,
+        "the dictation did not finish while History was being read"
+    );
+    let saved = rig.engine.history().unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].final_text, "While history waits");
+}
+
+/// An engine with a local model installed, the Clean mode selected, app styles on, and
+/// `app_name` in front.
+fn rig_in_front_of(label: &str, transcript: &str, bundle_id: &str, app_name: &str) -> Rig {
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
+    let rig = Rig::with_models(label, transcript, models, true);
+    turn_app_styles_on(&rig);
+    rig.front_app.set_app(bundle_id, app_name, None);
+    rig
+}
+
+fn turn_app_styles_on(rig: &Rig) {
+    let mut settings = rig.engine.settings();
+    settings.app_styles.enabled = true;
+    rig.engine.update_settings(settings).unwrap();
+}
+
+#[test]
+fn t3_code_uses_prompt_by_default_without_changing_the_selected_mode() {
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
+    let rig = Rig::with_models("style-default", "um can you send the report", models, true);
+    rig.front_app.set_app("com.t3tools.t3code", "T3 Code", None);
+    hold_and_release(&rig);
+
+    assert_eq!(rig.engine.settings().mode, ModeId::clean());
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history[0].mode, ModeId::prompt());
+    assert_eq!(history[0].style, applied(Style::Prompt, "assistants"));
+}
+
+fn style_choices(rig: &Rig) -> Vec<StyleChoice> {
+    rig.observer
+        .events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            ObservedEvent::Style(choice) => Some(choice.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn hold_and_release(rig: &Rig) {
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(rig, 1, is_level));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+}
+
+fn applied(style: Style, rule: &str) -> Option<AppliedStyle> {
+    Some(AppliedStyle {
+        style,
+        rule: rule.to_owned(),
+        app_changed: false,
+    })
+}
+
+#[test]
+fn a_rule_writes_a_dictation_to_a_terminal_in_the_prompt_style_and_history_records_it() {
+    let rig = rig_in_front_of(
+        "style-terminal",
+        "um can you send the report on friday",
+        "com.apple.Terminal",
+        "Terminal",
+    );
+    *rig.llm.response.lock().unwrap() = Ok("Send the report on Friday.".to_owned());
+    hold_and_release(&rig);
+
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["Send the report on Friday."]
+    );
+    assert_eq!(
+        style_choices(&rig),
+        [StyleChoice {
+            app_name: Some("Terminal".to_owned()),
+            style: applied(Style::Prompt, "terminals"),
+            mode: ModeId::prompt(),
+        }],
+        "one event per dictation"
+    );
+    let primed = rig.llm.primed_with.lock().unwrap().clone();
+    assert!(
+        !primed.is_empty()
+            && primed
+                .iter()
+                .all(|r| r.system_prompt.contains("Mode: Prompt")),
+        "the model was primed for another mode"
+    );
+    let asked = rig.llm.seen_system_prompts.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].contains("Mode: Prompt"));
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history[0].mode, ModeId::prompt());
+    assert_eq!(history[0].style, applied(Style::Prompt, "terminals"));
+}
+
+#[test]
+fn a_rule_writes_a_dictation_to_mail_in_the_professional_style() {
+    let rig = rig_in_front_of(
+        "style-mail",
+        "send the report on friday",
+        "com.apple.mail",
+        "Mail",
+    );
+    *rig.llm.response.lock().unwrap() = Ok("Send the report on Friday.".to_owned());
+    hold_and_release(&rig);
+
+    assert_eq!(
+        style_choices(&rig)[0].style,
+        applied(Style::Professional, "mail")
+    );
+    let asked = rig.llm.seen_system_prompts.lock().unwrap().clone();
+    assert!(asked[0].contains("Mode: Professional"), "{}", asked[0]);
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history[0].mode, ModeId::professional());
+    assert_eq!(history[0].style, applied(Style::Professional, "mail"));
+}
+
+#[test]
+fn a_rule_writes_a_dictation_to_messages_in_the_casual_style_without_a_model() {
+    let rig = rig_in_front_of(
+        "style-messages",
+        "yeah, see you at 7",
+        "com.apple.MobileSMS",
+        "Messages",
+    );
+    hold_and_release(&rig);
+
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["yeah see you at 7"]
+    );
+    assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
+    assert_eq!(
+        rig.engine.history().unwrap()[0].style,
+        applied(Style::Casual, "messages")
+    );
+}
+
+#[test]
+fn the_rewrite_ahead_of_release_is_written_in_the_style_a_rule_chose() {
+    let rig = rig_in_front_of(
+        "style-ahead",
+        "send the report on friday",
+        "com.apple.Terminal",
+        "Terminal",
+    );
+    *rig.llm.response.lock().unwrap() = Ok("Send the report on Friday.".to_owned());
+
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.stt.settle("send the report on friday");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while rig.llm.seen_system_prompts.lock().unwrap().is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let ahead = rig.llm.seen_system_prompts.lock().unwrap().clone();
+    assert_eq!(ahead.len(), 1, "no rewrite ran while the key was held");
+    assert!(ahead[0].contains("Mode: Prompt"), "{}", ahead[0]);
+
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["Send the report on Friday."]
+    );
+    let asked = rig.llm.seen_system_prompts.lock().unwrap().clone();
+    assert_eq!(
+        asked.len(),
+        1,
+        "the rewrite ahead was not used at release: {} requests",
+        asked.len()
+    );
+}
+
+#[test]
+fn raw_keeps_every_word_whatever_app_the_words_go_to() {
+    let rig = rig_in_front_of(
+        "style-raw",
+        "um can you send the report",
+        "com.apple.Terminal",
+        "Terminal",
+    );
+    let mut settings = rig.engine.settings();
+    settings.mode = ModeId::raw();
+    rig.engine.update_settings(settings).unwrap();
+    hold_and_release(&rig);
+
+    let choices = style_choices(&rig);
+    assert_eq!(choices.len(), 1);
+    assert_eq!(choices[0].style, None);
+    assert_eq!(choices[0].mode, ModeId::raw());
+    assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["um can you send the report"]
+    );
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history[0].mode, ModeId::raw());
+    assert_eq!(history[0].style, None);
+}
+
+/// Casual took Raw's place in the mode list. History entries and the CLI still name Raw, and it
+/// still writes every word as it was heard.
+#[test]
+fn raw_still_writes_every_word_after_casual_took_its_place_in_the_list() {
+    let rig = Rig::new("raw-unlisted", "um can you send the report");
+    let listed: Vec<String> = rig
+        .engine
+        .list_modes()
+        .into_iter()
+        .map(|m| m.name)
+        .collect();
+    assert_eq!(listed, ["Casual", "Clean", "Professional", "Prompt"]);
+
+    let run = rig
+        .engine
+        .polish_text("um can you send the report", Some(&ModeId::raw()), None)
+        .unwrap();
+    assert_eq!(run.mode_id, ModeId::raw());
+    assert_eq!(run.final_text, "um can you send the report");
+}
+
+#[test]
+fn with_app_styles_off_the_selected_mode_applies_and_no_style_event_is_sent() {
+    let rig = rig_in_front_of(
+        "style-off",
+        "um can you send the report",
+        "com.apple.Terminal",
+        "Terminal",
+    );
+    let mut settings = rig.engine.settings();
+    settings.app_styles.enabled = false;
+    rig.engine.update_settings(settings).unwrap();
+    hold_and_release(&rig);
+
+    assert!(style_choices(&rig).is_empty());
+    assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
+    assert_eq!(rig.llm.warm_count.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["Can you send the report"]
+    );
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history[0].mode, ModeId::clean());
+    assert_eq!(history[0].style, None);
+}
+
+#[test]
+fn words_for_a_password_field_in_a_terminal_reach_no_language_model() {
+    let rig = rig_in_front_of(
+        "style-secure",
+        "my hunter two",
+        "com.apple.Terminal",
+        "Terminal",
+    );
+    rig.front_app.set_secure(true);
+
+    rig.audio.push_chunk(speech_samples(4_800));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.stt.settle("my hunter two");
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Partial(t) if t == "my hunter two"
+    )));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, is_saved));
+
+    assert!(
+        rig.llm.seen_user_prompts.lock().unwrap().is_empty(),
+        "the words went to a language model"
+    );
+    // Over a password field no rule applies: the selected mode runs.
+    assert_eq!(style_choices(&rig)[0].style, None);
+    assert_eq!(style_choices(&rig)[0].mode, ModeId::clean());
+    let history = rig.engine.history().unwrap();
+    assert!(history[0].final_text.contains("hunter two"));
+    assert!(history[0].sensitive);
+    assert_eq!(history[0].style, None);
+}
+
+#[test]
+fn a_look_at_the_app_that_answers_after_release_leaves_the_selected_mode() {
+    let rig = rig_in_front_of(
+        "style-late",
+        "um can you send the report",
+        "com.apple.Terminal",
+        "Terminal",
+    );
+    let lookup_gate = Gate::closed();
+    *rig.front_app.lookup_gate.lock().unwrap() = Some(lookup_gate.clone());
+
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| {
+        matches!(e, ObservedEvent::Status(EngineStatus::Delivering))
+    }));
+    lookup_gate.open();
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+
+    let choices = style_choices(&rig);
+    assert_eq!(choices.len(), 1, "the late look chose again");
+    assert_eq!(choices[0].style, None);
+    assert_eq!(choices[0].mode, ModeId::clean());
+    assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["Can you send the report"]
+    );
+    assert_eq!(rig.engine.history().unwrap()[0].style, None);
+}
+
+#[test]
+fn the_style_log_line_names_the_style_rule_and_app_and_no_words() {
+    let rig = Rig::logged("style-log", "um can you send the quarterly figures");
+    turn_app_styles_on(&rig);
+    rig.front_app
+        .set_app("com.apple.Terminal", "Terminal", Some("zsh — figures"));
+    hold_and_release(&rig);
+    rig.engine.shutdown().unwrap();
+
+    let log = rig.log();
+    let line = log
+        .lines()
+        .find(|line| line.contains("event=dictation.style"))
+        .unwrap_or_else(|| panic!("no style line in:\n{log}"));
+    for part in [
+        "style=prompt",
+        "rule=terminals",
+        "mode=prompt",
+        "app=com.apple.Terminal",
+    ] {
+        assert!(line.contains(part), "{part} missing from {line}");
+    }
+    let lower = log.to_lowercase();
+    for word in ["quarterly", "figures", "send"] {
+        assert!(!lower.contains(word), "the log holds {word:?}:\n{log}");
+    }
+}
+
+/// A style a rule chose runs only on a provider of the built-in local kind, whatever its id: a
+/// rule never sends words off this computer. A mode the user selected keeps its provider.
+#[test]
+fn a_style_a_rule_chose_never_reaches_a_provider_that_is_not_the_local_kind() {
+    let rig = rig_in_front_of(
+        "style-provider",
+        "um can you send the report on friday",
+        "com.apple.Terminal",
+        "Terminal",
+    );
+    rig.engine
+        .create_provider(ProviderConfig {
+            id: ProviderId::local(),
+            name: "Remote under the local id".to_owned(),
+            kind: ProviderKind::OpenAiCompatible {
+                base_url: "https://invalid.invalid".to_owned(),
+                model: "remote".to_owned(),
+                key: None,
+            },
+        })
+        .unwrap();
+    *rig.llm.response.lock().unwrap() = Ok("Send the report on Friday.".to_owned());
+    hold_and_release(&rig);
+
+    assert!(
+        rig.llm.seen_user_prompts.lock().unwrap().is_empty(),
+        "a rule sent the words to a provider that is not the local kind"
+    );
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history[0].style, applied(Style::Prompt, "terminals"));
+    assert_ne!(history[0].final_text, "Send the report on Friday.");
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        [history[0].final_text.clone()]
+    );
+
+    // The user's own choice of mode keeps that provider, as before.
+    rig.front_app.set_app("com.apple.Notes", "Notes", None);
+    let mut settings = rig.engine.settings();
+    settings.mode = ModeId::professional();
+    rig.engine.update_settings(settings).unwrap();
+    let levels = count(&rig, is_level);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, levels + 1, is_level));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 2, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+    assert_eq!(rig.llm.seen_user_prompts.lock().unwrap().len(), 1);
+}
+
+/// A password field seen for a dictation switches app styles off for it: the selected mode
+/// runs as it would with styles off, whether the words go to the clipboard or into the field,
+/// and whenever the field was seen.
+#[test]
+fn a_password_field_seen_for_a_dictation_switches_app_styles_off() {
+    // Words for the clipboard: the field is seen in the look at key down.
+    let rig = rig_in_front_of(
+        "style-secure-clipboard",
+        "send the report on friday",
+        "com.apple.Terminal",
+        "Terminal",
+    );
+    let mut settings = rig.engine.settings();
+    settings.paste = PasteBehavior {
+        paste_at_cursor: false,
+        restore_clipboard: false,
+    };
+    rig.engine.update_settings(settings).unwrap();
+    *rig.llm.response.lock().unwrap() = Ok("Send the report on Friday.".to_owned());
+    rig.front_app.set_secure(true);
+    hold_and_release(&rig);
+
+    assert!(
+        rig.llm.seen_user_prompts.lock().unwrap().is_empty(),
+        "a rule sent words typed over a password field to a language model"
+    );
+    let clean = rig
+        .engine
+        .polish_text("send the report on friday", Some(&ModeId::clean()), None)
+        .unwrap()
+        .final_text;
+    assert_eq!(
+        rig.injector.clipboard.lock().unwrap().as_deref(),
+        Some(clean.as_str())
+    );
+    let history = rig.engine.history().unwrap();
+    assert_eq!(
+        (history[0].mode.clone(), history[0].style.clone()),
+        (ModeId::clean(), None)
+    );
+
+    // Words for the field, which turns into a password field after key down.
+    let rig = rig_in_front_of(
+        "style-secure-late",
+        "yeah, see you at 7",
+        "com.apple.MobileSMS",
+        "Messages",
+    );
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Style(_)
+    )));
+    rig.front_app.set_secure(true);
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, is_saved));
+
+    let clean = rig
+        .engine
+        .polish_text("yeah, see you at 7", Some(&ModeId::clean()), None)
+        .unwrap()
+        .final_text;
+    let history = rig.engine.history().unwrap();
+    assert!(history[0].sensitive);
+    assert_eq!(
+        (
+            history[0].mode.clone(),
+            history[0].style.clone(),
+            history[0].final_text.clone()
+        ),
+        (ModeId::clean(), None, clean)
+    );
+}
+
+/// The words go to another app than the one the rule named: the paste sends the selected mode's
+/// text instead, and History keeps that text, the app it went to and the selected mode.
+#[test]
+fn a_rule_s_style_gives_way_when_the_words_go_to_another_app() {
+    let rig = rig_in_front_of(
+        "style-moved",
+        "send the report on friday",
+        "com.apple.Terminal",
+        "Terminal",
+    );
+    *rig.llm.response.lock().unwrap() = Ok("Send the report on Friday.".to_owned());
+    rig.audio.push_chunk(speech_samples(4_800));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.stt.settle("send the report on friday");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while rig.llm.seen_user_prompts.lock().unwrap().is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(rig.llm.seen_user_prompts.lock().unwrap().len(), 1);
+    rig.front_app
+        .set_app("com.apple.MobileSMS", "Messages", None);
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+
+    let clean = rig
+        .engine
+        .polish_text("send the report on friday", Some(&ModeId::clean()), None)
+        .unwrap()
+        .final_text;
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        std::slice::from_ref(&clean)
+    );
+    let history = rig.engine.history().unwrap();
+    assert_eq!(
+        history[0].app.as_ref().map(|app| app.app_name.as_str()),
+        Some("Messages")
+    );
+    assert_eq!(history[0].mode, ModeId::clean());
+    assert_eq!(history[0].final_text, clean);
+    assert_eq!(
+        history[0].style,
+        Some(AppliedStyle {
+            style: Style::Prompt,
+            rule: "terminals".to_owned(),
+            app_changed: true,
+        }),
+        "History records the rule's style as set aside"
+    );
+
+    // A browser that moved from Gmail to a document is another page.
+    let rig = rig_in_front_of(
+        "style-moved-page",
+        "send the report on friday",
+        "com.google.Chrome",
+        "Google Chrome",
+    );
+    rig.front_app.set_app(
+        "com.google.Chrome",
+        "Google Chrome",
+        Some("Inbox (3) - me@example.com - Gmail"),
+    );
+    *rig.llm.response.lock().unwrap() = Ok("Send the report on Friday.".to_owned());
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Style(_)
+    )));
+    rig.front_app.set_app(
+        "com.google.Chrome",
+        "Google Chrome",
+        Some("Quarterly notes - Google Docs"),
+    );
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+    assert_eq!(rig.injector.pasted.lock().unwrap().as_slice(), [clean]);
+    assert_eq!(rig.engine.history().unwrap()[0].mode, ModeId::clean());
+}
