@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod build_info;
 pub mod diagnostics;
 pub mod error;
 pub mod failure;
@@ -17,6 +18,7 @@ pub mod transcript;
 pub mod vocab;
 
 pub use audio::{AudioDevice, AudioLevel, CHANNELS, SAMPLE_RATE};
+pub use build_info::{BuildChannel, BuildInfo, UpdateChannel, format_cf_bundle_version};
 pub use diagnostics::{
     DiagnosticsProcess, DiagnosticsSnapshot, DictationOutcome, HotkeyArmState, HotkeyState,
     HotkeyTapCheck, HotkeyTapHooks, HotkeyTapKind, HotkeyTapStats, HotkeyTimestampUnit,
@@ -57,7 +59,7 @@ pub use session::{
 };
 pub use settings::{
     Activation, HistoryPolicy, HotkeyBinding, HotkeyParseError, Modifier, PasteBehavior, Settings,
-    WarmPolicy,
+    UpdateSettings, WarmPolicy,
 };
 pub use style::{AddedRule, AppStyles, AppliedStyle, RuleChange, Style, StyleChoice, StyleRule};
 pub use transcript::{Segment, Transcript};

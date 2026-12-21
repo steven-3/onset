@@ -1,16 +1,20 @@
 use inflect_core::{
-    Activation, AppContext, AppStyles, AppliedStyle, AudioDevice, AudioLevel, DownloadPhase,
-    DownloadProgress, EngineStatus, HistoryEntry, HistoryId, HistoryPolicy, HistoryStatus,
-    HotkeyBinding, InflectError, InstalledModel, Mode, ModeId, ModeKind, ModelBenchmarks,
-    ModelCapabilities, ModelId, ModelKind, ModelSource, ModelSpec, Modifier, NotPastedReason,
-    PasteBehavior, PermissionKind, PermissionState, PolishBackend, ProviderConfig, ProviderId,
-    ProviderKind, ProviderPreset, ProviderProtocol, RecordingTrigger, SecretRef, Settings, Style,
-    StyleChoice, StyleRule, Timings, VocabEntry, VocabId, VocabSource, WarmPolicy,
+    Activation, AppContext, AppStyles, AppliedStyle, AudioDevice, AudioLevel, BuildChannel,
+    BuildInfo, DownloadPhase, DownloadProgress, EngineStatus, HistoryEntry, HistoryId,
+    HistoryPolicy, HistoryStatus, HotkeyBinding, InflectError, InstalledModel, Mode, ModeId,
+    ModeKind, ModelBenchmarks, ModelCapabilities, ModelId, ModelKind, ModelSource, ModelSpec,
+    Modifier, NotPastedReason, PasteBehavior, PermissionKind, PermissionState, PolishBackend,
+    ProviderConfig, ProviderId, ProviderKind, ProviderPreset, ProviderProtocol, RecordingTrigger,
+    SecretRef, Settings, Style, StyleChoice, StyleRule, Timings, UpdateChannel, UpdateSettings,
+    VocabEntry, VocabId, VocabSource, WarmPolicy,
 };
 use inflect_engine::{
     ClassificationConfidence, ClassificationKind, ConnectionVerdict, DiskUsage, GgufInspection,
     HistoryQuery, HuggingFaceCandidate, HuggingFaceRepo, HuggingFaceSearchResult, ModelList,
     PolishRun, TranscriptionRun,
+};
+use inflect_update::{
+    Asset as UpdateAsset, AvailableUpdate, CheckOutcome, StagedUpdate, UpdateError,
 };
 use std::path::PathBuf;
 use thiserror::Error;
@@ -95,6 +99,222 @@ impl From<InflectError> for FfiError {
             InflectError::Io(message) => Self::Io { message },
             InflectError::Network(message) => Self::Network { message },
             InflectError::NotImplemented(message) => Self::NotImplemented { message },
+        }
+    }
+}
+
+impl From<UpdateError> for FfiError {
+    fn from(err: UpdateError) -> Self {
+        match err {
+            UpdateError::Io(message) => Self::Io { message },
+            other => Self::Network {
+                message: other.to_string(),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiUpdateChannel {
+    Stable,
+    Nightly,
+}
+
+impl From<UpdateChannel> for FfiUpdateChannel {
+    fn from(value: UpdateChannel) -> Self {
+        match value {
+            UpdateChannel::Stable => Self::Stable,
+            UpdateChannel::Nightly => Self::Nightly,
+        }
+    }
+}
+
+impl From<FfiUpdateChannel> for UpdateChannel {
+    fn from(value: FfiUpdateChannel) -> Self {
+        match value {
+            FfiUpdateChannel::Stable => Self::Stable,
+            FfiUpdateChannel::Nightly => Self::Nightly,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiBuildChannel {
+    Stable,
+    Nightly,
+    Dev,
+}
+
+impl From<BuildChannel> for FfiBuildChannel {
+    fn from(value: BuildChannel) -> Self {
+        match value {
+            BuildChannel::Stable => Self::Stable,
+            BuildChannel::Nightly => Self::Nightly,
+            BuildChannel::Dev => Self::Dev,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiBuildInfo {
+    pub version: String,
+    pub build: u64,
+    pub channel: FfiBuildChannel,
+    pub is_dev: bool,
+}
+
+impl From<BuildInfo> for FfiBuildInfo {
+    fn from(value: BuildInfo) -> Self {
+        Self {
+            version: value.version.to_owned(),
+            build: value.build,
+            channel: value.channel.into(),
+            is_dev: value.is_dev(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct FfiUpdateSettings {
+    pub channel: FfiUpdateChannel,
+    pub auto_check: bool,
+}
+
+impl From<UpdateSettings> for FfiUpdateSettings {
+    fn from(value: UpdateSettings) -> Self {
+        Self {
+            channel: value.channel.into(),
+            auto_check: value.auto_check,
+        }
+    }
+}
+
+impl From<FfiUpdateSettings> for UpdateSettings {
+    fn from(value: FfiUpdateSettings) -> Self {
+        Self {
+            channel: value.channel.into(),
+            auto_check: value.auto_check,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiAvailableUpdate {
+    pub channel: FfiUpdateChannel,
+    pub version: String,
+    pub build: u64,
+    pub commit: String,
+    pub published: String,
+    pub notes_url: String,
+    pub asset_url: String,
+    pub asset_size: u64,
+    pub asset_sha256: String,
+    pub asset_filename: String,
+}
+
+impl From<AvailableUpdate> for FfiAvailableUpdate {
+    fn from(value: AvailableUpdate) -> Self {
+        Self {
+            channel: value.channel.into(),
+            version: value.version,
+            build: value.build,
+            commit: value.commit,
+            published: value.published,
+            notes_url: value.notes_url,
+            asset_url: value.asset.url,
+            asset_size: value.asset.size,
+            asset_sha256: value.asset.sha256,
+            asset_filename: value.asset_filename,
+        }
+    }
+}
+
+impl From<FfiAvailableUpdate> for AvailableUpdate {
+    fn from(value: FfiAvailableUpdate) -> Self {
+        Self {
+            channel: value.channel.into(),
+            version: value.version,
+            build: value.build,
+            commit: value.commit,
+            published: value.published,
+            notes_url: value.notes_url,
+            asset: UpdateAsset {
+                url: value.asset_url,
+                size: value.asset_size,
+                sha256: value.asset_sha256,
+            },
+            asset_filename: value.asset_filename,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiUpdateCheckOutcome {
+    UpToDate,
+    NoAssetForPlatform {
+        version: String,
+        build: u64,
+        notes_url: String,
+    },
+    UnsupportedSchema {
+        schema: u32,
+        releases_url: String,
+    },
+    Available {
+        update: FfiAvailableUpdate,
+    },
+}
+
+impl From<CheckOutcome> for FfiUpdateCheckOutcome {
+    fn from(value: CheckOutcome) -> Self {
+        match value {
+            CheckOutcome::UpToDate => Self::UpToDate,
+            CheckOutcome::NoAssetForPlatform {
+                version,
+                build,
+                notes_url,
+            } => Self::NoAssetForPlatform {
+                version,
+                build,
+                notes_url,
+            },
+            CheckOutcome::UnsupportedSchema {
+                schema,
+                releases_url,
+            } => Self::UnsupportedSchema {
+                schema,
+                releases_url,
+            },
+            CheckOutcome::Available(update) => Self::Available {
+                update: update.into(),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiStagedUpdate {
+    pub channel: FfiUpdateChannel,
+    pub version: String,
+    pub build: u64,
+    pub commit: String,
+    pub notes_url: String,
+    pub asset_path: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+impl From<StagedUpdate> for FfiStagedUpdate {
+    fn from(value: StagedUpdate) -> Self {
+        Self {
+            channel: value.channel.into(),
+            version: value.version,
+            build: value.build,
+            commit: value.commit,
+            notes_url: value.notes_url,
+            asset_path: value.asset_path.to_string_lossy().into_owned(),
+            size: value.size,
+            sha256: value.sha256,
         }
     }
 }
@@ -772,6 +992,7 @@ pub struct FfiSettings {
     pub smart_formatting: bool,
     pub app_styles: FfiAppStyles,
     pub live_words: bool,
+    pub updates: FfiUpdateSettings,
 }
 
 impl From<Settings> for FfiSettings {
@@ -794,6 +1015,7 @@ impl From<Settings> for FfiSettings {
             smart_formatting: value.smart_formatting,
             app_styles: value.app_styles.into(),
             live_words: value.live_words,
+            updates: value.updates.into(),
         }
     }
 }
@@ -818,6 +1040,7 @@ impl From<FfiSettings> for Settings {
             smart_formatting: value.smart_formatting,
             app_styles: value.app_styles.into(),
             live_words: value.live_words,
+            updates: value.updates.into(),
         }
     }
 }

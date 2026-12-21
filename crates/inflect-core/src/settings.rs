@@ -1,3 +1,4 @@
+use crate::build_info::{BuildInfo, UpdateChannel};
 use crate::ids::{ModeId, ModelId};
 use crate::mode::Mode;
 use crate::provider::ProviderConfig;
@@ -451,6 +452,22 @@ impl Default for HistoryPolicy {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateSettings {
+    pub channel: UpdateChannel,
+    pub auto_check: bool,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self {
+            channel: BuildInfo::current().default_update_channel(),
+            auto_check: true,
+        }
+    }
+}
+
 pub const DEFAULT_LLM_TIMEOUT_MS: u32 = 2_500;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -485,6 +502,9 @@ pub struct Settings {
     /// the middle of a sentence can wait for a preview's last few milliseconds. Off, the bar
     /// gets its words at pauses. A file written before this existed loads with it off.
     pub live_words: bool,
+    /// Release channel and background update check switch. Defaults to the channel the
+    /// installed build came from and `auto_check` on.
+    pub updates: UpdateSettings,
 }
 
 impl Default for Settings {
@@ -507,6 +527,7 @@ impl Default for Settings {
             smart_formatting: false,
             app_styles: AppStyles::default(),
             live_words: false,
+            updates: UpdateSettings::default(),
         }
     }
 }

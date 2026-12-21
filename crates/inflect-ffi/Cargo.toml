@@ -19,5 +19,6 @@ required-features = ["bindgen-cli"]
 [dependencies]
 inflect-core.workspace = true
 inflect-engine.workspace = true
+inflect-update.workspace = true
 thiserror.workspace = true
 uniffi.workspace = true

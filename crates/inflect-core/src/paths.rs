@@ -106,6 +106,10 @@ impl DataPaths {
     pub fn log_path(&self) -> PathBuf {
         self.logs_dir().join("inflect.log")
     }
+
+    pub fn updates_dir(&self) -> PathBuf {
+        self.local_root.join("updates")
+    }
 }
 
 fn trimmed_non_empty_path(value: Option<OsString>) -> Option<PathBuf> {
@@ -268,6 +272,7 @@ mod tests {
             paths.log_path(),
             expected_local.join("logs").join("inflect.log")
         );
+        assert_eq!(paths.updates_dir(), expected_local.join("updates"));
         assert_eq!(paths.models_dir(), expected_local.join("models"));
     }
 

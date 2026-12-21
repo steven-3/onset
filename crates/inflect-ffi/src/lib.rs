@@ -5,9 +5,9 @@ pub use diagnostics::*;
 pub use types::*;
 
 use inflect_core::{
-    APP_BUNDLE_ID, AppStyles, AudioLevel, DataPaths, DownloadProgress, EngineObserver,
+    APP_BUNDLE_ID, AppStyles, AudioLevel, BuildInfo, DataPaths, DownloadProgress, EngineObserver,
     EngineStatus, HistoryEntry, HistoryId, HotkeyBinding, InflectError, ModeId, ModelId,
-    PROVIDER_PRESETS, ProviderId, SecretRef, StyleChoice, VocabId,
+    PROVIDER_PRESETS, ProviderId, SecretRef, StyleChoice, UpdateSettings, VocabId,
 };
 use inflect_engine::{Engine, LogMode};
 use std::path::Path;
@@ -453,7 +453,50 @@ impl InflectHandle {
 
 #[uniffi::export]
 pub fn core_version() -> String {
-    env!("CARGO_PKG_VERSION").to_owned()
+    BuildInfo::current().version.to_owned()
+}
+
+#[uniffi::export]
+pub fn build_info() -> FfiBuildInfo {
+    BuildInfo::current().into()
+}
+
+#[uniffi::export]
+pub fn default_update_settings() -> FfiUpdateSettings {
+    UpdateSettings::default().into()
+}
+
+#[uniffi::export]
+pub fn releases_page_url() -> String {
+    inflect_update::REPO_RELEASES_URL.to_owned()
+}
+
+#[uniffi::export]
+pub fn updates_dir(data_dir: Option<String>) -> Result<String, FfiError> {
+    let paths = match data_dir {
+        Some(dir) if !dir.trim().is_empty() => DataPaths::from_root(dir),
+        _ => DataPaths::resolve()?,
+    };
+    Ok(paths.updates_dir().to_string_lossy().into_owned())
+}
+
+#[uniffi::export]
+pub fn check_for_update(channel: FfiUpdateChannel) -> Result<FfiUpdateCheckOutcome, FfiError> {
+    let outcome = inflect_update::check_for_update(channel.into(), BuildInfo::current())?;
+    Ok(outcome.into())
+}
+
+#[uniffi::export]
+pub fn download_update(
+    update: FfiAvailableUpdate,
+    staging_dir: String,
+) -> Result<FfiStagedUpdate, FfiError> {
+    let staged = inflect_update::download_update(
+        &update.into(),
+        Path::new(&staging_dir),
+        BuildInfo::current(),
+    )?;
+    Ok(staged.into())
 }
 
 #[uniffi::export]

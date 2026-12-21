@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 /// [`move_raw_to_casual`]). The version keeps Raw chosen after the change, which the CLI can
 /// still do.
 /// Version 5 adds Prompt to the end of the list, including lists saved by version 4 builds.
-pub const SETTINGS_SCHEMA_VERSION: u32 = 5;
+/// Version 6 adds `updates` (`channel` and `auto_check`). Older files load with the installed
+/// build's channel and `auto_check` on through `#[serde(default)]`.
+pub const SETTINGS_SCHEMA_VERSION: u32 = 6;
 const OLD_HISTORY_CAP: u32 = 1_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,4 +1,6 @@
-use inflect_core::{Activation, HotkeyBinding, InflectError, ModeId, ModelId, Result, Settings};
+use inflect_core::{
+    Activation, HotkeyBinding, InflectError, ModeId, ModelId, Result, Settings, UpdateChannel,
+};
 
 pub fn config_get(settings: &Settings, key: Option<&str>) -> Result<String> {
     let Some(key) = key else {
@@ -30,6 +32,8 @@ pub fn config_get(settings: &Settings, key: Option<&str>) -> Result<String> {
         "history.enabled" => settings.history.enabled.to_string(),
         "history.max_entries" => opt_u32(settings.history.max_entries),
         "history.retention_days" => opt_u32(settings.history.retention_days),
+        "updates.channel" => settings.updates.channel.as_str().to_owned(),
+        "updates.auto_check" => settings.updates.auto_check.to_string(),
         _ => {
             return Err(InflectError::Io(format!("unknown config key: {key}")));
         }
@@ -111,6 +115,16 @@ pub fn config_set(settings: &mut Settings, key: &str, value: &str) -> Result<Str
         }
         "history.retention_days" => {
             settings.history.retention_days = parse_opt_u32(key, value)?;
+        }
+        "updates.channel" => {
+            settings.updates.channel = UpdateChannel::parse(value).ok_or_else(|| {
+                InflectError::Io(format!(
+                    "invalid updates.channel '{value}' (expected stable or nightly)"
+                ))
+            })?;
+        }
+        "updates.auto_check" => {
+            settings.updates.auto_check = parse_bool(key, value)?;
         }
         _ => {
             return Err(InflectError::Io(format!("unknown config key: {key}")));

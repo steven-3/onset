@@ -1,7 +1,7 @@
 use inflect_core::{
     Activation, AppContext, HistoryEntry, HistoryId, HistoryPolicy, HistoryStatus, InflectError,
     Mode, ModeId, ModeKind, ModelId, PolishBackend, ProviderConfig, ProviderId, ProviderKind,
-    SecretRef, Settings, Timings, VocabEntry, VocabId, VocabSource,
+    SecretRef, Settings, Timings, UpdateChannel, UpdateSettings, VocabEntry, VocabId, VocabSource,
 };
 use inflect_engine::{HistoryQuery, HistoryStore, SettingsStore, VocabStore};
 use serde_json::Value;
@@ -124,7 +124,7 @@ fn settings_store_atomic_write_roundtrip_and_schema_version() {
     let raw = fs::read_to_string(&path).expect("read raw settings json");
     assert!(raw.contains('\n'), "settings json must be human-readable");
     let parsed: Value = serde_json::from_str(&raw).expect("valid json");
-    assert_eq!(parsed["schema_version"], 5);
+    assert_eq!(parsed["schema_version"], 6);
 
     // Ensure no leftover temp files remain in the parent directory.
     let entries: Vec<_> = fs::read_dir(path.parent().unwrap())
@@ -382,6 +382,56 @@ fn version_four_adds_prompt_once_without_replacing_a_selected_custom_mode_or_opt
     assert_eq!(loaded.modes.len(), 1);
     assert_eq!(loaded.modes[0].id, ModeId::new("ask"));
     assert_eq!(loaded.modes[0].polish, PolishBackend::Rules);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn version_five_loads_default_updates_and_version_six_preserves_chosen_updates() {
+    let dir = temp_dir("settings-updates");
+    let path = dir.join("settings.json");
+    let store = SettingsStore::new(&path);
+
+    // Schema 5 had no `updates` field: defaults apply (build's default channel, auto_check on).
+    fs::write(&path, r#"{ "schema_version": 5, "mode": "clean" }"#).unwrap();
+    let loaded = store.load().unwrap();
+    assert_eq!(loaded.updates, UpdateSettings::default());
+    assert!(loaded.updates.auto_check);
+
+    // Partial `updates` fills missing fields with defaults.
+    fs::write(
+        &path,
+        r#"{ "schema_version": 6, "updates": { "channel": "nightly" } }"#,
+    )
+    .unwrap();
+    let loaded = store.load().unwrap();
+    assert_eq!(loaded.updates.channel, UpdateChannel::Nightly);
+    assert!(loaded.updates.auto_check);
+
+    // Explicit choices round-trip and future fields inside `updates` are tolerated.
+    let chosen = Settings {
+        updates: UpdateSettings {
+            channel: UpdateChannel::Nightly,
+            auto_check: false,
+        },
+        ..Settings::default()
+    };
+    store.save(&chosen).unwrap();
+    let raw = fs::read_to_string(&path).unwrap();
+    let parsed: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(parsed["schema_version"], 6);
+    assert_eq!(parsed["updates"]["channel"], "nightly");
+    assert_eq!(parsed["updates"]["auto_check"], false);
+    assert_eq!(store.load().unwrap(), chosen);
+
+    fs::write(
+        &path,
+        r#"{ "schema_version": 99, "updates": { "channel": "nightly", "auto_check": false, "future_field": 1 } }"#,
+    )
+    .unwrap();
+    let loaded = store.load().unwrap();
+    assert_eq!(loaded.updates.channel, UpdateChannel::Nightly);
+    assert!(!loaded.updates.auto_check);
+
     let _ = fs::remove_dir_all(&dir);
 }
 

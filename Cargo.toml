@@ -8,6 +8,7 @@ members = [
     "crates/inflect-text",
     "crates/inflect-llm",
     "crates/inflect-models",
+    "crates/inflect-update",
     "crates/inflect-platform",
     "crates/inflect-engine",
     "crates/inflect-ffi",
@@ -34,6 +35,7 @@ inflect-stt = { path = "crates/inflect-stt" }
 inflect-text = { path = "crates/inflect-text" }
 inflect-llm = { path = "crates/inflect-llm" }
 inflect-models = { path = "crates/inflect-models" }
+inflect-update = { path = "crates/inflect-update" }
 inflect-platform = { path = "crates/inflect-platform" }
 inflect-engine = { path = "crates/inflect-engine" }
 

@@ -1,0 +1,63 @@
+pub mod check;
+pub mod download;
+pub mod manifest;
+
+#[cfg(test)]
+mod tests;
+
+pub use check::{
+    AvailableUpdate, CheckOutcome, UpdatePolicy, check_for_update, check_for_update_with_policy,
+    current_platform, feed_url_for_channel,
+};
+pub use download::{StagedUpdate, download_update, download_update_with_policy};
+pub use manifest::{
+    Asset, Manifest, SUPPORTED_SCHEMA, decode_signature, decode_signing_key, decode_verifying_key,
+    encode_signature, encode_signing_key, encode_verifying_key, generate_keypair, sign_bytes,
+    verify_bytes, verify_manifest_bytes,
+};
+
+use inflect_core::UpdateChannel;
+use thiserror::Error;
+
+/// Compiled-in Ed25519 release public key (base64, 32 bytes).
+pub const RELEASE_PUBLIC_KEY_B64: &str = "++JAzjUaaUnlNYSut8mE/szi6sEC+Ao2q03arQZj7l0=";
+
+pub const REPO_RELEASES_URL: &str = "https://github.com/steven-3/onset/releases";
+pub const ALLOWED_ASSET_URL_PREFIX: &str = "https://github.com/steven-3/onset/releases/download/";
+pub const STABLE_FEED_URL: &str =
+    "https://github.com/steven-3/onset/releases/latest/download/onset-stable.json";
+pub const NIGHTLY_FEED_URL: &str =
+    "https://github.com/steven-3/onset/releases/download/nightly/onset-nightly.json";
+
+/// Optional local feed override (`http://127.0.0.1:<port>` or `file:///path`) for offline tests.
+/// With the compiled-in key, this never loosens `ALLOWED_ASSET_URL_PREFIX`.
+pub const UPDATE_FEED_OVERRIDE_ENV: &str = "ONSET_UPDATE_FEED_URL";
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum UpdateError {
+    #[error("manifest signature verification failed")]
+    InvalidSignature,
+    #[error("invalid manifest: {0}")]
+    InvalidManifest(String),
+    #[error("manifest channel mismatch: expected {expected}, found {found}")]
+    ChannelMismatch {
+        expected: UpdateChannel,
+        found: UpdateChannel,
+    },
+    #[error("disallowed asset URL: {0}")]
+    DisallowedAssetUrl(String),
+    #[error("disallowed redirect from {from} to {to}")]
+    RedirectDisallowed { from: String, to: String },
+    #[error("size mismatch: expected {expected} bytes, got {actual} bytes")]
+    SizeMismatch { expected: u64, actual: u64 },
+    #[error("truncated download: expected {expected} bytes, received {actual} bytes")]
+    TruncatedDownload { expected: u64, actual: u64 },
+    #[error("SHA-256 mismatch: expected {expected}, got {actual}")]
+    Sha256Mismatch { expected: String, actual: String },
+    #[error("network error: {0}")]
+    Network(String),
+    #[error("i/o error: {0}")]
+    Io(String),
+}
+
+pub type Result<T> = std::result::Result<T, UpdateError>;

@@ -293,6 +293,26 @@ fn config_modes_vocab_and_models_commands_persist_across_invocations() {
     let get_live = run_cli(&home, &["config", "get", "live_words"]);
     assert_eq!(String::from_utf8_lossy(&get_live.stdout).trim(), "true");
 
+    // Updates default to the build's channel (stable in dev) and auto_check on.
+    let get_chan = run_cli(&home, &["config", "get", "updates.channel"]);
+    assert!(get_chan.status.success());
+    assert_eq!(String::from_utf8_lossy(&get_chan.stdout).trim(), "stable");
+    let set_chan = run_cli(&home, &["config", "set", "updates.channel", "nightly"]);
+    assert!(set_chan.status.success());
+    let get_chan = run_cli(&home, &["config", "get", "updates.channel"]);
+    assert_eq!(String::from_utf8_lossy(&get_chan.stdout).trim(), "nightly");
+
+    let get_auto = run_cli(&home, &["config", "get", "updates.auto_check"]);
+    assert!(get_auto.status.success());
+    assert_eq!(String::from_utf8_lossy(&get_auto.stdout).trim(), "true");
+    let set_auto = run_cli(&home, &["config", "set", "updates.auto_check", "false"]);
+    assert!(set_auto.status.success());
+    let get_auto = run_cli(&home, &["config", "get", "updates.auto_check"]);
+    assert_eq!(String::from_utf8_lossy(&get_auto.stdout).trim(), "false");
+
+    let bad_chan = run_cli(&home, &["config", "set", "updates.channel", "beta"]);
+    assert!(!bad_chan.status.success());
+
     // Invalid config key fails cleanly.
     let bad_key = run_cli(&home, &["config", "set", "does.not.exist", "1"]);
     assert!(!bad_key.status.success());
