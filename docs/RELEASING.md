@@ -20,7 +20,7 @@ To promote a Nightly commit to Stable:
 	git tag -a v0.2.0 -m "Onset 0.2.0"
 	git push origin v0.2.0
 	```
-4. The `Stable Release` workflow (`.github/workflows/release.yml`) builds, signs, notarizes, and publishes the release as the new `latest` release.
+4. The `Stable Release` workflow (`.github/workflows/release.yml`) runs in the GitHub `release` environment (so required reviewers can gate Stable releases), builds, notarizes, signs, and publishes the release as the new `latest` release.
 
 ## Cutting a release locally
 
@@ -38,7 +38,18 @@ Dry run a Stable build by passing the version or tagging `HEAD` with `v<version>
 ./scripts/release.sh stable 0.2.0 --dry-run /tmp/onset-stable-dry
 ```
 
-Omit `--dry-run` to upload assets, the signature, and the manifest through `gh release`. For Stable, the script creates a draft release, uploads assets, uploads the signature and manifest, and publishes the release as `latest`. For Nightly, the script uploads new binary assets first, uploads `onset-nightly.json.sig` and `onset-nightly.json` last, moves the `nightly` tag to `HEAD`, and removes older dated nightly binaries.
+Omit `--dry-run` to upload assets, the signature, and the manifest through `gh release`. Publishing requires a non-ad-hoc `CODESIGN_IDENTITY`: `scripts/release.sh` refuses to publish an ad-hoc signed Mac app because it could never validate future updates (`--dry-run` still allows ad-hoc builds and prints a warning). For Stable, the script creates a draft release, uploads assets, uploads the signature and manifest, and publishes the release as `latest`. For Nightly, the script uploads new binary assets first, uploads `onset-nightly.json.sig` and `onset-nightly.json` last, moves the `nightly` tag to `HEAD`, and removes older dated nightly binaries.
+
+To isolate secrets across steps (used by GitHub Actions), run the four stages separately against one output directory:
+
+```sh
+./scripts/release.sh nightly --stage build /tmp/release-out
+./scripts/release.sh nightly --stage notarize /tmp/release-out
+./scripts/release.sh nightly --stage sign /tmp/release-out
+./scripts/release.sh nightly --stage publish /tmp/release-out
+```
+
+`build` needs only `CODESIGN_IDENTITY` (and optional `CODESIGN_KEYCHAIN`) and compiles `onset-release-sign`; `notarize` needs only notarization credentials; `sign` executes the prebuilt `onset-release-sign` binary with only `ONSET_RELEASE_SIGNING_KEY`; `publish` verifies the signed manifest and non-ad-hoc Mac signature before uploading with only `GH_TOKEN`.
 
 ## Cutting a Nightly in GitHub Actions
 
@@ -76,9 +87,9 @@ The shared Rust core (`crates/inflect-update`) enforces these checks before any 
 1. **Detached Ed25519 signature.** The core fetches `onset-<channel>.json` and `onset-<channel>.json.sig` with `User-Agent: Onset/<version>` and verifies the signature over the exact manifest bytes against the compiled-in public key before parsing JSON.
 2. **Schema and channel.** A validly signed manifest with `schema > 1` returns `UnsupportedSchema` and offers the GitHub Releases page instead of crashing. Unknown fields in schema 1 are ignored. The manifest `channel` must match the requested channel.
 3. **Monotonic build number.** `build` is the commit UTC timestamp `YYYYMMDDHHMM`. An update is offered only when `manifest.build > running.build`.
-4. **Platform and URL allowlist.** A platform missing from `assets` means no update for that platform, not an error. Asset URLs must start with `https://github.com/steven-3/onset/releases/download/`. Redirects are allowed only to `https://github.com/steven-3/onset/releases/`, `https://objects.githubusercontent.com/`, and `https://release-assets.githubusercontent.com/`.
-5. **Exact size and SHA-256.** Downloads stream to a `.part` file in the staging folder, reject mismatched `Content-Length`, oversized streams, truncated streams, and SHA-256 mismatches, and delete failed partial files.
-6. **Platform verification on macOS.** Before replacing `Onset.app`, the Mac app unpacks the zip with `ditto -x -k`, checks `codesign --verify --deep --strict`, and checks `SecStaticCodeCheckValidity` against the running app's own designated requirement. An app signed by another identity is refused and deleted. The previous bundle is moved to `<updates_dir>/rollback/Onset.app` before the new bundle moves into place, and is restored automatically if the swap fails.
+4. **Platform and URL allowlist.** A platform missing from `assets` means no update for that platform, not an error. Asset URLs and redirect targets are parsed (not prefix-matched): asset URLs must use `https://github.com/steven-3/onset/releases/download/<tag>/<file>` with no userinfo, explicit port, query, fragment, or raw/percent-encoded path traversal (`..`, `%2e%2e`). Redirects are allowed only to `https://github.com/steven-3/onset/releases/`, `https://objects.githubusercontent.com/`, and `https://release-assets.githubusercontent.com/` with the same URL hygiene rules.
+5. **Exact size, SHA-256, and stall timeout.** Asset downloads use a per-read stall timeout (so slow connections complete while stalled connections abort), stream to a unique `.part` file in the staging folder, reject mismatched `Content-Length`, oversized streams, truncated streams, and SHA-256 mismatches, and delete failed partial files. Right before applying an update, both Mac and Windows re-verify the staged file on disk via `verify_staged` against the signed manifest's size and SHA-256 without re-fetching.
+6. **Platform verification on macOS.** Right before unpacking, the Mac app calls `verify_staged` on the staged zip. It then unpacks with `ditto -x -k`, checks `codesign --verify --deep --strict`, and checks `SecStaticCodeCheckValidity` against the running app's own designated requirement. An app signed by another identity is refused and deleted. The previous bundle moves to `<updates_dir>/rollback/Onset.app`, the new bundle moves into the install path, and the exact same strict signature and designated requirement check runs again at the final install path. If the move or post-move check fails, any bad bundle is deleted and the rollback copy is restored (or its exact path is reported if restoring also fails).
 
 ## Rotating the signing key
 

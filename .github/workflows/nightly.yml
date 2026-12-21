@@ -36,6 +36,7 @@ jobs:
           FORCE_RUN: ${{ inputs.force == true && '1' || '0' }}
           HAS_RELEASE_KEY: ${{ secrets.ONSET_RELEASE_SIGNING_KEY != '' && '1' || '0' }}
           HAS_MAC_CERT: ${{ secrets.MACOS_CERTIFICATE_P12 != '' && secrets.MACOS_CERTIFICATE_PASSWORD != '' && '1' || '0' }}
+          HAS_NOTARY: ${{ secrets.NOTARY_APPLE_ID != '' && secrets.NOTARY_PASSWORD != '' && secrets.NOTARY_TEAM_ID != '' && '1' || '0' }}
         run: |
           if [[ "$HAS_RELEASE_KEY" != "1" ]]; then
             echo "Nightly skipped: ONSET_RELEASE_SIGNING_KEY secret is not configured."
@@ -55,6 +56,7 @@ jobs:
             exit 0
           fi
           echo "run=true" >> "$GITHUB_OUTPUT"
+          echo "notary=$HAS_NOTARY" >> "$GITHUB_OUTPUT"
 
       - name: Install build tools
         if: steps.gate.outputs.run == 'true'
@@ -88,18 +90,34 @@ jobs:
           echo "identity=$identity" >> "$GITHUB_OUTPUT"
           echo "keychain=$keychain" >> "$GITHUB_OUTPUT"
 
-      - name: Build, sign, and publish Nightly release
+      - name: Build and package Nightly assets
         if: steps.gate.outputs.run == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
           CODESIGN_IDENTITY: ${{ steps.codesign.outputs.identity }}
           CODESIGN_KEYCHAIN: ${{ steps.codesign.outputs.keychain }}
-          ONSET_RELEASE_SIGNING_KEY: ${{ secrets.ONSET_RELEASE_SIGNING_KEY }}
-          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
-          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
-          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
-        run: ./scripts/release.sh nightly
+          CODESIGN_TIMESTAMP: ${{ steps.gate.outputs.notary }}
+        run: ./scripts/release.sh nightly --stage build "$RUNNER_TEMP/release-out"
 
       - name: Remove temporary signing keychain
         if: always() && steps.codesign.outputs.keychain != ''
         run: security delete-keychain "${{ steps.codesign.outputs.keychain }}" || true
+
+      - name: Notarize and staple macOS app
+        if: success() && steps.gate.outputs.run == 'true'
+        env:
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+        run: ./scripts/release.sh nightly --stage notarize "$RUNNER_TEMP/release-out"
+
+      - name: Sign Nightly manifest
+        if: success() && steps.gate.outputs.run == 'true'
+        env:
+          ONSET_RELEASE_SIGNING_KEY: ${{ secrets.ONSET_RELEASE_SIGNING_KEY }}
+        run: ./scripts/release.sh nightly --stage sign "$RUNNER_TEMP/release-out"
+
+      - name: Publish Nightly release
+        if: success() && steps.gate.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/release.sh nightly --stage publish "$RUNNER_TEMP/release-out"

@@ -16,6 +16,7 @@ jobs:
   release:
     name: Build and publish Stable release
     runs-on: macos-15
+    environment: release
     permissions:
       contents: write
     steps:
@@ -25,9 +26,11 @@ jobs:
           fetch-depth: 0
 
       - name: Verify required signing secrets are present
+        id: gate
         env:
           HAS_RELEASE_KEY: ${{ secrets.ONSET_RELEASE_SIGNING_KEY != '' && '1' || '0' }}
           HAS_MAC_CERT: ${{ secrets.MACOS_CERTIFICATE_P12 != '' && secrets.MACOS_CERTIFICATE_PASSWORD != '' && '1' || '0' }}
+          HAS_NOTARY: ${{ secrets.NOTARY_APPLE_ID != '' && secrets.NOTARY_PASSWORD != '' && secrets.NOTARY_TEAM_ID != '' && '1' || '0' }}
         run: |
           if [[ "$HAS_RELEASE_KEY" != "1" ]]; then
             echo "Missing required secret: ONSET_RELEASE_SIGNING_KEY" >&2
@@ -37,6 +40,7 @@ jobs:
             echo "Missing required secrets: MACOS_CERTIFICATE_P12 and MACOS_CERTIFICATE_PASSWORD" >&2
             exit 1
           fi
+          echo "notary=$HAS_NOTARY" >> "$GITHUB_OUTPUT"
 
       - name: Install build tools
         run: |
@@ -68,17 +72,33 @@ jobs:
           echo "identity=$identity" >> "$GITHUB_OUTPUT"
           echo "keychain=$keychain" >> "$GITHUB_OUTPUT"
 
-      - name: Build, sign, and publish Stable release
+      - name: Build and package Stable assets
         env:
-          GH_TOKEN: ${{ github.token }}
           CODESIGN_IDENTITY: ${{ steps.codesign.outputs.identity }}
           CODESIGN_KEYCHAIN: ${{ steps.codesign.outputs.keychain }}
-          ONSET_RELEASE_SIGNING_KEY: ${{ secrets.ONSET_RELEASE_SIGNING_KEY }}
-          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
-          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
-          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
-        run: ./scripts/release.sh stable
+          CODESIGN_TIMESTAMP: ${{ steps.gate.outputs.notary }}
+        run: ./scripts/release.sh stable --stage build "$RUNNER_TEMP/release-out"
 
       - name: Remove temporary signing keychain
         if: always() && steps.codesign.outputs.keychain != ''
         run: security delete-keychain "${{ steps.codesign.outputs.keychain }}" || true
+
+      - name: Notarize and staple macOS app
+        if: success()
+        env:
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+        run: ./scripts/release.sh stable --stage notarize "$RUNNER_TEMP/release-out"
+
+      - name: Sign Stable manifest
+        if: success()
+        env:
+          ONSET_RELEASE_SIGNING_KEY: ${{ secrets.ONSET_RELEASE_SIGNING_KEY }}
+        run: ./scripts/release.sh stable --stage sign "$RUNNER_TEMP/release-out"
+
+      - name: Publish Stable release
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/release.sh stable --stage publish "$RUNNER_TEMP/release-out"
