@@ -1259,6 +1259,8 @@ mod tests {
 
         let stop_producer = Arc::new(AtomicBool::new(false));
         let producer_flag = Arc::clone(&stop_producer);
+        let pushes = Arc::new(AtomicU64::new(0));
+        let producer_pushes = Arc::clone(&pushes);
         let producer = thread::spawn(move || {
             let mut stereo = vec![0.0f32; 512 * 2];
             let mut frame_idx = 0u64;
@@ -1270,24 +1272,35 @@ mod tests {
                     frame_idx += 1;
                 }
                 sim.ingress.push_interleaved(&stereo);
+                producer_pushes.fetch_add(1, Ordering::Release);
                 thread::sleep(Duration::from_millis(2));
             }
         });
 
-        thread::sleep(Duration::from_millis(20));
+        // A busy machine can pause the producer for longer than any fixed sleep. The first push
+        // may have started before the call, so the second is the one known to come after it.
+        let wait_for_audio = || {
+            let seen = pushes.load(Ordering::Acquire);
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while pushes.load(Ordering::Acquire) < seen + 2 {
+                assert!(Instant::now() < deadline, "producer stopped pushing audio");
+                thread::sleep(Duration::from_millis(1));
+            }
+        };
+        wait_for_audio();
 
         for cycle in 0..15 {
             mic.start(None).expect("start cycle");
             let mut out = Vec::new();
             let pre = mic.drain(&mut out).expect("drain cycle");
             assert!(pre > 0, "cycle {cycle}: expected preroll samples on start");
-            thread::sleep(Duration::from_millis(8));
+            wait_for_audio();
             let rem = mic.stop().expect("stop cycle");
             assert!(
                 out.len() + rem.len() > pre,
                 "cycle {cycle}: expected post-start audio"
             );
-            thread::sleep(Duration::from_millis(6));
+            wait_for_audio();
         }
 
         stop_producer.store(true, Ordering::Release);
