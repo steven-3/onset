@@ -1317,14 +1317,14 @@ fn installing_an_update_leaves_the_shortcut_alone_until_it_ends() {
     assert!(!pause_enabled(&p) && !p.settings_editable());
     assert_eq!(p.tray_snapshot().status_label, "Installing update…");
 
-    let ended = p.handle(AppEvent::UpdateNotInstalled, at);
+    let ended = p.handle(AppEvent::UpdateNotInstalled { shortcut_off: true }, at);
     assert!(ended.retry_hotkey_arm);
     assert!(pause_enabled(&p) && p.settings_editable());
     assert_eq!(p.tray_snapshot().status_label, "Ready");
 
     p.handle(AppEvent::Paused, at);
     p.handle(AppEvent::UpdateInstalling, at);
-    let ended = p.handle(AppEvent::UpdateNotInstalled, at);
+    let ended = p.handle(AppEvent::UpdateNotInstalled { shortcut_off: true }, at);
     assert!(!ended.retry_hotkey_arm);
     assert!(p.is_paused());
 
@@ -1332,4 +1332,26 @@ fn installing_an_update_leaves_the_shortcut_alone_until_it_ends() {
     let retry = timer_set_id(&failed, AppTimer::HotkeyRetry);
     let installing = p.handle(AppEvent::UpdateInstalling, at);
     assert!(installing.timers.contains(&TimerAction::Cancel(retry)));
+}
+
+// Failure mode: a dictation refuses the update, and Onset turns on a shortcut that was never off,
+// which makes the window and the engine wait on each other during that dictation.
+#[test]
+fn an_update_refused_by_a_dictation_leaves_the_shortcut_alone() {
+    let at = Duration::from_secs(1);
+    let refused = AppEvent::UpdateNotInstalled {
+        shortcut_off: false,
+    };
+    let mut p = ready_presenter();
+    p.handle(AppEvent::UpdateInstalling, at);
+    let ended = p.handle(refused.clone(), at);
+    assert!(!ended.retry_hotkey_arm);
+    assert!(p.is_listening());
+
+    // A retry that the update cancelled is planned again.
+    p.handle(AppEvent::HotkeyArmFailed("hook busy".to_owned()), at);
+    p.handle(AppEvent::UpdateInstalling, at);
+    let ended = p.handle(refused, at);
+    assert!(!ended.retry_hotkey_arm);
+    timer_set_id(&ended, AppTimer::HotkeyRetry);
 }

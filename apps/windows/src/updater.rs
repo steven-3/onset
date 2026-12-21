@@ -27,8 +27,8 @@ pub trait UpdateWork: Send + 'static {
     fn can_install(&self) -> bool;
     /// Starts setup, which closes Onset. Returns only when that did not happen.
     fn install(&self, staged: &StagedUpdate) -> NotInstalled;
-    /// `install` returned, and the state says why.
-    fn install_ended(&self);
+    /// `install` returned `why`, and the state says so.
+    fn install_ended(&self, why: NotInstalled);
     fn is_dictating(&self) -> bool;
     fn log(&self, message: &str);
 }
@@ -41,6 +41,13 @@ pub enum NotInstalled {
     DownloadChanged,
     NotStarted,
     SetupFailed,
+}
+
+impl NotInstalled {
+    /// Whether the shortcut may be off now, so that it has to be turned on again.
+    pub fn shortcut_off(self) -> bool {
+        matches!(self, Self::NotStarted | Self::SetupFailed)
+    }
 }
 
 /// Waits for `setup` to end, and ends it after `limit`, unless Onset itself is `closing`: setup
@@ -361,7 +368,7 @@ impl<W: UpdateWork> Worker<W> {
             UpdateState::Failed(DOWNLOAD_CHANGED.to_owned())
         };
         drop(inner);
-        self.work.install_ended();
+        self.work.install_ended(why);
     }
 }
 
@@ -501,7 +508,7 @@ mod tests {
             next.expect("an install was expected")
         }
 
-        fn install_ended(&self) {
+        fn install_ended(&self, _why: NotInstalled) {
             self.note("install ended".to_owned());
         }
 

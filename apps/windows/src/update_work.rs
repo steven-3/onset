@@ -179,9 +179,11 @@ impl UpdateWork for WindowsUpdateWork {
         NotInstalled::SetupFailed
     }
 
-    fn install_ended(&self) {
+    fn install_ended(&self, why: NotInstalled) {
         self.mailbox.push(QueuedEvent {
-            event: AppEvent::UpdateNotInstalled,
+            event: AppEvent::UpdateNotInstalled {
+                shortcut_off: why.shortcut_off(),
+            },
             at: self.origin.elapsed(),
         });
     }

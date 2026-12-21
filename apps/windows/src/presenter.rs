@@ -159,7 +159,10 @@ pub enum AppEvent {
     /// "Restart to update" was chosen.
     UpdateInstalling,
     /// Onset still runs. The shortcut may be off.
-    UpdateNotInstalled,
+    UpdateNotInstalled {
+        /// Whether the shortcut was turned off for it.
+        shortcut_off: bool,
+    },
     TimerFired(TimerId),
     TimerSetupFailed(TimerId),
 }
@@ -575,10 +578,15 @@ impl AppPresenter {
                 // Nothing may turn the shortcut on again behind setup.
                 self.cancel_hotkey_retry(&mut effects);
             }
-            AppEvent::UpdateNotInstalled => {
+            AppEvent::UpdateNotInstalled { shortcut_off } => {
                 self.installing = false;
                 self.hotkey_retry_attempt = 0;
-                effects.retry_hotkey_arm = !self.paused;
+                if shortcut_off {
+                    effects.retry_hotkey_arm = !self.paused;
+                } else {
+                    // A dictation may run now. Only a retry that was planned before comes back.
+                    self.schedule_next_hotkey_retry(&mut effects);
+                }
             }
             AppEvent::TimerFired(id) => {
                 let may_affect_tray = self.handle_timer(id, now, &mut effects);
