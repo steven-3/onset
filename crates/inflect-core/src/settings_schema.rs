@@ -254,7 +254,8 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             help: "Pasting can take a few hundredths of a second longer when you release mid-sentence.",
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.live_words),
-            platforms: SettingPlatform::ALL,
+            // The Windows bar shows no words yet, so there the switch would do nothing.
+            platforms: &[SettingPlatform::MacOs, SettingPlatform::Linux],
         },
         SettingDescriptor {
             id: "mic_device",
