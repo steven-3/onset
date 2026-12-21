@@ -276,10 +276,13 @@ mod tests {
     // 7. SoundWorker blocks the caller during a slow audio call, fails to be ready before spawn
     //    returns, grows an unbounded queue when wedged, or blocks shutdown on drop.
 
+    type TestClock = Box<dyn FnMut() -> Duration>;
+    type TestPlay = Box<dyn FnMut(SoundCue)>;
+
     struct Harness {
         clock: Rc<Cell<Duration>>,
         cues: Rc<RefCell<Vec<SoundCue>>>,
-        sounds: RecordingSounds<Box<dyn FnMut() -> Duration>, Box<dyn FnMut(SoundCue)>>,
+        sounds: RecordingSounds<TestClock, TestPlay>,
     }
 
     impl Harness {

@@ -15,14 +15,16 @@ use crate::recent_reader::RecentReader;
 use crate::recent_source::{EngineRecentSource, copy_to_clipboard};
 use crate::shutdown::{NORMAL_QUIT_TIMEOUT, ShutdownBeginGuard, ShutdownController};
 use crate::sign_in::{CurrentUserRunValue, this_exe_path};
+use crate::sounds::SoundWorker;
 use crate::tray::{TrayIcon, WM_TRAY_CALLBACK, format_local_time, show_popup_menu};
 use crate::tray_model::{
     SHOW_EXISTING_MESSAGE_NAME, TRAY_WINDOW_CLASS, TrayCommand, TrayMenuTrigger,
     classify_tray_trigger, set_start_at_sign_in, start_at_sign_in_checked, tray_menu_with_recent,
     windows_hotkey_label,
 };
+use crate::win_sounds::spawn_windows_sound_worker;
 use crate::{BarState, RecordingBar, Theme};
-use inflect_core::{DataPaths, HotkeyArmState};
+use inflect_core::{DataPaths, EngineObserver, HotkeyArmState};
 use inflect_engine::{Engine, LogMode};
 use std::collections::VecDeque;
 use std::io;
@@ -321,6 +323,10 @@ struct AppHost {
     tray: TrayIcon,
     tray_window: TrayHostWindow,
     engine: Option<Engine>,
+    /// Observer shared with the engine so live setting changes (such as sounds) apply at once.
+    observer: Option<Arc<WindowObserver>>,
+    /// Dedicated thread for recording start/stop cues. Kept alive until `AppHost` drops.
+    _sound_worker: Option<SoundWorker>,
     /// Reads the menu's recent dictations. `None` without an engine.
     recent: Option<RecentReader>,
     logs_dir: Option<PathBuf>,
@@ -646,11 +652,14 @@ impl AppHost {
             Ok(()) => {
                 engine.log_hotkey_arm_state(HotkeyArmState::Armed, None);
                 let status = engine.status();
-                let paste_at_cursor = engine.settings().paste.paste_at_cursor;
+                let settings = engine.settings();
+                if let Some(observer) = &self.observer {
+                    observer.set_sounds_enabled(settings.sounds);
+                }
                 self.dispatch_event(
                     AppEvent::Resumed {
                         status,
-                        paste_at_cursor,
+                        paste_at_cursor: settings.paste.paste_at_cursor,
                     },
                     now,
                 );
@@ -822,6 +831,8 @@ fn start_recent_reader(engine: &Engine, logs_dir: Option<&Path>) -> Option<Recen
 enum StartupOutcome {
     EngineStarted {
         engine: Engine,
+        observer: Arc<WindowObserver>,
+        sound_worker: Option<SoundWorker>,
         paste_at_cursor: bool,
         hotkey_label: String,
         arm_result: Result<(), String>,
@@ -856,12 +867,37 @@ fn run_inner(
         Ok(paths) => match Engine::new_with_log_mode(paths, LogMode::File) {
             Ok(engine) => {
                 shutdown.set_engine(engine.clone());
-                let observer = Arc::new(WindowObserver::new(Arc::clone(&mailbox), origin));
-                engine.set_observer(Some(observer));
-
                 let settings = engine.settings();
                 let paste_at_cursor = settings.paste.paste_at_cursor;
                 let hotkey_label = windows_hotkey_label(&settings.hotkey);
+
+                // Spawn the dedicated sound thread before arming the shortcut so it is parked
+                // and ready before the first dictation can start.
+                let sound_worker = match spawn_windows_sound_worker(logs_dir.clone()) {
+                    Ok(worker) => Some(worker),
+                    Err(err) => {
+                        append_shell_log(
+                            logs_dir.as_deref(),
+                            "sound",
+                            &format!("Could not start sound thread: {err}"),
+                        );
+                        None
+                    }
+                };
+                let observer = Arc::new(match &sound_worker {
+                    Some(worker) => {
+                        let handle = worker.handle();
+                        WindowObserver::with_sounds(
+                            Arc::clone(&mailbox),
+                            origin,
+                            settings.sounds,
+                            move |cue| handle.play(cue),
+                        )
+                    }
+                    None => WindowObserver::new(Arc::clone(&mailbox), origin),
+                });
+                let engine_observer: Arc<dyn EngineObserver> = observer.clone();
+                engine.set_observer(Some(engine_observer));
 
                 // `engine.start()` emits the initial status to the observer; no extra
                 // `engine.status()` model scan is needed before arming.
@@ -878,6 +914,8 @@ fn run_inner(
                 };
                 StartupOutcome::EngineStarted {
                     engine,
+                    observer,
+                    sound_worker,
                     paste_at_cursor,
                     hotkey_label,
                     arm_result,
@@ -919,6 +957,8 @@ fn run_inner(
         tray,
         tray_window,
         engine: None,
+        observer: None,
+        _sound_worker: None,
         recent: None,
         logs_dir,
         presenter,
@@ -937,11 +977,15 @@ fn run_inner(
     match startup {
         StartupOutcome::EngineStarted {
             engine,
+            observer,
+            sound_worker,
             paste_at_cursor,
             hotkey_label,
             arm_result,
         } => {
             host.recent = start_recent_reader(&engine, host.logs_dir.as_deref());
+            host.observer = Some(observer);
+            host._sound_worker = sound_worker;
             host.engine = Some(engine);
             host.dispatch_event(
                 AppEvent::EngineReady {

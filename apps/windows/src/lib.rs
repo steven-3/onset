@@ -84,6 +84,8 @@ mod sign_in;
 #[cfg(windows)]
 mod tray;
 #[cfg(windows)]
+mod win_sounds;
+#[cfg(windows)]
 mod window;
 
 #[cfg(windows)]
