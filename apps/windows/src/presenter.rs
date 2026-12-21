@@ -619,7 +619,12 @@ impl AppPresenter {
                 role,
                 problem,
                 answer: true,
-            } => self.waiting.push_back(Waiting::Failed(role, problem)),
+            } => {
+                self.waiting.push_back(Waiting::Failed(role, problem));
+                if matches!(self.visible_bar, Some(BarState::Notice(_))) {
+                    self.hide_bar(effects);
+                }
+            }
             News::Failed { problem, .. } => {
                 if !self.is_session_in_progress() {
                     let error = BarState::Error(problem_line(problem));
@@ -935,11 +940,13 @@ impl AppPresenter {
         match error {
             InflectError::NoModel => {
                 self.engine_status = Some(EngineStatus::NoModel);
+                self.last_error = None;
                 self.show_timed(self.no_model_bar(), NOTICE_DURATION, effects);
             }
             InflectError::Permission(kind) => {
                 self.engine_status = Some(EngineStatus::NeedsPermission(kind));
                 self.mic_blocked = kind == PermissionKind::Microphone;
+                self.last_error = None;
                 if !self.is_completed_bar() && self.delivery != DeliveryTrack::Delivering {
                     self.show_timed(BarState::Permission(kind), NOTICE_DURATION, effects);
                 }

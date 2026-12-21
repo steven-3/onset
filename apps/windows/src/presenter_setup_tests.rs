@@ -354,6 +354,41 @@ fn choosing_the_speech_model_starts_it_and_the_rewriting_model_asks_first() {
     ));
 }
 
+// Failure mode: the bar still says "Getting the speech model…" beside the dialog that says it failed.
+#[test]
+fn a_download_that_fails_at_once_ends_the_notice_that_it_is_on_its_way() {
+    let mut p = fresh_pc();
+    let failed = || News::Failed {
+        role: ModelRole::Speech,
+        problem: Problem::Unreachable,
+        answer: true,
+    };
+    p.handle(AppEvent::ModelChosen(ModelRole::Speech), NOW);
+    let ended = news(&mut p, failed());
+    assert_eq!(ended.bar, BarAction::Hide);
+    assert!(matches!(ended.dialog, Some(Dialog::DownloadFailed { .. })));
+    assert_eq!(news(&mut p, failed()).bar, BarAction::Unchanged);
+}
+
+// Failure mode: the menu names the error of an earlier dictation above what is wrong now.
+#[test]
+fn what_stops_dictation_now_replaces_an_older_error() {
+    for (error, label) in [
+        (
+            InflectError::Permission(PermissionKind::Microphone),
+            "Microphone access is off",
+        ),
+        (InflectError::NoModel, "No speech model"),
+    ] {
+        let mut p = ready_presenter();
+        let older = InflectError::Audio("No microphone found. Connect one.".to_owned());
+        p.handle(AppEvent::EngineError(older), NOW);
+        assert_eq!(p.tray_snapshot().status_label, "Error: No microphone found");
+        p.handle(AppEvent::EngineError(error), NOW);
+        assert_eq!(p.tray_snapshot().status_label, label);
+    }
+}
+
 #[test]
 fn a_blocked_microphone_offers_windows_page_until_it_works() {
     let offers = |p: &AppPresenter| {
