@@ -77,6 +77,13 @@ int main(int argc, char **argv) {
                 key_down = 0;
                 fprintf(stdout, "KEY_UP rc=%d tick=%llu\n", r, (unsigned long long)GetTickCount64());
                 fflush(stdout);
+            } else if (strncmp(buf, "ESC", 3) == 0) {
+                int r = send_vk(VK_ESCAPE, 0, 0);
+                Sleep(40);
+                r |= send_vk(VK_ESCAPE, 0, 1);
+                rc |= r;
+                fprintf(stdout, "KEY_ESC rc=%d tick=%llu\n", r, (unsigned long long)GetTickCount64());
+                fflush(stdout);
             } else if (strncmp(buf, "QUIT", 4) == 0) {
                 break;
             }

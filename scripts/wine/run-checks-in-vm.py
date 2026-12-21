@@ -2226,6 +2226,259 @@ def step_6c_onset_dictation(
         m = re.search(r"unimplemented function\s+(\S+)", text, re.IGNORECASE)
         return m.group(1) if m else None
 
+    def sound_cues_since(crash_log_path: Path, start_offset: int) -> list[str]:
+        text = read_log_text(crash_log_path)
+        if len(text) <= start_offset:
+            return []
+        return re.findall(r"\[sound\] cue=(start|stop)\b", text[start_offset:])
+
+    def wait_sound_cues(crash_log_path: Path, start_offset: int, min_count: int, timeout: float = 2.0) -> list[str]:
+        deadline = time.monotonic() + timeout
+        cues = sound_cues_since(crash_log_path, start_offset)
+        while len(cues) < min_count and time.monotonic() < deadline:
+            time.sleep(0.05)
+            cues = sound_cues_since(crash_log_path, start_offset)
+        return cues
+
+    def check_settings_menu_and_sounds(
+        *,
+        onset_proc: subprocess.Popen[bytes],
+        onset_win_pid: int,
+        home_unix: Path,
+        log_path: Path,
+        target_hwnd: str,
+        target_edit_hwnd: str,
+        target_win_pid: int,
+    ) -> None:
+        """5c. Tray Mode submenu, Write for the app & sounds switches, cancelled cue, and silent run."""
+        assert target is not None and probe is not None and sender is not None
+        label = "5c. Tray menu settings & recording sound cues"
+        settings_path = home_unix / "settings.json"
+        crash_log_path = home_unix / "logs" / "onset-crash.log"
+        home_win = winepath("-w", str(home_unix), base_env)
+        cfg_env = base_env.copy()
+        cfg_env["INFLECT_HOME"] = home_win
+        cfg_env["INFLECT_MODELS_DIR"] = models_win
+
+        def read_settings() -> dict[str, Any]:
+            return json.loads(settings_path.read_text(encoding="utf-8"))
+
+        def wait_setting(desc: str, predicate: Any, timeout: float = 5.0) -> dict[str, Any] | None:
+            deadline = time.monotonic() + timeout
+            last: dict[str, Any] | None = None
+            while time.monotonic() < deadline:
+                try:
+                    last = read_settings()
+                    if predicate(last):
+                        return last
+                except (OSError, json.JSONDecodeError):
+                    pass
+                time.sleep(0.1)
+            append_log(logs, f"{label}: timed out waiting for {desc}", f"last={last!r}")
+            return None
+
+        def menu_key(key: str) -> None:
+            lines = probe_cmd(f"MENU_KEY {onset_win_pid} {key}")
+            if not any(ln.startswith("MENU_KEY") and " ok=1 " in ln for ln in lines):
+                raise RuntimeError(f"win-probe MENU_KEY {key} did not reach the menu: {lines!r}")
+            time.sleep(0.15)
+
+        def open_menu(what: str) -> bool:
+            posted = probe_cmd(f"TRAY_OPEN {onset_win_pid}")
+            shown = probe_cmd(f"WAIT_VISIBLE #32768 {onset_win_pid} 1 40 20 5000", timeout=15.0)
+            append_log(logs, f"{label}: open tray menu ({what})", "\n".join(posted + shown))
+            if not any(ln.startswith("VISIBLE") for ln in shown):
+                failures.append(f"{label}: tray menu did not open ({what})")
+                return False
+            return True
+
+        def close_menu(what: str) -> None:
+            hidden = probe_cmd(f"WAIT_HIDDEN #32768 {onset_win_pid} 5000", timeout=15.0)
+            if not any(ln.startswith("HIDDEN") for ln in hidden):
+                failures.append(f"{label}: tray menu stayed open after {what}")
+                menu_key("ESCAPE")
+
+        # 1) Cancelled dictation (sounds on, >350 ms after first audio) logs start and NO stop.
+        target.drain_nowait()
+        target_cmd("CLEAR", "CLEARED")
+        target_cmd("FOCUS", "FOCUSED")
+        cancel_log_off = len(read_log_text(log_path))
+        cancel_crash_off = len(read_log_text(crash_log_path))
+        sender.send("DOWN")
+        down_line, _ = sender.read_until(lambda ln: ln.startswith("KEY_DOWN"), 10.0)
+        key_down = down_line is not None
+        try:
+            fa_match, _ = wait_for_log_pattern(
+                log_path, r"event=dictation\.first_audio\b", 10.0, start_offset=cancel_log_off, proc=onset_proc
+            )
+            if fa_match is None:
+                failures.append(f"{label}: cancelled dictation never saw dictation.first_audio")
+            else:
+                # Hold past the 350 ms tap threshold so no-stop is proven by cancel, not tap.
+                time.sleep(0.6)
+            sender.send("ESC")
+            esc_line, _ = sender.read_until(lambda ln: ln.startswith("KEY_ESC"), 10.0)
+            if esc_line is None:
+                failures.append(f"{label}: send-key did not report KEY_ESC")
+            sender.send("UP")
+            sender.read_until(lambda ln: ln.startswith("KEY_UP"), 10.0)
+            key_down = False
+        finally:
+            if key_down:
+                sender.send("UP")
+                sender.read_until(lambda ln: ln.startswith("KEY_UP"), 3.0)
+
+        canc_match, _ = wait_for_log_pattern(
+            log_path, r"event=dictation\.cancelled\b", 10.0, start_offset=cancel_log_off, proc=onset_proc
+        )
+        probe_cmd(f"WAIT_HIDDEN Onset.RecordingBar {onset_win_pid} 8000", timeout=15.0)
+        wait_sound_cues(crash_log_path, cancel_crash_off, 1, timeout=2.0)
+        time.sleep(0.3)
+        cancel_cues = sound_cues_since(crash_log_path, cancel_crash_off)
+        append_log(
+            logs,
+            f"{label}: cancelled dictation sound cues",
+            f"cancelled_logged={canc_match is not None} cues={cancel_cues}",
+        )
+        if canc_match is None:
+            failures.append(f"{label}: cancelled dictation did not log event=dictation.cancelled")
+        if cancel_cues != ["start"]:
+            failures.append(f"{label}: cancelled dictation expected cues=['start'], got {cancel_cues}")
+
+        # Menu order with 2 recent dictations shown:
+        # 1:Status, 2:Recent[0], 3:Recent[1], 4:Pause, 5:Mode, 6:Write for the app, 7:Play sounds.
+        #
+        # 2) Flip sounds off right away and run a dictation in raw mode.
+        #    Ordering this single menu flip before the other menu checks keeps the gap between
+        #    keyboard events well under 5 s: Wine 11.16's server/queue.c drops the first
+        #    WH_KEYBOARD_LL callback after >5 s idle whenever the hook thread also received
+        #    RIDEV_INPUTSINK WM_INPUT (reproducible in a standalone C program without Onset).
+        if open_menu("turn off recording sounds"):
+            for _ in range(7):
+                menu_key("DOWN")
+            menu_key("ENTER")
+            close_menu("turning off sounds")
+            if wait_setting("sounds == False", lambda s: s.get("sounds") is False) is None:
+                failures.append(f"{label}: flipping sounds switch off did not save sounds=false")
+
+        if onset_proc.poll() is None:
+            d_silent = run_single_dictation(
+                label="5c. Dictation with sounds off",
+                onset_proc=onset_proc,
+                onset_win_pid=onset_win_pid,
+                log_path=log_path,
+                target_hwnd=target_hwnd,
+                target_edit_hwnd=target_edit_hwnd,
+                target_win_pid=target_win_pid,
+                speech_secs=normal_speech_secs,
+                sentinel="onset-pre-dictation-clipboard-sentinel-silent",
+                post_release_timeout=60.0,
+                take_screenshots=False,
+            )
+            silent_cues = d_silent.get("sound_cues", [])
+            pasted_silent = d_silent.get("pasted_text", "")
+            append_log(
+                logs,
+                f"{label}: dictation with sounds off",
+                f"ok={d_silent.get('ok')} cues={silent_cues} pasted={pasted_silent!r}",
+            )
+            if d_silent.get("ok") and pasted_silent != expected_sentence:
+                failures.append(
+                    f"{label}: sounds-off dictation text mismatch: got={pasted_silent!r} expected={expected_sentence!r}"
+                )
+            if silent_cues:
+                failures.append(f"{label}: sounds-off dictation logged cues={silent_cues} (expected none)")
+
+        if open_menu("turn recording sounds back on"):
+            for _ in range(7):
+                menu_key("DOWN")
+            menu_key("ENTER")
+            close_menu("turning sounds back on")
+            if wait_setting("sounds == True", lambda s: s.get("sounds") is True) is None:
+                failures.append(f"{label}: flipping sounds switch back on did not save sounds=true")
+
+        # 3) Set mode='clean' via CLI, open the Mode submenu so the screenshot shows the radio
+        #    mark reflecting the external change, then choose Casual (first item in the submenu).
+        rc_cli_pre, out_cli_pre, err_cli_pre, _ = run_cmd(
+            ["wine", str(inflect_exe), "config", "set", "mode", "clean"], env=cfg_env, timeout=30.0
+        )
+        append_log(
+            logs,
+            f"{label}: CLI config set mode clean before Mode submenu (rc={rc_cli_pre})",
+            f"{out_cli_pre}\n{err_cli_pre}",
+        )
+        if rc_cli_pre != 0:
+            failures.append(f"{label}: CLI config set mode clean failed (rc={rc_cli_pre})")
+
+        if open_menu("select Casual from Mode submenu"):
+            for _ in range(5):
+                menu_key("DOWN")
+            menu_key("RIGHT")
+            time.sleep(0.3)
+            shot_path = report_dir / "06c-tray-menu-mode.png"
+            shot = capture_display_png(display, fb_file, shot_path, logs, "tray Mode submenu")
+            screenshots.append(str(shot_path))
+            if shot["sampled_unique_colors"] < 3:
+                failures.append(f"{label}: 06c-tray-menu-mode.png looks blank ({shot})")
+            menu_key("ENTER")
+            close_menu("selecting Casual")
+            saved = wait_setting("mode == casual", lambda s: s.get("mode") == "casual")
+            if saved is None:
+                failures.append(f"{label}: choosing Casual in Mode submenu did not save mode='casual'")
+
+        # 4) Change mode externally via CLI, then flip "Write for the app" off & back on.
+        #    Proves the switch saves and does not clobber the CLI's change.
+        rc_cli, out_cli, err_cli, _ = run_cmd(
+            ["wine", str(inflect_exe), "config", "set", "mode", "clean"], env=cfg_env, timeout=30.0
+        )
+        append_log(logs, f"{label}: CLI config set mode clean (rc={rc_cli})", f"{out_cli}\n{err_cli}")
+        if rc_cli != 0:
+            failures.append(f"{label}: CLI config set mode clean failed (rc={rc_cli})")
+
+        if open_menu("turn off Write for the app"):
+            for _ in range(6):
+                menu_key("DOWN")
+            menu_key("ENTER")
+            close_menu("turning off Write for the app")
+            saved = wait_setting(
+                "app_styles.enabled == False (preserving mode=clean)",
+                lambda s: s.get("app_styles", {}).get("enabled") is False,
+            )
+            if saved is None:
+                failures.append(f"{label}: flipping 'Write for the app' off did not save false")
+            elif saved.get("mode") != "clean":
+                failures.append(
+                    f"{label}: flipping 'Write for the app' clobbered CLI mode='clean' -> {saved.get('mode')!r}"
+                )
+
+        if open_menu("turn on Write for the app"):
+            for _ in range(6):
+                menu_key("DOWN")
+            menu_key("ENTER")
+            close_menu("turning on Write for the app")
+            if wait_setting("app_styles.enabled == True", lambda s: s.get("app_styles", {}).get("enabled") is True) is None:
+                failures.append(f"{label}: flipping 'Write for the app' back on did not save true")
+
+        # Restore mode back to 'raw' so saved settings end as step 6c found them.
+        rc_rst, out_rst, err_rst, _ = run_cmd(
+            ["wine", str(inflect_exe), "config", "set", "mode", "raw"], env=cfg_env, timeout=30.0
+        )
+        append_log(logs, f"{label}: restore mode=raw (rc={rc_rst})", f"{out_rst}\n{err_rst}")
+        final_settings = read_settings()
+        if (
+            rc_rst != 0
+            or final_settings.get("mode") != "raw"
+            or final_settings.get("sounds") is not True
+            or final_settings.get("app_styles", {}).get("enabled") is not True
+        ):
+            failures.append(f"{label}: failed to restore step 6c settings ({final_settings!r})")
+        else:
+            notes.append(
+                "Tray menu Mode submenu (Casual), Write for the app, and sounds switches saved and restored; "
+                "normal dictations logged [start, stop], cancelled logged [start] only, sounds-off logged none "
+                "(Wine cannot prove a sound is heard)."
+            )
+
     def run_single_dictation(
         *,
         label: str,
@@ -2272,6 +2525,8 @@ def step_6c_onset_dictation(
             failures.append(f"{label}: win-probe pre-fg mismatch: got={pre_fg} expected hwnd={target_hwnd} pid={target_win_pid}")
 
         log_offset = len(read_log_text(log_path))
+        crash_log_path = log_path.parent / "onset-crash.log"
+        crash_offset = len(read_log_text(crash_log_path))
 
         # 2. Start WAIT_VISIBLE on win-probe BEFORE pressing Right Ctrl down so latency measurement has zero IPC delay.
         probe.send(f"WAIT_VISIBLE Onset.RecordingBar {onset_win_pid} 1 100 20 15000")
@@ -2497,10 +2752,11 @@ def step_6c_onset_dictation(
         _, kv_clip_restored, _ = target_cmd("READ_CLIP", "CLIP")
         restored_clip_text = decode_hex_utf8(kv_clip_restored.get("text_hex", ""))
         result["restored_clip_text"] = restored_clip_text
+        result["sound_cues"] = sound_cues_since(crash_log_path, crash_offset)
         append_log(
             logs,
-            f"{label}: clipboard after restore window",
-            f"expected_sentinel={sentinel!r} actual={restored_clip_text!r} raw={kv_clip_restored}",
+            f"{label}: clipboard after restore window & sound cues",
+            f"expected_sentinel={sentinel!r} actual={restored_clip_text!r} raw={kv_clip_restored} sound_cues={result['sound_cues']}",
         )
         if restored_clip_text != sentinel:
             notes.append(
@@ -2777,6 +3033,10 @@ def step_6c_onset_dictation(
                     failures.append(
                         f"dictation #1 text mismatch: got={pasted1!r} expected={expected_sentence!r}"
                     )
+                if d1.get("ok") and d1.get("sound_cues") != ["start", "stop"]:
+                    failures.append(
+                        f"dictation #1 expected sound cues ['start', 'stop'], got {d1.get('sound_cues')}"
+                    )
 
                 # 5. Dictation 2 (raw, warm speech model, immediately after bar hid).
                 if onset_proc.poll() is None:
@@ -2801,10 +3061,26 @@ def step_6c_onset_dictation(
                         failures.append(
                             f"dictation #2 text mismatch: got={pasted2!r} expected={expected_sentence!r}"
                         )
+                    if d2.get("ok") and d2.get("sound_cues") != ["start", "stop"]:
+                        failures.append(
+                            f"dictation #2 expected sound cues ['start', 'stop'], got {d2.get('sound_cues')}"
+                        )
 
                 # 5b. The tray menu lists the dictations and copies the one chosen.
                 if onset_proc.poll() is None:
                     check_recent_menu(onset_win_pid=onset_win_pid, home_unix=raw_home, log_path=raw_log_path)
+
+                # 5c. Tray Mode submenu, switches, cancelled sound cue, and sounds-off dictation.
+                if onset_proc.poll() is None:
+                    check_settings_menu_and_sounds(
+                        onset_proc=onset_proc,
+                        onset_win_pid=onset_win_pid,
+                        home_unix=raw_home,
+                        log_path=raw_log_path,
+                        target_hwnd=target_hwnd,
+                        target_edit_hwnd=target_edit_hwnd,
+                        target_win_pid=target_win_pid,
+                    )
 
                 # Dump complete inflect.log and history.json from raw run before closing.
                 append_log(logs, "Raw run full inflect.log", read_log_text(raw_log_path))
@@ -2935,7 +3211,8 @@ def step_6c_onset_dictation(
     caveat_line = (
         "Wine is not Windows: this run used SendInput with INFLECT_HOTKEY_ACCEPT_INJECTED=1 "
         "(not real hardware keystrokes), INFLECT_AUDIO_WAV (not a real microphone), openbox with no "
-        "system tray, and a custom Win32 EDIT target (not real Windows desktop applications)."
+        "system tray, a custom Win32 EDIT target (not real Windows desktop applications), and cannot "
+        "prove a sound is heard (only that cues were logged and handed to PlaySoundW)."
     )
     append_log(logs, "Wine caveats", caveat_line)
 
