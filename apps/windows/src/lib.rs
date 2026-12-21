@@ -10,6 +10,8 @@ pub mod settings_menu;
 pub mod sounds;
 mod text;
 pub mod tray_model;
+pub mod update_model;
+pub mod updater;
 
 pub use draw::{draw, draw_pitch_icon};
 pub use inflect_core::{PermissionKind, RecordingTrigger};
@@ -87,6 +89,8 @@ mod sign_in;
 #[cfg(windows)]
 mod tray;
 #[cfg(windows)]
+mod update_work;
+#[cfg(windows)]
 mod win_sounds;
 #[cfg(windows)]
 mod window;
@@ -95,3 +99,6 @@ mod window;
 pub use app::run as run_app;
 #[cfg(windows)]
 pub use window::RecordingBar;
+/// For `examples/update-check.rs` only.
+#[cfg(all(windows, feature = "test-updates"))]
+pub use {app::run_with as run_app_with, update_work::UpdateSource};

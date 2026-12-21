@@ -1,7 +1,7 @@
 use crate::{
     ALLOWED_ASSET_URL_PREFIX, CheckOutcome, RELEASE_PUBLIC_KEY_B64, REPO_RELEASES_URL, UpdateError,
     UpdatePolicy, check_for_update_with_policy, decode_verifying_key, download_update_with_policy,
-    encode_signature, generate_keypair, sign_bytes, verify_staged,
+    encode_signature, generate_keypair, remove_stale_staged_files, sign_bytes, verify_staged,
 };
 use inflect_core::{BuildChannel, BuildInfo, UpdateChannel};
 use sha2::{Digest, Sha256};
@@ -1420,4 +1420,44 @@ fn start_server_with(
         },
         base_url,
     )
+}
+
+// Failure modes covered: the installer of the update that now runs stays for ever; a download that
+// a quit cut short stays for ever; a newer update already downloaded is thrown away and fetched
+// again; files the updater did not make are deleted.
+#[test]
+fn stale_staged_files_go_and_a_newer_update_stays() {
+    let dir = TempDir::new().unwrap();
+    let staging = dir.path().join("staging");
+    fs::create_dir_all(staging.join("202612010000-folder")).unwrap();
+    for name in [
+        "202612010000-Onset-Setup-0.1.0.exe",
+        "202612150000-Onset-Setup-0.2.0.exe",
+        "202612200000-Onset-Setup-0.3.0.exe",
+        "202612200000-Onset-Setup-0.3.0.exe.part.4711.0",
+        "notes.txt",
+    ] {
+        fs::write(staging.join(name), name).unwrap();
+    }
+
+    remove_stale_staged_files(&staging, current_build(202612150000, BuildChannel::Stable));
+    // A folder that is not there is not an error.
+    remove_stale_staged_files(
+        &dir.path().join("none"),
+        current_build(202612150000, BuildChannel::Stable),
+    );
+
+    let mut left: Vec<String> = fs::read_dir(&staging)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(
+        left,
+        [
+            "202612010000-folder",
+            "202612200000-Onset-Setup-0.3.0.exe",
+            "notes.txt"
+        ]
+    );
 }

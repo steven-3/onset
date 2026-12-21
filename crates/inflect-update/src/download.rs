@@ -160,6 +160,29 @@ pub fn verify_staged(staged: &StagedUpdate) -> Result<()> {
     Ok(())
 }
 
+/// Removes the staged files `current` has no use for: updates it already is or is newer than,
+/// and downloads that stopped half way. A newer update stays, so the next check need not fetch it
+/// again. Call it before the first check, never while a download runs.
+pub fn remove_stale_staged_files(staging_dir: &Path, current: BuildInfo) {
+    let Ok(entries) = fs::read_dir(staging_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        // Staged files are named `<build>-<asset>`, and downloads `<build>-<asset>.part.<n>.<n>`.
+        let Some((build, asset)) = name.to_str().and_then(|name| name.split_once('-')) else {
+            continue;
+        };
+        let Ok(build) = build.parse::<u64>() else {
+            continue;
+        };
+        let path = entry.path();
+        if (build <= current.build || asset.contains(".part.")) && path.is_file() {
+            let _ = remove_file_retrying(&path);
+        }
+    }
+}
+
 fn staged_from(
     update: &AvailableUpdate,
     asset_path: PathBuf,

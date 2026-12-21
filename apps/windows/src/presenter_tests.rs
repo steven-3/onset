@@ -1281,3 +1281,44 @@ fn the_menu_takes_the_read_mode_and_settings_are_not_editable_during_a_dictation
     );
     assert!(p.settings_editable() && mode_enabled(&p));
 }
+
+// Failure modes: while setup closes Onset, the menu or a retry turns the shortcut back on, and a
+// dictation that starts then is cut off; a setting changed then is lost; the menu says "Ready".
+// When setup did not close Onset, the shortcut stays off, or a pause ends.
+#[test]
+fn installing_an_update_leaves_the_shortcut_alone_until_it_ends() {
+    let at = Duration::from_secs(1);
+    let pause_enabled = |p: &AppPresenter| {
+        p.tray_snapshot().menu.iter().any(|item| {
+            matches!(
+                item,
+                TrayMenuItem::Action {
+                    command: TrayCommand::Pause | TrayCommand::Resume,
+                    enabled: true,
+                    ..
+                }
+            )
+        })
+    };
+    let mut p = ready_presenter();
+    assert!(pause_enabled(&p) && p.settings_editable());
+    p.handle(AppEvent::UpdateInstalling, at);
+    assert!(!pause_enabled(&p) && !p.settings_editable());
+    assert_eq!(p.tray_snapshot().status_label, "Installing update…");
+
+    let ended = p.handle(AppEvent::UpdateNotInstalled, at);
+    assert!(ended.retry_hotkey_arm);
+    assert!(pause_enabled(&p) && p.settings_editable());
+    assert_eq!(p.tray_snapshot().status_label, "Ready");
+
+    p.handle(AppEvent::Paused, at);
+    p.handle(AppEvent::UpdateInstalling, at);
+    let ended = p.handle(AppEvent::UpdateNotInstalled, at);
+    assert!(!ended.retry_hotkey_arm);
+    assert!(p.is_paused());
+
+    let failed = p.handle(AppEvent::HotkeyArmFailed("hook busy".to_owned()), at);
+    let retry = timer_set_id(&failed, AppTimer::HotkeyRetry);
+    let installing = p.handle(AppEvent::UpdateInstalling, at);
+    assert!(installing.timers.contains(&TimerAction::Cancel(retry)));
+}

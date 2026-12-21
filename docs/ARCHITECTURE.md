@@ -289,6 +289,19 @@ The Windows app draws the `Settings` submenu of its tray menu from the same cata
 - **`SettingKind::Shortcut`**: a disabled line with the shortcut in Windows key names. Windows has no way to record one yet.
 - **`launch_at_login`**: the item shows and changes the `HKCU\...\Run` value, which setup writes too, and reads Windows' own switch for it (`sign_in.rs`). `Settings::launch_at_login` is not used on Windows.
 
+### Updates in the Windows app
+
+`apps/windows/src/updater.rs` runs one thread that checks, downloads and starts setup. The window thread reads its state as the menu opens and leaves requests; it never waits for the thread, and neither does quitting. `update_model.rs` decides when a check may start and what the menu says, `update_work.rs` has the network, the files and Win32.
+
+"Restart to update" goes in this order, and any failure leaves Onset running and says why in the menu:
+
+1. Open the downloaded setup program so that nobody can write, replace or delete it, then `verify_staged`.
+2. `Engine::stop_if_nothing_waits`: with no dictation in progress, transcribed in the background or unsaved, the shortcut goes off, so none can start.
+3. Start setup with `/S` and let go of the file. Setup unpacks, asks Onset to quit, replaces it and starts the new one. An upgrade keeps the sign-in choice.
+4. When setup ends and Onset still runs, turn the shortcut back on.
+
+`examples/update-check.rs` is the whole app with a throwaway key and a feed in a folder. Only the `test-updates` feature builds it, and nothing that ships enables that feature.
+
 ## Latency and resource budget
 
 | Metric | Target | Measured | Conditions |

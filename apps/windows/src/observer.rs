@@ -133,6 +133,7 @@ pub struct WindowObserver {
     mailbox: Arc<UiMailbox>,
     now: Box<dyn Fn() -> Duration + Send + Sync>,
     was_recording: AtomicBool,
+    dictating: Arc<AtomicBool>,
     level_limiter: Mutex<LevelRateLimiter>,
     /// Locked on the engine's observer thread only.
     sounds: Mutex<RecordingSounds>,
@@ -153,11 +154,18 @@ impl WindowObserver {
             mailbox,
             now: Box::new(now),
             was_recording: AtomicBool::new(false),
+            dictating: Arc::default(),
             level_limiter: Mutex::new(LevelRateLimiter::new()),
             sounds: Mutex::new(RecordingSounds::default()),
             sounds_enabled: AtomicBool::new(sounds_enabled),
             play: Box::new(play),
         }
+    }
+
+    /// Whether a dictation is recorded, transcribed, rewritten or delivered, for the updater to
+    /// read without waiting for anyone.
+    pub fn dictating(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.dictating)
     }
 
     /// Applies `Settings::sounds` from the next cue on, also in the middle of a recording.
@@ -188,6 +196,16 @@ impl EngineObserver for WindowObserver {
                 .unwrap_or_else(|e| e.into_inner())
                 .reset();
         }
+        self.dictating.store(
+            matches!(
+                status,
+                EngineStatus::Recording { .. }
+                    | EngineStatus::Transcribing
+                    | EngineStatus::Polishing
+                    | EngineStatus::Delivering
+            ),
+            Ordering::Release,
+        );
         let at = (self.now)();
         self.sound(RecordingSoundEvent::from(&status), at);
         self.mailbox.push(QueuedEvent {
@@ -620,5 +638,24 @@ mod tests {
         assert!(menu.open_menu);
         assert_eq!(menu.menu_trigger, Some(kb_trigger));
         assert!(!signals.has_pending(true));
+    }
+
+    // Failure mode: the updater downloads or closes Onset while a dictation is worked on.
+    #[test]
+    fn a_dictation_counts_from_the_key_press_to_the_delivery() {
+        let observer = silent_observer(&Arc::new(UiMailbox::with_waker(|_| true)));
+        let dictating = observer.dictating();
+        for (status, expected) in [
+            (EngineStatus::Ready, false),
+            (RECORDING, true),
+            (EngineStatus::Transcribing, true),
+            (EngineStatus::Polishing, true),
+            (EngineStatus::Delivering, true),
+            (EngineStatus::LoadingModel(ModelId::new("m")), false),
+            (EngineStatus::Ready, false),
+        ] {
+            observer.on_status_changed(status.clone());
+            assert_eq!(dictating.load(Ordering::Acquire), expected, "{status:?}");
+        }
     }
 }

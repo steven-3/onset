@@ -216,7 +216,10 @@ pub const fn decide_post_menu_focus(
     if !host_still_foreground {
         return PostMenuFocusAction::None;
     }
-    if matches!(chosen, Some(TrayCommand::Quit | TrayCommand::OpenLogFolder)) {
+    if matches!(
+        chosen,
+        Some(TrayCommand::Quit | TrayCommand::OpenLogFolder | TrayCommand::OpenReleases)
+    ) {
         return PostMenuFocusAction::None;
     }
     if matches!(source, TrayTriggerSource::Keyboard) && chosen.is_none() {
@@ -366,6 +369,9 @@ pub enum TrayCommand {
     SelectMode(usize),
     /// Make the change at this place in the changes the Settings submenu was built with.
     ChangeSetting(usize),
+    CheckForUpdates,
+    RestartToUpdate,
+    OpenReleases,
     OpenLogFolder,
     Quit,
     /// Copy the words of the recent dictation at this place in the list the menu was built from.
@@ -380,6 +386,9 @@ const IDM_OPEN_LOG_FOLDER: usize = 1003;
 const IDM_QUIT: usize = 1004;
 const IDM_STOP_DICTATION: usize = 1005;
 const IDM_RESUME: usize = 1006;
+const IDM_CHECK_FOR_UPDATES: usize = 1007;
+const IDM_RESTART_TO_UPDATE: usize = 1008;
+const IDM_OPEN_RELEASES: usize = 1009;
 /// The newest recent dictation's id. The next places in the list take the ids after it.
 const IDM_COPY_DICTATION_FIRST: usize = 1101;
 /// The first mode item's id. Subsequent modes take the ids after it, up to `MAX_MENU_MODES`.
@@ -395,6 +404,9 @@ pub fn tray_menu_id(command: TrayCommand) -> usize {
         TrayCommand::Resume => IDM_RESUME,
         TrayCommand::SelectMode(slot) => IDM_SELECT_MODE_FIRST + slot,
         TrayCommand::ChangeSetting(slot) => IDM_CHANGE_SETTING_FIRST + slot,
+        TrayCommand::CheckForUpdates => IDM_CHECK_FOR_UPDATES,
+        TrayCommand::RestartToUpdate => IDM_RESTART_TO_UPDATE,
+        TrayCommand::OpenReleases => IDM_OPEN_RELEASES,
         TrayCommand::OpenLogFolder => IDM_OPEN_LOG_FOLDER,
         TrayCommand::Quit => IDM_QUIT,
         TrayCommand::CopyDictation(slot) => IDM_COPY_DICTATION_FIRST + slot,
@@ -408,6 +420,9 @@ pub fn tray_menu_command(id: usize) -> Option<TrayCommand> {
         IDM_STOP_DICTATION => Some(TrayCommand::StopDictation),
         IDM_PAUSE => Some(TrayCommand::Pause),
         IDM_RESUME => Some(TrayCommand::Resume),
+        IDM_CHECK_FOR_UPDATES => Some(TrayCommand::CheckForUpdates),
+        IDM_RESTART_TO_UPDATE => Some(TrayCommand::RestartToUpdate),
+        IDM_OPEN_RELEASES => Some(TrayCommand::OpenReleases),
         IDM_OPEN_LOG_FOLDER => Some(TrayCommand::OpenLogFolder),
         IDM_QUIT => Some(TrayCommand::Quit),
         _ => id
@@ -494,6 +509,8 @@ pub struct TrayStatusContext {
     pub bar_error: Option<String>,
     /// Whether a dictation is currently recording, transcribing, rewriting, or delivering.
     pub session_in_progress: bool,
+    /// Setup is being started, and closes Onset. The shortcut is off or about to be.
+    pub installing: bool,
     /// Mode list and selected mode shown in the tray menu.
     pub menu_settings: MenuSettings,
 }
@@ -563,6 +580,7 @@ pub fn tray_status_label(ctx: &TrayStatusContext) -> String {
     }
     match &ctx.engine_status {
         None => "Starting…".to_owned(),
+        Some(EngineStatus::Ready) if ctx.installing => "Installing update…".to_owned(),
         Some(EngineStatus::Ready) => "Ready".to_owned(),
         Some(EngineStatus::NoModel) => "No speech model".to_owned(),
         Some(EngineStatus::NeedsPermission(PermissionKind::Microphone)) => {
@@ -593,9 +611,9 @@ pub fn tray_tooltip(status_label: &str) -> String {
 }
 
 /// Whether the menu may change the engine's settings. Not during a dictation: a save on the engine
-/// thread would hold it up.
+/// thread would hold it up. Not while setup starts either, which would cut the save off.
 pub fn settings_editable(ctx: &TrayStatusContext) -> bool {
-    ctx.engine_available && !ctx.starting && !ctx.session_in_progress
+    ctx.engine_available && !ctx.starting && !ctx.installing && !ctx.session_in_progress
 }
 
 /// Build the native Windows tray popup menu in sentence case.
@@ -640,7 +658,7 @@ pub fn build_tray_menu(ctx: &TrayStatusContext) -> Vec<TrayMenuItem> {
     items.push(TrayMenuItem::Action {
         command: pause_command,
         label: pause_label,
-        enabled: ctx.engine_available && !ctx.starting,
+        enabled: ctx.engine_available && !ctx.starting && !ctx.installing,
     });
     items.push(TrayMenuItem::Submenu {
         label: MODE_SUBMENU_LABEL.to_owned(),
@@ -662,7 +680,8 @@ pub fn build_tray_menu(ctx: &TrayStatusContext) -> Vec<TrayMenuItem> {
 }
 
 /// `menu` with the parts read as it opens: the recent dictations under the status line, set off
-/// from the actions below, and `settings` under Mode, above "Open log folder".
+/// from the actions below, and `settings`, the Settings submenu and what there is to say about
+/// updates, under Mode, above "Open log folder".
 pub fn tray_menu_as_it_opens(
     menu: &[TrayMenuItem],
     recent: Vec<TrayMenuItem>,
@@ -917,6 +936,7 @@ mod tests {
             last_error: None,
             bar_error: None,
             session_in_progress: false,
+            installing: false,
             menu_settings: MenuSettings::default(),
         }
     }
@@ -967,6 +987,9 @@ mod tests {
             TrayCommand::StopDictation,
             TrayCommand::Pause,
             TrayCommand::Resume,
+            TrayCommand::CheckForUpdates,
+            TrayCommand::RestartToUpdate,
+            TrayCommand::OpenReleases,
             TrayCommand::OpenLogFolder,
             TrayCommand::Quit,
         ];

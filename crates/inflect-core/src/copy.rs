@@ -26,6 +26,31 @@ pub const HISTORY_OFF: &str = "History is off";
 pub const HISTORY_EMPTY_PASTE: &str = "Your first dictation will appear here.";
 pub const HISTORY_EMPTY_COPY: &str = "Dictations will be copied to the clipboard.";
 
+pub const UPDATE_CHECK: &str = "Check for updates";
+pub const UPDATE_CHECKING: &str = "Checking for updates…";
+pub const UPDATE_UP_TO_DATE: &str = "Up to date.";
+pub const UPDATE_READY: &str = "Update ready";
+pub const UPDATE_RESTART: &str = "Restart to update";
+pub const UPDATE_NEWER_FORMAT: &str =
+    "This update uses a newer format. Download it from GitHub Releases.";
+pub const UPDATE_OPEN_RELEASES: &str = "Open Releases";
+
+pub fn update_downloading(version: &str) -> String {
+    format!("Downloading {version}…")
+}
+
+pub fn update_ready(version: &str) -> String {
+    format!("{UPDATE_READY}: {version}")
+}
+
+pub fn update_installing(version: &str) -> String {
+    format!("Installing {version}…")
+}
+
+pub fn update_check_failed(reason: &str) -> String {
+    format!("Could not check: {reason}")
+}
+
 /// One-line description for each mode kind, shown in mode lists and pickers.
 pub fn mode_summary(kind: &ModeKind) -> &str {
     match kind {

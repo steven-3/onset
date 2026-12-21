@@ -7,6 +7,7 @@ use crate::tray_model::{
     SingleInstanceOutcome, TRAY_WINDOW_CLASS, classify_mutex_result, classify_relaunch_step,
     format_shell_log_line, merge_error_mode, theme_from_light_dword,
 };
+use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::windows::ffi::OsStrExt;
@@ -322,12 +323,17 @@ pub fn read_windows_themes() -> (Theme, Theme) {
 /// Ensure the log directory exists and open it in File Explorer.
 pub fn open_folder_in_explorer(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)?;
-    let target: Vec<u16> = dir
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    // SAFETY: Valid NUL-terminated UTF-16 verb and directory path.
+    shell_open(dir.as_os_str(), "log folder")
+}
+
+/// Opens `url` in the default browser.
+pub fn open_page(url: &str) -> io::Result<()> {
+    shell_open(OsStr::new(url), "releases page")
+}
+
+fn shell_open(target: &OsStr, what: &str) -> io::Result<()> {
+    let target: Vec<u16> = target.encode_wide().chain(std::iter::once(0)).collect();
+    // SAFETY: Valid NUL-terminated UTF-16 verb and target.
     let rc = unsafe {
         ShellExecuteW(
             ptr::null_mut(),
@@ -342,7 +348,7 @@ pub fn open_folder_in_explorer(dir: &Path) -> io::Result<()> {
         Ok(())
     } else {
         Err(io::Error::other(format!(
-            "Could not open log folder (code {rc})"
+            "Could not open {what} (code {rc})"
         )))
     }
 }

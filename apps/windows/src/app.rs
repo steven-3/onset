@@ -10,7 +10,7 @@ use crate::presenter::{
 use crate::process::{
     InstanceAcquire, SHOW_EXISTING_ACK, acquire_or_notify_existing, append_shell_log,
     disable_power_throttling, enable_per_monitor_dpi_v2, install_panic_hook,
-    open_folder_in_explorer, read_windows_themes, suppress_error_dialogs, to_wide,
+    open_folder_in_explorer, open_page, read_windows_themes, suppress_error_dialogs, to_wide,
 };
 use crate::recent::{RecentList, menu_read_wait, recent_menu_items, text_to_copy};
 use crate::recent_source::{EngineRecentSource, copy_to_clipboard};
@@ -23,14 +23,18 @@ use crate::sign_in::{CurrentUserRunValue, this_exe_path};
 use crate::sounds::SoundWorker;
 use crate::tray::{TrayIcon, WM_TRAY_CALLBACK, format_local_time, show_popup_menu};
 use crate::tray_model::{
-    SHOW_EXISTING_MESSAGE_NAME, TRAY_WINDOW_CLASS, TrayCommand, TrayMenuTrigger,
+    SHOW_EXISTING_MESSAGE_NAME, TRAY_WINDOW_CLASS, TrayCommand, TrayMenuItem, TrayMenuTrigger,
     classify_tray_trigger, set_start_at_sign_in, start_at_sign_in_checked, tray_menu_as_it_opens,
     windows_hotkey_label,
 };
+use crate::update_model::{INITIAL_DELAY, update_menu_items};
+use crate::update_work::{UpdateSource, WindowsUpdateWork};
+use crate::updater::Updater;
 use crate::win_sounds::spawn_windows_sound_worker;
 use crate::{BarState, RecordingBar, Theme};
 use inflect_core::{DataPaths, EngineObserver, HotkeyArmState, SettingValue, Settings};
 use inflect_engine::{Engine, LogMode};
+use inflect_update::REPO_RELEASES_URL;
 use std::collections::VecDeque;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -336,6 +340,7 @@ struct AppHost {
     recent: Option<MenuReader<RecentList>>,
     microphones: Option<MenuReader<ListRead>>,
     speech_models: Option<MenuReader<ListRead>>,
+    updater: Option<Updater>,
     /// The engine's settings when it was last asked, for the menu during a dictation.
     settings: Settings,
     logs_dir: Option<PathBuf>,
@@ -573,16 +578,24 @@ impl AppHost {
             start_at_sign_in,
             lists: &lists,
         });
+        let mut middle = vec![settings_menu.item.clone()];
+        // Setup has read whether Onset starts at sign-in, and writes that back.
+        if self.presenter.is_installing()
+            && let [TrayMenuItem::Submenu { enabled, .. }] = middle.as_mut_slice()
+        {
+            *enabled = false;
+        }
+        if let Some(updater) = &self.updater {
+            middle.push(TrayMenuItem::Separator);
+            middle.extend(update_menu_items(&updater.state(), dictating));
+        }
         let chosen = {
             let _pending_guard = MenuPendingGuard(&self.tray_window);
             let recent_items = recent.as_ref().map_or_else(Vec::new, |list| {
                 recent_menu_items(list.as_ref(), dictating, &format_local_time)
             });
-            let items = tray_menu_as_it_opens(
-                &self.presenter.tray_snapshot().menu,
-                recent_items,
-                vec![settings_menu.item.clone()],
-            );
+            let items =
+                tray_menu_as_it_opens(&self.presenter.tray_snapshot().menu, recent_items, middle);
             show_popup_menu(self.tray_window.hwnd(), &items, trigger)
         };
         if chosen == Some(TrayCommand::Quit) {
@@ -617,6 +630,16 @@ impl AppHost {
                 if let Some(change) = settings_menu.change_at(slot) {
                     self.change_setting(change);
                 }
+            }
+            TrayCommand::CheckForUpdates => {
+                if let Some(updater) = &self.updater {
+                    updater.check_now();
+                }
+            }
+            TrayCommand::RestartToUpdate => self.restart_to_update(),
+            TrayCommand::OpenReleases => {
+                self.open_releases();
+                self.process_pending_signals(false);
             }
             TrayCommand::OpenLogFolder => {
                 self.open_log_folder();
@@ -666,7 +689,37 @@ impl AppHost {
             },
             now,
         );
+        if let Some(updater) = &self.updater {
+            updater.settings_changed(settings.updates);
+        }
         self.settings = settings;
+    }
+
+    /// Asked after the catch-up above: a dictation that started while the menu was open wins.
+    fn restart_to_update(&mut self) {
+        if self.presenter.is_session_in_progress() {
+            return;
+        }
+        if self
+            .updater
+            .as_ref()
+            .is_some_and(Updater::restart_to_update)
+        {
+            let now = self.origin.elapsed();
+            self.dispatch_event(AppEvent::UpdateInstalling, now);
+        }
+    }
+
+    fn open_releases(&mut self) {
+        if self.presenter.is_session_in_progress() {
+            return;
+        }
+        if let Err(err) = open_page(REPO_RELEASES_URL) {
+            let msg = err.to_string();
+            append_shell_log(self.logs_dir.as_deref(), "action", &msg);
+            let now = self.origin.elapsed();
+            self.dispatch_event(AppEvent::ActionError(msg), now);
+        }
     }
 
     /// Changes one setting of the running engine, which saves it. Asked after the catch-up above:
@@ -846,6 +899,10 @@ impl AppHost {
 
 /// Entry point for `Onset.exe`.
 pub fn run() -> ExitCode {
+    run_with(UpdateSource::shipped())
+}
+
+pub fn run_with(updates: UpdateSource) -> ExitCode {
     // 1. Process-wide hardening before anything can load DLLs, create windows, or start a helper.
     suppress_error_dialogs();
     disable_power_throttling();
@@ -877,6 +934,7 @@ pub fn run() -> ExitCode {
             logs_dir.clone(),
             Arc::clone(&mailbox),
             Arc::clone(&shutdown),
+            updates,
         )
     }));
     shutdown.begin_shutdown();
@@ -940,6 +998,7 @@ fn run_inner(
     logs_dir: Option<PathBuf>,
     mailbox: Arc<UiMailbox>,
     shutdown: Arc<ShutdownController>,
+    updates: UpdateSource,
 ) -> io::Result<()> {
     let origin = Instant::now();
     let signals = Arc::new(HostSignals::default());
@@ -1053,6 +1112,7 @@ fn run_inner(
         recent: None,
         microphones: None,
         speech_models: None,
+        updater: None,
         settings: Settings::default(),
         logs_dir,
         presenter,
@@ -1089,6 +1149,26 @@ fn run_inner(
             host.microphones = start_reader("inflect-mics", Microphones, logs_dir);
             let models = SpeechModels::new(engine.paths().clone());
             host.speech_models = start_reader("inflect-models", models, logs_dir);
+            let build = updates.build;
+            let work = WindowsUpdateWork {
+                source: updates,
+                engine: engine.clone(),
+                dictating: observer.dictating(),
+                mailbox: Arc::clone(&host.mailbox),
+                shutdown: Arc::clone(&host.shutdown),
+                origin,
+            };
+            host.updater = match Updater::spawn(work, build, settings.updates, INITIAL_DELAY) {
+                Ok(updater) => Some(updater),
+                Err(err) => {
+                    append_shell_log(
+                        logs_dir,
+                        "update",
+                        &format!("Could not start the update thread: {err}"),
+                    );
+                    None
+                }
+            };
             host.observer = Some(observer);
             host._sound_worker = sound_worker;
             host.engine = Some(engine);

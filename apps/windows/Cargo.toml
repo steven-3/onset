@@ -5,17 +5,29 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# For `examples/update-check.rs` only: updates signed by another key, from another feed.
+# Nothing that ships may enable this feature.
+test-updates = ["inflect-update/test-keys"]
+
 [[bin]]
 name = "Onset"
 path = "src/main.rs"
 
+[[example]]
+name = "update-check"
+required-features = ["test-updates"]
+
 [dependencies]
 inflect-core.workspace = true
 inflect-engine.workspace = true
+inflect-update.workspace = true
 tiny-skia = { version = "0.12.0", default-features = false, features = ["std", "simd"] }
 ttf-parser = { version = "0.25.1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
+serde_json.workspace = true
+sha2 = "0.11"
 tiny-skia = { version = "0.12.0", features = ["png-format"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -27,6 +39,8 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Globalization",
     "Win32_Graphics_Gdi",
     "Win32_Media_Audio",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_LibraryLoader",
     "Win32_Security",

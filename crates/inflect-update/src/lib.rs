@@ -9,7 +9,10 @@ pub use check::{
     AvailableUpdate, CheckOutcome, UpdatePolicy, check_for_update, check_for_update_with_policy,
     current_platform, feed_url_for_channel,
 };
-pub use download::{StagedUpdate, download_update, download_update_with_policy, verify_staged};
+pub use download::{
+    StagedUpdate, download_update, download_update_with_policy, remove_stale_staged_files,
+    verify_staged,
+};
 pub use manifest::{
     Asset, Manifest, SUPPORTED_SCHEMA, decode_signature, decode_signing_key, decode_verifying_key,
     encode_signature, encode_signing_key, encode_verifying_key, generate_keypair, sign_bytes,

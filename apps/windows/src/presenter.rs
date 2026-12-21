@@ -120,6 +120,10 @@ pub enum AppEvent {
         menu: MenuSettings,
         paste_at_cursor: bool,
     },
+    /// "Restart to update" was chosen.
+    UpdateInstalling,
+    /// Onset still runs. The shortcut may be off.
+    UpdateNotInstalled,
     TimerFired(TimerId),
     TimerSetupFailed(TimerId),
 }
@@ -184,6 +188,7 @@ pub struct AppPresenter {
     last_error: Option<String>,
     delivery_warning: Option<String>,
     bar_error: Option<String>,
+    installing: bool,
     /// Latest mode list and active mode for the tray menu.
     menu_settings: MenuSettings,
 
@@ -226,6 +231,7 @@ impl AppPresenter {
             last_error: None,
             bar_error: None,
             session_in_progress: false,
+            installing: false,
             menu_settings: MenuSettings::default(),
         };
         let last_tray = build_tray_snapshot(&initial_ctx);
@@ -243,6 +249,7 @@ impl AppPresenter {
             last_error: None,
             delivery_warning: None,
             bar_error: None,
+            installing: false,
             menu_settings: MenuSettings::default(),
             visible_bar: None,
             recording_trigger: None,
@@ -279,6 +286,11 @@ impl AppPresenter {
     /// Whether the menu may change the engine's settings now.
     pub fn settings_editable(&self) -> bool {
         settings_editable(&self.tray_context())
+    }
+
+    /// Whether setup is being started.
+    pub fn is_installing(&self) -> bool {
+        self.installing
     }
 
     pub fn is_paused(&self) -> bool {
@@ -445,6 +457,16 @@ impl AppPresenter {
                 self.menu_settings = menu;
                 self.paste_at_cursor = paste_at_cursor;
             }
+            AppEvent::UpdateInstalling => {
+                self.installing = true;
+                // Nothing may turn the shortcut on again behind setup.
+                self.cancel_hotkey_retry(&mut effects);
+            }
+            AppEvent::UpdateNotInstalled => {
+                self.installing = false;
+                self.hotkey_retry_attempt = 0;
+                effects.retry_hotkey_arm = !self.paused;
+            }
             AppEvent::TimerFired(id) => {
                 let may_affect_tray = self.handle_timer(id, now, &mut effects);
                 if !may_affect_tray {
@@ -498,6 +520,7 @@ impl AppPresenter {
             last_error: self.last_error.clone(),
             bar_error: self.bar_error.clone(),
             session_in_progress: self.is_session_in_progress(),
+            installing: self.installing,
             menu_settings: self.menu_settings.clone(),
         }
     }
