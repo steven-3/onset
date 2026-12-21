@@ -1,6 +1,14 @@
 use crate::Theme;
-use crate::recent::RECENT_COUNT;
+use crate::first_run::problem_line;
+use crate::model_setup::{ModelRole, ModelState, ModelStates};
+use crate::recent::{RECENT_COUNT, escape_mnemonics};
 use crate::settings_menu::{MAX_MENU_MODES, MAX_SETTING_CHANGES, MODE_SUBMENU_LABEL, MenuSettings};
+use inflect_core::copy::{
+    MODEL_CANCEL_DOWNLOAD, MODEL_NOT_CHOSEN, MODEL_REWRITE_CHECKING, MODEL_REWRITE_CONNECTING,
+    MODEL_SPEECH_CHECKING, MODEL_SPEECH_CONNECTING, STATUS_NO_SPEECH_MODEL, STATUS_READY,
+    model_rewrite_download, model_rewrite_downloading, model_speech_download,
+    model_speech_downloading,
+};
 use inflect_core::{EngineStatus, HotkeyBinding, Modifier, PermissionKind};
 use std::fmt;
 use std::io;
@@ -26,6 +34,17 @@ pub const TRAY_TIP_MAX_UTF16: usize = 128;
 
 /// `SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX`.
 pub const SUPPRESSED_ERROR_MODE_FLAGS: u32 = 0x0001 | 0x0002;
+
+/// The menu item that opens Windows' own page for it.
+pub const OPEN_MICROPHONE_SETTINGS: &str = "Open microphone settings";
+
+const MICROPHONE_ACCESS_OFF: &str = "Microphone access is off";
+
+/// The name Windows 10 and 11 give the switch on that page that Onset needs.
+const MICROPHONE_SWITCH: &str = "Turn on \"Let desktop apps access your microphone\"";
+
+/// The bar when Windows does not let Onset have the microphone.
+pub const MICROPHONE_OFF: &str = "Microphone is off: click the Onset icon";
 
 /// Win32 `ERROR_ALREADY_EXISTS`.
 pub const ERROR_ALREADY_EXISTS_CODE: u32 = 183;
@@ -218,7 +237,14 @@ pub const fn decide_post_menu_focus(
     }
     if matches!(
         chosen,
-        Some(TrayCommand::Quit | TrayCommand::OpenLogFolder | TrayCommand::OpenReleases)
+        Some(
+            TrayCommand::Quit
+                | TrayCommand::OpenLogFolder
+                | TrayCommand::OpenReleases
+                // This one is followed by a dialog.
+                | TrayCommand::DownloadModel(ModelRole::Rewrite)
+                | TrayCommand::OpenMicrophoneSettings
+        )
     ) {
         return PostMenuFocusAction::None;
     }
@@ -373,6 +399,10 @@ pub enum TrayCommand {
     RestartToUpdate,
     OpenReleases,
     OpenLogFolder,
+    /// Start the download of this model.
+    DownloadModel(ModelRole),
+    CancelDownload(ModelRole),
+    OpenMicrophoneSettings,
     Quit,
     /// Copy the words of the recent dictation at this place in the list the menu was built from.
     CopyDictation(usize),
@@ -389,6 +419,11 @@ const IDM_RESUME: usize = 1006;
 const IDM_CHECK_FOR_UPDATES: usize = 1007;
 const IDM_RESTART_TO_UPDATE: usize = 1008;
 const IDM_OPEN_RELEASES: usize = 1009;
+const IDM_DOWNLOAD_SPEECH: usize = 1010;
+const IDM_DOWNLOAD_REWRITE: usize = 1011;
+const IDM_CANCEL_SPEECH: usize = 1012;
+const IDM_CANCEL_REWRITE: usize = 1013;
+const IDM_MICROPHONE_SETTINGS: usize = 1014;
 /// The newest recent dictation's id. The next places in the list take the ids after it.
 const IDM_COPY_DICTATION_FIRST: usize = 1101;
 /// The first mode item's id. Subsequent modes take the ids after it, up to `MAX_MENU_MODES`.
@@ -408,6 +443,11 @@ pub fn tray_menu_id(command: TrayCommand) -> usize {
         TrayCommand::RestartToUpdate => IDM_RESTART_TO_UPDATE,
         TrayCommand::OpenReleases => IDM_OPEN_RELEASES,
         TrayCommand::OpenLogFolder => IDM_OPEN_LOG_FOLDER,
+        TrayCommand::DownloadModel(ModelRole::Speech) => IDM_DOWNLOAD_SPEECH,
+        TrayCommand::DownloadModel(ModelRole::Rewrite) => IDM_DOWNLOAD_REWRITE,
+        TrayCommand::CancelDownload(ModelRole::Speech) => IDM_CANCEL_SPEECH,
+        TrayCommand::CancelDownload(ModelRole::Rewrite) => IDM_CANCEL_REWRITE,
+        TrayCommand::OpenMicrophoneSettings => IDM_MICROPHONE_SETTINGS,
         TrayCommand::Quit => IDM_QUIT,
         TrayCommand::CopyDictation(slot) => IDM_COPY_DICTATION_FIRST + slot,
     }
@@ -424,6 +464,11 @@ pub fn tray_menu_command(id: usize) -> Option<TrayCommand> {
         IDM_RESTART_TO_UPDATE => Some(TrayCommand::RestartToUpdate),
         IDM_OPEN_RELEASES => Some(TrayCommand::OpenReleases),
         IDM_OPEN_LOG_FOLDER => Some(TrayCommand::OpenLogFolder),
+        IDM_DOWNLOAD_SPEECH => Some(TrayCommand::DownloadModel(ModelRole::Speech)),
+        IDM_DOWNLOAD_REWRITE => Some(TrayCommand::DownloadModel(ModelRole::Rewrite)),
+        IDM_CANCEL_SPEECH => Some(TrayCommand::CancelDownload(ModelRole::Speech)),
+        IDM_CANCEL_REWRITE => Some(TrayCommand::CancelDownload(ModelRole::Rewrite)),
+        IDM_MICROPHONE_SETTINGS => Some(TrayCommand::OpenMicrophoneSettings),
         IDM_QUIT => Some(TrayCommand::Quit),
         _ => id
             .checked_sub(IDM_COPY_DICTATION_FIRST)
@@ -478,9 +523,9 @@ pub enum TrayMenuItem {
     },
     /// A disabled line inside the menu or a submenu.
     Note(String),
-    /// A recent dictation. `text` is the menu text as Win32 takes it: every `&` doubled, and a
-    /// tab before the status and time, which the menu aligns right.
-    Dictation {
+    /// An item whose text is made as the menu opens, such as a recent dictation. `text` is as
+    /// Win32 takes it: every `&` doubled, and a tab before what the menu aligns right.
+    Entry {
         command: TrayCommand,
         text: String,
         enabled: bool,
@@ -513,6 +558,9 @@ pub struct TrayStatusContext {
     pub installing: bool,
     /// Mode list and selected mode shown in the tray menu.
     pub menu_settings: MenuSettings,
+    pub models: ModelStates,
+    /// Windows did not let the last dictation have the microphone.
+    pub mic_blocked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -581,11 +629,22 @@ pub fn tray_status_label(ctx: &TrayStatusContext) -> String {
     match &ctx.engine_status {
         None => "Starting…".to_owned(),
         Some(EngineStatus::Ready) if ctx.installing => "Installing update…".to_owned(),
-        Some(EngineStatus::Ready) => "Ready".to_owned(),
-        Some(EngineStatus::NoModel) => "No speech model".to_owned(),
         Some(EngineStatus::NeedsPermission(PermissionKind::Microphone)) => {
-            "Microphone access is off".to_owned()
+            MICROPHONE_ACCESS_OFF.to_owned()
         }
+        Some(_) if mic_is_off(ctx) => MICROPHONE_ACCESS_OFF.to_owned(),
+        Some(EngineStatus::Ready) => match model_progress(ModelRole::Rewrite, ctx.models.rewrite) {
+            Some(progress) => format!("{STATUS_READY}. {progress}"),
+            None => STATUS_READY.to_owned(),
+        },
+        Some(EngineStatus::NoModel) => model_progress(ModelRole::Speech, ctx.models.speech)
+            .unwrap_or_else(|| {
+                if ctx.models.speech == ModelState::NotChosen {
+                    MODEL_NOT_CHOSEN.to_owned()
+                } else {
+                    STATUS_NO_SPEECH_MODEL.to_owned()
+                }
+            }),
         Some(EngineStatus::NeedsPermission(PermissionKind::Accessibility)) => {
             "Accessibility is off".to_owned()
         }
@@ -604,6 +663,83 @@ pub fn tray_status_label(ctx: &TrayStatusContext) -> String {
             }
         }
     }
+}
+
+/// Whether Windows keeps the microphone from Onset, as far as Onset knows.
+pub fn mic_is_off(ctx: &TrayStatusContext) -> bool {
+    match ctx.engine_status {
+        Some(EngineStatus::NeedsPermission(PermissionKind::Microphone)) => true,
+        Some(EngineStatus::Ready | EngineStatus::LoadingModel(_)) => ctx.mic_blocked,
+        _ => false,
+    }
+}
+
+/// How far the download of a model is. `None` when none runs.
+pub fn model_progress(role: ModelRole, state: ModelState) -> Option<String> {
+    let speech = role == ModelRole::Speech;
+    match state {
+        ModelState::Downloading(Some(percent)) if speech => Some(model_speech_downloading(percent)),
+        ModelState::Downloading(Some(percent)) => Some(model_rewrite_downloading(percent)),
+        ModelState::Downloading(None) if speech => Some(MODEL_SPEECH_CONNECTING.to_owned()),
+        ModelState::Downloading(None) => Some(MODEL_REWRITE_CONNECTING.to_owned()),
+        ModelState::Checking if speech => Some(MODEL_SPEECH_CHECKING.to_owned()),
+        ModelState::Checking => Some(MODEL_REWRITE_CHECKING.to_owned()),
+        _ => None,
+    }
+}
+
+/// The items that get a model, or stop getting it. `enabled` is `false` during a dictation. The
+/// caller says how far a running download is.
+pub fn model_items(role: ModelRole, models: &ModelStates, enabled: bool) -> Vec<TrayMenuItem> {
+    let (state, other, label) = match role {
+        ModelRole::Speech => (
+            models.speech,
+            models.rewrite,
+            model_speech_download(models.speech_bytes),
+        ),
+        ModelRole::Rewrite => (
+            models.rewrite,
+            models.speech,
+            model_rewrite_download(models.rewrite_bytes),
+        ),
+    };
+    match state {
+        ModelState::Missing(problem) => problem
+            .map(|problem| TrayMenuItem::Note(escape_mnemonics(&problem_line(problem))))
+            .into_iter()
+            .chain([TrayMenuItem::Entry {
+                command: TrayCommand::DownloadModel(role),
+                text: escape_mnemonics(&label),
+                // One download at a time.
+                enabled: enabled && !other.is_busy(),
+            }])
+            .collect(),
+        ModelState::Downloading(_) | ModelState::Checking => vec![TrayMenuItem::Entry {
+            command: TrayCommand::CancelDownload(role),
+            text: MODEL_CANCEL_DOWNLOAD.to_owned(),
+            enabled: true,
+        }],
+        ModelState::Unknown | ModelState::Installed | ModelState::NotChosen => Vec::new(),
+    }
+}
+
+/// What to do about a first dictation that cannot work yet, right under the status line.
+fn attention_items(ctx: &TrayStatusContext) -> Vec<TrayMenuItem> {
+    if !ctx.engine_available {
+        return Vec::new();
+    }
+    let mut items = Vec::new();
+    if mic_is_off(ctx) {
+        items.push(TrayMenuItem::Note(MICROPHONE_SWITCH.to_owned()));
+        items.push(TrayMenuItem::Entry {
+            command: TrayCommand::OpenMicrophoneSettings,
+            text: OPEN_MICROPHONE_SETTINGS.to_owned(),
+            enabled: true,
+        });
+    }
+    let enabled = !ctx.session_in_progress && !ctx.installing;
+    items.extend(model_items(ModelRole::Speech, &ctx.models, enabled));
+    items
 }
 
 pub fn tray_tooltip(status_label: &str) -> String {
@@ -647,6 +783,7 @@ pub fn build_tray_menu(ctx: &TrayStatusContext) -> Vec<TrayMenuItem> {
         .collect();
     let mut items = Vec::with_capacity(if recording_live { 8 } else { 7 });
     items.push(TrayMenuItem::Status(status));
+    items.extend(attention_items(ctx));
     items.push(TrayMenuItem::Separator);
     if recording_live {
         items.push(TrayMenuItem::Action {
@@ -938,6 +1075,8 @@ mod tests {
             session_in_progress: false,
             installing: false,
             menu_settings: MenuSettings::default(),
+            models: ModelStates::default(),
+            mic_blocked: false,
         }
     }
 
@@ -991,6 +1130,11 @@ mod tests {
             TrayCommand::RestartToUpdate,
             TrayCommand::OpenReleases,
             TrayCommand::OpenLogFolder,
+            TrayCommand::DownloadModel(ModelRole::Speech),
+            TrayCommand::DownloadModel(ModelRole::Rewrite),
+            TrayCommand::CancelDownload(ModelRole::Speech),
+            TrayCommand::CancelDownload(ModelRole::Rewrite),
+            TrayCommand::OpenMicrophoneSettings,
             TrayCommand::Quit,
         ];
         commands.extend((0..RECENT_COUNT).map(TrayCommand::CopyDictation));
@@ -1093,7 +1237,7 @@ mod tests {
     #[test]
     fn an_opened_menu_has_the_recent_part_under_the_status_line_and_settings_under_mode() {
         let recent = vec![
-            TrayMenuItem::Dictation {
+            TrayMenuItem::Entry {
                 command: TrayCommand::CopyDictation(0),
                 text: "Hello.\t9:03".to_owned(),
                 enabled: true,

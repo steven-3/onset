@@ -99,7 +99,7 @@ Var LogNow
 !undef MUI_INSTFILESPAGE_ABORTHEADER_TEXT
 !undef MUI_INSTFILESPAGE_ABORTHEADER_SUBTEXT
 !define MUI_FINISHPAGE_TITLE "Onset is installed"
-!define MUI_FINISHPAGE_TEXT "Onset runs in the notification area of the taskbar. You can find it in the Start menu."
+!define MUI_FINISHPAGE_TEXT "Onset is the icon near the clock. If you do not see it, click the small arrow there.$\r$\n$\r$\nThe first time, Onset asks before it downloads the speech model it needs."
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Launch Onset"
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchOnset

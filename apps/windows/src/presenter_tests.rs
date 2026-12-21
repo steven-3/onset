@@ -41,7 +41,11 @@ fn timer_set_delay(effects: &PresenterEffects, want: AppTimer) -> Duration {
         .unwrap_or_else(|| panic!("expected timer {want:?} to be set in {:?}", effects.timers))
 }
 
-fn ready_presenter() -> AppPresenter {
+fn bar_without_model() -> BarState {
+    BarState::NoModel("No speech model selected".to_owned())
+}
+
+pub(super) fn ready_presenter() -> AppPresenter {
     let mut p = AppPresenter::new(true);
     let ready = p.handle(
         AppEvent::EngineReady {
@@ -445,14 +449,19 @@ fn startup_problems_show_in_bar_temporarily_and_persist_in_tray_tooltip() {
         AppEvent::StatusChanged(EngineStatus::NoModel),
         Duration::from_millis(1),
     );
-    let dismiss_id = timer_set_id(&status, AppTimer::Dismiss);
-    assert_eq!(status.bar, BarAction::Show(BarState::NoModel));
+    // The first-run question or its reminder says it. The bar answers a key press.
+    assert_eq!(status.bar, BarAction::Unchanged);
     assert_eq!(no_model.tray_snapshot().tooltip, "Onset · Starting…");
 
     let armed = no_model.handle(AppEvent::HotkeyArmSucceeded, Duration::from_millis(5));
     assert_eq!(armed.bar, BarAction::Unchanged);
-    assert_eq!(no_model.visible_bar(), Some(&BarState::NoModel));
     assert_eq!(no_model.tray_snapshot().tooltip, "Onset · No speech model");
+    let pressed = no_model.handle(
+        AppEvent::EngineError(InflectError::NoModel),
+        Duration::from_millis(6),
+    );
+    let dismiss_id = timer_set_id(&pressed, AppTimer::Dismiss);
+    assert_eq!(pressed.bar, BarAction::Show(bar_without_model()));
 
     let hide = no_model.handle(AppEvent::TimerFired(dismiss_id), NOTICE_DURATION);
     assert_eq!(hide.bar, BarAction::Hide);
@@ -589,7 +598,7 @@ fn engine_error_maps_no_model_and_permission_variants_like_macos() {
         AppEvent::EngineError(InflectError::NoModel),
         Duration::from_millis(10),
     );
-    assert_eq!(nm.bar, BarAction::Show(BarState::NoModel));
+    assert_eq!(nm.bar, BarAction::Show(bar_without_model()));
 
     let perm = p.handle(
         AppEvent::EngineError(InflectError::Permission(PermissionKind::Microphone)),
@@ -1225,6 +1234,7 @@ fn a_saved_or_delivered_dictation_asks_for_a_fresh_recent_list() {
         AppEvent::StatusChanged(EngineStatus::Ready),
         AppEvent::AudioLevel { rms: 0.4 },
         AppEvent::MenuSettingsRead {
+            hotkey_label: "Right Ctrl".to_owned(),
             menu: MenuSettings::default(),
             paste_at_cursor: true,
         },
@@ -1245,6 +1255,7 @@ fn the_menu_takes_the_read_mode_and_settings_are_not_editable_during_a_dictation
 
     let read = p.handle(
         AppEvent::MenuSettingsRead {
+            hotkey_label: "Right Ctrl".to_owned(),
             menu: MenuSettings::from_settings(&settings),
             paste_at_cursor: false,
         },

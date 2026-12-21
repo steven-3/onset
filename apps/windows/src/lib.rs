@@ -1,8 +1,11 @@
 //! The recording bar uses the same premultiplied RGBA surface on every platform.
 
 mod draw;
+pub mod first_run;
 pub mod level;
 pub mod menu_reader;
+pub mod model_setup;
+pub mod model_thread;
 pub mod observer;
 pub mod presenter;
 pub mod recent;
@@ -44,7 +47,10 @@ pub enum BarState {
     Inserted(Option<String>),
     Copied,
     Permission(PermissionKind),
-    NoModel,
+    /// Onset has no speech model, and what to do about it.
+    NoModel(String),
+    /// Something that goes on by itself, such as a download.
+    Notice(String),
     Error(String),
 }
 
@@ -77,7 +83,11 @@ pub struct Frame {
 #[cfg(windows)]
 mod app;
 #[cfg(windows)]
+mod dialogs;
+#[cfg(windows)]
 mod menu_lists;
+#[cfg(windows)]
+mod model_work;
 #[cfg(windows)]
 mod process;
 #[cfg(windows)]
@@ -99,6 +109,6 @@ mod window;
 pub use app::run as run_app;
 #[cfg(windows)]
 pub use window::RecordingBar;
-/// For `examples/update-check.rs` only.
+/// For the examples the Wine check runs only.
 #[cfg(all(windows, feature = "test-updates"))]
-pub use {app::run_with as run_app_with, update_work::UpdateSource};
+pub use {app::Sources, app::run_with as run_app_with, update_work::UpdateSource};

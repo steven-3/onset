@@ -25,10 +25,14 @@ fn only_recording_exposes_the_stop_target_at_display_scale() {
             .unwrap();
         assert!(center.red() < lavender.red());
         assert!(
-            draw(&BarState::NoModel, Theme::Dark, scale)
-                .unwrap()
-                .stop
-                .is_none()
+            draw(
+                &BarState::NoModel("No speech model".to_owned()),
+                Theme::Dark,
+                scale
+            )
+            .unwrap()
+            .stop
+            .is_none()
         );
     }
 }

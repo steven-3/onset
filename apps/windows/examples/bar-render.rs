@@ -64,7 +64,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             "permission-input",
             Permission(PermissionKind::InputMonitoring),
         ),
-        ("no-model", NoModel),
+        (
+            "no-model",
+            NoModel("No speech model: click the Onset icon".to_owned()),
+        ),
         (
             "error",
             Error("Microphone disconnected. Check your cable.".into()),

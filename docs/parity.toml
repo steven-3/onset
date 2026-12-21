@@ -61,7 +61,7 @@ id = "default-shortcut"
 group = "dictation"
 title = "Default shortcut"
 mac = { status = "done", note = "Right Option by default (`HotkeyBinding::default`, `crates/inflect-core/src/settings.rs`)", checked = "Unit test of the default in `settings.rs`" }
-windows = { status = "partial", note = "Right Ctrl. Ctrl+Win to be judged on a real keyboard", checked = "Listener tests run as Windows programs under Wine; probe in Wine step 6b" }
+windows = { status = "partial", note = "Right Ctrl. The first start and the bar name it. Ctrl+Win to be judged on a real keyboard", checked = "Listener tests run as Windows programs under Wine; probe in Wine step 6b. Wine step 6e: the first dictation on a fresh PC uses it" }
 
 [[features]]
 id = "double-tap-lock"
@@ -84,14 +84,14 @@ group = "dictation"
 title = "Record your own shortcut"
 settings = ["hotkey"]
 mac = { status = "done", note = "", checked = "Walkthrough check (`apps/macos/Checks/Walkthrough.swift`)" }
-windows = { status = "partial", note = "the binding is validated and stored, set with `inflect config`. No screen", checked = "Unit tests" }
+windows = { status = "partial", note = "the tray menu's Settings, \"Hold to talk\", choose among Right Ctrl, Right Alt, Ctrl + Space, F8 and F9. One set another way, with `inflect config`, shows there too and stays chosen. No recording of a key of your own", checked = "Menu tests (`settings_menu.rs`). Wine step 6e: F8 picked in the menu starts the next dictation, and Right Ctrl no longer does. No real keyboard" }
 
 [[features]]
 id = "mic-capture"
 group = "dictation"
 title = "Microphone capture"
 mac = { status = "done", note = "", checked = "unchecked" }
-windows = { status = "partial", note = "capture code builds for Windows and has never heard a microphone. No microphone, a chosen one that is not connected, one another app uses and one unplugged while recording are each said in plain words. A chosen one that is gone is never replaced by another", checked = "Unit tests of the words (`mic.rs`). Capture itself: not checked, Wine runs feed a WAV file" }
+windows = { status = "partial", note = "capture code builds for Windows and has never heard a microphone. No microphone, a chosen one that is not connected, one another app uses and one unplugged while recording are each said in plain words. A chosen one that is gone is never replaced by another. With Windows' microphone switch off, the bar says so and a menu item opens that Settings page", checked = "Unit tests of the words (`mic.rs`). Wine step 6e: the words for no microphone and for the switch, and the menu item. Capture itself: not checked, Wine runs feed a WAV file" }
 
 [[features]]
 id = "mic-closes-on-end"
@@ -296,7 +296,7 @@ id = "first-run-setup"
 group = "ui"
 title = "First-run setup and permissions"
 mac = { status = "done", note = "", checked = "Walkthrough check" }
-windows = { status = "partial", note = "microphone consent is read. No setup screen", checked = "Wine step 4" }
+windows = { status = "partial", note = "no window of its own: a standard dialog asks before the speech model is downloaded, and one says how to dictate when it is ready, each once. The menu has what is still to do: the download, its progress, a cancel item, why it stopped, and the microphone switch. A PC without AVX2, FMA or F16C is told so and downloads nothing", checked = "Decision and text tests (`model_setup.rs`, `presenter_setup_tests.rs`, `first_run.rs`). Wine step 6e, on an empty profile with a local server in place of the real address: setup, a No, the menu item, a quit and a lost connection midway, the first dictation, no internet, a full disk, a simulated old processor. Nothing on real Windows" }
 
 [[features]]
 id = "manage-models"
@@ -304,7 +304,7 @@ group = "ui"
 title = "Download and manage models"
 settings = ["speech_model"]
 mac = { status = "done", note = "", checked = "Live check (`apps/macos/Checks/Live.swift`, catalog)" }
-windows = { status = "partial", note = "the tray menu's Settings choose among the installed speech models. Downloading and removing is `inflect models` only", checked = "Item and value tests (`settings_menu.rs`). Wine step 1 for `inflect models`" }
+windows = { status = "partial", note = "the tray menu downloads the recommended speech model, and Settings offers the rewriting model with its size and what it adds, never by itself. A stopped download goes on where it was, and the free space is checked before it starts. Settings choose among the installed speech models. Removing one and downloading another is `inflect models` only", checked = "Item and value tests (`settings_menu.rs`), state tests (`model_setup.rs`). Wine step 6e for the speech model's download and the rewriting model's question. Wine step 1 for `inflect models`. The rewriting model's download itself: tests with a faked download only" }
 
 [[features]]
 id = "manage-modes"

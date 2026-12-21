@@ -218,10 +218,10 @@ fn local_app_data() -> io::Result<PathBuf> {
 }
 
 /// Gives this thread's processor, disk and memory use way to everything else while it lives.
-struct BackgroundPriority;
+pub(crate) struct BackgroundPriority;
 
 impl BackgroundPriority {
-    fn begin() -> Self {
+    pub(crate) fn begin() -> Self {
         // SAFETY: Changes the calling thread only. A failure leaves the normal priority.
         unsafe {
             SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);

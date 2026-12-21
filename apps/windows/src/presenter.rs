@@ -1,10 +1,18 @@
+use crate::first_run::{Dialog, Microphone, PROCESSOR_TOO_OLD, problem_line};
 use crate::level::LevelRateLimiter;
+use crate::model_setup::{ModelRole, ModelState, ModelStates, Msg, News, Problem};
 use crate::settings_menu::MenuSettings;
 use crate::tray_model::{
-    TrayConfirmation, TraySnapshot, TrayStatusContext, build_tray_snapshot, settings_editable,
+    TrayConfirmation, TraySnapshot, TrayStatusContext, build_tray_snapshot, mic_is_off,
+    settings_editable,
 };
 use crate::{BarState, Levels, Stage};
+use inflect_core::copy::{
+    MODEL_NOT_CHOSEN, MODEL_SPEECH_CHECKING, MODEL_SPEECH_CONNECTING,
+    STATUS_NO_SPEECH_MODEL_SELECTED, model_speech_downloading,
+};
 use inflect_core::{EngineStatus, HistoryEntry, InflectError, PermissionKind, RecordingTrigger};
+use std::collections::VecDeque;
 use std::time::Duration;
 
 /// Wait before switching from Recording to a Working banner so sub-150 ms decode-ahead
@@ -33,6 +41,9 @@ pub const HOTKEY_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(5),
     Duration::from_secs(15),
 ];
+
+/// The bar's answer to a key press while there is no speech model.
+pub(crate) const NO_SPEECH_MODEL: &str = "No speech model: click the Onset icon";
 
 /// Unique identifier for an armed presenter timer.
 /// Monotonic IDs prevent a delayed or re-queued `WM_TIMER` callback from matching a newer
@@ -74,6 +85,10 @@ pub struct PresenterEffects {
     pub retry_hotkey_arm: bool,
     /// History may hold a dictation the recent list does not show yet.
     pub refresh_recent: bool,
+    /// Show this dialog and answer with `AppEvent::DialogClosed`.
+    pub dialog: Option<Dialog>,
+    /// Tell the thread that looks after the models.
+    pub models: Option<Msg>,
 }
 
 impl PresenterEffects {
@@ -84,6 +99,8 @@ impl PresenterEffects {
             tray_changed: false,
             retry_hotkey_arm: false,
             refresh_recent: false,
+            dialog: None,
+            models: None,
         }
     }
 }
@@ -119,6 +136,25 @@ pub enum AppEvent {
     MenuSettingsRead {
         menu: MenuSettings,
         paste_at_cursor: bool,
+        hotkey_label: String,
+    },
+    /// Another shortcut was chosen in the menu and works now.
+    ShortcutChanged,
+    /// The engine's status as the menu opens. It answers no key press, so the bar stays as it is.
+    StatusRead(EngineStatus),
+    Models {
+        news: News,
+        /// For `News::Welcome`: this PC has none.
+        no_microphone: bool,
+    },
+    /// A model's download was chosen in the menu.
+    ModelChosen(ModelRole),
+    /// This PC cannot run Onset. The engine was not started.
+    ProcessorTooOld,
+    /// `yes` is `None` when the dialog could not be shown.
+    DialogClosed {
+        dialog: Dialog,
+        yes: Option<bool>,
     },
     /// "Restart to update" was chosen.
     UpdateInstalling,
@@ -126,6 +162,16 @@ pub enum AppEvent {
     UpdateNotInstalled,
     TimerFired(TimerId),
     TimerSetupFailed(TimerId),
+}
+
+/// A dialog that waits for its turn. Its words are made when it is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Waiting {
+    Speech,
+    Rewrite,
+    Welcome { no_microphone: bool },
+    Failed(ModelRole, Problem),
+    Processor,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,6 +237,13 @@ pub struct AppPresenter {
     installing: bool,
     /// Latest mode list and active mode for the tray menu.
     menu_settings: MenuSettings,
+    models: ModelStates,
+    /// Windows refused the microphone when the last dictation opened it, though its settings
+    /// allow it.
+    mic_blocked: bool,
+    /// Dialogs to show, one at a time and never during a dictation.
+    waiting: VecDeque<Waiting>,
+    dialog_open: bool,
 
     visible_bar: Option<BarState>,
     recording_trigger: Option<RecordingTrigger>,
@@ -233,6 +286,8 @@ impl AppPresenter {
             session_in_progress: false,
             installing: false,
             menu_settings: MenuSettings::default(),
+            models: ModelStates::default(),
+            mic_blocked: false,
         };
         let last_tray = build_tray_snapshot(&initial_ctx);
         Self {
@@ -251,6 +306,10 @@ impl AppPresenter {
             bar_error: None,
             installing: false,
             menu_settings: MenuSettings::default(),
+            models: ModelStates::default(),
+            mic_blocked: false,
+            waiting: VecDeque::new(),
+            dialog_open: false,
             visible_bar: None,
             recording_trigger: None,
             recording_started: None,
@@ -291,6 +350,18 @@ impl AppPresenter {
     /// Whether setup is being started.
     pub fn is_installing(&self) -> bool {
         self.installing
+    }
+
+    pub fn models(&self) -> &ModelStates {
+        &self.models
+    }
+
+    /// Whether what stops dictation may have been put right outside Onset since it was said.
+    pub fn status_may_be_old(&self) -> bool {
+        matches!(
+            self.engine_status,
+            Some(EngineStatus::NoModel | EngineStatus::NeedsPermission(_))
+        )
     }
 
     pub fn is_paused(&self) -> bool {
@@ -427,7 +498,7 @@ impl AppPresenter {
                 self.engine_status = Some(status.clone());
                 match status {
                     EngineStatus::NoModel => {
-                        self.show_timed(BarState::NoModel, NOTICE_DURATION, &mut effects);
+                        self.show_timed(self.no_model_bar(), NOTICE_DURATION, &mut effects);
                     }
                     EngineStatus::NeedsPermission(kind) => {
                         self.show_timed(BarState::Permission(kind), NOTICE_DURATION, &mut effects);
@@ -453,9 +524,51 @@ impl AppPresenter {
             AppEvent::MenuSettingsRead {
                 menu,
                 paste_at_cursor,
+                hotkey_label,
             } => {
                 self.menu_settings = menu;
                 self.paste_at_cursor = paste_at_cursor;
+                self.hotkey_label = hotkey_label;
+            }
+            AppEvent::ShortcutChanged => self.show_hint(&mut effects),
+            AppEvent::StatusRead(status) => {
+                if matches!(self.engine_status, Some(EngineStatus::NeedsPermission(_))) {
+                    self.mic_blocked = false;
+                }
+                self.engine_status = Some(status);
+            }
+            AppEvent::Models {
+                news,
+                no_microphone,
+            } => self.handle_models(news, no_microphone, &mut effects),
+            AppEvent::ModelChosen(ModelRole::Speech) => {
+                self.get_speech_model(Msg::Get(ModelRole::Speech), &mut effects);
+            }
+            AppEvent::ModelChosen(ModelRole::Rewrite) => self.waiting.push_back(Waiting::Rewrite),
+            AppEvent::ProcessorTooOld => {
+                self.engine_available = false;
+                self.starting = false;
+                self.startup_error = Some(PROCESSOR_TOO_OLD.to_owned());
+                self.waiting.push_back(Waiting::Processor);
+            }
+            AppEvent::DialogClosed { dialog, yes } => {
+                self.dialog_open = false;
+                match (dialog, yes) {
+                    (_, None) => {}
+                    (Dialog::SpeechQuestion { .. }, Some(yes)) => {
+                        let answer = Msg::Answered(ModelRole::Speech, yes);
+                        if yes {
+                            self.get_speech_model(answer, &mut effects);
+                        } else {
+                            effects.models = Some(answer);
+                        }
+                    }
+                    (Dialog::RewriteQuestion { .. }, Some(yes)) => {
+                        effects.models = Some(Msg::Answered(ModelRole::Rewrite, yes));
+                    }
+                    (Dialog::Welcome { .. }, Some(_)) => effects.models = Some(Msg::Welcomed),
+                    (Dialog::DownloadFailed { .. } | Dialog::ProcessorTooOld, Some(_)) => {}
+                }
             }
             AppEvent::UpdateInstalling => {
                 self.installing = true;
@@ -478,8 +591,86 @@ impl AppPresenter {
             }
         }
 
+        effects.dialog = self.next_dialog();
         self.refresh_tray(&mut effects);
         effects
+    }
+
+    fn handle_models(&mut self, news: News, no_microphone: bool, effects: &mut PresenterEffects) {
+        match news {
+            News::States(states) => self.models = states,
+            News::AskForSpeech => self.waiting.push_back(Waiting::Speech),
+            News::StillMissing => {
+                if !self.is_session_in_progress() {
+                    self.show_timed(self.no_model_bar(), NOTICE_DURATION, effects);
+                }
+            }
+            News::SpeechReady => self.show_hint(effects),
+            News::Welcome => self.waiting.push_back(Waiting::Welcome { no_microphone }),
+            News::Failed {
+                role,
+                problem,
+                answer: true,
+            } => self.waiting.push_back(Waiting::Failed(role, problem)),
+            News::Failed { problem, .. } => {
+                if !self.is_session_in_progress() {
+                    let error = BarState::Error(problem_line(problem));
+                    self.show_timed(error, NOTICE_DURATION, effects);
+                }
+            }
+        }
+    }
+
+    /// The person just asked for the speech model, so the bar says that it is on its way.
+    fn get_speech_model(&mut self, msg: Msg, effects: &mut PresenterEffects) {
+        effects.models = Some(msg);
+        if !self.is_session_in_progress() {
+            let notice = BarState::Notice(MODEL_SPEECH_CONNECTING.to_owned());
+            self.show_timed(notice, NOTICE_DURATION, effects);
+        }
+    }
+
+    fn show_hint(&mut self, effects: &mut PresenterEffects) {
+        if self.is_listening() && !self.is_session_in_progress() {
+            let hint = BarState::Hint(self.hotkey_label.clone());
+            self.show_timed(hint, NOTICE_DURATION, effects);
+        }
+    }
+
+    /// The next dialog whose time has come. One that no longer applies is dropped.
+    fn next_dialog(&mut self) -> Option<Dialog> {
+        if self.dialog_open || self.waiting.is_empty() || self.is_session_in_progress() {
+            return None;
+        }
+        self.waiting.retain(|waiting| {
+            *waiting != Waiting::Speech || matches!(self.models.speech, ModelState::Missing(_))
+        });
+        let works = self.is_listening();
+        let at = self
+            .waiting
+            .iter()
+            .position(|waiting| works || !matches!(waiting, Waiting::Welcome { .. }))?;
+        self.dialog_open = true;
+        Some(match self.waiting.remove(at)? {
+            Waiting::Speech => Dialog::SpeechQuestion {
+                bytes: self.models.speech_bytes,
+            },
+            Waiting::Rewrite => Dialog::RewriteQuestion {
+                bytes: self.models.rewrite_bytes,
+            },
+            Waiting::Welcome { no_microphone } => Dialog::Welcome {
+                shortcut: self.hotkey_label.clone(),
+                microphone: if mic_is_off(&self.tray_context()) {
+                    Microphone::Blocked
+                } else if no_microphone {
+                    Microphone::None
+                } else {
+                    Microphone::Ready
+                },
+            },
+            Waiting::Failed(role, problem) => Dialog::DownloadFailed { role, problem },
+            Waiting::Processor => Dialog::ProcessorTooOld,
+        })
     }
 
     fn refresh_tray(&mut self, effects: &mut PresenterEffects) {
@@ -522,6 +713,8 @@ impl AppPresenter {
             session_in_progress: self.is_session_in_progress(),
             installing: self.installing,
             menu_settings: self.menu_settings.clone(),
+            models: self.models,
+            mic_blocked: self.mic_blocked,
         }
     }
 
@@ -583,6 +776,7 @@ impl AppPresenter {
                 }
                 self.last_error = None;
                 self.delivery_warning = None;
+                self.mic_blocked = false;
                 self.cancel_processing_delay(effects);
                 self.cancel_dismiss(effects);
                 self.recording_trigger = Some(trigger);
@@ -627,13 +821,16 @@ impl AppPresenter {
                 self.cancel_recording_tick(effects);
                 self.recording_trigger = None;
                 self.recording_started = None;
-                if let Some(
-                    BarState::Recording { .. }
-                    | BarState::Working(_)
-                    | BarState::Permission(_)
-                    | BarState::NoModel,
-                ) = self.visible_bar
-                {
+                let over = match self.visible_bar {
+                    Some(
+                        BarState::Recording { .. } | BarState::Working(_) | BarState::NoModel(_),
+                    ) => true,
+                    // Windows' settings allow the microphone, and it could not be opened. That is
+                    // why this dictation ended, so it stays to be read.
+                    Some(BarState::Permission(_)) => !self.mic_blocked,
+                    _ => false,
+                };
+                if over {
                     self.hide_bar(effects);
                 }
             }
@@ -642,9 +839,22 @@ impl AppPresenter {
                     self.show_timed(BarState::Permission(kind), NOTICE_DURATION, effects);
                 }
             }
-            EngineStatus::NoModel => {
-                self.show_timed(BarState::NoModel, NOTICE_DURATION, effects);
-            }
+            // Answers no key press. The thread that looks after the models asks or reminds.
+            EngineStatus::NoModel => {}
+        }
+    }
+
+    /// What to say to a key press without a speech model.
+    fn no_model_bar(&self) -> BarState {
+        let notice = |text: String| BarState::Notice(text);
+        let missing = |text: &str| BarState::NoModel(text.to_owned());
+        match self.models.speech {
+            ModelState::Missing(_) => missing(NO_SPEECH_MODEL),
+            ModelState::Downloading(None) => notice(MODEL_SPEECH_CONNECTING.to_owned()),
+            ModelState::Downloading(Some(percent)) => notice(model_speech_downloading(percent)),
+            ModelState::Checking => notice(MODEL_SPEECH_CHECKING.to_owned()),
+            ModelState::NotChosen => missing(MODEL_NOT_CHOSEN),
+            ModelState::Unknown | ModelState::Installed => missing(STATUS_NO_SPEECH_MODEL_SELECTED),
         }
     }
 
@@ -717,10 +927,11 @@ impl AppPresenter {
         match error {
             InflectError::NoModel => {
                 self.engine_status = Some(EngineStatus::NoModel);
-                self.show_timed(BarState::NoModel, NOTICE_DURATION, effects);
+                self.show_timed(self.no_model_bar(), NOTICE_DURATION, effects);
             }
             InflectError::Permission(kind) => {
                 self.engine_status = Some(EngineStatus::NeedsPermission(kind));
+                self.mic_blocked = kind == PermissionKind::Microphone;
                 if !self.is_completed_bar() && self.delivery != DeliveryTrack::Delivering {
                     self.show_timed(BarState::Permission(kind), NOTICE_DURATION, effects);
                 }
@@ -758,7 +969,7 @@ impl AppPresenter {
         } else if let Some(err) = self.hotkey_error.clone() {
             BarState::Error(err)
         } else if matches!(self.engine_status, Some(EngineStatus::NoModel)) {
-            BarState::NoModel
+            self.no_model_bar()
         } else if let Some(EngineStatus::NeedsPermission(kind)) = self.engine_status {
             BarState::Permission(kind)
         } else {
@@ -949,3 +1160,7 @@ impl AppPresenter {
 #[cfg(test)]
 #[path = "presenter_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "presenter_setup_tests.rs"]
+mod setup_tests;

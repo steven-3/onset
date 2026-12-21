@@ -3,10 +3,13 @@
 //! change the running engine's settings. An edit `inflect config` makes to the file while the app
 //! runs is neither shown nor applied, and the next change here replaces it, as on the Mac.
 
+use crate::model_setup::{ModelRole, ModelStates};
 use crate::recent::{escape_mnemonics, one_line, one_line_preview};
-use crate::tray_model::{TrayCommand, TrayMenuItem, TrayRadioItem, windows_hotkey_label};
+use crate::tray_model::{
+    TrayCommand, TrayMenuItem, TrayRadioItem, model_items, model_progress, windows_hotkey_label,
+};
 use inflect_core::{
-    InflectError, ModeId, Result, SettingDescriptor, SettingKind, SettingListSource,
+    HotkeyBinding, InflectError, ModeId, Result, SettingDescriptor, SettingKind, SettingListSource,
     SettingPlatform, SettingValue, Settings, get_setting, set_setting, setting_descriptors,
 };
 use inflect_engine::Engine;
@@ -41,6 +44,20 @@ const UNREADABLE_LIST: &str = "Could not read the list";
 /// The steps a number offers, by its unit. The value now set is always offered too.
 const DAY_STEPS: &[u32] = &[1, 7, 30, 90];
 const SECOND_STEPS: &[u32] = &[60, 300, 600, 1800];
+
+/// The keys offered to hold while talking, each with what it does otherwise. All are on most
+/// laptops, and none opens the Start menu. Onset keeps the last three from the app in front, and
+/// lets a lone Ctrl or Alt through.
+///
+/// Left out: Right Shift (Windows offers Filter Keys after 8 seconds of it), Left Ctrl (every
+/// Ctrl+C would start a dictation) and Ctrl + Shift + Space (switches the keyboard layout).
+const SHORTCUTS: &[(&str, &str)] = &[
+    ("Right Control", ""),
+    ("Right Option", " (types @ or € on some keyboards)"),
+    ("Control+Space", " (some code editors use it)"),
+    ("F8", " (with Fn on some laptops)"),
+    ("F9", " (with Fn on some laptops)"),
+];
 
 /// One mode as the Mode submenu lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,6 +196,19 @@ impl SettingsSubmenu {
         }
     }
 
+    /// Adds the rewriting model at the end: how far its download is, or the item that gets it.
+    pub fn add_rewriting_model(&mut self, models: &ModelStates, enabled: bool) {
+        let progress = model_progress(ModelRole::Rewrite, models.rewrite).map(TrayMenuItem::Note);
+        let more = model_items(ModelRole::Rewrite, models, enabled);
+        if let TrayMenuItem::Submenu { items, .. } = &mut self.item
+            && !more.is_empty()
+        {
+            items.push(TrayMenuItem::Separator);
+            items.extend(progress);
+            items.extend(more);
+        }
+    }
+
     /// What choosing the item with [`TrayCommand::ChangeSetting`] of `slot` changes.
     pub fn change_at(&self, slot: usize) -> Option<&SettingChange> {
         self.changes.get(slot)
@@ -191,7 +221,7 @@ fn setting_item(
     state: &SettingsState<'_>,
     changes: &mut Vec<SettingChange>,
 ) -> TrayMenuItem {
-    let label = escape_mnemonics(desc.label);
+    let mut label = escape_mnemonics(desc.label);
     let mut command = |value: SettingValue| {
         changes.push(SettingChange { id: desc.id, value });
         TrayCommand::ChangeSetting(changes.len() - 1)
@@ -212,8 +242,11 @@ fn setting_item(
             };
         }
         (SettingKind::Shortcut, SettingValue::Shortcut(binding)) => {
-            let shortcut = escape_mnemonics(&windows_hotkey_label(binding));
-            return TrayMenuItem::Note(format!("{label}\t{shortcut}"));
+            label = format!(
+                "{label}\t{}",
+                escape_mnemonics(&windows_hotkey_label(binding))
+            );
+            shortcut_choices(binding)
         }
         (SettingKind::Choice { choices }, _) => Choices {
             note: None,
@@ -278,6 +311,32 @@ fn setting_item(
 struct Choices {
     note: Option<&'static str>,
     list: Vec<(String, SettingValue)>,
+}
+
+/// `SHORTCUTS`, and the one set now if it is another.
+fn shortcut_choices(now: &HotkeyBinding) -> Choices {
+    // As the engine writes it, so that the same keys in another order are the same shortcut.
+    let same = |binding: &HotkeyBinding| binding.to_string() == now.to_string();
+    let mut list: Vec<(String, HotkeyBinding)> = SHORTCUTS
+        .iter()
+        .filter_map(|(keys, note)| {
+            let binding = HotkeyBinding::parse(keys).ok()?;
+            let label = format!("{}{note}", windows_hotkey_label(&binding));
+            // The mark goes to the choice whose value is the one that is set.
+            let binding = if same(&binding) { now.clone() } else { binding };
+            Some((label, binding))
+        })
+        .collect();
+    if !list.iter().any(|(_, binding)| binding == now) {
+        list.push((windows_hotkey_label(now), now.clone()));
+    }
+    Choices {
+        note: None,
+        list: list
+            .into_iter()
+            .map(|(label, binding)| (label, SettingValue::Shortcut(binding)))
+            .collect(),
+    }
 }
 
 /// The steps offered for a number in `unit`, with the value set now in its place among them.
@@ -432,7 +491,8 @@ pub fn apply_setting_change(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use inflect_core::{DataPaths, HotkeyBinding, Mode, ModeKind, ModelId, PolishBackend};
+    use crate::model_setup::ModelState;
+    use inflect_core::{DataPaths, Mode, ModeKind, ModelId, PolishBackend};
     use inflect_engine::SettingsStore;
     use std::cell::{Cell, RefCell};
 
@@ -712,12 +772,16 @@ mod tests {
         items
     }
 
-    /// The choices of the submenu titled `title`.
+    /// The choices of the submenu titled `title`, which may show its value after a tab.
     fn choices<'a>(submenu: &'a SettingsSubmenu, title: &str) -> &'a [TrayMenuItem] {
         items(submenu)
             .iter()
             .find_map(|item| match item {
-                TrayMenuItem::Submenu { label, items, .. } if label == title => Some(&items[..]),
+                TrayMenuItem::Submenu { label, items, .. }
+                    if label.split('\t').next() == title.split('\t').next() =>
+                {
+                    Some(&items[..])
+                }
                 _ => None,
             })
             .unwrap_or_else(|| panic!("no submenu {title:?}"))
@@ -789,7 +853,7 @@ mod tests {
         assert_eq!(
             outline(items(&menu)),
             [
-                "(Hold to talk\tCtrl + Shift + J)",
+                "Hold to talk\tCtrl + Shift + J >",
                 "Double-tap for hands-free >",
                 "[ ] Smart formatting",
                 "Microphone >",
@@ -947,6 +1011,101 @@ mod tests {
             }
         }
         assert_eq!(menu.change_at(menu.changes.len()), None);
+    }
+
+    // Failure modes: the rewriting model is offered when it is here or before the speech model is,
+    // or its download cannot be followed or stopped.
+    #[test]
+    fn the_rewriting_model_is_the_last_item_until_it_is_here() {
+        let tail = |speech, rewrite, enabled| {
+            let mut menu = submenu(&Settings::default(), &read_lists(&[], &[]));
+            let before = items(&menu).len();
+            let models = ModelStates {
+                speech,
+                rewrite,
+                rewrite_bytes: 1_117_320_736,
+                ..ModelStates::default()
+            };
+            menu.add_rewriting_model(&models, enabled);
+            items(&menu)[before..].to_vec()
+        };
+        let entry = |command, text: &str, enabled| TrayMenuItem::Entry {
+            command,
+            text: text.to_owned(),
+            enabled,
+        };
+        let get = |enabled| {
+            let label = "Download rewriting model (1.1 GB)…";
+            entry(
+                TrayCommand::DownloadModel(ModelRole::Rewrite),
+                label,
+                enabled,
+            )
+        };
+        use ModelState::{Downloading, Installed, Missing};
+        assert_eq!(tail(Installed, Installed, true), []);
+        assert_eq!(
+            tail(Installed, Missing(None), true),
+            [TrayMenuItem::Separator, get(true)]
+        );
+        assert_eq!(tail(Installed, Missing(None), false)[1], get(false));
+        assert_eq!(tail(Downloading(None), Missing(None), true)[1], get(false));
+        assert_eq!(
+            tail(Installed, Downloading(Some(9)), true),
+            [
+                TrayMenuItem::Separator,
+                TrayMenuItem::Note("Downloading rewriting model: 9%".to_owned()),
+                entry(
+                    TrayCommand::CancelDownload(ModelRole::Rewrite),
+                    "Cancel download",
+                    true
+                ),
+            ]
+        );
+    }
+
+    // Failure modes: the shortcut that works now has no mark or two, a choice sets another key than
+    // it names, one cannot be saved, or one types a character or opens the Start menu unsaid.
+    #[test]
+    fn the_shortcut_submenu_marks_the_one_that_is_set_and_offers_keys_that_are_safe_to_hold() {
+        let menu_for = |hotkey: &str| {
+            let settings = Settings {
+                hotkey: HotkeyBinding::parse(hotkey).unwrap(),
+                ..Settings::default()
+            };
+            let menu = submenu(&settings, &read_lists(&[], &[]));
+            let title = match &items(&menu)[0] {
+                TrayMenuItem::Submenu { label, .. } => label.clone(),
+                other => panic!("{other:?}"),
+            };
+            (title.clone(), values(&menu, &title))
+        };
+        let (title, offered) = menu_for("Right Control");
+        assert_eq!(title, "Hold to talk\tRight Ctrl");
+        assert_eq!(marked(&offered), ["Right Ctrl"]);
+        assert!((4..=6).contains(&offered.len()));
+
+        for (label, _, value) in &offered {
+            let SettingValue::Shortcut(binding) = value else {
+                panic!("{value:?}");
+            };
+            assert_eq!(binding.validate(), Ok(()));
+            let name = windows_hotkey_label(binding);
+            assert!(label.starts_with(&name), "{label} sets {name}");
+            assert!(!name.contains("Win"), "{name} opens the Start menu");
+            if name == "Right Alt" {
+                assert!(label.contains('@'), "{label} does not say what it types");
+            }
+            let (_, after) = menu_for(&binding.to_string());
+            assert_eq!(marked(&after), [label.as_str()], "after choosing {name}");
+            assert_eq!(after.len(), offered.len());
+        }
+
+        // One set with `inflect config`.
+        let (title, values) = menu_for("Ctrl+Shift+J");
+        assert_eq!(title, "Hold to talk\tCtrl + Shift + J");
+        assert_eq!(marked(&values), ["Ctrl + Shift + J"]);
+        assert_eq!(values.len(), offered.len() + 1);
     }
 
     #[test]

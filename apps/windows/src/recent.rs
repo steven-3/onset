@@ -164,7 +164,7 @@ fn dictation_item(slot: usize, entry: &RecentEntry, time: &str, choosable: bool)
         text.push('\t');
         text.push_str(&escape_mnemonics(&detail.join(" · ")));
     }
-    TrayMenuItem::Dictation {
+    TrayMenuItem::Entry {
         command: TrayCommand::CopyDictation(slot),
         text,
         enabled,
@@ -291,7 +291,7 @@ mod tests {
     }
 
     fn dictation(slot: usize, text: &str, enabled: bool) -> TrayMenuItem {
-        TrayMenuItem::Dictation {
+        TrayMenuItem::Entry {
             command: TrayCommand::CopyDictation(slot),
             text: text.to_owned(),
             enabled,

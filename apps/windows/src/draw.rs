@@ -1,4 +1,5 @@
 use crate::text::{Line, system_font};
+use crate::tray_model::MICROPHONE_OFF;
 use crate::{BarState, Frame, Levels, PermissionKind, RecordingTrigger, Stage, Theme};
 use std::io;
 use tiny_skia::{
@@ -99,12 +100,13 @@ pub fn draw(state: &BarState, theme: Theme, scale: f32) -> io::Result<Frame> {
         BarState::Permission(kind) => bar.message(
             Icon::Alert,
             match kind {
-                PermissionKind::Microphone => "Microphone access is off",
+                PermissionKind::Microphone => MICROPHONE_OFF,
                 PermissionKind::Accessibility => "Accessibility is off",
                 PermissionKind::InputMonitoring => "Input monitoring is off",
             },
         ),
-        BarState::NoModel => bar.message(Icon::Alert, "No speech model selected"),
+        BarState::NoModel(text) => bar.message(Icon::Alert, text),
+        BarState::Notice(text) => bar.message(Icon::Pitch, text),
         BarState::Error(message) => {
             let summary = message.split(". ").next().unwrap_or(message);
             bar.message(Icon::Alert, summary);
@@ -340,4 +342,54 @@ fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> Path {
     path.quad_to(x, y, x + r, y);
     path.close();
     path.finish().unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::first_run::problem_line;
+    use crate::model_setup::Problem;
+    use inflect_core::copy::{
+        MIC_BUSY, MIC_CHANGED, MIC_CHOSEN_GONE, MIC_DISCONNECTED, MIC_FAILED, MIC_NONE,
+        MODEL_NOT_CHOSEN, MODEL_SPEECH_CHECKING, MODEL_SPEECH_CONNECTING, model_speech_downloading,
+    };
+
+    use inflect_models::SpaceShort;
+
+    // Failure mode: the bar cuts off the part that says what is wrong.
+    #[test]
+    fn what_stops_a_first_dictation_fits_the_bar() {
+        let font = system_font().unwrap();
+        let downloading = model_speech_downloading(99);
+        let problems = [
+            Problem::Unreachable,
+            Problem::Interrupted,
+            Problem::Damaged,
+            Problem::NoSpace(SpaceShort {
+                needed: 544_000_000,
+                free: 120_000_000,
+            }),
+            Problem::Other,
+        ]
+        .map(problem_line);
+        let fixed = [
+            crate::presenter::NO_SPEECH_MODEL,
+            MICROPHONE_OFF,
+            MIC_NONE,
+            MIC_CHOSEN_GONE,
+            MIC_DISCONNECTED,
+            MIC_CHANGED,
+            MIC_BUSY,
+            MIC_FAILED,
+            MODEL_NOT_CHOSEN,
+            MODEL_SPEECH_CHECKING,
+            MODEL_SPEECH_CONNECTING,
+            &downloading,
+        ];
+        for text in fixed.into_iter().chain(problems.iter().map(String::as_str)) {
+            let shown = text.split(". ").next().unwrap();
+            let width = Line::new(&font, shown, 14.0, 10_000.0).width;
+            assert!(width <= WIDTH - 60.0, "{shown:?} is {width} wide");
+        }
+    }
 }

@@ -1,8 +1,13 @@
 //! Resident Windows application shell (`Onset.exe`): message loop, tray host window,
 //! recording bar host, non-blocking shutdown on Quit and Windows session end.
 
+use crate::dialogs;
+use crate::first_run::{PROCESSOR_TOO_OLD, Processor};
 use crate::menu_lists::{Microphones, SpeechModels};
 use crate::menu_reader::{MenuReader, MenuSource};
+use crate::model_setup::{Msg, Setup, load_memory};
+use crate::model_thread::ModelThread;
+use crate::model_work::WindowsModelWork;
 use crate::observer::{HostSignals, QueuedEvent, UiMailbox, WM_APP_OBSERVER, WindowObserver};
 use crate::presenter::{
     AppEvent, AppPresenter, BarAction, PresenterEffects, TimerAction, TimerId, user_error_message,
@@ -32,8 +37,13 @@ use crate::update_work::{UpdateSource, WindowsUpdateWork};
 use crate::updater::Updater;
 use crate::win_sounds::spawn_windows_sound_worker;
 use crate::{BarState, RecordingBar, Theme};
-use inflect_core::{DataPaths, EngineObserver, HotkeyArmState, SettingValue, Settings};
+use inflect_core::{
+    DataPaths, EngineObserver, HotkeyArmState, PermissionKind, SettingValue, Settings,
+};
 use inflect_engine::{Engine, LogMode};
+use inflect_models::{
+    ModelDownloader, ModelStore, recommended_llm_model, recommended_speech_model,
+};
 use inflect_update::REPO_RELEASES_URL;
 use std::collections::VecDeque;
 use std::io;
@@ -57,6 +67,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOOLWINDOW, WS_OVERLAPPED,
 };
 use windows_sys::core::w;
+
+/// What Onset remembers of its first start, in its local data folder.
+const MEMORY_FILE: &str = "first-run.json";
 
 const COPY_FAILED: &str = "Could not copy the dictation";
 
@@ -341,6 +354,8 @@ struct AppHost {
     microphones: Option<MenuReader<ListRead>>,
     speech_models: Option<MenuReader<ListRead>>,
     updater: Option<Updater>,
+    /// Asks for the models and downloads them. `None` without an engine.
+    models: Option<ModelThread>,
     /// The engine's settings when it was last asked, for the menu during a dictation.
     settings: Settings,
     logs_dir: Option<PathBuf>,
@@ -420,6 +435,15 @@ impl AppHost {
 
         if effects.retry_hotkey_arm {
             self.retry_hotkey_arm();
+        }
+
+        if let Some(msg) = effects.models
+            && let Some(models) = &self.models
+        {
+            models.send(msg);
+        }
+        if let Some(dialog) = effects.dialog {
+            dialogs::show(dialog, Arc::clone(&self.mailbox), self.origin);
         }
 
         if effects.refresh_recent
@@ -567,17 +591,32 @@ impl AppHost {
         // are disabled and keep their last marks.
         if !dictating && let Some(settings) = self.engine.as_ref().map(Engine::settings) {
             self.show_settings(settings);
+            if let Some(models) = &self.models {
+                // Another program may have added or removed one. The next menu shows it.
+                models.look();
+            }
+        }
+        // The person may have just changed Windows' microphone switch. Asked only while Onset says
+        // that dictation cannot work, so it holds up none.
+        if self.presenter.status_may_be_old()
+            && let Some(status) = self.engine.as_ref().map(Engine::status)
+        {
+            let now = self.origin.elapsed();
+            self.dispatch_event(AppEvent::StatusRead(status), now);
         }
         let shown_modes = self.presenter.menu_settings().clone();
         // Read as the menu opens too, so a dictation saved a moment ago, or one another Onset
         // process added or deleted, shows as it is. The menu keeps its lists while it is open.
         let (recent, lists) = self.read_lists(dictating);
-        let settings_menu = SettingsSubmenu::new(&SettingsState {
+        let mut settings_menu = SettingsSubmenu::new(&SettingsState {
             settings: &self.settings,
             editable: self.presenter.settings_editable(),
             start_at_sign_in,
             lists: &lists,
         });
+        if self.models.is_some() {
+            settings_menu.add_rewriting_model(self.presenter.models(), !dictating);
+        }
         let mut middle = vec![settings_menu.item.clone()];
         // Setup has read whether Onset starts at sign-in, and writes that back.
         if self.presenter.is_installing()
@@ -649,6 +688,19 @@ impl AppHost {
             TrayCommand::CopyDictation(slot) => {
                 self.copy_dictation(recent.flatten().as_ref(), slot)
             }
+            TrayCommand::DownloadModel(role) => {
+                let now = self.origin.elapsed();
+                self.dispatch_event(AppEvent::ModelChosen(role), now);
+            }
+            TrayCommand::CancelDownload(role) => {
+                if let Some(models) = &self.models {
+                    models.send(Msg::Cancel(role));
+                }
+            }
+            TrayCommand::OpenMicrophoneSettings => {
+                self.open_microphone_settings();
+                self.process_pending_signals(false);
+            }
             TrayCommand::Quit => unreachable!("Quit returns before the catch-up drain"),
         }
     }
@@ -686,6 +738,7 @@ impl AppHost {
             AppEvent::MenuSettingsRead {
                 menu: MenuSettings::from_settings(&settings),
                 paste_at_cursor: settings.paste.paste_at_cursor,
+                hotkey_label: windows_hotkey_label(&settings.hotkey),
             },
             now,
         );
@@ -722,6 +775,20 @@ impl AppHost {
         }
     }
 
+    fn open_microphone_settings(&mut self) {
+        let Some(engine) = &self.engine else {
+            return;
+        };
+        if let Err(err) = engine.open_permission_settings(PermissionKind::Microphone) {
+            append_shell_log(self.logs_dir.as_deref(), "action", &err.to_string());
+            let now = self.origin.elapsed();
+            self.dispatch_event(
+                AppEvent::ActionError("Could not open Windows Settings".to_owned()),
+                now,
+            );
+        }
+    }
+
     /// Changes one setting of the running engine, which saves it. Asked after the catch-up above:
     /// when a dictation started while the menu was open, nothing changes. What a dictation uses,
     /// such as the microphone or the model, changes from the next one on.
@@ -739,6 +806,10 @@ impl AppHost {
                     observer.set_sounds_enabled(settings.sounds);
                 }
                 self.show_settings(settings);
+                if matches!(change.value, SettingValue::Shortcut(_)) {
+                    let now = self.origin.elapsed();
+                    self.dispatch_event(AppEvent::ShortcutChanged, now);
+                }
             }
             Ok(None) => {}
             Err(err) => {
@@ -897,12 +968,29 @@ impl AppHost {
     }
 }
 
-/// Entry point for `Onset.exe`.
-pub fn run() -> ExitCode {
-    run_with(UpdateSource::shipped())
+/// Where updates and models come from, and what the processor can do. `examples/` give others.
+pub struct Sources {
+    pub updates: UpdateSource,
+    pub downloader: ModelDownloader,
+    pub processor: Processor,
 }
 
-pub fn run_with(updates: UpdateSource) -> ExitCode {
+impl Sources {
+    pub fn shipped() -> Self {
+        Self {
+            updates: UpdateSource::shipped(),
+            downloader: ModelDownloader::new(),
+            processor: Processor::detect(),
+        }
+    }
+}
+
+/// Entry point for `Onset.exe`.
+pub fn run() -> ExitCode {
+    run_with(Sources::shipped())
+}
+
+pub fn run_with(sources: Sources) -> ExitCode {
     // 1. Process-wide hardening before anything can load DLLs, create windows, or start a helper.
     suppress_error_dialogs();
     disable_power_throttling();
@@ -934,7 +1022,7 @@ pub fn run_with(updates: UpdateSource) -> ExitCode {
             logs_dir.clone(),
             Arc::clone(&mailbox),
             Arc::clone(&shutdown),
-            updates,
+            sources,
         )
     }));
     shutdown.begin_shutdown();
@@ -981,6 +1069,32 @@ fn start_reader<L: Clone + Send + 'static>(
     }
 }
 
+fn start_models(
+    engine: &Engine,
+    store: ModelStore,
+    mailbox: &Arc<UiMailbox>,
+    origin: Instant,
+) -> inflect_core::Result<ModelThread> {
+    let (speech, rewrite) = (recommended_speech_model()?, recommended_llm_model()?);
+    let memory_path = engine.paths().local_root().join(MEMORY_FILE);
+    let setup = Setup::new(
+        speech.id.0.clone(),
+        load_memory(&memory_path),
+        speech.size_bytes,
+        rewrite.size_bytes,
+    );
+    let work = WindowsModelWork {
+        engine: engine.clone(),
+        store,
+        speech,
+        rewrite,
+        memory_path,
+        mailbox: Arc::clone(mailbox),
+        origin,
+    };
+    Ok(ModelThread::spawn(work, setup)?)
+}
+
 enum StartupOutcome {
     EngineStarted {
         engine: Engine,
@@ -991,6 +1105,7 @@ enum StartupOutcome {
         arm_result: Result<(), String>,
     },
     Failed(String),
+    ProcessorTooOld,
 }
 
 fn run_inner(
@@ -998,8 +1113,13 @@ fn run_inner(
     logs_dir: Option<PathBuf>,
     mailbox: Arc<UiMailbox>,
     shutdown: Arc<ShutdownController>,
-    updates: UpdateSource,
+    sources: Sources,
 ) -> io::Result<()> {
+    let Sources {
+        updates,
+        downloader,
+        processor,
+    } = sources;
     let origin = Instant::now();
     let signals = Arc::new(HostSignals::default());
 
@@ -1018,6 +1138,8 @@ fn run_inner(
 
     // 4. Start the engine, attach the observer, and arm the shortcut before building UI.
     let startup = match paths_result {
+        // The engine starts the speech helper, which would crash.
+        _ if !processor.can_run_onset() => StartupOutcome::ProcessorTooOld,
         Ok(paths) => match Engine::new_with_log_mode(paths, LogMode::File) {
             Ok(engine) => {
                 shutdown.set_engine(engine.clone());
@@ -1113,6 +1235,7 @@ fn run_inner(
         microphones: None,
         speech_models: None,
         updater: None,
+        models: None,
         settings: Settings::default(),
         logs_dir,
         presenter,
@@ -1169,6 +1292,18 @@ fn run_inner(
                     None
                 }
             };
+            let store = ModelStore::with_downloader(engine.paths().clone(), downloader);
+            host.models = match start_models(&engine, store, &host.mailbox, origin) {
+                Ok(models) => Some(models),
+                Err(err) => {
+                    append_shell_log(
+                        logs_dir,
+                        "models",
+                        &format!("Could not look after the models: {err}"),
+                    );
+                    None
+                }
+            };
             host.observer = Some(observer);
             host._sound_worker = sound_worker;
             host.engine = Some(engine);
@@ -1184,6 +1319,14 @@ fn run_inner(
                 Ok(()) => host.dispatch_event(AppEvent::HotkeyArmSucceeded, origin.elapsed()),
                 Err(msg) => host.dispatch_event(AppEvent::HotkeyArmFailed(msg), origin.elapsed()),
             }
+        }
+        StartupOutcome::ProcessorTooOld => {
+            append_shell_log(
+                host.logs_dir.as_deref(),
+                "startup",
+                &format!("{PROCESSOR_TOO_OLD}: {processor:?}"),
+            );
+            host.dispatch_event(AppEvent::ProcessorTooOld, origin.elapsed());
         }
         StartupOutcome::Failed(msg) => {
             append_shell_log(

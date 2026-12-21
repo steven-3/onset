@@ -26,6 +26,64 @@ pub const HISTORY_OFF: &str = "History is off";
 pub const HISTORY_EMPTY_PASTE: &str = "Your first dictation will appear here.";
 pub const HISTORY_EMPTY_COPY: &str = "Dictations will be copied to the clipboard.";
 
+// Getting the two models: the speech model Onset cannot work without, and the optional one that
+// rewrites. Sizes come from `size_label`.
+pub const MODEL_CANCEL_DOWNLOAD: &str = "Cancel download";
+pub const MODEL_SPEECH_CONNECTING: &str = "Getting the speech model…";
+pub const MODEL_SPEECH_CHECKING: &str = "Checking the speech model…";
+pub const MODEL_REWRITE_CONNECTING: &str = "Getting the rewriting model…";
+pub const MODEL_REWRITE_CHECKING: &str = "Checking the rewriting model…";
+pub const MODEL_NOT_CHOSEN: &str = "Choose a speech model in Settings";
+
+/// A file size as people read it: `528 MB`, `1.1 GB`.
+pub fn size_label(bytes: u64) -> String {
+    let megabytes = bytes.div_ceil(100_000).div_ceil(10);
+    if megabytes < 1000 {
+        format!("{megabytes} MB")
+    } else {
+        format!("{:.1} GB", megabytes as f64 / 1000.0)
+    }
+}
+
+pub fn model_speech_download(bytes: u64) -> String {
+    format!("Download speech model ({})", size_label(bytes))
+}
+
+pub fn model_rewrite_download(bytes: u64) -> String {
+    format!("Download rewriting model ({})…", size_label(bytes))
+}
+
+pub fn model_speech_downloading(percent: u8) -> String {
+    format!("Downloading speech model: {percent}%")
+}
+
+pub fn model_rewrite_downloading(percent: u8) -> String {
+    format!("Downloading rewriting model: {percent}%")
+}
+
+/// What the first question at the first start says. `bytes` is the size of the download.
+pub fn model_speech_question(bytes: u64) -> String {
+    format!(
+        "Welcome to Onset. Onset types what you say.\n\n\
+         To do that it needs a speech model: a file that turns speech into text. The download \
+         is {} and happens once. After that, your speech is turned into text on this PC, \
+         without the internet.\n\n\
+         Download it now?",
+        size_label(bytes)
+    )
+}
+
+pub fn model_rewrite_question(bytes: u64) -> String {
+    format!(
+        "The rewriting model improves two modes. Professional then corrects your grammar, and \
+         Prompt turns your words into a clear request for an AI assistant. Without it, both \
+         only remove fillers and false starts.\n\n\
+         The download is {}. You can dictate while it runs.\n\n\
+         Download it now?",
+        size_label(bytes)
+    )
+}
+
 // Why the microphone cannot be used. The recording bar shows only the first sentence.
 pub const MIC_NONE: &str = "No microphone found. Connect one, then try again.";
 pub const MIC_CHOSEN_GONE: &str =
@@ -135,6 +193,19 @@ mod tests {
         };
         assert_eq!(mode_summary(&custom), "Be concise.");
         assert_eq!(mode_example(&custom), None);
+    }
+
+    #[test]
+    fn sizes_are_rounded_up_and_read_like_a_download_page() {
+        for (bytes, expected) in [
+            (0, "0 MB"),
+            (1, "1 MB"),
+            (527_797_280, "528 MB"),
+            (999_000_001, "1.0 GB"),
+            (1_117_320_736, "1.1 GB"),
+        ] {
+            assert_eq!(size_label(bytes), expected, "{bytes}");
+        }
     }
 
     #[test]

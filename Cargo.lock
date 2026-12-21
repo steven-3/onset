@@ -1201,6 +1201,7 @@ dependencies = [
  "inflect-models",
  "inflect-platform",
  "inflect-update",
+ "serde",
  "serde_json",
  "sha2 0.11.3",
  "tiny-skia",

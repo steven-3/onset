@@ -26,7 +26,7 @@ mod windows {
         Asset, Manifest, UpdatePolicy, current_platform, decode_verifying_key, encode_signature,
         encode_verifying_key, generate_keypair, sign_bytes,
     };
-    use inflect_windows::{UpdateSource, run_app_with};
+    use inflect_windows::{Sources, UpdateSource, run_app_with};
     use sha2::{Digest, Sha256};
     use std::collections::BTreeMap;
     use std::fs;
@@ -48,14 +48,16 @@ mod windows {
         let key = fs::read_to_string(folder.join(KEY_FILE)).expect("read the public key");
         let key = decode_verifying_key(&key).expect("a public key");
         let feed = folder_url(&folder);
-        run_app_with(UpdateSource {
+        let mut sources = Sources::shipped();
+        sources.updates = UpdateSource {
             build: BuildInfo {
                 version: "0.0.1",
                 build: 1,
                 channel: BuildChannel::Stable,
             },
             policy: Some(UpdatePolicy::for_test(key, feed.clone(), feed)),
-        })
+        };
+        run_app_with(sources)
     }
 
     fn folder_url(folder: &Path) -> String {

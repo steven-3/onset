@@ -6,9 +6,9 @@ license.workspace = true
 rust-version.workspace = true
 
 [features]
-# For `examples/update-check.rs` only: updates signed by another key, from another feed.
-# Nothing that ships may enable this feature.
-test-updates = ["inflect-update/test-keys"]
+# For the examples the Wine check runs only: updates signed by another key from another feed, and
+# models from another address. Nothing that ships may enable this feature.
+test-updates = ["inflect-update/test-keys", "inflect-models/test-origin"]
 
 [[bin]]
 name = "Onset"
@@ -18,21 +18,26 @@ path = "src/main.rs"
 name = "update-check"
 required-features = ["test-updates"]
 
+[[example]]
+name = "first-run-check"
+required-features = ["test-updates"]
+
 [dependencies]
 inflect-core.workspace = true
 inflect-engine.workspace = true
+inflect-models.workspace = true
 inflect-update.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 tiny-skia = { version = "0.12.0", default-features = false, features = ["std", "simd"] }
 ttf-parser = { version = "0.25.1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
-serde_json.workspace = true
 sha2 = "0.11"
 tiny-skia = { version = "0.12.0", features = ["png-format"] }
 
 [target.'cfg(windows)'.dependencies]
 inflect-audio.workspace = true
-inflect-models.workspace = true
 inflect-platform.workspace = true
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",

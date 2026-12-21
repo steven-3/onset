@@ -367,7 +367,7 @@ fn popup_menu(items: &[TrayMenuItem]) -> Option<OwnedMenu> {
             } => {
                 append(choosable(*enabled), tray_menu_id(*command), label);
             }
-            TrayMenuItem::Dictation {
+            TrayMenuItem::Entry {
                 command,
                 text,
                 enabled,
