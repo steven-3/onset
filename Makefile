@@ -13,13 +13,20 @@ BENCH_COLD_REPEATS ?= 3
 # check-windows-wine runs the Windows executables under Wine inside a Linux Lima VM.
 WINE_BIN_DIR ?=
 GATE_TAG ?=
-.PHONY: gate check check-helpers check-windows check-windows-helpers check-windows-tests check-windows-wine windows-cross windows-installer build stt-worker llm-worker fixtures bench bench-quick bench-full apple doctor tokens
+.PHONY: gate check check-helpers check-windows check-windows-helpers check-windows-tests check-windows-wine windows-cross windows-installer build stt-worker llm-worker fixtures bench bench-quick bench-full apple doctor tokens parity parity-gen
 
 tokens:
 	python3 scripts/generate-tokens.py
 
+parity:
+	python3 scripts/parity.py --check
+
+parity-gen:
+	python3 scripts/parity.py --generate
+
 check:
 	python3 scripts/generate-tokens.py --check
+	python3 scripts/parity.py --check
 	$(CARGO) fmt --all -- --check
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
 	$(CARGO) test --workspace

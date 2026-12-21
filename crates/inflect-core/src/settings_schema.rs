@@ -722,4 +722,36 @@ mod tests {
         );
         assert!(set_setting(&mut settings, "mode", SettingValue::ListItem(None)).is_err());
     }
+
+    #[test]
+    fn runtime_settings_modes_and_style_groups_are_all_listed_in_parity_toml() {
+        let parity = include_str!("../../../docs/parity.toml");
+        for desc in setting_descriptors() {
+            let needle = format!("\"{}\"", desc.id);
+            assert!(
+                parity.contains(&needle),
+                "described setting {} missing from docs/parity.toml",
+                desc.id
+            );
+        }
+        for mode in crate::mode::Mode::built_in()
+            .into_iter()
+            .chain([crate::mode::Mode::raw()])
+        {
+            let needle = format!("\"{}\"", mode.id.as_str());
+            assert!(
+                parity.contains(&needle),
+                "built-in mode {} missing from docs/parity.toml",
+                mode.id.as_str()
+            );
+        }
+        for rule in crate::style::AppStyles::default().rules() {
+            let needle = format!("\"{}\"", rule.id);
+            assert!(
+                parity.contains(&needle),
+                "built-in app style group {} missing from docs/parity.toml",
+                rule.id
+            );
+        }
+    }
 }
