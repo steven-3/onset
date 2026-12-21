@@ -16,9 +16,10 @@ Model inference runs outside the app. Two helper processes, `inflect-stt-worker`
 | `crates/inflect-text` | Pure functions for vocabulary matching, filler removal, smart formatting, formatting, mode prompts, correction learning | `inflect-core` |
 | `crates/inflect-llm` | Language-model clients implementing `LlmProvider` with hard request deadlines | `inflect-core` |
 | `crates/inflect-models` | Model catalog, Hugging Face URL resolution, resumable SHA-256 downloads, local store | `inflect-core` |
+| `crates/inflect-update` | Signed Stable/Nightly release manifest verification, URL/redirect allowlist, SHA-256 staged downloads, dev-only signing tool | `inflect-core` |
 | `crates/inflect-platform` | OS services implementing hotkey capture, text insertion, permissions, front app lookup, secret storage | `inflect-core` |
 | `crates/inflect-engine` | Orchestrator that runs reducer effects, wires adapters, and persists settings, history, and vocabulary | `inflect-core` and all six adapters |
-| `crates/inflect-ffi` | UniFFI `staticlib` and `cdylib` bindings for Swift and Kotlin shells | `inflect-core`, `inflect-engine`, `uniffi` |
+| `crates/inflect-ffi` | UniFFI `staticlib` and `cdylib` bindings for Swift and Kotlin shells | `inflect-core`, `inflect-engine`, `inflect-update`, `uniffi` |
 | `crates/inflect-cli` | Headless `inflect` binary for transcription, model commands, and end-to-end benchmarks | `inflect-core`, `inflect-engine`, `clap` |
 
 ## Dependency rule

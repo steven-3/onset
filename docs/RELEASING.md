@@ -1,0 +1,96 @@
+# Releasing Onset
+
+Onset publishes two update channels as GitHub Releases on `steven-3/onset`:
+
+- **Stable**: tested releases published under a `v<version>` tag (for example `v0.2.0`). The app checks `https://github.com/steven-3/onset/releases/latest/download/onset-stable.json`.
+- **Nightly**: automated builds from `main` published under the moving `nightly` pre-release tag. The app checks `https://github.com/steven-3/onset/releases/download/nightly/onset-nightly.json`.
+
+Every release uses `scripts/release.sh`. Both a local Mac build and GitHub Actions run the same script.
+
+## What Stable promises
+
+A Stable build is a commit from `main` that has passed the test suite and has been used on the Nightly channel without regressions. Nightly receives new features first and may contain bugs.
+
+To promote a Nightly commit to Stable:
+
+1. Verify that CI is green on the target commit and that dictation, focus, and behavior checks pass on macOS.
+2. Update the workspace version in `Cargo.toml` if needed, commit the version bump on `main`, and wait for CI.
+3. Create an annotated tag `v<version>` on that commit and push the tag:
+	```sh
+	git tag -a v0.2.0 -m "Onset 0.2.0"
+	git push origin v0.2.0
+	```
+4. The `Stable Release` workflow (`.github/workflows/release.yml`) builds, signs, notarizes, and publishes the release as the new `latest` release.
+
+## Cutting a release locally
+
+Start from a clean working tree. `scripts/release.sh` refuses to run on a dirty checkout.
+
+Dry run a Nightly build into a local folder without uploading:
+
+```sh
+./scripts/release.sh nightly --dry-run /tmp/onset-nightly-dry
+```
+
+Dry run a Stable build by passing the version or tagging `HEAD` with `v<version>`:
+
+```sh
+./scripts/release.sh stable 0.2.0 --dry-run /tmp/onset-stable-dry
+```
+
+Omit `--dry-run` to upload assets, the signature, and the manifest through `gh release`. For Stable, the script creates a draft release, uploads assets, uploads the signature and manifest, and publishes the release as `latest`. For Nightly, the script uploads new binary assets first, uploads `onset-nightly.json.sig` and `onset-nightly.json` last, moves the `nightly` tag to `HEAD`, and removes older dated nightly binaries.
+
+## Cutting a Nightly in GitHub Actions
+
+`.github/workflows/nightly.yml` runs once a day at 06:00 UTC and also accepts manual runs through **Actions > Nightly Release > Run workflow**.
+
+- If `main` has not moved since the `nightly` tag, a scheduled run exits without rebuilding. Set **force** to `true` on a manual run to override this check.
+- If `ONSET_RELEASE_SIGNING_KEY` or the macOS signing certificate secrets are absent, the workflow prints why and exits without publishing.
+
+## Secrets and environment variables
+
+Configure these repository secrets in GitHub under **Settings > Secrets and variables > Actions**:
+
+| Secret | Purpose |
+| --- | --- |
+| `ONSET_RELEASE_SIGNING_KEY` | Base64-encoded 32-byte Ed25519 seed that signs `onset-stable.json` and `onset-nightly.json`. |
+| `MACOS_CERTIFICATE_P12` | Base64-encoded `.p12` export of the Developer ID Application certificate and private key. |
+| `MACOS_CERTIFICATE_PASSWORD` | Password that unlocks `MACOS_CERTIFICATE_P12`. |
+| `NOTARY_APPLE_ID` | Apple ID used by `xcrun notarytool submit`. |
+| `NOTARY_PASSWORD` | App-specific password generated for `NOTARY_APPLE_ID`. |
+| `NOTARY_TEAM_ID` | Ten-character Apple Developer Team ID. |
+
+For local runs on a Mac:
+
+- Set `CODESIGN_IDENTITY` and optionally `CODESIGN_KEYCHAIN` to sign `Onset.app` and its embedded helpers.
+- Set `NOTARY_PROFILE` (a keychain profile created with `xcrun notarytool store-credentials`) or the three `NOTARY_*` variables to notarize and staple the Mac app. When none are set, `scripts/release.sh` prints that notarization was skipped.
+- Set `ONSET_RELEASE_SIGNING_KEY` or `ONSET_RELEASE_SIGNING_KEY_FILE`. When neither is set, `scripts/release.sh` reads `~/.local/share/onset-release/signing-seed.b64`.
+- If `x86_64-w64-mingw32-gcc`, `cmake`, and `makensis` are on `PATH`, `scripts/release.sh` also runs `make windows-cross` and `make windows-installer` and includes `windows-x64` in the manifest. Otherwise it prints a notice and omits `windows-x64`.
+
+Never print, log, or commit any signing seed, `.p12`, keychain password, or notarization password.
+
+## What the updater checks
+
+The shared Rust core (`crates/inflect-update`) enforces these checks before any platform apply step runs:
+
+1. **Detached Ed25519 signature.** The core fetches `onset-<channel>.json` and `onset-<channel>.json.sig` with `User-Agent: Onset/<version>` and verifies the signature over the exact manifest bytes against the compiled-in public key before parsing JSON.
+2. **Schema and channel.** A validly signed manifest with `schema > 1` returns `UnsupportedSchema` and offers the GitHub Releases page instead of crashing. Unknown fields in schema 1 are ignored. The manifest `channel` must match the requested channel.
+3. **Monotonic build number.** `build` is the commit UTC timestamp `YYYYMMDDHHMM`. An update is offered only when `manifest.build > running.build`.
+4. **Platform and URL allowlist.** A platform missing from `assets` means no update for that platform, not an error. Asset URLs must start with `https://github.com/steven-3/onset/releases/download/`. Redirects are allowed only to `https://github.com/steven-3/onset/releases/`, `https://objects.githubusercontent.com/`, and `https://release-assets.githubusercontent.com/`.
+5. **Exact size and SHA-256.** Downloads stream to a `.part` file in the staging folder, reject mismatched `Content-Length`, oversized streams, truncated streams, and SHA-256 mismatches, and delete failed partial files.
+6. **Platform verification on macOS.** Before replacing `Onset.app`, the Mac app unpacks the zip with `ditto -x -k`, checks `codesign --verify --deep --strict`, and checks `SecStaticCodeCheckValidity` against the running app's own designated requirement. An app signed by another identity is refused and deleted. The previous bundle is moved to `<updates_dir>/rollback/Onset.app` before the new bundle moves into place, and is restored automatically if the swap fails.
+
+## Rotating the signing key
+
+Because existing installs trust the compiled-in public key in `crates/inflect-update/src/lib.rs` (`RELEASE_PUBLIC_KEY_B64`), rotate keys across a bridge release:
+
+1. Generate a new keypair offline without printing the seed:
+	```sh
+	cargo run --release -p inflect-update --bin onset-release-sign -- keygen \
+		--out-seed /secure/path/new-signing-seed.b64 \
+		--out-pub /secure/path/new-public-key.b64
+	```
+2. Update `RELEASE_PUBLIC_KEY_B64` in `crates/inflect-update/src/lib.rs` to the new public key.
+3. Ship one bridge Stable release built with the new public key compiled in, but sign that release's manifest with the **old** signing key so existing installs accept and install the bridge build.
+4. Once installs have moved to the bridge release, replace `ONSET_RELEASE_SIGNING_KEY` in GitHub Secrets and `~/.local/share/onset-release/signing-seed.b64` with the new seed. All subsequent releases are signed with the new key.
+5. If a signing key is compromised, replace `RELEASE_PUBLIC_KEY_B64` and `ONSET_RELEASE_SIGNING_KEY` immediately, publish a fresh signed release, and direct users to download it manually from `https://github.com/steven-3/onset/releases`.

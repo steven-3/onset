@@ -1,0 +1,105 @@
+name: Nightly Release
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Build and publish even if main has not moved since the last nightly"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-nightly
+  cancel-in-progress: false
+
+jobs:
+  nightly:
+    name: Build and publish Nightly
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Check signing secrets and whether main moved
+        id: gate
+        env:
+          FORCE_RUN: ${{ inputs.force == true && '1' || '0' }}
+          HAS_RELEASE_KEY: ${{ secrets.ONSET_RELEASE_SIGNING_KEY != '' && '1' || '0' }}
+          HAS_MAC_CERT: ${{ secrets.MACOS_CERTIFICATE_P12 != '' && secrets.MACOS_CERTIFICATE_PASSWORD != '' && '1' || '0' }}
+        run: |
+          if [[ "$HAS_RELEASE_KEY" != "1" ]]; then
+            echo "Nightly skipped: ONSET_RELEASE_SIGNING_KEY secret is not configured."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$HAS_MAC_CERT" != "1" ]]; then
+            echo "Nightly skipped: MACOS_CERTIFICATE_P12 or MACOS_CERTIFICATE_PASSWORD secret is not configured."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          head_sha="$(git rev-parse HEAD)"
+          nightly_sha="$(git ls-remote --tags origin refs/tags/nightly | awk '{print $1}')"
+          if [[ "$FORCE_RUN" != "1" && -n "$nightly_sha" && "$head_sha" == "$nightly_sha" ]]; then
+            echo "Nightly skipped: main ($head_sha) has not moved since the last nightly."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - name: Install build tools
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          rustup show active-toolchain
+          brew install xcodegen cmake mingw-w64 makensis
+
+      - name: Import macOS signing certificate
+        id: codesign
+        if: steps.gate.outputs.run == 'true'
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/onset-signing.keychain-db"
+          p12="$RUNNER_TEMP/onset-cert.p12"
+          kc_pass="$(openssl rand -hex 24)"
+          printf '%s' "$MACOS_CERTIFICATE_P12" | base64 --decode > "$p12"
+          security create-keychain -p "$kc_pass" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$kc_pass" "$keychain"
+          security import "$p12" -P "$MACOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -k "$kc_pass" "$keychain"
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/1\)/ {print $2; exit}')"
+          rm -f "$p12"
+          if [[ -z "$identity" ]]; then
+            echo "No valid code-signing identity found in MACOS_CERTIFICATE_P12" >&2
+            exit 1
+          fi
+          echo "identity=$identity" >> "$GITHUB_OUTPUT"
+          echo "keychain=$keychain" >> "$GITHUB_OUTPUT"
+
+      - name: Build, sign, and publish Nightly release
+        if: steps.gate.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CODESIGN_IDENTITY: ${{ steps.codesign.outputs.identity }}
+          CODESIGN_KEYCHAIN: ${{ steps.codesign.outputs.keychain }}
+          ONSET_RELEASE_SIGNING_KEY: ${{ secrets.ONSET_RELEASE_SIGNING_KEY }}
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+        run: ./scripts/release.sh nightly
+
+      - name: Remove temporary signing keychain
+        if: always() && steps.codesign.outputs.keychain != ''
+        run: security delete-keychain "${{ steps.codesign.outputs.keychain }}" || true

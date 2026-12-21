@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS (Apple silicon)
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Rust toolchain
+        run: rustup show active-toolchain
+
+      - name: Run workspace format, lint, and tests
+        env:
+          CARGO_TERM_COLOR: always
+        run: env -u INFLECT_MODELS_DIR make check
+
+  windows:
+    name: Windows (native MSVC)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Rust toolchain
+        run: rustup show active-toolchain
+
+      - name: Add Windows SDK rc.exe to PATH
+        shell: pwsh
+        run: |
+          $rc = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\rc.exe" -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if ($null -eq $rc) {
+            Write-Error "Could not locate Windows SDK rc.exe required by apps/windows/build.rs"
+            exit 1
+          }
+          $rc.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Format, lint, and test workspace on Windows
+        shell: pwsh
+        env:
+          CARGO_TERM_COLOR: always
+          INFLECT_HOME: ${{ runner.temp }}\inflect-home
+        run: |
+          Remove-Item Env:INFLECT_MODELS_DIR -ErrorAction SilentlyContinue
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace

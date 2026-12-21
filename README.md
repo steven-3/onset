@@ -48,12 +48,21 @@ History holds the text of your dictations until you delete it or the retention s
 
 ## What leaves your Mac
 
-Nothing, by default. Audio is never written to disk and never sent anywhere.
+Audio is never written to disk and never sent anywhere.
 
-The network is used in two cases, and only when you ask:
+The network is used in three cases:
 
-- Searching for or downloading a model talks to Hugging Face.
+- Searching for or downloading a model talks to Hugging Face when you ask.
 - A mode that you point at a remote language-model provider sends the transcript text of each dictation in that mode to that provider.
+- Release builds check GitHub Releases for updates when **Check automatically** is on (see [Updates](#updates)). Development builds never check automatically.
+
+## Updates
+
+Onset ships on two channels: **Stable** (tested releases) and **Nightly** (daily builds from `main` with new features first, which may contain bugs). Choose your channel or trigger a manual check in **Settings > General > Updates**.
+
+When **Check automatically** is on, a release build checks once shortly after launch and once a day afterwards by making a plain HTTPS GET request to GitHub Releases for the channel's signed manifest (`onset-stable.json` or `onset-nightly.json`) and detached Ed25519 signature (`.sig`), sending only `User-Agent: Onset/<version>` and no identifying machine or user data. Checks never run during a dictation. When a newer verified build is downloaded, Onset shows **Update ready** in the popover and in Settings with a **Restart to update** button and never restarts by itself.
+
+To turn automatic update checks off, switch off **Check automatically** in **Settings > General > Updates** or run `inflect config set updates.auto_check false`. See [docs/RELEASING.md](docs/RELEASING.md) for how releases are built, signed, and verified.
 
 ## Speed
 
