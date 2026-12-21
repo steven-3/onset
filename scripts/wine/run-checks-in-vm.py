@@ -1791,6 +1791,16 @@ def step_6c_onset_dictation(
        -> Choosing its item copies nothing, and its marker words must be in neither inflect.log
           nor onset-crash.log. Another process cannot read a menu's text under Wine, so
           06c-tray-menu-sensitive.png shows the item for a person to check.
+    14. A tray setting is saved, but the menu still shows the old one when it opens next.
+       -> A switch's command is the opposite of the mark it shows, so the same item chosen twice
+          must save off and then on. The radio mark cannot be read:
+          06c-tray-menu-mode.png, taken after Casual was chosen, shows it for a person to check.
+    15. The menu shows or saves what `inflect config` wrote while Onset ran.
+       -> Set another mode that way after choosing Casual. The next switch must save Casual again.
+          The picture is taken in between, so its mark must be on Casual.
+    16. A sound is asked for when it should not be, or is missing.
+       -> A release and a cancel after more than 350 ms of audio each log start and stop, and a
+          dictation with sounds off logs neither.
 
     Ways this step could fail when the app is fine (false negatives) and how each is closed:
     1. Right Ctrl injected before WH_KEYBOARD_LL is armed on slow emulated startup.
@@ -2250,10 +2260,11 @@ def step_6c_onset_dictation(
         target_edit_hwnd: str,
         target_win_pid: int,
     ) -> None:
-        """5c. Tray Mode submenu, Write for the app & sounds switches, cancelled cue, and silent run."""
+        """5c. The tray menu's settings and the recording sounds; see items 14-16 of the docstring."""
         assert target is not None and probe is not None and sender is not None
         label = "5c. Tray menu settings & recording sound cues"
         settings_path = home_unix / "settings.json"
+        found_settings = json.loads(settings_path.read_text(encoding="utf-8"))
         crash_log_path = home_unix / "logs" / "onset-crash.log"
         home_win = winepath("-w", str(home_unix), base_env)
         cfg_env = base_env.copy()
@@ -2298,7 +2309,7 @@ def step_6c_onset_dictation(
                 failures.append(f"{label}: tray menu stayed open after {what}")
                 menu_key("ESCAPE")
 
-        # 1) Cancelled dictation (sounds on, >350 ms after first audio) logs start and NO stop.
+        # 1) Cancelled dictation (sounds on, >350 ms after first audio) logs start and stop, as a release does.
         target.drain_nowait()
         target_cmd("CLEAR", "CLEARED")
         target_cmd("FOCUS", "FOCUSED")
@@ -2314,7 +2325,7 @@ def step_6c_onset_dictation(
             if fa_match is None:
                 failures.append(f"{label}: cancelled dictation never saw dictation.first_audio")
             else:
-                # Hold past the 350 ms tap threshold so no-stop is proven by cancel, not tap.
+                # Past the 350 ms under which a recording is a tap and has no stop.
                 time.sleep(0.6)
             sender.send("ESC")
             esc_line, _ = sender.read_until(lambda ln: ln.startswith("KEY_ESC"), 10.0)
@@ -2332,7 +2343,7 @@ def step_6c_onset_dictation(
             log_path, r"event=dictation\.cancelled\b", 10.0, start_offset=cancel_log_off, proc=onset_proc
         )
         probe_cmd(f"WAIT_HIDDEN Onset.RecordingBar {onset_win_pid} 8000", timeout=15.0)
-        wait_sound_cues(crash_log_path, cancel_crash_off, 1, timeout=2.0)
+        wait_sound_cues(crash_log_path, cancel_crash_off, 2, timeout=2.0)
         time.sleep(0.3)
         cancel_cues = sound_cues_since(crash_log_path, cancel_crash_off)
         append_log(
@@ -2342,8 +2353,8 @@ def step_6c_onset_dictation(
         )
         if canc_match is None:
             failures.append(f"{label}: cancelled dictation did not log event=dictation.cancelled")
-        if cancel_cues != ["start"]:
-            failures.append(f"{label}: cancelled dictation expected cues=['start'], got {cancel_cues}")
+        if cancel_cues != ["start", "stop"]:
+            failures.append(f"{label}: cancelled dictation expected cues=['start', 'stop'], got {cancel_cues}")
 
         # Menu order with 2 recent dictations shown:
         # 1:Status, 2:Recent[0], 3:Recent[1], 4:Pause, 5:Mode, 6:Write for the app, 7:Play sounds.
@@ -2397,86 +2408,76 @@ def step_6c_onset_dictation(
             if wait_setting("sounds == True", lambda s: s.get("sounds") is True) is None:
                 failures.append(f"{label}: flipping sounds switch back on did not save sounds=true")
 
-        # 3) Set mode='clean' via CLI, open the Mode submenu so the screenshot shows the radio
-        #    mark reflecting the external change, then choose Casual (first item in the submenu).
-        rc_cli_pre, out_cli_pre, err_cli_pre, _ = run_cmd(
-            ["wine", str(inflect_exe), "config", "set", "mode", "clean"], env=cfg_env, timeout=30.0
-        )
-        append_log(
-            logs,
-            f"{label}: CLI config set mode clean before Mode submenu (rc={rc_cli_pre})",
-            f"{out_cli_pre}\n{err_cli_pre}",
-        )
-        if rc_cli_pre != 0:
-            failures.append(f"{label}: CLI config set mode clean failed (rc={rc_cli_pre})")
+        def config_set_mode(mode: str) -> None:
+            rc, out, err, _ = run_cmd(
+                ["wine", str(inflect_exe), "config", "set", "mode", mode], env=cfg_env, timeout=30.0
+            )
+            append_log(logs, f"{label}: inflect config set mode {mode} (rc={rc})", f"{out}\n{err}")
+            if rc != 0 or read_settings().get("mode") != mode:
+                failures.append(f"{label}: inflect config set mode {mode} failed (rc={rc})")
 
-        if open_menu("select Casual from Mode submenu"):
+        def open_mode_submenu(what: str) -> bool:
+            if not open_menu(what):
+                return False
             for _ in range(5):
                 menu_key("DOWN")
             menu_key("RIGHT")
+            return True
+
+        # 3) Choose Casual, the first mode in the submenu.
+        if open_mode_submenu("select Casual from the Mode submenu"):
+            menu_key("ENTER")
+            close_menu("selecting Casual")
+            if wait_setting("mode == casual", lambda s: s.get("mode") == "casual") is None:
+                failures.append(f"{label}: choosing Casual in the Mode submenu did not save mode='casual'")
+
+        # 4) Another process sets Professional. The menu keeps showing the running app's Casual.
+        config_set_mode("professional")
+        if open_mode_submenu("Mode submenu after choosing Casual"):
             time.sleep(0.3)
             shot_path = report_dir / "06c-tray-menu-mode.png"
             shot = capture_display_png(display, fb_file, shot_path, logs, "tray Mode submenu")
             screenshots.append(str(shot_path))
             if shot["sampled_unique_colors"] < 3:
                 failures.append(f"{label}: 06c-tray-menu-mode.png looks blank ({shot})")
-            menu_key("ENTER")
-            close_menu("selecting Casual")
-            saved = wait_setting("mode == casual", lambda s: s.get("mode") == "casual")
-            if saved is None:
-                failures.append(f"{label}: choosing Casual in Mode submenu did not save mode='casual'")
+            # The first Escape closes the submenu, the second the menu.
+            menu_key("ESCAPE")
+            menu_key("ESCAPE")
+            close_menu("Escape")
 
-        # 4) Change mode externally via CLI, then flip "Write for the app" off & back on.
-        #    Proves the switch saves and does not clobber the CLI's change.
-        rc_cli, out_cli, err_cli, _ = run_cmd(
-            ["wine", str(inflect_exe), "config", "set", "mode", "clean"], env=cfg_env, timeout=30.0
-        )
-        append_log(logs, f"{label}: CLI config set mode clean (rc={rc_cli})", f"{out_cli}\n{err_cli}")
-        if rc_cli != 0:
-            failures.append(f"{label}: CLI config set mode clean failed (rc={rc_cli})")
-
-        if open_menu("turn off Write for the app"):
+        # 5) "Write for the app" off and back on. The first save brings the running app's mode back.
+        for on in (False, True):
+            word = "on" if on else "off"
+            if not open_menu(f"turn {word} Write for the app"):
+                continue
             for _ in range(6):
                 menu_key("DOWN")
             menu_key("ENTER")
-            close_menu("turning off Write for the app")
+            close_menu(f"turning {word} Write for the app")
             saved = wait_setting(
-                "app_styles.enabled == False (preserving mode=clean)",
-                lambda s: s.get("app_styles", {}).get("enabled") is False,
+                f"app_styles.enabled == {on}", lambda s: s.get("app_styles", {}).get("enabled") is on
             )
             if saved is None:
-                failures.append(f"{label}: flipping 'Write for the app' off did not save false")
-            elif saved.get("mode") != "clean":
+                failures.append(f"{label}: turning 'Write for the app' {word} was not saved")
+            elif saved.get("mode") != "casual":
                 failures.append(
-                    f"{label}: flipping 'Write for the app' clobbered CLI mode='clean' -> {saved.get('mode')!r}"
+                    f"{label}: turning 'Write for the app' {word} saved mode={saved.get('mode')!r}, "
+                    "not the running app's 'casual'"
                 )
 
-        if open_menu("turn on Write for the app"):
-            for _ in range(6):
-                menu_key("DOWN")
-            menu_key("ENTER")
-            close_menu("turning on Write for the app")
-            if wait_setting("app_styles.enabled == True", lambda s: s.get("app_styles", {}).get("enabled") is True) is None:
-                failures.append(f"{label}: flipping 'Write for the app' back on did not save true")
-
-        # Restore mode back to 'raw' so saved settings end as step 6c found them.
-        rc_rst, out_rst, err_rst, _ = run_cmd(
-            ["wine", str(inflect_exe), "config", "set", "mode", "raw"], env=cfg_env, timeout=30.0
-        )
-        append_log(logs, f"{label}: restore mode=raw (rc={rc_rst})", f"{out_rst}\n{err_rst}")
+        # 6) Leave the file as it was. The menu does not list raw, so it goes through the CLI.
+        config_set_mode(found_settings["mode"])
+        refused = re.findall(r"\[sound\] play_failed=\w+", read_log_text(crash_log_path))
+        append_log(logs, f"{label}: sounds Wine refused to play", f"{len(refused)}")
         final_settings = read_settings()
-        if (
-            rc_rst != 0
-            or final_settings.get("mode") != "raw"
-            or final_settings.get("sounds") is not True
-            or final_settings.get("app_styles", {}).get("enabled") is not True
-        ):
-            failures.append(f"{label}: failed to restore step 6c settings ({final_settings!r})")
+        if final_settings != found_settings:
+            failures.append(f"{label}: settings.json is not as the step found it ({final_settings!r})")
         else:
             notes.append(
-                "Tray menu Mode submenu (Casual), Write for the app, and sounds switches saved and restored; "
-                "normal dictations logged [start, stop], cancelled logged [start] only, sounds-off logged none "
-                "(Wine cannot prove a sound is heard)."
+                "Tray menu: choosing Casual, the sounds switch and Write for the app were saved, the switches "
+                "followed their marks, and a mode set with inflect config did not reach the running app. "
+                "Sounds asked for: start and stop on a release and on a cancel, none with sounds off "
+                f"(PlaySoundW refused {len(refused)}; Wine cannot prove a sound is heard)."
             )
 
     def run_single_dictation(
