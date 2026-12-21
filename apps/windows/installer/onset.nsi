@@ -74,6 +74,7 @@ Var Purge
 Var PurgeBox
 Var Failure
 Var SwapOk
+Var ClosedOnset
 Var InstallLong
 Var LogHandle
 Var LogStart
@@ -231,7 +232,7 @@ FunctionEnd
 !macroend
 
 ; Asks Onset to quit, waits for it, then ends what is left of the installed copy.
-; Out: $0 is 1 when no installed Onset.exe or helper runs any more.
+; Out: $0 is 1 when no installed Onset.exe or helper runs any more. $ClosedOnset is 1 when Onset ran.
 !macro DEFINE_STOP_ONSET un
 Function ${un}StopOnset
   Push $1
@@ -253,6 +254,7 @@ Function ${un}StopOnset
     ${If} $3 = 0
       FindWindow $1 "${APP_WINDOW_CLASS}"
       ${If} $1 <> 0
+        StrCpy $ClosedOnset 1
         !insertmacro LOG "Asking Onset to quit"
         System::Call 'kernel32::GetTickCount() i .r5'
         SendMessage $1 ${WM_CLOSE} 0 0 $2 /TIMEOUT=3000
@@ -273,6 +275,7 @@ Function ${un}StopOnset
       ${Break}
     ${EndIf}
     ${If} $1 <> 0
+      StrCpy $ClosedOnset 1
       System::Call 'kernel32::CloseHandle(p r1)'
     ${EndIf}
     IntOp $4 $4 + 1
@@ -479,11 +482,37 @@ FunctionEnd
   Delete "$INSTDIR\${name}.old"
 !macroend
 
+; Moves $1 to $2. Antivirus can hold a file it has not seen before for a moment, so this tries
+; for 2 s. Out: $0 is 0 when it did not work.
+Function MoveIntoPlace
+  StrCpy $3 0
+  ${Do}
+    System::Call 'kernel32::MoveFileExW(w r1, w r2, i ${MOVEFILE_REPLACE_WRITE_THROUGH}) i .r0'
+    IntOp $3 $3 + 1
+    ${If} $0 <> 0
+    ${OrIf} $3 > 10
+      ${Break}
+    ${EndIf}
+    Sleep 200
+  ${Loop}
+  ${If} $0 = 0
+    !insertmacro LOG "Could not move $1"
+  ${ElseIf} $3 > 1
+    !insertmacro LOG "Moved $1 at try $3"
+  ${EndIf}
+FunctionEnd
+
+!macro MOVE from to
+  StrCpy $1 "$INSTDIR\${from}"
+  StrCpy $2 "$INSTDIR\${to}"
+  Call MoveIntoPlace
+!macroend
+
 ; Phase 1: move each current file aside.
 !macro MOVE_ASIDE name
   ${If} $SwapOk = 1
   ${AndIf} ${FileExists} "$INSTDIR\${name}"
-    System::Call 'kernel32::MoveFileExW(w "$INSTDIR\${name}", w "$INSTDIR\${name}.old", i ${MOVEFILE_REPLACE_WRITE_THROUGH}) i .r0'
+    !insertmacro MOVE "${name}" "${name}.old"
     ${If} $0 = 0
       StrCpy $SwapOk 0
     ${EndIf}
@@ -493,7 +522,7 @@ FunctionEnd
 ; Phase 2: move each staged file into place.
 !macro MOVE_IN name
   ${If} $SwapOk = 1
-    System::Call 'kernel32::MoveFileExW(w "$INSTDIR\${name}.new", w "$INSTDIR\${name}", i ${MOVEFILE_REPLACE_WRITE_THROUGH}) i .r0'
+    !insertmacro MOVE "${name}.new" "${name}"
     ${If} $0 = 0
       StrCpy $SwapOk 0
     ${EndIf}
@@ -503,7 +532,7 @@ FunctionEnd
 ; Undo: put back each file moved aside, and remove each new file that had no old one.
 !macro ROLL_BACK name
   ${If} ${FileExists} "$INSTDIR\${name}.old"
-    System::Call 'kernel32::MoveFileExW(w "$INSTDIR\${name}.old", w "$INSTDIR\${name}", i ${MOVEFILE_REPLACE_WRITE_THROUGH}) i .r0'
+    !insertmacro MOVE "${name}.old" "${name}"
   ${ElseIfNot} ${FileExists} "$INSTDIR\${name}.new"
     Delete "$INSTDIR\${name}"
   ${EndIf}
@@ -535,6 +564,7 @@ Section "Onset" SecMain
     Goto failed
   ${EndIf}
 
+  StrCpy $ClosedOnset 0
   Call StopOnset
   ${If} $0 <> 1
     !insertmacro FOR_EACH_FILE DELETE_STAGED
@@ -573,6 +603,12 @@ Section "Onset" SecMain
 failed:
   !insertmacro LOG "Failed: $Failure"
   MessageBox MB_ICONSTOP|MB_OK "$Failure" /SD IDOK
+  ; Setup changed nothing, so the Onset it closed starts again.
+  ${If} $ClosedOnset = 1
+  ${AndIf} $LaunchAfter = 1
+  ${AndIf} ${FileExists} "$INSTDIR\Onset.exe"
+    Call LaunchOnset
+  ${EndIf}
   SetErrorLevel 2
   Abort "$Failure"
 SectionEnd

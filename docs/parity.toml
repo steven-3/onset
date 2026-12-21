@@ -336,7 +336,7 @@ id = "install"
 group = "running"
 title = "Install"
 mac = { status = "done", note = "a locally signed app from `apps/macos/build.sh`", checked = "unchecked" }
-windows = { status = "done", note = "under Wine: a per-user setup program from `make windows-installer`, no administrator prompt. It closes a running Onset before an upgrade or uninstall, and keeps settings, history and models unless asked to remove them. `Onset.exe` carries the Onset icon and its version information", checked = "Wine step 6d: silent and interactive install, upgrade over a running Onset, uninstall with and without `/PURGE`, and the icon and version strings read from the installed `Onset.exe`. How the Start menu, the Apps list, Explorer, the taskbar and Task Manager show it: unchecked" }
+windows = { status = "done", note = "under Wine: a per-user setup program from `make windows-installer`, no administrator prompt. It closes a running Onset before an upgrade or uninstall, and keeps settings, history and models unless asked to remove them. A file that something else holds is tried again for 2 s. When it stays held, the old files come back and the Onset that setup closed starts again. `Onset.exe` carries the Onset icon and its version information", checked = "Wine step 6d: silent and interactive install, upgrade over a running Onset, an upgrade that cannot replace a file, uninstall with and without `/PURGE`, and the icon and version strings read from the installed `Onset.exe`. How the Start menu, the Apps list, Explorer, the taskbar and Task Manager show it: unchecked" }
 
 [[features]]
 id = "signed"
