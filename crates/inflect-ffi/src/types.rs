@@ -5,8 +5,9 @@ use inflect_core::{
     ModeKind, ModelBenchmarks, ModelCapabilities, ModelId, ModelKind, ModelSource, ModelSpec,
     Modifier, NotPastedReason, PasteBehavior, PermissionKind, PermissionState, PolishBackend,
     ProviderConfig, ProviderId, ProviderKind, ProviderPreset, ProviderProtocol, RecordingTrigger,
-    SecretRef, Settings, Style, StyleChoice, StyleRule, Timings, UpdateChannel, UpdateSettings,
-    VocabEntry, VocabId, VocabSource, WarmPolicy,
+    SecretRef, SettingChoice, SettingDescriptor, SettingGroup, SettingKind, SettingListSource,
+    SettingPlatform, SettingValue, Settings, Style, StyleChoice, StyleRule, Timings, UpdateChannel,
+    UpdateSettings, VocabEntry, VocabId, VocabSource, WarmPolicy,
 };
 use inflect_engine::{
     ClassificationConfidence, ClassificationKind, ConnectionVerdict, DiskUsage, GgufInspection,
@@ -1747,6 +1748,191 @@ impl From<GgufInspection> for FfiGgufInspection {
             kind: value.kind.into(),
             confidence: value.confidence.into(),
             reason: value.reason,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiSettingPlatform {
+    MacOs,
+    Windows,
+    Linux,
+}
+
+impl From<SettingPlatform> for FfiSettingPlatform {
+    fn from(value: SettingPlatform) -> Self {
+        match value {
+            SettingPlatform::MacOs => Self::MacOs,
+            SettingPlatform::Windows => Self::Windows,
+            SettingPlatform::Linux => Self::Linux,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiSettingGroup {
+    Dictation,
+    AppStyles,
+    TextInsertion,
+    StartupAndSound,
+    Updates,
+    History,
+    Memory,
+}
+
+impl From<SettingGroup> for FfiSettingGroup {
+    fn from(value: SettingGroup) -> Self {
+        match value {
+            SettingGroup::Dictation => Self::Dictation,
+            SettingGroup::AppStyles => Self::AppStyles,
+            SettingGroup::TextInsertion => Self::TextInsertion,
+            SettingGroup::StartupAndSound => Self::StartupAndSound,
+            SettingGroup::Updates => Self::Updates,
+            SettingGroup::History => Self::History,
+            SettingGroup::Memory => Self::Memory,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiSettingListSource {
+    Microphones,
+    SpeechModels,
+    Modes,
+}
+
+impl From<SettingListSource> for FfiSettingListSource {
+    fn from(value: SettingListSource) -> Self {
+        match value {
+            SettingListSource::Microphones => Self::Microphones,
+            SettingListSource::SpeechModels => Self::SpeechModels,
+            SettingListSource::Modes => Self::Modes,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiSettingChoice {
+    pub id: String,
+    pub label: String,
+}
+
+impl From<&SettingChoice> for FfiSettingChoice {
+    fn from(value: &SettingChoice) -> Self {
+        Self {
+            id: value.id.to_owned(),
+            label: value.label.to_owned(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiSettingKind {
+    Switch,
+    Choice {
+        choices: Vec<FfiSettingChoice>,
+    },
+    Number {
+        min: u32,
+        max: u32,
+        unit: String,
+        nullable: bool,
+        none_label: Option<String>,
+    },
+    Shortcut,
+    PlatformList {
+        source: FfiSettingListSource,
+        nullable: bool,
+    },
+}
+
+impl From<SettingKind> for FfiSettingKind {
+    fn from(value: SettingKind) -> Self {
+        match value {
+            SettingKind::Switch => Self::Switch,
+            SettingKind::Choice { choices } => Self::Choice {
+                choices: choices.iter().map(Into::into).collect(),
+            },
+            SettingKind::Number {
+                min,
+                max,
+                unit,
+                nullable,
+                none_label,
+            } => Self::Number {
+                min,
+                max,
+                unit: unit.to_owned(),
+                nullable,
+                none_label: none_label.map(str::to_owned),
+            },
+            SettingKind::Shortcut => Self::Shortcut,
+            SettingKind::PlatformList { source, nullable } => Self::PlatformList {
+                source: source.into(),
+                nullable,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiSettingValue {
+    Bool { value: bool },
+    Choice { value: String },
+    Number { value: Option<u32> },
+    Shortcut { value: FfiHotkeyBinding },
+    ListItem { value: Option<String> },
+}
+
+impl From<SettingValue> for FfiSettingValue {
+    fn from(value: SettingValue) -> Self {
+        match value {
+            SettingValue::Bool(value) => Self::Bool { value },
+            SettingValue::Choice(value) => Self::Choice { value },
+            SettingValue::Number(value) => Self::Number { value },
+            SettingValue::Shortcut(value) => Self::Shortcut {
+                value: value.into(),
+            },
+            SettingValue::ListItem(value) => Self::ListItem { value },
+        }
+    }
+}
+
+impl From<FfiSettingValue> for SettingValue {
+    fn from(value: FfiSettingValue) -> Self {
+        match value {
+            FfiSettingValue::Bool { value } => Self::Bool(value),
+            FfiSettingValue::Choice { value } => Self::Choice(value),
+            FfiSettingValue::Number { value } => Self::Number(value),
+            FfiSettingValue::Shortcut { value } => Self::Shortcut(value.into()),
+            FfiSettingValue::ListItem { value } => Self::ListItem(value),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiSettingDescriptor {
+    pub id: String,
+    pub group: FfiSettingGroup,
+    pub group_label: String,
+    pub label: String,
+    pub help: String,
+    pub kind: FfiSettingKind,
+    pub default_value: FfiSettingValue,
+    pub platforms: Vec<FfiSettingPlatform>,
+}
+
+impl From<SettingDescriptor> for FfiSettingDescriptor {
+    fn from(value: SettingDescriptor) -> Self {
+        Self {
+            id: value.id.to_owned(),
+            group: value.group.into(),
+            group_label: value.group.label().to_owned(),
+            label: value.label.to_owned(),
+            help: value.help.to_owned(),
+            kind: value.kind.into(),
+            default_value: value.default.into(),
+            platforms: value.platforms.iter().copied().map(Into::into).collect(),
         }
     }
 }

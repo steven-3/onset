@@ -1,6 +1,39 @@
 use inflect_core::{
-    Activation, HotkeyBinding, InflectError, ModeId, ModelId, Result, Settings, UpdateChannel,
+    HotkeyBinding, InflectError, Result, SettingKind, SettingValue, Settings, get_setting,
+    set_setting, setting_descriptor, setting_descriptors,
 };
+
+pub fn config_list(settings: &Settings) -> String {
+    let descriptors = setting_descriptors();
+    let mut rows: Vec<(String, String, String, String)> = Vec::with_capacity(descriptors.len());
+    for desc in descriptors {
+        let current = get_setting(settings, desc.id)
+            .map(|v| v.format_cli())
+            .unwrap_or_else(|_| "?".to_owned());
+        rows.push((
+            desc.id.to_owned(),
+            desc.kind.cli_label(),
+            current,
+            desc.default.format_cli(),
+        ));
+    }
+
+    let id_w = rows.iter().map(|r| r.0.len()).max().unwrap_or(2).max(2);
+    let kind_w = rows.iter().map(|r| r.1.len()).max().unwrap_or(4).max(4);
+    let val_w = rows.iter().map(|r| r.2.len()).max().unwrap_or(5).max(5);
+
+    let mut out = format!(
+        "{:<id_w$}  {:<kind_w$}  {:<val_w$}  DEFAULT\n",
+        "ID", "KIND", "VALUE"
+    );
+    for (id, kind, value, default) in rows {
+        out.push_str(&format!(
+            "{:<id_w$}  {:<kind_w$}  {:<val_w$}  {}\n",
+            id, kind, value, default
+        ));
+    }
+    out.trim_end_matches('\n').to_owned()
+}
 
 pub fn config_get(settings: &Settings, key: Option<&str>) -> Result<String> {
     let Some(key) = key else {
@@ -8,32 +41,16 @@ pub fn config_get(settings: &Settings, key: Option<&str>) -> Result<String> {
             .map_err(|err| InflectError::Io(format!("serialize settings: {err}")));
     };
 
+    if setting_descriptor(key).is_some() {
+        return Ok(get_setting(settings, key)?.format_cli());
+    }
+
+    // CLI-only internal settings listed in `NON_USER_FACING_SETTINGS`.
     let value = match key {
-        "mode" => settings.mode.0.clone(),
-        "hotkey" => settings.hotkey.to_string(),
-        "speech_model" => opt_str(settings.speech_model.as_ref().map(|m| m.as_str())),
-        "mic_device" => opt_str(settings.mic_device.as_deref()),
-        "activation" => match settings.activation {
-            Activation::Hold => "hold".to_owned(),
-            Activation::Toggle => "toggle".to_owned(),
-            Activation::HoldAndDoubleTap => "hold_and_double_tap".to_owned(),
-        },
         "llm_timeout_ms" => settings.llm_timeout_ms.to_string(),
-        "sounds" => settings.sounds.to_string(),
-        "launch_at_login" => settings.launch_at_login.to_string(),
         "learn_from_corrections" => settings.learn_from_corrections.to_string(),
-        "smart_formatting" => settings.smart_formatting.to_string(),
-        "app_styles.enabled" => settings.app_styles.enabled.to_string(),
-        "live_words" => settings.live_words.to_string(),
-        "paste.paste_at_cursor" => settings.paste.paste_at_cursor.to_string(),
-        "paste.restore_clipboard" => settings.paste.restore_clipboard.to_string(),
-        "warm.unload_after_idle_secs" => opt_u32(settings.warm.unload_after_idle_secs),
         "warm.preroll_ms" => settings.warm.preroll_ms.to_string(),
-        "history.enabled" => settings.history.enabled.to_string(),
         "history.max_entries" => opt_u32(settings.history.max_entries),
-        "history.retention_days" => opt_u32(settings.history.retention_days),
-        "updates.channel" => settings.updates.channel.as_str().to_owned(),
-        "updates.auto_check" => settings.updates.auto_check.to_string(),
         _ => {
             return Err(InflectError::Io(format!("unknown config key: {key}")));
         }
@@ -42,89 +59,25 @@ pub fn config_get(settings: &Settings, key: Option<&str>) -> Result<String> {
 }
 
 pub fn config_set(settings: &mut Settings, key: &str, value: &str) -> Result<String> {
+    if let Some(desc) = setting_descriptor(key) {
+        let typed = parse_for_kind(key, &desc.kind, value)?;
+        set_setting(settings, key, typed)?;
+        return Ok(get_setting(settings, key)?.format_cli());
+    }
+
+    // CLI-only internal settings listed in `NON_USER_FACING_SETTINGS`.
     match key {
-        "mode" => {
-            let mode_id = ModeId::new(value);
-            if settings.find_mode(&mode_id).is_none() {
-                return Err(InflectError::Io(format!("unknown mode: {value}")));
-            }
-            settings.mode = mode_id;
-        }
-        "hotkey" => {
-            settings.hotkey = HotkeyBinding::parse(value)
-                .map_err(|err| InflectError::Io(format!("invalid hotkey '{value}': {err}")))?;
-        }
-        "speech_model" => {
-            settings.speech_model = parse_opt_string(value).map(ModelId::new);
-        }
-        "mic_device" => {
-            settings.mic_device = parse_opt_string(value);
-        }
-        "activation" => {
-            settings.activation = match value.to_ascii_lowercase().as_str() {
-                "hold" => Activation::Hold,
-                "toggle" => Activation::Toggle,
-                "hold_and_double_tap" | "hold-and-double-tap" | "holdanddoubletap" => {
-                    Activation::HoldAndDoubleTap
-                }
-                _ => {
-                    return Err(InflectError::Io(format!(
-                        "invalid activation '{value}' (expected hold, toggle, or hold_and_double_tap)"
-                    )));
-                }
-            };
-        }
         "llm_timeout_ms" => {
             settings.llm_timeout_ms = parse_u32(key, value)?;
-        }
-        "sounds" => {
-            settings.sounds = parse_bool(key, value)?;
-        }
-        "launch_at_login" => {
-            settings.launch_at_login = parse_bool(key, value)?;
         }
         "learn_from_corrections" => {
             settings.learn_from_corrections = parse_bool(key, value)?;
         }
-        "smart_formatting" => {
-            settings.smart_formatting = parse_bool(key, value)?;
-        }
-        "app_styles.enabled" => {
-            settings.app_styles.enabled = parse_bool(key, value)?;
-        }
-        "live_words" => {
-            settings.live_words = parse_bool(key, value)?;
-        }
-        "paste.paste_at_cursor" => {
-            settings.paste.paste_at_cursor = parse_bool(key, value)?;
-        }
-        "paste.restore_clipboard" => {
-            settings.paste.restore_clipboard = parse_bool(key, value)?;
-        }
-        "warm.unload_after_idle_secs" => {
-            settings.warm.unload_after_idle_secs = parse_opt_u32(key, value)?;
-        }
         "warm.preroll_ms" => {
             settings.warm.preroll_ms = parse_u32(key, value)?;
         }
-        "history.enabled" => {
-            settings.history.enabled = parse_bool(key, value)?;
-        }
         "history.max_entries" => {
             settings.history.max_entries = parse_opt_u32(key, value)?;
-        }
-        "history.retention_days" => {
-            settings.history.retention_days = parse_opt_u32(key, value)?;
-        }
-        "updates.channel" => {
-            settings.updates.channel = UpdateChannel::parse(value).ok_or_else(|| {
-                InflectError::Io(format!(
-                    "invalid updates.channel '{value}' (expected stable or nightly)"
-                ))
-            })?;
-        }
-        "updates.auto_check" => {
-            settings.updates.auto_check = parse_bool(key, value)?;
         }
         _ => {
             return Err(InflectError::Io(format!("unknown config key: {key}")));
@@ -133,8 +86,57 @@ pub fn config_set(settings: &mut Settings, key: &str, value: &str) -> Result<Str
     config_get(settings, Some(key))
 }
 
-fn opt_str(v: Option<&str>) -> String {
-    v.map_or_else(|| "none".to_owned(), str::to_owned)
+fn parse_for_kind(key: &str, kind: &SettingKind, raw: &str) -> Result<SettingValue> {
+    match kind {
+        SettingKind::Switch => Ok(SettingValue::Bool(parse_bool(key, raw)?)),
+        SettingKind::Choice { choices } => {
+            let trimmed = raw.trim();
+            // Accept boolean spellings for boolean-backed choices such as `paste.paste_at_cursor`.
+            if choices.len() == 2
+                && choices.iter().any(|c| c.id == "true")
+                && choices.iter().any(|c| c.id == "false")
+                && let Ok(b) = parse_bool(key, trimmed)
+            {
+                return Ok(SettingValue::Choice(b.to_string()));
+            }
+            let normalized = trimmed
+                .chars()
+                .filter(|ch| *ch != '-' && *ch != '_' && !ch.is_whitespace())
+                .flat_map(char::to_lowercase)
+                .collect::<String>();
+            if let Some(matched) = choices.iter().find(|c| {
+                c.id.eq_ignore_ascii_case(trimmed)
+                    || c.id
+                        .chars()
+                        .filter(|ch| *ch != '-' && *ch != '_')
+                        .flat_map(char::to_lowercase)
+                        .collect::<String>()
+                        == normalized
+            }) {
+                return Ok(SettingValue::Choice(matched.id.to_owned()));
+            }
+            Ok(SettingValue::Choice(trimmed.to_ascii_lowercase()))
+        }
+        SettingKind::Number { nullable, .. } => {
+            if *nullable {
+                Ok(SettingValue::Number(parse_opt_u32(key, raw)?))
+            } else {
+                Ok(SettingValue::Number(Some(parse_u32(key, raw)?)))
+            }
+        }
+        SettingKind::Shortcut => {
+            let binding = HotkeyBinding::parse(raw)
+                .map_err(|err| InflectError::Io(format!("invalid hotkey '{raw}': {err}")))?;
+            Ok(SettingValue::Shortcut(binding))
+        }
+        SettingKind::PlatformList { nullable, .. } => {
+            if *nullable {
+                Ok(SettingValue::ListItem(parse_opt_string(raw)))
+            } else {
+                Ok(SettingValue::ListItem(Some(raw.trim().to_owned())))
+            }
+        }
+    }
 }
 
 fn opt_u32(v: Option<u32>) -> String {

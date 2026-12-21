@@ -7,7 +7,9 @@ pub use types::*;
 use inflect_core::{
     APP_BUNDLE_ID, AppStyles, AudioLevel, BuildInfo, DataPaths, DownloadProgress, EngineObserver,
     EngineStatus, HistoryEntry, HistoryId, HotkeyBinding, InflectError, ModeId, ModelId,
-    PROVIDER_PRESETS, ProviderId, SecretRef, StyleChoice, UpdateSettings, VocabId,
+    PROVIDER_PRESETS, ProviderId, SecretRef, Settings, StyleChoice, UpdateSettings, VocabId,
+    get_setting as core_get_setting, set_setting as core_set_setting,
+    setting_descriptors as core_setting_descriptors,
 };
 use inflect_engine::{Engine, LogMode};
 use std::path::Path;
@@ -152,6 +154,18 @@ impl InflectHandle {
 
     pub fn update_settings(&self, settings: FfiSettings) -> Result<(), FfiError> {
         self.engine.update_settings(settings.into())?;
+        Ok(())
+    }
+
+    pub fn get_setting(&self, id: String) -> Result<FfiSettingValue, FfiError> {
+        let settings = self.engine.settings();
+        Ok(core_get_setting(&settings, &id)?.into())
+    }
+
+    pub fn set_setting(&self, id: String, value: FfiSettingValue) -> Result<(), FfiError> {
+        let mut settings = self.engine.settings();
+        core_set_setting(&mut settings, &id, value.into())?;
+        self.engine.update_settings(settings)?;
         Ok(())
     }
 
@@ -538,4 +552,29 @@ pub fn format_hotkey_binding(binding: FfiHotkeyBinding) -> String {
 #[uniffi::export]
 pub fn format_hotkey_symbols(binding: FfiHotkeyBinding) -> String {
     HotkeyBinding::from(binding).display_symbols()
+}
+
+#[uniffi::export]
+pub fn setting_descriptors() -> Vec<FfiSettingDescriptor> {
+    core_setting_descriptors()
+        .into_iter()
+        .map(Into::into)
+        .collect()
+}
+
+#[uniffi::export]
+pub fn get_setting_value(settings: FfiSettings, id: String) -> Result<FfiSettingValue, FfiError> {
+    let core: Settings = settings.into();
+    Ok(core_get_setting(&core, &id)?.into())
+}
+
+#[uniffi::export]
+pub fn set_setting_value(
+    settings: FfiSettings,
+    id: String,
+    value: FfiSettingValue,
+) -> Result<FfiSettings, FfiError> {
+    let mut core: Settings = settings.into();
+    core_set_setting(&mut core, &id, value.into())?;
+    Ok(core.into())
 }

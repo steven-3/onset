@@ -313,6 +313,30 @@ fn config_modes_vocab_and_models_commands_persist_across_invocations() {
     let bad_chan = run_cli(&home, &["config", "set", "updates.channel", "beta"]);
     assert!(!bad_chan.status.success());
 
+    // `config list` prints every described setting with kind, current value, and default.
+    let list_out = run_cli(&home, &["config", "list"]);
+    assert!(
+        list_out.status.success(),
+        "config list failed: {}",
+        String::from_utf8_lossy(&list_out.stderr)
+    );
+    let list_stdout = String::from_utf8_lossy(&list_out.stdout);
+    assert!(list_stdout.starts_with("ID"), "{list_stdout}");
+    for expected in [
+        "sounds",
+        "updates.channel",
+        "app_styles.enabled",
+        "warm.unload_after_idle_secs",
+        "history.retention_days",
+        "nightly",
+        "stable",
+    ] {
+        assert!(
+            list_stdout.contains(expected),
+            "missing '{expected}' in `inflect config list`:\n{list_stdout}"
+        );
+    }
+
     // Invalid config key fails cleanly.
     let bad_key = run_cli(&home, &["config", "set", "does.not.exist", "1"]);
     assert!(!bad_key.status.success());

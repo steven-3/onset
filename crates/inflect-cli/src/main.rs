@@ -227,6 +227,7 @@ enum ModesCommand {
 
 #[derive(Debug, Subcommand)]
 enum ConfigCommand {
+    List,
     Get { key: Option<String> },
     Set { key: String, value: String },
 }
@@ -620,6 +621,11 @@ fn handle_modes(engine: &Engine, action: ModesCommand) -> Result<()> {
 
 fn handle_config(engine: &Engine, action: ConfigCommand) -> Result<()> {
     match action {
+        ConfigCommand::List => {
+            let settings = engine.settings();
+            println!("{}", config::config_list(&settings));
+            Ok(())
+        }
         ConfigCommand::Get { key } => {
             let settings = engine.settings();
             let value = config::config_get(&settings, key.as_deref())?;
