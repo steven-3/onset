@@ -19,14 +19,21 @@ static START: Wav<{ include_bytes!("../../macos/Resources/RecordingStart.wav").l
 static STOP: Wav<{ include_bytes!("../../macos/Resources/RecordingStop.wav").len() }> =
     Wav(*include_bytes!("../../macos/Resources/RecordingStop.wav"));
 
-/// Logs that `cue` was asked for and plays it with `play`, which is given the WAV file.
-pub fn play_logged(cue: RecordingCue, play: impl FnOnce(&'static [u8]), log: impl Fn(&str)) {
+/// Plays `cue` with `play`, which is given the WAV file and says whether the system took it. Logs
+/// that the cue was asked for and, on a line of its own, that the system refused it.
+pub fn play_logged(
+    cue: RecordingCue,
+    play: impl FnOnce(&'static [u8]) -> bool,
+    log: impl Fn(&str),
+) {
     let (name, wav): (_, &'static [u8]) = match cue {
         RecordingCue::Start => ("start", &START.0),
         RecordingCue::Stop => ("stop", &STOP.0),
     };
     log(&format!("cue={name}"));
-    play(wav);
+    if !play(wav) {
+        log(&format!("play_failed={name}"));
+    }
 }
 
 #[derive(Default)]
@@ -148,7 +155,14 @@ mod tests {
     fn the_embedded_sounds_are_two_wave_files() {
         let wavs = RefCell::new(Vec::new());
         for cue in [Start, Stop] {
-            play_logged(cue, |wav| wavs.borrow_mut().push(wav), |_| {});
+            play_logged(
+                cue,
+                |wav| {
+                    wavs.borrow_mut().push(wav);
+                    true
+                },
+                |_| {},
+            );
         }
         let wavs = wavs.into_inner();
         for wav in &wavs {
@@ -157,6 +171,23 @@ mod tests {
             assert_eq!(wav.as_ptr().align_offset(4), 0);
         }
         assert_ne!(wavs[0], wavs[1]);
+    }
+
+    #[test]
+    fn a_sound_the_system_refused_is_logged_on_its_own_line() {
+        let lines = |cue, taken| {
+            let lines = RefCell::new(Vec::new());
+            play_logged(
+                cue,
+                |_| taken,
+                |line| lines.borrow_mut().push(line.to_owned()),
+            );
+            lines.into_inner()
+        };
+        assert_eq!(lines(Start, true), ["cue=start"]);
+        assert_eq!(lines(Stop, true), ["cue=stop"]);
+        assert_eq!(lines(Start, false), ["cue=start", "play_failed=start"]);
+        assert_eq!(lines(Stop, false), ["cue=stop", "play_failed=stop"]);
     }
 
     #[test]

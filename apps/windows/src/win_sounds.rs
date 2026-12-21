@@ -16,7 +16,7 @@ pub fn spawn_windows_sound_worker(logs_dir: Option<PathBuf>) -> io::Result<Sound
     })
 }
 
-fn play_wav(wav: &'static [u8]) {
+fn play_wav(wav: &'static [u8]) -> bool {
     // SAFETY: With `SND_MEMORY` the name is a pointer to a WAV file in memory. `SND_ASYNC` reads
     // it after the call returns, and `wav` lives as long as the process.
     unsafe {
@@ -24,6 +24,6 @@ fn play_wav(wav: &'static [u8]) {
             wav.as_ptr().cast(),
             ptr::null_mut(),
             SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
-        );
+        ) != 0
     }
 }
