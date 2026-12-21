@@ -2602,6 +2602,11 @@ def step_6c_onset_dictation(
         crash_offset = len(read_log_text(crash_log_path))
 
         # 2. Start WAIT_VISIBLE on win-probe BEFORE pressing Right Ctrl down so latency measurement has zero IPC delay.
+        # On a busy host more than 5 s can pass without a key, and Wine then drops the next one
+        # (see step 5c). Escape, which does nothing while no dictation runs, is that one.
+        sender.send("ESC")
+        sender.read_until(lambda ln: ln.startswith("KEY_ESC"), 10.0)
+        time.sleep(0.1)
         probe.send(f"WAIT_VISIBLE Onset.RecordingBar {onset_win_pid} 1 100 20 15000")
         t_down_mono = time.monotonic()
         sender.send("DOWN")
