@@ -26,6 +26,15 @@ pub const HISTORY_OFF: &str = "History is off";
 pub const HISTORY_EMPTY_PASTE: &str = "Your first dictation will appear here.";
 pub const HISTORY_EMPTY_COPY: &str = "Dictations will be copied to the clipboard.";
 
+// Why the microphone cannot be used. The recording bar shows only the first sentence.
+pub const MIC_NONE: &str = "No microphone found. Connect one, then try again.";
+pub const MIC_CHOSEN_GONE: &str =
+    "The chosen microphone is not connected. Connect it, or choose another one in Settings.";
+pub const MIC_DISCONNECTED: &str = "The microphone was disconnected. Connect it, then try again.";
+pub const MIC_CHANGED: &str = "The microphone's settings changed. Try again.";
+pub const MIC_BUSY: &str = "Another app is using the microphone. Close that app, then try again.";
+pub const MIC_FAILED: &str = "Could not open the microphone";
+
 pub const UPDATE_CHECK: &str = "Check for updates";
 pub const UPDATE_CHECKING: &str = "Checking for updates…";
 pub const UPDATE_UP_TO_DATE: &str = "Up to date.";

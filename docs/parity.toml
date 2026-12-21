@@ -91,7 +91,7 @@ id = "mic-capture"
 group = "dictation"
 title = "Microphone capture"
 mac = { status = "done", note = "", checked = "unchecked" }
-windows = { status = "partial", note = "capture code builds for Windows and has never heard a microphone", checked = "Not checked. Wine runs feed a WAV file" }
+windows = { status = "partial", note = "capture code builds for Windows and has never heard a microphone. No microphone, a chosen one that is not connected, one another app uses and one unplugged while recording are each said in plain words. A chosen one that is gone is never replaced by another", checked = "Unit tests of the words (`mic.rs`). Capture itself: not checked, Wine runs feed a WAV file" }
 
 [[features]]
 id = "mic-closes-on-end"
@@ -246,7 +246,7 @@ id = "recording-bar"
 group = "ui"
 title = "Recording bar"
 mac = { status = "done", note = "under the notch, waveform, timer, Cancel, Stop", checked = "Behavior check (`apps/macos/Checks/Behavior.swift`)" }
-windows = { status = "partial", note = "waveform, timer, Stop. No Cancel button. Look not yet approved by the user", checked = "Rendered on the Mac. Shown and hidden under Wine (step 6c)" }
+windows = { status = "partial", note = "waveform, timer, Stop. No Cancel button. The user approved its look on 2026-12-21", checked = "Rendered on the Mac. Shown and hidden under Wine (step 6c)" }
 
 [[features]]
 id = "live-words"

@@ -2,6 +2,7 @@ use crate::meter::LevelMeter;
 use crate::resample::StreamingResampler;
 use crate::ring::{SpscConsumer, SpscProducer, spsc_ring};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use inflect_core::copy;
 use inflect_core::{
     AudioDevice, AudioLevel, AudioSource, InflectError, PermissionKind, Result, WarmPolicy,
 };
@@ -57,16 +58,10 @@ impl StreamFault {
     fn into_error(self) -> InflectError {
         match self {
             Self::None => InflectError::Audio("unknown audio stream error".to_owned()),
-            Self::DeviceDisconnected => {
-                InflectError::Audio("audio input device disconnected mid-recording".to_owned())
-            }
-            Self::StreamInvalidated => InflectError::Audio(
-                "audio input stream invalidated (device format changed)".to_owned(),
-            ),
+            Self::DeviceDisconnected => InflectError::Audio(copy::MIC_DISCONNECTED.to_owned()),
+            Self::StreamInvalidated => InflectError::Audio(copy::MIC_CHANGED.to_owned()),
             Self::PermissionDenied => InflectError::Permission(PermissionKind::Microphone),
-            Self::BackendError => {
-                InflectError::Audio("audio input backend reported a fatal stream error".to_owned())
-            }
+            Self::BackendError => InflectError::Audio(format!("{}. Try again.", copy::MIC_FAILED)),
         }
     }
 }
@@ -455,9 +450,7 @@ impl CaptureBackend for CpalBackend {
                     return Err(mapped);
                 }
                 if device_selector.is_none() && device.id().is_err() {
-                    return Err(InflectError::Audio(
-                        "no default audio input device available".to_owned(),
-                    ));
+                    return Err(InflectError::Audio(copy::MIC_NONE.to_owned()));
                 }
                 return Err(mapped);
             }
@@ -529,9 +522,9 @@ fn open_cpal_stream_with_config(
 
 fn resolve_input_device(host: &cpal::Host, selector: Option<&str>) -> Result<cpal::Device> {
     let Some(query) = selector else {
-        return host.default_input_device().ok_or_else(|| {
-            InflectError::Audio("no default audio input device available".to_owned())
-        });
+        return host
+            .default_input_device()
+            .ok_or_else(|| InflectError::Audio(copy::MIC_NONE.to_owned()));
     };
 
     let devices: Vec<cpal::Device> = host.input_devices().map_err(map_cpal_error)?.collect();
@@ -557,9 +550,8 @@ fn resolve_input_device(host: &cpal::Host, selector: Option<&str>) -> Result<cpa
         return Ok(dev.clone());
     }
 
-    Err(InflectError::Audio(format!(
-        "audio input device not found: {query}"
-    )))
+    // Another microphone is never used in its place without a word.
+    Err(InflectError::Audio(copy::MIC_CHOSEN_GONE.to_owned()))
 }
 
 fn preferred_stream_config(supported: &cpal::SupportedStreamConfig) -> cpal::StreamConfig {
@@ -652,7 +644,11 @@ fn map_cpal_error_for_platform(err: cpal::Error, is_windows: bool) -> InflectErr
     {
         return InflectError::Permission(PermissionKind::Microphone);
     }
-    InflectError::Audio(err.to_string())
+    InflectError::Audio(match err.kind() {
+        cpal::ErrorKind::DeviceNotAvailable => copy::MIC_DISCONNECTED.to_owned(),
+        cpal::ErrorKind::DeviceBusy => copy::MIC_BUSY.to_owned(),
+        _ => format!("{}. {err}", copy::MIC_FAILED),
+    })
 }
 
 fn preroll_capacity_samples(preroll_ms: u32, sample_rate: u32) -> usize {
@@ -1403,6 +1399,41 @@ mod tests {
                 ),
                 "must not misclassify ({kind:?}, {msg:?}) as Permission"
             );
+        }
+    }
+
+    // Failure mode: a chosen microphone that is unplugged shows its device id, or Onset records
+    // with another microphone without a word.
+    #[test]
+    fn a_chosen_microphone_that_is_gone_is_said_in_plain_words() {
+        let id = "wasapi:{0.0.1.00000000}.{f2c1a0de-0000-4000-8000-000000000000}";
+        let message = match resolve_input_device(&cpal::default_host(), Some(id)) {
+            Ok(_) => panic!("no such microphone"),
+            Err(err) => err.to_string(),
+        };
+        assert!(!message.contains("0.0.1"), "{message}");
+        assert!(
+            message.contains("The chosen microphone is not connected"),
+            "{message}"
+        );
+        assert!(message.contains("Settings"), "{message}");
+    }
+
+    #[test]
+    fn what_the_audio_system_says_comes_after_a_sentence_for_the_person() {
+        for (kind, expected) in [
+            (cpal::ErrorKind::DeviceNotAvailable, copy::MIC_DISCONNECTED),
+            (cpal::ErrorKind::DeviceBusy, copy::MIC_BUSY),
+            (
+                cpal::ErrorKind::BackendError,
+                "Could not open the microphone. AUDCLNT failure",
+            ),
+        ] {
+            let err = cpal::Error::with_message(kind, "AUDCLNT failure");
+            let InflectError::Audio(message) = map_cpal_error(err) else {
+                panic!("{kind:?} is an audio error");
+            };
+            assert!(message.starts_with(expected), "{kind:?}: {message}");
         }
     }
 
