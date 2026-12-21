@@ -1,35 +1,35 @@
 import SwiftUI
 
 enum Ink {
-    static let proofPlate = color(0xD9DBDF, 0xD9DBDF)
-    static let iconPlate = color(0xE6E6E8, 0xE6E6E8)
-    static let signaturePlate = color(0x242426, 0x242426)
-    static let canvas = color(0xFAF9F6, 0x292826)
-    static let rail = color(0xF1F0EC, 0x232220)
-    static let panel = color(0xF2F1ED, 0x32312F)
-    static let inset = color(0xEFEDE9, 0x363532)
-    static let hover = color(0xEAE8E3, 0x3A3936)
-    static let pressed = color(0xDFDDD7, 0x474543)
-    static let desktop = color(0xE4E2DD, 0x393735)
-    static let selection = color(0xE5E3DD, 0x41403D)
-    static let text = color(0x262521, 0xF5F3EF)
-    static let secondary = color(0x44423E, 0xDFDCD6)
-    static let muted = color(0x5F5B55, 0xBFBAB2)
-    static let controlEdge = color(0x76736C, 0xA6A099)
-    static let divider = color(0xE6E4DE, 0x403F3C)
-    static let focus = color(0x34322D, 0xEEECE6)
-    static let accent = color(0x625387, 0xBEB1DB)
-    static let onAccent = color(0xFCFAFF, 0x272237)
-    static let danger = color(0x913D40, 0xF0B0A9)
-    static let actionHover = color(0x574878, 0xCDC1E7)
-    static let actionPressed = color(0x483A68, 0xAD9DCD)
-    static let close = color(0xFF5F57, 0xFF5F57)
-    static let minimize = color(0xFEBC2E, 0xFEBC2E)
-    static let zoom = color(0x28C840, 0x28C840)
+    static let proofPlate = color(DesignTokens.Colors.proofPlate)
+    static let iconPlate = color(DesignTokens.Colors.iconPlate)
+    static let signaturePlate = color(DesignTokens.Colors.signaturePlate)
+    static let canvas = color(DesignTokens.Colors.canvas)
+    static let rail = color(DesignTokens.Colors.rail)
+    static let panel = color(DesignTokens.Colors.panel)
+    static let inset = color(DesignTokens.Colors.inset)
+    static let hover = color(DesignTokens.Colors.hover)
+    static let pressed = color(DesignTokens.Colors.pressed)
+    static let desktop = color(DesignTokens.Colors.desktop)
+    static let selection = color(DesignTokens.Colors.selection)
+    static let text = color(DesignTokens.Colors.text)
+    static let secondary = color(DesignTokens.Colors.secondary)
+    static let muted = color(DesignTokens.Colors.muted)
+    static let controlEdge = color(DesignTokens.Colors.controlEdge)
+    static let divider = color(DesignTokens.Colors.divider)
+    static let focus = color(DesignTokens.Colors.focus)
+    static let accent = color(DesignTokens.Colors.accent)
+    static let onAccent = color(DesignTokens.Colors.onAccent)
+    static let danger = color(DesignTokens.Colors.danger)
+    static let actionHover = color(DesignTokens.Colors.actionHover)
+    static let actionPressed = color(DesignTokens.Colors.actionPressed)
+    static let close = color(DesignTokens.Colors.close)
+    static let minimize = color(DesignTokens.Colors.minimize)
+    static let zoom = color(DesignTokens.Colors.zoom)
 
-    private static func color(_ light: Int, _ dark: Int) -> NSColor {
+    private static func color(_ pair: DesignTokens.ColorPair) -> NSColor {
         NSColor(name: nil) { appearance in
-            let hex = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+            let hex = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? pair.dark : pair.light
             return NSColor(srgbRed: CGFloat(hex >> 16) / 255, green: CGFloat(hex >> 8 & 255) / 255,
                            blue: CGFloat(hex & 255) / 255, alpha: 1)
         }
@@ -62,56 +62,101 @@ enum Onset {
 }
 
 enum Space {
-    static let hairline: CGFloat = 1, optical: CGFloat = 2, bar: CGFloat = 3, unit: CGFloat = 4
-    static let tight: CGFloat = 6, small: CGFloat = 8, inset: CGFloat = 10, gap: CGFloat = 12
-    static let row: CGFloat = 16, menu: CGFloat = 20, section: CGFloat = 24, large: CGFloat = 28
-    static let page: CGFloat = 32, group: CGFloat = 36, setup: CGFloat = 40, block: CGFloat = 48
+    static let hairline: CGFloat = DesignTokens.Space.hairline
+    static let optical: CGFloat = DesignTokens.Space.optical
+    static let bar: CGFloat = DesignTokens.Space.bar
+    static let unit: CGFloat = DesignTokens.Space.unit
+    static let tight: CGFloat = DesignTokens.Space.tight
+    static let small: CGFloat = DesignTokens.Space.small
+    static let inset: CGFloat = DesignTokens.Space.inset
+    static let gap: CGFloat = DesignTokens.Space.gap
+    static let row: CGFloat = DesignTokens.Space.row
+    static let menu: CGFloat = DesignTokens.Space.menu
+    static let section: CGFloat = DesignTokens.Space.section
+    static let large: CGFloat = DesignTokens.Space.large
+    static let page: CGFloat = DesignTokens.Space.page
+    static let group: CGFloat = DesignTokens.Space.group
+    static let setup: CGFloat = DesignTokens.Space.setup
+    static let block: CGFloat = DesignTokens.Space.block
 }
 
 enum Radius {
-    static let signal: CGFloat = 2, badge: CGFloat = 5, control: CGFloat = 7
-    static let row: CGFloat = 8, sample: CGFloat = 12, strip: CGFloat = 24, menu: CGFloat = 14, window: CGFloat = 14
+    static let signal: CGFloat = DesignTokens.Radius.signal
+    static let badge: CGFloat = DesignTokens.Radius.badge
+    static let control: CGFloat = DesignTokens.Radius.control
+    static let row: CGFloat = DesignTokens.Radius.row
+    static let sample: CGFloat = DesignTokens.Radius.sample
+    static let strip: CGFloat = DesignTokens.Radius.strip
+    static let menu: CGFloat = DesignTokens.Radius.menu
+    static let window: CGFloat = DesignTokens.Radius.window
 }
 
 enum LayoutSize {
-    static let statusItem: CGFloat = 32
-    static let window = CGSize(width: 960, height: 664)
+    static let statusItem: CGFloat = DesignTokens.Layout.statusItem
+    static let window = CGSize(width: DesignTokens.Layout.windowWidth, height: DesignTokens.Layout.windowHeight)
     static let compactWindow = CGSize(width: window.width - rail + compactRail, height: setup.height)
-    static let setup = CGSize(width: 680, height: 564)
-    static let rail: CGFloat = 196, compactRail: CGFloat = 60, pageWidth: CGFloat = 700
-    static let popover: CGFloat = 376, correction: CGFloat = 414
-    static let control: CGFloat = 30, field: CGFloat = 36, target: CGFloat = 28, primary: CGFloat = 34
-    static let key: CGFloat = 72, keyHeight: CGFloat = 24, badge: CGFloat = 22, dot: CGFloat = 6
-    static let search: CGFloat = 228, header: CGFloat = 80, empty: CGFloat = 350
-    static let toggle = CGSize(width: 32, height: 18)
-    static let thumb: CGFloat = 12, progress: CGFloat = 5
-    static let strip = CGSize(width: 544, height: 64)
+    static let setup = CGSize(width: DesignTokens.Layout.setupWidth, height: DesignTokens.Layout.setupHeight)
+    static let rail: CGFloat = DesignTokens.Layout.rail
+    static let compactRail: CGFloat = DesignTokens.Layout.compactRail
+    static let pageWidth: CGFloat = DesignTokens.Layout.pageWidth
+    static let popover: CGFloat = DesignTokens.Layout.popover
+    static let correction: CGFloat = DesignTokens.Layout.correction
+    static let control: CGFloat = DesignTokens.Layout.control
+    static let field: CGFloat = DesignTokens.Layout.field
+    static let target: CGFloat = DesignTokens.Layout.target
+    static let primary: CGFloat = DesignTokens.Layout.primary
+    static let key: CGFloat = DesignTokens.Layout.key
+    static let keyHeight: CGFloat = DesignTokens.Layout.keyHeight
+    static let badge: CGFloat = DesignTokens.Layout.badge
+    static let dot: CGFloat = DesignTokens.Layout.dot
+    static let search: CGFloat = DesignTokens.Layout.search
+    static let header: CGFloat = DesignTokens.Layout.header
+    static let empty: CGFloat = DesignTokens.Layout.empty
+    static let toggle = CGSize(width: DesignTokens.Layout.toggleWidth, height: DesignTokens.Layout.toggleHeight)
+    static let thumb: CGFloat = DesignTokens.Layout.thumb
+    static let progress: CGFloat = DesignTokens.Layout.progress
+    static let strip = CGSize(width: DesignTokens.Bar.width, height: DesignTokens.Bar.height)
 }
 
 enum TypeSize {
-    static let small: CGFloat = 12, control: CGFloat = 13, label: CGFloat = 14
-    static let entry: CGFloat = 15, intro: CGFloat = 16, selected: CGFloat = 17, prompt: CGFloat = 18
-    static let section: CGFloat = 20, blocker: CGFloat = 22, brand: CGFloat = 24, page: CGFloat = 26
+    static let small: CGFloat = DesignTokens.TypeSize.small
+    static let control: CGFloat = DesignTokens.TypeSize.control
+    static let label: CGFloat = DesignTokens.TypeSize.label
+    static let entry: CGFloat = DesignTokens.TypeSize.entry
+    static let intro: CGFloat = DesignTokens.TypeSize.intro
+    static let selected: CGFloat = DesignTokens.TypeSize.selected
+    static let prompt: CGFloat = DesignTokens.TypeSize.prompt
+    static let section: CGFloat = DesignTokens.TypeSize.section
+    static let blocker: CGFloat = DesignTokens.TypeSize.blocker
+    static let brand: CGFloat = DesignTokens.TypeSize.brand
+    static let page: CGFloat = DesignTokens.TypeSize.page
 }
 
 enum Type {
-    static let page = Font.system(size: TypeSize.page, weight: .semibold)
-    static let blocker = Font.system(size: TypeSize.blocker, weight: .semibold)
-    static let section = Font.system(size: TypeSize.section, weight: .semibold)
+    static let page = Font.system(size: TypeSize.page, weight: DesignTokens.TypeWeight.semibold)
+    static let blocker = Font.system(size: TypeSize.blocker, weight: DesignTokens.TypeWeight.semibold)
+    static let section = Font.system(size: TypeSize.section, weight: DesignTokens.TypeWeight.semibold)
     static let intro = Font.system(size: TypeSize.intro)
     static let entry = Font.system(size: TypeSize.entry)
     static let label = Font.system(size: TypeSize.label)
     static let body = Font.system(size: TypeSize.control)
     static let small = Font.system(size: TypeSize.small)
-    static let caption = small.weight(.medium)
-    static let key = NSFont.monospacedSystemFont(ofSize: TypeSize.small, weight: .medium)
+    static let caption = small.weight(DesignTokens.TypeWeight.medium)
+    static let key = NSFont.monospacedSystemFont(ofSize: TypeSize.small, weight: DesignTokens.TypeWeight.AppKit.medium)
 }
 
 enum Motion {
-    static let curve = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.22, y: 0.7), endControlPoint: UnitPoint(x: 0.26, y: 1))
-    static let change = Animation.timingCurve(curve, duration: 0.18)
-    static let pointer = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.12)
-    static let pressed: CGFloat = 0.97
+    static let curve = UnitCurve.bezier(
+        startControlPoint: UnitPoint(x: DesignTokens.Motion.curveC1X, y: DesignTokens.Motion.curveC1Y),
+        endControlPoint: UnitPoint(x: DesignTokens.Motion.curveC2X, y: DesignTokens.Motion.curveC2Y)
+    )
+    static let change = Animation.timingCurve(curve, duration: DesignTokens.DurationSeconds.change)
+    static let pointer = Animation.timingCurve(
+        DesignTokens.Motion.pointerC1X, DesignTokens.Motion.pointerC1Y,
+        DesignTokens.Motion.pointerC2X, DesignTokens.Motion.pointerC2Y,
+        duration: DesignTokens.DurationSeconds.pointer
+    )
+    static let pressed: CGFloat = DesignTokens.Motion.pressedScale
     // AppKit drawings and window opacity need the same finite, cancellable clock.
     static func play(for duration: Double, draw: @escaping (CGFloat) -> Void) -> Task<Void, Never> {
         let start = CACurrentMediaTime()
@@ -441,16 +486,17 @@ struct OnsetProgress: ProgressViewStyle {
                 .overlay(alignment: .leading) {
                     RoundedRectangle(cornerRadius: Radius.signal).fill(Onset.secondary)
                         .frame(width: geometry.size.width * (configuration.fractionCompleted ?? 0))
-                        .motion(configuration.fractionCompleted, curve: .linear(duration: 0.14))
+                        .motion(configuration.fractionCompleted, curve: .linear(duration: DesignTokens.DurationSeconds.progress))
                 }
         }.frame(height: LayoutSize.progress)
     }
 }
 
 enum StripLayout {
-    static let compact = CGSize(width: 352, height: 48)
-    static let control: CGFloat = 32
-    static let label: CGFloat = 48, recoveryWidth: CGFloat = 126
+    static let compact = CGSize(width: DesignTokens.Bar.compactWidth, height: DesignTokens.Bar.compactHeight)
+    static let control: CGFloat = DesignTokens.Bar.control
+    static let label: CGFloat = DesignTokens.Bar.labelInset
+    static let recoveryWidth: CGFloat = DesignTokens.Bar.recoveryWidth
 }
 
 enum MenuLayout {

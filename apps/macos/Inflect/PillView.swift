@@ -202,9 +202,9 @@ final class PillView: NSView {
     /// Characters laid out per partial update. Smaller keeps one update near 0.15 ms
     /// however long the take gets. Larger only costs time: the lines come out the same.
     static let block = 512
-    static let morph = 0.19
-    static let feedback = 0.12
-    static let leave = 0.15
+    static let morph = DesignTokens.DurationSeconds.barMorph
+    static let feedback = DesignTokens.DurationSeconds.barFeedback
+    static let leave = DesignTokens.DurationSeconds.barLeave
     private static let size = LayoutSize.strip
     private static let labelFont = NSFont.systemFont(ofSize: TypeSize.label, weight: .medium)
     private static let bodyFont = NSFont.systemFont(ofSize: TypeSize.control, weight: .medium)

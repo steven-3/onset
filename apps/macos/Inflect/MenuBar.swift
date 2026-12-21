@@ -312,8 +312,8 @@ struct ModeHighlight: View {
 
 @Observable final class PopoverMotion {
     static let first: CGFloat = 0.08
-    static let enter = 0.18
-    static let leave = 0.14
+    static let enter = DesignTokens.DurationSeconds.popoverEnter
+    static let leave = DesignTokens.DurationSeconds.popoverLeave
     var amount: CGFloat = 1
     var origin = UnitPoint.top
 

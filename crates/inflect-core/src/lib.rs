@@ -15,6 +15,7 @@ pub mod session;
 pub mod settings;
 pub mod settings_schema;
 pub mod style;
+pub mod tokens;
 pub mod transcript;
 pub mod vocab;
 

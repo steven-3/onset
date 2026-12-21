@@ -75,7 +75,7 @@ final class RecordingPill {
 
     func hint() {
         guard state == nil || state?.completed == true else { return }
-        show(.hint(engine.settings.hotkey.display, Self.mode(engine)), for: .seconds(3))
+        show(.hint(engine.settings.hotkey.display, Self.mode(engine)), for: .milliseconds(DesignTokens.DurationMs.hint))
     }
 
     func forgetSignal() { signal = nil }
@@ -89,7 +89,7 @@ final class RecordingPill {
             .replacingOccurrences(of: "\r", with: " ")
             .replacingOccurrences(of: "\n", with: " ")
     }
-    static let processingDelay: Duration = .milliseconds(150)
+    static let processingDelay: Duration = .milliseconds(DesignTokens.DurationMs.processingDelay)
 
     private func processing(_ label: String) {
         stage = label
@@ -149,7 +149,7 @@ final class RecordingPill {
             envelope = Envelope()
             delivery = .pending
             let style = entry.style.flatMap { $0.appChanged ? nil : $0.style }
-            show(.inserted(pasted ? .app(entry.destinationName) : .clipboard, style: style), for: .milliseconds(900))
+            show(.inserted(pasted ? .app(entry.destinationName) : .clipboard, style: style), for: .milliseconds(DesignTokens.DurationMs.confirmation))
         case .dictationSaved(let entry):
             // A save can arrive during a later take. Only update a pending delivery failure.
             guard case .notPasted(let reason) = entry.status, delivery == .fallback else { return }

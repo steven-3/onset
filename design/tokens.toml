@@ -1,0 +1,166 @@
+# Single source of truth for Onset's visual design tokens across macOS, Windows, and future shells.
+# Edit this file, then run `python3 scripts/generate-tokens.py` (or `make tokens`).
+# Do not edit the generated Swift or Rust files by hand.
+
+[colors]
+# Proof and brand plates (theme-invariant)
+proof_plate = { light = 0xD9DBDF, dark = 0xD9DBDF }
+icon_plate = { light = 0xE6E6E8, dark = 0xE6E6E8 }
+signature_plate = { light = 0x242426, dark = 0x242426 }
+
+# Surfaces
+canvas = { light = 0xFAF9F6, dark = 0x292826 }
+rail = { light = 0xF1F0EC, dark = 0x232220 }
+panel = { light = 0xF2F1ED, dark = 0x32312F }
+inset = { light = 0xEFEDE9, dark = 0x363532 }
+hover = { light = 0xEAE8E3, dark = 0x3A3936 }
+pressed = { light = 0xDFDDD7, dark = 0x474543 }
+desktop = { light = 0xE4E2DD, dark = 0x393735 }
+selection = { light = 0xE5E3DD, dark = 0x41403D }
+
+# Ink and chrome
+text = { light = 0x262521, dark = 0xF5F3EF }
+secondary = { light = 0x44423E, dark = 0xDFDCD6 }
+muted = { light = 0x5F5B55, dark = 0xBFBAB2 }
+control_edge = { light = 0x76736C, dark = 0xA6A099 }
+divider = { light = 0xE6E4DE, dark = 0x403F3C }
+focus = { light = 0x34322D, dark = 0xEEECE6 }
+
+# Semantic accents
+accent = { light = 0x625387, dark = 0xBEB1DB }
+on_accent = { light = 0xFCFAFF, dark = 0x272237 }
+danger = { light = 0x913D40, dark = 0xF0B0A9 }
+action_hover = { light = 0x574878, dark = 0xCDC1E7 }
+action_pressed = { light = 0x483A68, dark = 0xAD9DCD }
+
+# Window traffic-light controls (macOS proof chrome)
+close = { light = 0xFF5F57, dark = 0xFF5F57 }
+minimize = { light = 0xFEBC2E, dark = 0xFEBC2E }
+zoom = { light = 0x28C840, dark = 0x28C840 }
+
+# Windows recording bar palette entries whose values currently differ from Mac `divider`/`accent`/`on_accent`.
+# Kept verbatim so neither app's appearance changes silently; see design review notes.
+bar_edge = { light = 0xD6D4CE, dark = 0x494744 }
+bar_stop = { light = 0xD6CBED, dark = 0xBEB1DB }
+bar_on_stop = { light = 0x413454, dark = 0x272237 }
+bar_shadow = { light = 0x1B1712, dark = 0x1B1712 }
+
+[space]
+hairline = 1.0
+optical = 2.0
+bar = 3.0
+unit = 4.0
+tight = 6.0
+small = 8.0
+inset = 10.0
+gap = 12.0
+row = 16.0
+menu = 20.0
+section = 24.0
+large = 28.0
+page = 32.0
+group = 36.0
+setup = 40.0
+block = 48.0
+
+[radius]
+signal = 2.0
+badge = 5.0
+control = 7.0
+row = 8.0
+sample = 12.0
+menu = 14.0
+window = 14.0
+strip = 24.0
+# Windows bar border radii (apps/windows/src/draw.rs)
+bar_surface = 11.0
+bar_surface_inner = 10.0
+bar_keycap_inner = 4.0
+
+[type_size]
+small = 12.0
+control = 13.0
+label = 14.0
+entry = 15.0
+intro = 16.0
+selected = 17.0
+prompt = 18.0
+section = 20.0
+blocker = 22.0
+brand = 24.0
+page = 26.0
+
+[type_weight]
+regular = 400
+medium = 500
+semibold = 600
+bold = 700
+
+[duration_ms]
+change = 180
+pointer = 120
+progress = 140
+popover_enter = 180
+popover_leave = 140
+bar_morph = 190
+bar_feedback = 120
+bar_leave = 150
+processing_delay = 150
+confirmation = 900
+hint = 3000
+notice = 4000
+
+[motion]
+pressed_scale = 0.97
+curve_c1_x = 0.22
+curve_c1_y = 0.7
+curve_c2_x = 0.26
+curve_c2_y = 1.0
+pointer_c1_x = 0.23
+pointer_c1_y = 1.0
+pointer_c2_x = 0.32
+pointer_c2_y = 1.0
+
+[bar]
+width = 544.0
+height = 64.0
+compact_width = 352.0
+compact_height = 48.0
+windows_width = 320.0
+windows_height = 48.0
+windows_pad = 16.0
+control = 32.0
+stop_glyph = 12.0
+stop_glyph_radius = 2.0
+label_inset = 48.0
+recovery_width = 126.0
+waveform_step = 5.0
+waveform_stroke_mac = 3.0
+waveform_stroke_windows = 2.6
+
+[layout]
+status_item = 32.0
+window_width = 960.0
+window_height = 664.0
+setup_width = 680.0
+setup_height = 564.0
+rail = 196.0
+compact_rail = 60.0
+page_width = 700.0
+popover = 376.0
+correction = 414.0
+control = 30.0
+field = 36.0
+target = 28.0
+primary = 34.0
+key = 72.0
+key_height = 24.0
+badge = 22.0
+dot = 6.0
+search = 228.0
+header = 80.0
+empty = 350.0
+toggle_width = 32.0
+toggle_height = 18.0
+thumb = 12.0
+progress = 5.0
