@@ -13,6 +13,7 @@ pub mod ports;
 pub mod provider;
 pub mod session;
 pub mod settings;
+pub mod settings_schema;
 pub mod style;
 pub mod transcript;
 pub mod vocab;
@@ -60,6 +61,11 @@ pub use session::{
 pub use settings::{
     Activation, HistoryPolicy, HotkeyBinding, HotkeyParseError, Modifier, PasteBehavior, Settings,
     UpdateSettings, WarmPolicy,
+};
+pub use settings_schema::{
+    NON_USER_FACING_SETTINGS, NonUserFacingSetting, SettingChoice, SettingDescriptor, SettingGroup,
+    SettingKind, SettingListSource, SettingPlatform, SettingValue, get_setting, set_setting,
+    setting_descriptor, setting_descriptors,
 };
 pub use style::{AddedRule, AppStyles, AppliedStyle, RuleChange, Style, StyleChoice, StyleRule};
 pub use transcript::{Segment, Transcript};

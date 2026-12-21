@@ -1,0 +1,725 @@
+//! User-facing settings schema: one authoritative catalog of labels, help lines, types, defaults,
+//! platform applicability, and typed by-id accessors shared by every platform shell and the CLI.
+
+use crate::build_info::UpdateChannel;
+use crate::error::{InflectError, Result};
+use crate::ids::{ModeId, ModelId};
+use crate::settings::{Activation, HotkeyBinding, Settings};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingPlatform {
+    MacOs,
+    Windows,
+    Linux,
+}
+
+impl SettingPlatform {
+    pub const ALL: &'static [Self] = &[Self::MacOs, Self::Windows, Self::Linux];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingGroup {
+    Dictation,
+    AppStyles,
+    TextInsertion,
+    StartupAndSound,
+    Updates,
+    History,
+    Memory,
+}
+
+impl SettingGroup {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Dictation => "Dictation",
+            Self::AppStyles => "App styles",
+            Self::TextInsertion => "Text insertion",
+            Self::StartupAndSound => "Startup and sound",
+            Self::Updates => "Updates",
+            Self::History => "History",
+            Self::Memory => "Memory",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingListSource {
+    Microphones,
+    SpeechModels,
+    Modes,
+}
+
+impl SettingListSource {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Microphones => "microphones",
+            Self::SpeechModels => "speech_models",
+            Self::Modes => "modes",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettingChoice {
+    pub id: &'static str,
+    pub label: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingKind {
+    Switch,
+    Choice {
+        choices: &'static [SettingChoice],
+    },
+    Number {
+        min: u32,
+        max: u32,
+        unit: &'static str,
+        nullable: bool,
+        none_label: Option<&'static str>,
+    },
+    Shortcut,
+    PlatformList {
+        source: SettingListSource,
+        nullable: bool,
+    },
+}
+
+impl SettingKind {
+    pub fn cli_label(&self) -> String {
+        match self {
+            Self::Switch => "switch".to_owned(),
+            Self::Choice { .. } => "choice".to_owned(),
+            Self::Number { unit, .. } => format!("number({unit})"),
+            Self::Shortcut => "shortcut".to_owned(),
+            Self::PlatformList { source, .. } => format!("list({})", source.as_str()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingValue {
+    Bool(bool),
+    Choice(String),
+    Number(Option<u32>),
+    Shortcut(HotkeyBinding),
+    ListItem(Option<String>),
+}
+
+impl SettingValue {
+    pub fn format_cli(&self) -> String {
+        match self {
+            Self::Bool(v) => v.to_string(),
+            Self::Choice(v) => v.clone(),
+            Self::Number(Some(v)) => v.to_string(),
+            Self::Number(None) => "none".to_owned(),
+            Self::Shortcut(binding) => binding.to_string(),
+            Self::ListItem(Some(v)) => v.clone(),
+            Self::ListItem(None) => "none".to_owned(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingDescriptor {
+    pub id: &'static str,
+    pub group: SettingGroup,
+    pub label: &'static str,
+    pub help: &'static str,
+    pub kind: SettingKind,
+    pub default: SettingValue,
+    pub platforms: &'static [SettingPlatform],
+}
+
+/// A field on `Settings` intentionally omitted from the user-facing settings catalog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NonUserFacingSetting {
+    pub id: &'static str,
+    pub reason: &'static str,
+}
+
+pub const NON_USER_FACING_SETTINGS: &[NonUserFacingSetting] = &[
+    NonUserFacingSetting {
+        id: "modes",
+        reason: "List of built-in and custom modes managed on the Modes screen and via `inflect modes`.",
+    },
+    NonUserFacingSetting {
+        id: "providers",
+        reason: "List of language-model providers managed on the Providers screen.",
+    },
+    NonUserFacingSetting {
+        id: "app_styles.changed",
+        reason: "Per-rule overrides for built-in app style groups, edited in the App styles table.",
+    },
+    NonUserFacingSetting {
+        id: "app_styles.added",
+        reason: "User-added per-app style rules, edited via Add an app.",
+    },
+    NonUserFacingSetting {
+        id: "llm_timeout_ms",
+        reason: "Advanced language-model deadline tuning knob, exposed only through `inflect config`.",
+    },
+    NonUserFacingSetting {
+        id: "warm.preroll_ms",
+        reason: "Advanced audio pre-roll buffer, exposed only through `inflect config`; non-zero holds the microphone open.",
+    },
+    NonUserFacingSetting {
+        id: "history.max_entries",
+        reason: "Advanced history entry cap, exposed only through `inflect config`; History defaults to no limit.",
+    },
+    NonUserFacingSetting {
+        id: "learn_from_corrections",
+        reason: "Reserved switch for automatic correction suggestions, not wired outside demo mode.",
+    },
+];
+
+const ACTIVATION_CHOICES: &[SettingChoice] = &[
+    SettingChoice {
+        id: "hold",
+        label: "Hold to talk",
+    },
+    SettingChoice {
+        id: "toggle",
+        label: "Toggle",
+    },
+    SettingChoice {
+        id: "hold_and_double_tap",
+        label: "Hold and double-tap",
+    },
+];
+
+const DELIVERY_CHOICES: &[SettingChoice] = &[
+    SettingChoice {
+        id: "true",
+        label: "Paste at cursor",
+    },
+    SettingChoice {
+        id: "false",
+        label: "Clipboard only",
+    },
+];
+
+const UPDATE_CHANNEL_CHOICES: &[SettingChoice] = &[
+    SettingChoice {
+        id: "stable",
+        label: "Stable",
+    },
+    SettingChoice {
+        id: "nightly",
+        label: "Nightly",
+    },
+];
+
+/// Every user-facing setting in display order. Labels and help lines match the Mac Settings page.
+pub fn setting_descriptors() -> Vec<SettingDescriptor> {
+    let defaults = Settings::default();
+    vec![
+        SettingDescriptor {
+            id: "hotkey",
+            group: SettingGroup::Dictation,
+            label: "Hold to talk",
+            help: "Release to insert text. Esc cancels.",
+            kind: SettingKind::Shortcut,
+            default: SettingValue::Shortcut(defaults.hotkey),
+            platforms: SettingPlatform::ALL,
+        },
+        SettingDescriptor {
+            id: "activation",
+            group: SettingGroup::Dictation,
+            label: "Double-tap for hands-free",
+            help: "Press the shortcut again to finish.",
+            kind: SettingKind::Choice {
+                choices: ACTIVATION_CHOICES,
+            },
+            default: SettingValue::Choice(activation_to_id(defaults.activation).to_owned()),
+            platforms: SettingPlatform::ALL,
+        },
+        SettingDescriptor {
+            id: "smart_formatting",
+            group: SettingGroup::Dictation,
+            label: "Smart formatting",
+            help: "Writes spoken lists, numbers, quotes and spelled-out words the way you meant them.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.smart_formatting),
+            platforms: SettingPlatform::ALL,
+        },
+        SettingDescriptor {
+            id: "live_words",
+            group: SettingGroup::Dictation,
+            label: "Live words keep up while you talk",
+            help: "Pasting can take a few hundredths of a second longer when you release mid-sentence.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.live_words),
+            platforms: SettingPlatform::ALL,
+        },
+        SettingDescriptor {
+            id: "mic_device",
+            group: SettingGroup::Dictation,
+            label: "Microphone",
+            help: "Input device used while dictating.",
+            kind: SettingKind::PlatformList {
+                source: SettingListSource::Microphones,
+                nullable: true,
+            },
+            default: SettingValue::ListItem(defaults.mic_device),
+            platforms: SettingPlatform::ALL,
+        },
+        SettingDescriptor {
+            id: "speech_model",
+            group: SettingGroup::Dictation,
+            label: "Speech model",
+            help: "Local speech recognition model used for dictation.",
+            kind: SettingKind::PlatformList {
+                source: SettingListSource::SpeechModels,
+                nullable: true,
+            },
+            default: SettingValue::ListItem(defaults.speech_model.map(|id| id.0)),
+            platforms: SettingPlatform::ALL,
+        },
+        SettingDescriptor {
+            id: "mode",
+            group: SettingGroup::Dictation,
+            label: "Mode",
+            help: "Writing mode used when no app style overrides it.",
+            kind: SettingKind::PlatformList {
+                source: SettingListSource::Modes,
+                nullable: false,
+            },
+            default: SettingValue::ListItem(Some(defaults.mode.0)),
+            platforms: SettingPlatform::ALL,
+        },
+        SettingDescriptor {
+            id: "app_styles.enabled",
+            group: SettingGroup::AppStyles,
+            label: "Write for the app",
+            help: "Use the style below for matching apps. Other apps use your selected mode.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.app_styles.enabled),
+            platforms: SettingPlatform::ALL,
+        },
+        SettingDescriptor {
+            id: "paste.paste_at_cursor",
+            group: SettingGroup::TextInsertion,
+            label: "After dictation",
+            help: "Paste dictated text at the cursor or copy it to the clipboard.",
+            kind: SettingKind::Choice {
+                choices: DELIVERY_CHOICES,
+            },
+            default: SettingValue::Choice(defaults.paste.paste_at_cursor.to_string()),
+            platforms: SettingPlatform::ALL,
+        },
+        SettingDescriptor {
+            id: "paste.restore_clipboard",
+            group: SettingGroup::TextInsertion,
+            label: "Restore previous clipboard",
+            help: "Put the previous clipboard back after pasting.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.paste.restore_clipboard),
+            platforms: SettingPlatform::ALL,
+        },
+        SettingDescriptor {
+            id: "launch_at_login",
+            group: SettingGroup::StartupAndSound,
+            label: "Launch at login",
+            help: "Start Onset automatically when you sign in.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.launch_at_login),
+            platforms: SettingPlatform::ALL,
+        },
+        SettingDescriptor {
+            id: "sounds",
+            group: SettingGroup::StartupAndSound,
+            label: "Play sounds when recording starts and stops",
+            help: "Play a short tone when recording begins and ends.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.sounds),
+            platforms: SettingPlatform::ALL,
+        },
+        SettingDescriptor {
+            id: "updates.channel",
+            group: SettingGroup::Updates,
+            label: "Release channel",
+            help: "Stable is tested. Nightly gets new features first and may have bugs.",
+            kind: SettingKind::Choice {
+                choices: UPDATE_CHANNEL_CHOICES,
+            },
+            default: SettingValue::Choice(defaults.updates.channel.as_str().to_owned()),
+            platforms: SettingPlatform::ALL,
+        },
+        SettingDescriptor {
+            id: "updates.auto_check",
+            group: SettingGroup::Updates,
+            label: "Check automatically",
+            help: "Checks once a day in the background.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.updates.auto_check),
+            platforms: SettingPlatform::ALL,
+        },
+        SettingDescriptor {
+            id: "history.enabled",
+            group: SettingGroup::History,
+            label: "Save history",
+            help: "Your history is stored on this Mac.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.history.enabled),
+            platforms: SettingPlatform::ALL,
+        },
+        SettingDescriptor {
+            id: "history.retention_days",
+            group: SettingGroup::History,
+            label: "Keep dictations for",
+            help: "Your history is stored on this Mac.",
+            kind: SettingKind::Number {
+                min: 0,
+                max: 3650,
+                unit: "days",
+                nullable: true,
+                none_label: Some("Forever"),
+            },
+            default: SettingValue::Number(defaults.history.retention_days),
+            platforms: SettingPlatform::ALL,
+        },
+        SettingDescriptor {
+            id: "warm.unload_after_idle_secs",
+            group: SettingGroup::Memory,
+            label: "Unload after",
+            help: "Releases memory between dictations.",
+            kind: SettingKind::Number {
+                min: 0,
+                max: 86_400,
+                unit: "seconds",
+                nullable: true,
+                none_label: Some("Keep loaded"),
+            },
+            default: SettingValue::Number(defaults.warm.unload_after_idle_secs),
+            platforms: SettingPlatform::ALL,
+        },
+    ]
+}
+
+pub fn setting_descriptor(id: &str) -> Option<SettingDescriptor> {
+    setting_descriptors().into_iter().find(|desc| desc.id == id)
+}
+
+pub fn get_setting(settings: &Settings, id: &str) -> Result<SettingValue> {
+    let value = match id {
+        "hotkey" => SettingValue::Shortcut(settings.hotkey.clone()),
+        "activation" => SettingValue::Choice(activation_to_id(settings.activation).to_owned()),
+        "smart_formatting" => SettingValue::Bool(settings.smart_formatting),
+        "live_words" => SettingValue::Bool(settings.live_words),
+        "mic_device" => SettingValue::ListItem(settings.mic_device.clone()),
+        "speech_model" => {
+            SettingValue::ListItem(settings.speech_model.as_ref().map(|m| m.0.clone()))
+        }
+        "mode" => SettingValue::ListItem(Some(settings.mode.0.clone())),
+        "app_styles.enabled" => SettingValue::Bool(settings.app_styles.enabled),
+        "paste.paste_at_cursor" => SettingValue::Choice(settings.paste.paste_at_cursor.to_string()),
+        "paste.restore_clipboard" => SettingValue::Bool(settings.paste.restore_clipboard),
+        "launch_at_login" => SettingValue::Bool(settings.launch_at_login),
+        "sounds" => SettingValue::Bool(settings.sounds),
+        "updates.channel" => SettingValue::Choice(settings.updates.channel.as_str().to_owned()),
+        "updates.auto_check" => SettingValue::Bool(settings.updates.auto_check),
+        "history.enabled" => SettingValue::Bool(settings.history.enabled),
+        "history.retention_days" => SettingValue::Number(settings.history.retention_days),
+        "warm.unload_after_idle_secs" => SettingValue::Number(settings.warm.unload_after_idle_secs),
+        _ => return Err(InflectError::Io(format!("unknown setting id: {id}"))),
+    };
+    Ok(value)
+}
+
+pub fn set_setting(settings: &mut Settings, id: &str, value: SettingValue) -> Result<()> {
+    let desc = setting_descriptor(id)
+        .ok_or_else(|| InflectError::Io(format!("unknown setting id: {id}")))?;
+
+    match (&desc.kind, &value) {
+        (SettingKind::Switch, SettingValue::Bool(_)) => {}
+        (SettingKind::Choice { choices }, SettingValue::Choice(chosen)) => {
+            if !choices.iter().any(|c| c.id == chosen) {
+                let allowed = choices.iter().map(|c| c.id).collect::<Vec<_>>().join(", ");
+                return Err(InflectError::Io(format!(
+                    "invalid choice '{chosen}' for {id} (expected one of: {allowed})"
+                )));
+            }
+        }
+        (
+            SettingKind::Number {
+                min, max, nullable, ..
+            },
+            SettingValue::Number(num),
+        ) => match num {
+            None if !nullable => {
+                return Err(InflectError::Io(format!("setting {id} requires a number")));
+            }
+            Some(n) if n < min || n > max => {
+                return Err(InflectError::Io(format!(
+                    "value {n} out of range for {id} ({min}..={max})"
+                )));
+            }
+            _ => {}
+        },
+        (SettingKind::Shortcut, SettingValue::Shortcut(binding)) => {
+            binding
+                .validate()
+                .map_err(|err| InflectError::Io(format!("invalid hotkey '{binding}': {err}")))?;
+        }
+        (SettingKind::PlatformList { nullable, .. }, SettingValue::ListItem(item)) => {
+            if !nullable && item.as_deref().is_none_or(|s| s.trim().is_empty()) {
+                return Err(InflectError::Io(format!("setting {id} requires a value")));
+            }
+        }
+        _ => {
+            return Err(InflectError::Io(format!(
+                "wrong value type for setting {id} (expected {})",
+                desc.kind.cli_label()
+            )));
+        }
+    }
+
+    match (id, value) {
+        ("hotkey", SettingValue::Shortcut(binding)) => settings.hotkey = binding,
+        ("activation", SettingValue::Choice(v)) => {
+            settings.activation = match v.as_str() {
+                "hold" => Activation::Hold,
+                "toggle" => Activation::Toggle,
+                "hold_and_double_tap" => Activation::HoldAndDoubleTap,
+                _ => unreachable!("validated above"),
+            };
+        }
+        ("smart_formatting", SettingValue::Bool(v)) => settings.smart_formatting = v,
+        ("live_words", SettingValue::Bool(v)) => settings.live_words = v,
+        ("mic_device", SettingValue::ListItem(v)) => settings.mic_device = v,
+        ("speech_model", SettingValue::ListItem(v)) => {
+            settings.speech_model = v.map(ModelId::new);
+        }
+        ("mode", SettingValue::ListItem(Some(v))) => {
+            let mode_id = ModeId::new(v.clone());
+            if settings.find_mode(&mode_id).is_none() {
+                return Err(InflectError::Io(format!("unknown mode: {v}")));
+            }
+            settings.mode = mode_id;
+        }
+        ("app_styles.enabled", SettingValue::Bool(v)) => settings.app_styles.enabled = v,
+        ("paste.paste_at_cursor", SettingValue::Choice(v)) => {
+            settings.paste.paste_at_cursor = v == "true";
+        }
+        ("paste.restore_clipboard", SettingValue::Bool(v)) => settings.paste.restore_clipboard = v,
+        ("launch_at_login", SettingValue::Bool(v)) => settings.launch_at_login = v,
+        ("sounds", SettingValue::Bool(v)) => settings.sounds = v,
+        ("updates.channel", SettingValue::Choice(v)) => {
+            settings.updates.channel = UpdateChannel::parse(&v).expect("validated above");
+        }
+        ("updates.auto_check", SettingValue::Bool(v)) => settings.updates.auto_check = v,
+        ("history.enabled", SettingValue::Bool(v)) => settings.history.enabled = v,
+        ("history.retention_days", SettingValue::Number(v)) => settings.history.retention_days = v,
+        ("warm.unload_after_idle_secs", SettingValue::Number(v)) => {
+            settings.warm.unload_after_idle_secs = v;
+        }
+        _ => unreachable!("all described ids handled"),
+    }
+    Ok(())
+}
+
+fn activation_to_id(activation: Activation) -> &'static str {
+    match activation {
+        Activation::Hold => "hold",
+        Activation::Toggle => "toggle",
+        Activation::HoldAndDoubleTap => "hold_and_double_tap",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+    use std::collections::BTreeSet;
+
+    /// Collect every leaf key from the serialized form of `Settings::default()`.
+    /// Nested settings structs recurse so adding any field to `Settings` or a nested
+    /// struct exposes a new leaf key. Atomic value objects (`Shortcut` settings like
+    /// `hotkey`) stop recursion at the setting itself.
+    fn collect_leaf_keys(value: &Value, prefix: &str, out: &mut BTreeSet<String>) {
+        let is_atomic_object = setting_descriptor(prefix)
+            .is_some_and(|desc| matches!(desc.kind, SettingKind::Shortcut));
+        if is_atomic_object {
+            out.insert(prefix.to_owned());
+            return;
+        }
+        match value {
+            Value::Object(map) => {
+                if map.is_empty() && !prefix.is_empty() {
+                    out.insert(prefix.to_owned());
+                    return;
+                }
+                for (key, child) in map {
+                    let path = if prefix.is_empty() {
+                        key.clone()
+                    } else {
+                        format!("{prefix}.{key}")
+                    };
+                    collect_leaf_keys(child, &path, out);
+                }
+            }
+            _ => {
+                if !prefix.is_empty() {
+                    out.insert(prefix.to_owned());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_settings_field_is_described_or_explicitly_non_user_facing() {
+        let raw = serde_json::to_value(Settings::default()).expect("serialize default settings");
+        let mut leaves = BTreeSet::new();
+        collect_leaf_keys(&raw, "", &mut leaves);
+
+        let descriptors = setting_descriptors();
+        let mut described = BTreeSet::new();
+        for desc in &descriptors {
+            assert!(
+                described.insert(desc.id.to_owned()),
+                "duplicate setting descriptor id: {}",
+                desc.id
+            );
+            assert!(!desc.label.trim().is_empty(), "empty label for {}", desc.id);
+            assert!(
+                !desc.help.trim().is_empty(),
+                "empty help text for {}",
+                desc.id
+            );
+            assert!(
+                !desc.platforms.is_empty(),
+                "no platforms listed for {}",
+                desc.id
+            );
+        }
+
+        let mut internal = BTreeSet::new();
+        for item in NON_USER_FACING_SETTINGS {
+            assert!(
+                internal.insert(item.id.to_owned()),
+                "duplicate non-user-facing setting id: {}",
+                item.id
+            );
+            assert!(
+                !item.reason.trim().is_empty(),
+                "missing reason for non-user-facing setting {}",
+                item.id
+            );
+        }
+
+        let overlap: Vec<_> = described.intersection(&internal).cloned().collect();
+        assert!(
+            overlap.is_empty(),
+            "settings listed as both user-facing and non-user-facing: {overlap:?}"
+        );
+
+        let accounted: BTreeSet<String> = described.union(&internal).cloned().collect();
+        let undocumented: Vec<_> = leaves.difference(&accounted).cloned().collect();
+        assert!(
+            undocumented.is_empty(),
+            "Settings fields missing from setting_descriptors() or NON_USER_FACING_SETTINGS: {undocumented:?}"
+        );
+
+        let stale: Vec<_> = accounted.difference(&leaves).cloned().collect();
+        assert!(
+            stale.is_empty(),
+            "Schema entries that do not match any Settings field: {stale:?}"
+        );
+    }
+
+    #[test]
+    fn every_descriptor_default_matches_get_setting_on_defaults_and_round_trips() {
+        let defaults = Settings::default();
+        for desc in setting_descriptors() {
+            let current = get_setting(&defaults, desc.id)
+                .unwrap_or_else(|err| panic!("get_setting({}) failed: {err}", desc.id));
+            assert_eq!(
+                current, desc.default,
+                "descriptor default disagrees with Settings::default() for {}",
+                desc.id
+            );
+
+            let mut edited = defaults.clone();
+            let alternate = match &desc.kind {
+                SettingKind::Switch => match current {
+                    SettingValue::Bool(b) => SettingValue::Bool(!b),
+                    _ => panic!("switch default must be Bool"),
+                },
+                SettingKind::Choice { choices } => {
+                    let next = choices
+                        .iter()
+                        .find(|c| SettingValue::Choice(c.id.to_owned()) != current)
+                        .expect("at least two choices");
+                    SettingValue::Choice(next.id.to_owned())
+                }
+                SettingKind::Number { min, max, .. } => {
+                    let probe = if current == SettingValue::Number(Some(*min)) {
+                        (*min + 1).min(*max)
+                    } else {
+                        *min
+                    };
+                    SettingValue::Number(Some(probe))
+                }
+                SettingKind::Shortcut => {
+                    SettingValue::Shortcut(HotkeyBinding::parse("Control+Option+Space").unwrap())
+                }
+                SettingKind::PlatformList { source, .. } => match source {
+                    SettingListSource::Modes => SettingValue::ListItem(Some("casual".to_owned())),
+                    SettingListSource::Microphones => {
+                        SettingValue::ListItem(Some("usb-mic".to_owned()))
+                    }
+                    SettingListSource::SpeechModels => {
+                        SettingValue::ListItem(Some("nano".to_owned()))
+                    }
+                },
+            };
+
+            set_setting(&mut edited, desc.id, alternate.clone())
+                .unwrap_or_else(|err| panic!("set_setting({}) failed: {err}", desc.id));
+            assert_eq!(
+                get_setting(&edited, desc.id).unwrap(),
+                alternate,
+                "round-trip failed for {}",
+                desc.id
+            );
+        }
+    }
+
+    #[test]
+    fn set_setting_rejects_unknown_ids_wrong_types_and_out_of_range_values() {
+        let mut settings = Settings::default();
+        assert!(get_setting(&settings, "does_not_exist").is_err());
+        assert!(set_setting(&mut settings, "does_not_exist", SettingValue::Bool(true)).is_err());
+        assert!(set_setting(&mut settings, "sounds", SettingValue::Number(Some(1))).is_err());
+        assert!(
+            set_setting(
+                &mut settings,
+                "updates.channel",
+                SettingValue::Choice("beta".to_owned())
+            )
+            .is_err()
+        );
+        assert!(
+            set_setting(
+                &mut settings,
+                "history.retention_days",
+                SettingValue::Number(Some(99_999))
+            )
+            .is_err()
+        );
+        assert!(
+            set_setting(
+                &mut settings,
+                "mode",
+                SettingValue::ListItem(Some("no-such-mode".to_owned()))
+            )
+            .is_err()
+        );
+        assert!(set_setting(&mut settings, "mode", SettingValue::ListItem(None)).is_err());
+    }
+}
