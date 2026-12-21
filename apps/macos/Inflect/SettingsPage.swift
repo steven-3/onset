@@ -1,4 +1,19 @@
+import InflectCore
 import SwiftUI
+
+private enum SettingMeta {
+    static let all: [FfiSettingDescriptor] = settingDescriptors()
+    static let byId: [String: FfiSettingDescriptor] = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+
+    static func descriptor(_ id: String) -> FfiSettingDescriptor {
+        guard let desc = byId[id] else { preconditionFailure("Missing setting descriptor \(id)") }
+        return desc
+    }
+
+    static func label(_ id: String) -> String { descriptor(id).label }
+    static func help(_ id: String) -> String { descriptor(id).help }
+    static func groupLabel(_ id: String) -> String { descriptor(id).groupLabel }
+}
 
 struct MicMeter: View {
     @Environment(Store.self) private var store
@@ -93,35 +108,38 @@ struct SettingsPage: View {
     }
 
     @ViewBuilder private var general: some View {
-        Text("Dictation").sectionTitle(compact ? LayoutSize.control : Space.setup)
+        Text(SettingMeta.groupLabel("hotkey")).sectionTitle(compact ? LayoutSize.control : Space.setup)
         VStack(spacing: 0) {
-            row("Hold to talk", store.settings.paste.pasteAtCursor ? "Release to insert text. Esc cancels." :
+            row(SettingMeta.label("hotkey"), store.settings.paste.pasteAtCursor ? SettingMeta.help("hotkey") :
                     "Release to copy text. Esc cancels.", EditorSize.detail) {
                 Keycap(text: store.settings.hotkey.display)
                 Button("Record shortcut") { recording = true }.buttonStyle(ActionButton())
+                    .accessibilityIdentifier("hotkey")
             }
             Rule()
-            row("Double-tap for hands-free", "Press the shortcut again to finish.", EditorSize.detail) {
-                Toggle("Double-tap for hands-free", isOn: store.handsFree)
+            row(SettingMeta.label("activation"), SettingMeta.help("activation"), EditorSize.detail) {
+                Toggle(SettingMeta.label("activation"), isOn: store.handsFree)
+                    .accessibilityIdentifier("activation")
             }
             Rule()
-            row("Smart formatting", "Writes spoken lists, numbers, quotes and spelled-out words the way you meant them.",
+            row(SettingMeta.label("smart_formatting"), SettingMeta.help("smart_formatting"),
                 EditorSize.detail) {
-                Toggle("Smart formatting", isOn: store.binding(\.smartFormatting))
+                Toggle(SettingMeta.label("smart_formatting"), isOn: store.binding(\.smartFormatting))
+                    .accessibilityIdentifier("smart_formatting")
             }
             Rule()
-            row("Live words keep up while you talk",
-                "Pasting can take a few hundredths of a second longer when you release mid-sentence.", EditorSize.detail) {
-                Toggle("Live words keep up while you talk", isOn: store.binding(\.liveWords))
+            row(SettingMeta.label("live_words"), SettingMeta.help("live_words"), EditorSize.detail) {
+                Toggle(SettingMeta.label("live_words"), isOn: store.binding(\.liveWords))
+                    .accessibilityIdentifier("live_words")
             }
             Rule()
-            row("Microphone", nil, EditorSize.device) {
+            row(SettingMeta.label("mic_device"), nil, EditorSize.device) {
                 if store.microphones.isEmpty {
-                    Text("No microphone available").muted()
+                    Text("No microphone available").muted().accessibilityIdentifier("mic_device")
                 } else {
                     if case .recording = store.status { MicMeter() }
                     Menu {
-                        Picker("Microphone", selection: store.binding(\.micDevice)) {
+                        Picker(SettingMeta.label("mic_device"), selection: store.binding(\.micDevice)) {
                             Text(store.microphones.first { $0.isDefault }?.name ?? "Default").tag(String?.none)
                             ForEach(store.microphones.filter { !$0.isDefault }, id: \.id) { mic in Text(mic.name).tag(Optional(mic.id)) }
                         }.pickerStyle(.inline)
@@ -131,32 +149,37 @@ struct SettingsPage: View {
                             Image(systemName: "chevron.down").font(Type.small)
                         }.frame(maxWidth: WorkspaceSize.microphone, minHeight: LayoutSize.target, alignment: .trailing)
                     }.menuStyle(.button).buttonStyle(QuietButton()).menuIndicator(.hidden).toggleStyle(.automatic)
-                        .accessibilityLabel("Microphone").accessibilityValue(store.currentMic)
+                        .accessibilityLabel(SettingMeta.label("mic_device")).accessibilityValue(store.currentMic)
+                        .accessibilityIdentifier("mic_device")
                 }
             }
         }
         appStyles
-        Text("Text insertion").sectionTitle(compact ? LayoutSize.control : Space.setup)
+        Text(SettingMeta.groupLabel("paste.paste_at_cursor")).sectionTitle(compact ? LayoutSize.control : Space.setup)
         VStack(spacing: 0) {
-            row("After dictation", nil, EditorSize.option) {
-                Segments(items: DeliveryChoice.allCases, selection: store.deliveryChoice, label: "After dictation")
+            row(SettingMeta.label("paste.paste_at_cursor"), nil, EditorSize.option) {
+                Segments(items: DeliveryChoice.allCases, selection: store.deliveryChoice, label: SettingMeta.label("paste.paste_at_cursor"))
                     .frame(width: WorkspaceSize.insertion)
+                    .accessibilityIdentifier("paste.paste_at_cursor")
             }
             Rule()
-            row("Restore previous clipboard") {
-                Toggle("Restore previous clipboard", isOn: store.binding(\.paste.restoreClipboard))
+            row(SettingMeta.label("paste.restore_clipboard")) {
+                Toggle(SettingMeta.label("paste.restore_clipboard"), isOn: store.binding(\.paste.restoreClipboard))
                     .disabled(!store.settings.paste.pasteAtCursor)
+                    .accessibilityIdentifier("paste.restore_clipboard")
             }
         }
-        Text("Startup and sound").sectionTitle(compact ? LayoutSize.control : Space.setup)
+        Text(SettingMeta.groupLabel("launch_at_login")).sectionTitle(compact ? LayoutSize.control : Space.setup)
         VStack(spacing: 0) {
-            row("Launch at login") {
-                Toggle("Launch at login", isOn: Binding(get: { store.settings.launchAtLogin },
+            row(SettingMeta.label("launch_at_login")) {
+                Toggle(SettingMeta.label("launch_at_login"), isOn: Binding(get: { store.settings.launchAtLogin },
                                                         set: { value in Task { await store.login(value) } }))
+                    .accessibilityIdentifier("launch_at_login")
             }
             Rule()
-            row("Play sounds when recording starts and stops") {
-                Toggle("Play sounds when recording starts and stops", isOn: store.binding(\.sounds))
+            row(SettingMeta.label("sounds")) {
+                Toggle(SettingMeta.label("sounds"), isOn: store.binding(\.sounds))
+                    .accessibilityIdentifier("sounds")
             }
         }
         updates
@@ -183,26 +206,28 @@ struct SettingsPage: View {
     }
 
     @ViewBuilder private var updates: some View {
-        Text("Updates").sectionTitle(compact ? LayoutSize.control : Space.setup)
+        Text(SettingMeta.groupLabel("updates.channel")).sectionTitle(compact ? LayoutSize.control : Space.setup)
         VStack(spacing: 0) {
             row("Version", store.buildInfo.summary, EditorSize.detail) {
                 Text(store.buildInfo.channelLabel).pill()
             }
             Rule()
-            row("Release channel",
-                "Stable is tested. Nightly gets new features first and may have bugs.",
+            row(SettingMeta.label("updates.channel"),
+                SettingMeta.help("updates.channel"),
                 EditorSize.detail) {
                 Segments(items: UpdateChannelChoice.allCases, selection: store.updateChannelChoice,
-                         label: "Release channel")
+                         label: SettingMeta.label("updates.channel"))
                     .frame(width: EditorSize.policy)
+                    .accessibilityIdentifier("updates.channel")
             }
             Rule()
-            row("Check automatically",
+            row(SettingMeta.label("updates.auto_check"),
                 store.buildInfo.isDev
                     ? "Development builds only check when you choose Check now."
-                    : "Checks once a day in the background.",
+                    : SettingMeta.help("updates.auto_check"),
                 EditorSize.detail) {
-                Toggle("Check automatically", isOn: store.binding(\.updates.autoCheck))
+                Toggle(SettingMeta.label("updates.auto_check"), isOn: store.binding(\.updates.autoCheck))
+                    .accessibilityIdentifier("updates.auto_check")
             }
             Rule()
             row("Check for updates", updateStatusText, EditorSize.detail) {
@@ -226,11 +251,12 @@ struct SettingsPage: View {
     }
 
     @ViewBuilder private var appStyles: some View {
-        Text("App styles").sectionTitle(compact ? LayoutSize.control : Space.setup)
+        Text(SettingMeta.groupLabel("app_styles.enabled")).sectionTitle(compact ? LayoutSize.control : Space.setup)
         VStack(spacing: 0) {
-            row("Write for the app", "Use the style below for matching apps. Other apps use your selected mode.",
+            row(SettingMeta.label("app_styles.enabled"), SettingMeta.help("app_styles.enabled"),
                 EditorSize.detail) {
-                Toggle("Write for the app", isOn: store.binding(\.appStyles.enabled))
+                Toggle(SettingMeta.label("app_styles.enabled"), isOn: store.binding(\.appStyles.enabled))
+                    .accessibilityIdentifier("app_styles.enabled")
             }
             if store.settings.appStyles.enabled {
                 Rule()
@@ -283,8 +309,8 @@ struct SettingsPage: View {
                 }
             }
         }
-        Text("History").sectionTitle(compact ? LayoutSize.control : Space.group)
-        row("Keep dictations for", "Your history is stored on this Mac.", EditorSize.detail) {
+        Text(SettingMeta.groupLabel("history.retention_days")).sectionTitle(compact ? LayoutSize.control : Space.group)
+        row(SettingMeta.label("history.retention_days"), SettingMeta.help("history.retention_days"), EditorSize.detail) {
             Picker("History retention", selection: Binding(
                 get: { store.settings.history.enabled ? store.settings.history.retentionDays ?? 0 : UInt32.max },
                 set: { days in store.update {
@@ -296,8 +322,9 @@ struct SettingsPage: View {
                 ForEach([UInt32(1),7,30,90], id: \.self) { Text($0 == 1 ? "1 day" : "\($0) days").tag($0) }
                 Text("Forever").tag(UInt32(0))
             }.frame(width: EditorSize.policy)
-        }
-        Text("Memory").sectionTitle(compact ? LayoutSize.control : Space.group)
+                .accessibilityIdentifier("history.retention_days")
+        }.accessibilityElement(children: .contain).accessibilityIdentifier("history.enabled")
+        Text(SettingMeta.groupLabel("warm.unload_after_idle_secs")).sectionTitle(compact ? LayoutSize.control : Space.group)
         VStack(spacing: 0) {
             row("Speech model", nil, EditorSize.option) {
                 Segments(items: ModelMemory.allCases, selection: Binding(
@@ -307,10 +334,11 @@ struct SettingsPage: View {
             }
             if store.settings.warm.unloadAfterIdleSecs != nil {
                 Rule()
-                row("Unload after", "Releases memory between dictations.", EditorSize.detail) {
-                    Picker("Unload after", selection: store.binding(\.warm.unloadAfterIdleSecs)) {
+                row(SettingMeta.label("warm.unload_after_idle_secs"), SettingMeta.help("warm.unload_after_idle_secs"), EditorSize.detail) {
+                    Picker(SettingMeta.label("warm.unload_after_idle_secs"), selection: store.binding(\.warm.unloadAfterIdleSecs)) {
                         ForEach([UInt32(1),5,10,30], id: \.self) { Text($0 == 1 ? "1 minute" : "\($0) minutes").tag(Optional($0 * 60)) }
                     }.frame(width: EditorSize.policy)
+                        .accessibilityIdentifier("warm.unload_after_idle_secs")
                 }
             }
         }

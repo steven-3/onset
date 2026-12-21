@@ -897,6 +897,77 @@ struct Behavior {
         print("PASS unpackAndVerify catches tampered staged zips, swapBundles catches post-move swaps, and failed restores name rollback path")
     }
 
+    private static func checkSettingsCoverage() async throws {
+        let descriptors = settingDescriptors().filter { $0.platforms.contains(.macOs) }
+        precondition(!descriptors.isEmpty, "settingDescriptors() returned no macOS settings")
+
+        // Verify by-id FFI read/write round-trip on live engine settings.
+        let home = FileManager.default.temporaryDirectory.appending(path: "onset-schema-check-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let handle = try InflectHandle(dataDir: home.path)
+        defer { try? handle.shutdown() }
+        let originalSounds = try handle.getSetting(id: "sounds")
+        precondition(originalSounds == .bool(value: true))
+        try handle.setSetting(id: "sounds", value: .bool(value: false))
+        let updatedSounds = try handle.getSetting(id: "sounds")
+        precondition(updatedSounds == .bool(value: false))
+
+        let engine = MockEngineClient()
+        let store = Store(engine)
+
+        func collectIds(in root: NSObject) -> Set<String> {
+            Set(elements(root).compactMap { $0.value(forKey: "accessibilityIdentifier") as? String }.filter { !$0.isEmpty })
+        }
+
+        // Render both Settings tabs at full height so every control is mounted in the accessibility tree.
+        let panel = NSPanel(contentRect: CGRect(origin: .zero, size: CGSize(width: LayoutSize.window.width, height: 1800)),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let page = NSHostingView(rootView: SettingsPage(compact: false).onset(store))
+        panel.contentView = page
+        panel.orderFrontRegardless()
+        defer { panel.orderOut(nil) }
+
+        var settingsIds = Set<String>()
+        for tab in [SettingsTab.general, .privacy] {
+            store.tab = tab
+            await Task.detached {
+                var windows: CFTypeRef?
+                _ = AXUIElementCopyAttributeValue(AXUIElementCreateApplication(getpid()), kAXWindowsAttribute as CFString, &windows)
+            }.value
+            try await Task.sleep(for: .milliseconds(250))
+            settingsIds.formUnion(collectIds(in: page))
+        }
+
+        // Mode and speech model selectors live in the menu bar popover (and their workspace pages).
+        let screen = NSScreen.screens[0]
+        let visible = ScreenLayout(screen).usable
+        let popover = StatusPopover()
+        popover.present(MenuPopover(open: { _ in }, setup: {}, demo: {}, correct: {}).onset(store),
+                        for: CGRect(x: visible.midX - 16, y: visible.maxY + 4, width: 32, height: 22), on: screen)
+        try await Task.sleep(for: .milliseconds(300))
+        defer { popover.close() }
+        guard let popHost = popover.contentViewController?.view else {
+            throw EngineFailure(message: "Popover did not open for settings coverage check")
+        }
+        let popoverIds = collectIds(in: popHost)
+        let popoverSettings: Set<String> = ["mode", "speech_model"]
+
+        var missing: [String] = []
+        for desc in descriptors {
+            let found = popoverSettings.contains(desc.id)
+                ? popoverIds.contains(desc.id)
+                : settingsIds.contains(desc.id)
+            if !found {
+                missing.append("\(desc.id) (\(desc.groupLabel))")
+            }
+        }
+        guard missing.isEmpty else {
+            throw EngineFailure(message: "Described macOS settings missing a Mac control: \(missing.joined(separator: ", ")) (settingsIds=\(settingsIds.sorted()), popoverIds=\(popoverIds.sorted()))")
+        }
+        print("PASS every described macOS setting (\(descriptors.count)) has a control in the Mac UI")
+    }
+
     static func main() async throws {
         if CommandLine.arguments.contains("--outside-probe") {
             NSApp.setActivationPolicy(.regular)
@@ -906,6 +977,7 @@ struct Behavior {
         }
         try checkRecordingSounds()
         try await checkUpdates()
+        try await checkSettingsCoverage()
         try await checkHistory()
         checkTranscript()
         precondition(Shortcut.parse(key: "a", flags: []) == nil)

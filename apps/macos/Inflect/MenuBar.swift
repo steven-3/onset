@@ -164,7 +164,7 @@ struct MenuPopover: View {
                 }.buttonStyle(QuietButton()).accessibilityAddTraits(.isSelected)
             }
             Spacer(minLength: 0)
-            popoverMenu("All modes", value: store.currentMode) {
+            popoverMenu("All modes", value: store.currentMode, identifier: "mode") {
                 Picker("Mode", selection: store.binding(\.mode)) {
                     ForEach(store.settings.modes) { mode in Text(mode.name).tag(mode.id) }
                 }.pickerStyle(.inline)
@@ -181,7 +181,7 @@ struct MenuPopover: View {
 
     private var selectors: some View {
         VStack(spacing: 0) {
-            popoverMenu("Speech model", value: model) {
+            popoverMenu("Speech model", value: model, identifier: "speech_model") {
                 ForEach(store.installed.map(\.spec).filter { $0.kind == .speech }) { item in
                     Button(item.name) { store.perform { try $0.selectModel(item.id) } }
                 }
@@ -267,11 +267,18 @@ struct MenuPopover: View {
     private var chevron: some View { Image(systemName: "chevron.down").font(Type.small).muted().accessibilityHidden(true) }
 
     private func popoverMenu<Items: View, Label: View>(_ title: String, value: String = "",
+                                                      identifier: String? = nil,
                                                       @ViewBuilder items: @escaping () -> Items,
                                                       @ViewBuilder label: () -> Label) -> some View {
         // A menu builds a picker's rows as toggles, and the app's switch style draws no label.
         Menu(content: items, label: label).menuStyle(.button).buttonStyle(QuietButton()).menuIndicator(.hidden)
-            .accessibilityRepresentation { Menu(title, content: items).accessibilityValue(value) }
+            .accessibilityRepresentation {
+                if let identifier {
+                    Menu(title, content: items).accessibilityValue(value).accessibilityIdentifier(identifier)
+                } else {
+                    Menu(title, content: items).accessibilityValue(value)
+                }
+            }
             .toggleStyle(.automatic)
     }
 

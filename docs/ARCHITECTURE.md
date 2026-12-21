@@ -276,6 +276,19 @@ A cancelled dictation is never pasted and never touches the clipboard. One witho
 
 `scripts/build-apple.sh` builds `libinflect_ffi.a` for `aarch64-apple-darwin`, runs UniFFI's Swift bindgen (`uniffi-bindgen-swift`) to emit `InflectCore.swift`, headers, and `module.modulemap`, and packages `InflectCoreFFI.xcframework` into the local Swift package at `apps/macos/InflectCore/`. Generated binaries and bindings stay gitignored.
 
+## Shared settings schema and Windows tray rendering
+
+`crates/inflect-core/src/settings_schema.rs` is the single catalog of user-facing settings (`setting_descriptors()`), their groups, labels, help lines, kinds, defaults, and target platforms, together with typed by-id accessors (`get_setting`, `set_setting`). A unit test serializes `Settings::default()` and fails whenever any leaf field is neither described nor listed in `NON_USER_FACING_SETTINGS` with an explicit reason. `inflect-ffi` exports the catalog and accessors to Swift, `inflect config list/get/set` routes described keys through the same accessors, and `apps/macos/Checks/Behavior.swift` verifies that every macOS-applicable descriptor has a control in the Mac UI.
+
+When the Windows app exposes settings from its Win32 tray menu (`apps/windows/src/tray_model.rs` and `tray.rs`), it should drive a `Settings` submenu directly from `setting_descriptors().into_iter().filter(|d| d.platforms.contains(&SettingPlatform::Windows))`, grouped by `SettingGroup` with separators between groups, using `get_setting` to read the current state and `set_setting` + `Engine::update_settings` when an item is chosen:
+
+- **`SettingKind::Switch`**: one checkable menu item (`MFS_CHECKED` when `SettingValue::Bool(true)`). Choosing it toggles the boolean through `set_setting`.
+- **`SettingKind::Choice { choices }`**: a submenu titled `desc.label`, containing one radio-checked item per `SettingChoice` (`choice.label`), checked when its `choice.id` equals `SettingValue::Choice`. Choosing an item calls `set_setting` with `SettingValue::Choice(choice.id)`.
+- **`SettingKind::PlatformList { source, nullable }`**: a submenu titled `desc.label`, populated dynamically from the live list for `source` (installed speech models, audio input devices, or `settings.modes`) plus a leading "Default" item when `nullable` is true; choosing an item calls `set_setting` with `SettingValue::ListItem(...)`.
+- **`SettingKind::Number { nullable, none_label, unit, .. }`**: a submenu titled `desc.label` with fixed preset steps (for example 1/5/10/30 minutes for idle unload, 1/7/30/90 days for retention) plus `none_label` when `nullable` is true, checked on the matching value; choosing an item calls `set_setting` with `SettingValue::Number(...)`.
+- **`SettingKind::Shortcut`**: a disabled summary item showing the current shortcut formatted with `windows_hotkey_label` (or, once Windows has a shortcut capture dialog, an action item that opens it and writes back `SettingValue::Shortcut(...)`).
+- **`launch_at_login` note**: Windows currently reads and writes the `HKCU\...\Run` registry key directly via its `"Start Onset when I sign in"` check item; when adopting the schema, that item should either keep its registry hook as an override for `launch_at_login` or sync `Settings::launch_at_login` alongside it.
+
 ## Latency and resource budget
 
 | Metric | Target | Measured | Conditions |
