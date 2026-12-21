@@ -306,6 +306,44 @@ static void cmd_menu_key(DWORD filter_pid, const char *key) {
     fflush(stdout);
 }
 
+static BOOL CALLBACK print_child_cb(HWND hwnd, LPARAM lparam) {
+    (void)lparam;
+    static wchar_t text[4096];
+    wchar_t cls[64] = {0};
+    GetClassNameW(hwnd, cls, 64);
+    text[0] = L'\0';
+    SendMessageTimeoutW(hwnd, WM_GETTEXT, 4096, (LPARAM)text, SMTO_ABORTIFHUNG, 2000, NULL);
+    fprintf(stdout, "CHILD id=%d class_hex=", GetDlgCtrlID(hwnd));
+    write_hex_utf8(cls);
+    fprintf(stdout, " text_hex=");
+    write_hex_utf8(text);
+    fprintf(stdout, "\n");
+    return TRUE;
+}
+
+/* The buttons and text of the visible message box (class #32770) of `filter_pid`. With a button
+   id it presses that button, as a click does. */
+static void cmd_dialog(DWORD filter_pid, int press) {
+    EnumCtx ctx;
+    ZeroMemory(&ctx, sizeof(ctx));
+    wcscpy(ctx.class_name, L"#32770");
+    ctx.filter_pid = filter_pid;
+    ctx.min_w = 50;
+    ctx.min_h = 50;
+    EnumWindows(enum_windows_cb, (LPARAM)&ctx);
+    BOOL ok = FALSE;
+    if (ctx.first_visible) {
+        if (press) {
+            HWND button = GetDlgItem(ctx.first_visible, press);
+            ok = button && PostMessageW(button, BM_CLICK, 0, 0);
+        } else {
+            EnumChildWindows(ctx.first_visible, print_child_cb, 0);
+        }
+    }
+    fprintf(stdout, "END found=%d ok=%d\n", ctx.first_visible ? 1 : 0, ok ? 1 : 0);
+    fflush(stdout);
+}
+
 /*
  * Test-only Windows window inspector / closer for Step 6c (Onset.exe check).
  * Runs in interactive stdin/stdout mode so polling visibility and posting
@@ -346,6 +384,10 @@ int wmain(int argc, wchar_t **argv) {
                 cmd_close(cls, (DWORD)pid);
             } else if (sscanf(line, "TRAY_OPEN %lu", &pid) == 1) {
                 cmd_tray_open((DWORD)pid);
+            } else if (sscanf(line, "DIALOG_PRESS %lu %d", &pid, &min_count) == 2) {
+                cmd_dialog((DWORD)pid, min_count);
+            } else if (sscanf(line, "DIALOG %lu", &pid) == 1) {
+                cmd_dialog((DWORD)pid, 0);
             } else if (sscanf(line, "MENU_KEY %lu %63s", &pid, cmd) == 2) {
                 cmd_menu_key((DWORD)pid, cmd);
             } else {

@@ -62,9 +62,22 @@ int main(int argc, char **argv) {
         fflush(stdout);
         char buf[64];
         int key_down = 0;
+        /* The key DOWN and UP send. "KEY F8" changes it. */
+        WORD vk = VK_RCONTROL;
+        int extended = 1;
         while (fgets(buf, sizeof(buf), stdin) != NULL) {
-            if (strncmp(buf, "DOWN", 4) == 0) {
-                int r = send_vk(VK_RCONTROL, 1, 0);
+            if (strncmp(buf, "KEY F", 5) == 0) {
+                vk = (WORD)(VK_F1 + atoi(buf + 5) - 1);
+                extended = 0;
+                fprintf(stdout, "KEY_SET vk=0x%02x\n", vk);
+                fflush(stdout);
+            } else if (strncmp(buf, "KEY RCTRL", 9) == 0) {
+                vk = VK_RCONTROL;
+                extended = 1;
+                fprintf(stdout, "KEY_SET vk=0x%02x\n", vk);
+                fflush(stdout);
+            } else if (strncmp(buf, "DOWN", 4) == 0) {
+                int r = send_vk(vk, extended, 0);
                 rc |= r;
                 if (r == 0) {
                     key_down = 1;
@@ -72,7 +85,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "KEY_DOWN rc=%d tick=%llu\n", r, (unsigned long long)GetTickCount64());
                 fflush(stdout);
             } else if (strncmp(buf, "UP", 2) == 0) {
-                int r = send_vk(VK_RCONTROL, 1, 1);
+                int r = send_vk(vk, extended, 1);
                 rc |= r;
                 key_down = 0;
                 fprintf(stdout, "KEY_UP rc=%d tick=%llu\n", r, (unsigned long long)GetTickCount64());
@@ -89,7 +102,7 @@ int main(int argc, char **argv) {
             }
         }
         if (key_down) {
-            send_vk(VK_RCONTROL, 1, 1);
+            send_vk(vk, extended, 1);
         }
         return rc;
     }

@@ -25,6 +25,8 @@ import zlib
 from pathlib import Path
 from typing import Any
 
+from step_6e_fresh_pc import step_6e_fresh_pc
+
 
 EXE_NAMES = (
     "Onset.exe",
@@ -2086,6 +2088,8 @@ def step_6c_onset_dictation(
             append_log(logs, f"inflect {' '.join(cmd[2:])} (rc={rc}, {dur:.2f}s)", f"{out}\n[stderr]\n{err}")
             if rc != 0:
                 raise RuntimeError(f"inflect config failed: {' '.join(cmd[2:])} rc={rc} err={err.strip()}")
+        # The first words were read. Step 6e checks the first start itself.
+        (home_unix / "first-run.json").write_text('{"welcomed":true}', encoding="utf-8")
         settings_path = home_unix / "settings.json"
         if not settings_path.is_file():
             raise RuntimeError(f"expected settings.json in fresh INFLECT_HOME {home_unix}")
@@ -3752,6 +3756,12 @@ def step_6d_installer(
         run_cmd(["wine", "reg", "delete", UNINSTALL_KEY, "/f"], env=env, timeout=30.0)
         run_cmd(["wine", "reg", "delete", RUN_KEY, "/v", "Onset", "/f"], env=env, timeout=30.0)
         append_log(logs, f"{label}: removed the install folder, shortcut, Run value, Apps entry and data folders")
+        if label not in ("1", "cleanup"):
+            answer_first_start()
+
+    def answer_first_start() -> None:
+        """Onset asks for a speech model at its first start. Step 6e checks that."""
+        write_marker(local_unix / "Onset" / "first-run.json", '{"speech_asked":true,"welcomed":true}')
 
     def wait_until(pred: Any, timeout: float, interval: float = 0.1) -> bool:
         deadline = time.monotonic() + timeout
@@ -4007,6 +4017,7 @@ def step_6d_installer(
         time.sleep(3.0)
         checks.check(not installed_procs("Onset.exe"), "1: /NOLAUNCH started no Onset", f"{installed_procs('Onset.exe')}")
         checks.check(not any(p.exists() for p in data_unix), "1: the installer created no data folder", "")
+        answer_first_start()
 
         # === 2. Upgrade in place over a running Onset ===
         onset = start_installed_onset("2")
@@ -4451,12 +4462,12 @@ def step_6d_installer(
         )
         checks.check(onset is not None and onset.poll() is None, "8: Onset did not restart by itself")
 
-        # Menu: 1 Status, 2 the one dictation, 3 Pause, 4 Mode, 5 Settings, 6 "Update ready",
-        # 7 "Restart to update".
+        # Menu: 1 Status, 2 "Download speech model", 3 the one dictation, 4 Pause, 5 Mode,
+        # 6 Settings, 7 "Update ready", 8 "Restart to update".
         with staged.open("r+b") as f:
             f.write(b"XX")
         clear_setup_logs()
-        menu_keys("tray menu with an update ready", ["DOWN"] * 7 + ["ENTER"], "06d-tray-menu-update-ready.png")
+        menu_keys("tray menu with an update ready", ["DOWN"] * 8 + ["ENTER"], "06d-tray-menu-update-ready.png")
         refused, _ = wait_for_log_pattern(shell_log, re.compile(r"\[update\] the downloaded update was refused"), 30.0)
         time.sleep(1.0)
         checks.check(
@@ -4469,9 +4480,9 @@ def step_6d_installer(
             f"refused={refused is not None} staged={staged.exists()} setup ran={(temp_unix / 'Onset-Setup.log').exists()}",
         )
 
-        # 6 says so, 7 "Open Releases", 8 "Check for updates".
+        # 7 says so, 8 "Open Releases", 9 "Check for updates".
         offset = len(read_log_text(shell_log))
-        menu_keys("tray menu after a refused update", ["DOWN"] * 8 + ["ENTER"], "06d-tray-menu-update-refused.png")
+        menu_keys("tray menu after a refused update", ["DOWN"] * 9 + ["ENTER"], "06d-tray-menu-update-refused.png")
         found, _ = wait_for_log_pattern(shell_log, re.compile(r"\[update\] downloaded an update"), 30.0, start_offset=offset)
         checks.check(found is not None and staged.is_file(), "8: Check for updates downloaded it again", "")
 
@@ -4483,7 +4494,7 @@ def step_6d_installer(
         probe_cmd("WAIT_VISIBLE #32770 0 1 300 200 60000", timeout=75.0)
         offset = len(read_log_text(app_log))
         shell_offset = len(read_log_text(shell_log))
-        menu_keys("restart to update beside another setup", ["DOWN"] * 7 + ["ENTER"])
+        menu_keys("restart to update beside another setup", ["DOWN"] * 8 + ["ENTER"])
         gave_up, _ = wait_for_log_pattern(
             shell_log, re.compile(r"\[update\] setup ended and Onset still runs"), 60.0, start_offset=shell_offset
         )
@@ -4498,17 +4509,109 @@ def step_6d_installer(
         kill_wine_procs(installer.name)
         time.sleep(1.0)
 
-        # 6 "Update ready", 7 why it is not installed, 8 "Restart to update".
+        # Something holds setup up for ever. Onset ends it after its limit, 20 s in this build, and
+        # until then nobody can put another file in the place of the one that was checked.
+        offset = len(read_log_text(app_log))
+        shell_offset = len(read_log_text(shell_log))
+        menu_keys("tray menu after setup gave up", ["DOWN"] * 9 + ["ENTER"], "06d-tray-menu-update-not-installed.png")
+        wait_until(lambda: bool(find_wine_procs(staged.name)), 15.0, 0.02)
+        for pid, _ in find_wine_procs(staged.name):
+            os.kill(pid, signal.SIGSTOP)
+        staged_win = winepath("-w", str(staged), env)
+        rc, out, err, _ = run_cmd(["wine", "cmd", "/c", "move", staged_win, staged_win + ".moved"], env=env, timeout=30.0)
+        checks.check(staged.is_file(), "8: while setup runs, its file cannot be moved away", f"rc={rc} {out} {err}")
+        ended, wait_s = wait_for_log_pattern(
+            shell_log, re.compile(r"\[update\] setup took too long and was ended"), 60.0, start_offset=shell_offset
+        )
+        armed, _ = wait_for_log_pattern(app_log, ARMED_PATTERN, 10.0, start_offset=offset)
+        # Wine ends a program with a signal that this one gets once it is awake.
+        for pid, _ in find_wine_procs(staged.name):
+            os.kill(pid, signal.SIGCONT)
+        wait_until(lambda: not find_wine_procs(staged.name), 10.0)
+        checks.check(
+            ended is not None and armed is not None and not find_wine_procs(staged.name)
+            and onset is not None and onset.poll() is None,
+            "8: a setup that hangs is ended, and Onset turns its shortcut back on",
+            f"after {wait_s:.1f}s, armed={armed is not None}, setups={find_wine_procs(staged.name)}",
+        )
+
+        # Another program holds one of the files, so setup has closed Onset when it fails.
+        def hold_inflect_exe() -> subprocess.Popen[bytes]:
+            ready = feed_unix / "held"
+            ready.unlink(missing_ok=True)
+            holder = spawn(
+                ["wine", str(helpers_dir / "file-lock-holder.exe"), winepath("-w", str(install_unix / "inflect.exe"), env),
+                 r"C:\onset-update-feed\none*", "1", "60000", r"C:\onset-update-feed\held"]
+            )
+            if not wait_until(ready.exists, 15.0):
+                raise RuntimeError("file-lock-holder did not hold inflect.exe")
+            return holder
+
+        holder = hold_inflect_exe()
+        before = {p.name: sha256_file(p) for p in install_unix.iterdir() if p.is_file()}
+        settings_before = settings_file.read_bytes()
+        offset = len(read_log_text(app_log))
+        shell_offset = len(read_log_text(shell_log))
+        old_pids = {pid for pid, _ in installed_procs("Onset.exe")}
+        clear_setup_logs()
+        menu_keys("tray menu after a setup that hung", ["DOWN"] * 9 + ["ENTER"], "06d-tray-menu-update-took-too-long.png")
+        armed, wait_s = wait_for_log_pattern(app_log, ARMED_PATTERN, 60.0, start_offset=offset)
+        holder.kill()
+        holder.wait()
+        kill_wine_procs("file-lock-holder.exe")
+        wait_until(lambda: not find_wine_procs(staged.name), 10.0)
+        setup_log = read_setup_log("Onset-Setup.log", "06d-setup-update-failed.log")
+        new_pids = {pid for pid, _ in installed_procs("Onset.exe")}
+        checks.check(
+            "Failed: Setup could not replace the files" in setup_log and armed is not None
+            and len(new_pids) == 1 and not new_pids & old_pids,
+            "8: when the files cannot be replaced, setup starts the old Onset again, with its shortcut on",
+            f"{wait_s:.1f}s after the choice, pids {sorted(old_pids)} -> {sorted(new_pids)}",
+        )
+        checks.check(
+            {p.name: sha256_file(p) for p in install_unix.iterdir() if p.is_file()} == before,
+            "8: and every installed file is the old one", f"{list_dir_entries(install_unix)}",
+        )
+        checks.check(
+            {p: p.read_bytes() for p in kept if p.is_file()} == kept and settings_file.read_bytes() == settings_before,
+            "8: and settings, history and models are as they were",
+        )
+        tray = probe_windows(probe_cmd("LIST Onset.TrayHost 0"))
+        onset_pid = tray[0]["pid"] if tray else "0"
+        found, wait_s = wait_for_log_pattern(
+            shell_log, re.compile(r"\[update\] downloaded an update"), 60.0, start_offset=shell_offset
+        )
+        checks.check(found is not None, "8: the old Onset offers the update again", f"after {wait_s:.1f}s")
+
+        # 7 "Update ready", 8 "Restart to update". The file is held for the first tries, as antivirus
+        # does with a file it has not seen before.
+        holder = hold_inflect_exe()
+        clear_setup_logs()
+
+        def let_go() -> None:
+            log = temp_unix / "Onset-Setup.log"
+            wait_until(lambda: log.is_file() and "Replacing the files".encode("utf-16-le") in log.read_bytes(), 60.0, 0.05)
+            time.sleep(0.5)
+            holder.kill()
+            kill_wine_procs("file-lock-holder.exe")
+
+        letting_go = threading.Thread(target=let_go, daemon=True)
+        letting_go.start()
         offset = len(read_log_text(app_log))
         old_pids = {pid for pid, _ in installed_procs("Onset.exe")}
         t_apply = time.monotonic()
-        menu_keys("tray menu after setup gave up", ["DOWN"] * 8 + ["ENTER"], "06d-tray-menu-update-not-installed.png")
+        menu_keys("the update at last", ["DOWN"] * 8 + ["ENTER"])
+        letting_go.join()
         armed, wait_s = wait_for_log_pattern(app_log, ARMED_PATTERN, 120.0, start_offset=offset)
         took = time.monotonic() - t_apply
         wait_until(lambda: "Launched Onset" in read_setup_log("Onset-Setup.log", "06d-setup-update.log"), 10.0, 0.5)
         setup_log = read_setup_log("Onset-Setup.log", "06d-setup-update.log")
         check_asked_politely("8", setup_log, "setup")
-        checks.check(onset is not None and onset.poll() is not None, "8: the old Onset ended")
+        checks.check(
+            re.search(r"Moved .*inflect\.exe at try \d", setup_log) is not None,
+            "8: a file held for a moment is tried again", "",
+        )
+        checks.check(not {pid for pid, _ in installed_procs("Onset.exe")} & old_pids, "8: the old Onset ended")
         new_pids = {pid for pid, _ in installed_procs("Onset.exe")}
         bundle_onset = exes["Onset.exe"]
         assert bundle_onset is not None
@@ -4805,7 +4908,7 @@ def write_reports(
     (report_dir / "summary.md").write_text("\n".join(md), encoding="utf-8")
 
 
-ALL_STEP_IDS = ("step1", "step2", "step3", "step4", "step5", "step6a", "step6b", "step6c", "step6d", "step7")
+ALL_STEP_IDS = ("step1", "step2", "step3", "step4", "step5", "step6a", "step6b", "step6c", "step6d", "step6e", "step7")
 
 
 def parse_selected_steps(raw: str) -> set[str]:
@@ -4835,6 +4938,8 @@ def main() -> int:
     parser.add_argument("--repo-root", default="")
     parser.add_argument("--steps", default="")
     parser.add_argument("--installer", default="")
+    parser.add_argument("--fresh-installer", default="")
+    parser.add_argument("--real-download", default="0")
     args = parser.parse_args()
 
     try:
@@ -4884,7 +4989,7 @@ def main() -> int:
     if "step5" in selected_steps:
         steps.append(step_5_helpers(exes, cpuid_flags, fixtures_dir, models_dir, prefix, report_dir))
 
-    if selected_steps & {"step6a", "step6b", "step6c", "step6d"}:
+    if selected_steps & {"step6a", "step6b", "step6c", "step6d", "step6e"}:
         # Restart wineserver before switching from headless to virtual X11 display so winex11.drv loads cleanly.
         run_cmd(["wineserver", "-k"], env=base_wine_env(prefix, display=None), timeout=15.0)
         time.sleep(0.3)
@@ -4921,6 +5026,23 @@ def main() -> int:
                             prefix,
                             roaming_win,
                             local_win,
+                            roaming_unix,
+                            local_unix,
+                            display,
+                            vd.fb_file,
+                            report_dir,
+                        )
+                    )
+                if "step6e" in selected_steps:
+                    steps.append(
+                        step_6e_fresh_pc(
+                            sys.modules[__name__],
+                            Path(args.fresh_installer) if args.fresh_installer else None,
+                            Path(args.installer).resolve() if args.installer and args.real_download == "1" else None,
+                            helpers_dir,
+                            fixtures_dir,
+                            models_dir,
+                            prefix,
                             roaming_unix,
                             local_unix,
                             display,

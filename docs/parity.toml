@@ -304,7 +304,7 @@ group = "ui"
 title = "Download and manage models"
 settings = ["speech_model"]
 mac = { status = "done", note = "", checked = "Live check (`apps/macos/Checks/Live.swift`, catalog)" }
-windows = { status = "partial", note = "the tray menu downloads the recommended speech model, and Settings offers the rewriting model with its size and what it adds, never by itself. A stopped download goes on where it was, and the free space is checked before it starts. Settings choose among the installed speech models. Removing one and downloading another is `inflect models` only", checked = "Item and value tests (`settings_menu.rs`), state tests (`model_setup.rs`). Wine step 6e for the speech model's download and the rewriting model's question. Wine step 1 for `inflect models`. The rewriting model's download itself: tests with a faked download only" }
+windows = { status = "partial", note = "the tray menu downloads the recommended speech model, and Settings offers the rewriting model with its size and what it adds, never by itself. A stopped download goes on where it was, and the free space is checked before it starts. Settings choose among the installed speech models. Removing one and downloading another is `inflect models` only", checked = "Item and value tests (`settings_menu.rs`), state tests (`model_setup.rs`). Wine step 6e for the speech model's download and the rewriting model's question. The shipped setup program and app downloaded the speech model from its real address once, under Wine. Wine step 1 for `inflect models`. The rewriting model's download itself: tests with a faked download only" }
 
 [[features]]
 id = "manage-modes"

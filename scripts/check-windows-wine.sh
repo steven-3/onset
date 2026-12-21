@@ -11,9 +11,14 @@
 #   INFLECT_MODELS_DIR  Optional read-only models directory for Step 5 / Step 6c tests.
 #   WINE_STEPS          Optional comma-separated step filter (e.g. 6c or 1,5,6c).
 #   WINE_SKIP_TESTS=1   Skip Step 7 (cargo test executables).
+#   WINE_REAL_DOWNLOAD=1  At the end of Step 6e, the real setup program and app download the
+#                       speech model from its real address (528 MB).
 #   ALLOW_LOW_DISK=1    Skip the 30 GiB minimum macOS free-space guard on VM creation.
 #   WINE_INSTALLER      Installer for Step 6d (default: target/windows-cross/Onset-Setup-<version>.exe
 #                       from `make windows-installer`). Step 6d fails when it is missing.
+#
+# Step 6e, a fresh PC, builds a setup program of its own and serves the speech model from
+# INFLECT_MODELS_DIR to it. It is skipped when that folder does not have the model.
 set -euo pipefail
 
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -118,6 +123,25 @@ cargo build --quiet --target x86_64-pc-windows-gnu -p inflect-windows \
     --features test-updates --example update-check
 cp "$REPO_ROOT/target/x86_64-pc-windows-gnu/debug/examples/update-check.exe" "$HELPERS_BIN_DIR/"
 
+# For Step 6e: a setup program for a fresh PC whose Onset.exe is `first-run-check.rs`, the whole
+# app with its models from a server in the guest. It has a version of its own, so it never stands
+# in for the real setup program.
+FRESH_INSTALLER=""
+if [[ -z "${WINE_STEPS:-}" || "${WINE_STEPS}" == *6e* ]] && [[ -f "$BIN_DIR/inflect-stt-worker.exe" ]]; then
+    echo "check-windows-wine: building the fresh PC setup program..."
+    cargo build --quiet --target x86_64-pc-windows-gnu -p inflect-windows \
+        --features test-updates --example first-run-check
+    fresh_dir="$WORK_DIR/fresh-pc"
+    mkdir -p "$fresh_dir"
+    for program in inflect.exe inflect-stt-worker.exe inflect-llm-worker.exe; do
+        cp "$BIN_DIR/$program" "$fresh_dir/"
+    done
+    x86_64-w64-mingw32-strip -o "$fresh_dir/Onset.exe" \
+        "$REPO_ROOT/target/x86_64-pc-windows-gnu/debug/examples/first-run-check.exe"
+    ONSET_VERSION="0.0.1-fresh-pc-check" "$REPO_ROOT/scripts/build-windows-installer.sh" "$fresh_dir" >/dev/null
+    FRESH_INSTALLER="$REPO_ROOT/target/windows-cross/Onset-Setup-0.0.1-fresh-pc-check.exe"
+fi
+
 check_free_space_gib() {
     local avail_kb
     avail_kb="$(df -k /System/Volumes/Data 2>/dev/null | awk 'NR==2 {print $4}')"
@@ -210,6 +234,8 @@ limactl shell "$VM_NAME" -- python3 "$RUNNER_PY" \
     --repo-root "$REPO_ROOT" \
     --steps "${WINE_STEPS:-}" \
     --installer "$INSTALLER" \
+    --fresh-installer "$FRESH_INSTALLER" \
+    --real-download "${WINE_REAL_DOWNLOAD:-0}" \
     --report-dir "$GUEST_REPORT_DIR"
 RUNNER_RC=$?
 set -e
