@@ -283,6 +283,8 @@ static void cmd_menu_key(DWORD filter_pid, const char *key) {
     if (ctx.first_visible) {
         if (strcmp(key, "DOWN") == 0) {
             ok = PostMessageW(ctx.first_visible, WM_KEYDOWN, VK_DOWN, 0x01500001);
+        } else if (strcmp(key, "UP") == 0) {
+            ok = PostMessageW(ctx.first_visible, WM_KEYDOWN, VK_UP, 0x01480001);
         } else if (strcmp(key, "RIGHT") == 0) {
             ok = PostMessageW(ctx.first_visible, WM_KEYDOWN, VK_RIGHT, 0x014D0001);
         } else if (strcmp(key, "ESCAPE") == 0) {

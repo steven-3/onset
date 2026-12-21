@@ -1795,6 +1795,8 @@ def step_6c_onset_dictation(
        -> A switch's command is the opposite of the mark it shows, so the same item chosen twice
           must save off and then on. The radio mark cannot be read:
           06c-tray-menu-mode.png, taken after Casual was chosen, shows it for a person to check.
+       A number chosen two levels down in the Settings submenu must reach settings.json, and
+       06c-tray-menu-settings.png, taken after it, shows its mark and the submenu's items.
     15. The menu shows or saves what `inflect config` wrote while Onset ran.
        -> Set another mode that way after choosing Casual. The next switch must save Casual again.
           The picture is taken in between, so its mark must be on Casual.
@@ -2309,6 +2311,14 @@ def step_6c_onset_dictation(
                 failures.append(f"{label}: tray menu stayed open after {what}")
                 menu_key("ESCAPE")
 
+        def open_settings_submenu(what: str) -> bool:
+            if not open_menu(what):
+                return False
+            for _ in range(6):
+                menu_key("DOWN")
+            menu_key("RIGHT")
+            return True
+
         # 1) Cancelled dictation (sounds on, >350 ms after first audio) logs start and stop, as a release does.
         target.drain_nowait()
         target_cmd("CLEAR", "CLEARED")
@@ -2356,17 +2366,22 @@ def step_6c_onset_dictation(
         if cancel_cues != ["start", "stop"]:
             failures.append(f"{label}: cancelled dictation expected cues=['start', 'stop'], got {cancel_cues}")
 
-        # Menu order with 2 recent dictations shown:
-        # 1:Status, 2:Recent[0], 3:Recent[1], 4:Pause, 5:Mode, 6:Write for the app, 7:Play sounds.
+        # Menu order with 2 recent dictations shown, separators skipped by the keys:
+        # 1:Status, 2:Recent[0], 3:Recent[1], 4:Pause, 5:Mode, 6:Settings.
+        # The Settings submenu, whose first item is selected as it opens:
+        # 1:Hold to talk, 2:Double-tap, 3:Smart formatting, 4:Microphone, 5:Speech model,
+        # 6:Write for the app, 7:After dictation, 8:Restore clipboard, 9:Launch at login,
+        # 10:Play sounds, 11:Release channel, 12:Check automatically, 13:Save history,
+        # 14:Keep dictations, 15:Unload after. Up from the first goes to the last.
         #
         # 2) Flip sounds off right away and run a dictation in raw mode.
         #    Ordering this single menu flip before the other menu checks keeps the gap between
         #    keyboard events well under 5 s: Wine 11.16's server/queue.c drops the first
         #    WH_KEYBOARD_LL callback after >5 s idle whenever the hook thread also received
         #    RIDEV_INPUTSINK WM_INPUT (reproducible in a standalone C program without Onset).
-        if open_menu("turn off recording sounds"):
-            for _ in range(7):
-                menu_key("DOWN")
+        if open_settings_submenu("turn off recording sounds"):
+            for _ in range(6):
+                menu_key("UP")
             menu_key("ENTER")
             close_menu("turning off sounds")
             if wait_setting("sounds == False", lambda s: s.get("sounds") is False) is None:
@@ -2400,9 +2415,9 @@ def step_6c_onset_dictation(
             if silent_cues:
                 failures.append(f"{label}: sounds-off dictation logged cues={silent_cues} (expected none)")
 
-        if open_menu("turn recording sounds back on"):
-            for _ in range(7):
-                menu_key("DOWN")
+        if open_settings_submenu("turn recording sounds back on"):
+            for _ in range(6):
+                menu_key("UP")
             menu_key("ENTER")
             close_menu("turning sounds back on")
             if wait_setting("sounds == True", lambda s: s.get("sounds") is True) is None:
@@ -2448,9 +2463,9 @@ def step_6c_onset_dictation(
         # 5) "Write for the app" off and back on. The first save brings the running app's mode back.
         for on in (False, True):
             word = "on" if on else "off"
-            if not open_menu(f"turn {word} Write for the app"):
+            if not open_settings_submenu(f"turn {word} Write for the app"):
                 continue
-            for _ in range(6):
+            for _ in range(5):
                 menu_key("DOWN")
             menu_key("ENTER")
             close_menu(f"turning {word} Write for the app")
@@ -2465,7 +2480,39 @@ def step_6c_onset_dictation(
                     "not the running app's 'casual'"
                 )
 
-        # 6) Leave the file as it was. The menu does not list raw, so it goes through the CLI.
+        # 6) A choice in a submenu of the Settings submenu: "Unload after", the last item, holds
+        #    1, 5, 10 and 30 minutes and "Keep loaded". Then back to what the file had.
+        unload_steps = [60, 300, 600, 1800, None]
+        found_unload = found_settings["warm"]["unload_after_idle_secs"]
+        for secs in (600, found_unload):
+            if not open_settings_submenu(f"unload after {secs} s"):
+                continue
+            menu_key("UP")
+            menu_key("RIGHT")
+            for _ in range(unload_steps.index(secs)):
+                menu_key("DOWN")
+            menu_key("ENTER")
+            close_menu(f"choosing to unload after {secs} s")
+            saved = wait_setting(
+                f"unload_after_idle_secs == {secs}",
+                lambda s: s["warm"]["unload_after_idle_secs"] == secs,
+            )
+            if saved is None:
+                failures.append(f"{label}: choosing to unload after {secs} s was not saved")
+            if secs == 600 and open_settings_submenu("Settings submenu after choosing 10 minutes"):
+                menu_key("UP")
+                menu_key("RIGHT")
+                time.sleep(0.3)
+                shot_path = report_dir / "06c-tray-menu-settings.png"
+                shot = capture_display_png(display, fb_file, shot_path, logs, "tray Settings submenu")
+                screenshots.append(str(shot_path))
+                if shot["sampled_unique_colors"] < 3:
+                    failures.append(f"{label}: 06c-tray-menu-settings.png looks blank ({shot})")
+                for _ in range(3):
+                    menu_key("ESCAPE")
+                close_menu("Escape")
+
+        # 7) Leave the file as it was. The menu does not list raw, so it goes through the CLI.
         config_set_mode(found_settings["mode"])
         refused = re.findall(r"\[sound\] play_failed=\w+", read_log_text(crash_log_path))
         append_log(logs, f"{label}: sounds Wine refused to play", f"{len(refused)}")
@@ -2474,7 +2521,7 @@ def step_6c_onset_dictation(
             failures.append(f"{label}: settings.json is not as the step found it ({final_settings!r})")
         else:
             notes.append(
-                "Tray menu: choosing Casual, the sounds switch and Write for the app were saved, the switches "
+                "Tray menu: choosing Casual, the sounds switch, Write for the app and Unload after were saved, the switches "
                 "followed their marks, and a mode set with inflect config did not reach the running app. "
                 "Sounds asked for: start and stop on a release and on a cancel, none with sounds off "
                 f"(PlaySoundW refused {len(refused)}; Wine cannot prove a sound is heard)."
