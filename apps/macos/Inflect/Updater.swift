@@ -77,6 +77,19 @@ nonisolated struct StagedUpdate: Equatable, Codable, Sendable {
         self.size = size
         self.sha256 = sha256
     }
+
+    var ffiRecord: FfiStagedUpdate {
+        FfiStagedUpdate(
+            channel: channel,
+            version: version,
+            build: build,
+            commit: commit,
+            notesUrl: notesUrl,
+            assetPath: assetPath,
+            size: size,
+            sha256: sha256
+        )
+    }
 }
 
 nonisolated enum UpdateState: Equatable, Codable, Sendable {
@@ -93,11 +106,13 @@ nonisolated enum UpdateState: Equatable, Codable, Sendable {
 nonisolated enum MacUpdateError: LocalizedError {
     case notAnAppBundle(String)
     case bundleDirectoryNotWritable(String)
+    case stagedVerificationFailed(String)
     case unpackFailed(String)
     case missingAppInArchive
     case invalidCodeSignature(String)
     case untrustedCodeSignature(OSStatus)
     case swapFailed(String)
+    case relaunchFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -105,6 +120,8 @@ nonisolated enum MacUpdateError: LocalizedError {
             "Onset is not running from an app bundle (\(path)). Download the update from GitHub Releases."
         case .bundleDirectoryNotWritable(let dir):
             "Onset cannot update itself because \(dir) is not writable. Move Onset to a writable folder or download the update from GitHub Releases."
+        case .stagedVerificationFailed(let detail):
+            "The downloaded update failed integrity verification before unpacking: \(detail)"
         case .unpackFailed(let detail):
             "Could not unpack the downloaded update: \(detail)"
         case .missingAppInArchive:
@@ -114,7 +131,9 @@ nonisolated enum MacUpdateError: LocalizedError {
         case .untrustedCodeSignature(let status):
             "The downloaded update is not signed by the same identity as this app (OSStatus \(status))."
         case .swapFailed(let detail):
-            "Could not replace Onset.app (\(detail)). The previous version was kept."
+            "Could not replace Onset.app: \(detail)"
+        case .relaunchFailed(let detail):
+            detail
         }
     }
 }
@@ -147,21 +166,18 @@ nonisolated enum MacBundleApplier {
         }
     }
 
-    /// Unpacks the verified zip into `<updatesRoot>/unpacked` and validates that the embedded
-    /// `Onset.app` passes `codesign --verify --deep --strict` and satisfies the running app's
-    /// designated code requirement. Refused bundles and zips are deleted immediately.
+    /// Re-verifies the staged archive's size and SHA-256 against the signed manifest, unpacks it
+    /// into `<updatesRoot>/unpacked`, and validates that `Onset.app` passes strict code signing and
+    /// satisfies the running app's designated requirement. Refused bundles and zips are deleted.
     static func unpackAndVerify(
-        zipPath: String,
+        staged: StagedUpdate,
         updatesRoot: URL,
         targetBundle: URL
     ) throws -> URL {
         try ensureBundleParentWritable(targetBundle)
         let fm = FileManager.default
         let unpackedDir = unpackedDirectoryURL(updatesRoot: updatesRoot)
-        let zipURL = URL(filePath: zipPath)
-
-        try? fm.removeItem(at: unpackedDir)
-        try fm.createDirectory(at: unpackedDir, withIntermediateDirectories: true)
+        let zipURL = URL(filePath: staged.assetPath)
 
         func rejectAndCleanup(_ error: Error) -> Error {
             try? fm.removeItem(at: unpackedDir)
@@ -169,30 +185,45 @@ nonisolated enum MacBundleApplier {
             return error
         }
 
-        let ditto = runTool("/usr/bin/ditto", arguments: ["-x", "-k", zipPath, unpackedDir.path])
+        // Re-verify staged archive right before unpacking to catch swaps in the user-writable
+        // staging folder between download and apply.
+        do {
+            try verifyStagedUpdate(staged: staged.ffiRecord)
+        } catch {
+            throw rejectAndCleanup(MacUpdateError.stagedVerificationFailed(error.localizedDescription))
+        }
+
+        try? fm.removeItem(at: unpackedDir)
+        try fm.createDirectory(at: unpackedDir, withIntermediateDirectories: true)
+
+        let ditto = runTool("/usr/bin/ditto", arguments: ["-x", "-k", staged.assetPath, unpackedDir.path])
         guard ditto.status == 0 else {
             throw rejectAndCleanup(MacUpdateError.unpackFailed(ditto.stderr.isEmpty ? "exit \(ditto.status)" : ditto.stderr))
         }
 
         let candidate = unpackedDir.appending(path: "Onset.app", directoryHint: .isDirectory)
-        guard let values = try? candidate.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
-              values.isDirectory == true, values.isSymbolicLink != true
-        else {
-            throw rejectAndCleanup(MacUpdateError.missingAppInArchive)
-        }
-
-        let verify = runTool("/usr/bin/codesign", arguments: ["--verify", "--deep", "--strict", candidate.path])
-        guard verify.status == 0 else {
-            throw rejectAndCleanup(MacUpdateError.invalidCodeSignature(verify.stderr.isEmpty ? "exit \(verify.status)" : verify.stderr))
-        }
-
         do {
-            try verifyDesignatedRequirement(candidateApp: candidate)
+            try verifyBundle(at: candidate)
         } catch {
             throw rejectAndCleanup(error)
         }
 
         return candidate
+    }
+
+    static func verifyBundle(at candidate: URL) throws {
+        guard let values = try? candidate.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+              values.isDirectory == true, values.isSymbolicLink != true
+        else {
+            throw MacUpdateError.missingAppInArchive
+        }
+
+        let verify = runTool("/usr/bin/codesign", arguments: ["--verify", "--deep", "--strict", candidate.path])
+        guard verify.status == 0 else {
+            throw MacUpdateError.invalidCodeSignature(verify.stderr.isEmpty ? "exit \(verify.status)" : verify.stderr)
+        }
+
+        try verifyDesignatedRequirement(candidateApp: candidate)
     }
 
     static func verifyDesignatedRequirement(candidateApp: URL) throws {
@@ -225,13 +256,17 @@ nonisolated enum MacBundleApplier {
         }
     }
 
-    /// Moves `targetBundle` into `<updatesRoot>/rollback/Onset.app` and moves `candidateApp` into
-    /// `targetBundle`. On failure, restores `targetBundle` from the rollback copy.
+    /// Moves `targetBundle` into `<updatesRoot>/rollback/Onset.app`, moves `candidateApp` into
+    /// `targetBundle`, and re-verifies `targetBundle` in place with the same strict signature and
+    /// designated requirement check. If the move or post-move verification fails, deletes any bad
+    /// bundle and restores the rollback copy, reporting the rollback path if restoring also fails.
     static func swapBundles(
         candidateApp: URL,
         targetBundle: URL,
         updatesRoot: URL,
-        stagedZipPath: String
+        stagedZipPath: String,
+        beforeMoveToTarget: (() -> Void)? = nil,
+        verifyInstalledBundle: (URL) throws -> Void = MacBundleApplier.verifyBundle(at:)
     ) throws -> URL {
         let fm = FileManager.default
         let rollbackApp = rollbackBundleURL(updatesRoot: updatesRoot)
@@ -245,16 +280,43 @@ nonisolated enum MacBundleApplier {
             try fm.moveItem(at: targetBundle, to: rollbackApp)
         } catch {
             try? fm.removeItem(at: unpackedDirectoryURL(updatesRoot: updatesRoot))
-            throw MacUpdateError.swapFailed("could not move current bundle aside: \(error.localizedDescription)")
+            throw MacUpdateError.swapFailed(
+                "could not move current bundle aside (\(error.localizedDescription)). The previous version was kept."
+            )
+        }
+
+        beforeMoveToTarget?()
+
+        func restoreRollback(reason: String) -> MacUpdateError {
+            do {
+                if fm.fileExists(atPath: targetBundle.path) {
+                    try fm.removeItem(at: targetBundle)
+                }
+                try fm.moveItem(at: rollbackApp, to: targetBundle)
+                return MacUpdateError.swapFailed("\(reason). The previous version was kept.")
+            } catch {
+                return MacUpdateError.swapFailed(
+                    "\(reason). Restoring the previous version also failed (\(error.localizedDescription)); the rollback copy is at \(rollbackApp.path)."
+                )
+            }
         }
 
         do {
             try fm.moveItem(at: candidateApp, to: targetBundle)
         } catch {
-            // Put the old bundle back if moving the new one into place fails.
-            try? fm.moveItem(at: rollbackApp, to: targetBundle)
+            let err = restoreRollback(reason: "could not move new bundle into place (\(error.localizedDescription))")
             try? fm.removeItem(at: unpackedDirectoryURL(updatesRoot: updatesRoot))
-            throw MacUpdateError.swapFailed("could not move new bundle into place: \(error.localizedDescription)")
+            throw err
+        }
+
+        do {
+            try verifyInstalledBundle(targetBundle)
+        } catch {
+            try? fm.removeItem(at: targetBundle)
+            let err = restoreRollback(reason: "installed bundle failed post-move verification (\(error.localizedDescription))")
+            try? fm.removeItem(at: unpackedDirectoryURL(updatesRoot: updatesRoot))
+            try? fm.removeItem(atPath: stagedZipPath)
+            throw err
         }
 
         try? fm.removeItem(at: unpackedDirectoryURL(updatesRoot: updatesRoot))
@@ -286,8 +348,7 @@ nonisolated enum MacBundleApplier {
     static func spawnRelauncher(
         bundleURL: URL,
         ownerPID: pid_t,
-        panelPID: pid_t?,
-        extraArgs: [String] = []
+        panelPID: pid_t?
     ) throws {
         let script = """
         owner="$ONSET_RELAUNCH_OWNER_PID"
@@ -306,12 +367,6 @@ nonisolated enum MacBundleApplier {
         if [ -n "${INFLECT_PASTEBOARD:-}" ]; then set -- "$@" --env "INFLECT_PASTEBOARD=$INFLECT_PASTEBOARD"; fi
         if [ -n "${INFLECT_MODELS_DIR:-}" ]; then set -- "$@" --env "INFLECT_MODELS_DIR=$INFLECT_MODELS_DIR"; fi
         set -- "$@" "$ONSET_RELAUNCH_BUNDLE"
-        if [ "$#" -gt 0 ] && [ -n "${ONSET_RELAUNCH_EXTRA_ARG1:-}" ]; then
-            set -- "$@" --args "$ONSET_RELAUNCH_EXTRA_ARG1"
-            if [ -n "${ONSET_RELAUNCH_EXTRA_ARG2:-}" ]; then
-                set -- "$@" "$ONSET_RELAUNCH_EXTRA_ARG2"
-            fi
-        fi
         exec /usr/bin/open "$@"
         """
 
@@ -322,10 +377,27 @@ nonisolated enum MacBundleApplier {
         env["ONSET_RELAUNCH_BUNDLE"] = bundleURL.path
         env["ONSET_RELAUNCH_OWNER_PID"] = String(ownerPID)
         env["ONSET_RELAUNCH_PANEL_PID"] = String(panelPID ?? 0)
-        env.removeValue(forKey: "ONSET_RELAUNCH_EXTRA_ARG1")
-        env.removeValue(forKey: "ONSET_RELAUNCH_EXTRA_ARG2")
-        if extraArgs.count >= 1 { env["ONSET_RELAUNCH_EXTRA_ARG1"] = extraArgs[0] }
-        if extraArgs.count >= 2 { env["ONSET_RELAUNCH_EXTRA_ARG2"] = extraArgs[1] }
+        process.environment = env
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+    }
+
+    /// Fallback launch used if the detached shell relauncher cannot start after swapping bundles.
+    static func launchBundleDirectly(bundleURL: URL) throws {
+        let env = ProcessInfo.processInfo.environment
+        var args = ["-n"]
+        for key in ["INFLECT_HOME", "INFLECT_PASTEBOARD", "INFLECT_MODELS_DIR"] {
+            if let value = env[key], !value.isEmpty {
+                args.append(contentsOf: ["--env", "\(key)=\(value)"])
+            }
+        }
+        args.append(bundleURL.path)
+
+        let process = Process()
+        process.executableURL = URL(filePath: "/usr/bin/open")
+        process.arguments = args
         process.environment = env
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
@@ -381,9 +453,12 @@ nonisolated enum MacBundleApplier {
     private let dictationRetryDelay: Duration
 
     private var scheduleTask: Task<Void, Never>?
-    private var activeTask: Task<Void, Never>?
+    private var activeTask: Task<UpdateState, Never>?
     private var rollbackCleanupTask: Task<Void, Never>?
     private var lastChannel: UpdateChannel?
+    private var checkInFlight = false
+    private var checkPromotedToManual = false
+    private var checkGeneration: UInt64 = 0
 
     init(
         buildInfo: BuildInfo = BuildInfo(InflectCore.buildInfo()),
@@ -448,8 +523,11 @@ nonisolated enum MacBundleApplier {
     func stop() {
         scheduleTask?.cancel()
         scheduleTask = nil
+        checkGeneration &+= 1
         activeTask?.cancel()
         activeTask = nil
+        checkInFlight = false
+        checkPromotedToManual = false
         rollbackCleanupTask?.cancel()
         rollbackCleanupTask = nil
     }
@@ -457,8 +535,11 @@ nonisolated enum MacBundleApplier {
     func settingsChanged(_ updated: UpdateSettings, allowAutoSchedule: Bool) {
         if lastChannel != updated.channel {
             lastChannel = updated.channel
+            checkGeneration &+= 1
             activeTask?.cancel()
             activeTask = nil
+            checkInFlight = false
+            checkPromotedToManual = false
             setState(.idle)
         }
         if !allowAutoSchedule || buildInfo.isDev || !updated.autoCheck {
@@ -470,18 +551,7 @@ nonisolated enum MacBundleApplier {
     }
 
     func checkNow() {
-        if Self.isDictationActive(currentStatus()) {
-            deferredCheckCount += 1
-            onLog("updater: deferred manual update check while dictation is active")
-            return
-        }
-        if case .checking = state { return }
-        if case .downloading = state { return }
-        if case .applying = state { return }
-        activeTask?.cancel()
-        activeTask = Task { [weak self] in
-            await self?.performCheckAndStage(manual: true)
-        }
+        _ = startCheckTask(manual: true)
     }
 
     /// Runs one automatic check, deferring until dictation is idle if a dictation is active.
@@ -494,30 +564,78 @@ nonisolated enum MacBundleApplier {
                 try? await Task.sleep(for: dictationRetryDelay)
                 continue
             }
-            await performCheckAndStage(manual: false)
+            if let task = startCheckTask(manual: false) {
+                _ = await task.value
+            }
             return
         }
     }
 
     @discardableResult
     func performCheckAndStage(manual: Bool) async -> UpdateState {
+        if let task = startCheckTask(manual: manual) {
+            return await task.value
+        }
+        if let existing = activeTask {
+            return await existing.value
+        }
+        return state
+    }
+
+    /// Reserves the single in-flight check/download slot synchronously so a manual "Check now"
+    /// during an automatic check never starts a second overlapping download.
+    private func startCheckTask(manual: Bool) -> Task<UpdateState, Never>? {
+        if case .applying = state { return nil }
+        if checkInFlight || activeTask != nil {
+            if manual {
+                checkPromotedToManual = true
+                switch state {
+                case .idle, .upToDate, .failed:
+                    setState(.checking)
+                default:
+                    break
+                }
+            }
+            return nil
+        }
         if Self.isDictationActive(currentStatus()) {
             deferredCheckCount += 1
-            onLog("updater: deferred update check while dictation is active")
-            return state
+            onLog("updater: deferred \(manual ? "manual" : "automatic") update check while dictation is active")
+            return nil
         }
-        let channel = currentSettings().channel
+
+        checkInFlight = true
+        checkPromotedToManual = manual
+        let generation = checkGeneration
         if manual { setState(.checking) }
+        let task = Task<UpdateState, Never> { [weak self] in
+            guard let self else { return .idle }
+            return await self.runReservedCheck(generation: generation)
+        }
+        activeTask = task
+        return task
+    }
+
+    private func runReservedCheck(generation: UInt64) async -> UpdateState {
+        defer {
+            if checkGeneration == generation {
+                checkInFlight = false
+                checkPromotedToManual = false
+                activeTask = nil
+            }
+        }
+
+        let channel = currentSettings().channel
         checkCallCount += 1
         let checkFn = self.checkFn
         let outcome: Result<FfiUpdateCheckOutcome, Error> = await Task.detached(priority: .utility) {
             Result { try checkFn(channel) }
         }.value
-        guard !Task.isCancelled else { return state }
+        guard !Task.isCancelled, checkGeneration == generation else { return state }
 
         switch outcome {
         case .failure(let error):
-            if manual {
+            if checkPromotedToManual {
                 setState(.failed(message: error.userMessage, releasesUrl: releasesPageUrl()))
             } else {
                 onLog("updater: background check failed: \(error.userMessage)")
@@ -536,6 +654,7 @@ nonisolated enum MacBundleApplier {
             if Self.isDictationActive(currentStatus()) {
                 deferredCheckCount += 1
                 onLog("updater: deferred update download while dictation is active")
+                if case .checking = state { setState(.idle) }
                 return state
             }
             setState(.downloading(version: available.version))
@@ -551,7 +670,7 @@ nonisolated enum MacBundleApplier {
             let downloaded: Result<FfiStagedUpdate, Error> = await Task.detached(priority: .background) {
                 Result { try downloadFn(available, stagingPath) }
             }.value
-            guard !Task.isCancelled else { return state }
+            guard !Task.isCancelled, checkGeneration == generation else { return state }
             switch downloaded {
             case .success(let staged):
                 setState(.ready(StagedUpdate(staged)))
@@ -566,8 +685,8 @@ nonisolated enum MacBundleApplier {
     /// Returns `true` when the bundle was swapped and the relauncher was started.
     func applyReadyUpdate(
         targetBundle: URL = Bundle.main.bundleURL,
-        extraRelaunchArgs: [String] = [],
-        terminateAndRelaunch: @escaping (URL, [String]) throws -> Void
+        beforeMoveToTarget: (@Sendable () -> Void)? = nil,
+        terminateAndRelaunch: @escaping (URL) throws -> Void
     ) async -> Bool {
         guard case .ready(let staged) = state else { return false }
         if Self.isDictationActive(currentStatus()) {
@@ -584,7 +703,7 @@ nonisolated enum MacBundleApplier {
         }
 
         let unpackResult: Result<URL, Error> = await Task.detached(priority: .userInitiated) {
-            Result { try MacBundleApplier.unpackAndVerify(zipPath: staged.assetPath, updatesRoot: root, targetBundle: targetBundle) }
+            Result { try MacBundleApplier.unpackAndVerify(staged: staged, updatesRoot: root, targetBundle: targetBundle) }
         }.value
 
         let candidateApp: URL
@@ -603,14 +722,28 @@ nonisolated enum MacBundleApplier {
             return false
         }
 
+        let swapResult: Result<URL, Error> = await Task.detached(priority: .userInitiated) {
+            Result {
+                try MacBundleApplier.swapBundles(
+                    candidateApp: candidateApp,
+                    targetBundle: targetBundle,
+                    updatesRoot: root,
+                    stagedZipPath: staged.assetPath,
+                    beforeMoveToTarget: beforeMoveToTarget
+                )
+            }
+        }.value
+
+        switch swapResult {
+        case .failure(let error):
+            setState(.failed(message: error.userMessage, releasesUrl: staged.notesUrl))
+            return false
+        case .success:
+            break
+        }
+
         do {
-            _ = try MacBundleApplier.swapBundles(
-                candidateApp: candidateApp,
-                targetBundle: targetBundle,
-                updatesRoot: root,
-                stagedZipPath: staged.assetPath
-            )
-            try terminateAndRelaunch(targetBundle, extraRelaunchArgs)
+            try terminateAndRelaunch(targetBundle)
             return true
         } catch {
             setState(.failed(message: error.userMessage, releasesUrl: staged.notesUrl))

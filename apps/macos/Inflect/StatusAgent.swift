@@ -44,9 +44,16 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         }
     )
 
+    private var isUpdateCheckInvocation: Bool {
+        #if WALKTHROUGH
+        arguments.contains("--apply-update-once")
+        #else
+        false
+        #endif
+    }
+
     private var shouldRunAutoUpdater: Bool {
-        !engine.isDemo && !arguments.contains("--verify-live") && !arguments.contains("--apply-update-once")
-            && !arguments.contains("--probe-startup")
+        !engine.isDemo && !arguments.contains("--verify-live") && !isUpdateCheckInvocation
     }
 
     init(engine: any EngineClient, setup: Bool) {
@@ -57,11 +64,6 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = Application.quitMenu()
-        if let markerIdx = arguments.firstIndex(of: "--probe-startup"), markerIdx + 1 < arguments.count {
-            writeStartupProbeMarker(to: arguments[markerIdx + 1])
-            NSApp.terminate(nil)
-            return
-        }
         let item = NSStatusBar.system.statusItem(withLength: LayoutSize.statusItem)
         self.item = item
         item.button?.target = self
@@ -88,12 +90,14 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
             self.update(latest)
         }
         listen()
+        #if WALKTHROUGH
         if arguments.contains("--apply-update-once") {
             Task { [weak self] in
                 await self?.runApplyUpdateOnce()
             }
             return
         }
+        #endif
         updater.startScheduling(enabled: shouldRunAutoUpdater)
         if arguments.contains("--record") { engine.playDemo() }
         #if WALKTHROUGH
@@ -134,7 +138,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
             event?.paramDescriptor(forKeyword: keyAELaunchedAsLogInItem) != nil
         // Service Management doesn't promise a login marker. Leave ambiguous starts
         // silent until a reopen request or a switch from another active application.
-        guard !arguments.contains("--apply-update-once") && !arguments.contains("--probe-startup") else { return }
+        guard !isUpdateCheckInvocation else { return }
         let automatic = !engine.isDemo && !arguments.contains("--show") && !arguments.contains("--setup") &&
             (getppid() != 1 || SMAppService.mainApp.status == .enabled)
         if let app = NSWorkspace.shared.frontmostApplication, app != .current { previousExternalApp = app }
@@ -153,7 +157,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
 
     private var shouldArmHotkey: Bool {
         !engine.isDemo && !paused && !shortcutSuspended && !arguments.contains("--verify-live")
-            && !arguments.contains("--apply-update-once") && !arguments.contains("--probe-startup")
+            && !isUpdateCheckInvocation
     }
 
     private static func hasDirectHotkeyPermission() -> Bool {
@@ -162,7 +166,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
 
     private func installWakeObservers() {
         guard !engine.isDemo && !arguments.contains("--verify-live")
-            && !arguments.contains("--apply-update-once") && !arguments.contains("--probe-startup") else { return }
+            && !isUpdateCheckInvocation else { return }
         let center = NSWorkspace.shared.notificationCenter
         wakeObservers = [
             center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -568,19 +572,38 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
     }
 
     private func applyReadyUpdateFromUI() async {
-        _ = await updater.applyReadyUpdate { [weak self] bundleURL, extraArgs in
+        _ = await updater.applyReadyUpdate { [weak self] bundleURL in
             guard let self else { return }
-            try self.terminateAndRelaunch(bundleURL: bundleURL, extraArgs: extraArgs)
+            try self.terminateAndRelaunch(bundleURL: bundleURL)
         }
     }
 
-    private func terminateAndRelaunch(bundleURL: URL, extraArgs: [String]) throws {
+    private func terminateAndRelaunch(bundleURL: URL) throws {
+        // Start the relauncher (or direct launch fallback) BEFORE tearing down the engine so a
+        // spawn failure never strands the app running without an engine.
+        let panelPID = panels?.processIdentifier
+        do {
+            try MacBundleApplier.spawnRelauncher(
+                bundleURL: bundleURL,
+                ownerPID: getpid(),
+                panelPID: panelPID
+            )
+        } catch let helperError {
+            NSLog("Onset relaunch helper failed (%@); launching updated bundle directly", helperError.localizedDescription)
+            do {
+                try MacBundleApplier.launchBundleDirectly(bundleURL: bundleURL)
+            } catch let directError {
+                throw MacUpdateError.relaunchFailed(
+                    "The update was installed, but Onset could not restart automatically (\(helperError.localizedDescription); \(directError.localizedDescription)). Quit and reopen Onset to use the new version."
+                )
+            }
+        }
+
         updater.stop()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         removeWakeObservers()
         stopHotkeyArmTimer()
 
-        let panelPID = panels?.processIdentifier
         if let panels, panels.isRunning {
             let pid = panels.processIdentifier
             panels.terminate()
@@ -594,41 +617,27 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         }
         do { try engine.shutdown() }
         catch { NSLog("Onset shutdown failed during update: %@", error.userMessage) }
-
-        try MacBundleApplier.spawnRelauncher(
-            bundleURL: bundleURL,
-            ownerPID: getpid(),
-            panelPID: panelPID,
-            extraArgs: extraArgs
-        )
         exit(0)
     }
 
-    private func writeStartupProbeMarker(to path: String) {
-        let info = updater.buildInfo
-        let bundle = Bundle.main
-        let payload: [String: Any] = [
-            "pid": getpid(),
-            "bundle_path": bundle.bundleURL.path,
-            "cf_bundle_version": (bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? "",
-            "cf_bundle_short_version": (bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "",
-            "version": info.version,
-            "build": info.build,
-            "channel": "\(info.channel)",
-        ]
-        if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) {
-            try? data.write(to: URL(filePath: path), options: .atomic)
-        }
-    }
-
+    #if WALKTHROUGH
     private func runApplyUpdateOnce() async {
         if arguments.contains("--with-panel") {
             startPanels()
             try? await Task.sleep(for: .milliseconds(300))
         }
-        var extraArgs: [String] = []
-        if let idx = arguments.firstIndex(of: "--post-launch-marker"), idx + 1 < arguments.count {
-            extraArgs = ["--probe-startup", arguments[idx + 1]]
+        var beforeMoveHook: (@Sendable () -> Void)?
+        if let idx = arguments.firstIndex(of: "--swap-unpacked-before-move"), idx + 1 < arguments.count {
+            let replacementPath = arguments[idx + 1]
+            let rootPath = try? updatesDir(dataDir: nil)
+            beforeMoveHook = {
+                guard let rootPath else { return }
+                let fm = FileManager.default
+                let candidate = MacBundleApplier.unpackedDirectoryURL(updatesRoot: URL(filePath: rootPath, directoryHint: .isDirectory))
+                    .appending(path: "Onset.app", directoryHint: .isDirectory)
+                try? fm.removeItem(at: candidate)
+                try? fm.copyItem(at: URL(filePath: replacementPath, directoryHint: .isDirectory), to: candidate)
+            }
         }
 
         let state = await updater.performCheckAndStage(manual: true)
@@ -644,9 +653,9 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
             fputs("REFUSED \(message)\n", stderr)
             exit(1)
         case .ready:
-            let applied = await updater.applyReadyUpdate(extraRelaunchArgs: extraArgs) { [weak self] bundleURL, args in
+            let applied = await updater.applyReadyUpdate(beforeMoveToTarget: beforeMoveHook) { [weak self] bundleURL in
                 guard let self else { return }
-                try self.terminateAndRelaunch(bundleURL: bundleURL, extraArgs: args)
+                try self.terminateAndRelaunch(bundleURL: bundleURL)
             }
             if !applied {
                 if case .failed(let message, _) = updater.state {
@@ -662,7 +671,6 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         }
     }
 
-    #if WALKTHROUGH
     private func runDiagnosticsCheck() async throws {
         let env = ProcessInfo.processInfo.environment
         guard engine is LiveEngineClient,

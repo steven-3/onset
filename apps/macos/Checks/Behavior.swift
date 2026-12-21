@@ -734,6 +734,167 @@ struct Behavior {
         await devCoordinator.runAutomaticCheckOnce()
         precondition(devCoordinator.checkCallCount == 0, "Dev build ran an automatic update check")
         print("PASS no update check starts during recording, transcribing, polishing, or delivering, and dev builds never auto-check")
+
+        // 5. Concurrent manual "Check now" during an automatic check runs only one check/download (Item 7).
+        nonisolated final class AtomicCounter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func increment() -> Int { lock.withLock { value += 1; return value } }
+            func get() -> Int { lock.withLock { value } }
+        }
+        let downloadCalls = AtomicCounter()
+        let fakeAvailable = FfiAvailableUpdate(
+            channel: .nightly,
+            version: "0.2.0-nightly.20261221",
+            build: 202612212230,
+            commit: "0123456789abcdef0123456789abcdef01234567",
+            published: "2026-12-21T22:30:00Z",
+            notesUrl: "https://github.com/steven-3/onset/releases/tag/nightly",
+            assetUrl: "https://github.com/steven-3/onset/releases/download/nightly/Onset.zip",
+            assetSize: 128,
+            assetSha256: String(repeating: "b", count: 64),
+            assetFilename: "Onset.zip"
+        )
+        let overlapRoot = home.appending(path: "overlap-updates", directoryHint: .isDirectory)
+        var observedStates: [UpdateState] = []
+        let singleFlightCoordinator = UpdateCoordinator(
+            buildInfo: BuildInfo(version: "0.1.0-nightly.20261221", build: 202612211858, channel: .nightly, isDev: false),
+            currentStatus: { .ready },
+            currentSettings: { FfiUpdateSettings(channel: .nightly, autoCheck: true) },
+            updatesRoot: { overlapRoot },
+            checkFn: { _ in
+                Thread.sleep(forTimeInterval: 0.15)
+                return .available(update: fakeAvailable)
+            },
+            downloadFn: { update, stagingDir in
+                _ = downloadCalls.increment()
+                Thread.sleep(forTimeInterval: 0.15)
+                return FfiStagedUpdate(
+                    channel: update.channel,
+                    version: update.version,
+                    build: update.build,
+                    commit: update.commit,
+                    notesUrl: update.notesUrl,
+                    assetPath: stagingDir + "/Onset.zip",
+                    size: update.assetSize,
+                    sha256: update.assetSha256
+                )
+            },
+            onStateChange: { observedStates.append($0) },
+            onLog: { _ in }
+        )
+        let overlapAuto = Task { await singleFlightCoordinator.runAutomaticCheckOnce() }
+        try await Task.sleep(for: .milliseconds(30))
+        // User clicks "Check now" twice while the silent automatic check is in flight.
+        singleFlightCoordinator.checkNow()
+        singleFlightCoordinator.checkNow()
+        precondition(singleFlightCoordinator.state == .checking,
+                     "Manual checkNow during an in-flight automatic check should promote state to .checking")
+        await overlapAuto.value
+        precondition(singleFlightCoordinator.checkCallCount == 1,
+                     "Expected exactly 1 check call, got \(singleFlightCoordinator.checkCallCount)")
+        precondition(downloadCalls.get() == 1,
+                     "Expected exactly 1 download call, got \(downloadCalls.get())")
+        guard case .ready(let overlapStaged) = singleFlightCoordinator.state,
+              overlapStaged.version == fakeAvailable.version else {
+            throw EngineFailure(message: "Single-flight check did not finish in .ready: \(singleFlightCoordinator.state)")
+        }
+        precondition(observedStates.contains(.checking))
+        print("PASS automatic check + concurrent manual Check now runs exactly one check and one download")
+
+        // 6. Post-move verification catches a swapped unpacked bundle, restores rollback, and reports
+        //    failed restores with the rollback path; unpackAndVerify catches tampered staged zips (Items 1, 8, 10).
+        let fm = FileManager.default
+        let swapDir = home.appending(path: "swap-test", directoryHint: .isDirectory)
+        let installBundle = swapDir.appending(path: "Onset.app", directoryHint: .isDirectory)
+        let swapRoot = swapDir.appending(path: "updates", directoryHint: .isDirectory)
+        let unpackedCandidate = MacBundleApplier.unpackedDirectoryURL(updatesRoot: swapRoot)
+            .appending(path: "Onset.app", directoryHint: .isDirectory)
+        let decoyBundle = swapDir.appending(path: "Decoy.app", directoryHint: .isDirectory)
+        let fakeZip = swapRoot.appending(path: "staging/fake.zip")
+
+        try fm.createDirectory(at: installBundle, withIntermediateDirectories: true)
+        try Data("original-v1".utf8).write(to: installBundle.appending(path: "marker"))
+        try fm.createDirectory(at: decoyBundle, withIntermediateDirectories: true)
+        try Data("tampered-decoy".utf8).write(to: decoyBundle.appending(path: "marker"))
+        try fm.createDirectory(at: fakeZip.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("zip-bytes".utf8).write(to: fakeZip)
+
+        // 6a. Tampered staged zip is rejected before unpack via Rust verify_staged (Item 10).
+        let tamperedStaged = StagedUpdate(
+            channel: .nightly,
+            version: "0.2.0",
+            build: 202612212230,
+            commit: "0123456789abcdef0123456789abcdef01234567",
+            notesUrl: "https://github.com/steven-3/onset/releases/tag/nightly",
+            assetPath: fakeZip.path,
+            size: 9,
+            sha256: String(repeating: "0", count: 64)
+        )
+        do {
+            _ = try MacBundleApplier.unpackAndVerify(staged: tamperedStaged, updatesRoot: swapRoot, targetBundle: installBundle)
+            throw EngineFailure(message: "unpackAndVerify accepted a staged zip with wrong SHA-256")
+        } catch let err as MacUpdateError {
+            guard case .stagedVerificationFailed = err else {
+                throw EngineFailure(message: "Expected stagedVerificationFailed, got \(err)")
+            }
+            precondition(!fm.fileExists(atPath: fakeZip.path), "Tampered staged zip was not deleted")
+        }
+
+        // 6b. Candidate swapped between pre-move check and move is caught after move and original restored (Item 1).
+        try fm.createDirectory(at: unpackedCandidate, withIntermediateDirectories: true)
+        try Data("valid-v2".utf8).write(to: unpackedCandidate.appending(path: "marker"))
+        try Data("zip-bytes".utf8).write(to: fakeZip)
+        do {
+            _ = try MacBundleApplier.swapBundles(
+                candidateApp: unpackedCandidate,
+                targetBundle: installBundle,
+                updatesRoot: swapRoot,
+                stagedZipPath: fakeZip.path,
+                beforeMoveToTarget: {
+                    try? fm.removeItem(at: unpackedCandidate)
+                    try? fm.copyItem(at: decoyBundle, to: unpackedCandidate)
+                },
+                verifyInstalledBundle: { bundle in
+                    let marker = try String(contentsOf: bundle.appending(path: "marker"), encoding: .utf8)
+                    guard marker == "valid-v2" else {
+                        throw MacUpdateError.untrustedCodeSignature(-67050)
+                    }
+                }
+            )
+            throw EngineFailure(message: "swapBundles did not catch post-move tampered bundle")
+        } catch let err as MacUpdateError {
+            let desc = err.localizedDescription
+            precondition(desc.contains("post-move verification") && desc.contains("The previous version was kept."),
+                         "Unexpected post-move error: \(desc)")
+        }
+        let restoredMarker = try String(contentsOf: installBundle.appending(path: "marker"), encoding: .utf8)
+        precondition(restoredMarker == "original-v1", "Original bundle was not restored after post-move failure")
+        precondition(!fm.fileExists(atPath: fakeZip.path), "Staged zip should be deleted after post-move refusal")
+
+        // 6c. Failed second move + failed restore reports the exact rollback path (Item 8).
+        let missingCandidate = swapRoot.appending(path: "unpacked/Missing.app", directoryHint: .isDirectory)
+        let rollbackURL = MacBundleApplier.rollbackBundleURL(updatesRoot: swapRoot)
+        do {
+            _ = try MacBundleApplier.swapBundles(
+                candidateApp: missingCandidate,
+                targetBundle: installBundle,
+                updatesRoot: swapRoot,
+                stagedZipPath: fakeZip.path,
+                beforeMoveToTarget: {
+                    // Simulate rollback becoming unavailable so restore also fails.
+                    try? fm.removeItem(at: rollbackURL)
+                }
+            )
+            throw EngineFailure(message: "swapBundles unexpectedly succeeded with missing candidate")
+        } catch let err as MacUpdateError {
+            let desc = err.localizedDescription
+            precondition(!desc.contains("The previous version was kept."),
+                         "Error falsely claimed previous version was kept: \(desc)")
+            precondition(desc.contains(rollbackURL.path),
+                         "Error did not report rollback path \(rollbackURL.path): \(desc)")
+        }
+        print("PASS unpackAndVerify catches tampered staged zips, swapBundles catches post-move swaps, and failed restores name rollback path")
     }
 
     static func main() async throws {
