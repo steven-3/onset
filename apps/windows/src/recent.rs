@@ -9,7 +9,8 @@ use std::time::Duration;
 /// How many dictations the menu lists, newest first, as on the Mac.
 pub const RECENT_COUNT: usize = 2;
 
-/// The most characters of a dictation's words its item shows, the ellipsis included.
+/// The most characters of a dictation's words, or of a mode's name, that its item shows, the
+/// ellipsis included.
 pub const PREVIEW_MAX_CHARS: usize = 40;
 
 /// How long opening the menu waits for a fresh read of History when no dictation is in progress.
@@ -174,7 +175,7 @@ fn dictation_item(slot: usize, entry: &RecentEntry, time: &str, choosable: bool)
 /// controls, which could reverse the text after them. Text longer than `PREVIEW_MAX_CHARS` is cut
 /// and ends in an ellipsis. The cut counts `char`s after all that, so it never splits a
 /// character, or the UTF-16 surrogate pair it becomes, and leaves no control behind.
-fn one_line_preview(text: &str) -> String {
+pub(crate) fn one_line_preview(text: &str) -> String {
     let line = text
         .split_whitespace()
         .map(|word| {
@@ -206,7 +207,7 @@ fn is_direction_control(c: char) -> bool {
 }
 
 /// Doubles every `&`, which a menu would otherwise take as the mark of a keyboard shortcut.
-fn escape_mnemonics(text: &str) -> String {
+pub(crate) fn escape_mnemonics(text: &str) -> String {
     text.replace('&', "&&")
 }
 

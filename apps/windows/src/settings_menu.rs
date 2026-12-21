@@ -3,6 +3,7 @@
 //! `inflect config` makes to the file while the app runs is neither shown nor applied, and the
 //! next change here replaces it, as on the Mac.
 
+use crate::recent::{escape_mnemonics, one_line_preview};
 use inflect_core::{InflectError, ModeId, Result, Settings};
 use inflect_engine::Engine;
 
@@ -17,7 +18,7 @@ pub const MAX_MENU_MODES: usize = 64;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuMode {
     pub id: ModeId,
-    /// Escaped, single-line menu label safe for Win32 `AppendMenuW` (`&` doubled, controls out).
+    /// The name as a menu item takes it: one line, cut, `&` doubled.
     pub label: String,
 }
 
@@ -43,15 +44,13 @@ impl MenuSettings {
             .iter()
             .take(MAX_MENU_MODES)
             .map(|mode| {
-                let cleaned = sanitize_menu_label(&mode.name);
-                let label = if cleaned.is_empty() {
-                    sanitize_menu_label(mode.id.as_str())
-                } else {
-                    cleaned
+                let name = match one_line_preview(&mode.name) {
+                    name if name.is_empty() => one_line_preview(mode.id.as_str()),
+                    name => name,
                 };
                 MenuMode {
                     id: mode.id.clone(),
-                    label,
+                    label: escape_mnemonics(&name),
                 }
             })
             .collect();
@@ -124,27 +123,6 @@ pub fn apply_setting_change(
     Ok(Some(settings))
 }
 
-fn sanitize_menu_label(text: &str) -> String {
-    text.split_whitespace()
-        .map(|word| {
-            word.chars()
-                .filter(|&c| !c.is_control() && !is_direction_control(c))
-                .collect::<String>()
-        })
-        .filter(|word| !word.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
-        .replace('&', "&&")
-}
-
-/// Unicode's explicit direction marks, embeddings, overrides and isolates (Bidi_Control).
-fn is_direction_control(c: char) -> bool {
-    matches!(
-        c,
-        '\u{61C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,7 +134,7 @@ mod tests {
     // 1. Default modes are missing Casual/Clean/Professional/Prompt, are in the wrong order,
     //    or still list Raw.
     // 2. Custom modes are dropped or reordered, or a name reaches the menu with a `&`, a line
-    //    break, a control or a direction control in it.
+    //    break, a control or a direction control in it, or long enough to stretch the menu.
     // 3. An unlisted mode (such as Raw set via CLI) marks a wrong mode instead of leaving
     //    no radio mark selected.
     // 4. A click hands the engine settings another process wrote to the file, such as a new
@@ -259,6 +237,22 @@ mod tests {
         let menu = MenuSettings::from_settings(&settings);
         assert_eq!(menu.selected_mode_slot(), None);
         assert_eq!(menu.modes.len(), 4);
+    }
+
+    #[test]
+    fn a_long_mode_name_is_cut_and_its_id_kept() {
+        let id = "m".repeat(200);
+        let settings = Settings {
+            modes: vec![
+                custom_mode(&id, &format!("Q&A {}", "n".repeat(200))),
+                custom_mode(&id, " "),
+            ],
+            ..Settings::default()
+        };
+        let menu = MenuSettings::from_settings(&settings);
+        assert_eq!(menu.modes[0].label, format!("Q&&A {}…", "n".repeat(35)));
+        assert_eq!(menu.modes[1].label, format!("{}…", "m".repeat(39)));
+        assert_eq!(menu.mode_id_at(0), Some(&ModeId::new(id)));
     }
 
     #[test]
