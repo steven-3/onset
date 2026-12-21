@@ -4059,9 +4059,9 @@ REQUIRED_TESTS: dict[str, tuple[str, ...]] = {
 # helper. The debug build has no tests.
 RELEASE_WORKER_TESTS_DEPS = Path("target/windows-worker-tests/x86_64-pc-windows-gnu/release/deps")
 # Test executables with no test that runs on Windows: the app's binary target, the FFI crate,
-# the engine's Unix-only rewrite cancel test, and the live preview test, which needs the real
-# recognizer that this build leaves out.
-NO_TESTS_ON_WINDOWS = {"Onset", "inflect_ffi", "local_llm_cancel", "live_preview"}
+# the engine's Unix-only rewrite cancel test, the live preview test, which needs the real
+# recognizer that this build leaves out, and the release signing tool's binary target.
+NO_TESTS_ON_WINDOWS = {"Onset", "inflect_ffi", "local_llm_cancel", "live_preview", "onset_release_sign"}
 
 
 def test_exe_label(exe: Path) -> str:
