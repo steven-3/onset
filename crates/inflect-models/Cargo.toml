@@ -5,6 +5,11 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# For the Wine check's `first-run-check.rs` only: catalog downloads from another address.
+# Nothing that ships may enable this feature.
+test-origin = []
+
 [dependencies]
 fs4 = "1.1"
 inflect-core.workspace = true

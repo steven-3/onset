@@ -45,11 +45,21 @@ pub struct DownloadOutcome {
     pub already_installed: bool,
 }
 
+/// The bytes a download still needs on its disk, and the fewer bytes that are free there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpaceShort {
+    pub needed: u64,
+    pub free: u64,
+}
+
 #[derive(Debug, Clone)]
 pub struct ModelDownloader {
     progress_interval: Duration,
     min_free_margin_bytes: u64,
     read_timeout: Duration,
+    /// Where the catalog's downloads come from instead of the catalog's address.
+    #[cfg(feature = "test-origin")]
+    origin: Option<String>,
 }
 
 impl Default for ModelDownloader {
@@ -64,7 +74,44 @@ impl ModelDownloader {
             progress_interval: Duration::from_millis(100),
             min_free_margin_bytes: 16 * 1024 * 1024,
             read_timeout: Duration::from_secs(30),
+            #[cfg(feature = "test-origin")]
+            origin: None,
         }
+    }
+
+    /// For checks only: `origin`, such as `http://127.0.0.1:8080`, stands in for the scheme and
+    /// host of every download. Sizes and hashes are checked as always.
+    #[cfg(feature = "test-origin")]
+    pub fn with_test_origin(mut self, origin: String) -> Self {
+        self.origin = Some(origin);
+        self
+    }
+
+    fn url_of(&self, spec: &ModelSpec) -> Result<String> {
+        let url = resolve_download_url(&spec.source)?;
+        #[cfg(feature = "test-origin")]
+        if let Some(origin) = &self.origin
+            && let Some((_, rest)) = url.split_once("://")
+            && let Some((_, path)) = rest.split_once('/')
+        {
+            return Ok(format!("{origin}/{path}"));
+        }
+        Ok(url)
+    }
+
+    /// Whether the disk has too little space for what is left to download of `spec`.
+    pub(crate) fn space_short(
+        &self,
+        spec: &ModelSpec,
+        destination: &Path,
+    ) -> Result<Option<SpaceShort>> {
+        let have = fs::metadata(part_path_for(destination)).map_or(0, |part| part.len());
+        let needed = spec
+            .size_bytes
+            .saturating_sub(have)
+            .saturating_add(self.min_free_margin_bytes);
+        let free = fs4::available_space(target_parent(destination))?;
+        Ok((free < needed).then_some(SpaceShort { needed, free }))
     }
 
     pub fn with_progress_interval(mut self, interval: Duration) -> Self {
@@ -183,7 +230,7 @@ impl ModelDownloader {
             }
         }
 
-        let url = resolve_download_url(&spec.source)?;
+        let url = self.url_of(spec)?;
         emit_progress(
             on_progress,
             spec,

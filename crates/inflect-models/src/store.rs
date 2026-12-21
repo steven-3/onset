@@ -1,5 +1,5 @@
 use crate::catalog::{builtin_catalog, find_catalog_model};
-use crate::download::{DownloadCancel, ModelDownloader, part_path_for};
+use crate::download::{DownloadCancel, ModelDownloader, SpaceShort, part_path_for};
 use crate::gguf::{GgufInspection, inspect_gguf_file};
 use inflect_core::{
     DataPaths, DownloadProgress, InflectError, InstalledModel, ModelCapabilities, ModelId,
@@ -123,6 +123,13 @@ impl ModelStore {
 
     pub fn resolve_path(&self, id: &ModelId) -> Result<Option<PathBuf>> {
         Ok(self.find_installed(id)?.map(|model| model.path))
+    }
+
+    /// Whether the models folder's disk has too little space for the rest of `spec`.
+    pub fn space_short(&self, spec: &ModelSpec) -> Result<Option<SpaceShort>> {
+        fs::create_dir_all(self.models_dir())?;
+        self.downloader
+            .space_short(spec, &self.destination_for_spec(spec))
     }
 
     pub fn pull(
@@ -1378,5 +1385,43 @@ mod tests {
             recommended: false,
             benchmarks: None,
         }
+    }
+
+    // Failure mode: a download that is nearly done is refused for the space of the whole file,
+    // or one that cannot fit starts.
+    #[test]
+    fn the_space_a_download_needs_leaves_out_what_is_already_there() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = ModelStore::with_downloader(
+            DataPaths::from_root(dir.path()),
+            ModelDownloader::new().with_min_free_margin(0),
+        );
+        let mut spec = crate::recommended_speech_model().expect("catalog");
+        assert_eq!(store.space_short(&spec).expect("read"), None);
+
+        spec.size_bytes = u64::MAX / 2;
+        let short = store.space_short(&spec).expect("read").expect("too big");
+        assert_eq!(short.needed, spec.size_bytes);
+        assert!(short.free > 0 && short.free < short.needed);
+
+        fs::write(part_path_for(&store.destination_for_spec(&spec)), [0; 100]).expect("part");
+        let short = store.space_short(&spec).expect("read").expect("too big");
+        assert_eq!(short.needed, spec.size_bytes - 100);
+    }
+
+    #[cfg(feature = "test-origin")]
+    #[test]
+    fn a_test_origin_replaces_the_scheme_and_host_only() {
+        let payload = b"not the model".to_vec();
+        let (origin, server) = serve_files(vec![("/", payload)]);
+        let origin = origin.trim_end_matches('/').to_owned();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = ModelStore::with_downloader(
+            DataPaths::from_root(dir.path()),
+            ModelDownloader::new().with_test_origin(origin),
+        );
+        let id = crate::recommended_speech_model().expect("catalog").id;
+        assert!(store.pull(&id, &mut |_| {}).is_err(), "the size is checked");
+        server.join().expect("the test origin was asked");
     }
 }
