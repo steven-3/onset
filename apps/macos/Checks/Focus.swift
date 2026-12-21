@@ -156,8 +156,16 @@ final class FocusProbe: NSObject, NSApplicationDelegate {
             try await Task.sleep(for: .milliseconds(30))
         }
         guard foreground.isActive else { throw Failure(detail: "Exit probe did not become active") }
+        // A busy Mac can take seconds to end the probe. Wait for that, then give a wrong
+        // reopen a full second to show itself.
+        for _ in 0..<100 {
+            if foreground.isTerminated && owner.isActive { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard foreground.isTerminated else { throw Failure(detail: "Exit probe did not quit") }
+        guard owner.isActive else { throw Failure(detail: "Onset did not become active after the foreground app quit") }
         try await Task.sleep(for: .seconds(1))
-        guard foreground.isTerminated, owner.isActive, child(of: owner) == 0 else {
+        guard child(of: owner) == 0 else {
             throw Failure(detail: "Foreground app exit reopened the workspace")
         }
         print("PASS activation from a quitting app kept the workspace closed")
