@@ -6,6 +6,7 @@ pub mod observer;
 pub mod presenter;
 pub mod recent;
 pub mod recent_reader;
+pub mod settings_menu;
 pub mod sounds;
 mod text;
 pub mod tray_model;
