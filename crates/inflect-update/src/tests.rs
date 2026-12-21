@@ -9,11 +9,13 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
+use url::Url;
 
 #[derive(Clone)]
 enum MockResponse {
@@ -201,6 +203,13 @@ fn good_manifest_verifies_downloads_and_sends_minimal_user_agent() {
     }
 }
 
+/// `file:///C:/...` on Windows, where a path is not simply what follows `file://`.
+fn file_url(path: &Path) -> String {
+    Url::from_file_path(path)
+        .expect("absolute path")
+        .to_string()
+}
+
 #[test]
 fn file_feed_works_offline() {
     let (signing, verifying) = generate_keypair().expect("keygen");
@@ -214,7 +223,7 @@ fn file_feed_works_offline() {
     let asset_name = "Onset-0.2.0-mac-arm64.zip";
     fs::write(feed_dir.join(asset_name), &payload).unwrap();
 
-    let feed_url = format!("file://{}", feed_dir.display());
+    let feed_url = file_url(&feed_dir);
     let asset_url = format!("{feed_url}/{asset_name}");
     let manifest = build_manifest_json(
         "stable",
@@ -988,13 +997,13 @@ fn feed_override_rejects_userinfo_and_lookalike_hosts_and_accepts_loopback_and_f
     }
 
     let accepted = [
-        "http://127.0.0.1:8080",
-        "http://[::1]:8080",
-        "http://localhost:8080",
-        "file:///tmp/onset-feed",
+        "http://127.0.0.1:8080".to_owned(),
+        "http://[::1]:8080".to_owned(),
+        "http://localhost:8080".to_owned(),
+        file_url(&std::env::temp_dir().join("onset-feed")),
     ];
     for candidate in accepted {
-        let policy = UpdatePolicy::production_with_feed_override(Some(candidate.to_owned()))
+        let policy = UpdatePolicy::production_with_feed_override(Some(candidate.clone()))
             .unwrap_or_else(|err| panic!("feed override '{candidate}' should be accepted: {err}"));
         assert_eq!(policy.allowed_asset_prefix(), ALLOWED_ASSET_URL_PREFIX);
     }
@@ -1238,7 +1247,7 @@ fn verify_staged_catches_tampered_byte_size_change_and_symlink() {
     let asset_name = "Onset-Setup-0.2.0.exe";
     fs::write(feed_dir.join(asset_name), &payload).unwrap();
 
-    let feed_url = format!("file://{}", feed_dir.display());
+    let feed_url = file_url(&feed_dir);
     let asset_url = format!("{feed_url}/{asset_name}");
     let manifest = build_manifest_json(
         "stable",
