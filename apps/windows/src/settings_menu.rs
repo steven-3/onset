@@ -1,8 +1,10 @@
-//! Pure model for the tray menu's Mode submenu and settings switches ("Write for the app" and
-//! "Play sounds when recording starts and stops"), plus single-field saving on fresh settings so
-//! a menu choice does not overwrite another Onset process's changes.
+//! The tray menu's Mode submenu and settings switches ("Write for the app" and "Play sounds when
+//! recording starts and stops"). They show and change the running engine's settings. An edit
+//! `inflect config` makes to the file while the app runs is neither shown nor applied, and the
+//! next change here replaces it, as on the Mac.
 
 use inflect_core::{InflectError, ModeId, Result, Settings};
+use inflect_engine::Engine;
 
 pub const MODE_SUBMENU_LABEL: &str = "Mode";
 pub const WRITE_FOR_THE_APP_LABEL: &str = "Write for the app";
@@ -78,42 +80,48 @@ pub enum SettingChange {
     AppStylesEnabled(bool),
 }
 
-/// Abstracts reading the freshest settings and saving them back through the engine.
-pub trait SettingsAccess {
-    fn load_fresh(&self) -> Result<Settings>;
-    fn save(&self, settings: Settings) -> Result<()>;
+/// The settings the running app works with.
+pub trait RunningSettings {
+    fn current(&self) -> Settings;
+    /// Applies `settings` and saves them.
+    fn update(&self, settings: Settings) -> Result<()>;
 }
 
-/// Loads the freshest settings, applies only `change`, and saves through `access`.
-/// Returns `Ok(None)` without touching `access` while a dictation is in progress so a save
-/// cannot slow down or alter the active dictation.
+impl RunningSettings for Engine {
+    fn current(&self) -> Settings {
+        self.settings()
+    }
+
+    fn update(&self, settings: Settings) -> Result<()> {
+        self.update_settings(settings)
+    }
+}
+
+/// Makes `change`, and only that, to the running settings and returns them. Settings another
+/// process wrote to the file are not taken up: a new shortcut or speech model must not reach the
+/// engine because the user chose a mode. During a dictation it touches nothing and returns `None`.
 pub fn apply_setting_change(
-    access: &impl SettingsAccess,
+    running: &impl RunningSettings,
     change: SettingChange,
     session_in_progress: bool,
 ) -> Result<Option<Settings>> {
     if session_in_progress {
         return Ok(None);
     }
-    let mut fresh = access.load_fresh()?;
+    let mut settings = running.current();
     match change {
-        SettingChange::Mode(mode_id) => {
-            if fresh.find_mode(&mode_id).is_none() {
-                return Err(InflectError::Io(format!(
-                    "mode no longer exists: {mode_id}"
-                )));
+        SettingChange::Mode(id) => {
+            // Not `find_mode`: it also finds built-in modes the list does not hold.
+            if !settings.modes.iter().any(|mode| mode.id == id) {
+                return Err(InflectError::Io(format!("mode no longer exists: {id}")));
             }
-            fresh.mode = mode_id;
+            settings.mode = id;
         }
-        SettingChange::Sounds(enabled) => {
-            fresh.sounds = enabled;
-        }
-        SettingChange::AppStylesEnabled(enabled) => {
-            fresh.app_styles.enabled = enabled;
-        }
+        SettingChange::Sounds(on) => settings.sounds = on,
+        SettingChange::AppStylesEnabled(on) => settings.app_styles.enabled = on,
     }
-    access.save(fresh.clone())?;
-    Ok(Some(fresh))
+    running.update(settings.clone())?;
+    Ok(Some(settings))
 }
 
 fn sanitize_menu_label(text: &str) -> String {
@@ -140,60 +148,65 @@ fn is_direction_control(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use inflect_core::{AddedRule, Mode, ModeKind, ModelId, PolishBackend, RuleChange, Style};
+    use inflect_core::{DataPaths, HotkeyBinding, Mode, ModeKind, ModelId, PolishBackend};
+    use inflect_engine::SettingsStore;
     use std::cell::{Cell, RefCell};
 
     // Failure modes covered:
     // 1. Default modes are missing Casual/Clean/Professional/Prompt, are in the wrong order,
     //    or still list Raw.
-    // 2. Custom modes in settings.modes are dropped, reordered, or fail to sanitize `&`,
-    //    line breaks, control chars, or bidi direction controls before reaching Win32 menus.
+    // 2. Custom modes are dropped or reordered, or a name reaches the menu with a `&`, a line
+    //    break, a control or a direction control in it.
     // 3. An unlisted mode (such as Raw set via CLI) marks a wrong mode instead of leaving
     //    no radio mark selected.
-    // 4. Saving one field from the menu overwrites an unrelated change another process (CLI)
-    //    wrote to settings.json in between.
-    // 5. A setting change requested while a dictation is in progress still reads disk or calls
-    //    save() instead of returning Ok(None) untouched.
-    // 6. Choosing a custom mode that the CLI deleted while the menu was open saves a dangling
-    //    mode id instead of failing cleanly.
-    // 7. A failed fresh read falls back to stale state and clobbers settings.json on disk.
+    // 4. A click hands the engine settings another process wrote to the file, such as a new
+    //    shortcut, which releases the key the user holds.
+    // 5. A click changes more than its own field.
+    // 6. A click during a dictation reaches the engine.
+    // 7. A mode that left the list while the menu was open is saved, or a deleted custom mode
+    //    with a built-in mode's id quietly becomes that built-in mode.
+    // 8. A failed save is reported as done.
 
-    struct FakeAccess {
-        disk: RefCell<Settings>,
-        load_fails: bool,
-        save_fails: bool,
-        loads: Cell<usize>,
-        saves: Cell<usize>,
+    struct FakeEngine {
+        settings: RefCell<Settings>,
+        update_fails: bool,
+        calls: Cell<usize>,
     }
 
-    impl FakeAccess {
+    impl FakeEngine {
         fn new(settings: Settings) -> Self {
             Self {
-                disk: RefCell::new(settings),
-                load_fails: false,
-                save_fails: false,
-                loads: Cell::new(0),
-                saves: Cell::new(0),
+                settings: RefCell::new(settings),
+                update_fails: false,
+                calls: Cell::new(0),
             }
         }
     }
 
-    impl SettingsAccess for FakeAccess {
-        fn load_fresh(&self) -> Result<Settings> {
-            self.loads.set(self.loads.get() + 1);
-            if self.load_fails {
-                return Err(InflectError::Io("settings.json unreadable".to_owned()));
-            }
-            Ok(self.disk.borrow().clone())
+    impl RunningSettings for FakeEngine {
+        fn current(&self) -> Settings {
+            self.calls.set(self.calls.get() + 1);
+            self.settings.borrow().clone()
         }
 
-        fn save(&self, settings: Settings) -> Result<()> {
-            self.saves.set(self.saves.get() + 1);
-            if self.save_fails {
+        fn update(&self, settings: Settings) -> Result<()> {
+            self.calls.set(self.calls.get() + 1);
+            if self.update_fails {
                 return Err(InflectError::Io("settings.json locked".to_owned()));
             }
-            *self.disk.borrow_mut() = settings;
+            *self.settings.borrow_mut() = settings;
             Ok(())
+        }
+    }
+
+    fn custom_mode(id: &str, name: &str) -> Mode {
+        Mode {
+            id: ModeId::new(id),
+            name: name.to_owned(),
+            kind: ModeKind::Custom {
+                instructions: "Keep it brief.".to_owned(),
+            },
+            polish: PolishBackend::Rules,
         }
     }
 
@@ -213,22 +226,10 @@ mod tests {
     #[test]
     fn custom_modes_appear_in_order_and_sanitize_win32_menu_text() {
         let mut settings = Settings::default();
-        settings.modes.push(Mode {
-            id: ModeId::new("qa-notes"),
-            name: "Q&A\tNotes\r\n\u{202e}draft\u{0}".to_owned(),
-            kind: ModeKind::Custom {
-                instructions: "Write crisp Q&A notes.".to_owned(),
-            },
-            polish: PolishBackend::Rules,
-        });
-        settings.modes.push(Mode {
-            id: ModeId::new("blank-name"),
-            name: " \t\u{0} ".to_owned(),
-            kind: ModeKind::Custom {
-                instructions: "Keep it brief.".to_owned(),
-            },
-            polish: PolishBackend::Rules,
-        });
+        settings
+            .modes
+            .push(custom_mode("qa-notes", "Q&A\tNotes\r\n\u{202e}draft\u{0}"));
+        settings.modes.push(custom_mode("blank-name", " \t\u{0} "));
         settings.mode = ModeId::new("qa-notes");
 
         let menu = MenuSettings::from_settings(&settings);
@@ -261,97 +262,104 @@ mod tests {
     }
 
     #[test]
-    fn saving_one_setting_preserves_changes_written_by_another_process() {
-        let mut cli_edited = Settings {
-            speech_model: Some(ModelId::new("parakeet-v3")),
-            smart_formatting: true,
-            live_words: true,
-            mode: ModeId::prompt(),
-            ..Settings::default()
+    fn a_click_does_not_bring_another_process_s_edits_into_the_running_engine() {
+        let root = std::env::temp_dir().join(format!("onset-settings-menu-{}", std::process::id()));
+        let paths = DataPaths::from_root(&root);
+        let store = SettingsStore::new(paths.settings_path());
+        // Not started: it listens for no key and opens no microphone.
+        let engine = Engine::new(paths).unwrap();
+        let running = engine.settings();
+
+        let mut edited = running.clone();
+        edited.hotkey = HotkeyBinding::parse("Ctrl+Shift+J").unwrap();
+        edited.speech_model = Some(ModelId::new("another-model"));
+        edited.paste.paste_at_cursor = !running.paste.paste_at_cursor;
+        edited.history.enabled = !running.history.enabled;
+        edited.mode = ModeId::prompt();
+        assert_ne!(edited.hotkey, running.hotkey);
+        store.save(&edited).unwrap();
+
+        let returned = apply_setting_change(&engine, SettingChange::Sounds(false), false);
+        let (now, saved) = (engine.settings(), store.load());
+        engine.shutdown().unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+
+        let expected = Settings {
+            sounds: false,
+            ..running
         };
-        cli_edited.app_styles.changed.push(RuleChange {
-            id: "mail".to_owned(),
-            style: Style::Casual,
-            enabled: true,
-        });
-        cli_edited.app_styles.added.push(AddedRule {
-            id: "app:notes".to_owned(),
-            name: "Notes".to_owned(),
-            style: Style::Casual,
-            enabled: true,
-            apps: vec!["notepad.exe".to_owned()],
-        });
-
-        let access = FakeAccess::new(cli_edited.clone());
-
-        // Flip "Write for the app" off: only app_styles.enabled changes; rules and CLI edits stay.
-        let saved = apply_setting_change(&access, SettingChange::AppStylesEnabled(false), false)
-            .unwrap()
-            .expect("saved");
-        assert!(!saved.app_styles.enabled);
-        assert_eq!(saved.app_styles.changed, cli_edited.app_styles.changed);
-        assert_eq!(saved.app_styles.added, cli_edited.app_styles.added);
-        assert_eq!(saved.speech_model, cli_edited.speech_model);
-        assert!(saved.smart_formatting);
-        assert!(saved.live_words);
-        assert_eq!(saved.mode, ModeId::prompt());
-        assert!(saved.sounds);
-
-        // Another CLI edit happens right before flipping sounds off.
-        access.disk.borrow_mut().mode = ModeId::casual();
-        let saved = apply_setting_change(&access, SettingChange::Sounds(false), false)
-            .unwrap()
-            .expect("saved");
-        assert!(!saved.sounds);
-        assert_eq!(saved.mode, ModeId::casual());
-        assert!(!saved.app_styles.enabled);
-
-        // Choosing a mode changes only mode and preserves sounds=false and app_styles.enabled=false.
-        let saved =
-            apply_setting_change(&access, SettingChange::Mode(ModeId::professional()), false)
-                .unwrap()
-                .expect("saved");
-        assert_eq!(saved.mode, ModeId::professional());
-        assert!(!saved.sounds);
-        assert!(!saved.app_styles.enabled);
-        assert_eq!(saved.speech_model, cli_edited.speech_model);
+        assert_eq!(now, expected);
+        assert_eq!(saved.unwrap(), expected);
+        assert_eq!(returned.unwrap(), Some(expected));
     }
 
     #[test]
-    fn setting_change_is_skipped_during_a_dictation_and_errors_never_clobber() {
-        let access = FakeAccess::new(Settings::default());
-
-        // Dictation in progress: neither load nor save is called.
-        assert_eq!(
-            apply_setting_change(&access, SettingChange::Mode(ModeId::prompt()), true).unwrap(),
-            None
-        );
-        assert_eq!(access.loads.get(), 0);
-        assert_eq!(access.saves.get(), 0);
-
-        // Deleted custom mode fails without saving.
-        let err = apply_setting_change(
-            &access,
-            SettingChange::Mode(ModeId::new("deleted-by-cli")),
-            false,
-        )
-        .unwrap_err();
-        assert!(err.to_string().contains("deleted-by-cli"));
-        assert_eq!(access.saves.get(), 0);
-
-        // Unreadable settings.json fails without saving (never overwrites with stale state).
-        let unreadable = FakeAccess {
-            load_fails: true,
-            ..FakeAccess::new(Settings::default())
+    fn a_click_changes_its_own_field_only() {
+        let mut before = Settings {
+            sounds: false,
+            smart_formatting: true,
+            ..Settings::default()
         };
-        assert!(apply_setting_change(&unreadable, SettingChange::Sounds(false), false).is_err());
-        assert_eq!(unreadable.saves.get(), 0);
+        before.modes.push(custom_mode("mine", "Mine"));
+        for (change, expected) in [
+            (
+                SettingChange::Mode(ModeId::new("mine")),
+                Settings {
+                    mode: ModeId::new("mine"),
+                    ..before.clone()
+                },
+            ),
+            (
+                SettingChange::Sounds(true),
+                Settings {
+                    sounds: true,
+                    ..before.clone()
+                },
+            ),
+            (SettingChange::AppStylesEnabled(false), {
+                let mut settings = before.clone();
+                settings.app_styles.enabled = false;
+                settings
+            }),
+        ] {
+            let engine = FakeEngine::new(before.clone());
+            let returned = apply_setting_change(&engine, change, false).unwrap();
+            assert_eq!(returned.as_ref(), Some(&expected));
+            assert_eq!(engine.settings.into_inner(), expected);
+        }
+    }
 
-        // Save error propagates cleanly.
-        let locked = FakeAccess {
-            save_fails: true,
-            ..FakeAccess::new(Settings::default())
+    #[test]
+    fn a_click_during_a_dictation_never_reaches_the_engine() {
+        let engine = FakeEngine::new(Settings::default());
+        for change in [
+            SettingChange::Mode(ModeId::prompt()),
+            SettingChange::Sounds(false),
+            SettingChange::AppStylesEnabled(false),
+        ] {
+            assert_eq!(apply_setting_change(&engine, change, true).unwrap(), None);
+        }
+        assert_eq!(engine.calls.get(), 0);
+    }
+
+    #[test]
+    fn a_mode_that_left_the_list_is_refused_even_when_a_built_in_has_its_id() {
+        // The menu showed a custom mode with the id "raw", and it is gone when it is chosen.
+        for id in [ModeId::raw(), ModeId::new("deleted")] {
+            let engine = FakeEngine::new(Settings::default());
+            let change = SettingChange::Mode(id.clone());
+            let refused = apply_setting_change(&engine, change, false).unwrap_err();
+            assert!(refused.to_string().contains(id.as_str()));
+            assert_eq!(*engine.settings.borrow(), Settings::default());
+        }
+    }
+
+    #[test]
+    fn a_failed_save_is_an_error() {
+        let engine = FakeEngine {
+            update_fails: true,
+            ..FakeEngine::new(Settings::default())
         };
-        assert!(apply_setting_change(&locked, SettingChange::Sounds(false), false).is_err());
+        assert!(apply_setting_change(&engine, SettingChange::Sounds(false), false).is_err());
     }
 }
