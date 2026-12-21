@@ -960,8 +960,6 @@ fn run_inner(
                 let paste_at_cursor = settings.paste.paste_at_cursor;
                 let hotkey_label = windows_hotkey_label(&settings.hotkey);
 
-                // Spawn the dedicated sound thread before arming the shortcut so it is parked
-                // and ready before the first dictation can start.
                 let sound_worker = match spawn_windows_sound_worker(logs_dir.clone()) {
                     Ok(worker) => Some(worker),
                     Err(err) => {
@@ -973,18 +971,17 @@ fn run_inner(
                         None
                     }
                 };
-                let observer = Arc::new(match &sound_worker {
-                    Some(worker) => {
-                        let handle = worker.handle();
-                        WindowObserver::with_sounds(
-                            Arc::clone(&mailbox),
-                            origin,
-                            settings.sounds,
-                            move |cue| handle.play(cue),
-                        )
-                    }
-                    None => WindowObserver::new(Arc::clone(&mailbox), origin),
-                });
+                let sounds = sound_worker.as_ref().map(SoundWorker::handle);
+                let observer = Arc::new(WindowObserver::new(
+                    Arc::clone(&mailbox),
+                    move || origin.elapsed(),
+                    settings.sounds,
+                    move |cue| {
+                        if let Some(sounds) = &sounds {
+                            sounds.play(cue);
+                        }
+                    },
+                ));
                 let engine_observer: Arc<dyn EngineObserver> = observer.clone();
                 engine.set_observer(Some(engine_observer));
 

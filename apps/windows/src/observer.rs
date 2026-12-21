@@ -3,15 +3,15 @@
 
 use crate::level::LevelRateLimiter;
 use crate::presenter::AppEvent;
-use crate::sounds::{RecordingSounds, SoundCue, SoundEvent};
 use crate::tray_model::TrayMenuTrigger;
 use inflect_core::{
     AudioLevel, DownloadProgress, EngineObserver, EngineStatus, HistoryEntry, InflectError,
+    RecordingCue, RecordingSoundEvent, RecordingSounds,
 };
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[cfg(windows)]
 use windows_sys::Win32::Foundation::HWND;
@@ -127,65 +127,54 @@ impl Default for UiMailbox {
     }
 }
 
-type SoundClock = Box<dyn FnMut() -> Duration + Send>;
-type SoundSink = Box<dyn FnMut(SoundCue) + Send>;
-
 /// `EngineObserver` implementation that rate-limits audio levels and posts events to the UI thread
 /// without blocking the engine or touching any Win32 window directly.
 pub struct WindowObserver {
     mailbox: Arc<UiMailbox>,
-    origin: Instant,
+    now: Box<dyn Fn() -> Duration + Send + Sync>,
     was_recording: AtomicBool,
     level_limiter: Mutex<LevelRateLimiter>,
-    sounds: Mutex<RecordingSounds<SoundClock, SoundSink>>,
+    /// Locked on the engine's observer thread only.
+    sounds: Mutex<RecordingSounds>,
+    /// `Settings::sounds`. The window thread sets it without waiting for the observer thread.
+    sounds_enabled: AtomicBool,
+    /// Asks for a cue. Called on the engine's observer thread, so it must not wait.
+    play: Box<dyn Fn(RecordingCue) + Send + Sync>,
 }
 
 impl WindowObserver {
-    pub fn new(mailbox: Arc<UiMailbox>, origin: Instant) -> Self {
-        Self::with_sounds(mailbox, origin, false, |_| {})
-    }
-
-    pub fn with_sounds(
+    pub fn new(
         mailbox: Arc<UiMailbox>,
-        origin: Instant,
+        now: impl Fn() -> Duration + Send + Sync + 'static,
         sounds_enabled: bool,
-        play: impl FnMut(SoundCue) + Send + 'static,
-    ) -> Self {
-        Self::with_sounds_and_clock(
-            mailbox,
-            origin,
-            sounds_enabled,
-            move || origin.elapsed(),
-            play,
-        )
-    }
-
-    fn with_sounds_and_clock(
-        mailbox: Arc<UiMailbox>,
-        origin: Instant,
-        sounds_enabled: bool,
-        now: impl FnMut() -> Duration + Send + 'static,
-        play: impl FnMut(SoundCue) + Send + 'static,
+        play: impl Fn(RecordingCue) + Send + Sync + 'static,
     ) -> Self {
         Self {
             mailbox,
-            origin,
+            now: Box::new(now),
             was_recording: AtomicBool::new(false),
             level_limiter: Mutex::new(LevelRateLimiter::new()),
-            sounds: Mutex::new(RecordingSounds::new(
-                sounds_enabled,
-                Box::new(now),
-                Box::new(play),
-            )),
+            sounds: Mutex::new(RecordingSounds::default()),
+            sounds_enabled: AtomicBool::new(sounds_enabled),
+            play: Box::new(play),
         }
     }
 
-    /// Apply a new `Settings.sounds` value immediately.
+    /// Applies `Settings::sounds` from the next cue on, also in the middle of a recording.
     pub fn set_sounds_enabled(&self, enabled: bool) {
-        self.sounds
+        self.sounds_enabled.store(enabled, Ordering::Release);
+    }
+
+    fn sound(&self, event: RecordingSoundEvent, at: Duration) {
+        let enabled = self.sounds_enabled.load(Ordering::Acquire);
+        let cue = self
+            .sounds
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .set_enabled(enabled);
+            .receive(event, at, enabled);
+        if let Some(cue) = cue {
+            (self.play)(cue);
+        }
     }
 }
 
@@ -199,13 +188,11 @@ impl EngineObserver for WindowObserver {
                 .unwrap_or_else(|e| e.into_inner())
                 .reset();
         }
-        self.sounds
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .receive(&SoundEvent::StatusChanged(status.clone()));
+        let at = (self.now)();
+        self.sound(RecordingSoundEvent::from(&status), at);
         self.mailbox.push(QueuedEvent {
             event: AppEvent::StatusChanged(status),
-            at: self.origin.elapsed(),
+            at,
         });
     }
 
@@ -213,11 +200,8 @@ impl EngineObserver for WindowObserver {
         if !self.was_recording.load(Ordering::Acquire) {
             return;
         }
-        self.sounds
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .receive(&SoundEvent::AudioLevel);
-        let at = self.origin.elapsed();
+        let at = (self.now)();
+        self.sound(RecordingSoundEvent::AudioLevel, at);
         let accepted = self
             .level_limiter
             .lock()
@@ -237,7 +221,7 @@ impl EngineObserver for WindowObserver {
         self.was_recording.store(false, Ordering::Release);
         self.mailbox.push(QueuedEvent {
             event: AppEvent::DictationFinished(Box::new(entry)),
-            at: self.origin.elapsed(),
+            at: (self.now)(),
         });
     }
 
@@ -245,7 +229,7 @@ impl EngineObserver for WindowObserver {
     fn on_dictation_saved(&self, _entry: HistoryEntry) {
         self.mailbox.push(QueuedEvent {
             event: AppEvent::DictationSaved,
-            at: self.origin.elapsed(),
+            at: (self.now)(),
         });
     }
 
@@ -254,7 +238,7 @@ impl EngineObserver for WindowObserver {
     fn on_error(&self, error: InflectError) {
         self.mailbox.push(QueuedEvent {
             event: AppEvent::EngineError(error),
-            at: self.origin.elapsed(),
+            at: (self.now)(),
         });
     }
 }
@@ -372,8 +356,9 @@ mod tests {
         RecordingTrigger, Timings,
     };
     use std::collections::VecDeque;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, mpsc};
+    use std::thread;
     use std::time::{Duration, Instant};
 
     // Failure modes covered:
@@ -388,8 +373,22 @@ mod tests {
     //    when draining non-menu signals, or duplicate fired timer IDs.
     // 7. A dictation History saved without pasting it posts nothing, so the menu misses a
     //    cancelled or unpasted dictation; or its words ride along to the window thread.
-    // 8. WindowObserver fails to drive recording sounds on first audio / release, plays a stop
-    //    cue on cancel, or ignores live set_sounds_enabled updates.
+    // 8. WindowObserver does not tell the sound rules about the first audio, a release or a
+    //    cancel, or does not apply the sounds switch at once.
+    // 9. Setting the sounds switch on the window thread waits for the observer thread.
+
+    fn silent_observer(mailbox: &Arc<UiMailbox>) -> WindowObserver {
+        let origin = Instant::now();
+        WindowObserver::new(Arc::clone(mailbox), move || origin.elapsed(), false, |_| {})
+    }
+
+    const LEVEL: AudioLevel = AudioLevel {
+        rms: 0.2,
+        peak: 0.2,
+    };
+    const RECORDING: EngineStatus = EngineStatus::Recording {
+        trigger: RecordingTrigger::Hold,
+    };
 
     #[test]
     fn mailbox_coalesces_wakes_recovers_failed_post_reuses_buffer_and_stops_on_close() {
@@ -464,7 +463,7 @@ mod tests {
     #[test]
     fn window_observer_ignores_idle_levels_and_forwards_recording_levels() {
         let mailbox = Arc::new(UiMailbox::with_waker(|_| true));
-        let observer = WindowObserver::new(Arc::clone(&mailbox), Instant::now());
+        let observer = silent_observer(&mailbox);
 
         // Audio levels while idle are ignored.
         observer.on_audio_level(AudioLevel {
@@ -495,7 +494,7 @@ mod tests {
     #[test]
     fn window_observer_posts_a_saved_dictation_without_its_words() {
         let mailbox = Arc::new(UiMailbox::with_waker(|_| true));
-        let observer = WindowObserver::new(Arc::clone(&mailbox), Instant::now());
+        let observer = silent_observer(&mailbox);
 
         observer.on_dictation_saved(HistoryEntry {
             id: HistoryId::new("h1"),
@@ -519,63 +518,70 @@ mod tests {
     }
 
     #[test]
-    fn window_observer_drives_recording_sounds_and_applies_setting_changes() {
-        let mailbox = Arc::new(UiMailbox::with_waker(|_| true));
-        let now = Arc::new(Mutex::new(Duration::ZERO));
-        let cues = Arc::new(Mutex::new(Vec::<SoundCue>::new()));
-        let now_c = Arc::clone(&now);
-        let cues_c = Arc::clone(&cues);
-        let observer = WindowObserver::with_sounds_and_clock(
-            Arc::clone(&mailbox),
-            Instant::now(),
+    fn window_observer_asks_for_the_recording_sounds() {
+        let now_ms = Arc::new(AtomicUsize::new(0));
+        let (cue_tx, cue_rx) = mpsc::channel();
+        let clock = Arc::clone(&now_ms);
+        let observer = WindowObserver::new(
+            Arc::new(UiMailbox::with_waker(|_| true)),
+            move || Duration::from_millis(clock.load(Ordering::Acquire) as u64),
             true,
-            move || *now_c.lock().unwrap(),
-            move |cue| cues_c.lock().unwrap().push(cue),
+            move |cue| cue_tx.send(cue).unwrap(),
         );
+        let record = |end: EngineStatus| {
+            observer.on_status_changed(RECORDING);
+            assert_eq!(
+                cue_rx.try_iter().count(),
+                0,
+                "no sound before the first audio"
+            );
+            observer.on_audio_level(LEVEL);
+            now_ms.fetch_add(1000, Ordering::AcqRel);
+            observer.on_status_changed(end);
+            now_ms.fetch_add(1000, Ordering::AcqRel);
+            cue_rx.try_iter().collect::<Vec<_>>()
+        };
 
-        // Normal dictation: start on first audio, stop on release after >= 350 ms.
-        observer.on_status_changed(EngineStatus::Recording {
-            trigger: RecordingTrigger::Hold,
-        });
-        assert!(cues.lock().unwrap().is_empty());
-        observer.on_audio_level(AudioLevel {
-            rms: 0.0,
-            peak: 0.0,
-        });
-        assert_eq!(*cues.lock().unwrap(), vec![SoundCue::Start]);
-        *now.lock().unwrap() += Duration::from_secs(1);
-        observer.on_status_changed(EngineStatus::Transcribing);
-        assert_eq!(*cues.lock().unwrap(), vec![SoundCue::Start, SoundCue::Stop]);
-        observer.on_status_changed(EngineStatus::Ready);
-
-        // Cancel during recording: start on audio, no stop on Ready.
-        cues.lock().unwrap().clear();
-        *now.lock().unwrap() += Duration::from_secs(2);
-        observer.on_status_changed(EngineStatus::Recording {
-            trigger: RecordingTrigger::Hold,
-        });
-        observer.on_audio_level(AudioLevel {
-            rms: 0.2,
-            peak: 0.2,
-        });
-        *now.lock().unwrap() += Duration::from_secs(1);
-        observer.on_status_changed(EngineStatus::Ready);
-        assert_eq!(*cues.lock().unwrap(), vec![SoundCue::Start]);
-
-        // Turning sounds off takes effect immediately.
-        cues.lock().unwrap().clear();
+        let both = [RecordingCue::Start, RecordingCue::Stop];
+        assert_eq!(record(EngineStatus::Transcribing), both, "a release");
+        assert_eq!(record(EngineStatus::Ready), both, "a cancel");
         observer.set_sounds_enabled(false);
-        *now.lock().unwrap() += Duration::from_secs(2);
-        observer.on_status_changed(EngineStatus::Recording {
-            trigger: RecordingTrigger::Hold,
+        assert_eq!(record(EngineStatus::Transcribing), []);
+        observer.set_sounds_enabled(true);
+        assert_eq!(record(EngineStatus::Transcribing), both);
+    }
+
+    #[test]
+    fn setting_the_sounds_switch_does_not_wait_for_the_observer_thread() {
+        let (asked_tx, asked_rx) = mpsc::channel();
+        let (go_on_tx, go_on_rx) = mpsc::channel::<()>();
+        let go_on_rx = Mutex::new(go_on_rx);
+        let observer = Arc::new(WindowObserver::new(
+            Arc::new(UiMailbox::with_waker(|_| true)),
+            || Duration::ZERO,
+            true,
+            move |_| {
+                asked_tx.send(()).unwrap();
+                let _ = go_on_rx.lock().unwrap().recv();
+            },
+        ));
+        let engine_side = Arc::clone(&observer);
+        let engine_side = thread::spawn(move || {
+            engine_side.on_status_changed(RECORDING);
+            engine_side.on_audio_level(LEVEL);
         });
-        observer.on_audio_level(AudioLevel {
-            rms: 0.2,
-            peak: 0.2,
+        asked_rx.recv().unwrap();
+
+        // The observer thread stands still in the middle of a cue.
+        let (set_tx, set_rx) = mpsc::channel();
+        thread::spawn(move || {
+            observer.set_sounds_enabled(false);
+            set_tx.send(()).unwrap();
         });
-        *now.lock().unwrap() += Duration::from_secs(1);
-        observer.on_status_changed(EngineStatus::Transcribing);
-        assert!(cues.lock().unwrap().is_empty());
+        let set = set_rx.recv_timeout(Duration::from_secs(2));
+        drop(go_on_tx);
+        engine_side.join().unwrap();
+        assert_eq!(set, Ok(()), "the window thread waits for the observer");
     }
 
     #[test]
