@@ -115,7 +115,7 @@ pub enum AppEvent {
     ShowExistingInstance,
     /// The menu is opening and the registry says whether Onset starts at sign-in.
     StartAtSignInRead(bool),
-    /// Settings were read at startup, as the menu opened, or right after a save.
+    /// The engine's settings at start-up, as the menu opens, or after a change made there.
     MenuSettingsRead {
         menu: MenuSettings,
         paste_at_cursor: bool,
