@@ -5,7 +5,7 @@ use crate::presenter::AppEvent;
 use crate::process::append_shell_log;
 use crate::shutdown::ShutdownController;
 use crate::update_model::is_installed_copy;
-use crate::updater::{NotInstalled, UpdateWork};
+use crate::updater::{NotInstalled, UpdateWork, wait_for_setup};
 use inflect_core::{BuildInfo, FailureKind, FailureReason, UpdateChannel};
 use inflect_engine::Engine;
 use inflect_update::{
@@ -22,7 +22,7 @@ use std::process::{Command, Stdio};
 use std::ptr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Threading::{
@@ -31,10 +31,15 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath};
 
+/// Setup takes seconds. This is for one that something holds up, while the shortcut is off.
+const SETUP_LIMIT: Duration = Duration::from_secs(120);
+
 /// The feed Onset asks and the build that asks it. The shipped app knows only GitHub and the
 /// release key.
 pub struct UpdateSource {
     pub build: BuildInfo,
+    /// How long setup may take until it asks Onset to quit.
+    pub setup_limit: Duration,
     #[cfg(feature = "test-updates")]
     pub policy: Option<inflect_update::UpdatePolicy>,
 }
@@ -43,6 +48,7 @@ impl UpdateSource {
     pub fn shipped() -> Self {
         Self {
             build: BuildInfo::current(),
+            setup_limit: SETUP_LIMIT,
             #[cfg(feature = "test-updates")]
             policy: None,
         }
@@ -162,9 +168,14 @@ impl UpdateWork for WindowsUpdateWork {
         };
         self.log(&format!("started setup of {}", staged.version));
         // Onset ends before setup does, unless setup gives up.
-        let ended = setup.wait();
+        let ended = wait_for_setup(&mut setup, self.source.setup_limit, || {
+            self.shutdown.is_started()
+        });
         drop(held);
-        self.log(&format!("setup ended and Onset still runs: {ended:?}"));
+        self.log(&match ended {
+            Ok(None) => "setup took too long and was ended".to_owned(),
+            ended => format!("setup ended and Onset still runs: {ended:?}"),
+        });
         NotInstalled::SetupFailed
     }
 

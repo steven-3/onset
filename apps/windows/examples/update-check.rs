@@ -32,6 +32,7 @@ mod windows {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::process::ExitCode;
+    use std::time::Duration;
 
     const KEY_FILE: &str = "public-key.txt";
 
@@ -55,6 +56,8 @@ mod windows {
                 build: 1,
                 channel: BuildChannel::Stable,
             },
+            // Short enough to watch a setup that hangs.
+            setup_limit: Duration::from_secs(20),
             policy: Some(UpdatePolicy::for_test(key, feed.clone(), feed)),
         };
         run_app_with(sources)

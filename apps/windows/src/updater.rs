@@ -9,9 +9,13 @@ use crate::update_model::{
 use inflect_core::{BuildInfo, UpdateChannel, UpdateSettings};
 use inflect_update::{AvailableUpdate, CheckOutcome, StagedUpdate, UpdateError};
 use std::io;
+use std::process::{Child, ExitStatus};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
+
+/// How often `wait_for_setup` looks.
+const SETUP_POLL: Duration = Duration::from_millis(100);
 
 /// What the updater does outside its own state. Called on its thread, with nothing locked.
 pub trait UpdateWork: Send + 'static {
@@ -37,6 +41,27 @@ pub enum NotInstalled {
     DownloadChanged,
     NotStarted,
     SetupFailed,
+}
+
+/// Waits for `setup` to end, and ends it after `limit`, unless Onset itself is `closing`: setup
+/// asked for that, and is about to replace the files. Nothing is returned when it had to be ended.
+pub fn wait_for_setup(
+    setup: &mut Child,
+    limit: Duration,
+    closing: impl Fn() -> bool,
+) -> io::Result<Option<ExitStatus>> {
+    let started = Instant::now();
+    loop {
+        if let Some(status) = setup.try_wait()? {
+            return Ok(Some(status));
+        }
+        if started.elapsed() >= limit && !closing() {
+            setup.kill()?;
+            setup.wait()?;
+            return Ok(None);
+        }
+        thread::sleep(SETUP_POLL);
+    }
 }
 
 struct Inner {
@@ -602,6 +627,38 @@ mod tests {
             work.wait_for("install ended", 1);
             assert_eq!(updater.state(), state);
         }
+    }
+
+    // Failure mode: something holds setup up for ever, and the shortcut stays off.
+    #[test]
+    fn a_setup_that_never_ends_is_ended_unless_onset_closes() {
+        let program = |secs: &str| {
+            let (name, args) = if cfg!(windows) {
+                ("ping", vec!["-n", secs, "127.0.0.1"])
+            } else {
+                ("sleep", vec![secs])
+            };
+            std::process::Command::new(name)
+                .args(args)
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
+        };
+        let limit = Duration::from_millis(200);
+
+        let started = Instant::now();
+        let mut stuck = program("60");
+        assert!(
+            wait_for_setup(&mut stuck, limit, || false)
+                .unwrap()
+                .is_none()
+        );
+        assert!(started.elapsed() < Duration::from_secs(30));
+        assert!(stuck.try_wait().unwrap().is_some(), "it runs no more");
+
+        let mut slow = program("2");
+        let ended = wait_for_setup(&mut slow, limit, || true).unwrap();
+        assert!(ended.is_some_and(|status| status.success()));
     }
 
     #[test]
