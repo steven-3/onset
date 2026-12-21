@@ -113,7 +113,8 @@ impl UpdateWork for WindowsUpdateWork {
     }
 
     fn install(&self, staged: &StagedUpdate) -> NotInstalled {
-        // From here until setup has started, nobody can write, replace or delete the file.
+        // From here until setup has ended, nobody can write, replace or delete the file. Setup
+        // opens it again while it runs, to read what it installs.
         let held = match hold(&staged.asset_path) {
             Ok(held) => held,
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
@@ -152,7 +153,6 @@ impl UpdateWork for WindowsUpdateWork {
             .stderr(Stdio::null())
             .creation_flags(DETACHED_PROCESS)
             .spawn();
-        drop(held);
         let mut setup = match started {
             Ok(setup) => setup,
             Err(err) => {
@@ -163,6 +163,7 @@ impl UpdateWork for WindowsUpdateWork {
         self.log(&format!("started setup of {}", staged.version));
         // Onset ends before setup does, unless setup gives up.
         let ended = setup.wait();
+        drop(held);
         self.log(&format!("setup ended and Onset still runs: {ended:?}"));
         NotInstalled::SetupFailed
     }
