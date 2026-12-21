@@ -101,6 +101,21 @@ extension FfiStyleChoice: BindingRecord, @retroactive Codable {
     nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiStyleChoice.write }
 }
 
+extension FfiUpdateChannel: BindingRecord, @retroactive Codable {
+    nonisolated static var readValue: (inout (data: Data, offset: Int)) throws -> Self { FfiConverterTypeFfiUpdateChannel.read }
+    nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiUpdateChannel.write }
+}
+
+extension FfiBuildChannel: BindingRecord, @retroactive Codable {
+    nonisolated static var readValue: (inout (data: Data, offset: Int)) throws -> Self { FfiConverterTypeFfiBuildChannel.read }
+    nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiBuildChannel.write }
+}
+
+extension FfiUpdateSettings: BindingRecord, @retroactive Codable {
+    nonisolated static var readValue: (inout (data: Data, offset: Int)) throws -> Self { FfiConverterTypeFfiUpdateSettings.read }
+    nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiUpdateSettings.write }
+}
+
 nonisolated struct PanelRequest: Codable {
     let id: UUID
     let operation: EngineOperation

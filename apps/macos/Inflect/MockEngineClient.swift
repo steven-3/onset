@@ -67,6 +67,10 @@ final class MockEngineClient: EngineClient {
         AudioDevice(id: "external", name: "Studio Display Microphone", isDefault: false)
     ]
     var failNextDownload = false
+    var buildInfo = BuildInfo(version: "0.1.0", build: 0, channel: .dev, isDev: true)
+    var updateState = UpdateState.idle { didSet { observer?(.updateStateChanged(updateState)) } }
+    var onCheckForUpdates: (() -> Void)?
+    var onApplyUpdate: (() -> Void)?
     private var downloads: [ModelId: Task<Void, Never>] = [:]
     private var session: Task<Void, Never>?
     private var paused = false
@@ -298,6 +302,13 @@ final class MockEngineClient: EngineClient {
         return String(decoding: data, as: UTF8.self)
     }
     func logHotkeyArmState(_ state: HotkeyArmState, reason: String?) {}
+    func checkForUpdates() {
+        if let onCheckForUpdates { onCheckForUpdates(); return }
+        updateState = .upToDate
+    }
+    func applyUpdate() {
+        onApplyUpdate?()
+    }
 }
 
 extension EngineClient {

@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import InflectCore
 import ServiceManagement
 
 // The Rust handle, shortcut and downloads live as long as the menu bar item.
@@ -35,6 +36,18 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
     #endif
     private var progress: [ModelId: DownloadProgress] = [:]
     private let arguments = CommandLine.arguments
+    private lazy var updater = UpdateCoordinator(
+        currentStatus: { [weak self] in self?.lastStatus ?? .noModel },
+        currentSettings: { [weak self] in self?.engine.settings.updates ?? defaultUpdateSettings() },
+        onStateChange: { [weak self] state in
+            self?.writer?.send(PanelMessage.event(.updateStateChanged(state)))
+        }
+    )
+
+    private var shouldRunAutoUpdater: Bool {
+        !engine.isDemo && !arguments.contains("--verify-live") && !arguments.contains("--apply-update-once")
+            && !arguments.contains("--probe-startup")
+    }
 
     init(engine: any EngineClient, setup: Bool) {
         self.engine = engine
@@ -44,6 +57,11 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = Application.quitMenu()
+        if let markerIdx = arguments.firstIndex(of: "--probe-startup"), markerIdx + 1 < arguments.count {
+            writeStartupProbeMarker(to: arguments[markerIdx + 1])
+            NSApp.terminate(nil)
+            return
+        }
         let item = NSStatusBar.system.statusItem(withLength: LayoutSize.statusItem)
         self.item = item
         item.button?.target = self
@@ -70,6 +88,13 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
             self.update(latest)
         }
         listen()
+        if arguments.contains("--apply-update-once") {
+            Task { [weak self] in
+                await self?.runApplyUpdateOnce()
+            }
+            return
+        }
+        updater.startScheduling(enabled: shouldRunAutoUpdater)
         if arguments.contains("--record") { engine.playDemo() }
         #if WALKTHROUGH
         if arguments.contains("--verify-live"),
@@ -109,6 +134,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
             event?.paramDescriptor(forKeyword: keyAELaunchedAsLogInItem) != nil
         // Service Management doesn't promise a login marker. Leave ambiguous starts
         // silent until a reopen request or a switch from another active application.
+        guard !arguments.contains("--apply-update-once") && !arguments.contains("--probe-startup") else { return }
         let automatic = !engine.isDemo && !arguments.contains("--show") && !arguments.contains("--setup") &&
             (getppid() != 1 || SMAppService.mainApp.status == .enabled)
         if let app = NSWorkspace.shared.frontmostApplication, app != .current { previousExternalApp = app }
@@ -127,6 +153,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
 
     private var shouldArmHotkey: Bool {
         !engine.isDemo && !paused && !shortcutSuspended && !arguments.contains("--verify-live")
+            && !arguments.contains("--apply-update-once") && !arguments.contains("--probe-startup")
     }
 
     private static func hasDirectHotkeyPermission() -> Bool {
@@ -134,7 +161,8 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
     }
 
     private func installWakeObservers() {
-        guard !engine.isDemo && !arguments.contains("--verify-live") else { return }
+        guard !engine.isDemo && !arguments.contains("--verify-live")
+            && !arguments.contains("--apply-update-once") && !arguments.contains("--probe-startup") else { return }
         let center = NSWorkspace.shared.notificationCenter
         wakeObservers = [
             center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -351,6 +379,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         removeWakeObservers()
         stopHotkeyArmTimer()
+        updater.stop()
         if let panels, panels.isRunning { panels.terminate() }
         do { try engine.shutdown() }
         catch { NSLog("Onset shutdown failed: %@", error.userMessage) }
@@ -385,6 +414,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
             let writer = PipeWriter(input.fileHandleForWriting)
             self.writer = writer
             for value in progress.values { writer.send(PanelMessage.event(.downloadProgress(value))) }
+            writer.send(PanelMessage.event(.updateStateChanged(updater.state)))
             readRequests(output.fileHandleForReading, writer: writer)
         } catch {
             NSLog("Could not open Onset: %@", error.localizedDescription)
@@ -436,6 +466,18 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
                 case .quit:
                     NSApp.terminate(nil)
                     return
+                case .buildInfo:
+                    response = try JSONEncoder().encode(updater.buildInfo)
+                case .updateState:
+                    response = try JSONEncoder().encode(updater.state)
+                case .checkForUpdates:
+                    updater.checkNow()
+                    response = try JSONEncoder().encode(true)
+                case .applyUpdate:
+                    Task { [weak agent = self] in
+                        await agent?.applyReadyUpdateFromUI()
+                    }
+                    response = try JSONEncoder().encode(true)
                 case .setShortcutSuspended(let suspended):
                     shortcutSuspended = suspended
                     if !arguments.contains("--verify-live") && !engine.isDemo {
@@ -491,6 +533,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
                     if case .updateSettings(let value) = request.operation {
                         sounds.enabled = value.sounds
                         if !value.history.enabled { pill.forgetSignal() }
+                        updater.settingsChanged(value.updates, allowAutoSchedule: shouldRunAutoUpdater)
                     }
                     if case .clearHistory = request.operation { pill.forgetSignal() }
                     if case .deleteHistory(let id) = request.operation, pill.signal?.id == id { pill.forgetSignal() }
@@ -522,6 +565,101 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
             } else if !arguments.contains("--remain") { NSApp.terminate(nil) }
         }
         #endif
+    }
+
+    private func applyReadyUpdateFromUI() async {
+        _ = await updater.applyReadyUpdate { [weak self] bundleURL, extraArgs in
+            guard let self else { return }
+            try self.terminateAndRelaunch(bundleURL: bundleURL, extraArgs: extraArgs)
+        }
+    }
+
+    private func terminateAndRelaunch(bundleURL: URL, extraArgs: [String]) throws {
+        updater.stop()
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        removeWakeObservers()
+        stopHotkeyArmTimer()
+
+        let panelPID = panels?.processIdentifier
+        if let panels, panels.isRunning {
+            let pid = panels.processIdentifier
+            panels.terminate()
+            let deadline = Date().addingTimeInterval(1.0)
+            while panels.isRunning && Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+            if panels.isRunning {
+                kill(pid, SIGKILL)
+            }
+        }
+        do { try engine.shutdown() }
+        catch { NSLog("Onset shutdown failed during update: %@", error.userMessage) }
+
+        try MacBundleApplier.spawnRelauncher(
+            bundleURL: bundleURL,
+            ownerPID: getpid(),
+            panelPID: panelPID,
+            extraArgs: extraArgs
+        )
+        exit(0)
+    }
+
+    private func writeStartupProbeMarker(to path: String) {
+        let info = updater.buildInfo
+        let bundle = Bundle.main
+        let payload: [String: Any] = [
+            "pid": getpid(),
+            "bundle_path": bundle.bundleURL.path,
+            "cf_bundle_version": (bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? "",
+            "cf_bundle_short_version": (bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "",
+            "version": info.version,
+            "build": info.build,
+            "channel": "\(info.channel)",
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: URL(filePath: path), options: .atomic)
+        }
+    }
+
+    private func runApplyUpdateOnce() async {
+        if arguments.contains("--with-panel") {
+            startPanels()
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+        var extraArgs: [String] = []
+        if let idx = arguments.firstIndex(of: "--post-launch-marker"), idx + 1 < arguments.count {
+            extraArgs = ["--probe-startup", arguments[idx + 1]]
+        }
+
+        let state = await updater.performCheckAndStage(manual: true)
+        switch state {
+        case .upToDate:
+            print("UP_TO_DATE")
+            NSApp.terminate(nil)
+            exit(0)
+        case .unsupportedSchema(let schema, let url):
+            fputs("UNSUPPORTED_SCHEMA \(schema) \(url)\n", stderr)
+            exit(2)
+        case .failed(let message, _):
+            fputs("REFUSED \(message)\n", stderr)
+            exit(1)
+        case .ready:
+            let applied = await updater.applyReadyUpdate(extraRelaunchArgs: extraArgs) { [weak self] bundleURL, args in
+                guard let self else { return }
+                try self.terminateAndRelaunch(bundleURL: bundleURL, extraArgs: args)
+            }
+            if !applied {
+                if case .failed(let message, _) = updater.state {
+                    fputs("REFUSED \(message)\n", stderr)
+                } else {
+                    fputs("REFUSED apply did not complete (\(updater.state))\n", stderr)
+                }
+                exit(1)
+            }
+        default:
+            fputs("REFUSED unexpected updater state: \(state)\n", stderr)
+            exit(1)
+        }
     }
 
     #if WALKTHROUGH

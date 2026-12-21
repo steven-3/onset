@@ -33,6 +33,8 @@ enum Correction: Equatable {
     private(set) var permissions: [PermissionKind: PermissionState] = [:]
     private(set) var progress: [ModelId: DownloadProgress] = [:]
     private(set) var lastEntry: HistoryEntry?
+    let buildInfo: BuildInfo
+    private(set) var updateState: UpdateState
     var signal: TakeSignal?
     func showHint() {
         do { try (engine as? PanelClient)?.connection.perform(.showHint) }
@@ -50,6 +52,8 @@ enum Correction: Equatable {
         self.engine = engine
         settings = engine.settings
         status = engine.status
+        buildInfo = engine.buildInfo
+        updateState = engine.updateState
         engine.observer = { [weak self] event in self?.receive(event) }
         refreshPermissions()
         reload()
@@ -240,6 +244,14 @@ enum Correction: Equatable {
             paused = false
         }
     }
+    func checkForUpdates() {
+        do { try engine.checkForUpdates() }
+        catch { self.error = error.userMessage }
+    }
+    func restartToUpdate() {
+        do { try engine.applyUpdate() }
+        catch { self.error = error.userMessage }
+    }
     func cancelDownload(_ id: ModelId) {
         if perform({ try $0.cancelDownload(id) }) { progress[id] = nil }
     }
@@ -318,6 +330,8 @@ enum Correction: Equatable {
             }
         case let .correction(id, heard, replacement):
             present(.correction(id, heard: heard, replacement: replacement), for: .seconds(12))
+        case let .updateStateChanged(next):
+            updateState = next
         case .error, .styleChosen: break
         }
     }

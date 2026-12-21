@@ -20,6 +20,7 @@ extension Settings {
         smartFormatting = value.smartFormatting
         appStyles = value.appStyles
         liveWords = value.liveWords
+        updates = value.updates
     }
 
     // The core also owns fields without a UI, including the LLM timeout.
@@ -39,6 +40,7 @@ extension Settings {
         value.smartFormatting = smartFormatting
         value.appStyles = appStyles
         value.liveWords = liveWords
+        value.updates = updates
     }
 }
 

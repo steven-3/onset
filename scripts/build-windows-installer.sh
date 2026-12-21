@@ -36,9 +36,9 @@ for program in Onset.exe inflect.exe inflect-stt-worker.exe inflect-llm-worker.e
     fi
 done
 
-version="$(awk '/^\[workspace\.package\]/ {s=1; next} /^\[/ {s=0} s && /^version *=/ {gsub(/^[^"]*"|".*$/, ""); print; exit}' Cargo.toml)"
+version="${ONSET_VERSION:-$(awk '/^\[workspace\.package\]/ {s=1; next} /^\[/ {s=0} s && /^version *=/ {gsub(/^[^"]*"|".*$/, ""); print; exit}' Cargo.toml)}"
 if [[ ! "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)([-+].*)?$ ]]; then
-    echo "build-windows-installer: cannot read a version like 1.2.3 from Cargo.toml (got '$version')" >&2
+    echo "build-windows-installer: cannot read a version like 1.2.3 from ONSET_VERSION or Cargo.toml (got '$version')" >&2
     exit 1
 fi
 # Windows file versions are four numbers.

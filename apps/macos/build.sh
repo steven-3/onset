@@ -43,6 +43,9 @@ sign_args=(--force --options runtime --sign "${CODESIGN_IDENTITY:--}")
 if [[ -n "${CODESIGN_IDENTITY:-}" && -n "${CODESIGN_KEYCHAIN:-}" ]]; then
     sign_args+=(--keychain "$CODESIGN_KEYCHAIN")
 fi
+if [[ "${CODESIGN_TIMESTAMP:-0}" == "1" && -n "${CODESIGN_IDENTITY:-}" ]]; then
+    sign_args+=(--timestamp)
+fi
 
 for worker in "${workers[@]}"; do
     # Prefer a helper staged by this run of the package builder. Older
@@ -61,8 +64,24 @@ for worker in "${workers[@]}"; do
 done
 
 xcodegen generate
+
+version_args=()
+if [[ -n "${ONSET_VERSION:-}" ]]; then
+    version_args+=("MARKETING_VERSION=$ONSET_VERSION")
+fi
+if [[ -n "${ONSET_BUILD:-}" ]]; then
+    cf_bundle_version=$(python3 - "$ONSET_BUILD" <<'PY'
+import sys
+b = int(sys.argv[1])
+print(f"{b // 100_000_000}.{(b // 10_000) % 10_000}.{b % 10_000}")
+PY
+)
+    version_args+=("CURRENT_PROJECT_VERSION=$cf_bundle_version")
+fi
+
 xcodebuild -quiet -project Inflect.xcodeproj -scheme Inflect -configuration "$configuration" \
-    -destination 'platform=macOS,arch=arm64' -derivedDataPath .build ARCHS=arm64 "SWIFT_ACTIVE_COMPILATION_CONDITIONS=$condition" build
+    -destination 'platform=macOS,arch=arm64' -derivedDataPath .build ARCHS=arm64 \
+    "SWIFT_ACTIVE_COMPILATION_CONDITIONS=$condition" ${version_args[@]+"${version_args[@]}"} build
 app="$PWD/.build/Build/Products/$configuration/Onset.app"
 if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
     codesign "${sign_args[@]}" --entitlements "$PWD/Inflect.entitlements" "$app"

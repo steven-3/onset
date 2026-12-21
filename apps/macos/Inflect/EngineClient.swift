@@ -20,6 +20,9 @@ typealias StyleRule = FfiStyleRule
 typealias AppStyles = FfiAppStyles
 typealias AppliedStyle = FfiAppliedStyle
 typealias StyleChoice = FfiStyleChoice
+typealias UpdateChannel = FfiUpdateChannel
+typealias BuildChannel = FfiBuildChannel
+typealias UpdateSettings = FfiUpdateSettings
 
 nonisolated enum PolishBackend: Hashable, Codable {
     case rules, llm(ProviderId)
@@ -133,6 +136,8 @@ nonisolated struct Settings: Codable {
     var liveWords = false
     /// The engine supplies both the default switch setting and the app rules.
     var appStyles = defaultAppStyles()
+    /// Update channel and background check policy.
+    var updates = defaultUpdateSettings()
 }
 
 nonisolated struct AppContext: Codable {
@@ -261,6 +266,8 @@ nonisolated enum EngineEvent: Codable {
     case correction(HistoryId, heard: String, replacement: String)
     /// The style of the dictation under way, once the app it goes to is known.
     case styleChosen(StyleChoice)
+    /// The app updater state changed in the owner process.
+    case updateStateChanged(UpdateState)
 }
 
 // The store owns the snapshots. Observers deliver events in order on the main actor.
@@ -315,6 +322,10 @@ nonisolated enum EngineEvent: Codable {
     func diagnostics() -> DiagnosticsSnapshot
     func diagnosticsJSON() throws -> String
     func logHotkeyArmState(_ state: HotkeyArmState, reason: String?)
+    var buildInfo: BuildInfo { get }
+    var updateState: UpdateState { get }
+    func checkForUpdates() throws
+    func applyUpdate() throws
 }
 
 extension EngineClient {
@@ -343,4 +354,8 @@ extension EngineClient {
         throw EngineFailure(message: "Diagnostics snapshot JSON is unavailable.")
     }
     func logHotkeyArmState(_ state: HotkeyArmState, reason: String? = nil) {}
+    var buildInfo: BuildInfo { BuildInfo(InflectCore.buildInfo()) }
+    var updateState: UpdateState { .idle }
+    func checkForUpdates() throws {}
+    func applyUpdate() throws {}
 }

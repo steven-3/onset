@@ -1,4 +1,5 @@
 import Foundation
+import InflectCore
 
 nonisolated enum EngineOperation: Codable {
     case showMenu, quit, showHint, previousApplication, menuFrame(CGRect?)
@@ -40,6 +41,10 @@ nonisolated enum EngineOperation: Codable {
     case beginDictation(RecordingTrigger)
     case endDictation
     case cancelDictation
+    case buildInfo
+    case updateState
+    case checkForUpdates
+    case applyUpdate
 
     @MainActor func execute(on engine: any EngineClient) async throws -> Data {
         let encoder = JSONEncoder()
@@ -83,9 +88,13 @@ nonisolated enum EngineOperation: Codable {
         case .microphones: return try encoder.encode(try engine.microphones)
         case let .setShortcutSuspended(value): try engine.setShortcutSuspended(value)
         case let .setPaused(paused): try engine.setPaused(paused)
-        case let .beginDictation(trigger): try engine.beginDictation(trigger)
+        case .beginDictation(let trigger): try engine.beginDictation(trigger)
         case .endDictation: try engine.endDictation()
         case .cancelDictation: try engine.cancelDictation()
+        case .buildInfo: return try encoder.encode(engine.buildInfo)
+        case .updateState: return try encoder.encode(engine.updateState)
+        case .checkForUpdates: try engine.checkForUpdates()
+        case .applyUpdate: try engine.applyUpdate()
         }
         return try encoder.encode(true)
     }
@@ -142,4 +151,8 @@ final class PanelClient: EngineClient {
     func beginDictation(_ trigger: RecordingTrigger) throws { try connection.perform(.beginDictation(trigger)) }
     func endDictation() throws { try connection.perform(.endDictation) }
     func cancelDictation() throws { try connection.perform(.cancelDictation) }
+    var buildInfo: BuildInfo { (try? connection.call(.buildInfo)) ?? BuildInfo(InflectCore.buildInfo()) }
+    var updateState: UpdateState { (try? connection.call(.updateState)) ?? .idle }
+    func checkForUpdates() throws { try connection.perform(.checkForUpdates) }
+    func applyUpdate() throws { try connection.perform(.applyUpdate) }
 }
