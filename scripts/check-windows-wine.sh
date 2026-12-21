@@ -112,6 +112,12 @@ compile_helper "$REPO_ROOT/scripts/wine/send-key.c" "$HELPERS_BIN_DIR/send-key.e
 compile_helper "$REPO_ROOT/scripts/wine/paste-target.c" "$HELPERS_BIN_DIR/paste-target.exe" -municode -lgdi32 -luser32
 compile_helper "$REPO_ROOT/scripts/wine/win-probe.c" "$HELPERS_BIN_DIR/win-probe.exe" -municode -luser32
 
+# Onset with a test feed and a throwaway key, for the update part of Step 6d.
+echo "check-windows-wine: building the update check program..."
+cargo build --quiet --target x86_64-pc-windows-gnu -p inflect-windows \
+    --features test-updates --example update-check
+cp "$REPO_ROOT/target/x86_64-pc-windows-gnu/debug/examples/update-check.exe" "$HELPERS_BIN_DIR/"
+
 check_free_space_gib() {
     local avail_kb
     avail_kb="$(df -k /System/Volumes/Data 2>/dev/null | awk 'NR==2 {print $4}')"

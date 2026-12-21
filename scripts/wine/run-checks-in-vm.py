@@ -148,6 +148,8 @@ def base_wine_env(prefix: Path, *, display: str | None = None) -> dict[str, str]
     env.pop("INFLECT_HOTKEY_ACCEPT_INJECTED", None)
     env.pop("INFLECT_PASTEBOARD", None)
     env.pop("INFLECT_AUDIO_WAV", None)
+    # No Onset under test ever asks the real update feed: a folder that is not there answers.
+    env["ONSET_UPDATE_FEED_URL"] = "file:///C:/onset-no-update-feed"
     if display is None:
         env.pop("DISPLAY", None)
     else:
@@ -1797,6 +1799,8 @@ def step_6c_onset_dictation(
           06c-tray-menu-mode.png, taken after Casual was chosen, shows it for a person to check.
        A number chosen two levels down in the Settings submenu must reach settings.json, and
        06c-tray-menu-settings.png, taken after it, shows its mark and the submenu's items.
+       "Check for updates" asks a feed that is not there, and the failure reaches the menu
+       (06c-tray-menu-update-failed.png).
     15. The menu shows or saves what `inflect config` wrote while Onset ran.
        -> Set another mode that way after choosing Casual. The next switch must save Casual again.
           The picture is taken in between, so its mark must be on Casual.
@@ -2512,7 +2516,28 @@ def step_6c_onset_dictation(
                     menu_key("ESCAPE")
                 close_menu("Escape")
 
-        # 7) Leave the file as it was. The menu does not list raw, so it goes through the CLI.
+        # 7) "Check for updates", under Settings. The feed is a folder that is not there, so the
+        #    menu says that the check failed, and the shipped app contacts nothing.
+        checked_from = len(read_log_text(crash_log_path))
+        if open_menu("check for updates"):
+            for _ in range(7):
+                menu_key("DOWN")
+            menu_key("ENTER")
+            close_menu("choosing Check for updates")
+            failed, _ = wait_for_log_pattern(
+                crash_log_path, re.compile(r"\[update\] check failed"), 10.0, start_offset=checked_from
+            )
+            if failed is None:
+                failures.append(f"{label}: Check for updates left no failed check in onset-crash.log")
+            if open_menu("the menu after a failed check"):
+                time.sleep(0.3)
+                shot_path = report_dir / "06c-tray-menu-update-failed.png"
+                capture_display_png(display, fb_file, shot_path, logs, "tray menu after a failed update check")
+                screenshots.append(str(shot_path))
+                menu_key("ESCAPE")
+                close_menu("Escape")
+
+        # 8) Leave the file as it was. The menu does not list raw, so it goes through the CLI.
         config_set_mode(found_settings["mode"])
         refused = re.findall(r"\[sound\] play_failed=\w+", read_log_text(crash_log_path))
         append_log(logs, f"{label}: sounds Wine refused to play", f"{len(refused)}")
@@ -3605,6 +3630,12 @@ def step_6d_installer(
        the resources of the installed Onset.exe, which matches the bundle byte for byte: its first
        icon group must hold every image of Onset.ico byte for byte, and its version strings must
        name Onset with the workspace version.
+    12. The update flow passes with the app that was already there, or loses what the user had. ->
+       Part 8 installs with sign-in off, puts a test build of Onset (`update-check.rs`: its own
+       feed folder, a key made for this run, build 1) in place of Onset.exe, and works its tray
+       menu. A download changed on disk must be refused with Onset still running, and a setup
+       that gives up must leave Onset running with its shortcut on. The last try must close that build by request, put the bundle's Onset.exe back byte for byte, start it,
+       and leave sign-in off and settings, history and models as they were.
     """
     log_file = "06d-installer.log"
     step_name = "Virtual display: installer, upgrade and uninstall"
@@ -3653,6 +3684,11 @@ def step_6d_installer(
         checks.check(False, "win-probe.exe was built", str(win_probe_exe))
         return finish()
 
+    update_check_exe = helpers_dir / "update-check.exe"
+    if not update_check_exe.is_file():
+        checks.check(False, "update-check.exe was built", str(update_check_exe))
+        return finish()
+
     version = workspace_version(repo_root)
     icon_ref = repo_root / "apps" / "windows" / "installer" / "Onset.ico" if repo_root else None
     env = base_wine_env(prefix, display=display)
@@ -3667,8 +3703,9 @@ def step_6d_installer(
     decoy_unix = prefix / "drive_c" / "onset-decoy"
     scratch_d_unix = prefix / "drive_c" / "onset-scratch-d"
     scratch_u_unix = prefix / "drive_c" / "onset-scratch-u"
+    feed_unix = prefix / "drive_c" / "onset-update-feed"
     run_data = f'"{install_win}\\Onset.exe"'
-    for p in (install_unix, *data_unix, decoy_unix, scratch_d_unix, scratch_u_unix):
+    for p in (install_unix, *data_unix, decoy_unix, scratch_d_unix, scratch_u_unix, feed_unix):
         if prefix not in p.parents:
             checks.check(False, "every path this step deletes lies inside the Wine prefix", str(p))
             return finish()
@@ -4338,6 +4375,154 @@ def step_6d_installer(
         append_log(logs, f"7.3: C:\\onset-scratch-u\\Uninstall.exe /S _?=C:\\onset-scratch-u (rc={rc}, {dur:.2f}s)", f"{out}\n[stderr]\n{err}")
         checks.check(rc not in (0, 124), "7.3: run in place, the copied uninstaller exits with an error code", f"rc={rc}")
         real_install_intact("7.3", "the copied uninstaller run in place")
+
+        # === 8. An update: found, downloaded, refused when changed, installed from the tray menu ===
+        reset_state("8")
+        rc = run_installer("8", "/S", "/NOSTARTUP", "/NOLAUNCH")
+        checks.check(rc == 0, "8: silent install with /NOSTARTUP exits with 0", f"rc={rc}")
+        rc, out, err, _ = run_cmd(
+            ["wine", str(install_unix / "inflect.exe"), "config", "set", "sounds", "false"], env=env, timeout=30.0
+        )
+        settings_file = roaming_unix / "Onset" / "settings.json"
+        history_file = local_unix / "Onset" / "history.jsonl"
+        checks.check(
+            rc == 0 and settings_file.is_file(), "8: a setting was changed before the update", f"rc={rc} {out} {err}"
+        )
+        entry = {
+            "id": "hist-wine-update", "created_at": int(time.time() * 1000), "raw_text": "kept over the update",
+            "final_text": "kept over the update", "mode": "raw", "model": "none", "app": None, "audio_ms": 1000,
+            "timings": {}, "status": "delivered",
+        }
+        write_marker(history_file, '{"schema_version":2}\n' + json.dumps(entry) + "\n")
+        model_marker = local_unix / "Onset" / "models" / "onset-check-marker.txt"
+        write_marker(model_marker, "a model\n")
+        staging = local_unix / "Onset" / "updates" / "staging"
+        write_marker(staging / "0-Onset-Setup-0.0.0.exe", "an old update\n")
+        write_marker(staging / "2-Onset-Setup-0.0.2.exe.part.7.0", "half a download\n")
+        kept = {p: p.read_bytes() for p in (history_file, model_marker)}
+        sounds_before = json.loads(settings_file.read_text(encoding="utf-8"))["sounds"]
+
+        shutil.rmtree(feed_unix, ignore_errors=True)
+        rc, out, err, _ = run_cmd(
+            ["wine", str(update_check_exe), "make-feed", r"C:\onset-update-feed",
+             winepath("-w", str(installer), env), "9.9.9", "202701010000"],
+            env=env, timeout=60.0,
+        )
+        append_log(logs, f"8: update-check.exe make-feed (rc={rc})", f"{out}\n[stderr]\n{err}")
+        checks.check(rc == 0 and (feed_unix / "onset-stable.json.sig").is_file(), "8: a feed signed with a throwaway key was made", f"rc={rc}")
+        shutil.copyfile(update_check_exe, install_unix / "Onset.exe")
+        old_sha = sha256_file(install_unix / "Onset.exe")
+        shell_log = local_unix / "Onset" / "logs" / "onset-crash.log"
+        staged = staging / "202701010000-Onset-Setup-9.9.9.exe"
+        env["ONSET_TEST_FEED"] = r"C:\onset-update-feed"
+        onset = start_installed_onset("8")
+        tray = probe_windows(probe_cmd("LIST Onset.TrayHost 0"))
+        onset_pid = tray[0]["pid"] if tray else "0"
+
+        def menu_keys(what: str, keys: list[str], shot: str | None = None) -> None:
+            probe_cmd(f"TRAY_OPEN {onset_pid}")
+            shown = probe_cmd(f"WAIT_VISIBLE #32768 {onset_pid} 1 40 20 5000", timeout=15.0)
+            if not any(ln.startswith("VISIBLE") for ln in shown):
+                raise RuntimeError(f"the tray menu did not open ({what}): {shown}")
+            time.sleep(0.3)
+            if shot is not None:
+                screenshot(shot, what)
+            for key in keys:
+                lines = probe_cmd(f"MENU_KEY {onset_pid} {key}")
+                if not any(" ok=1 " in ln for ln in lines):
+                    raise RuntimeError(f"{key} did not reach the menu ({what}): {lines}")
+                time.sleep(0.15)
+            probe_cmd(f"WAIT_HIDDEN #32768 {onset_pid} 5000", timeout=15.0)
+
+        # On its own, 15 s after it started.
+        found, wait_s = wait_for_log_pattern(shell_log, re.compile(r"\[update\] downloaded an update"), 60.0)
+        checks.check(
+            found is not None and staged.is_file(),
+            "8: Onset found the update by itself, checked its signature and downloaded it",
+            f"after {wait_s:.1f}s, staging={list_dir_entries(staging)}",
+        )
+        checks.check(
+            list_dir_entries(staging) == [staged.name], "8: older and half-finished downloads are gone", f"{list_dir_entries(staging)}"
+        )
+        checks.check(onset is not None and onset.poll() is None, "8: Onset did not restart by itself")
+
+        # Menu: 1 Status, 2 the one dictation, 3 Pause, 4 Mode, 5 Settings, 6 "Update ready",
+        # 7 "Restart to update".
+        with staged.open("r+b") as f:
+            f.write(b"XX")
+        clear_setup_logs()
+        menu_keys("tray menu with an update ready", ["DOWN"] * 7 + ["ENTER"], "06d-tray-menu-update-ready.png")
+        refused, _ = wait_for_log_pattern(shell_log, re.compile(r"\[update\] the downloaded update was refused"), 30.0)
+        time.sleep(1.0)
+        checks.check(
+            refused is not None
+            and not staged.exists()
+            and onset is not None
+            and onset.poll() is None
+            and not (temp_unix / "Onset-Setup.log").exists(),
+            "8: a download changed on disk was refused and deleted, setup did not start, and Onset still runs",
+            f"refused={refused is not None} staged={staged.exists()} setup ran={(temp_unix / 'Onset-Setup.log').exists()}",
+        )
+
+        # 6 says so, 7 "Open Releases", 8 "Check for updates".
+        offset = len(read_log_text(shell_log))
+        menu_keys("tray menu after a refused update", ["DOWN"] * 8 + ["ENTER"], "06d-tray-menu-update-refused.png")
+        found, _ = wait_for_log_pattern(shell_log, re.compile(r"\[update\] downloaded an update"), 30.0, start_offset=offset)
+        checks.check(found is not None and staged.is_file(), "8: Check for updates downloaded it again", "")
+
+        # Another setup is open, so this one gives up at once.
+        ui = subprocess.Popen(
+            ["wine", str(installer)], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+        owned.append(ui)
+        probe_cmd("WAIT_VISIBLE #32770 0 1 300 200 60000", timeout=75.0)
+        offset = len(read_log_text(app_log))
+        shell_offset = len(read_log_text(shell_log))
+        menu_keys("restart to update beside another setup", ["DOWN"] * 7 + ["ENTER"])
+        gave_up, _ = wait_for_log_pattern(
+            shell_log, re.compile(r"\[update\] setup ended and Onset still runs"), 60.0, start_offset=shell_offset
+        )
+        armed, _ = wait_for_log_pattern(app_log, ARMED_PATTERN, 10.0, start_offset=offset)
+        checks.check(
+            gave_up is not None and armed is not None and staged.is_file() and onset is not None and onset.poll() is None,
+            "8: when setup gives up, Onset still runs, turns its shortcut back on and keeps the update",
+            f"gave up={gave_up is not None} armed={armed is not None} staged={staged.is_file()}",
+        )
+        ui.kill()
+        ui.wait()
+        kill_wine_procs(installer.name)
+        time.sleep(1.0)
+
+        # 6 "Update ready", 7 why it is not installed, 8 "Restart to update".
+        offset = len(read_log_text(app_log))
+        old_pids = {pid for pid, _ in installed_procs("Onset.exe")}
+        t_apply = time.monotonic()
+        menu_keys("tray menu after setup gave up", ["DOWN"] * 8 + ["ENTER"], "06d-tray-menu-update-not-installed.png")
+        armed, wait_s = wait_for_log_pattern(app_log, ARMED_PATTERN, 120.0, start_offset=offset)
+        took = time.monotonic() - t_apply
+        wait_until(lambda: "Launched Onset" in read_setup_log("Onset-Setup.log", "06d-setup-update.log"), 10.0, 0.5)
+        setup_log = read_setup_log("Onset-Setup.log", "06d-setup-update.log")
+        check_asked_politely("8", setup_log, "setup")
+        checks.check(onset is not None and onset.poll() is not None, "8: the old Onset ended")
+        new_pids = {pid for pid, _ in installed_procs("Onset.exe")}
+        bundle_onset = exes["Onset.exe"]
+        assert bundle_onset is not None
+        new_sha = sha256_file(install_unix / "Onset.exe")
+        checks.check(
+            armed is not None and len(new_pids) == 1 and not new_pids & old_pids
+            and new_sha == sha256_file(bundle_onset) and new_sha != old_sha,
+            "8: Restart to update put the bundle's Onset.exe in place byte for byte, and it started and armed its shortcut",
+            f"{took:.1f}s after the choice, pids {sorted(old_pids)} -> {sorted(new_pids)}",
+        )
+        checks.check(run_values().get("Onset") is None, "8: start at sign-in stayed off", f"{run_values().get('Onset')!r}")
+        checks.check(
+            {p: p.read_bytes() for p in kept if p.is_file()} == kept
+            and sounds_before is False
+            and json.loads(settings_file.read_text(encoding="utf-8"))["sounds"] is False,
+            "8: settings, history and models are as they were",
+            f"sounds={json.loads(settings_file.read_text(encoding='utf-8'))['sounds']}",
+        )
+        append_log(logs, "8: onset-crash.log", read_log_text(shell_log))
     except Exception as exc:  # noqa: BLE001
         checks.check(False, "the step ran to the end without a runner error", repr(exc))
         append_log(logs, "Exception", repr(exc))
@@ -4352,7 +4537,7 @@ def step_6d_installer(
             reset_state("cleanup")
         except Exception as exc:  # noqa: BLE001
             append_log(logs, "cleanup failed", repr(exc))
-        for folder in (decoy_unix, scratch_d_unix, scratch_u_unix):
+        for folder in (decoy_unix, scratch_d_unix, scratch_u_unix, feed_unix):
             shutil.rmtree(folder, ignore_errors=True)
 
     return finish()
@@ -4363,7 +4548,11 @@ def step_6d_installer(
 # them. Renaming one of these tests or executables must update this table, or step 7 fails.
 REQUIRED_TESTS: dict[str, tuple[str, ...]] = {
     # Writes, reads back and deletes a Run value of its own through the real registry calls.
-    "inflect_windows": ("sign_in::tests::the_run_value_round_trips_through_the_current_users_registry",),
+    # A downloaded setup program is held open while it is checked and started.
+    "inflect_windows": (
+        "sign_in::tests::the_run_value_round_trips_through_the_current_users_registry",
+        "update_work::tests::nobody_can_change_a_file_that_is_held",
+    ),
     "inflect_llm": (
         "local::tests::helper_tests::cancel_gives_up_a_blocked_request_write_long_before_the_deadline",
         "local::tests::helper_tests::blocked_write_that_ignores_cancel_io_ends_the_helper",

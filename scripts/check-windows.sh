@@ -36,5 +36,6 @@ for package in "${no_c_packages[@]}"; do
 done
 cargo clippy --target "$msvc" "${args[@]}" --all-targets -- -D warnings
 cargo clippy --target "$gnu" --workspace --all-targets -- -D warnings
+cargo clippy --target "$gnu" -p inflect-windows --all-targets --features test-updates -- -D warnings
 
 echo "check-windows: lint clean (${no_c_packages[*]} for $msvc, whole workspace for $gnu)"
