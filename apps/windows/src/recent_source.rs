@@ -2,8 +2,8 @@
 //! thread, and the copy of a chosen one, made on the window thread from the words the menu
 //! showed.
 
+use crate::menu_reader::MenuSource;
 use crate::recent::{RECENT_COUNT, RecentEntry, RecentList};
-use crate::recent_reader::RecentSource;
 use inflect_engine::{Engine, HistoryQuery};
 use inflect_platform::windows::clipboard::write_clipboard_text;
 use inflect_platform::windows::clipboard_logic::{
@@ -14,7 +14,9 @@ pub struct EngineRecentSource {
     pub engine: Engine,
 }
 
-impl RecentSource for EngineRecentSource {
+impl MenuSource for EngineRecentSource {
+    type List = RecentList;
+
     fn read(&self) -> RecentList {
         let settings = self.engine.settings();
         if !settings.history.enabled {

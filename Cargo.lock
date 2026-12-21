@@ -1195,8 +1195,10 @@ dependencies = [
 name = "inflect-windows"
 version = "0.1.0"
 dependencies = [
+ "inflect-audio",
  "inflect-core",
  "inflect-engine",
+ "inflect-models",
  "inflect-platform",
  "tiny-skia",
  "ttf-parser",

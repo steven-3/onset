@@ -27,8 +27,8 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CheckMenuRadioItem, CreateIconIndirect, CreatePopupMenu, DestroyIcon, DestroyMenu,
-    GetCursorPos, GetForegroundWindow, GetSystemMetrics, HICON, HMENU, ICONINFO, IsWindow,
-    MF_BYPOSITION, MF_CHECKED, MF_DISABLED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
+    GetCursorPos, GetForegroundWindow, GetMenuItemCount, GetSystemMetrics, HICON, HMENU, ICONINFO,
+    IsWindow, MF_BYPOSITION, MF_CHECKED, MF_DISABLED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
     MF_UNCHECKED, PostMessageW, SM_CXSMICON, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD,
     TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_APP, WM_NULL,
 };
@@ -326,6 +326,92 @@ impl Drop for OwnedMenu {
     }
 }
 
+/// Builds a native popup menu of `items`, submenus included.
+fn popup_menu(items: &[TrayMenuItem]) -> Option<OwnedMenu> {
+    // SAFETY: Creates a fresh popup menu owned by `OwnedMenu`.
+    let raw_menu = unsafe { CreatePopupMenu() };
+    if raw_menu.is_null() {
+        return None;
+    }
+    let menu = OwnedMenu(raw_menu);
+    // Appends one item and returns whether the menu took it.
+    let append = |flags, id, text: &str| {
+        let wide = to_wide(text);
+        // SAFETY: Valid menu handle and NUL-terminated UTF-16 string, which the menu copies.
+        unsafe { AppendMenuW(menu.0, flags, id, wide.as_ptr()) != 0 }
+    };
+    let choosable = |enabled| {
+        if enabled {
+            MF_STRING
+        } else {
+            MF_STRING | MF_DISABLED | MF_GRAYED
+        }
+    };
+    // Every text is already escaped for the menu and holds no control character but the tab
+    // before what the menu aligns right, so it goes in as it is.
+    for item in items {
+        match item {
+            TrayMenuItem::Status(label) | TrayMenuItem::Note(label) => {
+                append(choosable(false), IDM_STATUS, label);
+            }
+            TrayMenuItem::Separator => {
+                // SAFETY: Appending a separator requires no string pointer.
+                unsafe {
+                    AppendMenuW(menu.0, MF_SEPARATOR, 0, ptr::null());
+                }
+            }
+            TrayMenuItem::Action {
+                command,
+                label,
+                enabled,
+            } => {
+                append(choosable(*enabled), tray_menu_id(*command), label);
+            }
+            TrayMenuItem::Dictation {
+                command,
+                text,
+                enabled,
+            } => {
+                append(choosable(*enabled), tray_menu_id(*command), text);
+            }
+            TrayMenuItem::Check {
+                command,
+                label,
+                checked,
+                enabled,
+            } => {
+                let mark = if *checked { MF_CHECKED } else { MF_UNCHECKED };
+                append(choosable(*enabled) | mark, tray_menu_id(*command), label);
+            }
+            TrayMenuItem::Radio(radio) => {
+                let id = tray_menu_id(radio.command);
+                if append(choosable(radio.enabled), id, &radio.text) && radio.selected {
+                    // SAFETY: Valid menu handle. The range is the one item just appended, which
+                    // is the only one marked, so no other mark has to go.
+                    unsafe {
+                        let last = GetMenuItemCount(menu.0).saturating_sub(1).max(0) as u32;
+                        CheckMenuRadioItem(menu.0, last, last, last, MF_BYPOSITION);
+                    }
+                }
+            }
+            TrayMenuItem::Submenu {
+                label,
+                enabled,
+                items,
+            } => {
+                let Some(sub) = popup_menu(items) else {
+                    continue;
+                };
+                // On success the parent owns `sub.0` and destroys it.
+                if append(MF_POPUP | choosable(*enabled), sub.0 as usize, label) {
+                    std::mem::forget(sub);
+                }
+            }
+        }
+    }
+    Some(menu)
+}
+
 fn icon_rect_anchor(hwnd: HWND) -> Option<POINT> {
     let identifier = NOTIFYICONIDENTIFIER {
         cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32,
@@ -415,144 +501,7 @@ pub fn show_popup_menu(
     items: &[TrayMenuItem],
     trigger: TrayMenuTrigger,
 ) -> Option<TrayCommand> {
-    // SAFETY: Creates a fresh popup menu owned by `OwnedMenu`.
-    let raw_menu = unsafe { CreatePopupMenu() };
-    if raw_menu.is_null() {
-        return None;
-    }
-    let menu = OwnedMenu(raw_menu);
-
-    for item in items {
-        match item {
-            TrayMenuItem::Status(label) => {
-                let wide = to_wide(label);
-                // SAFETY: Valid menu handle and NUL-terminated UTF-16 string.
-                unsafe {
-                    AppendMenuW(
-                        menu.0,
-                        MF_STRING | MF_DISABLED | MF_GRAYED,
-                        IDM_STATUS,
-                        wide.as_ptr(),
-                    );
-                }
-            }
-            TrayMenuItem::Separator => {
-                // SAFETY: Appending a separator requires no string pointer.
-                unsafe {
-                    AppendMenuW(menu.0, MF_SEPARATOR, 0, ptr::null());
-                }
-            }
-            TrayMenuItem::Action {
-                command,
-                label,
-                enabled,
-            } => {
-                let wide = to_wide(label);
-                let flags = if *enabled {
-                    MF_STRING
-                } else {
-                    MF_STRING | MF_DISABLED | MF_GRAYED
-                };
-                // SAFETY: Valid menu handle and NUL-terminated UTF-16 string.
-                unsafe {
-                    AppendMenuW(menu.0, flags, tray_menu_id(*command), wide.as_ptr());
-                }
-            }
-            TrayMenuItem::Submenu {
-                label,
-                enabled,
-                items,
-            } => {
-                // SAFETY: Creates a fresh popup submenu owned by `OwnedMenu` until attached.
-                let raw_sub = unsafe { CreatePopupMenu() };
-                if raw_sub.is_null() {
-                    continue;
-                }
-                let sub = OwnedMenu(raw_sub);
-                let mut selected_pos: Option<u32> = None;
-                for (pos, radio) in items.iter().enumerate() {
-                    let wide = to_wide(&radio.text);
-                    let flags = if radio.enabled {
-                        MF_STRING
-                    } else {
-                        MF_STRING | MF_DISABLED | MF_GRAYED
-                    };
-                    // SAFETY: Valid submenu handle and NUL-terminated UTF-16 string.
-                    unsafe {
-                        AppendMenuW(sub.0, flags, tray_menu_id(radio.command), wide.as_ptr());
-                    }
-                    if radio.selected {
-                        selected_pos = u32::try_from(pos).ok();
-                    }
-                }
-                if let (Some(pos), Ok(last)) =
-                    (selected_pos, u32::try_from(items.len().saturating_sub(1)))
-                    && !items.is_empty()
-                {
-                    // SAFETY: `sub.0` holds `items.len()` entries and `pos <= last`.
-                    unsafe {
-                        CheckMenuRadioItem(sub.0, 0, last, pos, MF_BYPOSITION);
-                    }
-                }
-                let wide = to_wide(label);
-                let mut flags = MF_POPUP | MF_STRING;
-                if !*enabled {
-                    flags |= MF_DISABLED | MF_GRAYED;
-                }
-                // SAFETY: Valid parent and child menu handles; on success the parent owns `sub.0`.
-                let attached = unsafe { AppendMenuW(menu.0, flags, sub.0 as usize, wide.as_ptr()) };
-                if attached != 0 {
-                    std::mem::forget(sub);
-                }
-            }
-            TrayMenuItem::Check {
-                command,
-                label,
-                checked,
-                enabled,
-            } => {
-                let wide = to_wide(label);
-                let mut flags = MF_STRING | if *checked { MF_CHECKED } else { MF_UNCHECKED };
-                if !*enabled {
-                    flags |= MF_DISABLED | MF_GRAYED;
-                }
-                // SAFETY: Valid menu handle and NUL-terminated UTF-16 string.
-                unsafe {
-                    AppendMenuW(menu.0, flags, tray_menu_id(*command), wide.as_ptr());
-                }
-            }
-            TrayMenuItem::Note(label) => {
-                let wide = to_wide(label);
-                // SAFETY: Valid menu handle and NUL-terminated UTF-16 string.
-                unsafe {
-                    AppendMenuW(
-                        menu.0,
-                        MF_STRING | MF_DISABLED | MF_GRAYED,
-                        IDM_STATUS,
-                        wide.as_ptr(),
-                    );
-                }
-            }
-            TrayMenuItem::Dictation {
-                command,
-                text,
-                enabled,
-            } => {
-                // `text` is already escaped for the menu and holds no control character but the
-                // tab before the time, so it goes in as it is.
-                let wide = to_wide(text);
-                let flags = if *enabled {
-                    MF_STRING
-                } else {
-                    MF_STRING | MF_DISABLED | MF_GRAYED
-                };
-                // SAFETY: Valid menu handle and NUL-terminated UTF-16 string.
-                unsafe {
-                    AppendMenuW(menu.0, flags, tray_menu_id(*command), wide.as_ptr());
-                }
-            }
-        }
-    }
+    let menu = popup_menu(items)?;
 
     let pt = menu_anchor_point(hwnd, trigger);
     // SAFETY: Save the foreground window before focusing the hidden host so we can hand focus

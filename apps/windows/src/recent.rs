@@ -117,20 +117,21 @@ pub fn recent_menu_items(
     time: &dyn Fn(u64, bool) -> String,
 ) -> Vec<TrayMenuItem> {
     let (entries, paste_at_cursor) = match list {
-        None => return vec![TrayMenuItem::Note(LOADING)],
-        Some(RecentList::Off) => return vec![TrayMenuItem::Note(HISTORY_OFF)],
-        Some(RecentList::Unreadable) => return vec![TrayMenuItem::Note(UNREADABLE)],
+        None => return vec![TrayMenuItem::Note(LOADING.to_owned())],
+        Some(RecentList::Off) => return vec![TrayMenuItem::Note(HISTORY_OFF.to_owned())],
+        Some(RecentList::Unreadable) => return vec![TrayMenuItem::Note(UNREADABLE.to_owned())],
         Some(RecentList::Entries {
             entries,
             paste_at_cursor,
         }) => (entries, *paste_at_cursor),
     };
     if entries.is_empty() {
-        return vec![TrayMenuItem::Note(if paste_at_cursor {
+        let empty = if paste_at_cursor {
             FIRST_DICTATION
         } else {
             COPIED_DICTATIONS
-        })];
+        };
+        return vec![TrayMenuItem::Note(empty.to_owned())];
     }
     let shown = &entries[..entries.len().min(RECENT_COUNT)];
     // Two dictations in the same minute are told apart by their seconds, as on the Mac. Every
@@ -176,6 +177,11 @@ fn dictation_item(slot: usize, entry: &RecentEntry, time: &str, choosable: bool)
 /// and ends in an ellipsis. The cut counts `char`s after all that, so it never splits a
 /// character, or the UTF-16 surrogate pair it becomes, and leaves no control behind.
 pub(crate) fn one_line_preview(text: &str) -> String {
+    one_line(text, PREVIEW_MAX_CHARS)
+}
+
+/// `one_line_preview` with another limit than `PREVIEW_MAX_CHARS`.
+pub(crate) fn one_line(text: &str, max_chars: usize) -> String {
     let line = text
         .split_whitespace()
         .map(|word| {
@@ -186,10 +192,10 @@ pub(crate) fn one_line_preview(text: &str) -> String {
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-    if line.chars().count() <= PREVIEW_MAX_CHARS {
+    if line.chars().count() <= max_chars {
         return line;
     }
-    let cut: String = line.chars().take(PREVIEW_MAX_CHARS - 1).collect();
+    let cut: String = line.chars().take(max_chars - 1).collect();
     // A joiner left at the end would join the ellipsis to the character before it.
     format!(
         "{}…",
@@ -463,7 +469,7 @@ mod tests {
         assert_eq!(text_to_copy(Some(&list), 1, true), None);
         assert_eq!(
             recent_menu_items(Some(&RecentList::Off), true, &clock),
-            vec![TrayMenuItem::Note(HISTORY_OFF)]
+            vec![TrayMenuItem::Note(HISTORY_OFF.to_owned())]
         );
 
         assert_eq!(menu_read_wait(true), Duration::ZERO);
@@ -591,7 +597,7 @@ mod tests {
         for (list, line) in cases {
             assert_eq!(
                 recent_menu_items(list.as_ref(), false, &clock),
-                vec![TrayMenuItem::Note(line)],
+                vec![TrayMenuItem::Note(line.to_owned())],
                 "{list:?}"
             );
         }

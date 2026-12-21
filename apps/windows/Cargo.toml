@@ -19,6 +19,8 @@ ttf-parser = { version = "0.25.1", default-features = false, features = ["std"] 
 tiny-skia = { version = "0.12.0", features = ["png-format"] }
 
 [target.'cfg(windows)'.dependencies]
+inflect-audio.workspace = true
+inflect-models.workspace = true
 inflect-platform.workspace = true
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",

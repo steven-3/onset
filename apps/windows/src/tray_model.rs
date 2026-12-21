@@ -1,8 +1,6 @@
 use crate::Theme;
 use crate::recent::RECENT_COUNT;
-use crate::settings_menu::{
-    MAX_MENU_MODES, MODE_SUBMENU_LABEL, MenuSettings, PLAY_SOUNDS_LABEL, WRITE_FOR_THE_APP_LABEL,
-};
+use crate::settings_menu::{MAX_MENU_MODES, MAX_SETTING_CHANGES, MODE_SUBMENU_LABEL, MenuSettings};
 use inflect_core::{EngineStatus, HotkeyBinding, Modifier, PermissionKind};
 use std::fmt;
 use std::io;
@@ -366,12 +364,8 @@ pub enum TrayCommand {
     Resume,
     /// Select the mode at this place in the mode list the menu was built from.
     SelectMode(usize),
-    /// Turn "Write for the app" on (`true`) or off. Fixed when the menu is built.
-    SetAppStylesEnabled(bool),
-    /// Turn recording start/stop sounds on (`true`) or off. Fixed when the menu is built.
-    SetSounds(bool),
-    /// Turn starting at sign-in on (`true`) or off. Fixed when the menu is built.
-    SetStartAtSignIn(bool),
+    /// Make the change at this place in the changes the Settings submenu was built with.
+    ChangeSetting(usize),
     OpenLogFolder,
     Quit,
     /// Copy the words of the recent dictation at this place in the list the menu was built from.
@@ -386,16 +380,12 @@ const IDM_OPEN_LOG_FOLDER: usize = 1003;
 const IDM_QUIT: usize = 1004;
 const IDM_STOP_DICTATION: usize = 1005;
 const IDM_RESUME: usize = 1006;
-const IDM_START_AT_SIGN_IN_ON: usize = 1007;
-const IDM_START_AT_SIGN_IN_OFF: usize = 1008;
-const IDM_APP_STYLES_ON: usize = 1009;
-const IDM_APP_STYLES_OFF: usize = 1010;
-const IDM_SOUNDS_ON: usize = 1011;
-const IDM_SOUNDS_OFF: usize = 1012;
 /// The newest recent dictation's id. The next places in the list take the ids after it.
 const IDM_COPY_DICTATION_FIRST: usize = 1101;
 /// The first mode item's id. Subsequent modes take the ids after it, up to `MAX_MENU_MODES`.
 const IDM_SELECT_MODE_FIRST: usize = 1201;
+/// The first choice in the Settings submenu, up to `MAX_SETTING_CHANGES`.
+const IDM_CHANGE_SETTING_FIRST: usize = 2001;
 
 /// The Win32 menu item id that stands for `command`.
 pub fn tray_menu_id(command: TrayCommand) -> usize {
@@ -404,12 +394,7 @@ pub fn tray_menu_id(command: TrayCommand) -> usize {
         TrayCommand::Pause => IDM_PAUSE,
         TrayCommand::Resume => IDM_RESUME,
         TrayCommand::SelectMode(slot) => IDM_SELECT_MODE_FIRST + slot,
-        TrayCommand::SetAppStylesEnabled(true) => IDM_APP_STYLES_ON,
-        TrayCommand::SetAppStylesEnabled(false) => IDM_APP_STYLES_OFF,
-        TrayCommand::SetSounds(true) => IDM_SOUNDS_ON,
-        TrayCommand::SetSounds(false) => IDM_SOUNDS_OFF,
-        TrayCommand::SetStartAtSignIn(true) => IDM_START_AT_SIGN_IN_ON,
-        TrayCommand::SetStartAtSignIn(false) => IDM_START_AT_SIGN_IN_OFF,
+        TrayCommand::ChangeSetting(slot) => IDM_CHANGE_SETTING_FIRST + slot,
         TrayCommand::OpenLogFolder => IDM_OPEN_LOG_FOLDER,
         TrayCommand::Quit => IDM_QUIT,
         TrayCommand::CopyDictation(slot) => IDM_COPY_DICTATION_FIRST + slot,
@@ -423,12 +408,6 @@ pub fn tray_menu_command(id: usize) -> Option<TrayCommand> {
         IDM_STOP_DICTATION => Some(TrayCommand::StopDictation),
         IDM_PAUSE => Some(TrayCommand::Pause),
         IDM_RESUME => Some(TrayCommand::Resume),
-        IDM_APP_STYLES_ON => Some(TrayCommand::SetAppStylesEnabled(true)),
-        IDM_APP_STYLES_OFF => Some(TrayCommand::SetAppStylesEnabled(false)),
-        IDM_SOUNDS_ON => Some(TrayCommand::SetSounds(true)),
-        IDM_SOUNDS_OFF => Some(TrayCommand::SetSounds(false)),
-        IDM_START_AT_SIGN_IN_ON => Some(TrayCommand::SetStartAtSignIn(true)),
-        IDM_START_AT_SIGN_IN_OFF => Some(TrayCommand::SetStartAtSignIn(false)),
         IDM_OPEN_LOG_FOLDER => Some(TrayCommand::OpenLogFolder),
         IDM_QUIT => Some(TrayCommand::Quit),
         _ => id
@@ -439,6 +418,11 @@ pub fn tray_menu_command(id: usize) -> Option<TrayCommand> {
                 id.checked_sub(IDM_SELECT_MODE_FIRST)
                     .filter(|&slot| slot < MAX_MENU_MODES)
                     .map(TrayCommand::SelectMode)
+            })
+            .or_else(|| {
+                id.checked_sub(IDM_CHANGE_SETTING_FIRST)
+                    .filter(|&slot| slot < MAX_SETTING_CHANGES)
+                    .map(TrayCommand::ChangeSetting)
             }),
     }
 }
@@ -463,21 +447,22 @@ pub enum TrayMenuItem {
         label: &'static str,
         enabled: bool,
     },
-    /// A submenu of mutually exclusive radio choices.
+    /// A submenu. Its label, like that of `Check`, is escaped for Win32.
     Submenu {
-        label: &'static str,
+        label: String,
         enabled: bool,
-        items: Vec<TrayRadioItem>,
+        items: Vec<TrayMenuItem>,
     },
+    Radio(TrayRadioItem),
     /// An item with a check mark. Choosing it runs `command`.
     Check {
         command: TrayCommand,
-        label: &'static str,
+        label: String,
         checked: bool,
         enabled: bool,
     },
-    /// A disabled line in the recent dictations part.
-    Note(&'static str),
+    /// A disabled line inside the menu or a submenu.
+    Note(String),
     /// A recent dictation. `text` is the menu text as Win32 takes it: every `&` doubled, and a
     /// tab before the status and time, which the menu aligns right.
     Dictation {
@@ -507,11 +492,9 @@ pub struct TrayStatusContext {
     pub hotkey_error: Option<String>,
     pub last_error: Option<String>,
     pub bar_error: Option<String>,
-    /// What the registry said the last time the menu opened.
-    pub start_at_sign_in: bool,
     /// Whether a dictation is currently recording, transcribing, rewriting, or delivering.
     pub session_in_progress: bool,
-    /// Mode list, selected mode, and toggles shown in the tray menu.
+    /// Mode list and selected mode shown in the tray menu.
     pub menu_settings: MenuSettings,
 }
 
@@ -519,6 +502,7 @@ pub struct TrayStatusContext {
 pub struct TraySnapshot {
     pub status_label: String,
     pub tooltip: String,
+    /// The menu without the parts read as it opens. See [`tray_menu_as_it_opens`].
     pub menu: Vec<TrayMenuItem>,
 }
 
@@ -608,6 +592,12 @@ pub fn tray_tooltip(status_label: &str) -> String {
     format!("Onset · {status_label}")
 }
 
+/// Whether the menu may change the engine's settings. Not during a dictation: a save on the engine
+/// thread would hold it up.
+pub fn settings_editable(ctx: &TrayStatusContext) -> bool {
+    ctx.engine_available && !ctx.starting && !ctx.session_in_progress
+}
+
 /// Build the native Windows tray popup menu in sentence case.
 pub fn build_tray_menu(ctx: &TrayStatusContext) -> Vec<TrayMenuItem> {
     let status = tray_status_label(ctx);
@@ -622,20 +612,22 @@ pub fn build_tray_menu(ctx: &TrayStatusContext) -> Vec<TrayMenuItem> {
     let recording_live = ctx.engine_available
         && !ctx.paused
         && matches!(ctx.engine_status, Some(EngineStatus::Recording { .. }));
-    let settings_editable = ctx.engine_available && !ctx.starting && !ctx.session_in_progress;
-    let mode_items: Vec<TrayRadioItem> = ctx
+    let settings_editable = settings_editable(ctx);
+    let mode_items: Vec<TrayMenuItem> = ctx
         .menu_settings
         .modes
         .iter()
         .enumerate()
-        .map(|(slot, mode)| TrayRadioItem {
-            command: TrayCommand::SelectMode(slot),
-            text: mode.label.clone(),
-            selected: mode.id == ctx.menu_settings.mode,
-            enabled: settings_editable,
+        .map(|(slot, mode)| {
+            TrayMenuItem::Radio(TrayRadioItem {
+                command: TrayCommand::SelectMode(slot),
+                text: mode.label.clone(),
+                selected: mode.id == ctx.menu_settings.mode,
+                enabled: settings_editable,
+            })
         })
         .collect();
-    let mut items = Vec::with_capacity(if recording_live { 11 } else { 10 });
+    let mut items = Vec::with_capacity(if recording_live { 8 } else { 7 });
     items.push(TrayMenuItem::Status(status));
     items.push(TrayMenuItem::Separator);
     if recording_live {
@@ -651,27 +643,9 @@ pub fn build_tray_menu(ctx: &TrayStatusContext) -> Vec<TrayMenuItem> {
         enabled: ctx.engine_available && !ctx.starting,
     });
     items.push(TrayMenuItem::Submenu {
-        label: MODE_SUBMENU_LABEL,
+        label: MODE_SUBMENU_LABEL.to_owned(),
         enabled: settings_editable && !mode_items.is_empty(),
         items: mode_items,
-    });
-    items.push(TrayMenuItem::Check {
-        command: TrayCommand::SetAppStylesEnabled(!ctx.menu_settings.app_styles_enabled),
-        label: WRITE_FOR_THE_APP_LABEL,
-        checked: ctx.menu_settings.app_styles_enabled,
-        enabled: settings_editable,
-    });
-    items.push(TrayMenuItem::Check {
-        command: TrayCommand::SetSounds(!ctx.menu_settings.sounds),
-        label: PLAY_SOUNDS_LABEL,
-        checked: ctx.menu_settings.sounds,
-        enabled: settings_editable,
-    });
-    items.push(TrayMenuItem::Check {
-        command: TrayCommand::SetStartAtSignIn(!ctx.start_at_sign_in),
-        label: START_AT_SIGN_IN_LABEL,
-        checked: ctx.start_at_sign_in,
-        enabled: true,
     });
     items.push(TrayMenuItem::Action {
         command: TrayCommand::OpenLogFolder,
@@ -687,23 +661,38 @@ pub fn build_tray_menu(ctx: &TrayStatusContext) -> Vec<TrayMenuItem> {
     items
 }
 
-/// `menu` with the recent dictations part under its status line, set off from the actions below.
-pub fn tray_menu_with_recent(
+/// `menu` with the parts read as it opens: the recent dictations under the status line, set off
+/// from the actions below, and `settings` under Mode, above "Open log folder".
+pub fn tray_menu_as_it_opens(
     menu: &[TrayMenuItem],
     recent: Vec<TrayMenuItem>,
+    settings: Vec<TrayMenuItem>,
 ) -> Vec<TrayMenuItem> {
-    if recent.is_empty() {
-        return menu.to_vec();
-    }
     let under_status = menu
         .iter()
         .position(|item| matches!(item, TrayMenuItem::Separator))
         .map_or(menu.len(), |separator| separator + 1);
-    let mut items = Vec::with_capacity(menu.len() + recent.len() + 1);
+    let log_folder = menu
+        .iter()
+        .position(|item| {
+            matches!(
+                item,
+                TrayMenuItem::Action {
+                    command: TrayCommand::OpenLogFolder,
+                    ..
+                }
+            )
+        })
+        .unwrap_or(menu.len());
+    let mut items = Vec::with_capacity(menu.len() + recent.len() + settings.len() + 1);
     items.extend_from_slice(&menu[..under_status]);
-    items.extend(recent);
-    items.push(TrayMenuItem::Separator);
-    items.extend_from_slice(&menu[under_status..]);
+    if !recent.is_empty() {
+        items.extend(recent);
+        items.push(TrayMenuItem::Separator);
+    }
+    items.extend_from_slice(&menu[under_status..log_folder]);
+    items.extend(settings);
+    items.extend_from_slice(&menu[log_folder..]);
     items
 }
 
@@ -718,8 +707,6 @@ pub fn build_tray_snapshot(ctx: &TrayStatusContext) -> TraySnapshot {
     }
 }
 
-pub const START_AT_SIGN_IN_LABEL: &str = "Start Onset when I sign in";
-
 /// One registry value as stored: its type and its raw bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegValue {
@@ -727,7 +714,7 @@ pub struct RegValue {
     pub data: Vec<u8>,
 }
 
-/// The registry values behind "Start Onset when I sign in", all under `HKEY_CURRENT_USER`. Each
+/// The registry values behind the "Launch at login" setting, all under `HKEY_CURRENT_USER`. Each
 /// method acts on the one value name the implementation was made for.
 pub trait SignInRegistry {
     /// The value in the Run key, or `None` when the value or the key is missing.
@@ -929,7 +916,6 @@ mod tests {
             hotkey_error: None,
             last_error: None,
             bar_error: None,
-            start_at_sign_in: false,
             session_in_progress: false,
             menu_settings: MenuSettings::default(),
         }
@@ -959,7 +945,7 @@ mod tests {
     // 13. Second launch with a missing host window exits immediately instead of retrying until
     //     the shutting-down instance releases the mutex, or retries forever past the timeout.
     // 14. Windows hotkey label uses macOS names ("Option"/"Command") instead of Windows names.
-    // 15. "Start Onset when I sign in" shows checked for a Run value that starts another
+    // 15. The sign-in switch shows checked for a Run value that starts another
     //     Onset.exe, starts this one without quotes or with arguments, is not text, is cut short,
     //     or could not be read; or shows unchecked because the path differs only in case.
     // 16. Windows has the entry turned off in Startup apps and the item still shows checked, or a
@@ -967,8 +953,8 @@ mod tests {
     // 17. Choosing the item writes anything but REG_SZ "<full path>" with the quotes, writes when
     //     it should delete, reports a value that was already gone as a failure, or stays silent
     //     when the write or delete fails or when Windows will still not start Onset.
-    // 18. The item is missing, is not directly above "Open log folder", or its command does not
-    //     undo what its check mark said when the menu was built.
+    // 18. The Settings submenu is missing from an opened menu, or is not between Mode and
+    //     "Open log folder".
     // 19. A recent dictation's menu id is another item's, the status line's, or zero (which
     //     means nothing was chosen); an id maps back to another command; or an id past the
     //     listed dictations copies one.
@@ -981,17 +967,12 @@ mod tests {
             TrayCommand::StopDictation,
             TrayCommand::Pause,
             TrayCommand::Resume,
-            TrayCommand::SetAppStylesEnabled(true),
-            TrayCommand::SetAppStylesEnabled(false),
-            TrayCommand::SetSounds(true),
-            TrayCommand::SetSounds(false),
-            TrayCommand::SetStartAtSignIn(true),
-            TrayCommand::SetStartAtSignIn(false),
             TrayCommand::OpenLogFolder,
             TrayCommand::Quit,
         ];
         commands.extend((0..RECENT_COUNT).map(TrayCommand::CopyDictation));
         commands.extend((0..MAX_MENU_MODES).map(TrayCommand::SelectMode));
+        commands.extend((0..MAX_SETTING_CHANGES).map(TrayCommand::ChangeSetting));
         let ids: Vec<usize> = commands
             .iter()
             .map(|&command| tray_menu_id(command))
@@ -1014,120 +995,49 @@ mod tests {
         assert_eq!(tray_menu_command(last_recent + 1), None);
         let last_mode = tray_menu_id(TrayCommand::SelectMode(MAX_MENU_MODES - 1));
         assert_eq!(tray_menu_command(last_mode + 1), None);
+        let last_change = tray_menu_id(TrayCommand::ChangeSetting(MAX_SETTING_CHANGES - 1));
+        assert_eq!(tray_menu_command(last_change + 1), None);
+    }
+
+    fn mode_item(slot: usize, text: &str, selected: bool, enabled: bool) -> TrayMenuItem {
+        TrayMenuItem::Radio(TrayRadioItem {
+            command: TrayCommand::SelectMode(slot),
+            text: text.to_owned(),
+            selected,
+            enabled,
+        })
+    }
+
+    fn mode_submenu(selected: usize, enabled: bool) -> TrayMenuItem {
+        TrayMenuItem::Submenu {
+            label: "Mode".to_owned(),
+            enabled,
+            items: ["Casual", "Clean", "Professional", "Prompt"]
+                .into_iter()
+                .enumerate()
+                .map(|(slot, name)| mode_item(slot, name, slot == selected, enabled))
+                .collect(),
+        }
     }
 
     #[test]
-    fn mode_submenu_and_setting_switches_reflect_settings_and_disable_during_dictation() {
-        let menu = build_tray_menu(&base_ctx());
-        let mode_pos = menu
-            .iter()
-            .position(|item| {
-                matches!(
-                    item,
-                    TrayMenuItem::Submenu {
-                        label: MODE_SUBMENU_LABEL,
-                        ..
-                    }
-                )
-            })
-            .expect("Mode submenu is present");
-        assert_eq!(
-            menu[mode_pos],
-            TrayMenuItem::Submenu {
-                label: "Mode",
-                enabled: true,
-                items: vec![
-                    TrayRadioItem {
-                        command: TrayCommand::SelectMode(0),
-                        text: "Casual".to_owned(),
-                        selected: false,
-                        enabled: true,
-                    },
-                    TrayRadioItem {
-                        command: TrayCommand::SelectMode(1),
-                        text: "Clean".to_owned(),
-                        selected: true,
-                        enabled: true,
-                    },
-                    TrayRadioItem {
-                        command: TrayCommand::SelectMode(2),
-                        text: "Professional".to_owned(),
-                        selected: false,
-                        enabled: true,
-                    },
-                    TrayRadioItem {
-                        command: TrayCommand::SelectMode(3),
-                        text: "Prompt".to_owned(),
-                        selected: false,
-                        enabled: true,
-                    },
-                ],
-            }
-        );
-        assert_eq!(
-            menu[mode_pos + 1],
-            TrayMenuItem::Check {
-                command: TrayCommand::SetAppStylesEnabled(false),
-                label: "Write for the app",
-                checked: true,
-                enabled: true,
-            }
-        );
-        assert_eq!(
-            menu[mode_pos + 2],
-            TrayMenuItem::Check {
-                command: TrayCommand::SetSounds(false),
-                label: "Play sounds when recording starts and stops",
-                checked: true,
-                enabled: true,
-            }
-        );
-        assert_eq!(
-            menu[mode_pos + 3],
-            TrayMenuItem::Check {
-                command: TrayCommand::SetStartAtSignIn(true),
-                label: START_AT_SIGN_IN_LABEL,
-                checked: false,
-                enabled: true,
-            }
-        );
+    fn the_mode_submenu_follows_the_settings_and_is_disabled_during_a_dictation() {
+        assert!(build_tray_menu(&base_ctx()).contains(&mode_submenu(1, true)));
+        assert!(settings_editable(&base_ctx()));
 
-        // Flipped settings and paused state keep settings items enabled with updated marks.
-        let mut flipped = inflect_core::Settings {
-            mode: inflect_core::ModeId::prompt(),
-            sounds: false,
-            ..inflect_core::Settings::default()
-        };
-        flipped.app_styles.enabled = false;
-        let paused_menu = build_tray_menu(&TrayStatusContext {
+        let paused = TrayStatusContext {
             paused: true,
             hotkey_armed: false,
-            menu_settings: MenuSettings::from_settings(&flipped),
+            menu_settings: MenuSettings::from_settings(&inflect_core::Settings {
+                mode: inflect_core::ModeId::prompt(),
+                ..inflect_core::Settings::default()
+            }),
             ..base_ctx()
-        });
-        assert!(paused_menu.contains(&TrayMenuItem::Check {
-            command: TrayCommand::SetAppStylesEnabled(true),
-            label: "Write for the app",
-            checked: false,
-            enabled: true,
-        }));
-        assert!(paused_menu.contains(&TrayMenuItem::Check {
-            command: TrayCommand::SetSounds(true),
-            label: "Play sounds when recording starts and stops",
-            checked: false,
-            enabled: true,
-        }));
-        let Some(TrayMenuItem::Submenu { enabled, items, .. }) = paused_menu
-            .iter()
-            .find(|item| matches!(item, TrayMenuItem::Submenu { label: "Mode", .. }))
-        else {
-            panic!("missing Mode submenu while paused");
         };
-        assert!(*enabled);
-        assert!(items[3].selected && !items[1].selected);
+        assert!(build_tray_menu(&paused).contains(&mode_submenu(3, true)));
+        assert!(settings_editable(&paused));
 
-        // During a dictation, Mode and the two engine switches are disabled so no save can run
-        // on the engine thread mid-dictation.
+        // No save may run on the engine thread in the middle of a dictation.
         for ctx in [
             TrayStatusContext {
                 session_in_progress: true,
@@ -1145,34 +1055,11 @@ mod tests {
                 ..base_ctx()
             },
         ] {
-            let disabled = build_tray_menu(&ctx);
-            assert!(disabled.contains(&TrayMenuItem::Check {
-                command: TrayCommand::SetAppStylesEnabled(false),
-                label: "Write for the app",
-                checked: true,
-                enabled: false,
-            }));
-            assert!(disabled.contains(&TrayMenuItem::Check {
-                command: TrayCommand::SetSounds(false),
-                label: "Play sounds when recording starts and stops",
-                checked: true,
-                enabled: false,
-            }));
-            let Some(TrayMenuItem::Submenu { enabled, items, .. }) = disabled
-                .iter()
-                .find(|item| matches!(item, TrayMenuItem::Submenu { label: "Mode", .. }))
-            else {
-                panic!("missing Mode submenu");
-            };
-            assert!(!*enabled);
-            assert!(items.iter().all(|item| !item.enabled));
+            assert!(build_tray_menu(&ctx).contains(&mode_submenu(1, false)));
+            assert!(!settings_editable(&ctx));
         }
 
-        for cmd in [
-            TrayCommand::SelectMode(0),
-            TrayCommand::SetAppStylesEnabled(false),
-            TrayCommand::SetSounds(false),
-        ] {
+        for cmd in [TrayCommand::SelectMode(0), TrayCommand::ChangeSetting(0)] {
             assert_eq!(
                 decide_post_menu_focus(TrayTriggerSource::Pointer, Some(cmd), true, true),
                 PostMenuFocusAction::RestorePrevious
@@ -1181,23 +1068,58 @@ mod tests {
     }
 
     #[test]
-    fn the_recent_part_sits_under_the_status_line() {
-        let menu = build_tray_menu(&base_ctx());
+    fn an_opened_menu_has_the_recent_part_under_the_status_line_and_settings_under_mode() {
         let recent = vec![
             TrayMenuItem::Dictation {
                 command: TrayCommand::CopyDictation(0),
                 text: "Hello.\t9:03".to_owned(),
                 enabled: true,
             },
-            TrayMenuItem::Note("Your first dictation will appear here."),
+            TrayMenuItem::Note("Your first dictation will appear here.".to_owned()),
         ];
-        let items = tray_menu_with_recent(&menu, recent.clone());
-        assert_eq!(items[..2], menu[..2], "status line, then a separator");
-        assert_eq!(items[2..4], recent[..]);
-        assert_eq!(items[4], TrayMenuItem::Separator);
-        assert_eq!(items[5..], menu[2..]);
-
-        assert_eq!(tray_menu_with_recent(&menu, Vec::new()), menu);
+        let settings = vec![TrayMenuItem::Submenu {
+            label: "Settings".to_owned(),
+            enabled: true,
+            items: Vec::new(),
+        }];
+        let recording = TrayStatusContext {
+            engine_status: Some(EngineStatus::Recording {
+                trigger: RecordingTrigger::Hold,
+            }),
+            ..base_ctx()
+        };
+        let broken = TrayStatusContext {
+            engine_available: false,
+            logs_available: false,
+            startup_error: Some("settings.json is corrupt".to_owned()),
+            ..base_ctx()
+        };
+        for ctx in [base_ctx(), recording, broken] {
+            let menu = build_tray_menu(&ctx);
+            let items = tray_menu_as_it_opens(&menu, recent.clone(), settings.clone());
+            assert_eq!(items[..2], menu[..2], "status line, then a separator");
+            assert_eq!(items[2..4], recent[..]);
+            assert_eq!(items[4], TrayMenuItem::Separator);
+            let at = items
+                .iter()
+                .position(|item| *item == settings[0])
+                .expect("Settings is in every opened menu");
+            assert!(matches!(
+                &items[at - 1],
+                TrayMenuItem::Submenu { label, .. } if label == "Mode"
+            ));
+            assert!(matches!(
+                items[at + 1],
+                TrayMenuItem::Action {
+                    command: TrayCommand::OpenLogFolder,
+                    ..
+                }
+            ));
+            let mut rest = items[5..].to_vec();
+            rest.remove(at - 5);
+            assert_eq!(rest, menu[2..], "every other item keeps its place");
+            assert_eq!(tray_menu_as_it_opens(&menu, Vec::new(), Vec::new()), menu);
+        }
     }
 
     #[test]
@@ -1486,54 +1408,7 @@ mod tests {
                     label: "Pause Onset",
                     enabled: true,
                 },
-                TrayMenuItem::Submenu {
-                    label: "Mode",
-                    enabled: true,
-                    items: vec![
-                        TrayRadioItem {
-                            command: TrayCommand::SelectMode(0),
-                            text: "Casual".to_owned(),
-                            selected: false,
-                            enabled: true,
-                        },
-                        TrayRadioItem {
-                            command: TrayCommand::SelectMode(1),
-                            text: "Clean".to_owned(),
-                            selected: true,
-                            enabled: true,
-                        },
-                        TrayRadioItem {
-                            command: TrayCommand::SelectMode(2),
-                            text: "Professional".to_owned(),
-                            selected: false,
-                            enabled: true,
-                        },
-                        TrayRadioItem {
-                            command: TrayCommand::SelectMode(3),
-                            text: "Prompt".to_owned(),
-                            selected: false,
-                            enabled: true,
-                        },
-                    ],
-                },
-                TrayMenuItem::Check {
-                    command: TrayCommand::SetAppStylesEnabled(false),
-                    label: "Write for the app",
-                    checked: true,
-                    enabled: true,
-                },
-                TrayMenuItem::Check {
-                    command: TrayCommand::SetSounds(false),
-                    label: "Play sounds when recording starts and stops",
-                    checked: true,
-                    enabled: true,
-                },
-                TrayMenuItem::Check {
-                    command: TrayCommand::SetStartAtSignIn(true),
-                    label: "Start Onset when I sign in",
-                    checked: false,
-                    enabled: true,
-                },
+                mode_submenu(1, true),
                 TrayMenuItem::Action {
                     command: TrayCommand::OpenLogFolder,
                     label: "Open log folder",
@@ -1605,68 +1480,6 @@ mod tests {
             label: "Quit Onset",
             enabled: true,
         }));
-    }
-
-    #[test]
-    fn sign_in_item_sits_above_open_log_folder_and_offers_the_opposite_of_its_check_mark() {
-        let broken = TrayStatusContext {
-            engine_available: false,
-            logs_available: false,
-            startup_error: Some("settings.json is corrupt".to_owned()),
-            ..base_ctx()
-        };
-        let recording = TrayStatusContext {
-            engine_status: Some(EngineStatus::Recording {
-                trigger: RecordingTrigger::Hold,
-            }),
-            ..base_ctx()
-        };
-        for ctx in [base_ctx(), broken, recording] {
-            for on in [false, true] {
-                let menu = build_tray_menu(&TrayStatusContext {
-                    start_at_sign_in: on,
-                    ..ctx.clone()
-                });
-                let at = menu
-                    .iter()
-                    .position(|item| {
-                        matches!(
-                            item,
-                            TrayMenuItem::Check {
-                                label: START_AT_SIGN_IN_LABEL,
-                                ..
-                            }
-                        )
-                    })
-                    .expect("the sign-in item is in every menu");
-                assert_eq!(
-                    menu[at],
-                    TrayMenuItem::Check {
-                        command: TrayCommand::SetStartAtSignIn(!on),
-                        label: "Start Onset when I sign in",
-                        checked: on,
-                        enabled: true,
-                    }
-                );
-                assert!(matches!(
-                    menu[at + 1],
-                    TrayMenuItem::Action {
-                        command: TrayCommand::OpenLogFolder,
-                        ..
-                    }
-                ));
-            }
-        }
-        // Like Pause, the choice hands focus back to the app the user was in.
-        assert_eq!(
-            decide_post_menu_focus(
-                TrayTriggerSource::Pointer,
-                Some(TrayCommand::SetStartAtSignIn(true)),
-                true,
-                true,
-            ),
-            PostMenuFocusAction::RestorePrevious
-        );
     }
 
     const EXE: &str = r"C:\Users\Émile\AppData\Local\Programs\Onset\Onset.exe";

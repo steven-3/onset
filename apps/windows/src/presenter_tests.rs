@@ -1,6 +1,5 @@
 use super::*;
-use crate::settings_menu::{PLAY_SOUNDS_LABEL, WRITE_FOR_THE_APP_LABEL};
-use crate::tray_model::{START_AT_SIGN_IN_LABEL, TrayCommand, TrayMenuItem};
+use crate::tray_model::{TrayCommand, TrayMenuItem};
 use inflect_core::{AppContext, HistoryId, HistoryStatus, ModeId, ModelId, Settings, Timings};
 
 fn sample_entry(app: Option<AppContext>) -> HistoryEntry {
@@ -1200,70 +1199,6 @@ fn resuming_by_hand_leaves_a_newer_notice_alone() {
     );
 }
 
-fn sign_in_item(p: &AppPresenter) -> TrayMenuItem {
-    p.tray_snapshot()
-        .menu
-        .iter()
-        .find(|item| {
-            matches!(
-                item,
-                TrayMenuItem::Check {
-                    label: START_AT_SIGN_IN_LABEL,
-                    ..
-                }
-            )
-        })
-        .cloned()
-        .expect("the menu has the sign-in item")
-}
-
-#[test]
-fn the_menu_shows_the_sign_in_state_read_as_it_opens() {
-    let mut p = ready_presenter();
-    assert_eq!(
-        sign_in_item(&p),
-        TrayMenuItem::Check {
-            command: TrayCommand::SetStartAtSignIn(true),
-            label: "Start Onset when I sign in",
-            checked: false,
-            enabled: true,
-        }
-    );
-
-    for on in [true, false, true] {
-        let read = p.handle(AppEvent::StartAtSignInRead(on), Duration::from_secs(1));
-        assert_eq!(read.bar, BarAction::Unchanged);
-        assert!(read.timers.is_empty());
-        assert_eq!(
-            sign_in_item(&p),
-            TrayMenuItem::Check {
-                command: TrayCommand::SetStartAtSignIn(!on),
-                label: "Start Onset when I sign in",
-                checked: on,
-                enabled: true,
-            }
-        );
-        assert_eq!(p.tray_snapshot().status_label, "Ready");
-        assert_eq!(p.tray_snapshot().tooltip, "Onset · Ready");
-    }
-
-    // A failed change uses the notice for any failed action.
-    let failed = p.handle(
-        AppEvent::ActionError("Could not stop Onset from starting when you sign in".to_owned()),
-        Duration::from_secs(2),
-    );
-    assert_eq!(
-        failed.bar,
-        BarAction::Show(BarState::Error(
-            "Could not stop Onset from starting when you sign in".to_owned()
-        ))
-    );
-    assert_eq!(
-        p.tray_snapshot().status_label,
-        "Error: Could not stop Onset from starting when you sign in"
-    );
-}
-
 #[test]
 fn a_saved_or_delivered_dictation_asks_for_a_fresh_recent_list() {
     let mut p = ready_presenter();
@@ -1289,7 +1224,6 @@ fn a_saved_or_delivered_dictation_asks_for_a_fresh_recent_list() {
     for event in [
         AppEvent::StatusChanged(EngineStatus::Ready),
         AppEvent::AudioLevel { rms: 0.4 },
-        AppEvent::StartAtSignInRead(true),
         AppEvent::MenuSettingsRead {
             menu: MenuSettings::default(),
             paste_at_cursor: true,
@@ -1302,14 +1236,12 @@ fn a_saved_or_delivered_dictation_asks_for_a_fresh_recent_list() {
 }
 
 #[test]
-fn the_menu_reflects_read_settings_and_disables_them_during_a_dictation() {
+fn the_menu_takes_the_read_mode_and_settings_are_not_editable_during_a_dictation() {
     let mut p = ready_presenter();
-    let mut settings = Settings {
+    let settings = Settings {
         mode: ModeId::prompt(),
-        sounds: false,
         ..Settings::default()
     };
-    settings.app_styles.enabled = false;
 
     let read = p.handle(
         AppEvent::MenuSettingsRead {
@@ -1323,20 +1255,14 @@ fn the_menu_reflects_read_settings_and_disables_them_during_a_dictation() {
     assert!(!read.refresh_recent);
     assert_eq!(p.tray_snapshot().status_label, "Ready");
     assert_eq!(p.menu_settings().mode, ModeId::prompt());
-    assert!(p.tray_snapshot().menu.contains(&TrayMenuItem::Check {
-        command: TrayCommand::SetAppStylesEnabled(true),
-        label: WRITE_FOR_THE_APP_LABEL,
-        checked: false,
-        enabled: true,
-    }));
-    assert!(p.tray_snapshot().menu.contains(&TrayMenuItem::Check {
-        command: TrayCommand::SetSounds(true),
-        label: PLAY_SOUNDS_LABEL,
-        checked: false,
-        enabled: true,
-    }));
+    let mode_enabled = |p: &AppPresenter| {
+        p.tray_snapshot()
+            .menu
+            .iter()
+            .any(|item| matches!(item, TrayMenuItem::Submenu { enabled: true, .. }))
+    };
+    assert!(p.settings_editable() && mode_enabled(&p));
 
-    // Active dictation disables Mode and both setting switches across all in-progress phases.
     for status in [
         EngineStatus::Recording {
             trigger: RecordingTrigger::Hold,
@@ -1346,29 +1272,12 @@ fn the_menu_reflects_read_settings_and_disables_them_during_a_dictation() {
         EngineStatus::Delivering,
     ] {
         p.handle(AppEvent::StatusChanged(status), Duration::from_secs(2));
-        assert!(p.tray_snapshot().menu.contains(&TrayMenuItem::Check {
-            command: TrayCommand::SetAppStylesEnabled(true),
-            label: WRITE_FOR_THE_APP_LABEL,
-            checked: false,
-            enabled: false,
-        }));
-        assert!(p.tray_snapshot().menu.contains(&TrayMenuItem::Check {
-            command: TrayCommand::SetSounds(true),
-            label: PLAY_SOUNDS_LABEL,
-            checked: false,
-            enabled: false,
-        }));
+        assert!(!p.settings_editable() && !mode_enabled(&p));
     }
 
-    // Returning to Ready re-enables them.
     p.handle(
         AppEvent::StatusChanged(EngineStatus::Ready),
         Duration::from_secs(3),
     );
-    assert!(p.tray_snapshot().menu.contains(&TrayMenuItem::Check {
-        command: TrayCommand::SetAppStylesEnabled(true),
-        label: WRITE_FOR_THE_APP_LABEL,
-        checked: false,
-        enabled: true,
-    }));
+    assert!(p.settings_editable() && mode_enabled(&p));
 }

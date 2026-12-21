@@ -2,10 +2,10 @@
 
 mod draw;
 pub mod level;
+pub mod menu_reader;
 pub mod observer;
 pub mod presenter;
 pub mod recent;
-pub mod recent_reader;
 pub mod settings_menu;
 pub mod sounds;
 mod text;
@@ -74,6 +74,8 @@ pub struct Frame {
 
 #[cfg(windows)]
 mod app;
+#[cfg(windows)]
+mod menu_lists;
 #[cfg(windows)]
 mod process;
 #[cfg(windows)]

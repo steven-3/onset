@@ -1,6 +1,8 @@
 //! Resident Windows application shell (`Onset.exe`): message loop, tray host window,
 //! recording bar host, non-blocking shutdown on Quit and Windows session end.
 
+use crate::menu_lists::{Microphones, SpeechModels};
+use crate::menu_reader::{MenuReader, MenuSource};
 use crate::observer::{HostSignals, QueuedEvent, UiMailbox, WM_APP_OBSERVER, WindowObserver};
 use crate::presenter::{
     AppEvent, AppPresenter, BarAction, PresenterEffects, TimerAction, TimerId, user_error_message,
@@ -11,21 +13,23 @@ use crate::process::{
     open_folder_in_explorer, read_windows_themes, suppress_error_dialogs, to_wide,
 };
 use crate::recent::{RecentList, menu_read_wait, recent_menu_items, text_to_copy};
-use crate::recent_reader::RecentReader;
 use crate::recent_source::{EngineRecentSource, copy_to_clipboard};
-use crate::settings_menu::{MenuSettings, SettingChange, apply_setting_change};
+use crate::settings_menu::{
+    LAUNCH_AT_LOGIN_ID, ListRead, MenuLists, MenuSettings, SettingChange, SettingsState,
+    SettingsSubmenu, apply_setting_change,
+};
 use crate::shutdown::{NORMAL_QUIT_TIMEOUT, ShutdownBeginGuard, ShutdownController};
 use crate::sign_in::{CurrentUserRunValue, this_exe_path};
 use crate::sounds::SoundWorker;
 use crate::tray::{TrayIcon, WM_TRAY_CALLBACK, format_local_time, show_popup_menu};
 use crate::tray_model::{
     SHOW_EXISTING_MESSAGE_NAME, TRAY_WINDOW_CLASS, TrayCommand, TrayMenuTrigger,
-    classify_tray_trigger, set_start_at_sign_in, start_at_sign_in_checked, tray_menu_with_recent,
+    classify_tray_trigger, set_start_at_sign_in, start_at_sign_in_checked, tray_menu_as_it_opens,
     windows_hotkey_label,
 };
 use crate::win_sounds::spawn_windows_sound_worker;
 use crate::{BarState, RecordingBar, Theme};
-use inflect_core::{DataPaths, EngineObserver, HotkeyArmState, Settings};
+use inflect_core::{DataPaths, EngineObserver, HotkeyArmState, SettingValue, Settings};
 use inflect_engine::{Engine, LogMode};
 use std::collections::VecDeque;
 use std::io;
@@ -329,7 +333,11 @@ struct AppHost {
     /// The sound thread ends when this drops.
     _sound_worker: Option<SoundWorker>,
     /// Reads the menu's recent dictations. `None` without an engine.
-    recent: Option<RecentReader>,
+    recent: Option<MenuReader<RecentList>>,
+    microphones: Option<MenuReader<ListRead>>,
+    speech_models: Option<MenuReader<ListRead>>,
+    /// The engine's settings when it was last asked, for the menu during a dictation.
+    settings: Settings,
     logs_dir: Option<PathBuf>,
     presenter: AppPresenter,
     mailbox: Arc<UiMailbox>,
@@ -412,7 +420,7 @@ impl AppHost {
         if effects.refresh_recent
             && let Some(recent) = &self.recent
         {
-            recent.refresh();
+            recent.ask();
         }
     }
 
@@ -549,27 +557,32 @@ impl AppHost {
         // Read as the menu opens: setup, Settings or the user may have changed it since the last.
         let start_at_sign_in =
             start_at_sign_in_checked(&CurrentUserRunValue::onset(), this_exe_path().as_deref());
-        let now = self.origin.elapsed();
-        self.dispatch_event(AppEvent::StartAtSignInRead(start_at_sign_in), now);
-        // Read as the menu opens too, so a dictation saved a moment ago, or one another Onset
-        // process added or deleted, shows as it is. The menu keeps this list while it is open.
         let dictating = self.presenter.is_session_in_progress();
         // The engine's own settings, not the file's. During a dictation it is not asked: the items
         // are disabled and keep their last marks.
         if !dictating && let Some(settings) = self.engine.as_ref().map(Engine::settings) {
-            self.show_settings(&settings);
+            self.show_settings(settings);
         }
-        let shown_settings = self.presenter.menu_settings().clone();
-        let recent = self
-            .recent
-            .as_ref()
-            .map(|recent| recent.read_for_menu(menu_read_wait(dictating)));
+        let shown_modes = self.presenter.menu_settings().clone();
+        // Read as the menu opens too, so a dictation saved a moment ago, or one another Onset
+        // process added or deleted, shows as it is. The menu keeps its lists while it is open.
+        let (recent, lists) = self.read_lists(dictating);
+        let settings_menu = SettingsSubmenu::new(&SettingsState {
+            settings: &self.settings,
+            editable: self.presenter.settings_editable(),
+            start_at_sign_in,
+            lists: &lists,
+        });
         let chosen = {
             let _pending_guard = MenuPendingGuard(&self.tray_window);
             let recent_items = recent.as_ref().map_or_else(Vec::new, |list| {
                 recent_menu_items(list.as_ref(), dictating, &format_local_time)
             });
-            let items = tray_menu_with_recent(&self.presenter.tray_snapshot().menu, recent_items);
+            let items = tray_menu_as_it_opens(
+                &self.presenter.tray_snapshot().menu,
+                recent_items,
+                vec![settings_menu.item.clone()],
+            );
             show_popup_menu(self.tray_window.hwnd(), &items, trigger)
         };
         if chosen == Some(TrayCommand::Quit) {
@@ -596,17 +609,15 @@ impl AppHost {
             TrayCommand::Pause => self.pause(),
             TrayCommand::Resume => self.resume(),
             TrayCommand::SelectMode(slot) => {
-                if let Some(mode_id) = shown_settings.mode_id_at(slot) {
-                    self.change_setting(SettingChange::Mode(mode_id.clone()));
+                if let Some(mode_id) = shown_modes.mode_id_at(slot) {
+                    self.change_setting(&SettingChange::mode(mode_id.clone()));
                 }
             }
-            TrayCommand::SetAppStylesEnabled(enabled) => {
-                self.change_setting(SettingChange::AppStylesEnabled(enabled));
+            TrayCommand::ChangeSetting(slot) => {
+                if let Some(change) = settings_menu.change_at(slot) {
+                    self.change_setting(change);
+                }
             }
-            TrayCommand::SetSounds(enabled) => {
-                self.change_setting(SettingChange::Sounds(enabled));
-            }
-            TrayCommand::SetStartAtSignIn(enable) => self.change_start_at_sign_in(enable),
             TrayCommand::OpenLogFolder => {
                 self.open_log_folder();
                 // `ShellExecuteW` may pump messages; act on any signals recorded during it.
@@ -619,21 +630,53 @@ impl AppHost {
         }
     }
 
+    /// The recent dictations, when there is a reader of them, and the lists the settings choose
+    /// from. All are asked for at once and share one short wait. During a dictation nothing is
+    /// waited for, and neither the audio devices nor the models folder is read.
+    fn read_lists(&self, dictating: bool) -> (Option<Option<RecentList>>, MenuLists) {
+        let recent = self.recent.as_ref().map(|reader| (reader, reader.ask()));
+        let ask = |reader: &Option<MenuReader<ListRead>>| {
+            reader.as_ref().filter(|_| !dictating).map(MenuReader::ask)
+        };
+        let (microphones, speech_models) = (ask(&self.microphones), ask(&self.speech_models));
+        let deadline = Instant::now() + menu_read_wait(dictating);
+        let list = |reader: &Option<MenuReader<ListRead>>, ask| {
+            let reader = reader.as_ref()?;
+            match ask {
+                Some(ask) => reader.wait_for(ask, deadline),
+                None => reader.last(),
+            }
+        };
+        (
+            recent.map(|(reader, ask)| reader.wait_for(ask, deadline)),
+            MenuLists {
+                microphones: list(&self.microphones, microphones),
+                speech_models: list(&self.speech_models, speech_models),
+            },
+        )
+    }
+
     /// Puts what the menu and the confirmation after a dictation take from `settings` in place.
-    fn show_settings(&mut self, settings: &Settings) {
+    fn show_settings(&mut self, settings: Settings) {
         let now = self.origin.elapsed();
         self.dispatch_event(
             AppEvent::MenuSettingsRead {
-                menu: MenuSettings::from_settings(settings),
+                menu: MenuSettings::from_settings(&settings),
                 paste_at_cursor: settings.paste.paste_at_cursor,
             },
             now,
         );
+        self.settings = settings;
     }
 
     /// Changes one setting of the running engine, which saves it. Asked after the catch-up above:
-    /// when a dictation started while the menu was open, nothing changes.
-    fn change_setting(&mut self, change: SettingChange) {
+    /// when a dictation started while the menu was open, nothing changes. What a dictation uses,
+    /// such as the microphone or the model, changes from the next one on.
+    fn change_setting(&mut self, change: &SettingChange) {
+        if let (LAUNCH_AT_LOGIN_ID, SettingValue::Bool(on)) = (change.id, &change.value) {
+            self.change_start_at_sign_in(*on);
+            return;
+        }
         let Some(engine) = &self.engine else {
             return;
         };
@@ -642,7 +685,7 @@ impl AppHost {
                 if let Some(observer) = &self.observer {
                     observer.set_sounds_enabled(settings.sounds);
                 }
-                self.show_settings(&settings);
+                self.show_settings(settings);
             }
             Ok(None) => {}
             Err(err) => {
@@ -860,22 +903,20 @@ pub fn run() -> ExitCode {
     }
 }
 
-/// Starts reading the recent dictations, so the first menu need not wait for its first read.
-/// Without the thread the menu lists none, and dictation is not touched.
-fn start_recent_reader(engine: &Engine, logs_dir: Option<&Path>) -> Option<RecentReader> {
-    let source = EngineRecentSource {
-        engine: engine.clone(),
-    };
-    match RecentReader::spawn(source) {
-        Ok(recent) => {
-            recent.refresh();
-            Some(recent)
-        }
+/// Starts a thread that reads one of the menu's lists. Without it the menu says it has none, and
+/// dictation is not touched.
+fn start_reader<L: Clone + Send + 'static>(
+    thread_name: &str,
+    source: impl MenuSource<List = L>,
+    logs_dir: Option<&Path>,
+) -> Option<MenuReader<L>> {
+    match MenuReader::spawn(thread_name, source) {
+        Ok(reader) => Some(reader),
         Err(err) => {
             append_shell_log(
                 logs_dir,
-                "recent",
-                &format!("Could not start reading recent dictations: {err}"),
+                "menu",
+                &format!("Could not start {thread_name}: {err}"),
             );
             None
         }
@@ -887,8 +928,7 @@ enum StartupOutcome {
         engine: Engine,
         observer: Arc<WindowObserver>,
         sound_worker: Option<SoundWorker>,
-        menu_settings: MenuSettings,
-        paste_at_cursor: bool,
+        settings: Box<Settings>,
         hotkey_label: String,
         arm_result: Result<(), String>,
     },
@@ -923,8 +963,6 @@ fn run_inner(
             Ok(engine) => {
                 shutdown.set_engine(engine.clone());
                 let settings = engine.settings();
-                let menu_settings = MenuSettings::from_settings(&settings);
-                let paste_at_cursor = settings.paste.paste_at_cursor;
                 let hotkey_label = windows_hotkey_label(&settings.hotkey);
 
                 let sound_worker = match spawn_windows_sound_worker(logs_dir.clone()) {
@@ -969,8 +1007,7 @@ fn run_inner(
                     engine,
                     observer,
                     sound_worker,
-                    menu_settings,
-                    paste_at_cursor,
+                    settings: Box::new(settings),
                     hotkey_label,
                     arm_result,
                 }
@@ -1014,6 +1051,9 @@ fn run_inner(
         observer: None,
         _sound_worker: None,
         recent: None,
+        microphones: None,
+        speech_models: None,
+        settings: Settings::default(),
         logs_dir,
         presenter,
         mailbox: Arc::clone(&mailbox),
@@ -1033,29 +1073,33 @@ fn run_inner(
             engine,
             observer,
             sound_worker,
-            menu_settings,
-            paste_at_cursor,
+            settings,
             hotkey_label,
             arm_result,
         } => {
-            host.recent = start_recent_reader(&engine, host.logs_dir.as_deref());
+            let logs_dir = host.logs_dir.as_deref();
+            let source = EngineRecentSource {
+                engine: engine.clone(),
+            };
+            host.recent = start_reader("inflect-recent", source, logs_dir);
+            if let Some(recent) = &host.recent {
+                // So the first menu need not wait for its first read.
+                recent.ask();
+            }
+            host.microphones = start_reader("inflect-mics", Microphones, logs_dir);
+            let models = SpeechModels::new(engine.paths().clone());
+            host.speech_models = start_reader("inflect-models", models, logs_dir);
             host.observer = Some(observer);
             host._sound_worker = sound_worker;
             host.engine = Some(engine);
             host.dispatch_event(
                 AppEvent::EngineReady {
-                    paste_at_cursor,
+                    paste_at_cursor: settings.paste.paste_at_cursor,
                     hotkey_label,
                 },
                 origin.elapsed(),
             );
-            host.dispatch_event(
-                AppEvent::MenuSettingsRead {
-                    menu: menu_settings,
-                    paste_at_cursor,
-                },
-                origin.elapsed(),
-            );
+            host.show_settings(*settings);
             match arm_result {
                 Ok(()) => host.dispatch_event(AppEvent::HotkeyArmSucceeded, origin.elapsed()),
                 Err(msg) => host.dispatch_event(AppEvent::HotkeyArmFailed(msg), origin.elapsed()),

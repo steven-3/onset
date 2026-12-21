@@ -1,6 +1,8 @@
 use crate::level::LevelRateLimiter;
 use crate::settings_menu::MenuSettings;
-use crate::tray_model::{TrayConfirmation, TraySnapshot, TrayStatusContext, build_tray_snapshot};
+use crate::tray_model::{
+    TrayConfirmation, TraySnapshot, TrayStatusContext, build_tray_snapshot, settings_editable,
+};
 use crate::{BarState, Levels, Stage};
 use inflect_core::{EngineStatus, HistoryEntry, InflectError, PermissionKind, RecordingTrigger};
 use std::time::Duration;
@@ -113,8 +115,6 @@ pub enum AppEvent {
     BarFailed(String),
     BarRecovered,
     ShowExistingInstance,
-    /// The menu is opening and the registry says whether Onset starts at sign-in.
-    StartAtSignInRead(bool),
     /// The engine's settings at start-up, as the menu opens, or after a change made there.
     MenuSettingsRead {
         menu: MenuSettings,
@@ -184,9 +184,7 @@ pub struct AppPresenter {
     last_error: Option<String>,
     delivery_warning: Option<String>,
     bar_error: Option<String>,
-    /// Read from the registry each time the menu opens, never at start-up.
-    start_at_sign_in: bool,
-    /// Latest mode list, active mode, and toggles for the tray menu.
+    /// Latest mode list and active mode for the tray menu.
     menu_settings: MenuSettings,
 
     visible_bar: Option<BarState>,
@@ -227,7 +225,6 @@ impl AppPresenter {
             hotkey_error: None,
             last_error: None,
             bar_error: None,
-            start_at_sign_in: false,
             session_in_progress: false,
             menu_settings: MenuSettings::default(),
         };
@@ -246,7 +243,6 @@ impl AppPresenter {
             last_error: None,
             delivery_warning: None,
             bar_error: None,
-            start_at_sign_in: false,
             menu_settings: MenuSettings::default(),
             visible_bar: None,
             recording_trigger: None,
@@ -278,6 +274,11 @@ impl AppPresenter {
 
     pub fn menu_settings(&self) -> &MenuSettings {
         &self.menu_settings
+    }
+
+    /// Whether the menu may change the engine's settings now.
+    pub fn settings_editable(&self) -> bool {
+        settings_editable(&self.tray_context())
     }
 
     pub fn is_paused(&self) -> bool {
@@ -437,9 +438,6 @@ impl AppPresenter {
             AppEvent::ShowExistingInstance => {
                 self.handle_show_existing(&mut effects);
             }
-            AppEvent::StartAtSignInRead(on) => {
-                self.start_at_sign_in = on;
-            }
             AppEvent::MenuSettingsRead {
                 menu,
                 paste_at_cursor,
@@ -499,7 +497,6 @@ impl AppPresenter {
             hotkey_error: self.hotkey_error.clone(),
             last_error: self.last_error.clone(),
             bar_error: self.bar_error.clone(),
-            start_at_sign_in: self.start_at_sign_in,
             session_in_progress: self.is_session_in_progress(),
             menu_settings: self.menu_settings.clone(),
         }
