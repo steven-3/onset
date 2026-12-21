@@ -26,11 +26,11 @@ use windows_sys::Win32::UI::Shell::{
     Shell_NotifyIconGetRect, Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreateIconIndirect, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
-    GetForegroundWindow, GetSystemMetrics, HICON, HMENU, ICONINFO, IsWindow, MF_CHECKED,
-    MF_DISABLED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, PostMessageW, SM_CXSMICON,
-    SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_APP,
-    WM_NULL,
+    AppendMenuW, CheckMenuRadioItem, CreateIconIndirect, CreatePopupMenu, DestroyIcon, DestroyMenu,
+    GetCursorPos, GetForegroundWindow, GetSystemMetrics, HICON, HMENU, ICONINFO, IsWindow,
+    MF_BYPOSITION, MF_CHECKED, MF_DISABLED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
+    MF_UNCHECKED, PostMessageW, SM_CXSMICON, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_APP, WM_NULL,
 };
 
 pub const TRAY_ICON_ID: u32 = 1;
@@ -458,13 +458,64 @@ pub fn show_popup_menu(
                     AppendMenuW(menu.0, flags, tray_menu_id(*command), wide.as_ptr());
                 }
             }
+            TrayMenuItem::Submenu {
+                label,
+                enabled,
+                items,
+            } => {
+                // SAFETY: Creates a fresh popup submenu owned by `OwnedMenu` until attached.
+                let raw_sub = unsafe { CreatePopupMenu() };
+                if raw_sub.is_null() {
+                    continue;
+                }
+                let sub = OwnedMenu(raw_sub);
+                let mut selected_pos: Option<u32> = None;
+                for (pos, radio) in items.iter().enumerate() {
+                    let wide = to_wide(&radio.text);
+                    let flags = if radio.enabled {
+                        MF_STRING
+                    } else {
+                        MF_STRING | MF_DISABLED | MF_GRAYED
+                    };
+                    // SAFETY: Valid submenu handle and NUL-terminated UTF-16 string.
+                    unsafe {
+                        AppendMenuW(sub.0, flags, tray_menu_id(radio.command), wide.as_ptr());
+                    }
+                    if radio.selected {
+                        selected_pos = u32::try_from(pos).ok();
+                    }
+                }
+                if let (Some(pos), Ok(last)) =
+                    (selected_pos, u32::try_from(items.len().saturating_sub(1)))
+                    && !items.is_empty()
+                {
+                    // SAFETY: `sub.0` holds `items.len()` entries and `pos <= last`.
+                    unsafe {
+                        CheckMenuRadioItem(sub.0, 0, last, pos, MF_BYPOSITION);
+                    }
+                }
+                let wide = to_wide(label);
+                let mut flags = MF_POPUP | MF_STRING;
+                if !*enabled {
+                    flags |= MF_DISABLED | MF_GRAYED;
+                }
+                // SAFETY: Valid parent and child menu handles; on success the parent owns `sub.0`.
+                let attached = unsafe { AppendMenuW(menu.0, flags, sub.0 as usize, wide.as_ptr()) };
+                if attached != 0 {
+                    std::mem::forget(sub);
+                }
+            }
             TrayMenuItem::Check {
                 command,
                 label,
                 checked,
+                enabled,
             } => {
                 let wide = to_wide(label);
-                let flags = MF_STRING | if *checked { MF_CHECKED } else { MF_UNCHECKED };
+                let mut flags = MF_STRING | if *checked { MF_CHECKED } else { MF_UNCHECKED };
+                if !*enabled {
+                    flags |= MF_DISABLED | MF_GRAYED;
+                }
                 // SAFETY: Valid menu handle and NUL-terminated UTF-16 string.
                 unsafe {
                     AppendMenuW(menu.0, flags, tray_menu_id(*command), wide.as_ptr());

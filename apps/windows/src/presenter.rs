@@ -1,4 +1,5 @@
 use crate::level::LevelRateLimiter;
+use crate::settings_menu::MenuSettings;
 use crate::tray_model::{TrayConfirmation, TraySnapshot, TrayStatusContext, build_tray_snapshot};
 use crate::{BarState, Levels, Stage};
 use inflect_core::{EngineStatus, HistoryEntry, InflectError, PermissionKind, RecordingTrigger};
@@ -114,6 +115,11 @@ pub enum AppEvent {
     ShowExistingInstance,
     /// The menu is opening and the registry says whether Onset starts at sign-in.
     StartAtSignInRead(bool),
+    /// Settings were read at startup, as the menu opened, or right after a save.
+    MenuSettingsRead {
+        menu: MenuSettings,
+        paste_at_cursor: bool,
+    },
     TimerFired(TimerId),
     TimerSetupFailed(TimerId),
 }
@@ -180,6 +186,8 @@ pub struct AppPresenter {
     bar_error: Option<String>,
     /// Read from the registry each time the menu opens, never at start-up.
     start_at_sign_in: bool,
+    /// Latest mode list, active mode, and toggles for the tray menu.
+    menu_settings: MenuSettings,
 
     visible_bar: Option<BarState>,
     recording_trigger: Option<RecordingTrigger>,
@@ -220,6 +228,8 @@ impl AppPresenter {
             last_error: None,
             bar_error: None,
             start_at_sign_in: false,
+            session_in_progress: false,
+            menu_settings: MenuSettings::default(),
         };
         let last_tray = build_tray_snapshot(&initial_ctx);
         Self {
@@ -237,6 +247,7 @@ impl AppPresenter {
             delivery_warning: None,
             bar_error: None,
             start_at_sign_in: false,
+            menu_settings: MenuSettings::default(),
             visible_bar: None,
             recording_trigger: None,
             recording_started: None,
@@ -263,6 +274,10 @@ impl AppPresenter {
 
     pub fn tray_snapshot(&self) -> &TraySnapshot {
         &self.last_tray
+    }
+
+    pub fn menu_settings(&self) -> &MenuSettings {
+        &self.menu_settings
     }
 
     pub fn is_paused(&self) -> bool {
@@ -425,6 +440,13 @@ impl AppPresenter {
             AppEvent::StartAtSignInRead(on) => {
                 self.start_at_sign_in = on;
             }
+            AppEvent::MenuSettingsRead {
+                menu,
+                paste_at_cursor,
+            } => {
+                self.menu_settings = menu;
+                self.paste_at_cursor = paste_at_cursor;
+            }
             AppEvent::TimerFired(id) => {
                 let may_affect_tray = self.handle_timer(id, now, &mut effects);
                 if !may_affect_tray {
@@ -478,6 +500,8 @@ impl AppPresenter {
             last_error: self.last_error.clone(),
             bar_error: self.bar_error.clone(),
             start_at_sign_in: self.start_at_sign_in,
+            session_in_progress: self.is_session_in_progress(),
+            menu_settings: self.menu_settings.clone(),
         }
     }
 

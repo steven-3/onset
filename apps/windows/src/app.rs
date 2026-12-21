@@ -13,6 +13,7 @@ use crate::process::{
 use crate::recent::{RecentList, menu_read_wait, recent_menu_items, text_to_copy};
 use crate::recent_reader::RecentReader;
 use crate::recent_source::{EngineRecentSource, copy_to_clipboard};
+use crate::settings_menu::{MenuSettings, SettingChange, SettingsAccess, apply_setting_change};
 use crate::shutdown::{NORMAL_QUIT_TIMEOUT, ShutdownBeginGuard, ShutdownController};
 use crate::sign_in::{CurrentUserRunValue, this_exe_path};
 use crate::sounds::SoundWorker;
@@ -24,8 +25,8 @@ use crate::tray_model::{
 };
 use crate::win_sounds::spawn_windows_sound_worker;
 use crate::{BarState, RecordingBar, Theme};
-use inflect_core::{DataPaths, EngineObserver, HotkeyArmState};
-use inflect_engine::{Engine, LogMode};
+use inflect_core::{DataPaths, EngineObserver, HotkeyArmState, Settings};
+use inflect_engine::{Engine, LogMode, SettingsStore};
 use std::collections::VecDeque;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -315,6 +316,20 @@ unsafe extern "system" fn tray_wnd_proc(
     }
 }
 
+struct EngineSettingsAccess {
+    engine: Engine,
+}
+
+impl SettingsAccess for EngineSettingsAccess {
+    fn load_fresh(&self) -> inflect_core::Result<Settings> {
+        SettingsStore::new(self.engine.paths().settings_path()).load()
+    }
+
+    fn save(&self, settings: Settings) -> inflect_core::Result<()> {
+        self.engine.update_settings(settings)
+    }
+}
+
 struct AppHost {
     // Field drop order matters: `_shutdown_guard` runs first on unwind so the bar hides,
     // `NIM_DELETE` runs, and the mailbox closes while `tray_window` is still valid.
@@ -553,6 +568,10 @@ impl AppHost {
         // Read as the menu opens too, so a dictation saved a moment ago, or one another Onset
         // process added or deleted, shows as it is. The menu keeps this list while it is open.
         let dictating = self.presenter.is_session_in_progress();
+        if !dictating {
+            self.refresh_menu_settings_from_disk();
+        }
+        let shown_settings = self.presenter.menu_settings().clone();
         let recent = self
             .recent
             .as_ref()
@@ -588,6 +607,17 @@ impl AppHost {
             TrayCommand::StopDictation => self.handle_stop_clicked(),
             TrayCommand::Pause => self.pause(),
             TrayCommand::Resume => self.resume(),
+            TrayCommand::SelectMode(slot) => {
+                if let Some(mode_id) = shown_settings.mode_id_at(slot) {
+                    self.change_setting(SettingChange::Mode(mode_id.clone()));
+                }
+            }
+            TrayCommand::SetAppStylesEnabled(enabled) => {
+                self.change_setting(SettingChange::AppStylesEnabled(enabled));
+            }
+            TrayCommand::SetSounds(enabled) => {
+                self.change_setting(SettingChange::Sounds(enabled));
+            }
             TrayCommand::SetStartAtSignIn(enable) => self.change_start_at_sign_in(enable),
             TrayCommand::OpenLogFolder => {
                 self.open_log_folder();
@@ -598,6 +628,63 @@ impl AppHost {
                 self.copy_dictation(recent.flatten().as_ref(), slot)
             }
             TrayCommand::Quit => unreachable!("Quit returns before the catch-up drain"),
+        }
+    }
+
+    /// Reads `settings.json` directly so the Mode mark and check items reflect changes made by
+    /// the CLI without waiting on the engine actor. Skipped while a dictation is in progress.
+    fn refresh_menu_settings_from_disk(&mut self) {
+        let Some(engine) = &self.engine else {
+            return;
+        };
+        let Ok(fresh) = SettingsStore::new(engine.paths().settings_path()).load() else {
+            return;
+        };
+        if let Some(observer) = &self.observer {
+            observer.set_sounds_enabled(fresh.sounds);
+        }
+        let now = self.origin.elapsed();
+        self.dispatch_event(
+            AppEvent::MenuSettingsRead {
+                menu: MenuSettings::from_settings(&fresh),
+                paste_at_cursor: fresh.paste.paste_at_cursor,
+            },
+            now,
+        );
+    }
+
+    /// Saves one setting on top of the freshest settings from disk. Ignored if a dictation
+    /// started while the menu was open so no disk sync runs on the engine thread mid-dictation.
+    fn change_setting(&mut self, change: SettingChange) {
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        let access = EngineSettingsAccess { engine };
+        match apply_setting_change(&access, change, self.presenter.is_session_in_progress()) {
+            Ok(Some(saved)) => {
+                if let Some(observer) = &self.observer {
+                    observer.set_sounds_enabled(saved.sounds);
+                }
+                let now = self.origin.elapsed();
+                self.dispatch_event(
+                    AppEvent::MenuSettingsRead {
+                        menu: MenuSettings::from_settings(&saved),
+                        paste_at_cursor: saved.paste.paste_at_cursor,
+                    },
+                    now,
+                );
+            }
+            Ok(None) => {}
+            Err(err) => {
+                let msg = user_error_message(&err);
+                append_shell_log(
+                    self.logs_dir.as_deref(),
+                    "action",
+                    &format!("settings update failed: {msg}"),
+                );
+                let now = self.origin.elapsed();
+                self.dispatch_event(AppEvent::ActionError(msg), now);
+            }
         }
     }
 
@@ -833,6 +920,7 @@ enum StartupOutcome {
         engine: Engine,
         observer: Arc<WindowObserver>,
         sound_worker: Option<SoundWorker>,
+        menu_settings: MenuSettings,
         paste_at_cursor: bool,
         hotkey_label: String,
         arm_result: Result<(), String>,
@@ -868,6 +956,7 @@ fn run_inner(
             Ok(engine) => {
                 shutdown.set_engine(engine.clone());
                 let settings = engine.settings();
+                let menu_settings = MenuSettings::from_settings(&settings);
                 let paste_at_cursor = settings.paste.paste_at_cursor;
                 let hotkey_label = windows_hotkey_label(&settings.hotkey);
 
@@ -916,6 +1005,7 @@ fn run_inner(
                     engine,
                     observer,
                     sound_worker,
+                    menu_settings,
                     paste_at_cursor,
                     hotkey_label,
                     arm_result,
@@ -979,6 +1069,7 @@ fn run_inner(
             engine,
             observer,
             sound_worker,
+            menu_settings,
             paste_at_cursor,
             hotkey_label,
             arm_result,
@@ -991,6 +1082,13 @@ fn run_inner(
                 AppEvent::EngineReady {
                     paste_at_cursor,
                     hotkey_label,
+                },
+                origin.elapsed(),
+            );
+            host.dispatch_event(
+                AppEvent::MenuSettingsRead {
+                    menu: menu_settings,
+                    paste_at_cursor,
                 },
                 origin.elapsed(),
             );
