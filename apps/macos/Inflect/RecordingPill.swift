@@ -1,4 +1,5 @@
 import AppKit
+import InflectCore
 
 extension HistoryEntry {
     var destinationName: String? {
@@ -15,12 +16,10 @@ enum PillState: Equatable {
     enum Destination: Equatable {
         case app(String?), clipboard
         func title(style: Style?) -> String {
-            let confirmation = switch self {
-            case .app(let name?): "Inserted in " + name
-            case .app(nil): "Text inserted"
-            case .clipboard: "Copied to clipboard"
+            switch self {
+            case .app(let name): formatDeliveryConfirmation(pasted: true, appName: name, style: style)
+            case .clipboard: formatDeliveryConfirmation(pasted: false, appName: nil, style: style)
             }
-            return style.map { $0.name + " · " + confirmation } ?? confirmation
         }
     }
     case inserted(Destination, style: Style? = nil)
@@ -115,11 +114,11 @@ final class RecordingPill {
                     delivery = .pending
                 }
                 show(.listening(trigger, Self.mode(engine)))
-            case .transcribing: processing("Transcribing…")
-            case .polishing: processing("Rewriting…")
+            case .transcribing: processing(CoreCopy.statusTranscribing)
+            case .polishing: processing(CoreCopy.statusRewriting)
             case .delivering:
                 delivery = .delivering
-                processing(engine.settings.paste.pasteAtCursor ? "Inserting…" : "Copying…")
+                processing(engine.settings.paste.pasteAtCursor ? CoreCopy.statusInserting : CoreCopy.statusCopying)
             case .ready, .loadingModel:
                 // The Mac can report missing shortcut access as soon as delivery finishes.
                 if delivery == .delivering { delivery = .pending }

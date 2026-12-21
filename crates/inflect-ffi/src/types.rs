@@ -1922,6 +1922,27 @@ pub struct FfiSettingDescriptor {
     pub platforms: Vec<FfiSettingPlatform>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiSharedCopy {
+    pub status_ready: String,
+    pub status_paused: String,
+    pub status_listening: String,
+    pub status_listening_ellipsis: String,
+    pub status_transcribing: String,
+    pub status_rewriting: String,
+    pub status_inserting: String,
+    pub status_copying: String,
+    pub status_no_speech_model: String,
+    pub status_no_speech_model_selected: String,
+    pub confirm_text_inserted: String,
+    pub confirm_copied_to_clipboard: String,
+    pub history_status_not_pasted: String,
+    pub history_status_cancelled: String,
+    pub history_off: String,
+    pub history_empty_paste: String,
+    pub history_empty_copy: String,
+}
+
 impl From<SettingDescriptor> for FfiSettingDescriptor {
     fn from(value: SettingDescriptor) -> Self {
         Self {

@@ -1,6 +1,8 @@
 import Foundation
 import InflectCore
 
+nonisolated let CoreCopy: FfiSharedCopy = sharedCopy()
+
 nonisolated struct Identifier<Tag>: Hashable, ExpressibleByStringLiteral, Codable {
     let value: String
     init(_ value: String = UUID().uuidString) { self.value = value }
@@ -179,8 +181,8 @@ nonisolated enum HistoryStatus: Equatable, Codable {
     var label: String? {
         switch self {
         case .delivered: nil
-        case .notPasted: "Not pasted"
-        case .cancelled: "Cancelled"
+        case .notPasted: CoreCopy.historyStatusNotPasted
+        case .cancelled: CoreCopy.historyStatusCancelled
         }
     }
     var reason: String? {

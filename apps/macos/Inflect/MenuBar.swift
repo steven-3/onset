@@ -41,7 +41,7 @@ struct MenuPopover: View {
         if case .recording = store.status { return true }
         return false
     }
-    private var model: String { store.activeModel?.name ?? "No speech model selected" }
+    private var model: String { store.activeModel?.name ?? CoreCopy.statusNoSpeechModelSelected }
     private var mic: String { store.microphones.isEmpty ? "No microphone available" : store.currentMic }
 
     var body: some View {
@@ -200,7 +200,7 @@ struct MenuPopover: View {
         let sameMinute = entries.count == 2 && Calendar.current.isDate(entries[0].date, equalTo: entries[1].date, toGranularity: .minute)
         return VStack(spacing: 0) {
             HStack {
-                Text(store.settings.history.enabled ? "Recent" : "History is off").font(Type.body.weight(.semibold))
+                Text(store.settings.history.enabled ? "Recent" : CoreCopy.historyOff).font(Type.body.weight(.semibold))
                 Spacer()
                 if store.settings.history.enabled {
                     Button { open(.history) } label: {
@@ -212,7 +212,7 @@ struct MenuPopover: View {
                 }
             }.font(Type.small.weight(.medium)).frame(height: Space.setup)
             if store.settings.history.enabled && store.history.isEmpty {
-                Text(store.settings.paste.pasteAtCursor ? "Your first dictation will appear here." : "Dictations will be copied to the clipboard.")
+                Text(store.settings.paste.pasteAtCursor ? CoreCopy.historyEmptyPaste : CoreCopy.historyEmptyCopy)
                     .foregroundStyle(Onset.muted).frame(maxWidth: .infinity, minHeight: LayoutSize.target, alignment: .leading)
             } else if store.settings.history.enabled {
                 ForEach(entries) { entry in

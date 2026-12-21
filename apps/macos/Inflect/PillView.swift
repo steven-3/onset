@@ -134,7 +134,7 @@ final class PillView: NSView {
             case .saved(.deliveryFailed): "Not pasted · Saved in History"
             case .saved(.secureField): "Password field · Saved in History"
             case .permission(let kind): "\(kind.rawValue) is off"
-            case .noModel: "No speech model"
+            case .noModel: CoreCopy.statusNoSpeechModel
             case .error(let error): error
             }
         }

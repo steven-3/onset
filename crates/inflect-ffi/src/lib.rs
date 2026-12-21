@@ -6,8 +6,8 @@ pub use types::*;
 
 use inflect_core::{
     APP_BUNDLE_ID, AppStyles, AudioLevel, BuildInfo, DataPaths, DownloadProgress, EngineObserver,
-    EngineStatus, HistoryEntry, HistoryId, HotkeyBinding, InflectError, ModeId, ModelId,
-    PROVIDER_PRESETS, ProviderId, SecretRef, Settings, StyleChoice, UpdateSettings, VocabId,
+    EngineStatus, HistoryEntry, HistoryId, HotkeyBinding, InflectError, ModeId, ModeKind, ModelId,
+    PROVIDER_PRESETS, ProviderId, SecretRef, Settings, StyleChoice, UpdateSettings, VocabId, copy,
     get_setting as core_get_setting, set_setting as core_set_setting,
     setting_descriptors as core_setting_descriptors,
 };
@@ -577,4 +577,48 @@ pub fn set_setting_value(
     let mut core: Settings = settings.into();
     core_set_setting(&mut core, &id, value.into())?;
     Ok(core.into())
+}
+
+#[uniffi::export]
+pub fn shared_copy() -> FfiSharedCopy {
+    FfiSharedCopy {
+        status_ready: copy::STATUS_READY.to_owned(),
+        status_paused: copy::STATUS_PAUSED.to_owned(),
+        status_listening: copy::STATUS_LISTENING.to_owned(),
+        status_listening_ellipsis: copy::STATUS_LISTENING_ELLIPSIS.to_owned(),
+        status_transcribing: copy::STATUS_TRANSCRIBING.to_owned(),
+        status_rewriting: copy::STATUS_REWRITING.to_owned(),
+        status_inserting: copy::STATUS_INSERTING.to_owned(),
+        status_copying: copy::STATUS_COPYING.to_owned(),
+        status_no_speech_model: copy::STATUS_NO_SPEECH_MODEL.to_owned(),
+        status_no_speech_model_selected: copy::STATUS_NO_SPEECH_MODEL_SELECTED.to_owned(),
+        confirm_text_inserted: copy::CONFIRM_TEXT_INSERTED.to_owned(),
+        confirm_copied_to_clipboard: copy::CONFIRM_COPIED_TO_CLIPBOARD.to_owned(),
+        history_status_not_pasted: copy::HISTORY_STATUS_NOT_PASTED.to_owned(),
+        history_status_cancelled: copy::HISTORY_STATUS_CANCELLED.to_owned(),
+        history_off: copy::HISTORY_OFF.to_owned(),
+        history_empty_paste: copy::HISTORY_EMPTY_PASTE.to_owned(),
+        history_empty_copy: copy::HISTORY_EMPTY_COPY.to_owned(),
+    }
+}
+
+#[uniffi::export]
+pub fn mode_summary(kind: FfiModeKind) -> String {
+    let core: ModeKind = kind.into();
+    copy::mode_summary(&core).to_owned()
+}
+
+#[uniffi::export]
+pub fn mode_example(kind: FfiModeKind) -> Option<String> {
+    let core: ModeKind = kind.into();
+    copy::mode_example(&core).map(str::to_owned)
+}
+
+#[uniffi::export]
+pub fn format_delivery_confirmation(
+    pasted: bool,
+    app_name: Option<String>,
+    style: Option<FfiStyle>,
+) -> String {
+    copy::format_delivery_confirmation(pasted, app_name.as_deref(), style.map(Into::into))
 }

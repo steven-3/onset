@@ -1,5 +1,6 @@
 pub mod audio;
 pub mod build_info;
+pub mod copy;
 pub mod diagnostics;
 pub mod error;
 pub mod failure;

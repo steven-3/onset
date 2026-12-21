@@ -1,3 +1,4 @@
+import InflectCore
 import SwiftUI
 
 struct ModesPage: View {
@@ -66,26 +67,8 @@ struct ModesPage: View {
 
 extension Mode {
     var custom: Bool { if case .custom = kind { true } else { false } }
-    var summary: String {
-        switch kind {
-        case .raw: "Keeps fillers and false starts."
-        case .clean: "Removes fillers and false starts."
-        case .professional: "Corrects grammar and punctuation."
-        case .casual: "Reads like a text message."
-        case .prompt: "Turns speech into a direct request for an AI assistant."
-        case .custom(let instructions): instructions
-        }
-    }
-    var example: String? {
-        switch kind {
-        case .raw: "um can we like move the meeting to two PM"
-        case .clean: "Can we move the meeting to 2 PM?"
-        case .professional: "Could we move the meeting to 2 PM?"
-        case .casual: "can we move the meeting to 2 PM?"
-        case .prompt: "Move the meeting to 2 PM."
-        case .custom: nil
-        }
-    }
+    var summary: String { modeSummary(kind: kind) }
+    var example: String? { modeExample(kind: kind) }
 }
 
 private struct ModeEditor: View {

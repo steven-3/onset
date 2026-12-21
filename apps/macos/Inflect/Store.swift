@@ -75,7 +75,7 @@ enum Correction: Equatable {
         }
     }
     var availability: String {
-        if paused { return "Paused" }
+        if paused { return CoreCopy.statusPaused }
         return status.label
     }
     func modeName(_ id: ModeId) -> String {
@@ -340,10 +340,10 @@ enum Correction: Equatable {
 extension EngineStatus {
     var label: String {
         switch self {
-        case .ready: return "Ready"
+        case .ready: return CoreCopy.statusReady
         case .noModel: return "No model"
         case .needsPermission: return "Needs access"
-        case .recording: return "Listening"
+        case .recording: return CoreCopy.statusListening
         default: return "Working"
         }
     }
