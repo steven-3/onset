@@ -737,6 +737,8 @@ struct FakeFrontApp {
     lookup_started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
     /// A lookup found a password field.
     saw_secure: Arc<AtomicBool>,
+    /// Lookups that have ended.
+    lookups: Arc<AtomicUsize>,
 }
 
 impl FakeFrontApp {
@@ -751,6 +753,7 @@ impl FakeFrontApp {
             lookup_gate: Arc::new(Mutex::new(None)),
             lookup_started: Arc::new(Mutex::new(None)),
             saw_secure: Arc::new(AtomicBool::new(false)),
+            lookups: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -767,6 +770,16 @@ impl FakeFrontApp {
     fn set_secure(&self, secure: bool) {
         if let Some(ctx) = self.ctx.lock().unwrap().as_mut() {
             ctx.is_secure_field = secure;
+        }
+    }
+
+    /// Waits for the two lookups at the first key down: the one that only warms up, and the one
+    /// that counts. A late one would be taken for the look at release.
+    fn wait_for_the_lookups_at_key_down(&self) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while self.lookups.load(Ordering::SeqCst) < 2 {
+            assert!(Instant::now() < deadline, "no lookups at key down");
+            std::thread::sleep(Duration::from_millis(2));
         }
     }
 
@@ -795,6 +808,7 @@ impl FrontApp for FakeFrontApp {
         if ctx.as_ref().is_some_and(|ctx| ctx.is_secure_field) {
             self.saw_secure.store(true, Ordering::SeqCst);
         }
+        self.lookups.fetch_add(1, Ordering::SeqCst);
         Ok(ctx)
     }
 }
@@ -3039,6 +3053,7 @@ fn a_dictation_released_over_a_password_field_stays_out_of_sight_when_focus_move
         assert!(wait_count(&rig, 1, is_level));
         let held = Gate::closed();
         *rig.stt.finish_gate.lock().unwrap() = Some(held.clone());
+        rig.front_app.wait_for_the_lookups_at_key_down();
         rig.front_app.set_secure(true);
         rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
         // The transcription is held. The look at release finds the password field, then focus
