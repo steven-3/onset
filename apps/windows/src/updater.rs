@@ -470,6 +470,8 @@ mod tests {
 
         fn install(&self, staged: &StagedUpdate) -> NotInstalled {
             self.note(format!("install {}", staged.version));
+            let answers = self.network.0.lock().unwrap();
+            drop(self.network.1.wait_while(answers, |answers| !*answers));
             let next = self.calls.0.lock().unwrap().installs.pop_front();
             next.expect("an install was expected")
         }
@@ -566,8 +568,10 @@ mod tests {
             ["clean up", "check stable", "download 0.2.0", "log"]
         );
 
+        work.set_network(false);
         assert!(updater.restart_to_update());
         assert!(!updater.restart_to_update(), "it installs once");
+        work.set_network(true);
         work.wait_for("install ended", 1);
         assert_eq!(updater.state(), ready("0.2.0", Some(SETUP_FAILED)));
         assert_eq!(work.log()[4..], ["install 0.2.0", "install ended"]);
