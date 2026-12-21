@@ -36,6 +36,9 @@ pub(crate) enum EngineMsg {
     Stop {
         reply: Reply<Result<()>>,
     },
+    StopIfNothingWaits {
+        reply: Reply<Result<bool>>,
+    },
     EnsureHotkeyActive {
         reply: Reply<Result<()>>,
     },

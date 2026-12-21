@@ -574,6 +574,9 @@ impl EngineActor {
                 let res = self.stop_hotkey_and_cancel();
                 let _ = reply.send(res);
             }
+            EngineMsg::StopIfNothingWaits { reply } => {
+                let _ = reply.send(self.stop_if_nothing_waits());
+            }
             EngineMsg::EnsureHotkeyActive { reply } => {
                 let _ = reply.send(self.ensure_hotkey_active());
             }

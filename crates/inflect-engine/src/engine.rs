@@ -158,6 +158,13 @@ impl Engine {
         self.call_res(|reply| EngineMsg::Stop { reply })
     }
 
+    /// Stops the shortcut, as [`Engine::stop`] does, but only when no dictation is in progress and
+    /// none still waits to be transcribed or saved. Returns whether it did. After `true` no new
+    /// dictation starts, so the app can be closed without losing one.
+    pub fn stop_if_nothing_waits(&self) -> Result<bool> {
+        self.call_res(|reply| EngineMsg::StopIfNothingWaits { reply })
+    }
+
     pub fn ensure_hotkey_active(&self) -> Result<()> {
         self.call_res(|reply| EngineMsg::EnsureHotkeyActive { reply })
     }

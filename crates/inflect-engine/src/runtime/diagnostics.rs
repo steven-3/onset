@@ -206,6 +206,19 @@ impl EngineActor {
         Ok(())
     }
 
+    pub(super) fn stop_if_nothing_waits(&mut self) -> Result<bool> {
+        if self.session != SessionState::Idle
+            || self.active_capture.is_some()
+            || !self.cancelled_in_flight.is_empty()
+            || self.kept.has_unsaved()
+            || self.history.has_unsaved()
+        {
+            return Ok(false);
+        }
+        self.stop_hotkey_and_cancel()?;
+        Ok(true)
+    }
+
     pub(super) fn ensure_hotkey_active(&mut self) -> Result<()> {
         self.maybe_log_readiness_change();
         if !self.hotkey_started {

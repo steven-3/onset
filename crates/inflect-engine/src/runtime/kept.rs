@@ -108,6 +108,8 @@ struct KeptState {
     running: bool,
     /// The job the worker holds is audio, which needs the recognizer.
     running_audio: bool,
+    /// Finished entries sent to the engine that it has not handed to History yet.
+    ready: usize,
     quitting: bool,
     exited: bool,
 }
@@ -225,6 +227,18 @@ impl KeptWorker {
     pub(super) fn is_busy(&self) -> bool {
         let state = self.shared.lock();
         state.running || !state.jobs.is_empty()
+    }
+
+    /// A cancelled dictation has not reached History's thread yet.
+    pub(super) fn has_unsaved(&self) -> bool {
+        let state = self.shared.lock();
+        state.running || !state.jobs.is_empty() || state.ready > 0
+    }
+
+    /// The engine took a finished entry.
+    fn taken(&self) {
+        let mut state = self.shared.lock();
+        state.ready = state.ready.saturating_sub(1);
     }
 
     pub(super) fn generation(&self) -> u64 {
@@ -357,6 +371,7 @@ impl Worker {
             let current = generation == state.generation && !state.quitting;
             match heard {
                 Heard::Kept(entry) if current => {
+                    state.ready += 1;
                     let _ = self.engine_tx.send(EngineMsg::KeptReady {
                         entry: Box::new(entry),
                         generation,
@@ -635,6 +650,7 @@ impl super::EngineActor {
     }
 
     pub(super) fn kept_ready(&mut self, entry: HistoryEntry, generation: u64) {
+        self.kept.taken();
         if generation == self.kept.generation() && self.settings.history.enabled {
             self.keep_in_history(entry);
         }

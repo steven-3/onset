@@ -16,7 +16,8 @@ use inflect_core::{
 };
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -54,6 +55,7 @@ pub(super) struct HistoryWorker {
     tx: Option<mpsc::Sender<HistoryCmd>>,
     handle: Option<JoinHandle<()>>,
     done: mpsc::Receiver<()>,
+    not_saved: Arc<AtomicUsize>,
 }
 
 impl HistoryWorker {
@@ -66,6 +68,8 @@ impl HistoryWorker {
     ) -> Result<Self> {
         let (tx, rx) = mpsc::channel();
         let (done_tx, done) = mpsc::channel();
+        let not_saved = Arc::new(AtomicUsize::new(0));
+        let keeper_not_saved = not_saved.clone();
         let handle = thread::Builder::new()
             .name("inflect-history".to_owned())
             .spawn(move || {
@@ -73,6 +77,7 @@ impl HistoryWorker {
                     store,
                     policy,
                     unsaved: VecDeque::new(),
+                    not_saved: keeper_not_saved,
                     next_expiry: None,
                     engine_tx,
                     log,
@@ -88,13 +93,23 @@ impl HistoryWorker {
             tx: Some(tx),
             handle: Some(handle),
             done,
+            not_saved,
         })
     }
 
     pub(super) fn send(&self, cmd: HistoryCmd) {
         if let Some(tx) = &self.tx {
+            if matches!(cmd, HistoryCmd::Save(_)) {
+                self.not_saved.fetch_add(1, Ordering::SeqCst);
+            }
             let _ = tx.send(cmd);
         }
+    }
+
+    /// Whether a dictation handed over is not on the disk yet: its save has not run, or failed
+    /// and is tried again.
+    pub(super) fn has_unsaved(&self) -> bool {
+        self.not_saved.load(Ordering::SeqCst) > 0
     }
 
     /// Lets the thread finish what it was handed, for a bounded time.
@@ -112,6 +127,8 @@ struct Keeper {
     store: HistoryStore,
     policy: HistoryPolicy,
     unsaved: VecDeque<HistoryEntry>,
+    /// Saves handed over that have not landed and were not given up, `unsaved` included.
+    not_saved: Arc<AtomicUsize>,
     /// When the oldest entry kept passes the retention window.
     next_expiry: Option<u64>,
     engine_tx: mpsc::Sender<EngineMsg>,
@@ -186,15 +203,13 @@ impl Keeper {
                 let _ = reply.send(self.store.delete(&id));
             }
             HistoryCmd::Clear { reply } => {
-                self.unsaved.clear();
-                self.retry_at = None;
+                self.give_up_unsaved();
                 let _ = reply.send(self.store.clear());
             }
             HistoryCmd::Policy(policy) => {
                 let old = std::mem::replace(&mut self.policy, policy);
                 if !self.policy.enabled {
-                    self.unsaved.clear();
-                    self.retry_at = None;
+                    self.give_up_unsaved();
                 }
                 self.tidy(old);
                 self.tidy(self.policy);
@@ -209,6 +224,7 @@ impl Keeper {
         self.retry_unsaved();
         match self.store.append(&entry, &self.policy) {
             Ok(saved) => {
+                self.not_saved.fetch_sub(1, Ordering::SeqCst);
                 self.arm_expiry(&entry, saved);
                 self.report(entry, Ok(saved));
                 let expired = self.next_expiry.is_some_and(|at| at <= epoch_ms());
@@ -219,6 +235,7 @@ impl Keeper {
             Err(err) => {
                 if self.unsaved.len() == MAX_UNSAVED {
                     self.unsaved.pop_front();
+                    self.not_saved.fetch_sub(1, Ordering::SeqCst);
                 }
                 self.unsaved.push_back(entry.clone());
                 self.report(entry, Err(err));
@@ -229,6 +246,14 @@ impl Keeper {
         }
     }
 
+    /// Forgets the saves that failed, as History was cleared or turned off.
+    fn give_up_unsaved(&mut self) {
+        self.not_saved
+            .fetch_sub(self.unsaved.len(), Ordering::SeqCst);
+        self.unsaved.clear();
+        self.retry_at = None;
+    }
+
     /// Saves again what failed before, oldest first, until one fails.
     fn retry_unsaved(&mut self) {
         while let Some(earlier) = self.unsaved.front() {
@@ -236,6 +261,7 @@ impl Keeper {
                 return;
             };
             let earlier = self.unsaved.pop_front().expect("unsaved entry");
+            self.not_saved.fetch_sub(1, Ordering::SeqCst);
             self.arm_expiry(&earlier, saved);
             self.report(earlier, Ok(saved));
         }
@@ -366,6 +392,7 @@ mod tests {
             store,
             policy,
             unsaved: VecDeque::new(),
+            not_saved: Arc::new(AtomicUsize::new(0)),
             next_expiry: None,
             engine_tx,
             log: LogSender::noop(),

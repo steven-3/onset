@@ -2042,6 +2042,94 @@ fn the_model_stays_loaded_for_cancelled_audio_and_unloads_once_it_is_kept() {
     assert!(!rig.engine.is_model_loaded());
 }
 
+// `stop_if_nothing_waits` lets an update close the app. Failure modes covered:
+// 1. It stops the shortcut, or cancels, during a dictation.
+// 2. It says nothing waits while cancelled audio is with the recognizer.
+// 3. It says nothing waits while a dictation History could not save is held in memory only.
+// 4. With nothing waiting it leaves the shortcut on, so a dictation can start behind it.
+
+#[test]
+fn stopping_only_when_nothing_waits_leaves_a_dictation_alone() {
+    let rig = Rig::new("stop-idle-recording", "um still recording");
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+
+    assert!(!rig.engine.stop_if_nothing_waits().unwrap());
+    assert!(rig.hotkey.started.load(Ordering::SeqCst));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| {
+        matches!(e, ObservedEvent::Finished(h) if h.final_text == "Still recording")
+    }));
+    assert_eq!(count(&rig, is_saved), 0, "the dictation was cancelled");
+}
+
+#[test]
+fn stopping_only_when_nothing_waits_waits_for_cancelled_audio_to_be_saved() {
+    let rig = Rig::new("stop-idle-kept", "um kept first");
+    rig.stt.turns.hold();
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.engine.cancel_dictation().unwrap();
+    assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
+
+    assert!(!rig.engine.stop_if_nothing_waits().unwrap());
+    assert!(rig.hotkey.started.load(Ordering::SeqCst));
+
+    // Asked over and over, it agrees only once the words are on the disk.
+    rig.stt.turns.let_go();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !rig.engine.stop_if_nothing_waits().unwrap() {
+        assert!(Instant::now() < deadline, "it never agreed to stop");
+        std::thread::yield_now();
+    }
+    let on_disk = fs::read_to_string(rig.engine.paths().history_path()).unwrap();
+    assert!(on_disk.contains("Kept first"), "{on_disk}");
+    assert!(!rig.hotkey.started.load(Ordering::SeqCst));
+}
+
+#[cfg(unix)]
+#[test]
+fn stopping_only_when_nothing_waits_counts_a_dictation_history_could_not_save() {
+    use std::os::unix::fs::PermissionsExt;
+    let rig = Rig::new("stop-idle-unsaved", "unheard");
+    rig.stt.say(0.3, "um first");
+    rig.stt.say(0.4, "um second");
+    rig.stt.say(0.5, "um third");
+    dictate(&rig, voice(3_200, 0.3), "First");
+    assert_eq!(saved_texts(&rig), ["First"]);
+    let file = rig.engine.paths().history_path();
+    let writable = |on: bool| {
+        let mode = if on { 0o600 } else { 0o400 };
+        fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    writable(false);
+    dictate(&rig, voice(3_200, 0.4), "Second");
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Error(_)
+    )));
+
+    assert!(!rig.engine.stop_if_nothing_waits().unwrap());
+    assert!(rig.hotkey.started.load(Ordering::SeqCst));
+
+    // The next save brings the earlier one along.
+    writable(true);
+    dictate(&rig, voice(3_200, 0.5), "Third");
+    assert_eq!(saved_texts(&rig), ["First", "Second", "Third"]);
+    assert!(rig.engine.stop_if_nothing_waits().unwrap());
+}
+
+#[test]
+fn stopping_when_nothing_waits_turns_the_shortcut_off_and_start_turns_it_back_on() {
+    let rig = Rig::new("stop-idle", "um again");
+    assert!(rig.engine.stop_if_nothing_waits().unwrap());
+    assert!(!rig.hotkey.started.load(Ordering::SeqCst));
+    rig.engine.start().unwrap();
+    dictate(&rig, speech_samples(3_200), "Again");
+}
+
 #[test]
 fn turning_history_off_stops_the_work_on_cancelled_audio() {
     let rig = Rig::new("kept-history-off", "um never kept");
