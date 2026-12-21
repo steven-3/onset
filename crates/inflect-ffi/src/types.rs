@@ -319,6 +319,21 @@ impl From<StagedUpdate> for FfiStagedUpdate {
     }
 }
 
+impl From<FfiStagedUpdate> for StagedUpdate {
+    fn from(value: FfiStagedUpdate) -> Self {
+        Self {
+            channel: value.channel.into(),
+            version: value.version,
+            build: value.build,
+            commit: value.commit,
+            notes_url: value.notes_url,
+            asset_path: PathBuf::from(value.asset_path),
+            size: value.size,
+            sha256: value.sha256,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum FfiRecordingTrigger {
     Hold,

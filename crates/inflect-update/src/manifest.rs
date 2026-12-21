@@ -146,8 +146,12 @@ pub(crate) fn validate_sha256_hex(hex: &str) -> Result<String> {
 }
 
 pub(crate) fn extract_asset_filename(url: &str) -> Result<String> {
-    let without_query = url.split(['?', '#']).next().unwrap_or(url);
-    let name = without_query.rsplit('/').next().unwrap_or("");
+    let parsed =
+        url::Url::parse(url).map_err(|_| UpdateError::DisallowedAssetUrl(url.to_owned()))?;
+    let name = parsed
+        .path_segments()
+        .and_then(|mut s| s.next_back())
+        .unwrap_or("");
     if name.is_empty()
         || name == "."
         || name == ".."
@@ -162,7 +166,7 @@ pub(crate) fn extract_asset_filename(url: &str) -> Result<String> {
 
 pub(crate) fn safe_notes_url(notes_url: &str) -> String {
     let trimmed = notes_url.trim();
-    if trimmed.starts_with("https://github.com/steven-3/onset/") {
+    if crate::check::is_safe_repo_url(trimmed) {
         trimmed.to_owned()
     } else {
         REPO_RELEASES_URL.to_owned()

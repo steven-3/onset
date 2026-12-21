@@ -500,6 +500,12 @@ pub fn download_update(
 }
 
 #[uniffi::export]
+pub fn verify_staged_update(staged: FfiStagedUpdate) -> Result<(), FfiError> {
+    inflect_update::verify_staged(&staged.into())?;
+    Ok(())
+}
+
+#[uniffi::export]
 pub fn app_bundle_id() -> String {
     APP_BUNDLE_ID.to_owned()
 }

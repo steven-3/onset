@@ -11,12 +11,33 @@ use inflect_core::{BuildInfo, UpdateChannel};
 use std::env;
 use std::fs;
 use std::io::Read as _;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 use std::time::Duration;
+use url::{Host, Url};
 
 const MAX_MANIFEST_BYTES: usize = 256 * 1024;
 const MAX_SIG_BYTES: usize = 1024;
 pub(crate) const MAX_REDIRECTS: usize = 5;
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RequestTimeouts {
+    pub connect: Duration,
+    pub recv_response: Duration,
+    pub manifest_recv_body: Duration,
+    pub asset_per_read: Duration,
+}
+
+impl Default for RequestTimeouts {
+    fn default() -> Self {
+        Self {
+            connect: Duration::from_secs(15),
+            recv_response: Duration::from_secs(30),
+            manifest_recv_body: Duration::from_secs(30),
+            asset_per_read: Duration::from_secs(30),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AvailableUpdate {
@@ -54,12 +75,14 @@ pub struct UpdatePolicy {
     feed_override: Option<String>,
     allowed_asset_prefix: String,
     uses_test_key: bool,
+    timeouts: RequestTimeouts,
 }
 
 impl UpdatePolicy {
     /// Production policy using the compiled-in key and strict GitHub asset prefix.
-    /// Reads `ONSET_UPDATE_FEED_URL` if set, accepting only loopback HTTP or `file://`
-    /// while keeping `ALLOWED_ASSET_URL_PREFIX` strictly enforced.
+    /// Reads `ONSET_UPDATE_FEED_URL` if set, accepting only parsed `file://` or loopback HTTP
+    /// (`127.0.0.1`, `[::1]`, `localhost`) with no userinfo, while keeping
+    /// `ALLOWED_ASSET_URL_PREFIX` strictly enforced.
     pub fn production() -> Result<Self> {
         let feed_override = env::var(UPDATE_FEED_OVERRIDE_ENV)
             .ok()
@@ -78,6 +101,7 @@ impl UpdatePolicy {
             feed_override,
             allowed_asset_prefix: ALLOWED_ASSET_URL_PREFIX.to_owned(),
             uses_test_key: false,
+            timeouts: RequestTimeouts::default(),
         })
     }
 
@@ -94,7 +118,14 @@ impl UpdatePolicy {
             feed_override: Some(feed_base),
             allowed_asset_prefix,
             uses_test_key: true,
+            timeouts: RequestTimeouts::default(),
         }
+    }
+
+    #[cfg(any(test, feature = "test-keys"))]
+    pub fn with_asset_per_read_timeout(mut self, timeout: Duration) -> Self {
+        self.timeouts.asset_per_read = timeout;
+        self
     }
 
     pub fn verifying_key(&self) -> &VerifyingKey {
@@ -103,6 +134,10 @@ impl UpdatePolicy {
 
     pub fn allowed_asset_prefix(&self) -> &str {
         &self.allowed_asset_prefix
+    }
+
+    pub(crate) fn timeouts(&self) -> RequestTimeouts {
+        self.timeouts
     }
 
     pub fn feed_url(&self, channel: UpdateChannel) -> String {
@@ -117,17 +152,47 @@ impl UpdatePolicy {
 
     pub fn validate_asset_url(&self, url: &str) -> Result<String> {
         let trimmed = url.trim();
-        let required_prefix = if self.uses_test_key {
-            self.allowed_asset_prefix.as_str()
+        let parsed = parse_strict_url(trimmed)
+            .ok_or_else(|| UpdateError::DisallowedAssetUrl(trimmed.to_owned()))?;
+        if parsed.query().is_some() || parsed.fragment().is_some() {
+            return Err(UpdateError::DisallowedAssetUrl(trimmed.to_owned()));
+        }
+
+        if self.uses_test_key {
+            let prefix = parse_strict_url(self.allowed_asset_prefix.trim())
+                .ok_or_else(|| UpdateError::DisallowedAssetUrl(trimmed.to_owned()))?;
+            if parsed.scheme() != prefix.scheme()
+                || parsed.host() != prefix.host()
+                || parsed.port_or_known_default() != prefix.port_or_known_default()
+            {
+                return Err(UpdateError::DisallowedAssetUrl(trimmed.to_owned()));
+            }
+            let prefix_segs = non_empty_segments(&prefix);
+            let url_segs = non_empty_segments(&parsed);
+            if url_segs.len() <= prefix_segs.len() || url_segs[..prefix_segs.len()] != prefix_segs {
+                return Err(UpdateError::DisallowedAssetUrl(trimmed.to_owned()));
+            }
         } else {
-            ALLOWED_ASSET_URL_PREFIX
-        };
-        if !trimmed.starts_with(required_prefix) {
-            return Err(UpdateError::DisallowedAssetUrl(trimmed.to_owned()));
+            if parsed.scheme() != "https"
+                || has_explicit_port(trimmed)
+                || parsed.port().is_some()
+                || parsed.host_str() != Some("github.com")
+            {
+                return Err(UpdateError::DisallowedAssetUrl(trimmed.to_owned()));
+            }
+            let segs: Vec<&str> = parsed
+                .path_segments()
+                .map(|s| s.collect())
+                .unwrap_or_default();
+            // Expected shape: /steven-3/onset/releases/download/<tag>/<filename>
+            if segs.len() < 6
+                || segs.iter().any(|s| s.is_empty())
+                || segs[..4] != ["steven-3", "onset", "releases", "download"]
+            {
+                return Err(UpdateError::DisallowedAssetUrl(trimmed.to_owned()));
+            }
         }
-        if trimmed.contains("..") {
-            return Err(UpdateError::DisallowedAssetUrl(trimmed.to_owned()));
-        }
+
         extract_asset_filename(trimmed)
     }
 
@@ -208,7 +273,7 @@ pub fn check_for_update_with_policy(
 ) -> Result<CheckOutcome> {
     let manifest_url = policy.feed_url(channel);
     let sig_url = format!("{manifest_url}.sig");
-    let agent = build_agent(current.version);
+    let agent = build_manifest_agent(current.version, policy.timeouts());
 
     let manifest_bytes = fetch_small_bytes(&agent, &manifest_url, MAX_MANIFEST_BYTES)?;
     let sig_bytes = fetch_small_bytes(&agent, &sig_url, MAX_SIG_BYTES)?;
@@ -268,22 +333,40 @@ pub fn check_for_update_with_policy(
     }))
 }
 
-pub(crate) fn build_agent(version: &str) -> ureq::Agent {
+/// Small manifest and signature fetches use a bounded total body timeout.
+pub(crate) fn build_manifest_agent(version: &str, timeouts: RequestTimeouts) -> ureq::Agent {
     ureq::Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(0)
-        .timeout_connect(Some(Duration::from_secs(15)))
-        .timeout_recv_response(Some(Duration::from_secs(30)))
-        .timeout_recv_body(Some(Duration::from_secs(30)))
+        .timeout_connect(Some(timeouts.connect))
+        .timeout_recv_response(Some(timeouts.recv_response))
+        .timeout_recv_body(Some(timeouts.manifest_recv_body))
+        .timeout_per_read(Some(timeouts.asset_per_read))
+        .user_agent(format!("Onset/{version}"))
+        .build()
+        .into()
+}
+
+/// Large asset downloads use a per-read stall timeout with no total body cap so slow links complete.
+pub(crate) fn build_asset_agent(version: &str, timeouts: RequestTimeouts) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .timeout_connect(Some(timeouts.connect))
+        .timeout_recv_response(Some(timeouts.recv_response))
+        .timeout_recv_body(None)
+        .timeout_per_read(Some(timeouts.asset_per_read))
         .user_agent(format!("Onset/{version}"))
         .build()
         .into()
 }
 
 pub(crate) fn file_url_to_path(url: &str) -> Option<PathBuf> {
-    let raw = url.strip_prefix("file://")?;
-    let path = raw.strip_prefix("localhost").unwrap_or(raw);
-    Some(PathBuf::from(path))
+    let parsed = Url::parse(url).ok()?;
+    if parsed.scheme() != "file" {
+        return None;
+    }
+    parsed.to_file_path().ok()
 }
 
 fn fetch_small_bytes(agent: &ureq::Agent, url: &str, max_bytes: usize) -> Result<Vec<u8>> {
@@ -358,56 +441,267 @@ pub(crate) fn get_following_allowed_redirects(
 }
 
 fn validate_local_feed_override(feed: &str) -> Result<()> {
-    if feed.starts_with("file://")
-        || feed.starts_with("http://127.0.0.1:")
-        || feed.starts_with("http://[::1]:")
-    {
-        Ok(())
-    } else {
-        Err(UpdateError::DisallowedAssetUrl(format!(
-            "ONSET_UPDATE_FEED_URL must use http://127.0.0.1:<port>, http://[::1]:<port>, or file://, got '{feed}'"
-        )))
+    let trimmed = feed.trim();
+    let parsed = parse_strict_url(trimmed).ok_or_else(|| {
+        UpdateError::DisallowedAssetUrl(format!(
+            "ONSET_UPDATE_FEED_URL is not a valid local feed URL: '{feed}'"
+        ))
+    })?;
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err(UpdateError::DisallowedAssetUrl(format!(
+            "ONSET_UPDATE_FEED_URL must not contain a query or fragment: '{feed}'"
+        )));
+    }
+    match parsed.scheme() {
+        "file" => {
+            if let Some(host) = parsed.host_str()
+                && !host.eq_ignore_ascii_case("localhost")
+            {
+                return Err(UpdateError::DisallowedAssetUrl(format!(
+                    "ONSET_UPDATE_FEED_URL file URL must be local: '{feed}'"
+                )));
+            }
+            parsed.to_file_path().map_err(|()| {
+                UpdateError::DisallowedAssetUrl(format!(
+                    "ONSET_UPDATE_FEED_URL file URL is not a valid local path: '{feed}'"
+                ))
+            })?;
+            Ok(())
+        }
+        "http" => {
+            let is_loopback = match parsed.host() {
+                Some(Host::Ipv4(ip)) => ip == Ipv4Addr::LOCALHOST,
+                Some(Host::Ipv6(ip)) => ip == Ipv6Addr::LOCALHOST,
+                Some(Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
+                None => false,
+            };
+            if is_loopback {
+                Ok(())
+            } else {
+                Err(UpdateError::DisallowedAssetUrl(format!(
+                    "ONSET_UPDATE_FEED_URL http host must be 127.0.0.1, [::1], or localhost: '{feed}'"
+                )))
+            }
+        }
+        _ => Err(UpdateError::DisallowedAssetUrl(format!(
+            "ONSET_UPDATE_FEED_URL must use file:// or http:// loopback: '{feed}'"
+        ))),
     }
 }
 
 fn resolve_redirect_url(base_url: &str, location: &str) -> Result<String> {
     let trimmed = location.trim();
-    if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
-        return Ok(trimmed.to_owned());
-    }
-    let Some(origin) = extract_origin(base_url) else {
+    if trimmed.is_empty() || raw_path_has_forbidden_segments(trimmed) {
         return Err(UpdateError::RedirectDisallowed {
             from: base_url.to_owned(),
             to: trimmed.to_owned(),
         });
-    };
-    if trimmed.starts_with('/') {
-        Ok(format!("{origin}{trimmed}"))
+    }
+    let base = Url::parse(base_url).map_err(|_| UpdateError::RedirectDisallowed {
+        from: base_url.to_owned(),
+        to: trimmed.to_owned(),
+    })?;
+    let joined = base
+        .join(trimmed)
+        .map_err(|_| UpdateError::RedirectDisallowed {
+            from: base_url.to_owned(),
+            to: trimmed.to_owned(),
+        })?;
+    // Preserve raw authority on absolute or scheme-relative redirects so `is_allowed_redirect`
+    // sees any explicit port (including `:443`) or userinfo before WHATWG normalization drops it.
+    if trimmed.contains("://") {
+        Ok(trimmed.to_owned())
+    } else if trimmed.starts_with("//") {
+        Ok(format!("{}:{trimmed}", base.scheme()))
     } else {
-        Ok(format!("{origin}/{trimmed}"))
+        Ok(joined.into())
     }
 }
 
 pub(crate) fn is_allowed_redirect(initial_url: &str, target_url: &str) -> bool {
-    if initial_url.starts_with("https://github.com/steven-3/onset/releases/") {
-        return target_url.starts_with("https://github.com/steven-3/onset/releases/")
-            || target_url.starts_with("https://objects.githubusercontent.com/")
-            || target_url.starts_with("https://release-assets.githubusercontent.com/");
+    let Some(initial) = parse_strict_url(initial_url) else {
+        return false;
+    };
+    let Some(target) = parse_strict_url(target_url) else {
+        return false;
+    };
+
+    if is_github_releases_url(initial_url, &initial) {
+        if target.scheme() != "https" || has_explicit_port(target_url) || target.port().is_some() {
+            return false;
+        }
+        return match target.host_str() {
+            Some("github.com") => {
+                let segs = non_empty_segments(&target);
+                segs.len() >= 4 && segs[..3] == ["steven-3", "onset", "releases"]
+            }
+            Some("objects.githubusercontent.com")
+            | Some("release-assets.githubusercontent.com") => true,
+            _ => false,
+        };
     }
 
-    // For local test servers, redirects must stay on the exact same origin (host + port).
-    match (extract_origin(initial_url), extract_origin(target_url)) {
-        (Some(a), Some(b)) => a == b,
-        _ => false,
+    // For local test servers, redirects must stay on the exact same scheme, host, and port.
+    target.scheme() == initial.scheme()
+        && target.host() == initial.host()
+        && target.port_or_known_default() == initial.port_or_known_default()
+}
+
+pub(crate) fn is_safe_repo_url(raw: &str) -> bool {
+    let Some(parsed) = parse_strict_url(raw) else {
+        return false;
+    };
+    if parsed.scheme() != "https"
+        || has_explicit_port(raw)
+        || parsed.port().is_some()
+        || parsed.host_str() != Some("github.com")
+    {
+        return false;
+    }
+    let segs = non_empty_segments(&parsed);
+    segs.len() >= 2 && segs[..2] == ["steven-3", "onset"]
+}
+
+fn is_github_releases_url(raw: &str, parsed: &Url) -> bool {
+    if parsed.scheme() != "https"
+        || has_explicit_port(raw)
+        || parsed.port().is_some()
+        || parsed.host_str() != Some("github.com")
+    {
+        return false;
+    }
+    let segs = non_empty_segments(parsed);
+    segs.len() >= 4 && segs[..3] == ["steven-3", "onset", "releases"]
+}
+
+/// Parses a URL while rejecting userinfo, backslashes, control characters, and raw or
+/// percent-encoded path traversal segments (`.`, `..`, `%2e%2e`, `%2f`, `%5c`) before the
+/// WHATWG URL parser normalizes them away.
+fn parse_strict_url(raw: &str) -> Option<Url> {
+    if raw.is_empty() || raw.contains('\\') || raw.bytes().any(|b| b.is_ascii_control()) {
+        return None;
+    }
+    if raw_path_has_forbidden_segments(raw) || raw_authority_has_userinfo(raw) {
+        return None;
+    }
+    let parsed = Url::parse(raw).ok()?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return None;
+    }
+    if let Some(segments) = parsed.path_segments() {
+        for seg in segments {
+            if is_forbidden_segment(seg) {
+                return None;
+            }
+        }
+    }
+    Some(parsed)
+}
+
+fn raw_path_has_forbidden_segments(raw: &str) -> bool {
+    if raw.contains('\\') {
+        return true;
+    }
+    let without_query = raw.split(['?', '#']).next().unwrap_or(raw);
+    let path_part = if let Some(scheme_end) = without_query.find("://") {
+        let after_scheme = &without_query[scheme_end + 3..];
+        match after_scheme.find('/') {
+            Some(slash) => &after_scheme[slash..],
+            None => "",
+        }
+    } else {
+        without_query
+    };
+    path_part.split('/').any(is_forbidden_segment)
+}
+
+fn is_forbidden_segment(segment: &str) -> bool {
+    if segment == "." || segment == ".." {
+        return true;
+    }
+    let Some(once) = percent_decode_once(segment) else {
+        return true;
+    };
+    let Some(twice) = percent_decode_once(&once) else {
+        return true;
+    };
+    for candidate in [&once, &twice] {
+        if candidate == "."
+            || candidate == ".."
+            || candidate.contains('/')
+            || candidate.contains('\\')
+            || candidate.bytes().any(|b| b.is_ascii_control())
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn percent_decode_once(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return None;
+            }
+            let hi = hex_val(bytes[i + 1])?;
+            let lo = hex_val(bytes[i + 2])?;
+            out.push((hi << 4) | lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
     }
 }
 
-fn extract_origin(url: &str) -> Option<&str> {
-    let scheme_end = url.find("://")?;
-    let after_scheme = &url[scheme_end + 3..];
-    let host_end = after_scheme.find('/').unwrap_or(after_scheme.len());
-    if host_end == 0 {
-        return None;
+fn raw_authority_has_userinfo(raw: &str) -> bool {
+    let Some(scheme_end) = raw.find("://") else {
+        return false;
+    };
+    let after_scheme = &raw[scheme_end + 3..];
+    let authority_end = after_scheme
+        .find(['/', '?', '#'])
+        .unwrap_or(after_scheme.len());
+    after_scheme[..authority_end].contains('@')
+}
+
+/// Returns true if the raw URL authority specifies an explicit port (including `:443`).
+fn has_explicit_port(raw: &str) -> bool {
+    let Some(scheme_end) = raw.find("://") else {
+        return false;
+    };
+    let after_scheme = &raw[scheme_end + 3..];
+    let authority_end = after_scheme
+        .find(['/', '?', '#'])
+        .unwrap_or(after_scheme.len());
+    let authority = &after_scheme[..authority_end];
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    if let Some(rest) = host_port.strip_prefix('[') {
+        let Some(end_bracket) = rest.find(']') else {
+            return true;
+        };
+        rest[end_bracket + 1..].contains(':')
+    } else {
+        host_port.contains(':')
     }
-    Some(&url[..scheme_end + 3 + host_end])
+}
+
+fn non_empty_segments(url: &Url) -> Vec<&str> {
+    url.path_segments()
+        .map(|s| s.filter(|seg| !seg.is_empty()).collect())
+        .unwrap_or_default()
 }

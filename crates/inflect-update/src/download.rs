@@ -1,5 +1,6 @@
 use crate::check::{
-    AvailableUpdate, UpdatePolicy, build_agent, file_url_to_path, get_following_allowed_redirects,
+    AvailableUpdate, UpdatePolicy, build_asset_agent, file_url_to_path,
+    get_following_allowed_redirects,
 };
 use crate::{Result, UpdateError};
 use inflect_core::{BuildInfo, UpdateChannel, remove_file_retrying, rename_replacing};
@@ -9,9 +10,11 @@ use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const CHUNK_SIZE: usize = 64 * 1024;
 const MAX_ASSET_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+static PART_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StagedUpdate {
@@ -73,7 +76,7 @@ pub fn download_update_with_policy(
     let (downloaded, actual_sha) = if let Some(src_path) = file_url_to_path(&fetch_url) {
         copy_and_hash_file(&src_path, &part_path, update.asset.size)?
     } else {
-        let agent = build_agent(current.version);
+        let agent = build_asset_agent(current.version, policy.timeouts());
         download_http_to_part(&agent, &fetch_url, &part_path, update.asset.size)?
     };
 
@@ -104,6 +107,57 @@ pub fn download_update_with_policy(
     prune_older_staged_files(staging_dir, &dest_name);
 
     Ok(staged_from(update, dest_path, downloaded, actual_sha))
+}
+
+/// Re-reads the staged file from disk and checks that it is a regular file whose exact size and
+/// SHA-256 still match the values recorded from the signed manifest inside `StagedUpdate`.
+/// Call this right before applying a staged update (Mac unpack or Windows installer launch) so a
+/// file swapped in the user-writable staging folder after download is caught without re-fetching.
+pub fn verify_staged(staged: &StagedUpdate) -> Result<()> {
+    if staged.size == 0 || staged.size > MAX_ASSET_BYTES {
+        return Err(UpdateError::SizeMismatch {
+            expected: staged.size,
+            actual: 0,
+        });
+    }
+    let expected_sha = crate::manifest::validate_sha256_hex(&staged.sha256)?;
+    let meta = fs::symlink_metadata(&staged.asset_path).map_err(|err| {
+        UpdateError::Io(format!(
+            "stat staged asset '{}': {err}",
+            staged.asset_path.display()
+        ))
+    })?;
+    if !meta.file_type().is_file() {
+        return Err(UpdateError::Io(format!(
+            "staged asset '{}' is not a regular file",
+            staged.asset_path.display()
+        )));
+    }
+    if meta.len() != staged.size {
+        return Err(UpdateError::SizeMismatch {
+            expected: staged.size,
+            actual: meta.len(),
+        });
+    }
+    let (actual_len, actual_sha) = compute_file_sha256(&staged.asset_path).map_err(|err| {
+        UpdateError::Io(format!(
+            "read staged asset '{}': {err}",
+            staged.asset_path.display()
+        ))
+    })?;
+    if actual_len != staged.size {
+        return Err(UpdateError::SizeMismatch {
+            expected: staged.size,
+            actual: actual_len,
+        });
+    }
+    if !actual_sha.eq_ignore_ascii_case(&expected_sha) {
+        return Err(UpdateError::Sha256Mismatch {
+            expected: expected_sha,
+            actual: actual_sha,
+        });
+    }
+    Ok(())
 }
 
 fn staged_from(
@@ -197,6 +251,18 @@ fn stream_to_part<R: Read>(
             Err(err) => {
                 drop(out);
                 let _ = remove_file_retrying(part);
+                let is_timeout = matches!(
+                    err.kind(),
+                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                ) || err
+                    .get_ref()
+                    .and_then(|inner| inner.downcast_ref::<ureq::Error>())
+                    .is_some_and(|e| matches!(e, ureq::Error::Timeout(_)));
+                if is_timeout {
+                    return Err(UpdateError::Network(format!(
+                        "download stalled after {received} of {expected_size} bytes: {err}"
+                    )));
+                }
                 if received < expected_size {
                     return Err(UpdateError::TruncatedDownload {
                         expected: expected_size,
@@ -272,8 +338,9 @@ fn format_sha256(bytes: &[u8]) -> String {
 }
 
 fn part_path_for(dest: &Path) -> PathBuf {
+    let seq = PART_SEQ.fetch_add(1, Ordering::Relaxed);
     let mut os = OsString::from(dest.as_os_str());
-    os.push(".part");
+    os.push(format!(".part.{}.{seq}", std::process::id()));
     PathBuf::from(os)
 }
 
