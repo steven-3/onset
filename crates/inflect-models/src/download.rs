@@ -511,7 +511,8 @@ impl ModelDownloader {
             .max_redirects(0)
             .timeout_connect(Some(Duration::from_secs(15)))
             .timeout_recv_response(Some(self.read_timeout))
-            .timeout_recv_body(Some(self.read_timeout))
+            // Of one read, not of the whole file, which takes minutes on a home connection.
+            .timeout_per_read(Some(self.read_timeout))
             .user_agent(concat!("inflect-models/", env!("CARGO_PKG_VERSION")))
             .build()
             .into()
@@ -1351,6 +1352,73 @@ mod tests {
         assert_eq!(r2.sha256, expected_sha);
         assert!(r1.already_installed || r2.already_installed);
         assert_eq!(std::fs::read(&dest).expect("read"), payload);
+    }
+
+    // Failure mode: the limit on a server that stops answering counts the whole file, so a home
+    // connection never gets a 500 MB model.
+    #[test]
+    fn a_slow_download_may_take_longer_than_the_limit_on_one_read() {
+        let payload = make_payload(64 * 1024);
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let body = payload.clone();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let _ = read_http_request(&mut stream);
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(header.as_bytes());
+            for chunk in body.chunks(4 * 1024) {
+                if stream.write_all(chunk).is_err() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+        });
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dest = dir.path().join("slow.gguf");
+        let spec = url_spec(
+            "slow",
+            format!("http://{addr}/slow.gguf"),
+            payload.len() as u64,
+            Some(sha256_hex(&payload)),
+        );
+
+        ModelDownloader::new()
+            .with_read_timeout(Duration::from_millis(500))
+            .download(&spec, &dest, &mut |_| {})
+            .expect("each read is quick, the whole takes 1.6 s");
+        server.join().expect("server");
+        assert_eq!(std::fs::read(&dest).expect("read"), payload);
+    }
+
+    #[test]
+    fn a_server_that_stops_in_the_middle_ends_the_download() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let (done, wait) = mpsc::channel::<()>();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let _ = read_http_request(&mut stream);
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 4096\r\nConnection: close\r\n\r\nabc",
+            );
+            let _ = wait.recv_timeout(Duration::from_secs(20));
+        });
+        let dir = tempfile::tempdir().expect("tempdir");
+        let spec = url_spec("stalled", format!("http://{addr}/stalled.gguf"), 4096, None);
+
+        let started = Instant::now();
+        let err = ModelDownloader::new()
+            .with_read_timeout(Duration::from_millis(300))
+            .download(&spec, &dir.path().join("stalled.gguf"), &mut |_| {})
+            .expect_err("a silent server");
+        assert!(matches!(err, InflectError::Network(_)), "got {err}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let _ = done.send(());
+        server.join().expect("server");
     }
 
     #[test]
