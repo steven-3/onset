@@ -83,6 +83,7 @@ wine_vm_exists() {
 echo "gate: commit $(git rev-parse --short HEAD)$(git diff --quiet HEAD 2>/dev/null || echo ' plus uncommitted changes'), logs in $log_dir"
 
 run fmt cargo fmt --all -- --check
+run parity make parity
 run mac-suite make check
 run helpers make check-helpers
 run windows-lint make check-windows
