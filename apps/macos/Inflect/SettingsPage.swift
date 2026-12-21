@@ -13,12 +13,31 @@ enum DeliveryChoice: String, CaseIterable {
     case cursor = "Paste at cursor", clipboard = "Clipboard only"
 }
 
+enum UpdateChannelChoice: String, CaseIterable {
+    case stable = "Stable", nightly = "Nightly"
+
+    init(_ channel: UpdateChannel) {
+        self = channel == .nightly ? .nightly : .stable
+    }
+
+    var channel: UpdateChannel {
+        self == .nightly ? .nightly : .stable
+    }
+}
+
 extension Store {
     var deliveryChoice: Binding<DeliveryChoice> {
         Binding(get: { self.settings.paste.pasteAtCursor ? .cursor : .clipboard },
                 set: { choice in
                     self.update { $0.paste.pasteAtCursor = choice == .cursor }
                     self.refreshPermissions()
+                })
+    }
+
+    var updateChannelChoice: Binding<UpdateChannelChoice> {
+        Binding(get: { UpdateChannelChoice(self.settings.updates.channel) },
+                set: { choice in
+                    self.update { $0.updates.channel = choice.channel }
                 })
     }
 }
@@ -138,6 +157,70 @@ struct SettingsPage: View {
             Rule()
             row("Play sounds when recording starts and stops") {
                 Toggle("Play sounds when recording starts and stops", isOn: store.binding(\.sounds))
+            }
+        }
+        updates
+    }
+
+    private var updateBusy: Bool {
+        switch store.updateState {
+        case .checking, .downloading, .applying: true
+        default: false
+        }
+    }
+
+    private var updateStatusText: String {
+        switch store.updateState {
+        case .idle: "Check for new releases on GitHub."
+        case .checking: "Checking for updates…"
+        case .upToDate: "Up to date."
+        case .downloading(let version): "Downloading \(version)…"
+        case .ready(let update): "Update ready: \(update.version)"
+        case .applying(let version): "Installing \(version)…"
+        case .unsupportedSchema: "This update uses a newer format. Download it from GitHub Releases."
+        case .failed(let message, _): "Could not check: \(message)"
+        }
+    }
+
+    @ViewBuilder private var updates: some View {
+        Text("Updates").sectionTitle(compact ? LayoutSize.control : Space.setup)
+        VStack(spacing: 0) {
+            row("Version", store.buildInfo.summary, EditorSize.detail) {
+                Text(store.buildInfo.channelLabel).pill()
+            }
+            Rule()
+            row("Release channel",
+                "Stable is tested. Nightly gets new features first and may have bugs.",
+                EditorSize.detail) {
+                Segments(items: UpdateChannelChoice.allCases, selection: store.updateChannelChoice,
+                         label: "Release channel")
+                    .frame(width: EditorSize.policy)
+            }
+            Rule()
+            row("Check automatically",
+                store.buildInfo.isDev
+                    ? "Development builds only check when you choose Check now."
+                    : "Checks once a day in the background.",
+                EditorSize.detail) {
+                Toggle("Check automatically", isOn: store.binding(\.updates.autoCheck))
+            }
+            Rule()
+            row("Check for updates", updateStatusText, EditorSize.detail) {
+                switch store.updateState {
+                case .ready:
+                    Button("Restart to update") { store.restartToUpdate() }.action()
+                case .unsupportedSchema(_, let releasesUrl), .failed(_, let releasesUrl):
+                    HStack(spacing: Space.small) {
+                        Button("Open Releases ↗") {
+                            if let url = URL(string: releasesUrl) { NSWorkspace.shared.open(url) }
+                        }.link()
+                        Button("Check now") { store.checkForUpdates() }.buttonStyle(ActionButton())
+                    }
+                default:
+                    Button("Check now") { store.checkForUpdates() }
+                        .buttonStyle(ActionButton())
+                        .disabled(updateBusy)
+                }
             }
         }
     }

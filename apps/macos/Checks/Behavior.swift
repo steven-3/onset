@@ -1,4 +1,5 @@
 #if BEHAVIOR
+import InflectCore
 import SwiftUI
 
 struct Behavior {
@@ -577,6 +578,164 @@ struct Behavior {
         print("PASS recording sounds follow first audio, stop, cancel, the switch, failed starts and a double-tap")
     }
 
+    private static func checkUpdates() async throws {
+        // 1. Channel choice and auto_check round-trip through the real Rust engine (schema 6).
+        let home = FileManager.default.temporaryDirectory.appending(path: "onset-updates-check-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+
+        let handle1 = try InflectHandle(dataDir: home.path)
+        var coreSettings = handle1.settings()
+        precondition(coreSettings.updates.channel == .stable && coreSettings.updates.autoCheck,
+                     "default updates should be stable and auto_check on")
+        coreSettings.updates = FfiUpdateSettings(channel: .nightly, autoCheck: false)
+        try handle1.updateSettings(settings: coreSettings)
+        try handle1.shutdown()
+
+        let handle2 = try InflectHandle(dataDir: home.path)
+        let reloaded = handle2.settings().updates
+        try handle2.shutdown()
+        precondition(reloaded.channel == .nightly && !reloaded.autoCheck,
+                     "updates settings did not round-trip through the engine")
+        print("PASS updates channel and auto_check round-trip through the Rust engine")
+
+        // 2. Settings > General > Updates rows exist and switch channels.
+        let engine = MockEngineClient()
+        engine.buildInfo = BuildInfo(version: "0.1.0-nightly.20261221", build: 202612211858,
+                                     channel: .nightly, isDev: false)
+        let store = Store(engine)
+        store.tab = .general
+
+        let panel = NSPanel(contentRect: CGRect(origin: .zero, size: CGSize(width: LayoutSize.window.width, height: 1600)),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let page = NSHostingView(rootView: SettingsPage(compact: false).onset(store))
+        panel.contentView = page
+        panel.orderFrontRegardless()
+        defer { panel.orderOut(nil) }
+        await Task.detached {
+            var windows: CFTypeRef?
+            _ = AXUIElementCopyAttributeValue(AXUIElementCreateApplication(getpid()), kAXWindowsAttribute as CFString, &windows)
+        }.value
+        try await Task.sleep(for: .milliseconds(250))
+
+        func textAndLabels(in root: NSObject) -> [String] {
+            elements(root).flatMap { node -> [String] in
+                let label = node.value(forKey: "accessibilityLabel") as? String
+                let title = node.value(forKey: "accessibilityTitle") as? String
+                let value = node.value(forKey: "accessibilityValue") as? String
+                return [label, title, value].compactMap { $0 }
+            }
+        }
+
+        let initialStrings = textAndLabels(in: page)
+        for required in [
+            "Updates",
+            "Version",
+            "0.1.0-nightly.20261221 (Nightly · build 202612211858)",
+            "Release channel",
+            "Stable is tested. Nightly gets new features first and may have bugs.",
+            "Check automatically",
+            "Check now",
+        ] {
+            guard initialStrings.contains(required) else {
+                throw EngineFailure(message: "Settings Updates row missing '\(required)'")
+            }
+        }
+        store.updateChannelChoice.wrappedValue = .nightly
+        precondition(engine.settings.updates.channel == .nightly, "Channel binding did not update engine settings")
+        store.updateChannelChoice.wrappedValue = .stable
+        precondition(engine.settings.updates.channel == .stable, "Channel binding did not switch back to stable")
+
+        // 3. Faked core state `.ready` shows "Update ready" and "Restart to update" in Settings and Popover.
+        var applyRequested = false
+        engine.onApplyUpdate = { applyRequested = true }
+        let staged = StagedUpdate(
+            channel: .nightly,
+            version: "0.2.0-nightly.20261221",
+            build: 202612212230,
+            commit: "0123456789abcdef0123456789abcdef01234567",
+            notesUrl: "https://github.com/steven-3/onset/releases/tag/nightly",
+            assetPath: "/tmp/Onset-0.2.0-nightly.20261221-mac-arm64.zip",
+            size: 12_345,
+            sha256: String(repeating: "a", count: 64)
+        )
+        engine.observer?(.updateStateChanged(.ready(staged)))
+        try await Task.sleep(for: .milliseconds(250))
+
+        let readySettingsStrings = textAndLabels(in: page)
+        guard readySettingsStrings.contains("Update ready: 0.2.0-nightly.20261221"),
+              readySettingsStrings.contains("Restart to update")
+        else {
+            throw EngineFailure(message: "Settings did not show Update ready and Restart to update")
+        }
+
+        let screen = NSScreen.screens[0]
+        let visible = ScreenLayout(screen).usable
+        let popover = StatusPopover()
+        popover.present(MenuPopover(open: { _ in }, setup: {}, demo: {}, correct: {}).onset(store),
+                        for: CGRect(x: visible.midX - 16, y: visible.maxY + 4, width: 32, height: 22), on: screen)
+        try await Task.sleep(for: .milliseconds(300))
+        defer { popover.close() }
+        guard let popHost = popover.contentViewController?.view else {
+            throw EngineFailure(message: "Popover did not open for Update ready check")
+        }
+        let popoverStrings = textAndLabels(in: popHost)
+        guard popoverStrings.contains("Update ready"),
+              popoverStrings.contains("Restart to update"),
+              popoverStrings.contains("0.2.0-nightly.20261221")
+        else {
+            throw EngineFailure(message: "Popover did not show Update ready and Restart to update: \(popoverStrings)")
+        }
+        store.restartToUpdate()
+        precondition(applyRequested, "Restart to update did not invoke applyUpdate")
+        print("PASS Settings Updates rows and Popover Update ready notice show and trigger restart")
+
+        // 4. No update check starts during any active dictation phase; dev builds never auto-check.
+        var activeStatus: EngineStatus = .recording(.hold)
+        var logs: [String] = []
+        let coordinator = UpdateCoordinator(
+            buildInfo: BuildInfo(version: "0.1.0-nightly.20261221", build: 202612211858, channel: .nightly, isDev: false),
+            currentStatus: { activeStatus },
+            currentSettings: { FfiUpdateSettings(channel: .nightly, autoCheck: true) },
+            checkFn: { _ in .upToDate },
+            downloadFn: { _, _ in throw EngineFailure(message: "unexpected download") },
+            initialDelay: .milliseconds(10),
+            dailyInterval: .seconds(60),
+            dictationRetryDelay: .milliseconds(20),
+            onStateChange: { _ in },
+            onLog: { logs.append($0) }
+        )
+        for busy in [EngineStatus.recording(.hold), .recording(.handsFree), .transcribing, .polishing, .delivering] {
+            activeStatus = busy
+            coordinator.checkNow()
+        }
+        precondition(coordinator.checkCallCount == 0 && coordinator.deferredCheckCount == 5,
+                     "Manual check ran while dictation was active")
+        precondition(logs.contains { $0.contains("deferred manual update check while dictation is active") })
+
+        activeStatus = .recording(.hold)
+        let autoTask = Task { await coordinator.runAutomaticCheckOnce() }
+        try await Task.sleep(for: .milliseconds(70))
+        precondition(coordinator.checkCallCount == 0, "Automatic check started while recording")
+        precondition(logs.contains { $0.contains("deferred automatic update check while dictation is active") })
+        activeStatus = .ready
+        await autoTask.value
+        precondition(coordinator.checkCallCount == 1, "Automatic check did not run once dictation became idle")
+
+        let devCoordinator = UpdateCoordinator(
+            buildInfo: BuildInfo(version: "0.1.0", build: 0, channel: .dev, isDev: true),
+            currentStatus: { .ready },
+            currentSettings: { FfiUpdateSettings(channel: .stable, autoCheck: true) },
+            checkFn: { _ in .upToDate },
+            downloadFn: { _, _ in throw EngineFailure(message: "unexpected download") },
+            onStateChange: { _ in },
+            onLog: { _ in }
+        )
+        await devCoordinator.runAutomaticCheckOnce()
+        precondition(devCoordinator.checkCallCount == 0, "Dev build ran an automatic update check")
+        print("PASS no update check starts during recording, transcribing, polishing, or delivering, and dev builds never auto-check")
+    }
+
     static func main() async throws {
         if CommandLine.arguments.contains("--outside-probe") {
             NSApp.setActivationPolicy(.regular)
@@ -585,6 +744,7 @@ struct Behavior {
             return
         }
         try checkRecordingSounds()
+        try await checkUpdates()
         try await checkHistory()
         checkTranscript()
         precondition(Shortcut.parse(key: "a", flags: []) == nil)

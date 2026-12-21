@@ -61,6 +61,9 @@ struct MenuPopover: View {
                 selectors
                 recent
             }
+            if case .ready(let update) = store.updateState {
+                updateNotice(update)
+            }
             utilities
         }.padding(.horizontal, Space.menu).frame(width: LayoutSize.popover)
             .background(Onset.canvas, in: .rect(cornerRadius: Radius.menu))
@@ -233,6 +236,21 @@ struct MenuPopover: View {
             }
         }.padding(.bottom, Space.small)
             .motion(entries.map(\.id))
+    }
+
+    private func updateNotice(_ update: StagedUpdate) -> some View {
+        HStack(spacing: Space.small) {
+            VStack(alignment: .leading, spacing: Space.optical) {
+                Text("Update ready").font(Type.body.weight(.semibold))
+                Text(update.version).font(Type.small).muted().oneLine(update.version)
+            }
+            Spacer(minLength: Space.small)
+            Button("Restart to update") { store.restartToUpdate() }
+                .action(height: LayoutSize.target)
+        }
+        .padding(.horizontal, Space.inset).padding(.vertical, Space.small)
+        .card(Radius.row)
+        .padding(.bottom, Space.small)
     }
 
     private var utilities: some View {
