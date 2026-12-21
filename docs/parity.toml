@@ -60,7 +60,7 @@ windows = { status = "partial", note = "works under Wine with a simulated key an
 id = "default-shortcut"
 group = "dictation"
 title = "Default shortcut"
-mac = { status = "done", note = "Right Option by default (`HotkeyBinding::default`, `crates/inflect-core/src/settings.rs`). The owner's MacBook is set to Right Command", checked = "Unit test of the default in `settings.rs`" }
+mac = { status = "done", note = "Right Option by default (`HotkeyBinding::default`, `crates/inflect-core/src/settings.rs`)", checked = "Unit test of the default in `settings.rs`" }
 windows = { status = "partial", note = "Right Ctrl. Ctrl+Win to be judged on a real keyboard", checked = "Listener tests run as Windows programs under Wine; probe in Wine step 6b" }
 
 [[features]]
