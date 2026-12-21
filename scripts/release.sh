@@ -134,6 +134,18 @@ verify_mac_zip_not_adhoc() {
     fi
 }
 
+# Refuses to ship a program that still carries the builder's home folder, and so their account name.
+refuse_private_paths() {
+    local folder="$1" file found=0
+    while IFS= read -r -d '' file; do
+        if LC_ALL=C grep -a -q -F "$HOME" "$file"; then
+            echo "release.sh: refusing to release: '$file' contains the path of this machine's home folder" >&2
+            found=1
+        fi
+    done < <(find "$folder" -type f -print0)
+    [[ "$found" -eq 0 ]] || exit 1
+}
+
 resolve_commit_metadata() {
     if [[ -n "$(git status --porcelain)" ]]; then
         echo "release.sh: refusing to release from a dirty working tree. Commit or stash changes first." >&2
@@ -225,6 +237,7 @@ stage_build() {
         echo "release.sh: expected Onset.app at '$app_path'" >&2
         exit 1
     fi
+    refuse_private_paths "$app_path"
 
     local mac_zip_name="Onset-${version}-mac-arm64.zip"
     local mac_zip="$out_dir/$mac_zip_name"
@@ -258,6 +271,8 @@ stage_build() {
     then
         echo "==> Building Windows cross-compiled binaries and installer"
         make windows-cross
+        # The setup program is compressed, so check what goes into it.
+        refuse_private_paths "$REPO_ROOT/target/windows-cross/Onset"
         make windows-installer
         local built_exe="$REPO_ROOT/target/windows-cross/Onset-Setup-${version}.exe"
         if [[ ! -f "$built_exe" ]]; then
@@ -496,6 +511,11 @@ PY
         echo "==> Published stable release $pub_version (tag $pub_tag)"
     else
         echo "==> Publishing nightly pre-release (assets first, manifest last)"
+        # Through the API, so the write token never has to be stored in the checkout.
+        move_nightly_tag() {
+            gh api --silent -X PATCH "repos/$REPO_SLUG/git/refs/tags/nightly" -f sha="$pub_commit" -F force=true 2>/dev/null \
+                || gh api --silent -X POST "repos/$REPO_SLUG/git/refs" -f ref=refs/tags/nightly -f sha="$pub_commit"
+        }
         local notes="Automated nightly build from main ($pub_commit, build $pub_build)."
         if gh release view nightly --repo "$REPO_SLUG" >/dev/null 2>&1; then
             gh release upload nightly "${asset_files[@]}" \
@@ -504,8 +524,7 @@ PY
             gh release upload nightly "$sig_path" "$manifest_path" \
                 --repo "$REPO_SLUG" \
                 --clobber
-            git tag -f nightly "$pub_commit"
-            git push -f origin refs/tags/nightly
+            move_nightly_tag
             gh release edit nightly \
                 --repo "$REPO_SLUG" \
                 --prerelease \
@@ -524,8 +543,7 @@ PY
                 esac
             done < <(gh release view nightly --repo "$REPO_SLUG" --json assets --jq '.assets[].name')
         else
-            git tag -f nightly "$pub_commit"
-            git push -f origin refs/tags/nightly
+            move_nightly_tag
             gh release create nightly "${asset_files[@]}" \
                 --repo "$REPO_SLUG" \
                 --prerelease \

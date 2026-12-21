@@ -29,6 +29,8 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+          # Build scripts run in this checkout. Do not leave the write token in its git config.
+          persist-credentials: false
 
       - name: Check signing secrets and whether main moved
         id: gate

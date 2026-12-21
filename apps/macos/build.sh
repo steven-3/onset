@@ -35,7 +35,9 @@ done
 # Rust passes -nodefaultlibs. The Metal backends use Clang's runtime
 # availability checks when targeting an older version of macOS.
 runtime=$(xcrun clang -print-file-name=libclang_rt.osx.a)
-export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="${CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS:-} -C link-arg=$runtime"
+# shellcheck source=../../scripts/hide-build-paths.sh
+source ../../scripts/hide-build-paths.sh
+export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="${CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS:-} -C link-arg=$runtime $hide_paths_rust"
 touch .build/apple-build-start
 ../../scripts/build-apple.sh
 

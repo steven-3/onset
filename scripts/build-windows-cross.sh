@@ -44,6 +44,9 @@ fi
 
 # shellcheck source=windows-gnu-env.sh
 source "$repo_root/scripts/windows-gnu-env.sh"
+# shellcheck source=hide-build-paths.sh
+source "$repo_root/scripts/hide-build-paths.sh"
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="$hide_paths_rust"
 
 cmake_cache_matches() {
     local cache="$1"
@@ -133,7 +136,7 @@ env -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS \
 # libtranscribe_cpp_sys.rlib and before Rust's static pthread/libgcc_eh runtime tail.
 echo "==> Building inflect-stt-worker.exe for $gnu (release, CPU AVX2+FMA+F16C)"
 env -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS \
-    CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-l static:-bundle=stdc++" \
+    CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="$hide_paths_rust -l static:-bundle=stdc++" \
     cargo build --release --target "$gnu" -p inflect-stt --features native --bin inflect-stt-worker
 
 # llama-cpp-sys-2 only emits advapi32 on MSVC, even though ggml-cpu calls RegOpenKeyExA/
