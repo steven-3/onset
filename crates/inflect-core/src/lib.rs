@@ -12,6 +12,7 @@ pub mod model;
 pub mod paths;
 pub mod ports;
 pub mod provider;
+pub mod recording_sounds;
 pub mod session;
 pub mod settings;
 pub mod settings_schema;
@@ -55,6 +56,7 @@ pub use provider::{
     PROVIDER_PRESETS, ProviderConfig, ProviderKind, ProviderPreset, ProviderProtocol,
     find_provider_preset,
 };
+pub use recording_sounds::{RecordingCue, RecordingSoundEvent, RecordingSounds};
 pub use session::{
     CancelReason, CancelledDictation, CancelledStage, Effect, Effects, EngineStatus,
     PendingHistory, RecordingTrigger, SessionEvent, SessionNotification, SessionPhase,
