@@ -20,7 +20,6 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-RELEASES = "https://github.com/steven-3/onset/releases/download/"
 REPO = Path(__file__).resolve().parents[2]
 # The fixed bytes in front of a 32-byte Ed25519 public key in DER form.
 ED25519_DER = bytes.fromhex("302a300506032b6570032100")
@@ -32,13 +31,19 @@ def get(url: str) -> bytes:
         return answer.read()
 
 
-def signature_is_good(manifest: bytes, signature: bytes) -> bool:
+def of_the_updater(name: str) -> str:
+    """A constant of Onset's updater, so that both go by the same address and key."""
     source = (REPO / "crates/inflect-update/src/lib.rs").read_text(encoding="utf-8")
-    key = re.search(r'RELEASE_PUBLIC_KEY_B64: &str = "([^"]+)"', source)
-    if key is None:
-        sys.exit("no RELEASE_PUBLIC_KEY_B64 in crates/inflect-update/src/lib.rs")
+    found = re.search(rf'const {name}: &str =\s*"([^"]+)"', source)
+    if found is None:
+        sys.exit(f"no {name} in crates/inflect-update/src/lib.rs")
+    return found[1]
+
+
+def signature_is_good(manifest: bytes, signature: bytes) -> bool:
+    key = base64.b64decode(of_the_updater("RELEASE_PUBLIC_KEY_B64"))
     with tempfile.TemporaryDirectory() as tmp:
-        files = {"key": ED25519_DER + base64.b64decode(key[1]), "msg": manifest, "sig": base64.b64decode(signature)}
+        files = {"key": ED25519_DER + key, "msg": manifest, "sig": base64.b64decode(signature)}
         for name, data in files.items():
             (Path(tmp) / name).write_bytes(data)
         done = subprocess.run(
@@ -54,7 +59,8 @@ def main() -> None:
     tag, folder = sys.argv[1], Path(sys.argv[2])
     if tag != "nightly" and not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
         sys.exit(f"not a release tag: {tag!r}")
-    base = f"{RELEASES}{tag}/onset-{'nightly' if tag == 'nightly' else 'stable'}.json"
+    releases = of_the_updater("ALLOWED_ASSET_URL_PREFIX")
+    base = f"{releases}{tag}/onset-{'nightly' if tag == 'nightly' else 'stable'}.json"
     raw = get(base)
     if not signature_is_good(raw, get(base + ".sig")):
         sys.exit("the manifest is not signed with Onset's release key")
@@ -62,7 +68,7 @@ def main() -> None:
     asset = manifest["assets"].get("windows-x64")
     if asset is None:
         sys.exit(f"release {tag} has no Windows setup program")
-    if not asset["url"].startswith(RELEASES):
+    if not asset["url"].startswith(releases):
         sys.exit(f"the manifest names another address: {asset['url']}")
     data = get(asset["url"])
     digest = hashlib.sha256(data).hexdigest()

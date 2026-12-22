@@ -73,7 +73,9 @@ UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Onset"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 YES, NO, OK = 6, 7, 1
 TARGET_MS = 250  # docs/ARCHITECTURE.md, "Latency and resource budget"
-ROUNDS = 10
+# The first two after the install are shown one by one: the first may have to wait for something
+# that is there from then on.
+FIRST, SECOND = "The first dictation after the install", "The second one"
 
 WINE = win32.is_wine()
 STARTED = time.monotonic()
@@ -206,6 +208,7 @@ class Check:
         self.bar: dict[str, Any] = {}
         self.clip: Clip | None = None
         self.given_clip: Path | None = args.clip
+        self.rounds: int = args.rounds
         self.env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("INFLECT_", "ONSET_"))}
         self.env["INFLECT_HOTKEY_ACCEPT_INJECTED"] = "1"
 
@@ -251,22 +254,22 @@ class Check:
         (self.out / "result.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
 
     def times_table(self) -> list[str]:
-        series = [name for name in dict.fromkeys(run["series"] for run in self.runs) if name != "first"]
-        if not series:
+        if not self.runs:
             return []
         columns = (
             ("Release to text in the box", "box_ms"), ("Release to paste, Onset's own clock", "release_to_insert_ms"),
             ("Recognition", "stt_ms"), ("Delivery", "deliver_ms"), ("Key down to first sample", "first_sample_ms"),
         )
-        lines = ["## Release to paste", "", "Median / p90 / max in ms. The project's target is "
-                 f"{TARGET_MS} ms.", "", "| Release | n | " + " | ".join(name for name, _ in columns) + " |",
+        lines = ["## Release to paste", "", "In ms. For more than one dictation: median / p90 / max. The project's "
+                 f"target is {TARGET_MS} ms.", "", "| Released | n | " + " | ".join(name for name, _ in columns) + " |",
                  "|---|---|" + "---|" * len(columns)]
-        for name in series:
+        for name in dict.fromkeys(run["series"] for run in self.runs):
             runs = [run for run in self.runs if run["series"] == name]
             cells = []
             for _, field in columns:
                 values = [run[field] for run in runs if run.get(field) is not None]
-                cells.append(" / ".join(f"{v:.0f}" for v in summary_of(values)) if values else "none")
+                shown = summary_of(values) if len(runs) > 1 else values
+                cells.append(" / ".join(f"{v:.0f}" for v in shown) or "none")
             slow = " ⚠️ **slower than the target**" if self.is_slow(runs) else ""
             lines.append(f"| {name}{slow} | {len(runs)} | " + " | ".join(cells) + " |")
         note = "The text box is read with a clock that ticks every 10 to 16 ms. Onset's own clock is exact."
@@ -524,9 +527,13 @@ class Check:
         run: dict[str, Any] = {"series": series, "text": "", "problem": problem}
         self.runs.append(run)
         if not problem:
-            line, seen = self.target.read_until(lambda ln: ln.startswith("CHANGED"), 60.0)
+            line, until = None, time.monotonic() + 60
+            while line is None and time.monotonic() < until:
+                line, _ = self.target.read_until(lambda ln: ln.startswith("CHANGED"), 2.0)
+                if line is None and re.search(r"dictation\.(failed|cancelled)", tools.read_log_text(APP_LOG)[offset:]):
+                    break
             if line is None:
-                run["problem"] = f"nothing came within 60 s {seen}"
+                run["problem"] = "no text came, see Onset's log"
             else:
                 run["box_ms"] = int(tools.parse_kv_tokens(line)[1]["tick"]) - released
             time.sleep(0.2)
@@ -560,28 +567,42 @@ class Check:
         facts = self.machine_facts
         if self.about:
             facts.append(("Setup program", " ".join(f"{k} {v}" for k, v in self.about.items())))
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
-            name = winreg.QueryValueEx(key, "ProcessorNameString")[0].strip()
-        cores = powershell("(Get-CimInstance Win32_Processor | Measure-Object NumberOfCores -Sum).Sum") or "?"
-        memory = powershell("[math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)") or "?"
-        facts.append(("Processor", f"{name}, {cores} cores, {os.cpu_count()} threads, {memory} GB of memory"))
-        system = powershell("$o = Get-CimInstance Win32_OperatingSystem; $o.Caption + ' ' + $o.Version")
-        facts.append(("Windows", "Wine, not Windows" if WINE else system or str(sys.getwindowsversion())))
-        avx2 = bool(win32.kernel32.IsProcessorFeaturePresent(40))
         metrics = win32.user32.GetSystemMetrics
-        taskbar = win32.user32.FindWindowW("Shell_TrayWnd", None)
-        desktop = win32.input_desktop()
-        for line in (
-            f"AVX2 {avx2}, processors {win32.cpu_busy()}% busy",
-            f"session {win32.session_id()}, input desktop {desktop}, screen {metrics(0)}x{metrics(1)}, "
-            f"remote {bool(metrics(0x1000))}, taskbar {bool(taskbar)}, administrator "
-            f"{bool(ctypes.windll.shell32.IsUserAnAdmin())}",
-            "sound: " + powershell("Get-Service Audiosrv, AudioEndpointBuilder | % { $_.Name + ' ' + $_.Status }")
-            .replace("\r\n", ", ").replace("\n", ", ") + f", {self.microphones()} microphones",
-            "defender: " + powershell(
-                "$s = Get-MpComputerStatus; 'real time ' + $s.RealTimeProtectionEnabled + ', mode ' + $s.AMRunningMode"),
-        ):
-            part.note(line)
+
+        def processor() -> str:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
+                name = winreg.QueryValueEx(key, "ProcessorNameString")[0].strip()
+            cores = powershell("(Get-CimInstance Win32_Processor | Measure-Object NumberOfCores -Sum).Sum") or "?"
+            memory = powershell("[math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)")
+            return f"{name}, {cores} cores, {os.cpu_count()} threads, {memory or '?'} GB of memory"
+
+        def windows() -> str:
+            system = powershell("$o = Get-CimInstance Win32_OperatingSystem; $o.Caption + ' ' + $o.Version")
+            return "Wine, not Windows" if WINE else system or str(sys.getwindowsversion())
+
+        def screen() -> str:
+            return (f"session {win32.session_id()}, input desktop {win32.input_desktop()}, screen {metrics(0)}x{metrics(1)}, "
+                    f"remote {bool(metrics(0x1000))}, taskbar {bool(win32.user32.FindWindowW('Shell_TrayWnd', None))}, "
+                    f"administrator {bool(win32.shell32.IsUserAnAdmin())}")
+
+        def sound() -> str:
+            services = powershell("(Get-Service Audiosrv, AudioEndpointBuilder | % { $_.Name + ' ' + $_.Status }) -join ', '")
+            return f"{services}, {self.microphones()} microphones"
+
+        def told(tell: Callable[[], str]) -> str:
+            """One fact. A machine that does not have it must not stop the check."""
+            try:
+                return tell()
+            except Exception as err:  # noqa: BLE001
+                return f"unknown: {err!r}"
+
+        facts += [("Processor", told(processor)), ("Windows", told(windows))]
+        part.note("processor: " + told(lambda: f"AVX2 {bool(win32.kernel32.IsProcessorFeaturePresent(40))}, "
+                                               f"{win32.cpu_busy()}% busy"))
+        part.note("screen: " + told(screen))
+        part.note("sound: " + told(sound))
+        part.note("defender: " + told(lambda: powershell(
+            "$s = Get-MpComputerStatus; 'real time ' + $s.RealTimeProtectionEnabled + ', mode ' + $s.AMRunningMode")))
         say(win32.desktop())
         self.shot("desktop")
 
@@ -727,8 +748,8 @@ class Check:
             self.bar["rects"] = [win32.rect_of(h) for h in win32.windows("Onset.RecordingBar", pid)]
             self.shot("recording-bar")
 
-        # Not counted: the picture and the questions about the bar cost time.
-        first = self.dictate("first", 0.7, look_at_the_bar)
+        # The picture and the questions about the bar come while the key is held, not after it.
+        first = self.dictate(FIRST, 0.7, look_at_the_bar)
         self.shot("text-in-the-box")
         self.judge(part, first["right"], "the first dictation is in the text box, word for word",
                    first["problem"] or repr(first["text"]))
@@ -736,11 +757,16 @@ class Check:
         kept = tools.decode_hex_utf8(self.ask_target("READ_CLIP", "CLIP ").get("text_hex", ""))
         self.judge(part, kept == clipboard, "what was copied before is back in the clipboard", repr(kept))
 
+        second = self.dictate(SECOND, 0.7)
+        self.judge(part, second["right"], "the second one too", second["problem"] or repr(second["text"]))
+        part.note("release to paste by Onset's own clock: " + ", ".join(
+            f"{run['series'].lower()} {run['release_to_insert_ms']} ms" for run in (first, second)))
+
         for series, gap in (("right after the last word", 0.05), ("0.7 s after the last word", 0.7)):
-            say(f"{ROUNDS} dictations, released {series}. Processors {win32.cpu_busy()}% busy before.")
-            runs = [self.dictate(series, gap) for _ in range(ROUNDS)]
+            say(f"{self.rounds} dictations, released {series}. Processors {win32.cpu_busy()}% busy before.")
+            runs = [self.dictate(series, gap) for _ in range(self.rounds)]
             wrong = [run["problem"] or run["text"] for run in runs if not run["right"]]
-            self.judge(part, not wrong, f"released {series}: {ROUNDS} of {ROUNDS} are right",
+            self.judge(part, not wrong, f"released {series}: {self.rounds} of {self.rounds} are right",
                        f"{len(wrong)} wrong: {wrong}" if wrong else "")
             values = [run["release_to_insert_ms"] for run in runs if run.get("release_to_insert_ms") is not None]
             if values:
@@ -898,7 +924,10 @@ class Check:
                 break
         log = [ln for ln in tools.read_log_text(SHELL_LOG)[offset:].splitlines() if "[update]" in ln]
         failed = [ln for ln in log if "failed" in ln]
-        if failed or said:
+        if any("error 404" in ln for ln in failed) and self.about.get("source", "").startswith("built from"):
+            # Such a program asks the Stable feed, which is not there before the first Stable release.
+            part.not_possible("an answer from the real address", f"no release is published there yet: {log}")
+        elif failed or said:
             part.check(not failed and re.search(r"Up to date|Update ready|is available", said),
                        "the check with the real address gives an answer", f"menu: {said!r}, log: {log}")
         else:
@@ -1037,6 +1066,7 @@ def main() -> int:
     parser.add_argument("--helpers", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--clip", type=Path, help="fixtures/normal-pace.txt, spoken. Without it a Windows voice does it")
+    parser.add_argument("--rounds", type=int, default=10, help="dictations for each of the two rows of times")
     parser.add_argument("--about", type=Path, help="setup.json from get-setup.py")
     args = parser.parse_args()
     for stream in (sys.stdout, sys.stderr):
