@@ -93,6 +93,10 @@ pub const MIC_CHANGED: &str = "The microphone's settings changed. Try again.";
 pub const MIC_BUSY: &str = "Another app is using the microphone. Close that app, then try again.";
 pub const MIC_FAILED: &str = "Could not open the microphone";
 
+/// A server answered, but nothing on this computer vouches for it.
+pub const NET_NOT_TRUSTED: &str = "The connection is not trusted. A security program or a wrong \
+     clock on this computer may be in the way.";
+
 pub const UPDATE_CHECK: &str = "Check for updates";
 pub const UPDATE_CHECKING: &str = "Checking for updates…";
 pub const UPDATE_UP_TO_DATE: &str = "Up to date.";

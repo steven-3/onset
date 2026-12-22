@@ -308,10 +308,11 @@ pub(crate) fn inspect_remote_gguf_with_agent(
         .ok_or_else(|| InflectError::Network(format!("failed to inspect remote GGUF at '{url}'")))
 }
 
-fn remote_http_agent() -> ureq::Agent {
+pub(crate) fn remote_http_agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(0)
+        .tls_config(crate::download::system_tls())
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
         .timeout_recv_body(Some(Duration::from_secs(30)))

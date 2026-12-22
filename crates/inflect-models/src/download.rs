@@ -1,7 +1,7 @@
 use crate::huggingface::resolve_download_url;
 use inflect_core::{
     DownloadPhase, DownloadProgress, InflectError, ModelSpec, Result, remove_file_retrying,
-    rename_replacing,
+    rename_replacing, web_request_failure,
 };
 use sha2::{Digest, Sha256};
 use std::ffi::OsString;
@@ -556,6 +556,7 @@ impl ModelDownloader {
         ureq::Agent::config_builder()
             .http_status_as_error(false)
             .max_redirects(0)
+            .tls_config(system_tls())
             .timeout_connect(Some(Duration::from_secs(15)))
             .timeout_recv_response(Some(self.read_timeout))
             // Of one read, not of the whole file, which takes minutes on a home connection.
@@ -564,6 +565,14 @@ impl ModelDownloader {
             .build()
             .into()
     }
+}
+
+/// Trusts what the system trusts, so a security program that inspects HTTPS does not stop every
+/// download. What arrives is still checked against the catalog's size and SHA-256.
+pub(crate) fn system_tls() -> ureq::tls::TlsConfig {
+    ureq::tls::TlsConfig::builder()
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .build()
 }
 
 pub fn compute_file_sha256(path: &Path) -> Result<(u64, String)> {
@@ -718,9 +727,9 @@ pub(crate) fn request_following_redirects(
         if let Some(range) = range_header {
             req = req.header("Range", range);
         }
-        let response = req.call().map_err(|err| {
-            InflectError::Network(format!("HTTP request failed for '{current_url}': {err}"))
-        })?;
+        let response = req
+            .call()
+            .map_err(|err| InflectError::Network(web_request_failure(&current_url, &err)))?;
         let status = response.status().as_u16();
         if matches!(status, 301 | 302 | 303 | 307 | 308) {
             let location = response
@@ -939,6 +948,82 @@ mod tests {
             }
         }
         String::from_utf8_lossy(&collected).into_owned()
+    }
+
+    /// Answers HTTPS on this computer with a certificate that nothing on it trusts.
+    fn untrusted_https_server() -> String {
+        let made = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+        let key = rustls::pki_types::PrivatePkcs8KeyDer::from(made.signing_key.serialize_der());
+        let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![made.cert.der().clone()], key.into())
+        .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let config = Arc::new(config);
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut tls = rustls::ServerConnection::new(Arc::clone(&config)).unwrap();
+                while tls.is_handshaking() && tls.complete_io(&mut stream).is_ok() {}
+            }
+        });
+        format!("https://localhost:{port}/file")
+    }
+
+    fn trusts_what_the_system_trusts(agent: &ureq::Agent) -> bool {
+        matches!(
+            agent.config().tls_config().root_certs(),
+            ureq::tls::RootCerts::PlatformVerifier
+        )
+    }
+
+    #[test]
+    fn every_request_trusts_what_the_system_trusts() {
+        assert!(trusts_what_the_system_trusts(
+            &ModelDownloader::new().build_agent()
+        ));
+        assert!(trusts_what_the_system_trusts(
+            &crate::gguf::remote_http_agent()
+        ));
+        assert!(trusts_what_the_system_trusts(
+            &crate::HuggingFaceClient::new().agent
+        ));
+    }
+
+    #[test]
+    fn a_certificate_nothing_trusts_is_not_called_a_missing_network() {
+        let url = untrusted_https_server();
+        let agent = ModelDownloader::new().build_agent();
+
+        let err = request_following_redirects(&agent, &url, None, None).unwrap_err();
+
+        assert_eq!(
+            err,
+            InflectError::Network(inflect_core::copy::NET_NOT_TRUSTED.to_owned())
+        );
+    }
+
+    #[test]
+    fn no_answer_is_not_called_a_certificate_problem() {
+        let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!(
+            "https://localhost:{}/file",
+            closed.local_addr().unwrap().port()
+        );
+        drop(closed);
+        let agent = ModelDownloader::new().build_agent();
+
+        let err = request_following_redirects(&agent, &url, None, None).unwrap_err();
+
+        assert!(
+            matches!(&err, InflectError::Network(text) if text.contains("HTTP request failed")),
+            "{err:?}"
+        );
     }
 
     #[test]

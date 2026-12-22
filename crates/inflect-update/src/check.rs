@@ -333,11 +333,20 @@ pub fn check_for_update_with_policy(
     }))
 }
 
+/// Trusts what the system trusts, so a security program that inspects HTTPS does not stop every
+/// update. The manifest's signature and the file's SHA-256 are checked all the same.
+fn system_tls() -> ureq::tls::TlsConfig {
+    ureq::tls::TlsConfig::builder()
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .build()
+}
+
 /// Small manifest and signature fetches use a bounded total body timeout.
 pub(crate) fn build_manifest_agent(version: &str, timeouts: RequestTimeouts) -> ureq::Agent {
     ureq::Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(0)
+        .tls_config(system_tls())
         .timeout_connect(Some(timeouts.connect))
         .timeout_recv_response(Some(timeouts.recv_response))
         .timeout_recv_body(Some(timeouts.manifest_recv_body))
@@ -352,6 +361,7 @@ pub(crate) fn build_asset_agent(version: &str, timeouts: RequestTimeouts) -> ure
     ureq::Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(0)
+        .tls_config(system_tls())
         .timeout_connect(Some(timeouts.connect))
         .timeout_recv_response(Some(timeouts.recv_response))
         .timeout_recv_body(None)
@@ -410,7 +420,7 @@ pub(crate) fn get_following_allowed_redirects(
     let mut current_url = initial_url.to_owned();
     for _ in 0..=MAX_REDIRECTS {
         let response = agent.get(&current_url).call().map_err(|err| {
-            UpdateError::Network(format!("HTTP request failed for '{current_url}': {err}"))
+            UpdateError::Network(inflect_core::web_request_failure(&current_url, &err))
         })?;
         let status = response.status().as_u16();
         if matches!(status, 301 | 302 | 303 | 307 | 308) {

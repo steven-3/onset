@@ -1,3 +1,6 @@
+use crate::check::{
+    RequestTimeouts, build_asset_agent, build_manifest_agent, get_following_allowed_redirects,
+};
 use crate::{
     ALLOWED_ASSET_URL_PREFIX, CheckOutcome, RELEASE_PUBLIC_KEY_B64, REPO_RELEASES_URL, UpdateError,
     UpdatePolicy, check_for_update_with_policy, decode_verifying_key, download_update_with_policy,
@@ -1460,4 +1463,47 @@ fn stale_staged_files_go_and_a_newer_update_stays() {
             "notes.txt"
         ]
     );
+}
+
+/// Answers HTTPS on this computer with a certificate that nothing on it trusts.
+fn untrusted_https_server() -> String {
+    let made = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+    let key = rustls::pki_types::PrivatePkcs8KeyDer::from(made.signing_key.serialize_der());
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(vec![made.cert.der().clone()], key.into())
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let config = Arc::new(config);
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut tls = rustls::ServerConnection::new(Arc::clone(&config)).unwrap();
+            while tls.is_handshaking() && tls.complete_io(&mut stream).is_ok() {}
+        }
+    });
+    format!("https://localhost:{port}/file")
+}
+
+#[test]
+fn both_requests_trust_what_the_system_trusts_and_say_when_it_does_not() {
+    let url = untrusted_https_server();
+    for agent in [
+        build_manifest_agent("1.2.3", RequestTimeouts::default()),
+        build_asset_agent("1.2.3", RequestTimeouts::default()),
+    ] {
+        assert!(matches!(
+            agent.config().tls_config().root_certs(),
+            ureq::tls::RootCerts::PlatformVerifier
+        ));
+        assert_eq!(
+            get_following_allowed_redirects(&agent, &url).unwrap_err(),
+            UpdateError::Network(inflect_core::copy::NET_NOT_TRUSTED.to_owned())
+        );
+    }
 }

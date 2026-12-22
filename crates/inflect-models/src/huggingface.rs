@@ -134,7 +134,7 @@ pub struct HuggingFaceSearchResult {
 #[derive(Debug, Clone)]
 pub struct HuggingFaceClient {
     base_url: String,
-    agent: ureq::Agent,
+    pub(crate) agent: ureq::Agent,
 }
 
 impl Default for HuggingFaceClient {
@@ -153,6 +153,7 @@ impl HuggingFaceClient {
         let agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .max_redirects(10)
+            .tls_config(crate::download::system_tls())
             .timeout_connect(Some(Duration::from_secs(15)))
             .timeout_recv_response(Some(Duration::from_secs(30)))
             .timeout_recv_body(Some(Duration::from_secs(30)))
@@ -346,9 +347,7 @@ impl HuggingFaceClient {
             .get(url)
             .header("Accept", "application/json")
             .call()
-            .map_err(|err| {
-                InflectError::Network(format!("Hugging Face request failed for '{url}': {err}"))
-            })?;
+            .map_err(|err| InflectError::Network(inflect_core::web_request_failure(url, &err)))?;
 
         let status = response.status().as_u16();
         let body = response.body_mut().read_to_string().map_err(|err| {

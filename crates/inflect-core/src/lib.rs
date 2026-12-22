@@ -29,7 +29,7 @@ pub use diagnostics::{
     LastDelivery, LastDictation, ReadinessSnapshot,
 };
 pub use error::{InflectError, PermissionKind, Result};
-pub use failure::{FailureKind, FailureReason, MAX_FAILURE_DETAIL_CHARS};
+pub use failure::{FailureKind, FailureReason, MAX_FAILURE_DETAIL_CHARS, web_request_failure};
 pub use fs_ops::{
     FsRetryOutcome, FsRetryReport, FsRetryStats, WINDOWS_SHARING_RETRY_DELAYS_MS,
     WINDOWS_SHARING_SHORT_RETRY_DELAYS_MS, format_fs_retry_report, fs_retry_stats,

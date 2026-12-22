@@ -1,3 +1,4 @@
+use crate::copy;
 use crate::error::InflectError;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::env;
@@ -121,6 +122,17 @@ impl FailureReason {
 
     pub fn into_detail(self) -> String {
         self.detail
+    }
+}
+
+/// What to report about a web request that got no answer. `err` is the HTTP library's own words.
+pub fn web_request_failure(url: &str, err: &dyn fmt::Display) -> String {
+    let detail = err.to_string();
+    // How rustls starts every complaint about a certificate, whoever checked it.
+    if detail.contains("invalid peer certificate") {
+        copy::NET_NOT_TRUSTED.to_owned()
+    } else {
+        format!("HTTP request failed for '{url}': {detail}")
     }
 }
 
