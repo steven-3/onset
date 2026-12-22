@@ -12,6 +12,7 @@ members = [
     "crates/inflect-platform",
     "crates/inflect-engine",
     "crates/inflect-ffi",
+    "crates/inflect-mobile",
     "crates/inflect-cli",
 ]
 

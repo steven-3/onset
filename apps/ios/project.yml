@@ -1,0 +1,132 @@
+name: Onset
+options:
+  deploymentTarget:
+    iOS: "26.0"
+  bundleIdPrefix: app.onset.ios
+packages:
+  OnsetText:
+    path: OnsetText
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    SWIFT_APPROACHABLE_CONCURRENCY: YES
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    CODE_SIGN_STYLE: Automatic
+    # The team comes from the command line or Xcode, so no account is written into the repository.
+    DEVELOPMENT_TEAM: ""
+targets:
+  Onset:
+    type: application
+    platform: iOS
+    sources: [App, Shared]
+    dependencies:
+      - package: OnsetText
+      - target: OnsetKeyboard
+      - target: OnsetWidgets
+    info:
+      path: .build/Generated/App-Info.plist
+      properties:
+        CFBundleDisplayName: Onset
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIBackgroundModes: [audio]
+        NSSupportsLiveActivities: true
+        NSMicrophoneUsageDescription: Onset uses the microphone while you dictate, and turns your speech into text on this iPhone.
+        NSSpeechRecognitionUsageDescription: Onset turns your speech into text on this iPhone.
+        CFBundleURLTypes:
+          - CFBundleURLName: app.onset.ios
+            CFBundleURLSchemes: [onset]
+    entitlements:
+      path: .build/Generated/App.entitlements
+      properties:
+        com.apple.security.application-groups: [group.app.onset.ios]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.onset.ios
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  OnsetKeyboard:
+    type: app-extension
+    platform: iOS
+    sources: [Keyboard, Shared]
+    dependencies:
+      - package: OnsetText
+    info:
+      path: .build/Generated/Keyboard-Info.plist
+      properties:
+        CFBundleDisplayName: Onset
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSMicrophoneUsageDescription: Onset uses the microphone while you dictate, and turns your speech into text on this iPhone.
+        NSSpeechRecognitionUsageDescription: Onset turns your speech into text on this iPhone.
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardController
+          NSExtensionAttributes:
+            IsASCIICapable: true
+            PrefersRightToLeft: false
+            PrimaryLanguage: en-US
+            RequestsOpenAccess: true
+    entitlements:
+      path: .build/Generated/Keyboard.entitlements
+      properties:
+        com.apple.security.application-groups: [group.app.onset.ios]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.onset.ios.keyboard
+        APPLICATION_EXTENSION_API_ONLY: YES
+  OnsetWidgets:
+    type: app-extension
+    platform: iOS
+    sources: [Widgets, Shared]
+    dependencies:
+      - package: OnsetText
+    info:
+      path: .build/Generated/Widgets-Info.plist
+      properties:
+        CFBundleDisplayName: Onset
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: .build/Generated/Widgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.app.onset.ios]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.onset.ios.widgets
+        APPLICATION_EXTENSION_API_ONLY: YES
+  OnsetTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: Onset
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+  OnsetUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Onset
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Onset:
+    build:
+      targets:
+        Onset: all
+    test:
+      # With the debugger attached, a Mac whose developer mode is off waits for a password.
+      debugEnabled: false
+      targets: [OnsetTests, OnsetUITests]

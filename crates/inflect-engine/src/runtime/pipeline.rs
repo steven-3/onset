@@ -1184,7 +1184,7 @@ impl EngineActor {
             && matches!(target_mode.polish, PolishBackend::Rules)
         {
             let total_start = Instant::now();
-            let formatting = formatting_for(smart_formatting, None);
+            let formatting = Formatting::for_language(smart_formatting, None);
             let rules =
                 match polish_with_matcher_with_hits(&text, &target_mode, &matcher, formatting) {
                     Ok(res) => res,
@@ -1312,13 +1312,13 @@ impl EngineActor {
     /// The rules format a dictation when the setting is on and the recognizer did not report
     /// another language. The rules also check the text itself before they change it.
     fn text_formatting(&self, language: Option<&str>) -> Formatting {
-        formatting_for(self.settings.smart_formatting, language)
+        Formatting::for_language(self.settings.smart_formatting, language)
     }
 
     /// The prompt depends on the setting alone, so the instructions primed at key down are the
     /// ones the request after release sends.
     fn prompt_formatting(&self) -> Formatting {
-        formatting_for(self.settings.smart_formatting, None)
+        Formatting::for_language(self.settings.smart_formatting, None)
     }
 
     pub(super) fn build_stt_options(&self) -> SttOptions {
@@ -1333,18 +1333,6 @@ impl EngineActor {
                     .as_ref()
                     .is_some_and(|observer| observer.shows_live_text()),
         }
-    }
-}
-
-pub(super) fn formatting_for(smart_formatting: bool, language: Option<&str>) -> Formatting {
-    let english = language.is_none_or(|lang| {
-        lang.get(..2)
-            .is_some_and(|code| code.eq_ignore_ascii_case("en"))
-    });
-    if smart_formatting && english {
-        Formatting::Smart
-    } else {
-        Formatting::Plain
     }
 }
 
@@ -1445,7 +1433,7 @@ fn run_polish_pipeline(
 ) -> Result<(PolishRun, Vec<VocabId>)> {
     let total_start = Instant::now();
     let rules_start = Instant::now();
-    let formatting = formatting_for(smart_formatting, transcript.language.as_deref());
+    let formatting = Formatting::for_language(smart_formatting, transcript.language.as_deref());
     let rules = polish_with_matcher_with_hits(&transcript.text, mode, matcher, formatting)?;
     let rules_ms = elapsed_ms(rules_start);
 
@@ -1480,7 +1468,7 @@ fn run_polish_pipeline(
         &vocab_transcript,
         None,
         vocab,
-        formatting_for(smart_formatting, None),
+        Formatting::for_language(smart_formatting, None),
     ) {
         Ok(prompt) => prompt,
         Err(err) => {
@@ -1529,7 +1517,7 @@ fn run_polish_pipeline(
                 &pre_vocab.text,
                 &resp.text,
                 &mode.kind,
-                formatting_for(smart_formatting, None),
+                Formatting::for_language(smart_formatting, None),
             ) {
                 AcceptanceDecision::Accept(accepted) => {
                     let post_vocab = matcher.apply_with_hits(&accepted);

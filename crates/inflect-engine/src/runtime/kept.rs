@@ -18,7 +18,6 @@
 //! the same way, so it spends at most `QUIT_BUDGET` on cancelled dictations.
 
 use super::field::SecureField;
-use super::pipeline::formatting_for;
 use super::{EngineMsg, epoch_ms, next_unique_id};
 use crate::log::{LogEvent, LogSender};
 use inflect_audio::VoiceActivityDetector;
@@ -27,7 +26,7 @@ use inflect_core::{
     HistoryStatus, InflectError, Mode, ModelId, SessionId, SessionState, SttEngine, SttInterrupt,
     SttOptions, Timings, Transcript,
 };
-use inflect_text::{VocabMatcher, polish_with_matcher_with_hits};
+use inflect_text::{Formatting, VocabMatcher, polish_with_matcher_with_hits};
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::thread::{self, JoinHandle};
@@ -482,7 +481,7 @@ impl Worker {
             &transcript.text,
             &context.mode,
             &context.matcher,
-            formatting_for(context.smart_formatting, transcript.language.as_deref()),
+            Formatting::for_language(context.smart_formatting, transcript.language.as_deref()),
         )
         .map_or_else(|_| transcript.text.clone(), |polished| polished.text);
         let infer_ms = Some(transcript.infer_ms);

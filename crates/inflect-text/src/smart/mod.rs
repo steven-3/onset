@@ -25,6 +25,22 @@ pub enum Formatting {
     Smart,
 }
 
+impl Formatting {
+    /// The formatting for a dictation in `language`, a tag such as `en-US`. The rules read English
+    /// cues, so another language gets plain formatting. No language means nobody said.
+    pub fn for_language(smart_formatting: bool, language: Option<&str>) -> Self {
+        let english = language.is_none_or(|lang| {
+            lang.get(..2)
+                .is_some_and(|code| code.eq_ignore_ascii_case("en"))
+        });
+        if smart_formatting && english {
+            Self::Smart
+        } else {
+            Self::Plain
+        }
+    }
+}
+
 /// A rule: its name, the cue words it reads, and a function that returns the rewritten text,
 /// or nothing when it found no cue.
 type Rule = (&'static str, Cues, fn(&str) -> Option<String>);
