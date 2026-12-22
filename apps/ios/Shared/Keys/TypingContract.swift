@@ -34,10 +34,10 @@ struct TextEdit: Equatable, Sendable {
     var delete = 0
     var insert = ""
 
-    /// `insert` for `insertText`, a return on its own: apps send or search on "\n" alone.
-    var pieces: [String] {
-        guard insert.count > 1, insert.hasSuffix("\n") else { return insert.isEmpty ? [] : [insert] }
-        return [String(insert.dropLast()), "\n"]
+    /// What to do one after the other, a return on its own: apps send or search on "\n" alone.
+    var steps: [TextEdit] {
+        guard insert.hasSuffix("\n"), delete > 0 || insert.count > 1 else { return [self] }
+        return [TextEdit(delete: delete, insert: String(insert.dropLast())), TextEdit(insert: "\n")]
     }
 }
 

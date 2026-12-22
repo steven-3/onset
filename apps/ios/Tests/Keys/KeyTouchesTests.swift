@@ -80,6 +80,72 @@ import Testing
         #expect(order.joined() == "a b")
     }
 
+    @Test func returnIsTypedBeforeTheKeysChange() {
+        for (layer, other) in [(KeyLayer.letters, KeyLayer.numbers), (.numbers, .letters), (.symbols, .numbers)] {
+            let hands = Hands(layer)
+            let lift = hands.middle(.returnKey)
+            hands.down(.returnKey, finger: 1)
+            hands.now += 0.06
+            hands.down(.layer(other), finger: 2)
+            #expect(hands.events == [.returnKey, .show(other)])
+            hands.move(to: CGPoint(x: lift.x - 200, y: lift.y), finger: 1)
+            hands.up(lift, finger: 1)
+            hands.up(.layer(layer), finger: 2)
+            #expect(hands.events == [.returnKey, .show(other)] && hands.touches.look == KeyLook())
+        }
+    }
+
+    /// The app asks for numbers, the bar is pulled down, or a globe comes while a finger is on a key.
+    @Test func aKeyHeldWhileOtherKeysComeDoesNothingMore() {
+        let kinds: [KeyKind] = [.returnKey, .space, .delete, .resize(.compact), letter("m"), letter("e")]
+        let changes: [(KeyTouches) -> Void] = [
+            { $0.show(.numbers) }, { $0.show(.compact) }, { $0.place.showsGlobe = true },
+        ]
+        for kind in kinds {
+            for change in changes {
+                let hands = Hands()
+                let start = hands.middle(kind)
+                hands.down(kind)
+                hands.events = []
+                change(hands.touches)
+                #expect(hands.touches.look == KeyLook())
+                hands.wait(3)
+                hands.move(to: CGPoint(x: start.x + 60, y: start.y - 60))
+                hands.up(start)
+                #expect(hands.events.isEmpty && hands.lists == 0, "\(kind)")
+            }
+        }
+    }
+
+    @Test func aSwipeIsDroppedWhenOtherKeysCome() {
+        let hands = Hands()
+        hands.down(letter("a")); hands.move(to: hands.middle(letter("g")))
+        #expect(hands.touches.look.isSwiping)
+        hands.touches.show(.numbers)
+        #expect(hands.events.last == .swipe([], isFinal: true) && !hands.touches.look.isSwiping)
+        let all = hands.events.count
+        hands.up(letter("5"))
+        #expect(hands.events.count == all)
+    }
+
+    @Test func aSecondFingerEndsTheSwipeOfTheFirst() {
+        let hands = Hands()
+        hands.down(letter("a"), finger: 1); hands.move(to: hands.middle(letter("g")), finger: 1)
+        hands.down(letter("p"), finger: 2)
+        #expect(!hands.touches.look.isSwiping)
+        guard case .swipe(_, true) = hands.events.last else { Issue.record("no word"); return }
+    }
+
+    @Test func aFingerThatIsDoneLeavesTheKeyOfTheNextOneAlone() {
+        let hands = Hands()
+        hands.down(letter("l"), finger: 1); hands.down(letter("l"), finger: 2)
+        hands.up(letter("l"), finger: 1)
+        let l = hands.touches.layout.index(of: letter("l"))!
+        #expect(hands.touches.look.pressed == [l] && hands.touches.look.popover == l)
+        hands.up(letter("l"), finger: 2)
+        #expect(hands.typed == "ll" && hands.touches.look == KeyLook())
+    }
+
     @Test func aTouchNamesTheLettersAroundIt() throws {
         let hands = Hands()
         hands.tap(letter("g"))
@@ -264,5 +330,7 @@ import Testing
         let hands = Hands()
         hands.down(letter("a")); hands.touches.cancelled(1)
         #expect(hands.events.isEmpty && hands.touches.look == KeyLook() && hands.touches.nextDeadline == nil)
+        hands.down(letter("e")); hands.wait(0.5); hands.touches.cancelled(1)
+        #expect(hands.events.isEmpty && hands.touches.look == KeyLook(), "the accents go too")
     }
 }

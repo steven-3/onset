@@ -7,7 +7,9 @@ import Foundation
 /// A letter is typed when its finger lifts. A second finger types the first one’s letter at once,
 /// so two thumbs may overlap. A finger that leaves its key becomes a swipe.
 final class KeyTouches {
-    private(set) var layout: KeyLayout
+    private(set) var layout: KeyLayout {
+        didSet { if layout.keys.map(\.kind) != oldValue.keys.map(\.kind) { letGo() } }
+    }
     private(set) var look = KeyLook()
     /// The path of the swipe going on, in keys. Stays after the lift until the next one starts.
     private(set) var path: [SwipePoint] = []
@@ -31,8 +33,8 @@ final class KeyTouches {
         case swipe(lastGuess: TimeInterval)
         case space, cursor(CGFloat)
         case delete(since: TimeInterval)
-        /// `typed` once a letter was typed while it is held.
-        case shift(typed: Bool)
+        /// Turns off when lifted: it was on before, or a letter was typed while it was held.
+        case shift(turnsOff: Bool)
         /// 123 went down and showed its layer; a slide types one symbol and goes back.
         case layer(back: KeyLayer)
         /// Acts when lifted: return, Compact, ABC.
@@ -64,8 +66,31 @@ final class KeyTouches {
         guard layer != layout.layer else { return }
         layout = KeyLayout(layer, in: place)
         typedOnNumbers = false
-        look.pressed = []
-        look.popover = nil
+    }
+
+    /// Takes over shift and the odds of the next letter after every change to the text. While shift
+    /// is held, the finger decides.
+    func follow(_ typing: some Typing) {
+        nextLetters = typing.nextLetters
+        guard !touches.contains(where: { if case .shift = $0.role { true } else { false } }) else { return }
+        isShifted = typing.isShifted
+        isCapsLocked = typing.isCapsLocked
+    }
+
+    /// Other keys stand under the fingers now, so what they held means nothing any more. Only a
+    /// held shift still does.
+    private func letGo() {
+        look = KeyLook()
+        for index in touches.indices {
+            touches[index].deadline = nil
+            switch touches[index].role {
+            case .shift: break
+            case .swipe:
+                touches[index].role = .spent
+                dropSwipe()
+            default: touches[index].role = .spent
+            }
+        }
     }
 
     /// When `tick` wants to be called next.
@@ -158,9 +183,8 @@ final class KeyTouches {
         case .swipe:
             add(point, time: time)
             finishSwipe(from: touch)
-        case .shift(let typed):
-            // Held while a letter was typed: a capital for that one letter only.
-            if typed, !isCapsLocked { setShift(false) }
+        case .shift(let turnsOff):
+            if turnsOff, !isCapsLocked { setShift(false) }
         case .layer(let back):
             if case .character = layout.keys[touch.key].kind {
                 type(touch.key, letter: nil)
@@ -173,12 +197,15 @@ final class KeyTouches {
 
     func cancelled(_ id: Int) {
         guard let index = touches.firstIndex(where: { $0.id == id }) else { return }
-        if case .swipe = touches[index].role {
-            path.removeAll(keepingCapacity: true)
-            onEvent?(.swipe([], isFinal: true))
-        }
+        let role = touches[index].role
         release(index)
         touches.remove(at: index)
+        switch role {
+        case .swipe: dropSwipe()
+        case .options: look.options = nil
+        case .shift(turnsOff: true) where !isCapsLocked: setShift(false)
+        default: break
+        }
     }
 
     /// Something held long enough.
@@ -244,7 +271,7 @@ final class KeyTouches {
         guard !isCapsLocked else { return }
         for index in touches.indices {
             if case .shift = touches[index].role {
-                touches[index].role = .shift(typed: true)
+                touches[index].role = .shift(turnsOff: true)
                 return
             }
         }
@@ -270,6 +297,11 @@ final class KeyTouches {
         path.append(SwipePoint(x: place.x, y: place.y, time: time))
     }
 
+    private func dropSwipe() {
+        path.removeAll(keepingCapacity: true)
+        onEvent?(.swipe([], isFinal: true))
+    }
+
     private func finishSwipe(from touch: Touch) {
         guard let first = path.first else { return }
         let reach = path.reduce(CGFloat(0)) { max($0, hypot($1.x - first.x, $1.y - first.y)) }
@@ -286,13 +318,16 @@ final class KeyTouches {
     // MARK: Other keys
 
     private func pressShift(_ touch: inout Touch, time: TimeInterval) {
-        touch.role = .shift(typed: false)
+        touch.role = .shift(turnsOff: false)
         if isCapsLocked {
             setShift(false)
         } else if time - lastShiftTap < KeyTiming.doubleTap {
             setShift(true, locked: true)
+        } else if isShifted {
+            // Held at the start of a sentence it still makes capitals.
+            touch.role = .shift(turnsOff: true)
         } else {
-            setShift(!isShifted)
+            setShift(true)
         }
         lastShiftTap = time
     }
@@ -372,26 +407,20 @@ final class KeyTouches {
     private func finishEarly(_ index: Int) {
         let touch = touches[index]
         switch touch.role {
-        case .character, .options, .space:
-            touches[index].role = .spent
-            touches[index].deadline = nil
-            release(index)
-            act(touch)
-        case .swipe:
-            touches[index].role = .spent
-            release(index)
-            finishSwipe(from: touch)
-        case .delete:
-            touches[index].role = .spent
-            touches[index].deadline = nil
-            release(index)
-        default:
-            break
+        case .character, .options, .space, .swipe, .delete: break
+        case .plain where layout.keys[touch.key].kind == .returnKey: break
+        default: return
         }
+        release(index)
+        touches[index].role = .spent
+        touches[index].deadline = nil
+        if case .swipe = touch.role { finishSwipe(from: touch) } else { act(touch) }
     }
 
     private func release(_ index: Int) {
         let touch = touches[index]
+        // Another finger may hold that key by now.
+        if case .spent = touch.role { return }
         look.pressed.remove(touch.key)
         if look.popover == touch.key { look.popover = nil }
         switch touch.role {

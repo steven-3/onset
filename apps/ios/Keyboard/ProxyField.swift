@@ -1,7 +1,7 @@
 import UIKit
 
 /// The text field of the app underneath, through iOS.
-final class ProxyField: HostField {
+final class ProxyField: TypingField {
     private weak var controller: UIInputViewController?
     init(_ controller: UIInputViewController) { self.controller = controller }
 

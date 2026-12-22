@@ -378,8 +378,9 @@ import Testing
     }
 
     @Test func aReturnIsHandedOverOnItsOwn() {
-        #expect(TextEdit(delete: 2, insert: "the\n").pieces == ["the", "\n"])
-        #expect(TextEdit(insert: "\n").pieces == ["\n"] && TextEdit(insert: "a").pieces == ["a"] && TextEdit().pieces.isEmpty)
+        #expect(TextEdit(delete: 2, insert: "he\n").steps == [TextEdit(delete: 2, insert: "he"), TextEdit(insert: "\n")])
+        #expect(TextEdit(delete: 1, insert: "\n").steps == [TextEdit(delete: 1), TextEdit(insert: "\n")])
+        for whole in [TextEdit(insert: "\n"), TextEdit(insert: "a"), TextEdit(delete: 1)] { #expect(whole.steps == [whole]) }
     }
 
     @Test func ourOwnChangeComingBackChangesNothing() {
