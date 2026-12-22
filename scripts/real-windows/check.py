@@ -900,13 +900,14 @@ class Check:
         popup, items = self.open_menu()
         # Onset also checks by itself 15 s after its start, so it may know already.
         say(f"the menu said: {answer(items)!r}")
-        where = [rect for text, rect in items if text.startswith("Check for updates")]
+        offered = [rect for text, rect in items if text.startswith("Check for updates")]
+        where = [rect for rect in offered if rect[2] > rect[0]]
         if where:
             win32.click(*win32.middle(where[0]))
             if not self.is_hidden("#32768", self.onset_pid(), 3):
                 part.note("the click on Check for updates did nothing, so the keyboard chooses it")
                 self.choose_updates_by_key(popup)
-        elif not items:
+        elif offered or not items:
             self.choose_updates_by_key(popup)
         else:
             part.note("the menu has no Check for updates now", answer(items))
