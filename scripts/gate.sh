@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The one gate for a commit that may touch shared code. It runs every check for both apps and
+# The one gate for a commit that may touch shared code. It runs every check for all apps and
 # prints one line per check. A check that cannot run here says "skipped" and why. Nothing passes
 # without having run.
 #
@@ -16,6 +16,9 @@
 # The Wine check runs the Windows programs under Wine in a Linux VM. It is not Windows. It needs
 # the Lima VM `onset-wine`; `make check-windows-wine` creates it. Without the VM the gate prints
 # "wine: skipped: no VM".
+#
+# The iPhone check needs Xcode with the iOS SDK, XcodeGen and the Rust targets for iPhone. It runs
+# on this Mac and compiles for the iPhone. It launches neither an iPhone nor a simulator.
 #
 # The Windows setup program needs NSIS: brew install makensis.
 set -uo pipefail
@@ -86,6 +89,12 @@ run fmt cargo fmt --all -- --check
 run parity make parity
 run mac-suite make check
 run helpers make check-helpers
+ios_missing="$(./scripts/check-ios.sh --missing)"
+if [[ -z "$ios_missing" ]]; then
+    run ios make check-ios
+else
+    skip ios "$ios_missing"
+fi
 run windows-lint make check-windows
 run windows-helpers make check-windows-helpers
 run windows-tests make check-windows-tests

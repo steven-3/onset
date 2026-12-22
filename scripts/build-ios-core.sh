@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the Rust text engine for iPhone, the iPhone simulator and this Mac (where the tests run),
-# and its Swift bindings, into apps/ios/OnsetText. Run it before opening the Xcode project, and after changing inflect-mobile,
-# inflect-text or inflect-core.
+# and its Swift bindings, into apps/ios/OnsetText. Run it before opening the Xcode project, and
+# after changing inflect-mobile, inflect-text or inflect-core. Also: make ios-core.
 set -euo pipefail
 
 export PATH="${HOME}/.cargo/bin:${PATH}"
@@ -11,6 +11,7 @@ export MACOSX_DEPLOYMENT_TARGET=26.0
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PKG_DIR="${REPO_ROOT}/apps/ios/OnsetText"
 XCFRAMEWORK="${PKG_DIR}/Artifacts/OnsetTextFFI.xcframework"
+CARGO_OUT="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
 TARGETS=(aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin)
 
 cd "${REPO_ROOT}"
@@ -34,7 +35,7 @@ echo "==> Generating Swift bindings"
 cargo run -q -p inflect-mobile --features bindgen-cli --bin uniffi-bindgen-mobile -- \
     --swift-sources --headers --modulemap \
     --module-name OnsetTextFFI --modulemap-filename module.modulemap \
-    "target/${TARGETS[1]}/release/libinflect_mobile.a" "${STAGING}/bindgen"
+    "${CARGO_OUT}/${TARGETS[1]}/release/libinflect_mobile.a" "${STAGING}/bindgen"
 
 cp "${STAGING}/bindgen/OnsetText.swift" "${PKG_DIR}/Sources/OnsetText/OnsetText.swift"
 cp "${STAGING}/bindgen/"*.h "${STAGING}/bindgen/module.modulemap" "${STAGING}/headers/"
@@ -42,7 +43,7 @@ cp "${STAGING}/bindgen/"*.h "${STAGING}/bindgen/module.modulemap" "${STAGING}/he
 echo "==> Assembling ${XCFRAMEWORK}"
 rm -rf "${XCFRAMEWORK}"
 xcodebuild -create-xcframework \
-    -library "target/${TARGETS[0]}/release/libinflect_mobile.a" -headers "${STAGING}/headers" \
-    -library "target/${TARGETS[1]}/release/libinflect_mobile.a" -headers "${STAGING}/headers" \
-    -library "target/${TARGETS[2]}/release/libinflect_mobile.a" -headers "${STAGING}/headers" \
+    -library "${CARGO_OUT}/${TARGETS[0]}/release/libinflect_mobile.a" -headers "${STAGING}/headers" \
+    -library "${CARGO_OUT}/${TARGETS[1]}/release/libinflect_mobile.a" -headers "${STAGING}/headers" \
+    -library "${CARGO_OUT}/${TARGETS[2]}/release/libinflect_mobile.a" -headers "${STAGING}/headers" \
     -output "${XCFRAMEWORK}"
