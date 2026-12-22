@@ -23,7 +23,7 @@ struct OnsetApp: App {
         WindowGroup {
             if let routes {
                 RootView().environment(model)
-                    .outside(routes, open: model.open) { model.talk.show() }
+                    .outside(routes, open: model.open, showDictation: model.showDictation)
             } else {
                 RootView().environment(model)
             }

@@ -88,7 +88,8 @@ final class SetupProgress {
         if !isSingle { settings.setupStep = next.rawValue }
     }
 
-    private func finish() {
+    /// Ends setup here. Without the keyboard there is nothing to try on the last step.
+    func finish() {
         if !isSingle { (settings.finishedSetup, settings.setupStep) = (true, 0) }
         isDone = true
     }

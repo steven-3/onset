@@ -67,6 +67,7 @@ final class AppMicrophone: AudioSource {
 
     private func observe(_ engine: AVAudioEngine) {
         let center = NotificationCenter.default
+        observers.forEach(center.removeObserver)
         observers = [
             // A call, Siri or an alarm.
             center.addObserver(
@@ -81,7 +82,7 @@ final class AppMicrophone: AudioSource {
             ) { [weak self] _ in
                 MainActor.assumeIsolated { self?.interrupt() }
             },
-            // A headset came or went. The engine has stopped, and goes on with the new microphone.
+            // A headset came or went, and the engine has stopped.
             center.addObserver(
                 forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
             ) { [weak self] _ in
@@ -90,9 +91,24 @@ final class AppMicrophone: AudioSource {
         ]
     }
 
+    /// Goes on with the new microphone, in a new engine: the old one may keep the old format, and a
+    /// tap whose format is not the microphone's ends the app. The session stays active, because an
+    /// app in the background could not activate it again.
     private func reconnect() {
-        guard let engine else { return }
-        do { try Self.listen(engine, outlet) } catch { interrupt() }
+        guard let old = engine else { return }
+        // Not in here: letting go of an engine inside its own notification can hang.
+        Task {
+            guard engine === old else { return }
+            Self.silence(old)
+            let new = AVAudioEngine()
+            engine = new
+            do {
+                try Self.listen(new, outlet)
+                observe(new)
+            } catch {
+                interrupt()
+            }
+        }
     }
 
     private static func problem(_ error: any Error) -> any Error {
@@ -107,11 +123,13 @@ final class AppMicrophone: AudioSource {
     @concurrent
     private nonisolated static func open(_ outlet: Outlet) async throws -> sending AVAudioEngine {
         let session = AVAudioSession.sharedInstance()
-        // Without the speaker option other apps' music moves to the earpiece.
         // Without this iOS mutes the taps in the hand while the microphone is open.
         try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
+        // The iPhone's own microphone, also with a Bluetooth headset: the phone is in the hand, and
+        // changing a headset to its call profile costs the first words and spoils the music.
+        // Without the speaker option other apps' music moves to the earpiece.
         try session.setCategory(.playAndRecord, mode: .default, options: [
-            .mixWithOthers, .defaultToSpeaker, .allowBluetoothHFP, .bluetoothHighQualityRecording,
+            .mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP,
         ])
         try session.setActive(true)
         let engine = AVAudioEngine()
@@ -126,7 +144,6 @@ final class AppMicrophone: AudioSource {
 
     private nonisolated static func listen(_ engine: AVAudioEngine, _ outlet: Outlet) throws {
         let input = engine.inputNode
-        input.removeTap(onBus: 0)
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0,
               let converter = SoundConverter(from: format, to: .samples) else {
@@ -141,9 +158,13 @@ final class AppMicrophone: AudioSource {
         try engine.start()
     }
 
-    private nonisolated static func shut(_ engine: AVAudioEngine) {
+    private nonisolated static func silence(_ engine: AVAudioEngine) {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
+    }
+
+    private nonisolated static func shut(_ engine: AVAudioEngine) {
+        silence(engine)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 }

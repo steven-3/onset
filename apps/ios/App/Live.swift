@@ -22,6 +22,7 @@ final class Live {
             stayReady: { preferences.readyMinutes > 0 ? .seconds(preferences.readyMinutes * 60) : nil })
         let listener = routes.listener
         self.routes = routes
+        settings.onReadyTimeChange = { listener.readyTimeChanged() }
         model = AppModel(
             settings: settings, library: library,
             talk: .init(

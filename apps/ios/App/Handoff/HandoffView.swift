@@ -35,8 +35,8 @@ struct HandoffView: View {
         .background(Palette.canvas.ignoresSafeArea())
         .animation(reduceMotion ? .easeOut(duration: Tokens.Seconds.reduced) : .smooth(duration: 0.3), value: scene)
         .sensoryFeedback(.impact(weight: .medium, intensity: 0.8), trigger: listener.phase) { $1 == .listening }
-        // The keyboard has the words. Onset opens on its own screens the next time.
-        .onChange(of: listener.outcome?.delivered) { _, delivered in if delivered == true { close() } }
+        // Onset opens on its own screens the next time.
+        .onChange(of: listener.isOver) { _, isOver in if isOver { close() } }
     }
 
     private var words: HeardWords {
@@ -146,10 +146,11 @@ struct HandoffWords: View {
         let open = Text(words.open).foregroundStyle(Palette.muted)
         guard isLive, !words.text.isEmpty else { return Text("\(settled)\(open)") }
         let height = min(size, 53) * 0.95
-        let caret = Text(Image(size: CGSize(width: 6, height: height)) { context in
+        let accent = Palette.accent
+        let caret = Text(Image(size: CGSize(width: 6, height: height)) { @Sendable context in
             context.fill(
                 Path(roundedRect: CGRect(x: 3, y: 0, width: 3, height: height), cornerRadius: 1.5),
-                with: .color(Palette.accent))
+                with: .color(accent))
         }).baselineOffset(-height * 0.14)
         return Text("\(settled)\(open)\(caret)")
     }

@@ -8,7 +8,7 @@ extension Tokens.ColorPair {
         #if canImport(UIKit)
         Color(uiColor: uiColor)
         #else
-        Color(nsColor: NSColor(name: nil) { appearance in
+        Color(nsColor: NSColor(name: nil) { @Sendable appearance in
             let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             let (hex, alpha) = isDark ? (dark, darkAlpha) : (light, lightAlpha)
             return NSColor(srgbRed: Self.part(hex, 16), green: Self.part(hex, 8), blue: Self.part(hex, 0), alpha: alpha)
@@ -19,7 +19,8 @@ extension Tokens.ColorPair {
     #if canImport(UIKit)
     var uiColor: UIColor {
         let pair = self
-        return UIColor { traits in
+        // SwiftUI also asks for colours on its drawing thread.
+        return UIColor { @Sendable traits in
             let isDark = traits.userInterfaceStyle == .dark
             let (hex, alpha) = isDark ? (pair.dark, pair.darkAlpha) : (pair.light, pair.lightAlpha)
             return UIColor(red: Self.part(hex, 16), green: Self.part(hex, 8), blue: Self.part(hex, 0), alpha: alpha)

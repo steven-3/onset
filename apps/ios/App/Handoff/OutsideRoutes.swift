@@ -55,10 +55,8 @@ final class OutsideRoutes {
             cancel: { listener.cancel() })
     }
 
-    /// False for a link that is not ours to handle.
-    func handle(_ url: URL) -> Bool {
-        guard let link = OutsideLink(url) else { return false }
-        switch link {
+    func handle(_ url: URL) {
+        switch OutsideLink(url) {
         case .listen(let mode):
             // Before anything is drawn: the user is talking already.
             listener.start(.handoff, mode: mode ?? preferences.mode)
@@ -68,8 +66,8 @@ final class OutsideRoutes {
             if listener.purpose == .handoff { screen = .handoff } else { dictationsToShow += 1 }
         case .copy:
             if listener.copyAgain() { screen = .text }
+        case nil: break
         }
-        return true
     }
 
     /// iOS refused the start in the background. The app is on screen now, where it may.
@@ -86,7 +84,7 @@ final class OutsideRoutes {
 extension View {
     /// Put this on the app's root view. `showDictation` brings the dictating screen forward; the
     /// dictation it shows is `routes.listener`, and it may be running already.
-    /// `open` gets the links that lead to a page of the app.
+    /// `open` gets every link first, for the page of the app it may lead to.
     func outside(
         _ routes: OutsideRoutes, open: @escaping (URL) -> Void, showDictation: @escaping () -> Void
     ) -> some View {
@@ -101,7 +99,10 @@ private struct OutsideScreens: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onOpenURL { if !routes.handle($0) { open($0) } }
+            .onOpenURL {
+                open($0)
+                routes.handle($0)
+            }
             // It may have gone up before there was a window.
             .onChange(of: routes.dictationsToShow, initial: true) { _, count in if count > 0 { showDictation() } }
             .fullScreenCover(item: $routes.screen) { screen in

@@ -13,7 +13,7 @@ struct KeyboardStep: View {
             action: canGoOn ? setup.next : openSettings,
             second: canGoOn
                 ? SetupChoice(title: "Open Settings", action: openSettings)
-                : SetupChoice(title: "Not now", action: setup.next)
+                : SetupChoice(title: "Not now", action: setup.finish)
         ) {
             SwitchesToTurnOn()
             VStack(spacing: 13) {

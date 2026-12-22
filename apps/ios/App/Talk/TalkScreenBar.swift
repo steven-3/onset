@@ -44,7 +44,8 @@ struct TalkScreenBar: View {
                     .onsetGlass(violet: content == .listening || isButton, in: .rect(cornerRadius: Tokens.Size.appBar / 2))
                     .glassEffectID("talk", in: glass)
             }
-            .frame(maxWidth: .infinity, alignment: .bottomTrailing)
+            // Without a minimum the bar would hold the width it is measured by, and never shrink.
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .bottomTrailing)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         // As wide as the waveform has sound to show.

@@ -9,7 +9,6 @@ struct HistoryScreen: View {
     /// The older row the user opened. The newest is always open.
     @State private var opened: UUID?
     @State private var spoken: UUID?
-    @State private var fixing: Dictation?
 
     var body: some View {
         @Bindable var model = model
@@ -26,7 +25,9 @@ struct HistoryScreen: View {
                 }
                 .navigationDestination(for: SettingsPage.self) { $0.screen }
         }
-        .sheet(item: $fixing) { FixWordSheet(dictation: $0) }
+        .sheet(item: $model.fixing) { FixWordSheet(dictation: $0) }
+        // The Onset keyboard may have been used on another tab. The first look is the app's own.
+        .task { if model.library.isLoaded { await model.library.refresh(keepDays: model.settings.keepDays) } }
         .onChange(of: model.library.dictations, initial: true) { group(animated: model.library.isLoaded) }
         .onChange(of: query) { group(animated: false) }
         // “Today” may be yesterday by now.
@@ -85,7 +86,7 @@ struct HistoryScreen: View {
         return DictationRow(
             dictation: dictation, isOpen: isOpen, showsSpoken: showsSpoken,
             toggle: isNewest ? nil : { withAnimation { opened = isOpen ? nil : dictation.id } },
-            fix: { fixing = dictation })
+            fix: { model.fixing = dictation })
             .swipeActions(edge: .trailing) {
                 Button("Delete", systemImage: "trash", role: .destructive) { delete(dictation) }
             }
@@ -98,7 +99,7 @@ struct HistoryScreen: View {
                         spoken = spoken == dictation.id ? nil : dictation.id
                     }
                 }
-                Button("Fix a word", systemImage: "pencil") { fixing = dictation }
+                Button("Fix a word", systemImage: "pencil") { model.fixing = dictation }
                 Divider()
                 Button("Delete", systemImage: "trash", role: .destructive) { delete(dictation) }
             }

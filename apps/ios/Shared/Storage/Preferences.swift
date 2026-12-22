@@ -77,6 +77,10 @@ struct Preferences {
         get { Set((store.stringArray(forKey: "keyboard_practice") ?? []).compactMap(Practice.init)) }
         nonmutating set { store.set(newValue.map(\.rawValue).sorted(), forKey: "keyboard_practice") }
     }
+    /// Written once each. The page that shows them forgets them when it opens.
+    func note(_ practice: Practice) {
+        if !practiced.contains(practice) { practiced.insert(practice) }
+    }
 
     var finishedSetup: Bool {
         get { store.bool(forKey: "finished_setup") }

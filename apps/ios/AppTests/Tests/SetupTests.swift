@@ -81,6 +81,26 @@ struct SetupTests {
         keyboard.next()
         #expect(keyboard.isDone && scratch.settings.setupStep == 0)
     }
+
+    @Test func withoutTheKeyboardThereIsNothingToTry() {
+        let setup = setup()
+        while setup.step != .keyboard { setup.next() }
+        setup.finish()
+        #expect(setup.isDone && setup.step == .keyboard && scratch.settings.finishedSetup)
+    }
+
+    @Test func whatIsTriedCountsAfterSetupToo() {
+        scratch.settings.finishedSetup = true
+        // The keyboard, in its own process.
+        Preferences(scratch.store).note(.hold)
+        Preferences(scratch.store).note(.undo)
+        scratch.settings.refresh()
+        #expect(scratch.settings.practiced == [.hold, .undo])
+        scratch.settings.forgetPractice()
+        Preferences(scratch.store).note(.hold)
+        scratch.settings.refresh()
+        #expect(scratch.settings.practiced == [.hold])
+    }
 }
 
 struct SpeechLanguageTests {
@@ -151,6 +171,15 @@ struct AppSettingsTests {
         Preferences(scratch.store).mode = "raw"
         scratch.settings.refresh()
         #expect(scratch.settings.mode == "raw")
+    }
+
+    @Test func anotherReadyTimeCountsAtOnce() {
+        var heard: [Int] = []
+        let (settings, preferences) = (scratch.settings, Preferences(scratch.store))
+        settings.onReadyTimeChange = { heard.append(preferences.readyMinutes) }
+        settings.readyMinutes = 60
+        settings.readyMinutes = 0
+        #expect(heard == [60, 0])
     }
 
     @Test func dictationsAreKeptForeverUntilAskedOtherwise() {

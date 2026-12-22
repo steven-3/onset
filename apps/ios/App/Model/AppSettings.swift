@@ -14,6 +14,8 @@ final class AppSettings {
     @ObservationIgnored private let store: UserDefaults
     @ObservationIgnored private let preferences: Preferences
     private var revision = 0
+    /// The microphone may be open for the time that was chosen before.
+    @ObservationIgnored var onReadyTimeChange: () -> Void = {}
 
     init(_ store: UserDefaults = AppGroup.defaults) {
         (self.store, preferences) = (store, Preferences(store))
@@ -70,7 +72,10 @@ final class AppSettings {
     /// How long the microphone stays ready for the keyboard after the app was open. 0 is off.
     var readyMinutes: Int {
         get { read { preferences.readyMinutes } }
-        set { write { preferences.readyMinutes = newValue } }
+        set {
+            write { preferences.readyMinutes = newValue }
+            onReadyTimeChange()
+        }
     }
     var rewritesWithApple: Bool {
         get { read { preferences.rewritesWithApple } }

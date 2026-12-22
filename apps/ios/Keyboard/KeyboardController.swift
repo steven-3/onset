@@ -22,7 +22,7 @@ final class KeyboardController: UIInputViewController {
         microphoneNeverAsked: { AVAudioApplication.shared.recordPermission == .undetermined },
         open: { [weak self] in self?.opener.open($0) },
         feel: { [weak self] in self?.play($0) },
-        practiced: { Self.note($0) },
+        practiced: { Preferences().note($0) },
         announce: { UIAccessibility.post(notification: .announcement, argument: $0) }))
     private lazy var face = UIHostingController(rootView: KeyboardFace(
         model: bar, shape: shape,
@@ -255,12 +255,6 @@ final class KeyboardController: UIInputViewController {
 
     private func play(_ moment: BarFeel) {
         if hasFullAccess, Preferences().haptics { feel.play(moment) }
-    }
-
-    /// The last step of setup ticks off what the user tries.
-    private static func note(_ practice: Practice) {
-        let preferences = Preferences()
-        if !preferences.finishedSetup { preferences.practiced.insert(practice) }
     }
 
     // MARK: The field

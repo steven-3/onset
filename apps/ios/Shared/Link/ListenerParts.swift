@@ -40,4 +40,7 @@ extension Listener {
         /// The text is on the clipboard, or the keyboard has it.
         var delivered: Bool
     }
+
+    /// Nothing is left to show: whoever asked has the words, or threw them away.
+    var isOver: Bool { phase == .idle && outcome?.delivered != false }
 }
