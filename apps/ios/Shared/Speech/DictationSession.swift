@@ -181,7 +181,7 @@ final class DictationSession {
     /// The answer of `work`, or nothing once the budget is spent. A microphone or a recognizer that
     /// hangs keeps hanging on its own, and the dictation goes on without it.
     @discardableResult
-    private static func within<T: Sendable>(
+    static func within<T: Sendable>(
         _ budget: Duration, _ work: @escaping @MainActor () async -> T
     ) async -> T? {
         let (answers, answer) = AsyncStream<T?>.makeStream(bufferingPolicy: .bufferingOldest(1))

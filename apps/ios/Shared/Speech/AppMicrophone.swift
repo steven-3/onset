@@ -1,0 +1,188 @@
+#if os(iOS)
+import AVFoundation
+import Synchronization
+
+/// The microphone of the Onset app. It mixes with other apps' sound and carries on in the
+/// background, which the keyboard relies on when it cannot record by itself.
+final class AppMicrophone: AudioSource {
+    /// Keeps the microphone open between dictations and throws away what it hears. iOS does not let
+    /// an app in the background open it, so this is how the keyboard can start a dictation in an
+    /// app the user has left. iOS shows its orange dot the whole time.
+    var staysReady = false {
+        didSet { if !staysReady, outlet.isIdle { close() } }
+    }
+    /// Whether a dictation can start without the app being on screen.
+    var isReady: Bool { engine?.isRunning == true }
+
+    private let outlet = Outlet()
+    private var engine: AVAudioEngine?
+    private var opening: Task<Void, any Error>?
+    private var observers: [any NSObjectProtocol] = []
+    /// Counts starts and stops, so that a start that took long knows whether it still matters.
+    private var turn = 0
+
+    func start() async throws -> AsyncThrowingStream<Samples, any Error> {
+        turn += 1
+        let mine = turn
+        guard await AVAudioApplication.requestRecordPermission() else {
+            throw ListeningProblem.microphoneDenied
+        }
+        guard turn == mine else { throw CancellationError() }
+        let (stream, sound) = AsyncThrowingStream<Samples, any Error>.makeStream()
+        outlet.connect(sound)
+        do {
+            try await open()
+        } catch {
+            if turn == mine { outlet.disconnect() }
+            throw Self.problem(error)
+        }
+        guard turn == mine else { throw CancellationError() }
+        return stream
+    }
+
+    func stop() async {
+        turn += 1
+        outlet.disconnect()
+        if !staysReady { close() }
+    }
+
+    private func open() async throws {
+        guard !isReady else { return }
+        if opening == nil {
+            opening = Task {
+                defer { opening = nil }
+                close()
+                let engine = try await Self.open(outlet)
+                self.engine = engine
+                observe(engine)
+                // Everybody who wanted it stopped while it was opening.
+                if outlet.isIdle, !staysReady { close() }
+            }
+        }
+        try await opening?.value
+    }
+
+    private func close() {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        if let engine { Self.shut(engine) }
+        engine = nil
+    }
+
+    private func interrupt() {
+        close()
+        outlet.disconnect(throwing: ListeningProblem.interrupted)
+    }
+
+    private func observe(_ engine: AVAudioEngine) {
+        let center = NotificationCenter.default
+        observers = [
+            // A call, Siri or an alarm.
+            center.addObserver(
+                forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+            ) { [weak self] note in
+                let kind = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                guard kind == AVAudioSession.InterruptionType.began.rawValue else { return }
+                MainActor.assumeIsolated { self?.interrupt() }
+            },
+            center.addObserver(
+                forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.interrupt() }
+            },
+            // A headset came or went. The engine has stopped, and goes on with the new microphone.
+            center.addObserver(
+                forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.reconnect() }
+            },
+        ]
+    }
+
+    private func reconnect() {
+        guard let engine else { return }
+        do { try Self.listen(engine, outlet) } catch { interrupt() }
+    }
+
+    private static func problem(_ error: any Error) -> any Error {
+        if error is ListeningProblem || error is CancellationError { return error }
+        // A phone call holds the microphone.
+        let code = AVAudioSession.ErrorCode(rawValue: (error as NSError).code)
+        if code == .insufficientPriority || code == .isBusy { return ListeningProblem.interrupted }
+        return ListeningProblem.failed(error.localizedDescription)
+    }
+
+    /// Opening takes a few hundred milliseconds, so it happens off the main thread.
+    @concurrent
+    private nonisolated static func open(_ outlet: Outlet) async throws -> sending AVAudioEngine {
+        let session = AVAudioSession.sharedInstance()
+        // Without the speaker option other apps' music moves to the earpiece.
+        try session.setCategory(.playAndRecord, mode: .default, options: [
+            .mixWithOthers, .defaultToSpeaker, .allowBluetoothHFP, .bluetoothHighQualityRecording,
+        ])
+        try session.setActive(true)
+        let engine = AVAudioEngine()
+        do {
+            try listen(engine, outlet)
+        } catch {
+            shut(engine)
+            throw error
+        }
+        return engine
+    }
+
+    private nonisolated static func listen(_ engine: AVAudioEngine, _ outlet: Outlet) throws {
+        let input = engine.inputNode
+        input.removeTap(onBus: 0)
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0,
+              let converter = SoundConverter(from: format, to: .samples) else {
+            throw ListeningProblem.interrupted
+        }
+        input.installTap(
+            onBus: 0, bufferSize: AVAudioFrameCount(format.sampleRate / 20), format: format
+        ) { buffer, _ in
+            if let piece = converter.convert(buffer) { outlet.send(piece.samples) }
+        }
+        engine.prepare()
+        try engine.start()
+    }
+
+    private nonisolated static func shut(_ engine: AVAudioEngine) {
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+}
+
+/// Where the audio thread puts the sound: the running dictation, or nowhere.
+private nonisolated final class Outlet: Sendable {
+    typealias Sound = AsyncThrowingStream<Samples, any Error>.Continuation
+    private let sound = Mutex<Sound?>(nil)
+
+    var isIdle: Bool { sound.withLock { $0 == nil } }
+
+    func connect(_ next: Sound) {
+        disconnect()
+        sound.withLock { $0 = next }
+    }
+
+    func disconnect(throwing problem: (any Error)? = nil) {
+        let last = sound.withLock { sound in
+            defer { sound = nil }
+            return sound
+        }
+        last?.finish(throwing: problem)
+    }
+
+    /// iOS hands over a tenth of a second at a time. Half of that keeps the waveform moving.
+    func send(_ samples: Samples) {
+        sound.withLock { sound in
+            guard let sound else { return }
+            for start in stride(from: 0, to: samples.count, by: 800) {
+                sound.yield(Samples(samples[start..<min(start + 800, samples.count)]))
+            }
+        }
+    }
+}
+#endif
