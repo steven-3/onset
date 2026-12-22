@@ -1,4 +1,5 @@
 use crate::huggingface::resolve_download_url;
+use inflect_core::copy::net_refused;
 use inflect_core::{
     DownloadPhase, DownloadProgress, InflectError, ModelSpec, Result, remove_file_retrying,
     rename_replacing, web_request_failure,
@@ -336,9 +337,7 @@ impl ModelDownloader {
                                 0,
                                 expected_total_hint(spec),
                                 on_progress,
-                                InflectError::Network(format!(
-                                    "HTTP {retry_status} downloading '{url}'"
-                                )),
+                                InflectError::Network(net_refused(retry_status)),
                             ));
                         }
                         let total =
@@ -360,7 +359,7 @@ impl ModelDownloader {
                     existing_len,
                     expected_total_hint(spec),
                     on_progress,
-                    InflectError::Network(format!("HTTP {other} downloading '{url}'")),
+                    InflectError::Network(net_refused(other)),
                 ));
             }
         };
@@ -1214,7 +1213,10 @@ mod tests {
             .expect_err("404 must fail");
         server.join().expect("server");
 
-        assert!(matches!(err, InflectError::Network(_)));
+        assert_eq!(
+            err,
+            InflectError::Network(inflect_core::copy::net_refused(404))
+        );
         assert!(!dest.exists());
     }
 

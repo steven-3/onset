@@ -1507,3 +1507,21 @@ fn both_requests_trust_what_the_system_trusts_and_say_when_it_does_not() {
         );
     }
 }
+
+#[test]
+fn an_answer_that_is_an_error_is_not_called_a_missing_network() {
+    let (_signing, verifying) = generate_keypair().unwrap();
+    let (_server, base_url) = start_server_with(|_| HashMap::new());
+    let policy = UpdatePolicy::for_test(verifying, base_url.clone(), format!("{base_url}/"));
+    let err = check_for_update_with_policy(
+        UpdateChannel::Stable,
+        current_build(202612210000, BuildChannel::Stable),
+        "macos-arm64",
+        &policy,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        UpdateError::Network(inflect_core::copy::net_refused(404))
+    );
+}

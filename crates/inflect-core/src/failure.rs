@@ -125,6 +125,29 @@ impl FailureReason {
     }
 }
 
+/// What went wrong with a web request, read from the message this crate gave it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebFault {
+    /// A server answered that nothing on this computer vouches for.
+    NotTrusted,
+    /// The server answered with an error.
+    Refused,
+    /// No answer, or one that broke off.
+    NoAnswer,
+}
+
+impl WebFault {
+    pub fn of(message: &str) -> Self {
+        if message == copy::NET_NOT_TRUSTED {
+            Self::NotTrusted
+        } else if message.starts_with(copy::NET_REFUSED) {
+            Self::Refused
+        } else {
+            Self::NoAnswer
+        }
+    }
+}
+
 /// What to report about a web request that got no answer. `err` is the HTTP library's own words.
 pub fn web_request_failure(url: &str, err: &dyn fmt::Display) -> String {
     let detail = err.to_string();

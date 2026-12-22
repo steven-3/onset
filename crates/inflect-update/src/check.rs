@@ -7,6 +7,7 @@ use crate::{
     UPDATE_FEED_OVERRIDE_ENV, UpdateError,
 };
 use ed25519_dalek::VerifyingKey;
+use inflect_core::copy::net_refused;
 use inflect_core::{BuildInfo, UpdateChannel};
 use std::env;
 use std::fs;
@@ -397,7 +398,7 @@ fn fetch_small_bytes(agent: &ureq::Agent, url: &str, max_bytes: usize) -> Result
     let mut response = get_following_allowed_redirects(agent, url)?;
     let status = response.status().as_u16();
     if status != 200 {
-        return Err(UpdateError::Network(format!("HTTP {status} for '{url}'")));
+        return Err(UpdateError::Network(net_refused(status)));
     }
 
     let mut out = Vec::new();

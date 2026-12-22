@@ -129,6 +129,16 @@ impl Dialog {
                         "No answer came from the internet. Check that this PC is connected.\n\n\
                          Onset tries again by itself in the next few minutes. To try now, {menu}."
                     ),
+                    Problem::Refused => format!(
+                        "The server that has it answered with a fault. This PC is fine.\n\n\
+                         Onset tries again by itself in the next few minutes. To try now, {menu}."
+                    ),
+                    Problem::NotTrusted => format!(
+                        "Windows does not trust the connection. A security program or a wrong \
+                         clock may be in the way.\n\n\
+                         Check the date and time of this PC. If they are right, look for a \
+                         message from your security program. Then {menu}."
+                    ),
                     Problem::NoSpace(short) => format!(
                         "It needs {} of free disk space, and this PC has {}. Delete some files \
                          you do not need. Then {menu}.",
@@ -160,6 +170,10 @@ pub fn problem_line(problem: Problem) -> String {
     match problem {
         Problem::Unreachable => "Download failed: no internet".to_owned(),
         Problem::Interrupted => "Download stopped: no internet".to_owned(),
+        Problem::NotTrusted => "Download failed: not trusted. A security program or a wrong \
+                                clock may be in the way."
+            .to_owned(),
+        Problem::Refused => "Download failed: server fault".to_owned(),
         Problem::Damaged => "Download failed: the file was damaged".to_owned(),
         Problem::NoSpace(short) => format!(
             "Not enough disk space. {} needed, {} free.",
@@ -210,6 +224,8 @@ mod tests {
             for problem in [
                 Problem::Unreachable,
                 Problem::Interrupted,
+                Problem::NotTrusted,
+                Problem::Refused,
                 Problem::Damaged,
                 Problem::NoSpace(SHORT),
                 Problem::Other,
@@ -293,6 +309,14 @@ mod tests {
             .text()
         };
         assert!(text(Problem::Unreachable).contains("tries again by itself"));
+        let refused = text(Problem::Refused);
+        assert!(refused.contains("tries again by itself") && !refused.contains("connected"));
+        let untrusted = text(Problem::NotTrusted);
+        assert!(
+            untrusted.contains("security program") && untrusted.contains("date and time"),
+            "{untrusted}"
+        );
+        assert!(!untrusted.contains("by itself") && !untrusted.contains("connected"));
         let space = text(Problem::NoSpace(SHORT));
         assert!(
             space.contains("needs 545 MB") && space.contains("has 120 MB"),

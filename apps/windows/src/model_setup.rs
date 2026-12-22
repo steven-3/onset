@@ -4,7 +4,7 @@
 //! There are two: the speech model, without which Onset does nothing, and the optional rewriting
 //! model, which only the person asks for.
 
-use inflect_core::{DownloadPhase, DownloadProgress, InflectError, rename_replacing};
+use inflect_core::{DownloadPhase, DownloadProgress, InflectError, WebFault, rename_replacing};
 use inflect_models::SpaceShort;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -32,6 +32,10 @@ pub enum Problem {
     Unreachable,
     /// It stopped in the middle. What came is kept.
     Interrupted,
+    /// Windows does not trust the server's certificate, as when a security program answers.
+    NotTrusted,
+    /// The server answered with an error.
+    Refused,
     /// The file that came is not the one the catalog names.
     Damaged,
     NoSpace(SpaceShort),
@@ -198,6 +202,12 @@ pub fn problem_of(
 ) -> Problem {
     match (space_short, err, reached) {
         (Some(short), ..) => Problem::NoSpace(short),
+        (None, InflectError::Network(text), _) if WebFault::of(text) == WebFault::NotTrusted => {
+            Problem::NotTrusted
+        }
+        (None, InflectError::Network(text), _) if WebFault::of(text) == WebFault::Refused => {
+            Problem::Refused
+        }
         (None, InflectError::Network(_), Progress::Connecting) => Problem::Unreachable,
         (None, InflectError::Network(_), Progress::Percent(_)) => Problem::Interrupted,
         (None, InflectError::Network(_), Progress::Checking) => Problem::Damaged,
@@ -444,7 +454,10 @@ impl Setup {
         if run.moved {
             self.failures = 0;
         }
-        if matches!(problem, Problem::Unreachable | Problem::Interrupted) {
+        if matches!(
+            problem,
+            Problem::Unreachable | Problem::Interrupted | Problem::Refused
+        ) {
             let delay = RETRY_DELAYS.get(self.failures);
             self.retry = delay.map(|delay| (run.role, now + *delay));
             self.failures += 1;

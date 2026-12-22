@@ -225,8 +225,8 @@ fn download_http_to_part(
     let mut response = get_following_allowed_redirects(agent, url)?;
     let status = response.status().as_u16();
     if status != 200 {
-        return Err(UpdateError::Network(format!(
-            "HTTP {status} downloading '{url}'"
+        return Err(UpdateError::Network(inflect_core::copy::net_refused(
+            status,
         )));
     }
 

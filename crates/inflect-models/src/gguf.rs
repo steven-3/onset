@@ -328,8 +328,8 @@ fn fetch_remote_prefix(agent: &ureq::Agent, url: &str, prefix_size: usize) -> Re
 
     let status = response.status().as_u16();
     if status != 200 && status != 206 {
-        return Err(InflectError::Network(format!(
-            "remote GGUF request for '{url}' returned HTTP {status}"
+        return Err(InflectError::Network(inflect_core::copy::net_refused(
+            status,
         )));
     }
 

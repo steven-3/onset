@@ -1,4 +1,5 @@
 use super::*;
+use inflect_core::copy;
 
 // Failure modes covered:
 // 1. A fresh PC is not asked, is asked twice in one run, or is asked again after a No.
@@ -300,6 +301,8 @@ fn a_lost_network_is_tried_again_three_times_and_then_waits_for_a_click() {
 fn a_start_that_fails_at_once_answers_the_person_who_asked() {
     for (problem, retried) in [
         (Problem::Unreachable, true),
+        (Problem::Refused, true),
+        (Problem::NotTrusted, false),
         (Problem::NoSpace(SHORT), false),
         (Problem::Damaged, false),
         (Problem::Other, false),
@@ -370,11 +373,16 @@ fn the_rewriting_model_comes_only_after_a_yes_and_beside_no_other_download() {
 #[test]
 fn a_failure_names_its_reason() {
     let network = InflectError::Network("x".to_owned());
+    let untrusted = InflectError::Network(copy::NET_NOT_TRUSTED.to_owned());
+    let refused = InflectError::Network(copy::net_refused(429));
     let io = InflectError::Io("x".to_owned());
     for (err, reached, short, expected) in [
         (&network, Progress::Connecting, None, Problem::Unreachable),
         (&network, Progress::Percent(3), None, Problem::Interrupted),
         (&network, Progress::Checking, None, Problem::Damaged),
+        (&untrusted, Progress::Connecting, None, Problem::NotTrusted),
+        (&refused, Progress::Connecting, None, Problem::Refused),
+        (&refused, Progress::Percent(3), None, Problem::Refused),
         (&io, Progress::Percent(3), None, Problem::Other),
         (
             &io,

@@ -372,8 +372,8 @@ impl HuggingFaceClient {
                     )))
                 }
             }
-            other => Err(InflectError::Network(format!(
-                "Hugging Face API returned HTTP {other} for '{url}'"
+            other => Err(InflectError::Network(inflect_core::copy::net_refused(
+                other,
             ))),
         }
     }

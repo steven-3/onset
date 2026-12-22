@@ -3,11 +3,11 @@
 
 use crate::recent::{escape_mnemonics, one_line_preview};
 use crate::tray_model::{TrayCommand, TrayMenuItem};
-use inflect_core::UpdateSettings;
 use inflect_core::copy::{
     UPDATE_CHECK, UPDATE_CHECKING, UPDATE_NEWER_FORMAT, UPDATE_OPEN_RELEASES, UPDATE_RESTART,
     update_check_failed, update_downloading, update_installing, update_ready,
 };
+use inflect_core::{UpdateSettings, WebFault};
 use inflect_update::UpdateError;
 use std::path::Path;
 use std::time::Duration;
@@ -105,7 +105,11 @@ pub fn failure_words(error: &UpdateError) -> &'static str {
         UpdateError::SizeMismatch { .. }
         | UpdateError::TruncatedDownload { .. }
         | UpdateError::Sha256Mismatch { .. } => "the download is damaged",
-        UpdateError::Network(_) => "no answer from GitHub",
+        UpdateError::Network(text) => match WebFault::of(text) {
+            WebFault::NotTrusted => "a security program or a wrong clock may be in the way",
+            WebFault::Refused => "GitHub answered with a fault",
+            WebFault::NoAnswer => "no answer from GitHub",
+        },
         UpdateError::Io(_) => "the update could not be read or saved",
     }
 }
@@ -165,7 +169,7 @@ pub fn is_installed_copy(exe: &Path, local_app_data: &Path) -> bool {
 mod tests {
     use super::*;
     use inflect_core::UpdateChannel;
-    use inflect_core::copy::UPDATE_UP_TO_DATE;
+    use inflect_core::copy::{self, UPDATE_UP_TO_DATE};
 
     // Failure modes covered:
     // 1. "Restart to update" shows before the download is there, can be chosen during a
@@ -252,7 +256,23 @@ mod tests {
                 ],
             ),
             (
-                check_failed(&UpdateError::Network("HTTP 500 for 'https://x'".to_owned())),
+                check_failed(&UpdateError::Network(copy::net_refused(500))),
+                vec![
+                    "(Could not check: GitHub answered with a fault)",
+                    "Open Releases",
+                    "Check for updates",
+                ],
+            ),
+            (
+                check_failed(&UpdateError::Network(copy::NET_NOT_TRUSTED.to_owned())),
+                vec![
+                    "(Could not check: a security program or a wrong clock may be in the way)",
+                    "Open Releases",
+                    "Check for updates",
+                ],
+            ),
+            (
+                check_failed(&UpdateError::Network("timed out".to_owned())),
                 vec![
                     "(Could not check: no answer from GitHub)",
                     "Open Releases",

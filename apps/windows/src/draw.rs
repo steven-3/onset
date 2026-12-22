@@ -350,8 +350,10 @@ mod tests {
     use crate::first_run::problem_line;
     use crate::model_setup::Problem;
     use inflect_core::copy::{
-        MIC_BUSY, MIC_CHANGED, MIC_CHOSEN_GONE, MIC_DISCONNECTED, MIC_FAILED, MIC_NONE,
-        MODEL_NOT_CHOSEN, MODEL_SPEECH_CHECKING, MODEL_SPEECH_CONNECTING, model_speech_downloading,
+        DICTATION_KEPT, DICTATION_LOST, DICTATION_LOST_HISTORY_OFF, MIC_BUSY, MIC_CHANGED,
+        MIC_CHOSEN_GONE, MIC_DISCONNECTED, MIC_FAILED, MIC_NONE, MODEL_NOT_CHOSEN,
+        MODEL_SPEECH_CHECKING, MODEL_SPEECH_CONNECTING, SPEECH_MODEL_NOT_LOADED,
+        SPEECH_MODEL_NOT_LOADED_KEPT, model_speech_downloading,
     };
 
     use inflect_models::SpaceShort;
@@ -364,6 +366,8 @@ mod tests {
         let problems = [
             Problem::Unreachable,
             Problem::Interrupted,
+            Problem::NotTrusted,
+            Problem::Refused,
             Problem::Damaged,
             Problem::NoSpace(SpaceShort {
                 needed: 544_000_000,
@@ -381,6 +385,11 @@ mod tests {
             MIC_CHANGED,
             MIC_BUSY,
             MIC_FAILED,
+            DICTATION_KEPT,
+            DICTATION_LOST,
+            DICTATION_LOST_HISTORY_OFF,
+            SPEECH_MODEL_NOT_LOADED,
+            SPEECH_MODEL_NOT_LOADED_KEPT,
             MODEL_NOT_CHOSEN,
             MODEL_SPEECH_CHECKING,
             MODEL_SPEECH_CONNECTING,

@@ -113,6 +113,14 @@ pub const MIC_WORDS_KEPT: &str = "What you said before that is being saved. Open
 pub const NET_NOT_TRUSTED: &str = "The connection is not trusted. A security program or a wrong \
      clock on this computer may be in the way.";
 
+/// A server answered with an error. `status` is its number, for whoever is asked for help.
+pub fn net_refused(status: u16) -> String {
+    format!("{NET_REFUSED} (error {status}). Try again later.")
+}
+
+/// How `net_refused` starts.
+pub const NET_REFUSED: &str = "The server could not send this";
+
 pub const UPDATE_CHECK: &str = "Check for updates";
 pub const UPDATE_CHECKING: &str = "Checking for updates…";
 pub const UPDATE_UP_TO_DATE: &str = "Up to date.";
