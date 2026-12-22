@@ -18,6 +18,7 @@ import tomllib
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 TOKENS_PATH = REPO_ROOT / "design" / "tokens.toml"
 SWIFT_OUT = REPO_ROOT / "apps" / "macos" / "Inflect" / "Tokens.generated.swift"
+IOS_OUT = REPO_ROOT / "apps" / "ios" / "Shared" / "Design" / "Tokens.generated.swift"
 RUST_OUT = REPO_ROOT / "crates" / "inflect-core" / "src" / "tokens_generated.rs"
 
 BANNER = "Generated from design/tokens.toml. Do not edit; edit design/tokens.toml and run `make tokens`."
@@ -133,6 +134,56 @@ def render_swift(data: dict) -> str:
     return "\n".join(lines)
 
 
+def render_ios(data: dict) -> str:
+    """The tokens of the iPhone app: the shared palette and spacing, and its own sizes."""
+
+    def alpha(value: float) -> str:
+        return f"{float(value):g}"
+
+    def numbers(name: str, table: dict, swift_type: str) -> list[str]:
+        lines = [f"    enum {name} {{"]
+        lines += [f"        static let {camel(k)}: {swift_type} = {fmt_float_swift(v)}" for k, v in table.items()]
+        return [*lines, "    }", ""]
+
+    lines = [
+        f"// {BANNER}",
+        "",
+        "import CoreGraphics",
+        "",
+        "enum Tokens {",
+        "    struct ColorPair: Sendable {",
+        "        let light: Int",
+        "        let dark: Int",
+        "        var lightAlpha = 1.0",
+        "        var darkAlpha = 1.0",
+        "    }",
+        "",
+        "    enum Colors {",
+    ]
+    for name, pair in data["colors"].items():
+        if name.startswith("bar_") or name in ("close", "minimize", "zoom"):
+            continue  # Desktop window and bar colours.
+        lines.append(
+            f"        static let {camel(name)} = ColorPair(light: 0x{pair['light']:06X}, dark: 0x{pair['dark']:06X})"
+        )
+    for name, pair in data["ios_colors"].items():
+        extra = "".join(
+            f", {side}Alpha: {alpha(pair[f'{side}_alpha'])}"
+            for side in ("light", "dark")
+            if f"{side}_alpha" in pair
+        )
+        lines.append(
+            f"        static let {camel(name)} = ColorPair(light: 0x{pair['light']:06X}, dark: 0x{pair['dark']:06X}{extra})"
+        )
+    lines += ["    }", ""]
+    lines += numbers("Space", data["space"], "CGFloat")
+    lines += numbers("Size", data["ios"], "CGFloat")
+    seconds = {name: ms / 1000 for name, ms in data["ios_duration_ms"].items()}
+    lines += numbers("Seconds", seconds, "Double")
+    lines += numbers("Motion", data["motion"], "Double")
+    return "\n".join([*lines[:-1], "}", ""])
+
+
 def render_rust(data: dict) -> str:
     lines: list[str] = [
         f"// {BANNER}",
@@ -200,6 +251,7 @@ def main() -> int:
     swift_content = render_swift(data)
     rust_content = render_rust(data)
     outputs = [
+        (IOS_OUT, render_ios(data), "Tokens.ios.generated.swift"),
         (SWIFT_OUT, swift_content, "Tokens.generated.swift"),
         (RUST_OUT, rust_content, "tokens_generated.rs"),
     ]
@@ -239,7 +291,7 @@ def main() -> int:
 
     for target, content, _ in outputs:
         target.write_text(content, encoding="utf-8")
-    print(f"tokens: wrote {SWIFT_OUT.relative_to(REPO_ROOT)} and {RUST_OUT.relative_to(REPO_ROOT)}")
+    print("tokens: wrote " + ", ".join(str(target.relative_to(REPO_ROOT)) for target, _, _ in outputs))
     return 0
 
 

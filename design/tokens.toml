@@ -164,3 +164,47 @@ toggle_width = 32.0
 toggle_height = 18.0
 thumb = 12.0
 progress = 5.0
+
+# iPhone app and keyboard, in points at a 402 wide screen. `*_alpha` is the opacity over what iOS draws.
+[ios_colors]
+key          = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 0.80, dark_alpha = 0.164 } # (measure)
+key_pressed  = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 1.00, dark_alpha = 0.34 }
+bar_control  = { light = 0x000000, dark = 0xFFFFFF, light_alpha = 0.07, dark_alpha = 0.13 }  # plain buttons in a resting bar
+live_control = { light = 0xFCFAFF, dark = 0x272237, light_alpha = 0.17, dark_alpha = 0.13 }  # X on violet
+live_quiet   = { light = 0xFCFAFF, dark = 0x272237, light_alpha = 0.86, dark_alpha = 0.80 }  # mode name on violet
+card_button  = { light = 0xE1DFD9, dark = 0x454340 }
+
+[ios]
+key_width = 32.8        # at 402 wide; formula in section 3
+key_height = 43.0
+key_gap = 6.7
+row_gap = 11.0
+key_margin = 6.8
+key_radius = 7.0
+compact_height = 163.0  # ours; 238 with the iOS area
+full_height = 260.0     # ours; 335 with the iOS area, the same as Apple's
+bar_compact = 48.0
+bar_full = 42.0
+bar_tall = 76.0
+bar_control_compact = 40.0
+bar_control_full = 34.0
+undo_gap = 8.0
+card_radius = 26.0
+app_bar = 62.0
+app_margin = 21.0
+stop_glyph = 14.0
+stop_glyph_radius = 4.0
+
+[ios_duration_ms]
+flood = 380
+morph_open = 300
+morph_close = 280
+drain = 240
+split = 400
+size = 420
+confirmation = 1500
+undo = 8000
+hold_threshold = 250
+slow_start = 500
+no_speech = 8000
+reduced = 140
