@@ -5,7 +5,6 @@ struct VocabularyScreen: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
     @State private var isSearching = false
-    @State private var editing: WordDraft?
 
     private var found: [Term] {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -16,6 +15,7 @@ struct VocabularyScreen: View {
     }
 
     var body: some View {
+        @Bindable var model = model
         NavigationStack {
             page
                 .navigationTitle("Vocabulary")
@@ -24,11 +24,11 @@ struct VocabularyScreen: View {
                         if !model.library.terms.isEmpty {
                             Button("Find a word", systemImage: "magnifyingglass") { isSearching = true }
                         }
-                        Button("Add word", systemImage: "plus") { editing = WordDraft() }
+                        Button("Add word", systemImage: "plus") { model.editing = WordDraft() }
                     }
                 }
         }
-        .sheet(item: $editing) { WordEditor(draft: $0) }
+        .sheet(item: $model.editing) { WordEditor(draft: $0) }
     }
 
     @ViewBuilder private var page: some View {
@@ -37,7 +37,7 @@ struct VocabularyScreen: View {
                 symbol: "character.book.closed", title: "Add your first word",
                 message: "Add a name or phrase, then enter the ways Onset hears it. You can also fix a word in History."
             ) {
-                Button { editing = WordDraft() } label: { CardButtonLabel(title: "Add word", symbol: "plus") }
+                Button { model.editing = WordDraft() } label: { CardButtonLabel(title: "Add word", symbol: "plus") }
                     .buttonStyle(ShrinkStyle())
             }
             .toastBar()
@@ -63,7 +63,7 @@ struct VocabularyScreen: View {
     }
 
     private func row(_ term: Term) -> some View {
-        Button { editing = WordDraft(term) } label: {
+        Button { model.editing = WordDraft(term) } label: {
             VStack(alignment: .leading, spacing: 0) {
                 Text(term.term).font(.body.weight(.medium)).foregroundStyle(Palette.text)
                 if !term.heardAs.isEmpty {

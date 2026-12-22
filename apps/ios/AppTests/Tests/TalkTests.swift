@@ -109,6 +109,21 @@ struct TalkTests {
         #expect(talk.isOpen)
     }
 
+    @Test func aDictationCancelledElsewhereLeavesNothingToShow() {
+        talk.start()
+        #expect(!talk.isOver)
+        // The Cancel button of the Live Activity.
+        _ = session.cancel()
+        #expect(talk.isOver)
+        talk.close()
+        #expect(!talk.isOver && !talk.isOpen)
+
+        say("see you")
+        #expect(!talk.isOver)
+        say("", problem: .microphoneDenied)
+        #expect(!talk.isOver)
+    }
+
     @Test func cancellingSilenceOffersNothing() {
         talk.start()
         #expect(talk.cancel() == nil)

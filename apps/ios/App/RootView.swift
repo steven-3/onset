@@ -35,6 +35,7 @@ struct RootView: View {
         .onChange(of: voiceOver, initial: true) {
             model.undoSeconds = voiceOver ? 20 : Tokens.Seconds.undo
         }
+        .onChange(of: model.talk.isOver) { if model.talk.isOver { model.talk.close() } }
         // Setup may be done while its last screen still moves away.
         .onChange(of: model.setup?.isDone) { if model.setup?.isDone == true { model.closeSetup() } }
     }

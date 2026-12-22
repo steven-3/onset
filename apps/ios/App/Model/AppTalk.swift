@@ -56,6 +56,9 @@ final class AppTalk {
         (isOpen, outcome, problem) = (true, nil, nil)
     }
 
+    /// The dictation on screen was cancelled from outside the app: in the Island or in the keyboard.
+    var isOver: Bool { isOpen && session.phase == .idle && outcome == nil && problem == nil }
+
     func stop() {
         watch?.cancel()
         session.stop()

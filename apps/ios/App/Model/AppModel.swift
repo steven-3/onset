@@ -18,6 +18,9 @@ final class AppModel {
     private(set) var setup: SetupProgress?
     private(set) var toast: Toast?
     var settingsPath: [SettingsPage] = []
+    /// What the sheet of History and the one of Vocabulary show.
+    var fixing: Dictation?
+    var editing: WordDraft?
     /// What a problem kept from happening, in words for an alert.
     private(set) var failure: String?
     var hasFailure: Bool {
@@ -96,16 +99,34 @@ final class AppModel {
     // MARK: Setup
 
     func openSetup(at step: SetupStep) { setup = SetupProgress(settings: settings, only: step, microphone: microphone) }
-    func closeSetup() { setup = nil }
 
-    /// The keyboard sent the user here, to what it needs.
+    /// One step may have been opened in the middle of setup, which then goes on where it was.
+    func closeSetup() {
+        setup = settings.finishedSetup ? nil : SetupProgress(settings: settings, microphone: microphone)
+        // The keyboard saved what the user dictated on the last step.
+        Task { await library.refresh(keepDays: settings.keepDays) }
+    }
+
+    // MARK: From outside
+
+    /// A link brought the user here, perhaps from the keyboard to what it needs.
     func open(_ url: URL) {
+        closeSheets()
         switch Destination(url) {
         case .microphone: openSetup(at: .microphone)
         case .language: openSetup(at: .speech)
         case .dictation, .settings, nil: break
         }
     }
+
+    /// Shows a dictation that was started from outside the app.
+    func showDictation() {
+        closeSheets()
+        talk.show()
+    }
+
+    /// A sheet that was left open would cover the page.
+    private func closeSheets() { (fixing, editing) = (nil, nil) }
 
     // MARK: Toast
 

@@ -72,6 +72,46 @@ struct AppModelTests {
         model.openSetup(at: .speech)
         #expect(model.setup?.step == .speech && model.setup?.isSingle == true)
     }
+
+    @Test func whatTheKeyboardAskedForInTheMiddleOfSetupLeadsBackToSetup() throws {
+        scratch.settings.finishedSetup = false
+        scratch.settings.setupStep = SetupStep.practice.rawValue
+        model.open(URL(string: "onset://language")!)
+        let asked = try #require(model.setup)
+        #expect(asked.step == .speech && asked.isSingle)
+        asked.next()
+        #expect(asked.isDone)
+        model.closeSetup()
+        // Without setup and without the tabs, which wait for its end, the screen would be empty.
+        #expect(model.setup?.step == .practice && model.setup?.isSingle == false)
+
+        model.setup?.next()
+        #expect(model.setup?.isDone == true && scratch.settings.finishedSetup)
+        model.closeSetup()
+        #expect(model.setup == nil)
+    }
+
+    @Test func whatWasDictatedInSetupIsInHistoryAfterwards() async throws {
+        await model.activate()
+        model.openSetup(at: .practice)
+        let dictation = try scratch.keyboardSaves("my first")
+        model.closeSetup()
+        #expect(await until { model.library.dictations == [dictation] })
+    }
+
+    @Test(arguments: ["onset://language", "onset://microphone", "onset://listen", "onset://show"])
+    func aLinkClosesTheSheetThatWouldCoverItsPage(_ link: String) {
+        (model.fixing, model.editing) = (Dictation.sample("open"), WordDraft())
+        model.open(URL(string: link)!)
+        #expect(model.fixing == nil && model.editing == nil)
+    }
+
+    @Test func aDictationFromOutsideIsNotCoveredByASheet() {
+        model.editing = WordDraft()
+        session.start(mode: "clean")
+        model.showDictation()
+        #expect(model.editing == nil && model.place == .dictate)
+    }
 }
 
 struct WordDraftTests {

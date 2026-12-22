@@ -248,7 +248,7 @@ Toolbar: search, plus. Lead text 15 `muted`. Rows: word 17 medium, "Heard as …
 
 ### 9.6 Settings (`13-settings`)
 - **Keyboard** (On or Off): Turn on the keyboard (goes to setup), Size when it opens (Last used, Compact, Full), Key clicks, Haptics, Swipe to type.
-- **Microphone**: Stay ready after a dictation (Off, 5 minutes, 15 minutes, 1 hour; default 5 minutes). Help: "While it is ready, iOS shows the orange dot. Nothing is recorded until you tap Dictate."
+- **Microphone**: Stay ready after a dictation (Off, 5 minutes, 15 minutes, 1 hour; default 5 minutes). Help: "While it is ready, iOS shows the orange dot. Nothing is recorded until you tap Dictate." Another choice counts at once. The app listens through the iPhone's own microphone, also with a Bluetooth headset, so music keeps its quality.
 - **Speech**: language, model state and size, "Rewrite with Apple Intelligence" where available, for Professional and Prompt.
 - Smart formatting. Save history. Keep dictations for. Foot: "Your history is stored on this iPhone."
 - **About Onset**: version, licences and model credits, privacy.
@@ -259,7 +259,7 @@ Five steps, progress as five 24 x 5 segments. Back is a glass circle. One violet
 1. **Welcome.** Mark, "Talk. Onset writes it.", "Your speech becomes text on this iPhone." Continue.
 2. **Microphone.** "Onset needs to hear you". Allow Microphone, then the system question. Refused: "Microphone is off", Open Settings.
 3. **Speech.** "Get the speech model", size from `size_label`. Download, progress with percent, Continue is available while it runs.
-4. **Keyboard** (`10-setup`). Three rows drawn as in Settings, why Full Access is needed, what stays on the phone. Open Settings. The step completes itself when the keyboard first runs with Full Access and writes to the App Group.
+4. **Keyboard** (`10-setup`). Three rows drawn as in Settings, why Full Access is needed, what stays on the phone. Open Settings. The step completes itself when the keyboard first runs with Full Access and writes to the App Group. "Not now" ends setup: without the keyboard there is nothing to try.
 5. **Try it.** A real text field with the Onset keyboard, "Tap Dictate and say something". After the first insert: "That’s it." Then practise hold, slide and Undo, each with a check. Done.
 
 ### 9.8 Handoff (`16-handoff`)
@@ -386,3 +386,4 @@ SF Symbols: `mic.fill`, `mic.slash`, `xmark`, `checkmark`, `arrow.uturn.backward
 7. Action Button cold start, copying in the background, and the width iOS gives the collapsed Island.
 8. The full violet bar in daily use. If it feels too loud at night, lower only its brightness; keep the full width.
 9. `TabRole.prominent` on iOS 27 and the iOS 26 stand-in.
+10. A headset that comes or goes while the app listens or stays ready: it goes on, and music in Bluetooth headphones keeps its quality.

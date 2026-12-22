@@ -23,7 +23,7 @@ enum OutsideStage: String {
 
     func show(_ routes: OutsideRoutes) {
         switch self {
-        case .handoff: _ = routes.handle(OutsideLink.listen(mode: nil).url)
+        case .handoff: routes.handle(OutsideLink.listen(mode: nil).url)
         case .island: Task { _ = await routes.listener.toggle(mode: "clean") }
         }
     }
