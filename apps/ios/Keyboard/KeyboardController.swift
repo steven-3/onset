@@ -1,2 +1,270 @@
+import AVFAudio
+import SwiftUI
 import UIKit
-final class KeyboardController: UIInputViewController {}
+
+/// The keyboard: the talk bar above, the keys below, and the field of whatever app is underneath.
+final class KeyboardController: UIInputViewController {
+    private let shape = KeyboardShape()
+    private let speech = KeyboardSpeech()
+    private let keys = KeySurface()
+    private let feel = KeyboardFeel()
+    private lazy var field = ProxyField(self)
+    private lazy var typing = KeyTyping(field: field, engine: TypingEngine(vocabulary: Vocabulary().load()), bar: bar)
+    private lazy var opener = AppOpener { [weak self] in self }
+    private lazy var bar = BarModel(.init(
+        field: field, inPlace: { [speech] in speech.inPlace }, app: speech.app,
+        isAppReady: { [speech] in speech.app.isAvailable },
+        clean: { [speech] in await speech.clean($0, mode: $1) },
+        rules: { [speech] in speech.cleanByRules($0, mode: $1) },
+        microphoneNeverAsked: { AVAudioApplication.shared.recordPermission == .undetermined },
+        open: { [weak self] in self?.opener.open($0) },
+        feel: { [weak self] in self?.play($0) },
+        announce: { UIAccessibility.post(notification: .announcement, argument: $0) }))
+    private lazy var face = UIHostingController(rootView: KeyboardFace(
+        model: bar, shape: shape,
+        onPull: { [weak self] in self?.pull(up: $0, speed: $1) ?? false },
+        onChoose: { [weak self] in self?.typing.choose($0) }))
+    private lazy var height = view.heightAnchor.constraint(equalToConstant: Tokens.Size.compactHeight)
+
+    private var isShown = false
+    private var numbersFor: UUID?
+
+    override init(nibName: String?, bundle: Bundle?) {
+        super.init(nibName: nibName, bundle: bundle)
+        // Dictate is the microphone here. iOS then leaves its own out.
+        hasDictationKey = true
+    }
+    required init?(coder: NSCoder) { nil }
+
+    // MARK: Building
+
+    override func loadView() { view = KeyboardView() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        addChild(face)
+        face.sizingOptions = []
+        face.safeAreaRegions = []
+        face.view.backgroundColor = .clear
+        view.addSubview(face.view)
+        face.didMove(toParent: self)
+        // Above the bar, so that a key’s popover is not cut off.
+        view.addSubview(keys)
+
+        // The app may ask for a height of its own while the keyboard arrives.
+        height.priority = UILayoutPriority(999)
+        height.isActive = true
+
+        keys.shown = shape.size == .compact ? .compact : .letters
+        keys.onEvent = { [weak self] in self?.handle($0) }
+        keys.onGlobe = { [weak self] in self?.handleInputModeList(from: $0, with: $1) }
+        typing.onChange = { [weak self] in self?.followShift() }
+
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitVerticalSizeClass.self]) {
+            (self: Self, _: UITraitCollection) in self.readTraits()
+        }
+        follow(.NSExtensionHostDidEnterBackground) { $0.leave() }
+        follow(.NSExtensionHostDidBecomeActive) { $0.arrive() }
+    }
+
+    /// The app underneath can leave the screen without a word to its keyboard.
+    private func follow(_ name: Notification.Name, _ action: @escaping (KeyboardController) -> Void) {
+        Task { [weak self] in
+            for await _ in NotificationCenter.default.notifications(named: name).map({ _ in () }) {
+                guard let self else { return }
+                if viewIfLoaded?.window != nil { action(self) }
+            }
+        }
+    }
+
+    // MARK: Coming and going
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        readTraits()
+        readField()
+        typing.fieldChanged()
+        // Known already, and better there from the start than popping up.
+        if !hasFullAccess { arrive() }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        arrive()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        leave()
+    }
+
+    override func didReceiveMemoryWarning() {
+        super.didReceiveMemoryWarning()
+        if !bar.isBusy { speech.release() }
+    }
+
+    private func arrive() {
+        guard !isShown else { return }
+        isShown = true
+        bar.isVoiceOverRunning = UIAccessibility.isVoiceOverRunning
+        bar.handle(.appeared(hasFullAccess: hasFullAccess))
+        if hasFullAccess { speech.prepare(in: view) }
+    }
+
+    private func leave() {
+        guard isShown else { return }
+        isShown = false
+        bar.handle(.hidden)
+        // iOS suspends a hidden keyboard at once unless it says that it still has work to do.
+        let isDone = DispatchSemaphore(value: 0)
+        if bar.isBusy { Self.stayAwake(until: isDone) }
+        Task { [bar, weak self, speech] in
+            while bar.isBusy { try? await Task.sleep(for: .milliseconds(50)) }
+            isDone.signal()
+            if self?.isShown != true { speech.release() }
+        }
+    }
+
+    /// The block runs on a thread of iOS’s own, and once more when time is up.
+    private nonisolated static func stayAwake(until isDone: DispatchSemaphore) {
+        ProcessInfo.processInfo.performExpiringActivity(withReason: "Saving the last words") { isExpired in
+            if isExpired { isDone.signal() } else { _ = isDone.wait(timeout: .now() + 15) }
+        }
+    }
+
+    // MARK: Layout
+
+    /// iOS calls this again whenever something read here changes.
+    override func updateProperties() {
+        super.updateProperties()
+        let isCovered = bar.isChoosingMode || bar.state == .fullAccessSteps
+        if keys.isUserInteractionEnabled == isCovered {
+            keys.isUserInteractionEnabled = !isCovered
+            keys.accessibilityElementsHidden = isCovered
+            UIView.animate(withDuration: 0.15) { self.keys.alpha = isCovered ? 0 : 1 }
+        }
+        let points = shape.metrics.keyboardHeight(isTall: bar.state.isTall)
+        // Not from in here: animating lays out, and this is the step before layout.
+        if points != height.constant { DispatchQueue.main.async { [weak self] in self?.setHeight(points) } }
+    }
+
+    private func setHeight(_ points: CGFloat) {
+        guard points != height.constant else { return }
+        height.constant = points
+        view.setNeedsLayout()
+        guard view.window != nil else { return }
+        let settle = { [view] in _ = (view?.superview ?? view)?.layoutIfNeeded() }
+        if UIAccessibility.isReduceMotionEnabled {
+            settle()
+        } else {
+            UIView.animate(
+                springDuration: Tokens.Seconds.size, bounce: 0.06, options: .allowUserInteraction, animations: settle)
+        }
+    }
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        // Only right at layout time, and never on a phone that shows a globe of its own.
+        if keys.showsGlobe != needsInputModeSwitchKey { keys.showsGlobe = needsInputModeSwitchKey }
+        let metrics = shape.metrics
+        let room = view.bounds.inset(by: view.safeAreaInsets)
+        let width = min(room.width, 620)
+        let left = room.midX - width / 2
+        // From the bottom up: iOS sometimes adds a strip above, and the bar stays with its keys.
+        let whole = metrics.keyboardHeight(isTall: bar.state.isTall)
+        face.view.frame = CGRect(x: left, y: view.bounds.maxY - whole, width: width, height: whole)
+        keys.frame = CGRect(x: left, y: view.bounds.maxY - metrics.keysHeight, width: width, height: metrics.keysHeight)
+    }
+
+    private func readTraits() {
+        shape.isLandscape = traitCollection.userInterfaceIdiom == .phone && traitCollection.verticalSizeClass == .compact
+        shape.textStep = switch traitCollection.preferredContentSizeCategory {
+        case let size where size >= .extraExtraExtraLarge: 3
+        case .extraExtraLarge: 2
+        case .extraLarge: 1
+        default: 0
+        }
+        view.setNeedsLayout()
+    }
+
+    // MARK: Keys
+
+    private func handle(_ event: KeyEvent) {
+        switch event {
+        case .show(let layer):
+            // Numbers need more rows than the compact keyboard has.
+            if layer != .compact, shape.size == .compact { resize(to: .full) }
+            show(layer)
+        case .resize(let size):
+            resize(to: size)
+            show(size == .compact ? .compact : .letters)
+        default: typing.press(event)
+        }
+    }
+
+    private func pull(up distance: CGFloat, speed: CGFloat) -> Bool {
+        let before = shape.size
+        guard shape.pull(up: distance, speed: speed) else { return false }
+        if shape.size != before {
+            show(shape.size == .compact ? .compact : .letters)
+            play(.resized)
+        }
+        return true
+    }
+
+    private func resize(to size: KeyboardSize) {
+        guard size != shape.size else { return }
+        shape.change(to: size)
+        play(.resized)
+    }
+
+    private func show(_ layer: KeyLayer) {
+        guard layer != keys.shown else { return }
+        UIView.transition(with: keys, duration: 0.15, options: [.transitionCrossDissolve, .allowUserInteraction]) {
+            self.keys.shown = layer
+        }
+    }
+
+    private func followShift() {
+        if keys.isShifted != typing.isShifted { keys.isShifted = typing.isShifted }
+        if keys.isCapsLocked != typing.isCapsLocked { keys.isCapsLocked = typing.isCapsLocked }
+    }
+
+    private func play(_ moment: BarFeel) {
+        if hasFullAccess, Preferences().haptics { feel.play(moment) }
+    }
+
+    // MARK: The field
+
+    override func textDidChange(_ textInput: (any UITextInput)?) {
+        super.textDidChange(textInput)
+        readField()
+        typing.fieldChanged()
+        bar.handle(.fieldChanged)
+    }
+
+    override func selectionDidChange(_ textInput: (any UITextInput)?) {
+        super.selectionDidChange(textInput)
+        typing.fieldChanged()
+        bar.handle(.fieldChanged)
+    }
+
+    private func readField() {
+        if keys.returnKeyLabel != field.returnKeyLabel { keys.returnKeyLabel = field.returnKeyLabel }
+        guard field.wantsNumbers else {
+            if numbersFor != nil {
+                numbersFor = nil
+                let size = KeyboardMemory().size
+                shape.change(to: size, isRemembered: false)
+                show(size == .compact ? .compact : .letters)
+            }
+            return
+        }
+        // Once per field: the user may prefer letters after all.
+        let id = field.fieldID ?? UUID()
+        guard numbersFor == nil || field.fieldID != nil && numbersFor != id else { return }
+        numbersFor = id
+        shape.change(to: .full, isRemembered: false)
+        show(.numbers)
+    }
+}

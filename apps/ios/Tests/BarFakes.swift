@@ -98,9 +98,9 @@ final class BarBench {
     let clock = HandClock()
     let history: Dictations
     let preferences: Preferences
-    let memory: KeyboardMemory
     let leftovers = Leftovers()
-    var running: SpokenDictation?
+    let app = SpokenDictation()
+    var isAppReady = false
     var feels: [BarFeel] = []
     var opened: [Destination] = []
     var announced: [String] = []
@@ -115,7 +115,6 @@ final class BarBench {
         folder = FileManager.default.temporaryDirectory.appending(path: name)
         history = Dictations(folder: folder.appending(path: "History"))
         preferences = Preferences(UserDefaults(suiteName: name)!)
-        memory = KeyboardMemory(UserDefaults(suiteName: name + "-memory")!)
         preferences.mode = "clean"
         bar = newBar()
         bar.handle(.appeared(hasFullAccess: true))
@@ -123,10 +122,10 @@ final class BarBench {
 
     func newBar() -> BarModel {
         BarModel(.init(
-            field: field, session: { [voice] in voice }, running: { [weak self] in self?.running },
+            field: field, inPlace: { [voice] in voice }, app: app, isAppReady: { [weak self] in self?.isAppReady == true },
             clean: { [weak self] heard, mode in await self?.rewrite?(heard) ?? Self.tidy(heard, mode) },
             rules: Self.tidy, history: history, preferences: preferences, clock: clock,
-            leftovers: leftovers, memory: memory,
+            leftovers: leftovers,
             open: { [weak self] in self?.opened.append($0) }, feel: { [weak self] in self?.feels.append($0) },
             announce: { [weak self] in self?.announced.append($0) }))
     }

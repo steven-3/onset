@@ -45,18 +45,6 @@ final class Take {
         entry = Dictation(heard: "", text: "", mode: "", seconds: 0, origin: .keyboard, delivered: false)
     }
 
-    /// Words the app heard. Its entry in History stays the app’s.
-    init(found: Dictation, session: any Dictating, field: any HostField) {
-        self.session = session
-        history = nil
-        fieldID = field.fieldID
-        live = LiveField(field: field, allowsLive: false)
-        entry = found
-        words = found.heard
-        heard = found.heard
-        text = found.text
-    }
-
     /// The recognizer may take a word back. It does not take back everything.
     func hear(_ text: String) {
         if !text.isEmpty { words = text }

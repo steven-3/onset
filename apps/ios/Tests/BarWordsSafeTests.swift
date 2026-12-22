@@ -418,36 +418,51 @@ struct BarWordsSafeTests {
     // MARK: The app listens instead
 
     @Test func aDictationTheAppStartedGoesOnInTheField() async {
-        let remote = SpokenDictation()
-        remote.start(mode: "clean")
-        remote.phase = .listening
-        remote.words = HeardWords(open: "um see")
-        bench.running = remote
+        bench.app.start(mode: "clean")
+        bench.app.phase = .listening
+        bench.app.words = HeardWords(open: "um see")
         bar.handle(.appeared(hasFullAccess: true))
         #expect(bench.state == .listening(Talk()))
         #expect(field.text == "um see")
-        remote.say("um see you")
-        remote.last = "um see you"
+        bench.app.say("um see you")
+        bench.app.last = "um see you"
         stop()
         await bench.settle()
         #expect(field.text == "See you.")
     }
 
-    @Test func wordsTheAppHeardAndCouldNotDeliverAreOffered() throws {
+    @Test func wordsTheAppFinishedOnTheWayBackLandInTheField() async {
+        field.before = "Hi"
+        bench.app.finish("um see you")
+        await bench.settle()
+        #expect(field.text == "Hi See you.")
+        #expect(bench.state == .inserted() && bench.saved?.delivered == true)
+    }
+
+    @Test func wordsOfTheAppDoNotDisturbANewDictation() async {
+        talk("one")
+        bench.app.finish("um see you")
+        await bench.settle()
+        #expect(bench.state == .listening(Talk()) && field.text == "one")
+        #expect(bench.history.all().map(\.heard).contains("um see you"))
+        bench.voice.last = "one"
+        stop()
+        await bench.settle()
+        #expect(field.text == "One.")
+    }
+
+    @Test func aHiddenKeyboardTakesNothingFromTheApp() {
+        bar.handle(.hidden)
+        #expect(bench.app.onFinish == nil)
+    }
+
+    @Test func theAppListensWhenItIsReadyAndTheKeyboardWhenItIsNot() async {
+        bench.isAppReady = true
         bench.tapDictate()
-        bench.voice.finish("", problem: .needsApp)
-        bar.handle(.noticeTapped)
-        bar.handle(.hidden)
-        try bench.history.save(Dictation(
-            date: Date().addingTimeInterval(1), heard: "um see you", text: "See you.", mode: "clean",
-            seconds: 2, origin: .app, delivered: false))
-        bench.replaceBar()
-        bar.handle(.appeared(hasFullAccess: true))
-        #expect(bench.state == .notice(.wordsSafe(afterClosing: true)))
-        bar.handle(.noticeTapped)
-        #expect(field.text == "See you.")
-        bar.handle(.hidden)
-        bar.handle(.appeared(hasFullAccess: true))
-        #expect(bench.state == .rest)
+        #expect(bench.app.starts == 1 && bench.voice.starts == 0)
+        bench.app.finish("", problem: .needsApp)
+        #expect(bench.voice.starts == 1 && bench.state == .opening(Talk()))
+        bench.say("um see you")
+        #expect(field.text == "um see you")
     }
 }

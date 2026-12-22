@@ -94,7 +94,18 @@ enum Notice: Equatable, Sendable {
 }
 
 /// Where a button of the keyboard may lead. Everything but Settings is a page of the Onset app.
-enum Destination: Equatable, Sendable { case settings, microphone, dictation, language }
+enum Destination: String, Equatable, Sendable {
+    case settings, microphone, dictation, language
+
+    /// The app’s page, such as onset://dictation. Settings has an address of its own.
+    var url: URL? { self == .settings ? nil : URL(string: "onset://\(rawValue)") }
+
+    init?(_ url: URL) {
+        guard url.scheme == "onset", let page = url.host().flatMap(Self.init(rawValue:)), page != .settings
+        else { return nil }
+        self = page
+    }
+}
 
 /// What happened to the bar.
 enum BarEvent: Equatable, Sendable {

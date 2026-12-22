@@ -1,11 +1,17 @@
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 // Stand-ins for the parts other branches build, so this one compiles. Delete this file when
 // `WebMicrophone`, `AppleRecognizer`, `Cleaner` and `RemoteSession` are there.
 
 final class WebMicrophone: AudioSource {
+    #if canImport(UIKit)
+    let view = UIView()
+    #endif
     init() {}
-    func prepare() {}
+    func prepare() async throws {}
     func start() async throws -> AsyncThrowingStream<Samples, any Error> { throw ListeningProblem.needsApp }
     func stop() async {}
 }

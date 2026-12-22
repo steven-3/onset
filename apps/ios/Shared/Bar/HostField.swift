@@ -37,6 +37,14 @@ struct TypedContext {
         until = now + patience
     }
 
+    /// The field shows what was typed, or has not caught up yet. Anything else is news.
+    func explains(_ reported: String?, at now: TimeInterval) -> Bool {
+        guard let stale else { return false }
+        let reported = reported ?? ""
+        return now < until && reported == stale
+            || (reported.isEmpty ? expected.isEmpty : expected.hasSuffix(reported))
+    }
+
     /// The cursor moved: what was typed says nothing about what stands before it now.
     mutating func forget() { stale = nil }
 }

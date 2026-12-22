@@ -163,6 +163,11 @@ extension BarModel {
         }
     }
 
+    /// For VoiceOver, while the text can still be taken back.
+    func readText() {
+        if let text = take?.text { parts.announce(text) }
+    }
+
     // MARK: The field
 
     func lookAtField() {
@@ -237,7 +242,6 @@ extension BarModel {
         case .dictate: start()
         case .insert: insertSafeWords()
         case .open(let destination):
-            if destination == .dictation { parts.memory.handedOffAt = Date() }
             alarms[.appOpens] = now + 1
             parts.open(destination)
         }
