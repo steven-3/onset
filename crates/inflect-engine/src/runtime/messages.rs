@@ -55,6 +55,12 @@ pub(crate) enum EngineMsg {
         state: HotkeyArmState,
         reason: Option<FailureReason>,
     },
+    SpeechModelFailed {
+        reply: Reply<bool>,
+    },
+    LoadSpeechModel {
+        reply: Reply<Result<()>>,
+    },
     IsModelLoaded {
         reply: Reply<bool>,
     },

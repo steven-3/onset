@@ -468,7 +468,7 @@ impl EngineActor {
             }
             Err(error) => {
                 self.log_speech_load_error(&model_id, &error);
-                let tell = self.speech_loads.failed();
+                let tell = self.speech_loads.failed(&model_id, &error);
                 if let Some(session) = self.session.session_id() {
                     self.fail_dictation(session, Fault::Load, error, None);
                 } else {

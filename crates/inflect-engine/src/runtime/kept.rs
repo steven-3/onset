@@ -694,13 +694,7 @@ impl super::EngineActor {
             self.kept.set_model(Some(id));
             return;
         }
-        let target = self.settings.speech_model.clone().or_else(|| {
-            self.resolve_speech_model()
-                .ok()
-                .flatten()
-                .map(|installed| installed.spec.id)
-        });
-        match target.and_then(|id| self.models.find_installed(&id).ok().flatten()) {
+        match self.next_speech_model() {
             Some(installed) => {
                 self.start_model_load(installed.spec.id, installed.path);
                 self.speech_loads.for_kept = true;

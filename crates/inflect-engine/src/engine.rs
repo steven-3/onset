@@ -215,6 +215,19 @@ impl Engine {
             .send(EngineMsg::LogHotkeyArmState { state, reason });
     }
 
+    /// Whether the speech model the next dictation would use is there and did not load when it was
+    /// last tried.
+    pub fn speech_model_failed_to_load(&self) -> bool {
+        self.call(|reply| EngineMsg::SpeechModelFailed { reply })
+            .unwrap_or(false)
+    }
+
+    /// Loads the speech model the next dictation would use, unless it is loaded. Returns once the
+    /// load has ended. The observer hears of no failure: the caller does.
+    pub fn load_speech_model(&self) -> Result<()> {
+        self.call_res(|reply| EngineMsg::LoadSpeechModel { reply })
+    }
+
     pub fn is_model_loaded(&self) -> bool {
         self.call(|reply| EngineMsg::IsModelLoaded { reply })
             .unwrap_or(false)

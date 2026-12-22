@@ -7,9 +7,10 @@
 
 use super::EngineActor;
 use super::kept::KeptText;
+use super::messages::Reply;
 use inflect_core::{
-    HistoryStatus, InflectError, NotPastedReason, SessionEvent, SessionId, SessionState, Timings,
-    copy,
+    HistoryStatus, InflectError, InstalledModel, ModelId, NotPastedReason, Result, SessionEvent,
+    SessionId, SessionState, Timings, copy,
 };
 
 /// Speech model loads that may fail in a row before the audio that waits for one is left until
@@ -34,22 +35,34 @@ pub(super) struct SpeechLoads {
     /// The load in flight was started for that audio alone. Nobody waits for it, so nobody is
     /// told when it fails.
     pub(super) for_kept: bool,
+    /// The model the last load failed on.
+    broken: Option<ModelId>,
+    /// Who waits for the load in flight.
+    waiting: Vec<Reply<Result<()>>>,
 }
 
 impl SpeechLoads {
     pub(super) fn succeeded(&mut self) {
-        *self = Self::default();
+        for waiting in std::mem::take(self).waiting {
+            let _ = waiting.send(Ok(()));
+        }
     }
 
     /// Whether the user has to be told.
-    pub(super) fn failed(&mut self) -> bool {
+    pub(super) fn failed(&mut self, model: &ModelId, error: &InflectError) -> bool {
+        self.broken = Some(model.clone());
+        let mut asked = false;
+        for waiting in std::mem::take(&mut self.waiting) {
+            asked = true;
+            let _ = waiting.send(Err(error.clone()));
+        }
         let for_kept = std::mem::take(&mut self.for_kept);
         self.failed_in_a_row = if for_kept {
             self.failed_in_a_row.saturating_add(1)
         } else {
             1
         };
-        !for_kept
+        !for_kept && !asked
     }
 
     pub(super) fn may_try_for_kept(&self) -> bool {
@@ -85,6 +98,38 @@ impl EngineActor {
         self.told_on_failure = Some(plain_words(fault, &error, kept, keep));
         self.apply_session_event(SessionEvent::Failed { session, error });
         self.told_on_failure = None;
+    }
+
+    /// The speech model the next dictation would use, when it is installed.
+    pub(super) fn next_speech_model(&self) -> Option<InstalledModel> {
+        match &self.settings.speech_model {
+            Some(id) => self.models.find_installed(id).ok().flatten(),
+            None => self.resolve_speech_model().ok().flatten(),
+        }
+    }
+
+    pub(super) fn speech_model_failed(&self) -> bool {
+        self.speech_loads.broken.is_some()
+            && self.next_speech_model().map(|model| model.spec.id) == self.speech_loads.broken
+    }
+
+    pub(super) fn load_speech_model_for(&mut self, reply: Reply<Result<()>>) {
+        self.forget_dead_recognizer();
+        let Some(model) = self.next_speech_model() else {
+            let _ = reply.send(Err(InflectError::NoModel));
+            return;
+        };
+        if self.model_load_in_flight.is_none() {
+            // A dictation that runs has it, or fails without it.
+            if self.loaded_model.as_ref() == Some(&model.spec.id)
+                || self.session != SessionState::Idle
+            {
+                let _ = reply.send(Ok(()));
+                return;
+            }
+            self.start_model_load(model.spec.id, model.path);
+        }
+        self.speech_loads.waiting.push(reply);
     }
 
     /// The speech `session` recorded, if any. Ends the capture when it still runs.

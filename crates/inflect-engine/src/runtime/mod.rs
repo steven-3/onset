@@ -599,6 +599,10 @@ impl EngineActor {
             EngineMsg::LogHotkeyArmState { state, reason } => {
                 self.log_hotkey_arm_state(state, reason);
             }
+            EngineMsg::SpeechModelFailed { reply } => {
+                let _ = reply.send(self.speech_model_failed());
+            }
+            EngineMsg::LoadSpeechModel { reply } => self.load_speech_model_for(reply),
             EngineMsg::IsModelLoaded { reply } => {
                 let _ = reply.send(self.loaded_model.is_some());
             }

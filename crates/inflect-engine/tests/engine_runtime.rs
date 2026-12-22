@@ -2244,6 +2244,47 @@ fn a_model_that_keeps_failing_to_load_is_tried_once_more_and_then_left_until_the
     assert!(saved_unpasted(&rig, "The first words"));
 }
 
+// A model that is there but does not load. Failure modes covered:
+// 1. Nobody is told, so nothing offers to get the file again.
+// 2. It counts as broken after it loaded, or after another model was picked.
+// 3. A try to load it reports before the load ended, or shows its error twice.
+#[test]
+fn a_model_that_did_not_load_is_known_until_a_try_loads_it() {
+    let rig = Rig::new("model-broken", "unheard");
+    assert!(!rig.engine.speech_model_failed_to_load());
+    rig.stt.unload_models_for_test(&rig.engine);
+    rig.stt.failing_loads.store(2, Ordering::SeqCst);
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    wait_error(&rig);
+    assert!(rig.engine.speech_model_failed_to_load());
+
+    assert!(rig.engine.load_speech_model().is_err());
+    assert!(rig.engine.speech_model_failed_to_load());
+    assert_eq!(errors(&rig).len(), 1);
+
+    rig.engine.load_speech_model().unwrap();
+    assert!(rig.engine.is_model_loaded());
+    assert!(!rig.engine.speech_model_failed_to_load());
+    // One that is loaded is not loaded again.
+    let loads = rig.stt.load_attempts.load(Ordering::SeqCst);
+    rig.engine.load_speech_model().unwrap();
+    assert_eq!(rig.stt.load_attempts.load(Ordering::SeqCst), loads);
+}
+
+#[test]
+fn another_model_is_not_blamed_for_one_that_did_not_load() {
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_speech("whisper-small");
+    let rig = Rig::with_models("model-broken-other", "unheard", models, true);
+    rig.stt.failing_loads.store(1, Ordering::SeqCst);
+    assert!(rig.engine.load_speech_model().is_err());
+    assert!(rig.engine.speech_model_failed_to_load());
+    let mut settings = rig.engine.settings();
+    settings.speech_model = Some(ModelId::new("whisper-small"));
+    rig.engine.update_settings(settings).unwrap();
+    assert!(!rig.engine.speech_model_failed_to_load());
+}
+
 #[test]
 fn words_said_before_the_microphone_went_away_are_saved() {
     let rig = Rig::new("mic-lost", "unheard");
