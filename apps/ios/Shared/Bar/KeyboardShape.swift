@@ -64,6 +64,8 @@ struct BarMetrics: Equatable {
         if isLandscape { return isFull ? 138.5 : 39.5 }
         return isFull ? 214.5 : 106.5
     }
+    /// Around the mode tiles: from the bar, across and down.
+    var tileGap: CGFloat { isLandscape ? 6 : 8 }
     func keyboardHeight(isTall: Bool) -> CGFloat { stripHeight(isTall: isTall) + keysHeight }
 }
 

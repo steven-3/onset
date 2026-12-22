@@ -65,6 +65,10 @@ final class AppSettings {
         get { read { preferences.keyClicks } }
         set { write { preferences.keyClicks = newValue } }
     }
+    var autoCapitalization: Bool {
+        get { read { preferences.autoCapitalization } }
+        set { write { preferences.autoCapitalization = newValue } }
+    }
     var swipeToType: Bool {
         get { read { preferences.swipeToType } }
         set { write { preferences.swipeToType = newValue } }

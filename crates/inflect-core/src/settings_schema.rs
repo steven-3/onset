@@ -172,6 +172,11 @@ pub const IOS_SETTINGS: &[IosSetting] = &[
         help: "They show in the text field and are cleaned up when you stop. Off, they show in the bar.",
     },
     IosSetting {
+        id: "auto_capitalization",
+        label: "Auto-capitalization",
+        help: "Turns on Shift when the keyboard opens and at the start of each sentence.",
+    },
+    IosSetting {
         id: "key_clicks",
         label: "Key clicks",
         help: "A click for each key, if keyboard clicks are on in Settings.",

@@ -50,6 +50,11 @@ struct Preferences {
         get { flag("key_clicks") }
         nonmutating set { store.set(newValue, forKey: "key_clicks") }
     }
+    /// Shift turns itself on where a field wants a capital.
+    var autoCapitalization: Bool {
+        get { flag("auto_capitalization") }
+        nonmutating set { store.set(newValue, forKey: "auto_capitalization") }
+    }
     var swipeToType: Bool {
         get { flag("swipe_to_type") }
         nonmutating set { store.set(newValue, forKey: "swipe_to_type") }

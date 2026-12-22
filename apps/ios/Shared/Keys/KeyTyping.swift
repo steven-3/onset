@@ -16,6 +16,8 @@ final class KeyTyping {
     private var context = TypedContext()
     /// Changes that wait for a turn of their own.
     private var waiting: [() -> Void] = []
+    /// Off in the setting "Auto-capitalization": a capital only when the user asks for one.
+    var capitalizes = true
     /// The keys follow what the engine expects next.
     var onChange: (TypingEngine) -> Void = { _ in }
 
@@ -49,7 +51,9 @@ final class KeyTyping {
 
     /// Another field, or one that asks for something else now.
     func readRules() {
-        if let rules = field.rules, rules != engine.rules { engine.rules = rules }
+        guard var rules = field.rules else { return }
+        if !capitalizes { rules.capitals = .none }
+        if rules != engine.rules { engine.rules = rules }
     }
 
     /// The field reports a change. Most of them are our own keys coming back.

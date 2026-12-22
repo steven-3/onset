@@ -19,7 +19,7 @@ private final class SearchField: TypingField {
     var selectedText: String? { nil }
     let fieldID: UUID? = UUID()
     let takesLiveWords = true, isPrivate = false
-    let rules: FieldRules? = FieldRules()
+    var rules: FieldRules? = FieldRules()
 
     func insertText(_ text: String) { send { insert += text } }
     func deleteBackward() { send { if insert.isEmpty { deletes += 1 } else { insert.removeLast() } } }
@@ -73,6 +73,33 @@ extension HostTextField: TypingField {
         typing.press(.returnKey)
         await turns()
         #expect(field.searches == [searched])
+    }
+
+    @Test(arguments: [FieldRules.Capitals.sentences, .words, .all])
+    func withoutAutoCapitalizationOnlyTheUserTurnsShiftOn(asked: FieldRules.Capitals) async {
+        let field = SearchField()
+        field.rules = FieldRules(capitals: asked)
+        let typing = typing(in: field)
+        field.onReport = { typing.fieldChanged() }
+        var isShifted = true
+        typing.onChange = { isShifted = $0.isShifted }
+
+        // The keyboard opens.
+        typing.capitalizes = false
+        typing.readRules()
+        typing.fieldChanged()
+        #expect(!isShifted)
+        await type("so. ", with: typing)
+        #expect(field.text == "so. " && !isShifted)
+        typing.press(.shift(isOn: true, isLocked: false))
+        #expect(isShifted)
+        typing.press(.shift(isOn: false, isLocked: false))
+
+        // Turned on again, and the keyboard opens once more.
+        typing.capitalizes = true
+        typing.readRules()
+        typing.fieldChanged()
+        #expect(isShifted)
     }
 
     @Test func aKeyRightAfterACorrectingReturnStaysBehindIt() async {

@@ -15,9 +15,9 @@ struct KeyboardFace: View {
             TalkBar(model: model, metrics: metrics, onPull: onPull, onChoose: onChoose)
                 .padding(.top, metrics.top)
                 .frame(height: metrics.stripHeight(isTall: model.state.isTall), alignment: .top)
-            GeometryReader { room in
+            GeometryReader { _ in
                 if model.isChoosingMode {
-                    ModePanel(model: model, metrics: metrics, width: room.size.width).transition(.opacity)
+                    ModePanel(model: model, metrics: metrics).transition(.opacity)
                 } else if model.state == .fullAccessSteps {
                     FullAccessSteps(metrics: metrics).transition(.opacity)
                 }

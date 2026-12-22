@@ -472,7 +472,7 @@ ios = { status = "not-started", note = "not measured. iOS also ends a keyboard t
 id = "iphone-keyboard"
 group = "iphone"
 title = "The keyboard, compact or full, with Dictate on top"
-settings = ["keyboard_opens_as", "key_clicks", "haptics"]
+settings = ["keyboard_opens_as", "auto_capitalization", "key_clicks", "haptics"]
 mac = { status = "not-applicable", note = "", checked = "" }
 windows = { status = "not-applicable", note = "", checked = "" }
 ios = { status = "partial", note = "both sizes, with typing correction and suggestions in English", checked = "Tests on the Mac: `Tests/Keys`, `KeyboardShapeTests.swift`, with recorded and made-up taps" }

@@ -104,6 +104,7 @@ final class KeyboardController: UIInputViewController {
         hasDictationKey = true
         let preferences = Preferences()
         keys.allowsSwiping = preferences.swipeToType
+        typing.capitalizes = preferences.autoCapitalization
         (view as? KeyboardView)?.enableInputClicksWhenVisible = preferences.keyClicks
         readTraits()
         readField()

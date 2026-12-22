@@ -131,8 +131,8 @@ Touch areas (never drawn): the bar owns the whole strip from the top of our view
 
 ### Mode panel (`st-modes-compact`, `st-modes-full`)
 
-Replaces the keys, same keyboard height. Grid of 3 x 2, gaps 6.7 and 11, each cell 125 wide, 43 high in Compact and 97 in Full. Order: Clean, Casual, Professional, Prompt, Raw, Insert last. The chosen mode has `key_pressed` fill and a check. Compact shows names only, 17 medium. Full adds `mode_example` in 13 on 15, `secondaryLabel`, four lines at most.
-Pick a mode, tap the mode button again, or start dictating to close. Choosing a mode while listening is allowed and applies to the whole dictation when it ends. Custom modes: after five, the grid scrolls sideways by page.
+Replaces the keys, same keyboard height. Grid of 3 x 2, 8 between the bar and the cells, across and down, each cell 124 wide, 46 high in Compact and 100 in Full. Not in a scroll view: iOS blurs its top edge under the bar. Order: Clean, Casual, Professional, Prompt, Raw, Insert last. The chosen mode has `key_pressed` fill and a check. Compact shows names only, 17 medium. Full adds `mode_example` in 13 on 15, `secondaryLabel`, four lines at most.
+Pick a mode, tap the mode button again, or start dictating to close. Choosing a mode while listening is allowed and applies to the whole dictation when it ends.
 **Insert last** inserts the newest History text at the cursor. Hidden when History is off or empty, or without Full Access.
 
 ## 5. State machine of the bar
@@ -247,7 +247,7 @@ Clean text replaces the live words. It is already copied: check and "Copied to c
 Toolbar: search, plus. Lead text 15 `muted`. Rows: word 17 medium, "Heard as …" 15 `muted`. Tap to edit in a sheet: Preferred spelling, Mishearing 1…, Add another mishearing, Delete word. Empty: `character.book.closed`, "Add your first word", "Add a name or phrase, then enter the ways Onset hears it. You can also fix a word in History.", button "Add word".
 
 ### 9.6 Settings (`13-settings`)
-- **Keyboard** (On or Off): Turn on the keyboard (goes to setup), Size when it opens (Last used, Compact, Full), Key clicks, Haptics, Swipe to type.
+- **Keyboard** (On or Off): Turn on the keyboard (goes to setup), Size when it opens (Last used, Compact, Full), Auto-capitalization, Key clicks, Haptics, Swipe to type.
 - **Microphone**: Stay ready after a dictation (Off, 5 minutes, 15 minutes, 1 hour; default 5 minutes). Help: "While it is ready, iOS shows the orange dot. Nothing is recorded until you tap Dictate." Another choice counts at once. The app listens through the iPhone's own microphone, also with a Bluetooth headset, so music keeps its quality.
 - **Speech**: language, model state and size, "Rewrite with Apple Intelligence" where available, for Professional and Prompt.
 - Smart formatting. Save history. Keep dictations for. Foot: "Your history is stored on this iPhone."

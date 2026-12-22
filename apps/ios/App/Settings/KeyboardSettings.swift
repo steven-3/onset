@@ -35,6 +35,7 @@ struct KeyboardSettings: View {
             } footer: {
                 Footnote(SettingWords.help("live_words_in_field"))
             }
+            switchWithHelp("auto_capitalization", $settings.autoCapitalization)
             switchWithHelp("key_clicks", $settings.keyClicks)
             switchWithHelp("haptics", $settings.haptics)
             switchWithHelp("swipe_to_type", $settings.swipeToType)

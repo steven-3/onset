@@ -309,7 +309,7 @@ final class TypingEngine: Typing {
         let isShouted = isCapsLocked || rules.capitals == .all
         if !isKnown, !isShouted, typed.count > 1, typed == typed.uppercased() { return nil }
         // A capital in the middle of a sentence was asked for.
-        let isName = typed.first?.isUppercase == true && !isShouted && !context.isSentenceStart && rules.capitals == .sentences
+        let isName = typed.first?.isUppercase == true && !isShouted && !context.isSentenceStart && rules.capitals != .words
         guard let best = TapCorrection.choose(
             typed: typed, readings: readings(in: context, goingOn: false, limit: 8), isKnown: isKnown,
             isName: isName && !isKnown, words: words, after: previous(in: context))

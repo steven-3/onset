@@ -5,7 +5,6 @@ import SwiftUI
 struct ModePanel: View {
     let model: BarModel
     let metrics: BarMetrics
-    let width: CGFloat
 
     private enum Cell: Identifiable {
         case mode(ModeInfo), insertLast(String)
@@ -16,29 +15,16 @@ struct ModePanel: View {
         let cells = ModeList.all.map(Cell.mode) + (model.lastText.map { [.insertLast($0)] } ?? [])
         // Compact in landscape has room for one row.
         let rows = metrics.isLandscape && metrics.size == .compact ? 1 : 2
-        let columns = rows == 1 ? 6 : 3
-        let (across, down) = (Tokens.Size.keyGap, metrics.isLandscape ? 8 : Tokens.Size.rowGap)
-        let cellWidth = (width - across * CGFloat(columns - 1)) / CGFloat(columns)
-        let above = metrics.stripHeight(isTall: false) - metrics.top - metrics.barHeight
-        let cellHeight = (metrics.keysHeight - above - 4 - down * CGFloat(rows - 1)) / CGFloat(rows)
-        let pages = stride(from: 0, to: cells.count, by: rows * columns).map { Array(cells[$0..<min($0 + rows * columns, cells.count)]) }
+        let gap = metrics.tileGap
+        let above = gap - (metrics.stripHeight(isTall: false) - metrics.top - metrics.barHeight)
+        let height = (metrics.keysHeight - above - 4 - gap * CGFloat(rows - 1)) / CGFloat(rows)
 
-        ScrollView(.horizontal) {
-            HStack(alignment: .top, spacing: across) {
-                ForEach(Array(pages.enumerated()), id: \.offset) { _, page in
-                    LazyVGrid(
-                        columns: Array(repeating: GridItem(.fixed(cellWidth), spacing: across), count: columns),
-                        spacing: down
-                    ) {
-                        ForEach(page) { cell in button(cell).frame(height: cellHeight) }
-                    }
-                    .frame(width: width)
-                }
-            }
-            .scrollTargetLayout()
+        // Not in a scroll view: iOS blurs the edge of one that lies next to glass.
+        LazyVGrid(
+            columns: Array(repeating: GridItem(.flexible(), spacing: gap), count: rows == 1 ? 6 : 3), spacing: gap
+        ) {
+            ForEach(cells) { cell in button(cell).frame(height: height) }
         }
-        .scrollTargetBehavior(.viewAligned)
-        .scrollDisabled(pages.count < 2).scrollIndicators(.hidden)
         .padding(.top, above)
     }
 
