@@ -20,22 +20,22 @@ import Testing
     @Test func fullKeysStandWhereTheDesignPutsThemAt402() throws {
         let keys = layout(.letters)
         let q = try frame(.character("q"), in: keys)
-        #expect(abs(q.minX - 6.8) < 0.01 && abs(q.width - 32.8) < 0.05 && q.minY == 51 && q.height == 43)
-        #expect(try frame(.character("a"), in: keys).minY == 105)
-        #expect(try frame(.shift, in: keys).minY == 159)
+        #expect(abs(q.minX - 6.8) < 0.01 && abs(q.width - 32.8) < 0.05 && q.minY == 56 && q.height == 43)
+        #expect(try frame(.character("a"), in: keys).minY == 110)
+        #expect(try frame(.shift, in: keys).minY == 164)
         let space = try frame(.space, in: keys)
-        #expect(space.minY == 213 && abs(space.minX - 109.8) < 0.2)
+        #expect(space.minY == 218 && abs(space.minX - 109.8) < 0.2)
         #expect(abs(try frame(.returnKey, in: keys).width - 92) < 0.1)
         #expect(abs(try frame(.layer(.numbers), in: keys).width - 44.8) < 0.1)
     }
 
     @Test func compactKeysStandWhereTheDesignPutsThemAt402() throws {
         let keys = layout(.compact)
-        #expect(try frame(.layer(.numbers), in: keys).minY == 62)
-        #expect(try frame(.space, in: keys).minY == 116)
+        #expect(try frame(.layer(.numbers), in: keys).minY == 63)
+        #expect(try frame(.space, in: keys).minY == 117)
         #expect(abs(try frame(.character("?"), in: keys).width - 48.6) < 0.1)
         #expect(abs(try frame(.resize(.full), in: keys).width - 92) < 0.1)
-        #expect(abs(keys.top - 58.5) < 0.1)
+        #expect(abs(keys.top - 57.5) < 0.1)
     }
 
     /// The third row of the numbers is Compact’s first one, in the same place on the screen.
@@ -43,7 +43,8 @@ import Testing
         let compact = layout(.compact), numbers = layout(.numbers)
         for mark in ".,?!’" {
             let a = try frame(.character(String(mark)), in: compact), b = try frame(.character(String(mark)), in: numbers)
-            #expect(abs(a.minX - b.minX) < 0.01 && abs((163 - a.minY) - (260 - b.minY)) < 0.01)
+            #expect(abs(a.minX - b.minX) < 0.01 && abs((KeyLayout.height(for: .compact, isLandscape: false) - a.minY)
+                    - (KeyLayout.height(for: .numbers, isLandscape: false) - b.minY)) < 0.01)
         }
     }
 
@@ -70,8 +71,8 @@ import Testing
 
     @Test func theStripOfTheBarHasNoKey() {
         let keys = layout(.letters)
-        #expect(keys.index(at: CGPoint(x: 380, y: 47)) == nil)
-        #expect(keys.index(at: CGPoint(x: 380, y: 49)).map { keys.keys[$0].kind } == .character("p"))
+        #expect(keys.index(at: CGPoint(x: 380, y: 50)) == nil)
+        #expect(keys.index(at: CGPoint(x: 380, y: 51)).map { keys.keys[$0].kind } == .character("p"))
     }
 
     @Test func keysStayAtTheBottomWhenTheBarGrows() throws {

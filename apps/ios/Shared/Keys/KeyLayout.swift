@@ -64,8 +64,8 @@ struct KeyLayout: Equatable, Sendable {
         let rows = Self.rows(layer, metrics: metrics, showsGlobe: place.showsGlobe)
         let bottom = place.size.height - metrics.below
         let firstRow = bottom - CGFloat(rows.count) * pitch.height + metrics.rowGap
-        // The bar ends 7 above the keys in Compact and 5 in Full: halfway is its touch area too.
-        let barGap: CGFloat = place.isLandscape ? (layer == .compact ? 6 : 4) : (layer == .compact ? 7 : 5)
+        // The bar stands as far above the keys as the rows are apart: halfway is its touch area too.
+        let barGap: CGFloat = place.isLandscape ? (layer == .compact ? 6 : 4) : metrics.rowGap
         top = firstRow - barGap / 2
 
         var keys: [Key] = []

@@ -67,8 +67,8 @@ enum Tokens {
         static let rowGap: CGFloat = 11
         static let keyMargin: CGFloat = 6.8
         static let keyRadius: CGFloat = 7
-        static let compactHeight: CGFloat = 163
-        static let fullHeight: CGFloat = 260
+        static let compactHeight: CGFloat = 164
+        static let fullHeight: CGFloat = 265
         static let barCompact: CGFloat = 48
         static let barFull: CGFloat = 42
         static let barTall: CGFloat = 76

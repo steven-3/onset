@@ -83,20 +83,20 @@ For any width `W`: `key_width = (W - 2 x 6.8 - 9 x 6.7) / 10`. Everything below 
 
 ### Rows, measured from the top of our view
 
-| | Compact (163) | Full (260) |
+| | Compact (164) | Full (265) |
 |---|---|---|
-| Bar | y 7, 388.4 x 48, radius 24 | y 4, 388.4 x 42, radius 21 |
-| Row 1 | y 62: `123` `.` `,` `?` `!` `’` delete | y 51: q to p |
-| Row 2 | y 116: `ABC` space return | y 105: a to l, inset half a key |
-| Row 3 | none | y 159: shift, z to m, delete |
-| Row 4 | none | y 213: `123`, Compact key, space, return |
+| Bar | y 4, 388.4 x 48, radius 24 | y 3, 388.4 x 42, radius 21 |
+| Row 1 | y 63: `123` `.` `,` `?` `!` `’` delete | y 56: q to p |
+| Row 2 | y 117: `ABC` space return | y 110: a to l, inset half a key |
+| Row 3 | none | y 164: shift, z to m, delete |
+| Row 4 | none | y 218: `123`, Compact key, space, return |
 | Below | 4 empty | 4 empty |
 
-- The bar's sides line up with the outer keys (6.8 in). In Compact it sits 7 from the top, so its 24 radius nests in the keyboard's roughly 34 corner.
+- The bar's sides line up with the outer keys (6.8 in). It stands 11 above the first row, as far as the rows are apart, and 4 from the top in Compact, 3 in Full.
 - Widths: `123`, `#+=`, shift, delete and the Compact key are 44.8. `ABC` in Compact is 92. Return is 92. The five punctuation keys are 48.6. Space takes the rest.
 - Key text: letters 24 regular, punctuation 23, function keys 17, `space` 16 in `secondaryLabel`. Keys do not scale with Dynamic Type.
 - Fill `key` for every key, no shadow, pressed `key_pressed`.
-- Sometimes iOS adds 17 pt above our view. We cannot detect it and do nothing about it: bar and keys keep their distance to each other (`st-strip17.png`).
+- Mostly iOS adds 17 pt above our view, and sometimes not, even for the same field. We cannot detect it, and iOS cuts off what is drawn into it. So our own gap above the bar is small and the one below it is large: 21 over 11 with the strip, 4 over 11 without (Compact).
 
 ### Changing size
 
@@ -127,7 +127,7 @@ Full while there is text to suggest from (`04-full-rest`):
 - Dictate narrows to 56 x 34 with only the microphone. Never replace the microphone with the mark.
 - Suggestions go when the field is empty or after 5 s without a key; the full Dictate button returns.
 
-Touch areas (never drawn): the bar owns the whole strip from the top of our view to halfway between bar and first row: 58.5 high in Compact, 48.5 in Full. X and Stop get 56 wide in Compact and 52 in Full. Dictate reaches the screen edge. Nothing overlaps the top letter row, so O and P keep their full area.
+Touch areas (never drawn): the bar owns the whole strip from the top of our view to halfway between bar and first row: 57.5 high in Compact, 50.5 in Full. X and Stop get 56 wide in Compact and 52 in Full. Dictate reaches the screen edge. Nothing overlaps the top letter row, so O and P keep their full area.
 
 ### Mode panel (`st-modes-compact`, `st-modes-full`)
 

@@ -11,7 +11,8 @@ struct BarMetrics: Equatable {
     private var step: CGFloat { isLandscape ? 0 : CGFloat(min(3, max(0, textStep))) }
     private var isFull: Bool { size == .full }
 
-    var top: CGFloat { isLandscape || isFull ? 4 : 7 }
+    /// Small, because iOS mostly adds 17 of its own above, and does not say when.
+    var top: CGFloat { isFull && !isLandscape ? 3 : 4 }
     var barHeight: CGFloat {
         isLandscape ? 36 : (isFull ? Tokens.Size.barFull : Tokens.Size.barCompact) + 4 * step
     }
@@ -58,10 +59,10 @@ struct BarMetrics: Equatable {
     }
 
     /// The bar's touch area reaches to halfway between it and the first row of keys.
-    func stripHeight(isTall: Bool) -> CGFloat { top + height(isTall: isTall) + (isLandscape ? 2.5 : isFull ? 2.5 : 3.5) }
+    func stripHeight(isTall: Bool) -> CGFloat { top + height(isTall: isTall) + (isLandscape ? 2.5 : Tokens.Size.rowGap / 2) }
     var keysHeight: CGFloat {
         if isLandscape { return isFull ? 138.5 : 39.5 }
-        return isFull ? 211.5 : 104.5
+        return isFull ? 214.5 : 106.5
     }
     func keyboardHeight(isTall: Bool) -> CGFloat { stripHeight(isTall: isTall) + keysHeight }
 }
