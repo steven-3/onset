@@ -65,6 +65,7 @@ final class HostTextField: HostField {
     /// The app stops telling the keyboard about changes, until `catchUp`.
     func fallBehind() { reported = before }
     func catchUp() { reported = nil }
+    func report(_ text: String) { reported = text }
 
     func insertText(_ text: String) {
         onChange()

@@ -1,6 +1,15 @@
 import Foundation
 import OnsetText
 
+/// The text of a dictation while the user corrects a word in it.
+struct FixDraft: Identifiable, Equatable {
+    let dictation: Dictation
+    var text: String
+    var id: Dictation.ID { dictation.id }
+
+    init(_ dictation: Dictation) { (self.dictation, text) = (dictation, dictation.text) }
+}
+
 /// A word while it is being edited.
 struct WordDraft: Identifiable, Equatable {
     struct Mishearing: Identifiable, Equatable {

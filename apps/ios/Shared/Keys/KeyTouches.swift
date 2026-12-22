@@ -184,7 +184,14 @@ final class KeyTouches {
             add(point, time: time)
             finishSwipe(from: touch)
         case .shift(let turnsOff):
-            if turnsOff, !isCapsLocked { setShift(false) }
+            guard turnsOff, !isCapsLocked else { break }
+            // Held, not tapped: a letter another finger still holds belongs to it.
+            if time - lastShiftTap >= KeyTiming.doubleTap {
+                for index in touches.indices {
+                    if case .character = touches[index].role { finishEarly(index) }
+                }
+            }
+            setShift(false)
         case .layer(let back):
             if case .character = layout.keys[touch.key].kind {
                 type(touch.key, letter: nil)

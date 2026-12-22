@@ -24,7 +24,7 @@ struct VocabularyScreen: View {
                         if !model.library.terms.isEmpty {
                             Button("Find a word", systemImage: "magnifyingglass") { isSearching = true }
                         }
-                        Button("Add word", systemImage: "plus") { model.editing = WordDraft() }
+                        Button("Add word", systemImage: "plus") { model.editWord() }
                     }
                 }
         }
@@ -37,7 +37,7 @@ struct VocabularyScreen: View {
                 symbol: "character.book.closed", title: "Add your first word",
                 message: "Add a name or phrase, then enter the ways Onset hears it. You can also fix a word in History."
             ) {
-                Button { model.editing = WordDraft() } label: { CardButtonLabel(title: "Add word", symbol: "plus") }
+                Button { model.editWord() } label: { CardButtonLabel(title: "Add word", symbol: "plus") }
                     .buttonStyle(ShrinkStyle())
             }
             .toastBar()
@@ -63,7 +63,7 @@ struct VocabularyScreen: View {
     }
 
     private func row(_ term: Term) -> some View {
-        Button { model.editing = WordDraft(term) } label: {
+        Button { model.editWord(term) } label: {
             VStack(alignment: .leading, spacing: 0) {
                 Text(term.term).font(.body.weight(.medium)).foregroundStyle(Palette.text)
                 if !term.heardAs.isEmpty {

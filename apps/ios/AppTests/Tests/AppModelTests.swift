@@ -101,9 +101,31 @@ struct AppModelTests {
 
     @Test(arguments: ["onset://language", "onset://microphone", "onset://listen", "onset://show"])
     func aLinkClosesTheSheetThatWouldCoverItsPage(_ link: String) {
-        (model.fixing, model.editing) = (Dictation.sample("open"), WordDraft())
+        (model.fixing, model.editing) = (FixDraft(.sample("open")), WordDraft())
         model.open(URL(string: link)!)
         #expect(model.fixing == nil && model.editing == nil)
+    }
+
+    @Test func whatWasTypedInASheetThatALinkClosedIsStillThere() {
+        let dictation = Dictation.sample("open")
+        model.editWord()
+        model.editing?.term = "Kestr"
+        model.open(URL(string: "onset://listen")!)
+        model.fixWord(in: dictation)
+        model.fixing?.text = "Open"
+        model.open(URL(string: "onset://listen")!)
+
+        model.editWord(Term(id: "another", term: "Osei", heardAs: []))
+        #expect(model.editing?.term == "Osei")
+        model.editWord()
+        #expect(model.editing?.term == "Kestr")
+        model.fixWord(in: dictation)
+        #expect(model.fixing?.text == "Open")
+        // Once: closing the sheet by hand discards it.
+        (model.fixing, model.editing) = (nil, nil)
+        model.editWord()
+        model.fixWord(in: dictation)
+        #expect(model.editing?.term == "" && model.fixing?.text == dictation.text)
     }
 
     @Test func aDictationFromOutsideIsNotCoveredByASheet() {

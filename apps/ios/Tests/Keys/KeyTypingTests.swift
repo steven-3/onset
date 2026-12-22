@@ -90,7 +90,7 @@ extension HostTextField: TypingField {
     @Test func capsLockOutlivesACorrectingReturn() async {
         let field = HostTextField()
         let engine = TypingEngine(vocabulary: [], spelling: nil, data: Desk.data)
-        let typing = KeyTyping(field: field, engine: engine, bar: bench.bar)
+        let typing = KeyTyping(field: field, engine: engine, bar: bench.bar, clock: { 1 })
         field.before = "WE SAW TEH"
         typing.fieldChanged()
         typing.press(.shift(isOn: true, isLocked: true))
@@ -100,6 +100,34 @@ extension HostTextField: TypingField {
         await turns()
         typing.fieldChanged()
         #expect(field.text == "WE SAW THE\n" && engine.isCapsLocked)
+    }
+
+    /// The app tells the keyboard about a change only after two more keys.
+    @Test(arguments: [("receive", "Receive"), ("recieve", "Receive")])
+    func aSlowAppDoesNotUpsetTheNextLine(typed: String, written: String) async {
+        let field = HostTextField()
+        let engine = TypingEngine(vocabulary: [], spelling: nil, data: Desk.data)
+        var now: TimeInterval = 1
+        let typing = KeyTyping(field: field, engine: engine, bar: bench.bar, clock: { now })
+        var past = [""]
+        func press(_ event: KeyEvent) async {
+            now += 0.1
+            typing.press(event)
+            await turns()
+            past.append(field.before)
+            field.report(past[max(0, past.count - 3)])
+            typing.fieldChanged()
+        }
+        func type(_ word: String) async {
+            for letter in word {
+                await press(.character(engine.isShifted ? letter.uppercased() : String(letter), candidates: [:]))
+            }
+        }
+        typing.fieldChanged()
+        await type(typed)
+        await press(.returnKey)
+        await type("we")
+        #expect(field.text == written + "\nWe")
     }
 
     @Test func shiftEndsNoDictation() {
@@ -144,5 +172,27 @@ extension HostTextField: TypingField {
         touches.ended(1, at: middle(.shift), time: 2)
         "x".forEach(tap)
         #expect(field.text == before + "NASAx")
+    }
+
+    /// Held, shift counts for a letter that is still down when it lifts. Tapped, to undo the
+    /// capital at the start of a sentence, it does not.
+    @Test(arguments: [(0.5, "H"), (0.1, "h")])
+    func aLetterStillDownWhenShiftLifts(held: TimeInterval, written: String) {
+        let field = HostTextField()
+        let typing = typing(in: field)
+        let touches = KeyTouches(.letters, in: .init(size: CGSize(width: 402, height: 260)))
+        touches.onEvent = { typing.press($0) }
+        typing.onChange = { touches.follow($0) }
+        typing.fieldChanged()
+
+        func middle(_ kind: KeyKind) -> CGPoint {
+            let frame = touches.layout.keys[touches.layout.index(of: kind)!].frame
+            return CGPoint(x: frame.midX, y: frame.midY)
+        }
+        touches.began(1, at: middle(.shift), time: 1)
+        touches.began(2, at: middle(.character("h")), time: 1.05)
+        touches.ended(1, at: middle(.shift), time: 1 + held)
+        touches.ended(2, at: middle(.character("h")), time: 1.05 + held)
+        #expect(field.text == written)
     }
 }

@@ -67,6 +67,7 @@ struct WordEditor: View {
         }
         .presentationDetents([.medium, .large])
         .onAppear { if draft.isNew { focus = .word } }
+        .onChange(of: draft) { model.editing = draft }
     }
 
     private func save() {

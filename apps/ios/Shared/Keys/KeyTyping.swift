@@ -12,19 +12,21 @@ final class KeyTyping {
     private let field: any TypingField
     private let engine: TypingEngine
     private let bar: BarModel
+    private let clock: () -> TimeInterval
     private var context = TypedContext()
-    /// The text before the return that follows it. The field may report it on the way.
-    private var halfway: (text: String, until: TimeInterval)?
     /// Changes that wait for a turn of their own.
     private var waiting: [() -> Void] = []
     /// The keys follow what the engine expects next.
     var onChange: (TypingEngine) -> Void = { _ in }
 
-    init(field: any TypingField, engine: TypingEngine, bar: BarModel) {
-        (self.field, self.engine, self.bar) = (field, engine, bar)
+    init(
+        field: any TypingField, engine: TypingEngine, bar: BarModel,
+        clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    ) {
+        (self.field, self.engine, self.bar, self.clock) = (field, engine, bar, clock)
     }
 
-    private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+    private var now: TimeInterval { clock() }
 
     func press(_ event: KeyEvent) {
         // First: a running dictation lets go of the field before the key changes it. Shift never does.
@@ -53,7 +55,7 @@ final class KeyTyping {
     /// The field reports a change. Most of them are our own keys coming back.
     func fieldChanged() {
         let before = field.textBeforeCursor
-        if !context.explains(before, at: now), !isHalfway(before) {
+        if !context.explains(before, at: now) {
             context.forget()
             engine.contextChanged(before: before ?? "", after: field.textAfterCursor ?? "")
         }
@@ -61,9 +63,8 @@ final class KeyTyping {
     }
 
     private func apply(_ edit: TextEdit) {
-        let reported = field.textBeforeCursor, before = context.before(reported, at: now), steps = edit.steps
-        halfway = steps.count > 1 ? (before.dropLast(steps[0].delete) + steps[0].insert, now + 0.3) : nil
-        write(steps.map { step in { [field] in field.apply(step) } })
+        let reported = field.textBeforeCursor
+        write(edit.steps.map { step in { [field] in field.apply(step) } })
         context.applied(edit, reported: reported, at: now)
         show()
     }
@@ -79,11 +80,6 @@ final class KeyTyping {
     private func writeNext() {
         waiting.removeFirst()()
         if !waiting.isEmpty { DispatchQueue.main.async { self.writeNext() } }
-    }
-
-    private func isHalfway(_ reported: String?) -> Bool {
-        guard let halfway, now < halfway.until, let reported, !reported.isEmpty else { return false }
-        return halfway.text.hasSuffix(reported)
     }
 
     private func show() {

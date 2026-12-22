@@ -19,8 +19,10 @@ final class AppModel {
     private(set) var toast: Toast?
     var settingsPath: [SettingsPage] = []
     /// What the sheet of History and the one of Vocabulary show.
-    var fixing: Dictation?
+    var fixing: FixDraft?
     var editing: WordDraft?
+    /// What was typed in a sheet that had to make room for a page.
+    @ObservationIgnored private var unfinished: (fix: FixDraft?, word: WordDraft?)
     /// What a problem kept from happening, in words for an alert.
     private(set) var failure: String?
     var hasFailure: Bool {
@@ -96,6 +98,26 @@ final class AppModel {
         return true
     }
 
+    // MARK: Sheets
+
+    /// Opens the sheet with what was typed there before, if a page closed it.
+    func fixWord(in dictation: Dictation) {
+        if let fix = unfinished.fix, fix.id == dictation.id {
+            (fixing, unfinished.fix) = (fix, nil)
+        } else {
+            fixing = FixDraft(dictation)
+        }
+    }
+
+    /// The same for a word, or for a new one.
+    func editWord(_ term: Term? = nil) {
+        if let word = unfinished.word, term.map({ $0.id == word.id }) ?? word.isNew {
+            (editing, unfinished.word) = (word, nil)
+        } else {
+            editing = term.map(WordDraft.init) ?? WordDraft()
+        }
+    }
+
     // MARK: Setup
 
     func openSetup(at step: SetupStep) { setup = SetupProgress(settings: settings, only: step, microphone: microphone) }
@@ -126,7 +148,11 @@ final class AppModel {
     }
 
     /// A sheet that was left open would cover the page.
-    private func closeSheets() { (fixing, editing) = (nil, nil) }
+    private func closeSheets() {
+        if fixing != nil { unfinished.fix = fixing }
+        if editing != nil { unfinished.word = editing }
+        (fixing, editing) = (nil, nil)
+    }
 
     // MARK: Toast
 

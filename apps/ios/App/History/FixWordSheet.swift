@@ -3,10 +3,9 @@ import SwiftUI
 
 /// The user corrects the text, and Onset works out which word it has to learn.
 struct FixWordSheet: View {
-    let dictation: Dictation
+    @State var draft: FixDraft
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var edited = ""
     @State private var correction: Correction?
     @FocusState private var isEditing: Bool
 
@@ -14,7 +13,7 @@ struct FixWordSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    TextField("Text", text: $edited, axis: .vertical)
+                    TextField("Text", text: $draft.text, axis: .vertical)
                         .font(.title2.weight(.semibold))
                         .foregroundStyle(Palette.text)
                         .focused($isEditing)
@@ -44,17 +43,17 @@ struct FixWordSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
-        .onAppear {
-            edited = dictation.text
-            isEditing = true
+        .onAppear { isEditing = true }
+        .onChange(of: draft, initial: true) {
+            correction = learnCorrection(inserted: draft.dictation.text, edited: draft.text)
+            if model.fixing != draft { model.fixing = draft }
         }
-        .onChange(of: edited) { correction = learnCorrection(inserted: dictation.text, edited: edited) }
     }
 
     @ViewBuilder private var explanation: some View {
         if let correction {
             Text("Onset will write \(Text(correction.term).fontWeight(.semibold).foregroundStyle(Palette.text)) when it hears “\(correction.heard)”. History stays unchanged.")
-        } else if edited == dictation.text {
+        } else if draft.text == draft.dictation.text {
             Text("Correct the word Onset got wrong. It goes into Vocabulary for future dictations.")
         } else {
             Text("Change one word or name at a time.")

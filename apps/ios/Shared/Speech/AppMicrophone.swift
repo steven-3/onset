@@ -48,6 +48,7 @@ final class AppMicrophone: AudioSource {
                 observe(engine)
                 // Everybody who wanted it stopped while it was opening.
                 if outlet.isIdle { close() }
+                if self.engine?.isRunning == false { reconnect() }
             }
         }
         try await opening?.value
@@ -105,6 +106,8 @@ final class AppMicrophone: AudioSource {
             do {
                 try Self.listen(new, outlet)
                 observe(new)
+                // The microphone changed again before anybody was told.
+                if !new.isRunning { reconnect() }
             } catch {
                 interrupt()
             }
