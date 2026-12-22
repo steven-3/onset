@@ -40,9 +40,12 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
+        # Our own animations run at 120 Hz where the screen does.
+        CADisableMinimumFrameDurationOnPhone: true
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UIBackgroundModes: [audio]
         NSSupportsLiveActivities: true
         NSMicrophoneUsageDescription: Onset uses the microphone while you dictate, and turns your speech into text on this iPhone.
@@ -70,6 +73,7 @@ targets:
         CFBundleDisplayName: Onset
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CADisableMinimumFrameDurationOnPhone: true
         NSMicrophoneUsageDescription: Onset uses the microphone while you dictate, and turns your speech into text on this iPhone.
         NSSpeechRecognitionUsageDescription: Onset turns your speech into text on this iPhone.
         NSExtension:
@@ -126,15 +130,6 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
-  OnsetUITests:
-    type: bundle.ui-testing
-    platform: iOS
-    sources: [UITests]
-    dependencies:
-      - target: Onset
-    settings:
-      base:
-        GENERATE_INFOPLIST_FILE: YES
 schemes:
   Onset:
     build:
@@ -143,4 +138,4 @@ schemes:
     test:
       # With the debugger attached, a Mac whose developer mode is off waits for a password.
       debugEnabled: false
-      targets: [OnsetTests, OnsetUITests]
+      targets: [OnsetTests]

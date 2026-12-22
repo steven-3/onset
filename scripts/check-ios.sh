@@ -45,11 +45,14 @@ python3 scripts/generate-tokens.py --check
 
 echo "==> Testing what the app and the keyboard share"
 # Apart, because the first two keep the main thread busy and the others wait for it by the clock.
+# Those two are programs of their own, each with its own main thread, so they run side by side.
 swift build --build-tests --package-path apps/ios
 heavy="SwipeDecoderTests|TypingAccuracyTests"
 sound="RealSpeechTests|WebMicrophoneTests"
-swift test --skip-build --package-path apps/ios --filter "$heavy"
-swift test --skip-build --package-path apps/ios --filter "$sound"
+swift test --skip-build --package-path apps/ios --filter "$heavy" &
+typing=$!
+swift test --skip-build --package-path apps/ios --filter "$sound" || { wait "$typing" || true; exit 1; }
+wait "$typing"
 swift test --skip-build --package-path apps/ios --skip "$heavy|$sound"
 swift test --package-path apps/ios/AppTests
 

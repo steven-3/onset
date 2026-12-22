@@ -103,7 +103,7 @@ struct BarSample: Identifiable {
 
     private static let notices: [Notice] = [
         .needsFullAccess, .microphoneNotAsked, .microphoneDenied, .microphoneBusy, .cannotRecord,
-        .recognizerFailed, .nothingHeard, .languageDownloading(percent: 42), .languageMissing,
+        .recognizerFailed, .nothingHeard, .languageMissing,
         .wordsSafe(afterClosing: false), .wordsSafe(afterClosing: true),
     ]
 

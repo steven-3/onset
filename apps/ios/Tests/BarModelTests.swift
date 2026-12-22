@@ -295,15 +295,6 @@ struct BarModelTests {
         #expect(BarCopy.text(for: .cannotRecord, didNotOpen: true).line == "Open the Onset app, then come back.")
     }
 
-    @Test func aDownloadShowsUntilItEnds() {
-        bar.handle(.languageDownload(percent: 42, isRunning: true))
-        #expect(bench.state == .notice(.languageDownloading(percent: 42)))
-        bar.handle(.languageDownload(percent: 60, isRunning: true))
-        #expect(bench.state == .notice(.languageDownloading(percent: 60)))
-        bar.handle(.languageDownload(percent: nil, isRunning: false))
-        #expect(bench.state == .rest)
-    }
-
     // MARK: Suggestions
 
     @Test func suggestionsShowWhileTypingAndGoAfterAPause() {

@@ -107,7 +107,6 @@ final class BarModel {
         case .insertLastTapped: insertLast()
         case .typed: type()
         case .fieldChanged: lookAtField()
-        case .languageDownload(let percent, let isRunning): showDownload(percent, isRunning)
         }
     }
 

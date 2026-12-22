@@ -51,9 +51,6 @@ enum BarCopy {
         case .nothingHeard: NoticeText(
             title: "Nothing heard", line: "Check the microphone, then try again.",
             button: dictate, symbol: "mic")
-        case .languageDownloading(let percent): NoticeText(
-            title: percent.map { "Downloading your language: \($0)%" } ?? "Downloading your language…",
-            line: "The keys work while you wait.", symbol: "waveform")
         case .languageMissing: NoticeText(
             title: "Your language isn’t ready", line: "Get it once in the app.",
             button: "Open Onset", symbol: "waveform")

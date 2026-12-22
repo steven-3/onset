@@ -2,8 +2,7 @@
 
 Winner: **native** ("One bar, everywhere"), rebuilt around one idea, "the button becomes the bar". Grafts: the mark that turns into the waveform (signature); violet across the bar while the microphone is open, Undo as its own piece, hold to talk, recovery states and in-place mode choice (talkfirst).
 
-- Board with a working keyboard: `final/board.html`. PNGs: `final/*.png`. Source: `final/build/`.
-- The board is HTML. Its glass is an imitation, and nothing here has run on an iPhone. Section 16 lists what a device must settle.
+- The drawings ("the board") were an HTML mock-up and are not in the repository. Nothing here has run on an iPhone. Section 16 lists what a device must settle.
 - All sizes are points at 402 x 874. "Ours" means the extension's view; iOS draws the backdrop, the globe and about 75 pt below it.
 - Values marked (measure) come from third-party measurements. Re-measure on iOS 27 before release.
 
@@ -180,7 +179,7 @@ If "Text inserted" does not fit (narrow phones, long translations), show the che
 - Bars 3 wide, 5 pitch, round caps, colour `on_accent` on violet. Height `3 + (H - 3) x min(1, sqrt(3 x rms))`, with `H` 32 Compact, 28 Full, 40 in the app. The same formula as `Envelope.draw`.
 - One new bar every 50 ms from a real level. Bars appear left to right after the first three, then scroll. Once scrolling, the oldest 48 pt fade out.
 - Draw with one `Canvas` in a `TimelineView(.animation)` that is paused outside `opening` and `listening`.
-- **Mark to waveform** is one `Shape` with `animatableData` `t`. Each shard has four points taken from `assets/icon.svg`: `(0,14)(8,4)(8,22)(0,14)`, `(12,10)(19,0)(19,22)(12,32)`, `(23,9)(31,12)(31,17)(23,27)`. At `t = 1` each collapses to a vertical line at x 1.5, 6.5, 11.5. A round-joined stroke grows from 0 to 3, which gives the round caps. The shape also moves from x 16 (14 in Full) to the waveform's left edge. `final/build/lib.mjs`, function `shards`, is the reference.
+- **Mark to waveform** is one `Shape` with `animatableData` `t`. Each shard has four points taken from `assets/icon.svg`: `(0,14)(8,4)(8,22)(0,14)`, `(12,10)(19,0)(19,22)(12,32)`, `(23,9)(31,12)(31,17)(23,27)`. At `t = 1` each collapses to a vertical line at x 1.5, 6.5, 11.5. A round-joined stroke grows from 0 to 3, which gives the round caps. The shape also moves from x 16 (14 in Full) to the waveform's left edge. `MarkShape` draws it.
 - The slanted forms exist only in the mark and during this move. The live waveform always has round caps, as on Mac and Windows.
 
 ## 7. Notices
@@ -196,8 +195,7 @@ One layout: icon 22 in `secondaryLabel` at 15, title 15 semibold, line 13 `secon
 | `cannotRecord` | In-place capture failed, no web view, Lockdown Mode or too little memory | The keyboard can’t record / Onset can listen instead. / **Open Onset** | Handoff, section 9.8. If the app has not opened after 1 s, the line becomes "Open the Onset app, then come back." |
 | `micBusy` | Another app holds the microphone | Microphone is in use / Another app is using it. / **Dictate** | |
 | `nothingHeard` | 8 s with no word, or all-zero samples | Nothing heard / Check the microphone, then try again. / **Dictate** | Microphone closed, nothing saved, field untouched |
-| `modelDownloading` | Speech model on its way | Downloading speech model: 42% / The keys work while you wait. | Fill grows behind the text in `bar_control`. No button |
-| `modelMissing` | No model, not downloading | No speech model / Get it once in the app. / **Open Onset** | |
+| `languageMissing` | iOS has no speech files for the language yet | Your language isn’t ready / Get it once in the app. / **Open Onset** | The app shows the download |
 | `wordsSafe` | Text around ours changed, or the field cannot be read back | Your words are safe / This text changed while you spoke. / **Insert** | Inserts the clean text at the cursor. Deletes nothing. Stays until used, a key, or 20 s. Also in History as "Not pasted" |
 
 An interruption (call, Siri, alarm, route change) is not a notice: finish with the words so far, then show `inserted` with "Interrupted" and `phone.down` in place of "Text inserted". Without words, use `nothingHeard`.

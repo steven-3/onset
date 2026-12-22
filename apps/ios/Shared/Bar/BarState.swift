@@ -59,8 +59,6 @@ enum Notice: Equatable, Sendable {
     /// The recognizer gave up before the first word.
     case recognizerFailed
     case nothingHeard
-    /// iOS is downloading the language. Whole percent, when known.
-    case languageDownloading(percent: Int?)
     case languageMissing
     /// Words that are not in the text field. `afterClosing`: the keyboard went away meanwhile.
     case wordsSafe(afterClosing: Bool)
@@ -87,7 +85,6 @@ enum Notice: Equatable, Sendable {
         case .cannotRecord: .open(.dictation)
         case .languageMissing: .open(.language)
         case .microphoneBusy, .recognizerFailed, .nothingHeard: .dictate
-        case .languageDownloading: nil
         case .wordsSafe: .insert
         }
     }
@@ -138,8 +135,6 @@ enum BarEvent: Equatable, Sendable {
     case typed
     /// The text, the cursor or the field changed, whoever did it.
     case fieldChanged
-    /// The language download the app or the recognizer reports. Nothing once it ended.
-    case languageDownload(percent: Int?, isRunning: Bool)
 }
 
 /// What a hand feels.

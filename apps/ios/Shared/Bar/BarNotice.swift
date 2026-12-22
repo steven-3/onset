@@ -31,7 +31,6 @@ struct BarNotice: View {
             }
             .padding(.leading, 14).padding(.trailing, metrics.inset)
             .frame(maxHeight: .infinity)
-            .background(alignment: .leading) { progress(of: notice) }
             .onAppear { isFocused = true }
         } else {
             HStack(spacing: 10) {
@@ -47,16 +46,6 @@ struct BarNotice: View {
                 NoticeButton(title: BarCopy.openSettings, metrics: metrics) { model.handle(.noticeTapped) }
             }
             .padding(.horizontal, metrics.inset)
-        }
-    }
-
-    @ViewBuilder private func progress(of notice: Notice) -> some View {
-        if case .languageDownloading(let percent?) = notice {
-            GeometryReader { room in
-                Rectangle().fill(Palette.barControl).frame(width: room.size.width * CGFloat(percent) / 100)
-                    .animation(.easeOut(duration: 0.3), value: percent)
-            }
-            .accessibilityHidden(true)
         }
     }
 }

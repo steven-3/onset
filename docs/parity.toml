@@ -62,7 +62,7 @@ group = "dictation"
 title = "Hold the key, speak, release, text arrives"
 mac = { status = "done", note = "", checked = "Live dictation check (`apps/macos/Checks/Dictation.swift`), with a WAV file and no key press. Real use: unchecked" }
 windows = { status = "partial", note = "works under Wine with a simulated key and audio from a file", checked = "Wine step 6c: simulated Right Ctrl, WAV audio, exact transcript in a test text box" }
-ios = { status = "not-started", note = ". Planned in `apps/ios/DESIGN.md`: a tap or a hold on Dictate in the keyboard. The part that runs a dictation from microphone to clean text is there (`DictationSession.swift`)", checked = "Tests on the Mac: `DictationSessionTests.swift`, with a fake microphone and recognizer" }
+ios = { status = "partial", note = "a tap or a hold on Dictate in the keyboard, and a tap in the app", checked = "Tests on the Mac: `BarModelTests.swift`, `DictationSessionTests.swift`, with a fake microphone and recognizer" }
 
 [[features]]
 id = "default-shortcut"
@@ -87,7 +87,7 @@ group = "dictation"
 title = "Esc cancels"
 mac = { status = "done", note = "", checked = "Key logic tests (`hotkey_state.rs`). The Mac listener: unchecked" }
 windows = { status = "partial", note = "same as above", checked = "Unit tests, also run under Wine" }
-ios = { status = "partial", note = "cancelling gives back the microphone, inserts nothing and hands back the words. No button for it yet", checked = "Tests on the Mac: `DictationSessionTests.swift`, with fakes" }
+ios = { status = "partial", note = "the X in the bar cancels. It closes the microphone and takes the live words back, and Restore brings them back", checked = "Tests on the Mac: `BarModelTests.swift`, `DictationSessionTests.swift`, with fakes" }
 
 [[features]]
 id = "record-shortcut"
@@ -104,7 +104,7 @@ group = "dictation"
 title = "Microphone capture"
 mac = { status = "done", note = "", checked = "unchecked" }
 windows = { status = "partial", note = "capture code builds for Windows and has never heard a microphone. No microphone, a chosen one that is not connected, one another app uses and one unplugged while recording are each said in plain words. A chosen one that is gone is never replaced by another. With Windows' microphone switch off, the bar says so and a menu item opens that Settings page", checked = "Unit tests of the words (`mic.rs`). Wine step 6e: the words for no microphone and for the switch, and the menu item. Capture itself: not checked, Wine runs feed a WAV file" }
-ios = { status = "not-started", note = ". Planned: in the keyboard through a hidden web view, with the app as the fallback. The rules for a microphone that is refused, silent or taken away are there", checked = "Tests on the Mac: `DictationSessionTests.swift`, with a fake microphone" }
+ios = { status = "partial", note = "in the keyboard through a hidden web view (`WebMicrophone.swift`), in the app with Apple's audio engine (`AppMicrophone.swift`). A microphone that is refused, silent or taken away is said", checked = "Tests on the Mac: `WebMicrophoneTests.swift` with a real web view and made-up sound, `DictationSessionTests.swift`. No real microphone" }
 
 [[features]]
 id = "mic-closes-on-end"
@@ -112,7 +112,7 @@ group = "dictation"
 title = "Microphone closes when the dictation ends"
 mac = { status = "done", note = "(`ba8a4c5`)", checked = "Test in the audio crate (`inflect-audio`, `mic.rs`)" }
 windows = { status = "shared", note = "", checked = "The same audio crate test, run under Wine" }
-ios = { status = "partial", note = "the dictation closes it at the end, on a cancel and when it is stopped while opening. No real microphone is connected to it yet", checked = "Tests on the Mac: `DictationSessionTests.swift`, with a fake microphone" }
+ios = { status = "partial", note = "the dictation closes it at the end, on a cancel and when it is stopped while opening", checked = "Tests on the Mac: `DictationSessionTests.swift`, with a fake microphone" }
 
 [[features]]
 id = "choose-mic"
@@ -129,7 +129,7 @@ group = "dictation"
 title = "Speech to text on this machine"
 mac = { status = "done", note = "", checked = "Benchmarks (`scripts/hillclimb`) and the live dictation check" }
 windows = { status = "partial", note = "CPU only, needs AVX2", checked = "Wine step 5 with the real model, and step 6c" }
-ios = { status = "not-started", note = ". Planned: Apple's on-device recognizer, whose language iOS downloads. No speech model of Onset's", checked = "" }
+ios = { status = "partial", note = "Apple's on-device recognizer (`AppleRecognizer.swift`). iOS downloads the language. No speech model of Onset's", checked = "Tests on the Mac: `RealSpeechTests.swift`, Apple's recognizer with computer voices" }
 
 [[features]]
 id = "rewrite-modes"
@@ -137,7 +137,7 @@ group = "dictation"
 title = "Rewrite modes with the built-in language model"
 mac = { status = "done", note = "", checked = "Benchmarks (`scripts/hillclimb`)" }
 windows = { status = "partial", note = "the helper loads and answers under Wine. Not run through the app", checked = "Wine step 5" }
-ios = { status = "partial", note = "Professional and Prompt use the shared rules. What to ask Apple's on-device model, and whether to accept its answer, is shared Rust (`TextEngine`). Nothing calls that model yet", checked = "Rust tests (`inflect-mobile`)" }
+ios = { status = "partial", note = "Professional and Prompt use the shared rules, then Apple's on-device model where the iPhone has it. Its answer has two seconds and has to pass the shared checks, or the rules' text stays", checked = "Rust tests (`inflect-mobile`) and tests on the Mac (`CleanerTests.swift`), with a made-up model" }
 
 [[features]]
 id = "mode-clean"
@@ -146,7 +146,7 @@ title = "Clean mode (filler, stutter and false-start removal)"
 modes = ["clean"]
 mac = { status = "done", note = "default mode, rules only, shown in menu bar and Modes", checked = "Text rules tests (`inflect-text`), Behavior check (`apps/macos/Checks/Behavior.swift`), live dictation check" }
 windows = { status = "partial", note = "the shared text code and engine, the default mode, chosen in the tray's Mode submenu. No dictation in Clean has run through the Windows app", checked = "Text rules and engine tests as Windows programs under Wine (step 7), the false-start pass with a fake local model included. Step 1 to 6 dictations use Raw and Professional" }
-ios = { status = "partial", note = "the shared text rules, linked into the app and the keyboard. No screen offers it yet", checked = "Rust tests (`inflect-text`, `inflect-mobile`)" }
+ios = { status = "partial", note = "the shared text rules, linked into the app and the keyboard", checked = "Rust tests (`inflect-text`, `inflect-mobile`)" }
 
 [[features]]
 id = "mode-raw"
@@ -155,7 +155,7 @@ title = "Raw mode (unlisted verbatim transcript)"
 modes = ["raw"]
 mac = { status = "done", note = "unlisted since Casual replaced it; selectable via `inflect config set mode raw` and `--mode raw`", checked = "CLI tests (`crates/inflect-cli/tests/cli_e2e.rs`) and engine tests" }
 windows = { status = "done", note = "under Wine. Unlisted: `inflect config set mode raw` with the app closed", checked = "Wine step 2 saves it, step 6c dictates in it twice with the real speech model and compares the exact text" }
-ios = { status = "partial", note = "the shared text rules know it. No screen offers it yet", checked = "Rust tests (`inflect-text`)" }
+ios = { status = "partial", note = "the shared text rules know it. Not in the list of modes, as on the Mac", checked = "Rust tests (`inflect-text`)" }
 
 [[features]]
 id = "app-styles"
@@ -174,7 +174,7 @@ group = "dictation"
 title = "Cancel a rewrite in progress"
 mac = { status = "done", note = "(`daee6d1`)", checked = "Tests in `inflect-llm` and `inflect-engine`" }
 windows = { status = "done", note = "under Wine. A cancel that arrives while a request is still being written gives the helper 100 ms to take it, then ends the helper", checked = "Cancel tests run as Windows programs under Wine, five of them against the real helper and model" }
-ios = { status = "not-started", note = "", checked = "" }
+ios = { status = "partial", note = "Keep as spoken, in the bar while a rewrite runs", checked = "Tests on the Mac: `BarModelTests.swift`" }
 
 [[features]]
 id = "cloud-rewrite"
@@ -199,7 +199,7 @@ title = "Smart formatting: spoken lists, numbers, quotes and spelled-out words w
 settings = ["smart_formatting"]
 mac = { status = "done", note = ", off by default. A \"Smart formatting\" switch in Settings", checked = "unchecked" }
 windows = { status = "partial", note = "the shared engine does it. A switch for it in the tray menu's Settings", checked = "Shared tests, also run as Windows programs under Wine. Not run through the app" }
-ios = { status = "partial", note = "the shared text rules, on by default here (`Preferences.swift`), off on the desktop. No switch on screen yet", checked = "Rust tests (`inflect-mobile`)" }
+ios = { status = "partial", note = "the shared text rules, on by default here (`Preferences.swift`), off on the desktop", checked = "Rust tests (`inflect-mobile`)" }
 
 [[features]]
 id = "vocab-fix-word"
@@ -207,7 +207,7 @@ group = "dictation"
 title = "Vocabulary and \"Fix a word\""
 mac = { status = "done", note = "", checked = "Live and walkthrough checks (word editor) and the live dictation check. \"Fix a word\": unchecked" }
 windows = { status = "partial", note = "`inflect vocab` works. No screen, no correction prompt", checked = "Wine step 2" }
-ios = { status = "partial", note = "taught words are stored where the keyboard can read them, and the shared rules apply them and find a correction. No screen yet", checked = "Rust tests (`inflect-mobile`)" }
+ios = { status = "partial", note = "words are taught in Vocabulary or with Fix a word in History, and the shared rules apply them in the app and the keyboard", checked = "Rust tests (`inflect-mobile`) and tests on the Mac (`AppTests`)" }
 
 # --- Delivering the text ---
 
@@ -217,7 +217,7 @@ group = "delivery"
 title = "Paste at the cursor"
 mac = { status = "done", note = "", checked = "unchecked. The focus check keeps focus in another app; it does not paste" }
 windows = { status = "partial", note = "pastes into test windows under Wine", checked = "Wine steps 6a and 6c. No real app yet" }
-ios = { status = "partial", note = "writes words into the field while the user talks and swaps them for the clean text, and deletes only what it wrote. No keyboard uses it yet", checked = "Tests on the Mac: `LiveFieldTests.swift`, with a string in place of a field" }
+ios = { status = "partial", note = "the keyboard writes into the text field, without the clipboard. It deletes only what it wrote. When the text around it changed, it says \"Your words are safe\" and waits for a tap on Insert", checked = "Tests on the Mac: `LiveFieldTests.swift`, `BarWordsSafeTests.swift`, with a string in place of a field" }
 
 [[features]]
 id = "restore-clipboard"
@@ -235,7 +235,7 @@ title = "Copy only, when pasting is off or fails"
 settings = ["paste.paste_at_cursor"]
 mac = { status = "done", note = "", checked = "Live dictation check (copy only) and engine tests (`engine_runtime.rs`)" }
 windows = { status = "done", note = "under Wine. \"After dictation\" in the tray menu's Settings", checked = "Unit tests. The copy retries for one second if another program holds the clipboard" }
-ios = { status = "not-started", note = ". Planned for dictations in the app", checked = "" }
+ios = { status = "partial", note = "dictations in the app and from the Action Button go to the clipboard", checked = "Tests on the Mac: `TalkTests.swift`, `ListenerTests.swift`, with a fake clipboard" }
 
 [[features]]
 id = "refuse-password-field"
@@ -260,7 +260,7 @@ title = "Keep every dictation in History, delivered or not"
 settings = ["history.enabled"]
 mac = { status = "done", note = "delivered, not pasted, refused for a password field, and cancelled (a cancelled dictation is transcribed afterwards). A dictation that fails is transcribed afterwards too and shows as not pasted: the speech helper times out or dies, the model does not load, or the microphone goes away. A recording that makes the helper fail three times is given up. No limit by default. Every Onset process on the machine shares one History", checked = "Engine tests (`inflect-engine/tests/stores.rs`, `engine_runtime.rs`), two-process tests (`history_processes.rs`), the live dictation check (History data) and the behavior check. Failed dictations: engine tests with a fake helper and microphone only, not the Mac app" }
 windows = { status = "partial", note = "the shared engine keeps History in `%LOCALAPPDATA%\\Onset\\history.jsonl`, failed dictations included. The tray menu shows the two newest entries. \"Save history\" in its Settings. No History window", checked = "Under Wine, step 6c reads the two newest back through the tray menu after Onset.exe saves them, and one another process appended. Step 6e ends the speech helper while it finishes a dictation: nothing is pasted, the words show in the tray menu as \"Not pasted\", and the next dictation pastes. The engine's own History tests pass as Windows programs under Wine (step 7)" }
-ios = { status = "partial", note = "one file per dictation in the folder the app and the keyboard share, with or without delivery (`Dictations.swift`). No screen, and nothing writes to it yet", checked = "" }
+ios = { status = "partial", note = "one file per dictation in the folder the app and the keyboard share, with or without delivery (`Dictations.swift`)", checked = "Tests on the Mac: `LibraryTests.swift`, `BarWordsSafeTests.swift`" }
 
 [[features]]
 id = "history-retention"
@@ -269,7 +269,7 @@ title = "History retention window (`history.retention_days`)"
 settings = ["history.retention_days"]
 mac = { status = "done", note = "Settings > Privacy & storage > Keep dictations for (Don’t save, 1/7/30/90 days, Forever)", checked = "Engine store tests (`inflect-engine/tests/stores.rs`) and Settings coverage check (`apps/macos/Checks/Behavior.swift`)" }
 windows = { status = "partial", note = "the shared engine applies it. \"Keep dictations for\" in the tray menu's Settings: 1, 7, 30 or 90 days, or Forever. A shorter choice removes older dictations at once, as on the Mac", checked = "Engine tests as Windows programs under Wine (step 7): `words_past_the_retention_period_leave_the_disk_when_onset_starts`, `words_a_retention_period_hid_do_not_come_back_when_it_is_lifted`" }
-ios = { status = "not-started", note = "", checked = "" }
+ios = { status = "partial", note = "the app applies it when it opens or comes back", checked = "Tests on the Mac: `LibraryTests.swift`" }
 
 # --- What you see ---
 
@@ -279,7 +279,7 @@ group = "ui"
 title = "Recording bar"
 mac = { status = "done", note = "under the notch, waveform, timer, Cancel, Stop", checked = "Behavior check (`apps/macos/Checks/Behavior.swift`)" }
 windows = { status = "partial", note = "waveform, timer, Stop. No Cancel button. The user approved its look on 2026-12-21", checked = "Rendered on the Mac. Shown and hidden under Wine (step 6c)" }
-ios = { status = "not-started", note = ". Drawn in `apps/ios/DESIGN.md`", checked = "" }
+ios = { status = "partial", note = "the bar is the keyboard's top row, and the same bar is in the app", checked = "Tests on the Mac: `BarModelTests.swift`, and drawings made on the Mac" }
 
 [[features]]
 id = "live-words"
@@ -288,7 +288,7 @@ title = "Live words in the bar"
 settings = ["live_words"]
 mac = { status = "done", note = ", off by default: the \"Live words keep up while you talk\" switch in Settings > General. On, the words appear while the user speaks, about every 400 ms, and the bar shows the whole take on two lines. A preview decodes at most 1.25 s, so a release in the middle of speech waits 5 to 16 ms more for one at the median, and 12 to 46 ms more in the slowest tenth (46 to 142 ms when previews decoded all the pending speech). Off, the words appear at pauses and a release waits nothing more. With Parakeet and a vocabulary they appear at pauses, with Whisper only at release", checked = "Live dictation check (every live text must reach the visible bar), behavior check, engine test that only the setting and a bar that shows live words ask for previews, tests with the real model (`crates/inflect-stt/tests/live_preview.rs`), live text beside interrupted passes (`proxy_failures.rs`). Settings row rendered in the typical scenario" }
 windows = { status = "partial", note = "the Windows bar shows only the waveform, timer and Stop. So the setting is not offered in the tray menu's Settings. Its observer does not say it shows live words (`EngineObserver::shows_live_text`), so the shared engine asks the helper for no previews even with `live_words` on, and the words decoded at pauses reach an empty `on_partial_text` in `apps/windows/src/observer.rs`", checked = "Shared engine tests on the Mac. Windows lint (`make check-windows`). Never shown on a Windows bar" }
-ios = { status = "partial", note = "live words go into the text field, or into the bar where that is not possible. The writing is there, the bar is not. \"Live words keep up while you talk\" is about Onset's own recognizer and is not offered", checked = "Tests on the Mac: `LiveFieldTests.swift`" }
+ios = { status = "partial", note = "live words go into the text field, or into the bar where that is not possible or not wanted. \"Live words keep up while you talk\" is about Onset's own recognizer and is not offered", checked = "Tests on the Mac: `LiveFieldTests.swift`, `BarModelTests.swift`" }
 
 [[features]]
 id = "wider-two-line-bar"
@@ -296,7 +296,7 @@ group = "ui"
 title = "Wider two-line bar"
 mac = { status = "done", note = "(`810692a`)", checked = "Behavior check" }
 windows = { status = "not-started", note = "", checked = "" }
-ios = { status = "not-started", note = ". Drawn in `apps/ios/DESIGN.md`", checked = "" }
+ios = { status = "partial", note = "the bar grows to a second line when it shows the words", checked = "Tests on the Mac: `BarModelTests.swift`, `KeyboardShapeTests.swift`" }
 
 [[features]]
 id = "menu-bar-popup"
@@ -320,7 +320,7 @@ group = "ui"
 title = "History window"
 mac = { status = "done", note = "", checked = "Live dictation check (History data). Behavior check: paging, a dictation saved while a row is open, deleting a search hit, pictures of the page. The open window: unchecked" }
 windows = { status = "not-started", note = "", checked = "" }
-ios = { status = "not-started", note = "", checked = "" }
+ios = { status = "partial", note = "the History tab, with search, Copy, Original and Fix a word", checked = "Tests on the Mac: `LibraryTests.swift`, and drawings made on the Mac" }
 
 [[features]]
 id = "settings-window"
@@ -328,7 +328,7 @@ group = "ui"
 title = "Settings window"
 mac = { status = "done", note = "", checked = "unchecked" }
 windows = { status = "partial", note = "no window. A Settings submenu in the tray menu, built from the shared setting list (`settings_schema.rs`), so a new setting shows up in it by itself: check items, and submenus for choices, microphones, speech models, days and minutes. The shortcut is shown and cannot be changed there. App style rules, vocabulary and cloud providers: `inflect` or the settings file. Settings cannot be changed during a dictation. Help lines are not shown", checked = "Settings menu tests (`settings_menu.rs`), and Wine step 6c changes three settings in it and reads each back from `settings.json`. Wine step 2 for `inflect config`" }
-ios = { status = "partial", note = "the names and help lines come from the shared list (`setting_labels` in `inflect-mobile`), worded for an iPhone. No screen yet", checked = "Rust tests (`inflect-core`, `inflect-mobile`)" }
+ios = { status = "partial", note = "the names and help lines come from the shared list (`setting_labels` in `inflect-mobile`), worded for an iPhone", checked = "Rust tests (`inflect-core`, `inflect-mobile`), and drawings made on the Mac" }
 
 [[features]]
 id = "first-run-setup"
@@ -336,7 +336,7 @@ group = "ui"
 title = "First-run setup and permissions"
 mac = { status = "done", note = "", checked = "Walkthrough check" }
 windows = { status = "partial", note = "no window of its own: a standard dialog asks before the speech model is downloaded, and one says how to dictate when it is ready, each once. The menu has what is still to do: the download, its progress, a cancel item, why it stopped, and the microphone switch that is off, by its name in Windows 11. A PC without AVX2, FMA or F16C is told so and downloads nothing", checked = "Decision and text tests (`model_setup.rs`, `presenter_setup_tests.rs`, `first_run.rs`). Wine step 6e, on an empty profile with a local server in place of the real address: setup, a No, the menu item, a quit and a lost connection midway, the first dictation, no internet, a full disk, a simulated old processor. Nothing on real Windows" }
-ios = { status = "not-started", note = "", checked = "" }
+ios = { status = "partial", note = "microphone, language, keyboard and a page to practise on", checked = "Tests on the Mac: `SetupTests.swift`" }
 
 [[features]]
 id = "manage-models"
@@ -354,7 +354,7 @@ title = "Manage modes"
 settings = ["mode"]
 mac = { status = "done", note = "", checked = "Live check (custom mode)" }
 windows = { status = "partial", note = "`inflect modes` only", checked = "" }
-ios = { status = "partial", note = "the built-in modes and their words come from the shared code (`modes` in `inflect-mobile`). No screen, no modes of your own yet", checked = "Rust tests (`inflect-mobile`)" }
+ios = { status = "partial", note = "the built-in modes, their examples and a way to try them. No modes of your own yet", checked = "Rust tests (`inflect-mobile`)" }
 
 [[features]]
 id = "sounds"
@@ -371,7 +371,7 @@ group = "ui"
 title = "Error and notice messages"
 mac = { status = "done", note = "", checked = "unchecked" }
 windows = { status = "partial", note = "shown in the bar. Shortcut failure and second-launch hint covered", checked = "Presenter tests" }
-ios = { status = "not-started", note = ". Drawn in `apps/ios/DESIGN.md`", checked = "" }
+ios = { status = "partial", note = "in the bar and in the app, each with what to do next", checked = "Tests on the Mac: `BarModelTests.swift`, `TalkTests.swift`" }
 
 # --- Running the app ---
 
@@ -475,7 +475,7 @@ title = "The keyboard, compact or full, with Dictate on top"
 settings = ["keyboard_opens_as", "key_clicks", "haptics"]
 mac = { status = "not-applicable", note = "", checked = "" }
 windows = { status = "not-applicable", note = "", checked = "" }
-ios = { status = "not-started", note = ". Drawn in `apps/ios/DESIGN.md`. The target exists and is empty", checked = "`make check-ios` compiles it" }
+ios = { status = "partial", note = "both sizes, with typing correction and suggestions in English", checked = "Tests on the Mac: `Tests/Keys`, `KeyboardShapeTests.swift`, with recorded and made-up taps" }
 
 [[features]]
 id = "iphone-without-full-access"
@@ -483,7 +483,7 @@ group = "iphone"
 title = "Typing works without Full Access"
 mac = { status = "not-applicable", note = "", checked = "" }
 windows = { status = "not-applicable", note = "", checked = "" }
-ios = { status = "not-started", note = ". App Review asks for it", checked = "" }
+ios = { status = "partial", note = "the keys work, and Dictate shows how to turn it on", checked = "Tests on the Mac: `BarModelTests.swift`" }
 
 [[features]]
 id = "iphone-swipe-typing"
@@ -492,7 +492,7 @@ title = "Swipe to type"
 settings = ["swipe_to_type"]
 mac = { status = "not-applicable", note = "", checked = "" }
 windows = { status = "not-applicable", note = "", checked = "" }
-ios = { status = "not-started", note = "", checked = "" }
+ios = { status = "partial", note = "English", checked = "Tests on the Mac: `SwipeDecoderTests.swift`, with a published set of people's swipes" }
 
 [[features]]
 id = "iphone-words-in-field"
@@ -501,7 +501,7 @@ title = "Words appear in the text field while you talk, and are cleaned up at th
 settings = ["live_words_in_field"]
 mac = { status = "not-applicable", note = "", checked = "" }
 windows = { status = "not-applicable", note = "", checked = "" }
-ios = { status = "partial", note = "the rules that write, replace and never delete the user's own text are there (`LiveField.swift`). No keyboard uses them yet", checked = "Tests on the Mac: `LiveFieldTests.swift`, with a string in place of a field. No real app" }
+ios = { status = "partial", note = "the live words are swapped for the clean text at the end. Only text Onset wrote is deleted", checked = "Tests on the Mac: `LiveFieldTests.swift`, `BarModelTests.swift`, with a string in place of a field. No real app" }
 
 [[features]]
 id = "iphone-record-in-keyboard"
@@ -509,7 +509,7 @@ group = "iphone"
 title = "Record without leaving the app you write in"
 mac = { status = "not-applicable", note = "", checked = "" }
 windows = { status = "not-applicable", note = "", checked = "" }
-ios = { status = "not-started", note = ". Planned through a hidden web view. Apple documents no way for a keyboard to record, so an iOS update or App Review could end it (`apps/ios/README.md`)", checked = "" }
+ios = { status = "partial", note = "through a hidden web view. Apple documents no way for a keyboard to record, so an iOS update or App Review could end it (`apps/ios/README.md`)", checked = "Tests on the Mac: `WebMicrophoneTests.swift`, with a real web view and made-up sound" }
 
 [[features]]
 id = "iphone-app-listens"
@@ -518,7 +518,7 @@ title = "The Onset app listens for the keyboard, and stays ready for a while"
 settings = ["stay_ready_minutes"]
 mac = { status = "not-applicable", note = "", checked = "" }
 windows = { status = "not-applicable", note = "", checked = "" }
-ios = { status = "not-started", note = "", checked = "" }
+ios = { status = "partial", note = "the app keeps its microphone open for the time you choose, and the keyboard shows its words", checked = "Tests on the Mac: `ListenerTests.swift`, `ReadyMicrophoneTests.swift`, `RemoteSessionTests.swift`, with a fake microphone" }
 
 [[features]]
 id = "iphone-language"
@@ -527,7 +527,7 @@ title = "Language you speak, and its download from Apple"
 settings = ["language"]
 mac = { status = "not-applicable", note = "", checked = "" }
 windows = { status = "not-applicable", note = "", checked = "" }
-ios = { status = "not-started", note = ". The choice has a place in `Preferences.swift`", checked = "" }
+ios = { status = "partial", note = "chosen in setup or Settings. iOS downloads it", checked = "Tests on the Mac: `SpeechLanguagesTests.swift`, with a made-up catalog" }
 
 [[features]]
 id = "iphone-apple-intelligence"
@@ -536,7 +536,7 @@ title = "Rewrite with Apple Intelligence on the iPhone"
 settings = ["rewrite_with_apple_intelligence"]
 mac = { status = "not-applicable", note = "", checked = "" }
 windows = { status = "not-applicable", note = "", checked = "" }
-ios = { status = "partial", note = "what to ask and which answers to refuse is shared Rust. Nothing calls Apple's model yet", checked = "Rust tests (`inflect-mobile`)" }
+ios = { status = "partial", note = "on where the iPhone has it, with a switch in Settings", checked = "Rust tests (`inflect-mobile`) and tests on the Mac (`CleanerTests.swift`), with a made-up model" }
 
 [[features]]
 id = "iphone-action-button"
@@ -544,4 +544,4 @@ group = "iphone"
 title = "Dictate from the Action Button, Control Center or Shortcuts, with the words on the Lock Screen"
 mac = { status = "not-applicable", note = "", checked = "" }
 windows = { status = "not-applicable", note = "", checked = "" }
-ios = { status = "not-started", note = ". The widget target exists and holds a placeholder", checked = "`make check-ios` compiles it" }
+ios = { status = "partial", note = "the words go to the clipboard, ready to paste with any keyboard", checked = "Tests on the Mac: `ListenerTests.swift`, `OutsideLinkTests.swift`. The widgets compile" }

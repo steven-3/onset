@@ -224,19 +224,6 @@ extension BarModel {
         parts.announce("\(copy.title). \(copy.line)")
     }
 
-    func showDownload(_ percent: Int?, _ isRunning: Bool) {
-        let isShowing = if case .notice(.languageDownloading, _) = state { true } else { false }
-        if isRunning {
-            if isShowing {
-                state = .notice(.languageDownloading(percent: percent))
-            } else if state == .rest || state == .notice(.languageMissing) {
-                show(.languageDownloading(percent: percent))
-            }
-        } else if isShowing {
-            state = .rest
-        }
-    }
-
     func pressNoticeButton() {
         if state == .fullAccessSteps { return parts.open(.settings) }
         guard case .notice(let notice, _) = state, let button = notice.button else { return }
