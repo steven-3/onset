@@ -1,0 +1,123 @@
+import Foundation
+
+/// One dictation, from the touch on Dictate until its words are where they belong. It knows what
+/// was said, what of it is in the field, and keeps History up to date.
+final class Take {
+    enum Ending: Equatable {
+        case stopped
+        /// The user would rather have the words as they were said.
+        case kept
+        /// A key was pressed. The words stay where they are.
+        case typedOver
+        /// The keyboard went away.
+        case hidden
+        /// The message was sent with our words in it.
+        case sent
+    }
+
+    let session: any Dictating
+    var fieldID: UUID?
+    /// Our words in the field.
+    var live: LiveField
+    /// The words so far.
+    private(set) var words = ""
+    /// Every word, once the dictation is over.
+    var heard: String?
+    /// The words to insert.
+    var text: String?
+    var ending: Ending?
+    var wasHeld = false
+    var wasInterrupted = false
+    /// The final text went where the ending says.
+    var isPlaced = false
+    /// The field has shown our words. Empty after that, somebody took them out.
+    private(set) var wasSeen = false
+
+    private let history: Dictations?
+    private var entry: Dictation
+    private var savedAt: TimeInterval?
+
+    init(session: any Dictating, field: any HostField, allowsLive: Bool, history: Dictations?) {
+        self.session = session
+        self.history = field.isPrivate ? nil : history
+        fieldID = field.fieldID
+        live = LiveField(field: field, allowsLive: allowsLive && field.takesLiveWords)
+        entry = Dictation(heard: "", text: "", mode: "", seconds: 0, origin: .keyboard, delivered: false)
+    }
+
+    /// The recognizer may take a word back. It does not take back everything.
+    func hear(_ text: String) {
+        if !text.isEmpty { words = text }
+    }
+
+    func save(text: String, mode: String) {
+        entry.heard = heard ?? words
+        entry.text = text
+        entry.mode = mode
+        entry.seconds = session.seconds > 0 ? session.seconds : entry.seconds
+        // Without History the words still wait in the bar and under Insert last.
+        try? history?.save(entry)
+    }
+
+    /// While the user talks: iOS may end a keyboard at any moment, and then this is what remains.
+    func saveDraft(mode: String, at now: TimeInterval) {
+        if let savedAt, now - savedAt < 2 { return }
+        savedAt = now
+        save(text: words, mode: mode)
+    }
+
+    func markDelivered() {
+        entry.delivered = true
+        try? history?.save(entry)
+    }
+
+    /// Whether the field shows our words right before the cursor, as far as it shows anything.
+    func isShown(in field: any HostField) -> Bool {
+        let (ours, shown) = (Self.plain(live.typed), Self.plain(field.textBeforeCursor ?? ""))
+        guard field.fieldID == fieldID, !ours.isEmpty, !shown.isEmpty else { return false }
+        return shown.hasSuffix(ours) || ours.hasSuffix(shown)
+    }
+
+    func look(at field: any HostField) {
+        if isShown(in: field) { wasSeen = true }
+    }
+
+    /// Nothing of ours is in the field yet, so the text goes where the cursor is by now.
+    func refresh(in field: any HostField) {
+        guard live.typed.isEmpty, field.fieldID == fieldID else { return }
+        live = LiveField(field: field, allowsLive: true)
+    }
+
+    /// Our words were in the field, and now nothing is: the message was sent.
+    func wasSent(from field: any HostField) -> Bool {
+        wasSeen && field.fieldID == fieldID && !live.typed.isEmpty
+            && (field.textBeforeCursor ?? "").isEmpty && (field.textAfterCursor ?? "").isEmpty
+            && (field.selectedText ?? "").isEmpty
+    }
+
+    private static func plain(_ text: String) -> String {
+        String(text.map { "‘’".contains($0) ? "'" : "“”".contains($0) ? "\"" : $0 })
+    }
+}
+
+/// Words whose keyboard went away before they were delivered. A new keyboard in the same process
+/// offers them again. Any later one finds them in History.
+final class Leftovers {
+    static let shared = Leftovers()
+    var take: Take?
+}
+
+extension Dictations {
+    /// The last one, without reading the others: History may be long and a keyboard is small.
+    func newest() -> Dictation? {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        let dated = files.filter { $0.pathExtension == "json" }.compactMap { file in
+            (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+                .map { (file, $0) }
+        }
+        return dated.max { $0.1 < $1.1 }.flatMap {
+            try? JSONDecoder().decode(Dictation.self, from: Data(contentsOf: $0.0))
+        }
+    }
+}

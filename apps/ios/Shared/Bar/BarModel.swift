@@ -1,0 +1,250 @@
+import CoreGraphics
+import Foundation
+import Observation
+
+/// The state machine of the talk bar. Views and the keyboard report events, the dictation reports
+/// words, and `state` says what to draw. Three rules come before everything else: words are saved
+/// before the text field is touched, only text proven to be ours is deleted, and whatever ends a
+/// dictation, its words end up in the field, in History or under a button.
+@Observable
+final class BarModel {
+    struct Parts {
+        var field: any HostField
+        /// A dictation in this process.
+        var inPlace: () -> any Dictating
+        /// The one the app runs for this keyboard, and whether it would start one now.
+        var app: (any Dictating)?
+        var isAppReady: () -> Bool = { false }
+        /// The final text, a language model included. May take its time.
+        var clean: (_ heard: String, _ mode: String) async -> String
+        /// The final text by the rules alone, at once.
+        var rules: (_ heard: String, _ mode: String) -> String
+        var history = Dictations()
+        var preferences = Preferences()
+        var clock: any BarClock = SystemClock()
+        var leftovers = Leftovers.shared
+        var microphoneNeverAsked: () -> Bool = { false }
+        var open: (Destination) -> Void = { _ in }
+        var feel: (BarFeel) -> Void = { _ in }
+        var announce: (String) -> Void = { _ in }
+    }
+
+    enum Limit {
+        static let startingMicrophone: TimeInterval = 5
+        static let silence: TimeInterval = 30
+        static let longest: TimeInterval = 300
+        /// A microphone that delivers nothing for this long is gone.
+        static let stalled: TimeInterval = 2
+        static let rewriter: TimeInterval = 2
+        /// More than a dictation session allows itself for its last words.
+        static let result: TimeInterval = 9
+        static let noticeStays: TimeInterval = 20
+        static let typingPause: TimeInterval = 5
+        static let cancelDistance: CGFloat = 80
+        static let slideStarts: CGFloat = 20
+    }
+
+    var state = BarState.rest
+    var isChoosingMode = false
+    var mode: String
+    /// How far “Slide to cancel” follows the finger.
+    var slide: CGFloat = 0
+    var secondsSpoken = 0
+    /// What Insert last would insert.
+    var lastText: String?
+    var isTyping = false
+    var hasFullAccess = true
+    var suggestions: [Suggestion] = []
+    /// The dictation the bar shows, or the one it can still take back.
+    var take: Take?
+
+    @ObservationIgnored let parts: Parts
+    @ObservationIgnored var alarms = Alarms() { didSet { setAlarm() } }
+    /// What still has to be written, while the field is slow to answer.
+    @ObservationIgnored var writing: Goal?
+    /// The words of an earlier dictation that never reached a field.
+    @ObservationIgnored var unplaced: Take?
+    @ObservationIgnored var isVoiceOverRunning = false
+    @ObservationIgnored var isPressed = false
+    /// An earlier dictation still giving its last words. The next one waits for it.
+    @ObservationIgnored var leaving: Take?
+    @ObservationIgnored var progress = (seconds: 0.0, at: 0.0)
+    /// Texts still at the language model.
+    @ObservationIgnored var cleaning = 0
+
+    init(_ parts: Parts) {
+        self.parts = parts
+        mode = parts.preferences.mode
+    }
+
+    var now: TimeInterval { parts.clock.now }
+    var shownSuggestions: [Suggestion] { isTyping ? suggestions : [] }
+    /// The dictation on screen, or one whose last words are still on their way.
+    var isBusy: Bool { state.talk != nil || state.isFinishing || leaving != nil || cleaning > 0 }
+
+    // MARK: Events
+
+    func handle(_ event: BarEvent) {
+        switch event {
+        case .appeared(let hasFullAccess): appear(hasFullAccess)
+        case .hidden: hide()
+        case .talkPressed: press()
+        case .talkMoved(let distance): move(distance)
+        case .talkReleased: release()
+        case .toggled: toggle()
+        case .cancelTapped: if state.talk != nil { cancel() }
+        case .keepAsSpokenTapped: if state.isFinishing { keepAsSpoken() }
+        case .sideTapped: stepBack()
+        case .noticeTapped: pressNoticeButton()
+        case .stepsClosed: if state == .fullAccessSteps { state = .rest }
+        case .modeTapped: chooseMode()
+        case .modeChosen(let id):
+            mode = id
+            parts.preferences.mode = id
+            isChoosingMode = false
+        case .insertLastTapped: insertLast()
+        case .typed: type()
+        case .fieldChanged: lookAtField()
+        case .languageDownload(let percent, let isRunning): showDownload(percent, isRunning)
+        }
+    }
+
+    private func appear(_ hasFullAccess: Bool) {
+        guard state.talk == nil, !state.isFinishing else { return }
+        self.hasFullAccess = hasFullAccess
+        mode = parts.preferences.mode
+        guard hasFullAccess else { return show(.needsFullAccess) }
+        if let app = parts.app {
+            if app.isActive { return adopt(app) }
+            // The app finished while the user was on the way back.
+            app.onFinish = { [weak self] in self?.receive($0, from: app) }
+        }
+        if let left = parts.leftovers.take, left.fieldID == parts.field.fieldID {
+            parts.leftovers.take = nil
+            take = left
+            return show(.wordsSafe(afterClosing: true))
+        }
+        state = .rest
+    }
+
+    private func hide() {
+        isPressed = false
+        isChoosingMode = false
+        isTyping = false
+        writing = nil
+        alarms.clear(allBut: .result)
+        switch state {
+        case .opening, .listening:
+            leave(.hidden)
+        case .finishing:
+            guard let take else { break }
+            if take.heard == nil {
+                leave(.hidden)
+            } else {
+                take.ending = .hidden
+                parts.leftovers.take = take
+            }
+        case .notice(.wordsSafe, _):
+            parts.leftovers.take = take
+        default: break
+        }
+        take = nil
+        state = .rest
+        if let app = parts.app, leaving?.session !== app { app.onFinish = nil }
+    }
+
+    // MARK: Modes and earlier words
+
+    private func chooseMode() {
+        if state.isFinishing || state == .fullAccessSteps { return }
+        isChoosingMode.toggle()
+        guard isChoosingMode else { return }
+        isTyping = false
+        lastText = state.talk == nil ? newestText ?? unplaced?.text : nil
+    }
+
+    private var newestText: String? {
+        guard hasFullAccess, parts.preferences.saveHistory else { return nil }
+        return parts.history.newest()?.text
+    }
+
+    private func insertLast() {
+        guard state.talk == nil, !state.isFinishing, let lastText else { return }
+        isChoosingMode = false
+        endStepBack()
+        var live = LiveField(field: parts.field, allowsLive: true)
+        _ = live.write(lastText, to: parts.field, at: now)
+        if let unplaced, unplaced.text == lastText {
+            unplaced.markDelivered()
+            self.unplaced = nil
+        }
+        parts.feel(.inserted)
+    }
+
+    // MARK: Keys and the field
+
+    private func type() {
+        if !isTyping { isTyping = true }
+        alarms[.typing] = now + Limit.typingPause
+        switch state {
+        case .opening, .listening:
+            leave(.typedOver)
+        case .finishing:
+            if let take, take.heard != nil { typeOverCleaning(take) } else { leave(.typedOver) }
+        case .inserted, .undoable, .cancelled, .notice:
+            endStepBack()
+        case .rest, .fullAccessSteps: break
+        }
+        writing = nil
+        alarms.clear(.write)
+    }
+
+    /// Nothing can be taken back any more.
+    func endStepBack() {
+        writing = nil
+        alarms.clear(.confirmation, .stepBack, .notice, .appOpens, .moved, .write)
+        if case .notice(.wordsSafe, _) = state { unplaced = take }
+        take = nil
+        state = .rest
+    }
+
+    // MARK: Time
+
+    private func setAlarm() {
+        parts.clock.wake(at: alarms.next) { [weak self] in self?.ring() }
+    }
+
+    private func ring() {
+        while let alarm = alarms.ring(at: now) { ring(alarm) }
+    }
+
+    private func ring(_ alarm: Alarms.Kind) {
+        switch alarm {
+        case .hold: hold()
+        case .slowStart: if case .opening(let talk, _) = state { state = .opening(talk, isSlow: true) }
+        case .giveUpStarting: giveUpStarting()
+        case .noWords, .silence, .longest: stop()
+        case .pulse: checkMicrophone()
+        case .rewriting: if state.isFinishing { state = .finishing(isSlow: true) }
+        case .rewriterBudget: if let take, take.text != nil { place(take) }
+        case .result: giveUpWaiting()
+        case .write: if let writing { write(writing) }
+        case .confirmation: confirmed()
+        case .stepBack, .notice: endStepBack()
+        case .appOpens: if case .notice(let notice, _) = state { state = .notice(notice, didNotOpen: true) }
+        case .emptied: endIfSent()
+        case .moved: if let take, !take.isShown(in: parts.field) { endStepBack() }
+        case .typing: isTyping = false
+        }
+    }
+
+    private func confirmed() {
+        switch state {
+        case .inserted: state = .undoable
+        case .cancelled: state = .cancelled(showsMode: true)
+        default: break
+        }
+    }
+
+    var stepBackTime: TimeInterval { isVoiceOverRunning ? 20 : Tokens.Seconds.undo }
+}
