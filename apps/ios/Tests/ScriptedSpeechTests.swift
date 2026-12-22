@@ -2,6 +2,13 @@ import Foundation
 import Testing
 @testable import Onset
 
+/// The settings of the App Group, without a file in the user's preferences.
+private nonisolated final class MemoryDefaults: UserDefaults, @unchecked Sendable {
+    private var values: [String: Any] = [:]
+    override func set(_ value: Any?, forKey key: String) { values[key] = value }
+    override func string(forKey key: String) -> String? { values[key] as? String }
+}
+
 @MainActor
 struct ScriptedSpeechTests {
     @Test func aScriptPlaysThroughADictation() async throws {
@@ -24,10 +31,10 @@ struct ScriptedSpeechTests {
         #expect(result?.heard == script.text)
     }
 
-    @Test func theKeyboardFollowsTheScriptTheAppWasStartedWith() throws {
-        let (own, shared) = (UserDefaults(), try #require(UserDefaults(suiteName: "test-\(UUID().uuidString)")))
-        let argument = [UserDefaults.argumentDomain: own.volatileDomain(forName: UserDefaults.argumentDomain)]
-        defer { own.setVolatileDomain(argument[UserDefaults.argumentDomain]!, forName: UserDefaults.argumentDomain) }
+    @Test func theKeyboardFollowsTheScriptTheAppWasStartedWith() {
+        let (own, shared) = (UserDefaults(), MemoryDefaults())
+        let arguments = own.volatileDomain(forName: UserDefaults.argumentDomain)
+        defer { own.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain) }
         #expect(SpeechScript.current(in: own, shared: shared) == nil)
 
         own.setVolatileDomain(["speech_script": "Hello"], forName: UserDefaults.argumentDomain)

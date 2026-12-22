@@ -12,6 +12,7 @@ final class WebMicrophone: NSObject, AudioSource {
     private final class Run {
         let id = UUID().uuidString
         let sound: AsyncThrowingStream<Samples, any Error>.Continuation
+        var isOpen = false
         var isHeard = false
         /// Set when the recording ended by itself.
         var problem: ListeningProblem?
@@ -81,20 +82,23 @@ final class WebMicrophone: NSObject, AudioSource {
         let (stream, sound) = AsyncThrowingStream<Samples, any Error>.makeStream()
         let run = Run(sound: sound)
         self.run = run
-        let answer = await DictationSession.within(openingBudget) { await self.open(run) } ?? "Timeout"
-        guard self.run === run else { throw run.problem as (any Error)? ?? CancellationError() }
-        guard answer.isEmpty else {
-            self.run = nil
-            // A page that was refused once can stay refused.
-            reload()
-            throw Self.problem(answer)
-        }
-        (run.lastSound, run.lastBeat) = (.now, .now)
         run.isInWindow = view.window != nil
+        // From the start: the page may take seconds to open the microphone, and wants to hear from
+        // somebody all along.
         run.watch = Task { [weak self, heartbeat] in
             // Holds on to nobody while it sleeps: when the keyboard goes, the microphone goes.
             while !Task.isCancelled, self?.isAlive(run) == true { try? await Task.sleep(for: heartbeat) }
         }
+        let answer = await DictationSession.within(openingBudget) { await self.open(run) } ?? "Timeout"
+        guard self.run === run else { throw run.problem as (any Error)? ?? CancellationError() }
+        guard answer.isEmpty else {
+            self.run = nil
+            run.watch?.cancel()
+            // A page that was refused once can stay refused.
+            reload()
+            throw Self.problem(answer)
+        }
+        (run.isOpen, run.lastSound) = (true, .now)
         return stream
     }
 
@@ -150,7 +154,7 @@ final class WebMicrophone: NSObject, AudioSource {
         // This process was held up, and what the page sent meanwhile is still on its way.
         if now - run.lastBeat > heartbeat * 2 { run.lastSound = now }
         run.lastBeat = now
-        let isSilent = now - run.lastSound > (run.isHeard ? silenceBudget : openingBudget)
+        let isSilent = run.isOpen && now - run.lastSound > (run.isHeard ? silenceBudget : openingBudget)
         if isSilent || (run.isInWindow && view.window == nil) {
             fail(run, reloads: true)
             return false

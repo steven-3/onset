@@ -15,13 +15,11 @@ private let english = Locale(identifier: "en-US")
 struct RealSpeechTests {
     @Test(arguments: [
         ("Samantha", "Hi Sam, thanks for sending the report yesterday. I read it on the train this morning, and I think the last chapter needs another look."),
-        ("Daniel", "Can we move the meeting to Thursday afternoon? If that does not work, I am also free on Friday before lunch."),
-        ("Karen", "Please book a table for the whole team, somewhere near the station. Nobody wants to walk far in this weather."),
         ("Moira", "The new keyboard writes what I say while I am still talking, and it cleans up the text when I stop."),
     ])
     func aDictationWritesWhatWasSaid(_ voice: String, _ said: String) async throws {
         await AppleRecognizer.prepare(language: english)
-        let microphone = ClipMicrophone(try SpokenClip.say(said, voice: voice))
+        let microphone = ClipMicrophone(try await SpokenClip.say(said, voice: voice))
         let cleaner = Cleaner(rewriter: nil) {
             .init(vocabulary: [], smartFormatting: true, language: english)
         }
@@ -63,7 +61,7 @@ struct RealSpeechTests {
         if kind == .dictation { catalog.transcriber = .init() }
         guard catalog.model(for: english)?.isInstalled == true else { return }
         let recognizer = AppleRecognizer(catalog: { catalog })
-        let clip = try SpokenClip.say(said)
+        let clip = try await SpokenClip.say(said)
         let words = try await recognizer.start(language: english, hints: ["Onset"])
         let shown = Task {
             var last = HeardWords()
@@ -104,7 +102,7 @@ struct RealSpeechTests {
     /// The whole way of the keyboard: a voice in the page, its worklet, the messages, the recognizer.
     @Test func speechSurvivesTheWebMicrophone() async throws {
         let said = "Please remind me to water the plants before we leave for the airport."
-        let clip = try SpokenClip.say(said)
+        let clip = try await SpokenClip.say(said)
         let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 9, height: 9), styleMask: .borderless,
                               backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false

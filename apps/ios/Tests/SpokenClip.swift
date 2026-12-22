@@ -4,8 +4,9 @@ import Foundation
 @testable import Onset
 
 /// Speech from the Mac's own voices, written to a file and never played.
-enum SpokenClip {
-    static func say(_ text: String, voice: String = "Samantha") throws -> Samples {
+nonisolated enum SpokenClip {
+    @concurrent
+    static func say(_ text: String, voice: String = "Samantha") async throws -> Samples {
         let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).wav")
         defer { try? FileManager.default.removeItem(at: file) }
         let say = Process()

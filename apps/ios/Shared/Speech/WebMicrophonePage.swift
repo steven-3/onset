@@ -125,8 +125,6 @@ nonisolated enum WebMicrophonePage {
           prepare(state)
         ])
         if (state.over) return "AbortError"
-        // The opening may have taken longer than a listener may be silent.
-        beat()
         for (const track of state.tracks) {
           track.onended = () => end(state)
           track.onmute = () => setTimeout(() => { if (track.muted) end(state) }, 500)
@@ -135,7 +133,6 @@ nonisolated enum WebMicrophonePage {
         state.source.connect(state.tap).connect(state.context.destination)
         await state.context.resume()
         state.context.onstatechange = () => { if (state.context.state !== "running") end(state) }
-        beat()
         state.watch = setInterval(() => checkBeat(state), 250)
         return ""
       } catch (error) {
