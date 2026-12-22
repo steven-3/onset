@@ -1,0 +1,393 @@
+import Testing
+@testable import Onset
+
+@Suite struct TypingEngineTests {
+    // MARK: Capitals
+
+    @Test func sentencesStartWithACapital() {
+        let desk = Desk()
+        desk.type("hello there. how are you?\nfine")
+        #expect(desk.before == "Hello there. How are you?\nFine")
+    }
+
+    @Test func shiftFollowsTheTextAroundTheCursor() {
+        for (text, isShifted) in [("", true), ("Hi", false), ("Hi ", false), ("Hi. ", true), ("Hi.", false), ("Hi!\n", true),
+                                  ("e.g. ", false), ("at 5 p.m. ", false), ("“", true), ("He said “Yes.” ", true)] {
+            #expect(Desk(text).engine.isShifted == isShifted, "after '\(text)'")
+        }
+    }
+
+    @Test func theFieldDecidesAboutCapitals() {
+        #expect(!Desk("", rules: FieldRules(capitals: .none)).engine.isShifted)
+        #expect(Desk("Anna ", rules: FieldRules(capitals: .words)).engine.isShifted)
+        let shouting = Desk("", rules: FieldRules(capitals: .all))
+        shouting.type("ab")
+        #expect(shouting.before == "AB")
+    }
+
+    @Test func turningShiftOffAtTheStartHolds() {
+        let desk = Desk()
+        desk.send(.shift(isOn: false, isLocked: false))
+        #expect(!desk.engine.isShifted)
+        desk.type("hey")
+        #expect(desk.before == "hey")
+    }
+
+    @Test func capsLockStaysUntilItIsTurnedOff() {
+        let desk = Desk("It is ")
+        desk.send(.shift(isOn: true, isLocked: true))
+        desk.type("so big")
+        #expect(desk.before == "It is SO BIG" && desk.engine.isCapsLocked)
+    }
+
+    // MARK: Spaces and marks
+
+    @Test func twoSpacesMakeAFullStop() {
+        let desk = Desk("See you")
+        desk.type("  bye")
+        #expect(desk.before == "See you. Bye")
+    }
+
+    @Test func spacesAfterAMarkOrAtTheStartStaySpaces() {
+        let desk = Desk()
+        desk.type("  ")
+        #expect(desk.before == "  ")
+        let other = Desk("Wait,")
+        other.type("  ")
+        #expect(other.before == "Wait,  ")
+    }
+
+    @Test func aMarkAfterAChosenWordTakesTheSpaceAway() {
+        for (mark, result) in [(",", "Hello,"), ("?", "Hello?"), ("’", "Hello’"), ("-", "Hello -")] {
+            let desk = Desk()
+            desk.type("hel")
+            desk.choose("Hello")
+            #expect(desk.before == "Hello ")
+            desk.type(mark)
+            #expect(desk.before == result)
+        }
+    }
+
+    @Test func aMarkAfterATypedSpaceKeepsIt() {
+        let desk = Desk()
+        desk.type("hello .")
+        #expect(desk.before == "Hello .")
+    }
+
+    @Test func spaceAfterAChosenWordIsNotASecondSpace() {
+        let desk = Desk()
+        desk.type("hel")
+        desk.choose("Hello")
+        desk.type(" ")
+        #expect(desk.before == "Hello ")
+    }
+
+    @Test func quotesCurlTheRightWay() {
+        let desk = Desk("She said ")
+        desk.type("”yes”")
+        #expect(desk.before == "She said “yes”")
+        let code = Desk("x = ", rules: FieldRules(curlsQuotes: false))
+        code.type("”a”")
+        #expect(code.before == "x = \"a\"")
+    }
+
+    // MARK: Correcting
+
+    @Test func slipsAreCorrectedAtTheSpace() {
+        for (typed, right) in [("teh", "the"), ("adn", "and"), ("becuase", "because"), ("recieve", "receive"),
+                               ("tommorow", "tomorrow"), ("definately", "definitely"), ("seperate", "separate"),
+                               ("thier", "their"), ("wierd", "weird"), ("freind", "friend"), ("untill", "until"),
+                               ("occured", "occurred"), ("accross", "across"), ("beleive", "believe"), ("wich", "which"),
+                               ("peopel", "people"), ("shoudl", "should")] {
+            let desk = Desk("Well, ")
+            desk.type(typed + " ")
+            #expect(desk.before == "Well, \(right) ")
+        }
+    }
+
+    @Test func contractionsGetTheirApostrophe() {
+        for (typed, right) in [("dont", "don’t"), ("im", "I’m"), ("cant", "can’t"), ("ive", "I’ve"), ("youre", "you’re"),
+                               ("thats", "that’s"), ("didnt", "didn’t"), ("isnt", "isn’t"), ("theyre", "they’re"), ("i", "I")] {
+            let desk = Desk("Well, ")
+            desk.type(typed + " ")
+            #expect(desk.before == "Well, \(right) ")
+        }
+    }
+
+    @Test func realWordsThatLookLikeContractionsStay() {
+        for sentence in ["We went well ", "They were here ", "Its colour ", "He is ill ", "Go to hell ", "She has a shell "] {
+            let desk = Desk()
+            desk.type(sentence)
+            #expect(desk.before == sentence)
+        }
+    }
+
+    @Test func ordinaryWritingIsLeftAlone() {
+        let texts = [
+            "The quick brown fox jumps over the lazy dog ",
+            "I’ll be there around seven, save me a seat ",
+            "Could you send the form to your sister ",
+            "My cat ate a bat and now we are fine ",
+            "Fir trees and wands and tins of paint ",
+            "Lots of love from all of us at home ",
+        ]
+        for text in texts {
+            let desk = Desk()
+            desk.type(text)
+            #expect(desk.before == text)
+        }
+    }
+
+    @Test func namesGetTheirCapital() {
+        let desk = Desk("We met ")
+        desk.type("danny in london on monday ")
+        #expect(desk.before == "We met Danny in London on Monday ")
+    }
+
+    @Test func whereTheFingerLandedDecides() {
+        let desk = Desk("I need my ")
+        desk.tap("j", leaningTo: "k"); desk.tap("w", leaningTo: "e"); desk.tap("y", leaningTo: "y"); desk.tap("s", leaningTo: "s")
+        desk.type(" ")
+        #expect(desk.before == "I need my keys ")
+    }
+
+    @Test func theWordBeforeDecides() {
+        // The same touches, between r and f, in two sentences.
+        for (start, right) in [("It is a gift ", "for"), ("I gave the dog some ", "food")] {
+            let desk = Desk(start)
+            desk.type(right == "for" ? "fo" : "foo")
+            desk.tap(right == "for" ? "t" : "s", leaningTo: right == "for" ? "r" : "d")
+            desk.type(" ")
+            #expect(desk.before == start + right + " ")
+        }
+    }
+
+    @Test func returnAndMarksCorrectToo() {
+        let desk = Desk()
+        desk.type("not teh, dont\n")
+        #expect(desk.before == "Not the, don’t\n")
+    }
+
+    @Test func deleteAfterACorrectionGivesTheTypedWordBackForGood() {
+        let desk = Desk("Call ")
+        desk.type("teh ")
+        #expect(desk.before == "Call the ")
+        desk.type("⌫")
+        #expect(desk.before == "Call teh")
+        desk.type(" and teh ")
+        #expect(desk.before == "Call teh and teh ")
+    }
+
+    @Test func deleteLaterIsAnOrdinaryDelete() {
+        let desk = Desk("Call ")
+        desk.type("teh a⌫⌫")
+        #expect(desk.before == "Call the")
+    }
+
+    @Test func choosingTheQuotedWordKeepsIt() throws {
+        let desk = Desk("Meet at ")
+        desk.type("teh")
+        let quoted = try #require(desk.engine.suggestions.first)
+        #expect(quoted == Suggestion(text: "teh", isVerbatim: true))
+        #expect(desk.offered.dropFirst().first == "the")
+        desk.apply(desk.engine.edit(choosing: quoted, before: desk.before))
+        desk.type("teh ")
+        #expect(desk.before == "Meet at teh teh ")
+    }
+
+    @Test func wordsTheUserTaughtAreKeptAndPreferred() {
+        let plain = Desk("Ask "), taught = Desk("Ask ", vocabulary: ["Kestrelle", "Anouk Vandermeer"])
+        plain.type("kestrelle "); taught.type("kestrelle ")
+        #expect(plain.before != "Ask Kestrelle " && taught.before == "Ask Kestrelle ")
+        taught.type("vandermer ")
+        #expect(taught.before == "Ask Kestrelle Vandermeer ")
+    }
+
+    @Test func namesAndReplacementsFromThePhoneWork() {
+        let phone = PhoneWords()
+        phone.names = ["Siobhan Okonkwo"]
+        phone.replacements = ["omw": "On my way!"]
+        phone.known = ["skedaddled"]
+        let desk = Desk("Ask ", spelling: phone)
+        desk.type("okonkwo skedaddled omw ")
+        #expect(desk.before == "Ask Okonkwo skedaddled On my way! ")
+    }
+
+    @Test func thePhoneHelpsWithWordsWeDoNotHave() {
+        let phone = PhoneWords()
+        phone.guesses = ["flibbertigibet": ["elephants", "flibbertigibbet"]]
+        let desk = Desk("What a ", spelling: phone)
+        desk.type("flibbertigibet ")
+        #expect(desk.before == "What a flibbertigibbet ")
+    }
+
+    @Test func addressesTagsAndNumbersAreNotTouched() {
+        for text in ["mail teh@exampel.com ", "see #teh ", "www.teh.com ", "code 4teh "] {
+            let desk = Desk("Now ")
+            desk.type(text)
+            #expect(desk.before == "Now " + text)
+        }
+        let off = Desk("Now ", rules: FieldRules(corrects: false))
+        off.type("teh ")
+        #expect(off.before == "Now teh " && off.offered.isEmpty)
+    }
+
+    @Test func namesAndOwnersAreLeftAlone() {
+        for text in ["We met Thibault at the dogs’ home ", "Ask NLRB about it ", "It is my wife’s car "] {
+            let desk = Desk()
+            desk.type(text)
+            #expect(desk.before == text)
+        }
+    }
+
+    @Test func insideAWordNothingIsCorrected() {
+        let desk = Desk("Now ")
+        desk.after = "ory"
+        desk.type("teh ")
+        #expect(desk.before == "Now teh ")
+    }
+
+    @Test func slursAreNeverOfferedOrWritten() {
+        let list = Desk.data.words
+        for word in (0..<list.wordCount).filter(list.isHidden).enumerated().filter({ $0.offset % 9 == 0 }).map(\.element) {
+            let text = list.text(of: word)
+            guard let letters = Letters.of(text), letters.count > 2 else { continue }
+            let desk = Desk("The ")
+            desk.type(String(text.dropLast()).lowercased())
+            #expect(!desk.offered.contains { $0.lowercased() == text.lowercased() }, "offered while typing")
+            #expect(list.word(text) != nil, "typed out, it is left alone")
+        }
+    }
+
+    // MARK: Suggestions
+
+    @Test func suggestionsFinishTheWord() {
+        let desk = Desk("I’ll meet you at the ")
+        desk.type("ent")
+        #expect(desk.engine.suggestions.first == Suggestion(text: "ent", isVerbatim: true))
+        #expect(desk.offered.count == 3 && desk.offered.contains { $0.count > 4 && $0.hasPrefix("ent") })
+    }
+
+    @Test func suggestionsGuessTheNextWord() {
+        let desk = Desk()
+        desk.type("thank ")
+        #expect(desk.offered.first == "you")
+        #expect(Desk().offered.isEmpty, "an empty field has nothing to go by")
+    }
+
+    @Test func suggestionsTakeTheCapitalsOfTheWord() {
+        let desk = Desk()
+        desk.type("Tomor")
+        #expect(desk.offered.contains("Tomorrow"))
+    }
+
+    // MARK: Swiping
+
+    @Test func aSwipeWritesTheWordAndASpace() {
+        let desk = Desk()
+        desk.swipe("hello"); desk.swipe("there")
+        #expect(desk.before == "Hello there ")
+        #expect(desk.offered.count == 2, "the other two stay to swap it")
+    }
+
+    @Test func aSwipeAfterALetterStartsAWordOfItsOwn() {
+        let desk = Desk()
+        desk.type("so"); desk.swipe("what")
+        #expect(desk.before == "So what ")
+        let quoted = Desk("“")
+        quoted.swipe("what")
+        #expect(quoted.before == "“What ")
+    }
+
+    @Test func guessesShowWhileTheFingerMoves() {
+        let desk = Desk("Come to the ")
+        desk.swipe("house", isFinal: false)
+        #expect(desk.before == "Come to the " && desk.offered.first == "house" && desk.offered.count == 3)
+    }
+
+    @Test func swappingASwipedWordKeepsTheChoiceOpen() throws {
+        let desk = Desk("Come to the ")
+        desk.swipe("house")
+        let other = try #require(desk.offered.first)
+        desk.choose(other)
+        #expect(desk.before == "Come to the \(other) ")
+        desk.choose("house")
+        #expect(desk.before == "Come to the house ")
+    }
+
+    @Test func deleteTakesASwipedWordAway() {
+        let desk = Desk("Come to the")
+        desk.swipe("house")
+        #expect(desk.before == "Come to the house ")
+        desk.type("⌫")
+        #expect(desk.before == "Come to the")
+        let typed = Desk("Come to the ")
+        typed.type("house ⌫")
+        #expect(typed.before == "Come to the house")
+    }
+
+    @Test func aMarkAfterASwipeTakesTheSpaceAwayAndTheNextSwipeBringsOne() {
+        let desk = Desk()
+        desk.swipe("hello"); desk.type(","); desk.swipe("there"); desk.type("!")
+        #expect(desk.before == "Hello, there!")
+    }
+
+    @Test func wordsTheUserTaughtCanBeSwiped() {
+        let desk = Desk("Ask ", vocabulary: ["Kestrelle"])
+        desk.swipe("kestrelle")
+        #expect(desk.before == "Ask Kestrelle ")
+    }
+
+    @Test func swipesFollowShift() {
+        let desk = Desk("We saw ")
+        desk.send(.shift(isOn: true, isLocked: true))
+        desk.swipe("house")
+        #expect(desk.before == "We saw HOUSE ")
+    }
+
+    // MARK: Deleting and moving
+
+    @Test func deletingWordsTakesTheSpaceBehindThem() {
+        let desk = Desk("One two three  ")
+        desk.send(.deleteWord)
+        #expect(desk.before == "One two ")
+        desk.send(.deleteWord); desk.send(.deleteWord); desk.send(.deleteWord)
+        #expect(desk.before == "")
+    }
+
+    @Test func aChangeByTheAppStartsAfresh() {
+        let desk = Desk("Call ")
+        desk.type("teh ")
+        desk.before = ""
+        desk.engine.contextChanged(before: "", after: "")
+        #expect(desk.engine.isShifted)
+        desk.type("⌫")
+        #expect(desk.before == "", "nothing of the old field comes back")
+    }
+
+    /// A terminal or a game may never show its text. The first letter is a capital, the rest is not.
+    @Test func aFieldThatShowsNothingIsNotShoutedAt() {
+        let engine = Desk("").engine
+        var typed = ""
+        for key in "hey" {
+            let letter = engine.isShifted ? key.uppercased() : String(key)
+            typed += engine.edit(for: .character(letter, candidates: [:]), before: "", after: "").insert
+            engine.contextChanged(before: "", after: "")
+        }
+        #expect(typed == "Hey")
+    }
+
+    @Test func aReturnIsHandedOverOnItsOwn() {
+        #expect(TextEdit(delete: 2, insert: "the\n").pieces == ["the", "\n"])
+        #expect(TextEdit(insert: "\n").pieces == ["\n"] && TextEdit(insert: "a").pieces == ["a"] && TextEdit().pieces.isEmpty)
+    }
+
+    @Test func ourOwnChangeComingBackChangesNothing() {
+        let desk = Desk("Call ")
+        desk.type("teh ")
+        // Apps often show only the end of the text.
+        desk.engine.contextChanged(before: "the ", after: "")
+        desk.type("⌫")
+        #expect(desk.before == "Call teh")
+    }
+}

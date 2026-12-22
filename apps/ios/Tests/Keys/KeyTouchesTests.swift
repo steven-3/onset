@@ -1,0 +1,268 @@
+import CoreGraphics
+import Testing
+@testable import Onset
+
+/// Fingers on the keys, with the clock in the test’s hands.
+@Suite struct KeyTouchesTests {
+    private final class Hands {
+        let touches: KeyTouches
+        var events: [KeyEvent] = []
+        var clicks = 0, lists = 0
+        var now = 0.0
+
+        init(_ layer: KeyLayer = .letters) {
+            touches = KeyTouches(layer, in: .init(size: CGSize(width: 402, height: KeyLayout.height(for: layer, isLandscape: false))))
+            touches.onEvent = { [weak self] in self?.events.append($0) }
+            touches.onPress = { [weak self] in self?.clicks += 1 }
+            touches.onKeyboardList = { [weak self] in self?.lists += 1 }
+        }
+
+        func middle(_ kind: KeyKind) -> CGPoint {
+            let frame = touches.layout.keys[touches.layout.index(of: kind)!].frame
+            return CGPoint(x: frame.midX, y: frame.midY)
+        }
+        func down(_ kind: KeyKind, finger: Int = 1) { touches.began(finger, at: middle(kind), time: now) }
+        func move(to point: CGPoint, finger: Int = 1) { touches.moved(finger, to: point, time: now) }
+        func up(_ point: CGPoint, finger: Int = 1) { touches.ended(finger, at: point, time: now) }
+        func up(_ kind: KeyKind, finger: Int = 1) { up(middle(kind), finger: finger) }
+        func tap(_ kind: KeyKind) { let point = middle(kind); touches.began(1, at: point, time: now); now += 0.06; up(point); now += 0.1 }
+        /// Lets time pass, ringing every alarm on the way.
+        func wait(_ seconds: Double) {
+            let end = now + seconds
+            while let next = touches.nextDeadline, next <= end { now = max(now, next); touches.tick(now) }
+            now = end
+        }
+        /// The path from key to key in steps a finger would make.
+        func swipe(_ word: String) {
+            let stops = word.map { middle(.character(String($0))) }
+            touches.began(1, at: stops[0], time: now)
+            for (from, to) in zip(stops, stops.dropFirst()) {
+                for step in 1...8 {
+                    now += 0.016
+                    let part = CGFloat(step) / 8
+                    move(to: CGPoint(x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part))
+                }
+            }
+            up(stops.last!)
+        }
+        var typed: String { events.reduce(into: "") { if case .character(let text, _) = $1 { $0 += text } } }
+    }
+
+    private func letter(_ text: String) -> KeyKind { .character(text) }
+
+    @Test func aLetterIsTypedWhenTheFingerLifts() {
+        let hands = Hands()
+        hands.down(letter("g"))
+        #expect(hands.events.isEmpty && hands.clicks == 1)
+        #expect(hands.touches.look.popover == hands.touches.layout.index(of: letter("g")))
+        hands.up(letter("g"))
+        #expect(hands.typed == "g")
+        #expect(hands.touches.look == KeyLook())
+    }
+
+    @Test func aSecondFingerTypesTheFirstLetterAtOnce() {
+        let hands = Hands()
+        hands.down(letter("t"), finger: 1)
+        hands.down(letter("h"), finger: 2)
+        #expect(hands.typed == "t")
+        hands.up(letter("h"), finger: 2)
+        hands.up(letter("t"), finger: 1)
+        #expect(hands.typed == "th")
+    }
+
+    @Test func spaceKeepsItsPlaceBetweenOverlappingLetters() {
+        let hands = Hands()
+        hands.down(letter("a"), finger: 1)
+        hands.down(.space, finger: 2)
+        hands.down(letter("b"), finger: 3)
+        hands.up(letter("a"), finger: 1); hands.up(letter("b"), finger: 3); hands.up(.space, finger: 2)
+        let order = hands.events.map { if case .character(let text, _) = $0 { text } else { $0 == .space ? " " : "?" } }
+        #expect(order.joined() == "a b")
+    }
+
+    @Test func aTouchNamesTheLettersAroundIt() throws {
+        let hands = Hands()
+        hands.tap(letter("g"))
+        guard case .character(_, let candidates) = try #require(hands.events.first) else { return }
+        #expect(candidates["g"] == 1)
+        #expect(try #require(candidates["f"]) < 0.05 && candidates["p"] == nil)
+    }
+
+    @Test func aLikelyLetterReachesALittleIntoItsNeighbour() {
+        let hands = Hands()
+        let r = hands.middle(letter("r")), t = hands.middle(letter("t"))
+        let justInR = CGPoint(x: (r.x + t.x) / 2 - 2, y: r.y), wellInR = CGPoint(x: r.x + 5, y: r.y)
+        func press(_ point: CGPoint) -> String {
+            hands.events = []
+            hands.touches.began(1, at: point, time: hands.now); hands.up(point)
+            return hands.typed
+        }
+        #expect(press(justInR) == "r")
+        hands.touches.nextLetters = (0..<26).map { $0 == 19 ? 0.9 : 0.004 }
+        #expect(press(justInR) == "t")
+        #expect(press(wellInR) == "r", "the middle of a key always types that key")
+    }
+
+    @Test func holdingShowsAccentsAndSlidingChooses() {
+        let hands = Hands()
+        hands.down(letter("e"))
+        hands.wait(0.5)
+        let options = hands.touches.look.options
+        #expect(options?.items.first == "e" && options?.items.contains("é") == true)
+        #expect(hands.events.isEmpty)
+        let e = hands.middle(letter("e"))
+        hands.move(to: CGPoint(x: e.x + (options?.cellWidth ?? 0), y: e.y - 30))
+        hands.up(CGPoint(x: e.x + 30, y: e.y - 30))
+        #expect(hands.typed == "é")
+        #expect(hands.touches.look.options == nil)
+    }
+
+    @Test func accentsOnTheRightOpenToTheLeftAndStayOnScreen() {
+        let hands = Hands()
+        hands.down(letter("o"))
+        hands.wait(0.5)
+        let options = hands.touches.look.options!
+        #expect(options.items.last == "o" && options.items[options.chosen] == "o")
+        #expect(options.frame.minX >= 0 && options.frame.maxX <= 402)
+    }
+
+    @Test func deleteStartsAtOnceThenRepeatsThenTakesWords() {
+        let hands = Hands()
+        hands.down(.delete)
+        #expect(hands.events == [.deleteCharacter])
+        hands.wait(0.39)
+        #expect(hands.events.count == 1)
+        hands.wait(1.5)
+        let letters = hands.events.count
+        #expect(letters > 10 && hands.events.allSatisfy { $0 == .deleteCharacter })
+        hands.wait(1.5)
+        #expect(hands.events.last == .deleteWord)
+        hands.up(.delete)
+        let all = hands.events.count
+        hands.wait(1)
+        #expect(hands.events.count == all)
+    }
+
+    @Test func holdingSpaceMovesTheCursorAndTypesNothing() {
+        let hands = Hands()
+        hands.down(.space)
+        hands.wait(0.31)
+        #expect(hands.touches.look.isMovingCursor)
+        let start = hands.middle(.space)
+        hands.move(to: CGPoint(x: start.x + 30, y: start.y))
+        hands.move(to: start)
+        hands.up(start)
+        let moved = hands.events.reduce(0) { if case .moveCursor(let by) = $1 { $0 + by } else { $0 } }
+        #expect(moved == 0 && hands.events.first == .moveCursor(by: 3) && !hands.events.contains(.space))
+        #expect(!hands.touches.look.isMovingCursor)
+    }
+
+    @Test func shiftMakesOneCapitalAndADoubleTapKeepsIt() {
+        let hands = Hands()
+        hands.tap(.shift)
+        #expect(hands.events == [.shift(isOn: true, isLocked: false)])
+        hands.tap(letter("a")); hands.tap(letter("b"))
+        #expect(hands.typed == "Ab")
+
+        hands.now += 1
+        hands.tap(.shift); hands.tap(.shift)
+        #expect(hands.touches.isCapsLocked)
+        hands.tap(letter("c")); hands.tap(letter("d"))
+        #expect(hands.typed == "AbCD")
+        hands.tap(.shift)
+        hands.tap(letter("e"))
+        #expect(hands.typed == "AbCDe")
+    }
+
+    @Test func holdingShiftMakesCapitalsUntilItIsLetGo() {
+        let hands = Hands()
+        hands.down(.shift, finger: 1)
+        hands.down(letter("a"), finger: 2); hands.up(letter("a"), finger: 2)
+        hands.down(letter("b"), finger: 2); hands.up(letter("b"), finger: 2)
+        hands.up(.shift, finger: 1)
+        hands.tap(letter("c"))
+        #expect(hands.typed == "ABc")
+    }
+
+    @Test func slidingFrom123TypesOneSymbolAndGoesBack() {
+        let hands = Hands()
+        hands.down(.layer(.numbers))
+        #expect(hands.touches.layout.layer == .numbers)
+        let five = hands.middle(letter("5"))
+        hands.move(to: five)
+        hands.up(five)
+        #expect(hands.typed == "5" && hands.touches.layout.layer == .letters)
+
+        hands.down(.layer(.numbers)); hands.up(.layer(.letters))
+        #expect(hands.touches.layout.layer == .numbers, "a plain tap stays on the numbers")
+    }
+
+    @Test func spaceAfterASymbolGoesBackToTheLetters() {
+        let hands = Hands(.numbers)
+        hands.tap(.space)
+        #expect(hands.touches.layout.layer == .numbers)
+        hands.tap(letter("!")); hands.tap(.space)
+        #expect(hands.touches.layout.layer == .letters && hands.events.last == .show(.letters))
+    }
+
+    @Test func compactAsksForTheOtherKeysAndDoesNotDrawThemItself() {
+        let hands = Hands(.compact)
+        hands.tap(.layer(.numbers)); hands.tap(.resize(.full))
+        #expect(hands.events == [.show(.numbers), .resize(.full)])
+        #expect(hands.touches.layout.layer == .compact)
+    }
+
+    @Test func holdingTheCompactKeyOpensTheKeyboardList() {
+        let hands = Hands()
+        hands.down(.resize(.compact)); hands.wait(0.6); hands.up(.resize(.compact))
+        #expect(hands.lists == 1 && hands.events.isEmpty)
+        hands.tap(.resize(.compact))
+        #expect(hands.events == [.resize(.compact)])
+    }
+
+    @Test func aFingerThatTravelsIsASwipe() throws {
+        let hands = Hands()
+        hands.swipe("hello")
+        #expect(hands.typed.isEmpty)
+        guard case .swipe(let path, true) = try #require(hands.events.last) else { Issue.record("no swipe"); return }
+        #expect(hands.events.count > 2, "guesses are asked for on the way")
+        let start = KeyGrid.centre(of: 7), end = KeyGrid.centre(of: 14)
+        #expect(hypot(path[0].x - start.x, path[0].y - start.y) < 0.01)
+        #expect(hypot(path.last!.x - end.x, path.last!.y - end.y) < 0.01)
+        #expect(zip(path, path.dropFirst()).allSatisfy { $0.time <= $1.time })
+        #expect(!hands.touches.look.isSwiping)
+    }
+
+    @Test func aTapThatSlipsIsStillThatLetter() {
+        let hands = Hands()
+        hands.down(letter("k"))
+        let k = hands.middle(letter("k"))
+        hands.move(to: CGPoint(x: k.x + 14, y: k.y + 6))
+        hands.up(CGPoint(x: k.x + 15, y: k.y + 6))
+        #expect(hands.typed == "k")
+    }
+
+    @Test func aSwipeMayPassOverTheBarButNotStartThere() {
+        let hands = Hands()
+        hands.touches.began(1, at: CGPoint(x: 200, y: 20), time: 0)
+        hands.move(to: CGPoint(x: 200, y: 120)); hands.up(CGPoint(x: 200, y: 120))
+        #expect(hands.events.isEmpty)
+        hands.down(letter("w"))
+        for y in stride(from: 70.0, to: 10, by: -10) { hands.now += 0.016; hands.move(to: CGPoint(x: 80, y: y)) }
+        hands.up(letter("e"))
+        #expect(hands.events.last.map { if case .swipe(_, true) = $0 { true } else { false } } == true)
+    }
+
+    @Test func withoutSwipingTheFingerTakesThePressAlong() {
+        let hands = Hands()
+        hands.touches.allowsSwiping = false
+        hands.down(letter("a")); hands.move(to: hands.middle(letter("d"))); hands.up(letter("d"))
+        #expect(hands.typed == "d")
+    }
+
+    @Test func aCancelledTouchTypesNothing() {
+        let hands = Hands()
+        hands.down(letter("a")); hands.touches.cancelled(1)
+        #expect(hands.events.isEmpty && hands.touches.look == KeyLook() && hands.touches.nextDeadline == nil)
+    }
+}

@@ -19,6 +19,7 @@ let package = Package(
             ]
         ),
         .testTarget(name: "OnsetTests", dependencies: ["Onset"], path: "Tests",
+                    exclude: ["Keys/human-swipes.bin", "Keys/swipe-model-check.json"],
                     swiftSettings: [.defaultIsolation(MainActor.self)]),
     ]
 )
