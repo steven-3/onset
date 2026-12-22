@@ -95,6 +95,7 @@ fn config_for(worker: &Path, mode: &str) -> WorkerConfig {
         request_timeout: Duration::from_millis(400),
         warm_up_timeout: Duration::from_secs(2),
         shutdown_grace: Duration::from_millis(300),
+        interrupt_grace: Duration::from_secs(20),
         max_frame_bytes: 64 * 1024,
         inherit_stderr: false,
     }
@@ -547,11 +548,16 @@ fn wire_protocol_rejects_second_stream_finish_for_same_stream_id() {
 static LONG_PASS: [f32; 48_000] = [0.1; 48_000];
 
 fn interruptible_engine(dir: &TempDir, mode: &str) -> (TranscribeCppEngine, PathBuf) {
+    engine_with(dir, mode, Duration::from_secs(20))
+}
+
+fn engine_with(dir: &TempDir, mode: &str, grace: Duration) -> (TranscribeCppEngine, PathBuf) {
     let log = dir.path.join("helper.log");
     let mut cfg = config_for(&fake_worker_bin(), mode);
     cfg.worker_args.push(log.to_string_lossy().into_owned());
     // Long enough that a pass ended by its timeout cannot pass for an interrupted one.
     cfg.request_timeout = Duration::from_secs(30);
+    cfg.interrupt_grace = grace;
     let mut engine = TranscribeCppEngine::with_worker_config(cfg);
     engine.load(Path::new("/tmp/fake.gguf")).expect("load");
     (engine, log)
@@ -739,6 +745,30 @@ fn an_interrupted_pass_leaves_no_live_text_for_the_next_dictation() {
     assert_eq!(live.shown.as_deref(), Some("live:320"));
     assert_eq!(live.revision, 1);
     assert_eq!(next.finish().expect("finish").text, "stream=320");
+    engine.unload();
+}
+
+/// The next dictation needs the recognizer. A helper that hangs in a pass would otherwise keep
+/// it until the pass times out, half a minute later.
+#[test]
+fn a_helper_that_ignores_an_interruption_is_ended_and_can_be_started_again() {
+    let dir = TempDir::new("interrupt-deaf");
+    let (engine, log) = engine_with(&dir, "deaf", Duration::from_millis(200));
+    let pid = engine.worker_pid().expect("pid");
+    let interrupter = engine.interrupter().expect("the helper can be interrupted");
+
+    let pass = start_long_pass(engine, interrupter.turn());
+    wait_for_line(&log, "transcribing");
+    interrupter.interrupt();
+    let (mut engine, heard) = pass
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the pass ends long before its 30 s timeout");
+    assert!(heard.is_err(), "got {heard:?}");
+    assert!(!process_exists(pid), "the helper {pid} is still running");
+    assert!(!engine.is_loaded());
+    engine
+        .load(Path::new("/tmp/fake.gguf"))
+        .expect("load again");
     engine.unload();
 }
 

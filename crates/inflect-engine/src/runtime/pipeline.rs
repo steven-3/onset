@@ -1,3 +1,4 @@
+use super::failure::Fault;
 use super::{
     ActiveCapture, AheadPolish, AheadPolishState, CaptureOutput, EngineActor, EngineMsg,
     ObserverEvent, PendingPolish, PendingTranscribe, PolishPass, Reply, StopCaptureCmd, StyleState,
@@ -10,7 +11,7 @@ use inflect_core::{
     AudioLevel, AudioSource, InflectError, LiveText, LlmCancel, LlmProvider, LlmRequest,
     LlmResponse, Mode, ModeId, ModeKind, ModelCapabilities, ModelId, PolishBackend, ProviderConfig,
     ProviderId, ProviderKind, Result, SessionEvent, SessionId, SessionState, SttEngine, SttOptions,
-    SttStream, Timings, Transcript, VocabEntry, VocabId,
+    SttStream, Timings, Transcript, VocabEntry, VocabId, copy,
 };
 use inflect_text::{
     AcceptanceDecision, Formatting, VocabMatchResult, VocabMatcher,
@@ -59,10 +60,7 @@ impl EngineActor {
 
         let Some(model_id) = target_id else {
             if let Some(session) = self.session.session_id() {
-                self.apply_session_event(SessionEvent::Failed {
-                    session,
-                    error: InflectError::NoModel,
-                });
+                self.fail_dictation(session, Fault::Load, InflectError::NoModel, None);
             }
             return;
         };
@@ -83,16 +81,13 @@ impl EngineActor {
             Ok(Some(installed)) => installed,
             Ok(None) => {
                 if let Some(session) = self.session.session_id() {
-                    self.apply_session_event(SessionEvent::Failed {
-                        session,
-                        error: InflectError::NoModel,
-                    });
+                    self.fail_dictation(session, Fault::Load, InflectError::NoModel, None);
                 }
                 return;
             }
             Err(error) => {
                 if let Some(session) = self.session.session_id() {
-                    self.apply_session_event(SessionEvent::Failed { session, error });
+                    self.fail_dictation(session, Fault::Load, error, None);
                 }
                 return;
             }
@@ -250,10 +245,8 @@ impl EngineActor {
         }
 
         let Some(audio) = self.audio.take() else {
-            self.apply_session_event(SessionEvent::Failed {
-                session,
-                error: InflectError::Audio("audio source unavailable".to_owned()),
-            });
+            let error = InflectError::Audio("audio source unavailable".to_owned());
+            self.fail_dictation(session, Fault::Capture, error, None);
             return;
         };
 
@@ -408,6 +401,9 @@ impl EngineActor {
                 stt_opts,
                 cancel_flag,
             });
+            if self.model_load_in_flight.is_none() {
+                self.execute_warm_model();
+            }
             return;
         }
 
@@ -455,7 +451,7 @@ impl EngineActor {
                     Some(load_ms),
                 );
                 self.loaded_model = Some(model_id.clone());
-                self.speech_load_failed = false;
+                self.speech_loads.succeeded();
                 self.kept.set_model(Some(model_id.clone()));
                 self.loaded_capabilities = Some(caps);
                 self.observed_capabilities.insert(model_id, caps);
@@ -472,13 +468,16 @@ impl EngineActor {
             }
             Err(error) => {
                 self.log_speech_load_error(&model_id, &error);
-                self.pending_transcribe = None;
-                // Cancelled audio waits for the next load that succeeds, within its bounds.
-                self.speech_load_failed = true;
+                let tell = self.speech_loads.failed();
                 if let Some(session) = self.session.session_id() {
-                    self.apply_session_event(SessionEvent::Failed { session, error });
+                    self.fail_dictation(session, Fault::Load, error, None);
                 } else {
-                    self.emit_observer(ObserverEvent::Error(error));
+                    if tell {
+                        self.emit_observer(ObserverEvent::Error(InflectError::Stt(
+                            copy::SPEECH_MODEL_NOT_LOADED.to_owned(),
+                        )));
+                    }
+                    self.ensure_model_for_kept();
                     self.emit_status_if_changed();
                 }
             }
@@ -1686,6 +1685,7 @@ fn run_audio_pump(
     let mut had_speech = false;
     let mut stream_fed_up_to = 0usize;
     let mut stream: Option<Box<dyn SttStream>> = None;
+    let mut stream_lost = false;
     let mut sent_first_sample = false;
     let mut sent_exhausted = false;
     let mut last_level_at: Option<Instant> = None;
@@ -1693,20 +1693,13 @@ fn run_audio_pump(
     let discard;
 
     loop {
+        let mut fed = Ok(());
         if stream.is_none()
+            && !stream_lost
             && let Ok(mut arrived) = stream_rx.try_recv()
         {
             if !stream_backlog.is_empty() {
-                if let Err(error) = arrived.feed(&stream_backlog) {
-                    let _ = audio.stop();
-                    let _ = engine_tx.send(EngineMsg::CaptureFailed { session, error });
-                    return CaptureOutput {
-                        audio,
-                        samples,
-                        stream: None,
-                        had_speech,
-                    };
-                }
+                fed = arrived.feed(&stream_backlog);
                 stream_backlog.clear();
             }
             stream = Some(arrived);
@@ -1734,17 +1727,10 @@ fn run_audio_pump(
                 );
                 if !gated_buf.is_empty() {
                     if let Some(s) = stream.as_mut() {
-                        if let Err(error) = s.feed(&gated_buf) {
-                            let _ = audio.stop();
-                            let _ = engine_tx.send(EngineMsg::CaptureFailed { session, error });
-                            return CaptureOutput {
-                                audio,
-                                samples,
-                                stream: None,
-                                had_speech,
-                            };
+                        if fed.is_ok() {
+                            fed = s.feed(&gated_buf);
                         }
-                    } else {
+                    } else if !stream_lost {
                         stream_backlog.extend_from_slice(&gated_buf);
                     }
                 }
@@ -1775,6 +1761,13 @@ fn run_audio_pump(
                     had_speech,
                 };
             }
+        }
+
+        if let Err(error) = fed {
+            // The recording has every sample, and goes on.
+            stream = None;
+            stream_lost = true;
+            let _ = engine_tx.send(EngineMsg::StreamLost { session, error });
         }
 
         let now = Instant::now();
@@ -1853,8 +1846,8 @@ fn run_audio_pump(
     }
 }
 
-/// Transcribes a finished capture. The second value is the audio, given back unheard when the
-/// dictation was cancelled first, so it can still go to History.
+/// Transcribes a finished capture. The second value is the audio, given back when the dictation
+/// was cancelled first and when the recognizer failed, so it can still go to History.
 fn run_transcribe_job(
     stt: Arc<Mutex<Box<dyn SttEngine>>>,
     captured: CaptureOutput,
@@ -1880,7 +1873,7 @@ fn run_transcribe_job(
         // Holding the recognizer while the stream finishes makes a key press that comes
         // meanwhile open its stream on a helper thread, instead of waiting on the engine thread.
         let _held = stt.lock();
-        return (stream.finish(), None);
+        return giving_back(stream.finish(), samples);
     }
 
     let heard = {
@@ -1890,7 +1883,8 @@ fn run_transcribe_job(
             return (Ok(empty_transcript()), None);
         }
         let Ok(mut engine) = stt.lock() else {
-            return (Err(InflectError::Stt("stt lock poisoned".to_owned())), None);
+            let poisoned = InflectError::Stt("stt lock poisoned".to_owned());
+            return (Err(poisoned), Some(samples));
         };
         if cancel_flag.load(Ordering::SeqCst) {
             None
@@ -1900,12 +1894,12 @@ fn run_transcribe_job(
                     // The recognizer stays held, as above.
                     let finished = stream.feed(trimmed).and_then(|()| stream.finish());
                     drop(engine);
-                    return (finished, None);
+                    return giving_back(finished, samples);
                 }
                 Err(InflectError::NotImplemented(_)) => {
                     Some(engine.transcribe_unless_interrupted(trimmed, opts, turn))
                 }
-                Err(err) => return (Err(err), None),
+                Err(err) => return (Err(err), Some(samples)),
             }
         } else {
             Some(engine.transcribe_unless_interrupted(trimmed, opts, turn))
@@ -1915,8 +1909,17 @@ fn run_transcribe_job(
         None => (Ok(empty_transcript()), Some(samples)),
         Some(Ok(Some(transcript))) => (Ok(transcript), None),
         Some(Ok(None)) => (Ok(empty_transcript()), Some(samples)),
-        Some(Err(err)) => (Err(err), None),
+        Some(Err(err)) => (Err(err), Some(samples)),
     }
+}
+
+/// `heard`, with the audio when it holds no transcript.
+fn giving_back(
+    heard: Result<Transcript>,
+    samples: Vec<f32>,
+) -> (Result<Transcript>, Option<Vec<f32>>) {
+    let unheard = heard.is_err().then_some(samples);
+    (heard, unheard)
 }
 
 fn empty_transcript() -> Transcript {

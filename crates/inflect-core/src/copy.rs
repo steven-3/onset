@@ -93,6 +93,22 @@ pub const MIC_CHANGED: &str = "The microphone's settings changed. Try again.";
 pub const MIC_BUSY: &str = "Another app is using the microphone. Close that app, then try again.";
 pub const MIC_FAILED: &str = "Could not open the microphone";
 
+// A dictation that ended before its words were known. The Windows bar shows only the first sentence.
+/// The recording is being turned into text and saved.
+pub const DICTATION_KEPT: &str = "Not typed: soon in the Onset menu. Your words are being saved. \
+     Open the Onset menu in a moment to copy them.";
+/// Nothing was heard, or nothing can be saved.
+pub const DICTATION_LOST: &str = "Not typed: please say it again.";
+pub const DICTATION_LOST_HISTORY_OFF: &str = "Not typed: please say it again. Onset can save \
+     words like these only while History is on.";
+pub const SPEECH_MODEL_NOT_LOADED: &str = "The speech model did not load. Try again.";
+/// The recording waits for the model.
+pub const SPEECH_MODEL_NOT_LOADED_KEPT: &str = "The speech model did not load. Your words are \
+     saved in the Onset menu as soon as it does.";
+/// Follows the words about the microphone.
+pub const MIC_WORDS_KEPT: &str = "What you said before that is being saved. Open the Onset menu in \
+     a moment to copy it.";
+
 /// A server answered, but nothing on this computer vouches for it.
 pub const NET_NOT_TRUSTED: &str = "The connection is not trusted. A security program or a wrong \
      clock on this computer may be in the way.";

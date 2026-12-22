@@ -1,5 +1,6 @@
 mod delivery;
 mod diagnostics;
+mod failure;
 mod field;
 mod history;
 mod kept;
@@ -15,6 +16,7 @@ use crate::history_store::HistoryStore;
 use crate::log::{LogEvent, LogHandle, LogMode, LogSender, ModelLoadKind, open_log_handle};
 use crate::settings_store::SettingsStore;
 use crate::vocab_store::VocabStore;
+use failure::Fault;
 use history::HistoryCmd;
 use inflect_core::{
     Activation, AppContext, AppliedStyle, AudioDevice, AudioSource, DataPaths, DiagnosticsProcess,
@@ -275,7 +277,8 @@ pub(crate) fn spawn_runtime(
         loaded_capabilities: preloaded_caps,
         observed_capabilities,
         model_load_in_flight: None,
-        speech_load_failed: false,
+        speech_loads: failure::SpeechLoads::default(),
+        told_on_failure: None,
         warmed_model_paths: HashSet::new(),
         warm_up_in_flight: HashSet::new(),
         warm_up_threads: Vec::new(),
@@ -342,7 +345,7 @@ struct EngineActor {
     pending_polish: Option<PendingPolish>,
     ahead_polish: Option<AheadPolish>,
     next_ahead_id: u64,
-    /// Cancelled dictations on their way into History.
+    /// Dictations that were cancelled or failed, on their way into History.
     kept: kept::KeptWorker,
     /// Dictations cancelled while their transcription ran, waiting for its end.
     cancelled_in_flight: HashMap<SessionId, (kept::KeptContext, u64)>,
@@ -352,9 +355,11 @@ struct EngineActor {
     loaded_capabilities: Option<ModelCapabilities>,
     observed_capabilities: HashMap<ModelId, ModelCapabilities>,
     model_load_in_flight: Option<ModelId>,
-    /// The last speech model load failed. Cancelled audio waits for the next load that a
-    /// dictation or a model pick starts, so a broken model is not loaded again and again.
-    speech_load_failed: bool,
+    /// Audio that waits for a model starts one more load after one that failed, then waits for
+    /// one that a dictation or a model pick starts, so a broken model is not loaded for ever.
+    speech_loads: failure::SpeechLoads,
+    /// What the user reads about the failure being handled, in place of the error itself.
+    told_on_failure: Option<InflectError>,
     warmed_model_paths: HashSet<PathBuf>,
     warm_up_in_flight: HashSet<PathBuf>,
     warm_up_threads: Vec<JoinHandle<()>>,
@@ -843,7 +848,16 @@ impl EngineActor {
                 self.handle_ahead_polish_done(session, ahead_id, result);
             }
             EngineMsg::CaptureFailed { session, error } => {
-                self.apply_session_event(SessionEvent::Failed { session, error });
+                self.fail_dictation(session, Fault::Capture, error, None);
+            }
+            EngineMsg::StreamLost { session, error } => {
+                self.log_observer_error(&error);
+                if matches!(self.session, SessionState::Recording { session: s, .. } if s == session)
+                {
+                    // Starts the helper again when it died. The whole recording is transcribed
+                    // once the key is released.
+                    self.execute_warm_model();
+                }
             }
             EngineMsg::AudioSourceExhausted { session, at_ms } => {
                 if self.session.session_id() == Some(session) {
@@ -877,11 +891,11 @@ impl EngineActor {
                     self.cancelled_transcript_done(session, result, unheard);
                     return LoopControl::Continue;
                 }
-                let result = match unheard {
-                    None => result,
-                    Some(_) => Err(InflectError::Stt(
+                let result = match (&unheard, result) {
+                    (Some(_), Ok(_)) => Err(InflectError::Stt(
                         "transcription was interrupted".to_owned(),
                     )),
+                    (_, result) => result,
                 };
                 match result {
                     Ok(transcript) => {
@@ -891,7 +905,7 @@ impl EngineActor {
                         });
                     }
                     Err(error) => {
-                        self.apply_session_event(SessionEvent::Failed { session, error });
+                        self.fail_dictation(session, Fault::Recognizer, error, unheard);
                     }
                 }
             }
@@ -962,6 +976,7 @@ impl EngineActor {
                     Some(load_ms),
                 );
                 self.loaded_model = Some(model_id.clone());
+                self.speech_loads.succeeded();
                 self.kept.set_model(Some(model_id.clone()));
                 self.loaded_capabilities = Some(capabilities);
                 self.observed_capabilities.insert(model_id, capabilities);
@@ -1261,7 +1276,8 @@ impl EngineActor {
                 }
                 SessionNotification::Failed { session, error } => {
                     self.record_dictation_failed(session, &error, failed_ctx.take());
-                    self.emit_observer(ObserverEvent::Error(error));
+                    let told = self.told_on_failure.take().unwrap_or(error);
+                    self.emit_observer(ObserverEvent::Error(told));
                 }
             },
         }

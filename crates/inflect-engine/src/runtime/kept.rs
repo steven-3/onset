@@ -1,8 +1,9 @@
-//! Cancelled dictations on their way into History.
+//! Dictations that were cancelled or failed, on their way into History.
 //!
-//! A cancel ends the dictation for the user at once. What it had produced is finished on the
-//! `inflect-kept` thread, without a language model: audio is transcribed, and the built-in
-//! clean-up turns the transcript into the text that is kept.
+//! A cancel ends the dictation for the user at once, and so does a speech helper that fails, a
+//! model that does not load or a microphone that goes away (`failure.rs`). What it had produced
+//! is finished on the `inflect-kept` thread, without a language model: audio is transcribed, and
+//! the built-in clean-up turns the transcript into the text that is kept. Nothing is pasted.
 //!
 //! The recognizer belongs to the dictation in progress. Audio waits while a dictation runs and
 //! while no speech model is loaded. A pass on it is started in a turn of the recognizer's
@@ -49,20 +50,22 @@ const QUIT_BUDGET: Duration = Duration::from_secs(3);
 const FIELD_LOOK_WAIT: Duration = Duration::from_millis(500);
 const SAMPLE_RATE: u64 = 16_000;
 
-/// What the cancelled dictation was, when it was cancelled.
+/// What the dictation was, when it was cancelled or failed.
 pub(super) struct KeptContext {
     pub(super) mode: Mode,
     /// The model that heard the dictation. Audio transcribed later names the model that did it.
     pub(super) model: ModelId,
     pub(super) app: Option<AppContext>,
     pub(super) style: Option<AppliedStyle>,
-    pub(super) cancelled_at_ms: u64,
+    pub(super) ended_at_ms: u64,
+    /// What History says happened to the words.
+    pub(super) status: HistoryStatus,
     pub(super) timings: Timings,
     pub(super) matcher: Arc<VocabMatcher>,
-    /// The smart formatting setting when the dictation was cancelled.
+    /// The smart formatting setting when the dictation ended.
     pub(super) smart_formatting: bool,
     pub(super) opts: SttOptions,
-    /// The looks at the field the words were meant for, the one at the cancel included.
+    /// The looks at the field the words were meant for, the one at the end included.
     pub(super) field: Arc<SecureField>,
 }
 
@@ -170,7 +173,7 @@ impl KeptWorker {
         })
     }
 
-    /// Queues what a cancelled dictation produced. Audio past the bounds pushes out the oldest.
+    /// Queues what a dictation produced. Audio past the bounds pushes out the oldest.
     pub(super) fn keep(&self, context: KeptContext, text: KeptText) {
         let mut state = self.shared.lock();
         if state.quitting {
@@ -547,7 +550,7 @@ fn entry(
     let sensitive = context.field.seen_by(Instant::now() + FIELD_LOOK_WAIT);
     Heard::Kept(HistoryEntry {
         id: HistoryId::new(next_unique_id("hist")),
-        created_at: context.cancelled_at_ms,
+        created_at: context.ended_at_ms,
         raw_text,
         final_text,
         mode: context.mode.id,
@@ -558,7 +561,7 @@ fn entry(
             stt_ms: context.timings.stt_ms.or(stt_ms),
             ..context.timings
         },
-        status: HistoryStatus::Cancelled,
+        status: context.status,
         sensitive,
         style: context.style,
     })
@@ -612,14 +615,15 @@ impl super::EngineActor {
         self.kept.keep(context, text);
     }
 
-    fn kept_context(&self, session: SessionId, timings: Timings) -> KeptContext {
+    pub(super) fn kept_context(&self, session: SessionId, timings: Timings) -> KeptContext {
         let context = self.session_context(session);
         KeptContext {
             mode: context.mode,
             model: context.model,
             app: context.app,
             style: context.style,
-            cancelled_at_ms: epoch_ms(),
+            ended_at_ms: epoch_ms(),
+            status: HistoryStatus::Cancelled,
             timings,
             matcher: self.vocab_matcher.clone(),
             smart_formatting: self.settings.smart_formatting,
@@ -664,17 +668,24 @@ impl super::EngineActor {
         } else {
             self.loaded_model = None;
             self.loaded_capabilities = None;
-            self.ensure_model_for_kept();
+            if self.session == SessionState::Idle {
+                self.ensure_model_for_kept();
+            } else if matches!(self.session, SessionState::Recording { .. })
+                || self.pending_transcribe.is_some()
+            {
+                // The dictation that took the recognizer back needs it.
+                self.execute_warm_model();
+            }
         }
     }
 
     /// Loads the speech model for audio that waits for one, once the engine is idle. Audio no
-    /// installed model can transcribe is given up. After a load that failed, the audio waits
-    /// for the next load something else starts.
+    /// installed model can transcribe is given up. After a load that failed it starts one
+    /// more, then the audio waits for the next load something else starts.
     pub(super) fn ensure_model_for_kept(&mut self) {
         if self.session != SessionState::Idle
             || self.model_load_in_flight.is_some()
-            || self.speech_load_failed
+            || !self.speech_loads.may_try_for_kept()
             || !self.kept.needs_model()
         {
             return;
@@ -690,7 +701,10 @@ impl super::EngineActor {
                 .map(|installed| installed.spec.id)
         });
         match target.and_then(|id| self.models.find_installed(&id).ok().flatten()) {
-            Some(installed) => self.start_model_load(installed.spec.id, installed.path),
+            Some(installed) => {
+                self.start_model_load(installed.spec.id, installed.path);
+                self.speech_loads.for_kept = true;
+            }
             None => self.kept.drop_audio("model_unavailable"),
         }
     }

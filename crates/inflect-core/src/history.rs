@@ -42,7 +42,7 @@ pub enum HistoryStatus {
     /// Pasted into the app, or left on the clipboard as the settings asked.
     #[default]
     Delivered,
-    /// The text was ready and never reached the app.
+    /// The text never reached the app.
     NotPasted(NotPastedReason),
     /// The user cancelled the dictation. Its text was never pasted or copied.
     Cancelled,
@@ -51,7 +51,8 @@ pub enum HistoryStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NotPastedReason {
-    /// Pasting failed, and so did leaving the text on the clipboard.
+    /// The text never reached the app or the clipboard. Pasting and copying failed, or the
+    /// dictation did, and its recording was turned into text afterwards.
     DeliveryFailed,
     /// The focused field takes passwords, so nothing was pasted into it.
     SecureField,

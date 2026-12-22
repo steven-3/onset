@@ -8,7 +8,7 @@ use inflect_core::{
     PasteBehavior, PermissionKind, PermissionState, Permissions, PolishBackend, ProviderConfig,
     ProviderId, ProviderKind, RecordingTrigger, Result, SecretRef, SecretStore, SttEngine,
     SttInterrupt, SttOptions, SttStream, Style, StyleChoice, TextInjector, Transcript, VocabEntry,
-    VocabId, VocabSource, WarmPolicy,
+    VocabId, VocabSource, WarmPolicy, copy,
 };
 use inflect_engine::{
     ClassificationConfidence, ClassificationKind, ConnectionVerdict, DiskUsage, DownloadCancel,
@@ -92,6 +92,8 @@ struct FakeAudioControl {
     start_count: Arc<AtomicUsize>,
     stop_count: Arc<AtomicUsize>,
     is_capturing: Arc<AtomicBool>,
+    /// The microphone goes away once the queued audio is read.
+    lost: Arc<AtomicBool>,
 }
 
 impl FakeAudioControl {
@@ -111,6 +113,7 @@ impl FakeAudioControl {
             start_count: Arc::new(AtomicUsize::new(0)),
             stop_count: Arc::new(AtomicUsize::new(0)),
             is_capturing: Arc::new(AtomicBool::new(false)),
+            lost: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -139,6 +142,8 @@ impl AudioSource for FakeAudioSource {
             let n = chunk.len();
             out.extend(chunk);
             Ok(n)
+        } else if self.ctrl.lost.swap(false, Ordering::SeqCst) {
+            Err(InflectError::Audio(copy::MIC_DISCONNECTED.to_owned()))
         } else {
             Ok(0)
         }
@@ -214,6 +219,17 @@ struct FakeSttControl {
     /// Whether the model is sent audio while the key is held. Whisper is not.
     streams: Arc<AtomicBool>,
     load_error: Arc<Mutex<Option<InflectError>>>,
+    /// Loads started, those that failed included.
+    load_attempts: Arc<AtomicUsize>,
+    /// How many of the next loads fail.
+    failing_loads: Arc<AtomicUsize>,
+    /// How many of the next passes and stream ends fail, and whether the helper outlives that.
+    failing_passes: Arc<AtomicUsize>,
+    survives: Arc<AtomicBool>,
+    /// A pass that is interrupted ends its helper, as one that hangs does.
+    dies_interrupted: Arc<AtomicBool>,
+    /// The next audio sent to a stream finds the helper dead.
+    dies_while_fed: Arc<AtomicBool>,
     unloaded: Arc<Mutex<Option<mpsc::Sender<()>>>>,
     /// The model file loaded, and the one each pass ran on.
     loaded_path: Arc<Mutex<Option<PathBuf>>>,
@@ -336,6 +352,12 @@ impl FakeSttControl {
             abandoned_streams: Arc::new(AtomicUsize::new(0)),
             streams: Arc::new(AtomicBool::new(true)),
             load_error: Arc::new(Mutex::new(None)),
+            load_attempts: Arc::new(AtomicUsize::new(0)),
+            failing_loads: Arc::new(AtomicUsize::new(0)),
+            failing_passes: Arc::new(AtomicUsize::new(0)),
+            survives: Arc::new(AtomicBool::new(false)),
+            dies_interrupted: Arc::new(AtomicBool::new(false)),
+            dies_while_fed: Arc::new(AtomicBool::new(false)),
             unloaded: Arc::new(Mutex::new(None)),
             loaded_path: Arc::new(Mutex::new(None)),
             pass_paths: Arc::new(Mutex::new(Vec::new())),
@@ -365,6 +387,17 @@ impl FakeSttControl {
             )
     }
 
+    /// A helper that times out or dies is gone after it, as the real one is.
+    fn fail_if_asked(&self) -> Result<()> {
+        if !take_one(&self.failing_passes) {
+            return Ok(());
+        }
+        if !self.survives.load(Ordering::SeqCst) {
+            self.loaded.store(false, Ordering::SeqCst);
+        }
+        Err(InflectError::Stt(HELPER_TIMED_OUT.to_owned()))
+    }
+
     fn build(&self) -> Box<dyn SttEngine> {
         Box::new(FakeSttEngine { ctrl: self.clone() })
     }
@@ -391,6 +424,14 @@ impl FakeSttControl {
     }
 }
 
+const HELPER_TIMED_OUT: &str = "STT worker timed out after 30000 ms during stream_finish";
+
+/// Counts one off `left`. `false` when none was left.
+fn take_one(left: &AtomicUsize) -> bool {
+    left.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+        .is_ok()
+}
+
 struct FakeSttEngine {
     ctrl: FakeSttControl,
 }
@@ -412,6 +453,10 @@ impl Drop for FakeSttStream {
 
 impl SttStream for FakeSttStream {
     fn feed(&mut self, audio: &[f32]) -> Result<()> {
+        if self.ctrl.dies_while_fed.swap(false, Ordering::SeqCst) {
+            self.ctrl.loaded.store(false, Ordering::SeqCst);
+            return Err(InflectError::Stt("STT worker exited".to_owned()));
+        }
         self.fed += audio.len();
         self.loudness = self.loudness.max(peak(audio));
         self.ctrl
@@ -439,6 +484,7 @@ impl SttStream for FakeSttStream {
         if let Some(gate) = self.ctrl.finish_gate.lock().unwrap().clone() {
             gate.wait();
         }
+        self.ctrl.fail_if_asked()?;
         self.ctrl.fed_sample_counts.lock().unwrap().push(self.fed);
         let text = self.ctrl.text_heard(self.loudness);
         Ok(Transcript {
@@ -453,6 +499,7 @@ impl SttStream for FakeSttStream {
 
 impl SttEngine for FakeSttEngine {
     fn load(&mut self, model_path: &Path) -> Result<()> {
+        self.ctrl.load_attempts.fetch_add(1, Ordering::SeqCst);
         if let Some(tx) = self.ctrl.load_started.lock().unwrap().take() {
             let _ = tx.send(());
         }
@@ -462,6 +509,12 @@ impl SttEngine for FakeSttEngine {
         if let Some(err) = self.ctrl.load_error.lock().unwrap().clone() {
             self.ctrl.loaded.store(false, Ordering::SeqCst);
             return Err(err);
+        }
+        if take_one(&self.ctrl.failing_loads) {
+            self.ctrl.loaded.store(false, Ordering::SeqCst);
+            return Err(InflectError::Stt(
+                "STT worker timed out during load".to_owned(),
+            ));
         }
         self.ctrl.load_count.fetch_add(1, Ordering::SeqCst);
         *self.ctrl.loaded_path.lock().unwrap() = Some(model_path.to_path_buf());
@@ -498,6 +551,7 @@ impl SttEngine for FakeSttEngine {
         if let Some(gate) = self.ctrl.finish_gate.lock().unwrap().clone() {
             gate.wait();
         }
+        self.ctrl.fail_if_asked()?;
         self.ctrl
             .fed_sample_counts
             .lock()
@@ -560,6 +614,10 @@ impl SttEngine for FakeSttEngine {
             self.ctrl.pass_paths.lock().unwrap().push(path);
         }
         if !self.ctrl.turns.pass(turn) {
+            if self.ctrl.dies_interrupted.load(Ordering::SeqCst) {
+                self.ctrl.loaded.store(false, Ordering::SeqCst);
+                return Err(InflectError::Stt("STT worker did not end".to_owned()));
+            }
             return Ok(None);
         }
         self.transcribe(audio, opts).map(Some)
@@ -2010,10 +2068,11 @@ fn cancelled_audio_waits_through_a_failed_model_load_for_the_next_one() {
         e,
         ObservedEvent::Error(_)
     )));
-    // The engine does not try the load again on its own.
-    let loads = rig.stt.load_count.load(Ordering::SeqCst);
+    // The engine tries the load once more on its own, and not again after that.
     std::thread::sleep(Duration::from_millis(200));
-    assert_eq!(rig.stt.load_count.load(Ordering::SeqCst), loads);
+    assert_eq!(rig.stt.load_attempts.load(Ordering::SeqCst), 2);
+    assert_eq!(rig.stt.load_count.load(Ordering::SeqCst), 0);
+    assert_eq!(count(&rig, |e| matches!(e, ObservedEvent::Error(_))), 1);
 
     // The next dictation loads the model, and the cancelled audio is kept after it.
     *rig.stt.load_error.lock().unwrap() = None;
@@ -2028,6 +2087,317 @@ fn cancelled_audio_waits_through_a_failed_model_load_for_the_next_one() {
     let log = rig.log();
     assert!(!log.contains("event=history.kept_audio_dropped"), "{log}");
     assert!(!log.contains("words with no model"));
+}
+
+// A dictation that fails keeps its recording. Failure modes covered:
+// 1. The helper times out, dies or answers with an error at the end: the words are gone.
+// 2. The saved words are pasted later, into whatever is focused then.
+// 3. A load fails, or the microphone goes away, and what was said is gone.
+// 4. The helper dies while the key is held, and the rest of the sentence is not recorded.
+// 5. A recording that always fails is tried for ever, or holds up the next dictation.
+// 6. The message shows the helper's own words.
+
+fn saved_unpasted(rig: &Rig, final_text: &str) -> bool {
+    wait_count(rig, 1, |e| {
+        matches!(e, ObservedEvent::Saved(h) if h.final_text == final_text
+            && h.status == HistoryStatus::NotPasted(NotPastedReason::DeliveryFailed))
+    })
+}
+
+fn errors(rig: &Rig) -> Vec<InflectError> {
+    let events = rig.observer.events.lock().unwrap();
+    events
+        .iter()
+        .filter_map(|e| match e {
+            ObservedEvent::Error(error) => Some(error.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn wait_error(rig: &Rig) -> InflectError {
+    assert!(
+        wait_count(rig, 1, |e| matches!(e, ObservedEvent::Error(_))),
+        "no error was shown"
+    );
+    errors(rig).remove(0)
+}
+
+fn nothing_was_pasted_or_copied(rig: &Rig) -> bool {
+    rig.injector.pasted.lock().unwrap().is_empty()
+        && rig.injector.clipboard.lock().unwrap().is_none()
+}
+
+/// Holds the key while `audio` is captured and releases it.
+fn speak(rig: &Rig, audio: Vec<f32>) {
+    let levels = count(rig, is_level);
+    rig.audio.push_chunk(audio);
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(rig, levels + 1, is_level));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+}
+
+#[test]
+fn a_helper_that_fails_at_the_end_loses_no_words_and_pastes_none_later() {
+    for (streams, survives) in [(true, false), (true, true), (false, false)] {
+        let rig = Rig::logged("fails-at-end", "unheard");
+        rig.stt.streams.store(streams, Ordering::SeqCst);
+        rig.stt.streaming.store(streams, Ordering::SeqCst);
+        rig.stt.survives.store(survives, Ordering::SeqCst);
+        rig.stt.say(0.3, "um call the bank");
+        rig.stt.say(0.4, "um the next one");
+        rig.stt.failing_passes.store(1, Ordering::SeqCst);
+
+        speak(&rig, voice(3_200, 0.3));
+        assert_eq!(
+            wait_error(&rig),
+            InflectError::Stt(copy::DICTATION_KEPT.to_owned())
+        );
+        assert!(
+            saved_unpasted(&rig, "Call the bank"),
+            "streams {streams}, survives {survives}: the words were lost"
+        );
+        assert!(nothing_was_pasted_or_copied(&rig));
+
+        dictate(&rig, voice(3_200, 0.4), "The next one");
+        assert_eq!(
+            rig.injector.pasted.lock().unwrap().as_slice(),
+            ["The next one"]
+        );
+        assert_eq!(errors(&rig).len(), 1);
+        rig.engine.shutdown().unwrap();
+        // The log has the reason, and none of the words.
+        let log = rig.log();
+        assert!(log.contains("timed out after 30000 ms"), "{log}");
+        assert!(!log.contains("call the bank"));
+    }
+}
+
+#[test]
+fn the_next_dictation_does_not_wait_for_the_words_of_one_that_failed() {
+    let rig = Rig::new("fails-then-next", "unheard");
+    rig.stt.survives.store(true, Ordering::SeqCst);
+    rig.stt.say(0.3, "um the lost one");
+    rig.stt.say(0.4, "um the next one");
+    rig.stt.failing_passes.store(1, Ordering::SeqCst);
+    rig.stt.turns.hold();
+    speak(&rig, voice(3_200, 0.3));
+    wait_error(&rig);
+    assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
+
+    dictate(&rig, voice(3_200, 0.4), "The next one");
+    assert_eq!(count(&rig, is_saved), 0);
+    rig.stt.turns.let_go();
+    assert!(saved_unpasted(&rig, "The lost one"));
+}
+
+#[test]
+fn words_said_while_the_model_did_not_load_are_saved_once_it_does() {
+    // Released before the load ended, and still held.
+    for released in [true, false] {
+        let rig = Rig::new("load-fails-once", "unheard");
+        rig.stt.say(0.3, "um remember the milk");
+        let load_gate = Gate::closed();
+        *rig.stt.load_gate.lock().unwrap() = Some(load_gate.clone());
+        rig.stt.unload_models_for_test(&rig.engine);
+        rig.stt.failing_loads.store(1, Ordering::SeqCst);
+
+        rig.audio.push_chunk(voice(3_200, 0.3));
+        rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+        assert!(wait_count(&rig, 1, is_level));
+        if released {
+            rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+            assert!(wait_count(&rig, 1, |e| matches!(
+                e,
+                ObservedEvent::Status(EngineStatus::Transcribing)
+            )));
+        }
+        load_gate.open();
+        assert_eq!(
+            wait_error(&rig),
+            InflectError::Stt(copy::SPEECH_MODEL_NOT_LOADED_KEPT.to_owned())
+        );
+        assert!(saved_unpasted(&rig, "Remember the milk"), "{released}");
+        assert!(nothing_was_pasted_or_copied(&rig));
+        assert_eq!(errors(&rig).len(), 1);
+    }
+}
+
+#[test]
+fn a_model_that_keeps_failing_to_load_is_tried_once_more_and_then_left_until_the_next_key_press() {
+    let rig = Rig::new("load-fails-always", "unheard");
+    rig.stt.say(0.3, "um the first words");
+    rig.stt.say(0.4, "um the later words");
+    rig.stt.unload_models_for_test(&rig.engine);
+    let before = rig.stt.load_attempts.load(Ordering::SeqCst);
+    rig.stt.failing_loads.store(2, Ordering::SeqCst);
+    let load_gate = Gate::closed();
+    *rig.stt.load_gate.lock().unwrap() = Some(load_gate.clone());
+    speak(&rig, voice(3_200, 0.3));
+    load_gate.open();
+    wait_error(&rig);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(rig.stt.load_attempts.load(Ordering::SeqCst), before + 2);
+    assert_eq!(errors(&rig).len(), 1);
+
+    dictate(&rig, voice(3_200, 0.4), "The later words");
+    assert!(saved_unpasted(&rig, "The first words"));
+}
+
+#[test]
+fn words_said_before_the_microphone_went_away_are_saved() {
+    let rig = Rig::new("mic-lost", "unheard");
+    rig.stt.say(0.3, "um half a sentence");
+    rig.audio.push_chunk(voice(3_200, 0.3));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.audio.lost.store(true, Ordering::SeqCst);
+
+    let InflectError::Audio(shown) = wait_error(&rig) else {
+        panic!("{:?}", errors(&rig));
+    };
+    assert_eq!(
+        shown,
+        format!("{} {}", copy::MIC_DISCONNECTED, copy::MIC_WORDS_KEPT)
+    );
+    assert!(saved_unpasted(&rig, "Half a sentence"));
+    assert!(nothing_was_pasted_or_copied(&rig));
+}
+
+#[test]
+fn a_microphone_that_went_away_before_anything_was_said_keeps_nothing() {
+    let rig = Rig::new("mic-lost-silent", "unheard");
+    rig.audio.push_chunk(silence_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.audio.lost.store(true, Ordering::SeqCst);
+    assert_eq!(
+        wait_error(&rig),
+        InflectError::Audio(copy::MIC_DISCONNECTED.to_owned())
+    );
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(count(&rig, is_saved), 0);
+}
+
+#[test]
+fn a_recording_that_always_fails_is_given_up_after_two_more_tries() {
+    let rig = Rig::logged("fails-always", "unheard");
+    rig.stt.say(0.4, "um still fine");
+    rig.stt.failing_passes.store(3, Ordering::SeqCst);
+    speak(&rig, voice(3_200, 0.3));
+    wait_error(&rig);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !rig.log().contains("reason=transcription_failed") {
+        assert!(Instant::now() < deadline, "{}", rig.log());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(rig.stt.failing_passes.load(Ordering::SeqCst), 0);
+
+    dictate(&rig, voice(3_200, 0.4), "Still fine");
+    assert_eq!(rig.stt.transcribed.lock().unwrap().len(), 1);
+    assert_eq!(count(&rig, is_saved), 0);
+    assert_eq!(errors(&rig).len(), 1);
+}
+
+#[test]
+fn a_helper_that_dies_while_the_key_is_held_does_not_cut_the_recording_short() {
+    let rig = Rig::new("dies-while-held", "um the whole sentence");
+    let recorded = 3_200 + 6_400;
+    rig.audio.push_chunk(voice(3_200, 0.3));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.stt.dies_while_fed.store(true, Ordering::SeqCst);
+    rig.audio.push_chunk(voice(6_400, 0.3));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while rig.stt.load_count.load(Ordering::SeqCst) < 2 {
+        assert!(
+            Instant::now() < deadline,
+            "the helper was not started again"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| {
+        matches!(e, ObservedEvent::Finished(h) if h.final_text == "The whole sentence")
+    }));
+    assert!(errors(&rig).is_empty());
+    assert_eq!(
+        rig.stt.fed_sample_counts.lock().unwrap().as_slice(),
+        [recorded]
+    );
+}
+
+#[test]
+fn a_dictation_gets_a_new_helper_when_the_old_one_hung_on_words_kept_earlier() {
+    let rig = Rig::new("hung-on-kept", "unheard");
+    rig.stt.say(0.3, "um the kept words");
+    rig.stt.say(0.4, "um the new words");
+    rig.stt.turns.hold();
+    rig.stt.dies_interrupted.store(true, Ordering::SeqCst);
+    rig.audio.push_chunk(voice(3_200, 0.3));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.engine.cancel_dictation().unwrap();
+    assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
+
+    let levels = count(&rig, is_level);
+    rig.audio.push_chunk(voice(3_200, 0.4));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, levels + 1, is_level));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while rig.stt.load_count.load(Ordering::SeqCst) < 2 {
+        assert!(
+            Instant::now() < deadline,
+            "the helper was not started again"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| {
+        matches!(e, ObservedEvent::Finished(h) if h.final_text == "The new words")
+    }));
+    rig.stt.turns.let_go();
+    assert!(saved_cancelled(&rig, "The kept words"));
+    assert!(errors(&rig).is_empty());
+}
+
+#[test]
+fn a_failed_dictation_with_history_off_keeps_nothing_and_says_so() {
+    let rig = Rig::new("fails-history-off", "unheard");
+    let mut settings = rig.engine.settings();
+    settings.history.enabled = false;
+    rig.engine.update_settings(settings).unwrap();
+    rig.stt.failing_passes.store(1, Ordering::SeqCst);
+    speak(&rig, voice(3_200, 0.3));
+    assert_eq!(
+        wait_error(&rig),
+        InflectError::Stt(copy::DICTATION_LOST_HISTORY_OFF.to_owned())
+    );
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(count(&rig, is_saved), 0);
+    assert!(nothing_was_pasted_or_copied(&rig));
+}
+
+#[test]
+fn a_failed_dictation_into_a_password_field_is_saved_as_one() {
+    // The helper fails after release, and the microphone goes away before it.
+    for at_the_end in [true, false] {
+        let rig = Rig::new("fails-password", "unheard");
+        rig.stt.say(0.3, "um the secret words");
+        rig.front_app.set_secure(true);
+        if at_the_end {
+            rig.stt.failing_passes.store(1, Ordering::SeqCst);
+            speak(&rig, voice(3_200, 0.3));
+        } else {
+            rig.audio.push_chunk(voice(3_200, 0.3));
+            rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+            assert!(wait_count(&rig, 1, is_level));
+            rig.audio.lost.store(true, Ordering::SeqCst);
+        }
+        assert!(saved_unpasted(&rig, "The secret words"));
+        assert!(rig.engine.history().unwrap()[0].sensitive);
+        assert!(nothing_was_pasted_or_copied(&rig));
+    }
 }
 
 #[test]

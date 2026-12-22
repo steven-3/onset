@@ -42,6 +42,10 @@ pub struct WorkerConfig {
     pub warm_up_timeout: Duration,
     /// Grace period for clean exit after sending `Shutdown` before killing the helper.
     pub shutdown_grace: Duration,
+    /// How long the helper may take to end a pass it was told to end. One that takes longer hangs.
+    /// It is ended, and the dictation that waits for the recognizer gets a new one. Whisper's
+    /// encoder ends only when it is done, which takes seconds on a slow computer.
+    pub interrupt_grace: Duration,
     /// Maximum binary frame payload length in bytes.
     pub max_frame_bytes: usize,
     /// Forward helper stderr to this process's stderr instead of `/dev/null`.
@@ -57,6 +61,7 @@ impl Default for WorkerConfig {
             request_timeout: Duration::from_secs(30),
             warm_up_timeout: Duration::from_secs(60),
             shutdown_grace: Duration::from_secs(2),
+            interrupt_grace: Duration::from_secs(10),
             max_frame_bytes: DEFAULT_MAX_FRAME_BYTES,
             inherit_stderr: false,
         }
@@ -348,7 +353,17 @@ impl LiveWorker {
 
     /// The next answer, an error from the helper included.
     fn recv_answer(&mut self, timeout: Duration, op: &str) -> Result<Response> {
-        match self.rx.recv_timeout(timeout) {
+        let answer = self.rx.recv_timeout(timeout);
+        self.answer(answer, timeout, op)
+    }
+
+    fn answer(
+        &self,
+        answer: std::result::Result<WireMessage, RecvTimeoutError>,
+        timeout: Duration,
+        op: &str,
+    ) -> Result<Response> {
+        match answer {
             Ok(Ok(Some(resp))) => Ok(resp),
             Ok(Ok(None)) | Err(RecvTimeoutError::Disconnected) => {
                 let status = self.try_wait_exit_status_briefly();
@@ -365,6 +380,41 @@ impl LiveWorker {
                 "STT worker timed out after {} ms during {op}",
                 timeout.as_millis()
             ))),
+        }
+    }
+
+    /// The answer to `TranscribeFinish`. Once `ended` says the pass was interrupted, the helper
+    /// has `grace` left to give it.
+    fn recv_transcript(
+        &mut self,
+        timeout: Duration,
+        grace: Duration,
+        ended: impl Fn() -> bool,
+    ) -> Result<Response> {
+        const OP: &str = "transcribe_finish";
+        let mut deadline = Instant::now() + timeout;
+        let mut interrupted = false;
+        loop {
+            if !interrupted && ended() {
+                interrupted = true;
+                deadline = deadline.min(Instant::now() + grace);
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(InflectError::Stt(if interrupted {
+                    "STT worker did not end an interrupted pass".to_owned()
+                } else {
+                    format!(
+                        "STT worker timed out after {} ms during {OP}",
+                        timeout.as_millis()
+                    )
+                }));
+            }
+            // An answer ends the wait at once. Only an interruption is noticed this late.
+            match self.rx.recv_timeout(left.min(INTERRUPT_POLL)) {
+                Err(RecvTimeoutError::Timeout) => {}
+                answer => return self.answer(answer, timeout, OP),
+            }
         }
     }
 
@@ -786,6 +836,7 @@ impl ProxySttEngine {
         let ended = || turn.is_some_and(|turn| self.interrupt.ended(turn));
 
         let timeout = self.config.request_timeout;
+        let grace = self.config.interrupt_grace;
         let result = (|| -> Result<Option<Transcript>> {
             worker.send(&Request::TranscribeBegin { opts: opts.clone() })?;
             expect_ack(worker.recv(timeout, "transcribe_begin")?, "TranscribeBegin")?;
@@ -802,7 +853,7 @@ impl ProxySttEngine {
             }
 
             worker.send(&Request::TranscribeFinish)?;
-            match worker.recv_answer(timeout, "transcribe_finish")? {
+            match worker.recv_transcript(timeout, grace, ended)? {
                 Response::Transcript(tx) => Ok(Some(tx)),
                 Response::Error(WireError {
                     kind: WireErrorKind::Interrupted,
@@ -996,6 +1047,9 @@ const EXIT_STATUS_WAIT: Duration = if cfg!(windows) {
 } else {
     Duration::ZERO
 };
+
+/// How often a pass looks whether it was interrupted.
+const INTERRUPT_POLL: Duration = Duration::from_millis(100);
 
 /// Reads the exit status with `try_wait` until it is known or `wait` has passed. A zero wait
 /// reads it once.

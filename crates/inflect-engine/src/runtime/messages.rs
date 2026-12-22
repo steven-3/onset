@@ -292,6 +292,11 @@ pub(crate) enum EngineMsg {
         session: SessionId,
         error: InflectError,
     },
+    /// The recognizer stream broke while the key is held. The recording goes on without it.
+    StreamLost {
+        session: SessionId,
+        error: InflectError,
+    },
     AudioSourceExhausted {
         session: SessionId,
         at_ms: u64,
