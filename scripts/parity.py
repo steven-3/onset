@@ -43,6 +43,14 @@ def parse_described_settings(src: str) -> list[str]:
     return re.findall(r'SettingDescriptor\s*\{\s*id:\s*"([^"]+)"', block)
 
 
+def parse_iphone_settings(src: str) -> list[str]:
+    """The settings only the iPhone has. `Settings` has no field for them."""
+    match = re.search(r"pub const IOS_SETTINGS: &\[IosSetting\] = &\[(.*?)\n\];", src, re.DOTALL)
+    if not match:
+        raise ValueError("could not find `pub const IOS_SETTINGS` in settings_schema.rs")
+    return re.findall(r'id:\s*"([^"]+)"', match.group(1))
+
+
 def parse_built_in_modes(src: str) -> list[str]:
     match = re.search(r"pub enum ModeKind\s*\{(.*?)\n\}", src, re.DOTALL)
     if not match:
@@ -176,7 +184,8 @@ def validate(data: dict, parity_md_path: pathlib.Path, check_freshness: bool) ->
         covered_modes.update(feat.get("modes", []))
         covered_style_groups.update(feat.get("style_groups", []))
 
-    expected_settings = set(parse_described_settings(SETTINGS_SCHEMA_RS.read_text(encoding="utf-8")))
+    schema = SETTINGS_SCHEMA_RS.read_text(encoding="utf-8")
+    expected_settings = set(parse_described_settings(schema) + parse_iphone_settings(schema))
     expected_modes = set(parse_built_in_modes(MODE_RS.read_text(encoding="utf-8")))
     expected_style_groups = set(parse_style_groups(STYLE_RS.read_text(encoding="utf-8")))
 

@@ -2,9 +2,10 @@
 //! words. Speech, the microphone and the text field belong to iOS, so nothing here opens a file,
 //! a thread or a socket, and a keyboard extension can afford to link it.
 
-use inflect_core::copy::{mode_example, mode_summary};
+use inflect_core::copy::{self, mode_example, mode_summary};
 use inflect_core::{
-    Mode, ModeId, ModeKind, PolishBackend, Transcript, VocabEntry, VocabId, VocabSource,
+    IOS_SETTINGS, Mode, ModeId, ModeKind, PolishBackend, SettingPlatform, Transcript, VocabEntry,
+    VocabId, VocabSource, setting_descriptors,
 };
 use inflect_text::{
     Formatting, VocabMatcher, accept_model_output, build_mode_prompt, extract_correction,
@@ -51,6 +52,59 @@ pub struct RewriteRequest {
 pub struct Correction {
     pub heard: String,
     pub term: String,
+}
+
+/// What the iPhone's Settings call a setting, and the line under it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SettingLabel {
+    pub id: String,
+    pub label: String,
+    pub help: String,
+}
+
+/// The words every Onset app says the same way.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SharedWords {
+    pub listening: String,
+    pub rewriting: String,
+    pub text_inserted: String,
+    pub copied_to_clipboard: String,
+    pub not_pasted: String,
+    pub cancelled: String,
+    pub history_off: String,
+    pub history_empty: String,
+}
+
+/// The settings the iPhone has: first those it shares with the desktop, then its own.
+#[uniffi::export]
+pub fn setting_labels() -> Vec<SettingLabel> {
+    let shared = setting_descriptors()
+        .into_iter()
+        .filter(|desc| desc.platforms.contains(&SettingPlatform::Ios))
+        .map(|desc| (desc.id, desc.label, desc.help_on(SettingPlatform::Ios)));
+    let own = IOS_SETTINGS.iter().map(|own| (own.id, own.label, own.help));
+    shared
+        .chain(own)
+        .map(|(id, label, help)| SettingLabel {
+            id: id.to_owned(),
+            label: label.to_owned(),
+            help: help.to_owned(),
+        })
+        .collect()
+}
+
+#[uniffi::export]
+pub fn words() -> SharedWords {
+    SharedWords {
+        listening: copy::STATUS_LISTENING_ELLIPSIS.to_owned(),
+        rewriting: copy::STATUS_REWRITING.to_owned(),
+        text_inserted: copy::CONFIRM_TEXT_INSERTED.to_owned(),
+        copied_to_clipboard: copy::CONFIRM_COPIED_TO_CLIPBOARD.to_owned(),
+        not_pasted: copy::HISTORY_STATUS_NOT_PASTED.to_owned(),
+        cancelled: copy::HISTORY_STATUS_CANCELLED.to_owned(),
+        history_off: copy::HISTORY_OFF.to_owned(),
+        history_empty: copy::HISTORY_EMPTY_PASTE.to_owned(),
+    }
 }
 
 /// The modes the menu lists, in order.
@@ -263,6 +317,53 @@ mod tests {
             None
         );
         assert!(judge("What time is the meeting on Friday?").is_some());
+    }
+
+    #[test]
+    fn iphone_settings_never_speak_of_a_mac() {
+        let labels = setting_labels();
+        let find = |id: &str| labels.iter().find(|setting| setting.id == id);
+        assert_eq!(
+            find("history.enabled"),
+            Some(&SettingLabel {
+                id: "history.enabled".into(),
+                label: "Save history".into(),
+                help: "Your history is stored on this iPhone.".into(),
+            })
+        );
+        assert_eq!(find("smart_formatting").unwrap().label, "Smart formatting");
+        assert!(find("haptics").is_some());
+        for desktop in [
+            "hotkey",
+            "paste.paste_at_cursor",
+            "launch_at_login",
+            "sounds",
+        ] {
+            assert!(find(desktop).is_none(), "{desktop}");
+        }
+        for setting in &labels {
+            let said = format!("{} {}", setting.label, setting.help);
+            assert!(
+                !said.contains("Mac") && !said.contains('\u{2014}'),
+                "{said}"
+            );
+        }
+    }
+
+    #[test]
+    fn shared_words_read_as_on_the_mac() {
+        let words = words();
+        assert_eq!(words.listening, "Listening…");
+        assert_eq!(words.rewriting, "Rewriting…");
+        assert_eq!(words.text_inserted, "Text inserted");
+        assert_eq!(words.copied_to_clipboard, "Copied to clipboard");
+        assert_eq!(words.not_pasted, "Not pasted");
+        assert_eq!(words.cancelled, "Cancelled");
+        assert_eq!(words.history_off, "History is off");
+        assert_eq!(
+            words.history_empty,
+            "Your first dictation will appear here."
+        );
     }
 
     #[test]

@@ -1757,6 +1757,7 @@ pub enum FfiSettingPlatform {
     MacOs,
     Windows,
     Linux,
+    Ios,
 }
 
 impl From<SettingPlatform> for FfiSettingPlatform {
@@ -1765,6 +1766,7 @@ impl From<SettingPlatform> for FfiSettingPlatform {
             SettingPlatform::MacOs => Self::MacOs,
             SettingPlatform::Windows => Self::Windows,
             SettingPlatform::Linux => Self::Linux,
+            SettingPlatform::Ios => Self::Ios,
         }
     }
 }
