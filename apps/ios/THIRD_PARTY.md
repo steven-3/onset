@@ -1,0 +1,32 @@
+# Third-party work in Onset for iPhone
+
+Everything below may be used, changed and shipped in an MIT project. Nothing here is under a GPL or a share-alike licence.
+
+## The word list, `Keyboard/Keys/words.bin`
+
+Built by `scripts/ios-words/build.py`. The file holds words, how common they are and which word follows which. It holds no sentences.
+
+| Source | Used for | Licence |
+|---|---|---|
+| Android Open Source Project, LatinIME dictionaries `en` and `en_US` | words, how common they are, which are offensive | Apache License 2.0. Copyright 2008 The Android Open Source Project |
+| ENABLE word list | words the list above lacks | Public domain |
+| US Census Bureau, frequent names of 1990 | names | Public domain, work of the US government |
+| Tatoeba, English sentences, https://tatoeba.org | how common words and pairs are | CC BY 2.0 FR. Copyright the contributors of Tatoeba |
+| SODA, https://huggingface.co/datasets/allenai/soda | how common words and pairs are | CC BY 4.0. Hyunwoo Kim and others, Allen Institute for AI |
+| OpenAssistant Conversations (OASST1), https://huggingface.co/datasets/OpenAssistant/oasst1 | how common words and pairs are | Apache License 2.0. Copyright the OpenAssistant contributors |
+
+Changes: words that need keys other than letters are left out, counts from the sources are mixed, words are marked hidden, and some newer words were added by hand (`scripts/ios-words/modern.txt`).
+
+## The swipe model, `Keyboard/Keys/swipes.bin`, and `Tests/Keys/human-swipes.bin`
+
+The model is our own, trained from nothing by `scripts/ios-words/train.py` on swipes from https://huggingface.co/datasets/futo-org/swipe.futo.org. No FUTO model or library is used. The test file holds 600 of those swipes.
+
+> MIT License
+>
+> Copyright (c) 2025 FUTO
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
