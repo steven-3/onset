@@ -115,6 +115,9 @@ final class Listener {
 
     func stopStayingReady() { microphone.stopStayingReady() }
 
+    /// The user chose another time to stay ready.
+    func readyTimeChanged() { stopStayingReady() }
+
     /// Opens the microphone for the keyboard ahead of a dictation. Only in the foreground.
     func stayReady() async throws {
         guard run == nil, let time = parts.stayReady() else { return }
