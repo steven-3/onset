@@ -1,8 +1,8 @@
 use crate::windows::permissions_logic::{
     APP_PRIVACY_POLICY_SUBKEY, CONSENT_STORE_MIC_NONPACKAGED_SUBKEY, CONSENT_STORE_MIC_SUBKEY,
-    CONSENT_VALUE_NAME, MicrophoneRegistrySnapshot, POLICY_LET_APPS_ACCESS_MIC_VALUE,
-    RegistryDwordRead, RegistryStringRead, permission_state_for_kind, settings_url,
-    shell_execute_succeeded,
+    CONSENT_VALUE_NAME, MicrophoneRegistrySnapshot, MicrophoneSwitch,
+    POLICY_LET_APPS_ACCESS_MIC_VALUE, RegistryDwordRead, RegistryStringRead, microphone_switch_off,
+    permission_state_for_kind, settings_url, shell_execute_succeeded,
 };
 use inflect_core::{InflectError, PermissionKind, PermissionState, Result};
 use std::ptr;
@@ -33,6 +33,11 @@ fn to_wide(s: &str) -> Vec<u16> {
 
 pub fn permissions_check(kind: PermissionKind) -> PermissionState {
     permission_state_for_kind(kind, read_microphone_registry_snapshot)
+}
+
+/// The switch in Windows' settings that keeps the microphone from Onset now.
+pub fn microphone_switch() -> Option<MicrophoneSwitch> {
+    microphone_switch_off(&read_microphone_registry_snapshot())
 }
 
 pub fn permissions_request(kind: PermissionKind) -> Result<PermissionState> {

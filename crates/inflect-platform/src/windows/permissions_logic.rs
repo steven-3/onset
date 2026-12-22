@@ -96,6 +96,39 @@ pub fn evaluate_microphone_permission(snapshot: &MicrophoneRegistrySnapshot) -> 
     PermissionState::Granted
 }
 
+/// What keeps the microphone from Onset, as Windows' settings page shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MicrophoneSwitch {
+    /// A rule of the organization that manages this PC. The person cannot change it.
+    Policy,
+    /// The first switch, for the whole PC.
+    Device,
+    /// The second one, for the apps of this user.
+    Apps,
+    /// The last one, for apps that did not come from the Microsoft Store.
+    DesktopApps,
+}
+
+/// The first switch that is off, in the order of the page: the later ones do nothing until it is
+/// on. `None` when `evaluate_microphone_permission` says anything but denied.
+pub fn microphone_switch_off(snapshot: &MicrophoneRegistrySnapshot) -> Option<MicrophoneSwitch> {
+    if evaluate_microphone_permission(snapshot) != PermissionState::Denied {
+        return None;
+    }
+    let off = |read| parse_consent(read) == ParsedConsent::Deny;
+    Some(
+        if snapshot.policy_let_apps_access_mic == RegistryDwordRead::Present(POLICY_FORCE_DENY) {
+            MicrophoneSwitch::Policy
+        } else if off(&snapshot.machine_consent) {
+            MicrophoneSwitch::Device
+        } else if off(&snapshot.user_consent) {
+            MicrophoneSwitch::Apps
+        } else {
+            MicrophoneSwitch::DesktopApps
+        },
+    )
+}
+
 pub fn permission_state_for_kind(
     kind: PermissionKind,
     mic_snapshot: impl FnOnce() -> MicrophoneRegistrySnapshot,

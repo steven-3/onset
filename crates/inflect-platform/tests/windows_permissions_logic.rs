@@ -8,9 +8,9 @@
 
 use inflect_core::{PermissionKind, PermissionState};
 use inflect_platform::windows::permissions_logic::{
-    MICROPHONE_SETTINGS_URI, MicrophoneRegistrySnapshot, RegistryDwordRead, RegistryStringRead,
-    evaluate_microphone_permission, permission_state_for_kind, settings_url,
-    shell_execute_succeeded,
+    MICROPHONE_SETTINGS_URI, MicrophoneRegistrySnapshot, MicrophoneSwitch, RegistryDwordRead,
+    RegistryStringRead, evaluate_microphone_permission, microphone_switch_off,
+    permission_state_for_kind, settings_url, shell_execute_succeeded,
 };
 
 fn all_allow() -> MicrophoneRegistrySnapshot {
@@ -182,4 +182,29 @@ fn non_microphone_permissions_are_always_granted_and_settings_uri_matches() {
     assert!(!shell_execute_succeeded(32));
     assert!(shell_execute_succeeded(33));
     assert!(shell_execute_succeeded(42));
+}
+
+// Failure mode: the menu names a switch that is on, while the one that is off stays unsaid.
+#[test]
+fn the_first_switch_that_is_off_is_named() {
+    let deny = || RegistryStringRead::Present("Deny".to_owned());
+    let mut snap = all_allow();
+    assert_eq!(microphone_switch_off(&snap), None);
+    snap.desktop_consent = deny();
+    assert_eq!(
+        microphone_switch_off(&snap),
+        Some(MicrophoneSwitch::DesktopApps)
+    );
+    snap.user_consent = deny();
+    assert_eq!(microphone_switch_off(&snap), Some(MicrophoneSwitch::Apps));
+    snap.machine_consent = deny();
+    assert_eq!(microphone_switch_off(&snap), Some(MicrophoneSwitch::Device));
+    snap.policy_let_apps_access_mic = RegistryDwordRead::Present(2);
+    assert_eq!(microphone_switch_off(&snap), Some(MicrophoneSwitch::Policy));
+
+    // A rule that allows it for all apps leaves only the first switch.
+    snap.policy_let_apps_access_mic = RegistryDwordRead::Present(1);
+    assert_eq!(microphone_switch_off(&snap), Some(MicrophoneSwitch::Device));
+    snap.machine_consent = RegistryStringRead::Missing;
+    assert_eq!(microphone_switch_off(&snap), None);
 }

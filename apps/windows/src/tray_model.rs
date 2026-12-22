@@ -10,6 +10,7 @@ use inflect_core::copy::{
     model_speech_download, model_speech_download_again, model_speech_downloading,
 };
 use inflect_core::{EngineStatus, HotkeyBinding, Modifier, PermissionKind};
+use inflect_platform::windows::permissions_logic::MicrophoneSwitch;
 use std::fmt;
 use std::io;
 use std::time::Duration;
@@ -40,8 +41,18 @@ pub const OPEN_MICROPHONE_SETTINGS: &str = "Open microphone settings";
 
 const MICROPHONE_ACCESS_OFF: &str = "Microphone access is off";
 
-/// The name Windows 10 and 11 give the switch on that page that Onset needs.
-const MICROPHONE_SWITCH: &str = "Turn on \"Let desktop apps access your microphone\"";
+/// What to do on that page, with the names Windows 11 gives its switches. When Windows refused
+/// the microphone and no switch is off, it is the one for desktop apps that most people miss.
+fn microphone_advice(switch: Option<MicrophoneSwitch>) -> &'static str {
+    match switch {
+        Some(MicrophoneSwitch::Policy) => "This PC's administrator turned the microphone off",
+        Some(MicrophoneSwitch::Device) => "Turn on \"Microphone access\"",
+        Some(MicrophoneSwitch::Apps) => "Turn on \"Let apps access your microphone\"",
+        Some(MicrophoneSwitch::DesktopApps) | None => {
+            "Turn on \"Let desktop apps access your microphone\""
+        }
+    }
+}
 
 /// The bar when Windows does not let Onset have the microphone.
 pub const MICROPHONE_OFF: &str = "Microphone is off: click the Onset icon";
@@ -561,6 +572,8 @@ pub struct TrayStatusContext {
     pub models: ModelStates,
     /// Windows did not let the last dictation have the microphone.
     pub mic_blocked: bool,
+    /// The switch of Windows that is off, as it was when the menu opened.
+    pub mic_switch: Option<MicrophoneSwitch>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -738,7 +751,9 @@ fn attention_items(ctx: &TrayStatusContext) -> Vec<TrayMenuItem> {
     }
     let mut items = Vec::new();
     if mic_is_off(ctx) {
-        items.push(TrayMenuItem::Note(MICROPHONE_SWITCH.to_owned()));
+        items.push(TrayMenuItem::Note(
+            microphone_advice(ctx.mic_switch).to_owned(),
+        ));
         items.push(TrayMenuItem::Entry {
             command: TrayCommand::OpenMicrophoneSettings,
             text: OPEN_MICROPHONE_SETTINGS.to_owned(),
@@ -1085,6 +1100,7 @@ mod tests {
             menu_settings: MenuSettings::default(),
             models: ModelStates::default(),
             mic_blocked: false,
+            mic_switch: None,
         }
     }
 

@@ -607,7 +607,8 @@ impl AppHost {
             && let Some(status) = self.engine.as_ref().map(Engine::status)
         {
             let now = self.origin.elapsed();
-            self.dispatch_event(AppEvent::StatusRead(status), now);
+            let mic_switch = inflect_platform::windows::microphone_switch();
+            self.dispatch_event(AppEvent::StatusRead { status, mic_switch }, now);
         }
         let shown_modes = self.presenter.menu_settings().clone();
         // Read as the menu opens too, so a dictation saved a moment ago, or one another Onset

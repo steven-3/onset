@@ -408,7 +408,32 @@ fn a_blocked_microphone_offers_windows_page_until_it_works() {
     assert!(offers(&p));
     assert_eq!(p.tray_snapshot().status_label, "Microphone access is off");
     p.handle(blocked(), NOW);
-    let read = p.handle(AppEvent::StatusRead(EngineStatus::Ready), NOW);
+    // The menu that opens names the switch that is off.
+    for (switch, advice) in [
+        (MicrophoneSwitch::Device, "\"Microphone access\""),
+        (
+            MicrophoneSwitch::Apps,
+            "\"Let apps access your microphone\"",
+        ),
+        (
+            MicrophoneSwitch::DesktopApps,
+            "\"Let desktop apps access your microphone\"",
+        ),
+        (MicrophoneSwitch::Policy, "administrator"),
+    ] {
+        let status = EngineStatus::NeedsPermission(PermissionKind::Microphone);
+        let mic_switch = Some(switch);
+        p.handle(AppEvent::StatusRead { status, mic_switch }, NOW);
+        assert!(head(&p)[1].contains(advice), "{switch:?}: {:?}", head(&p));
+    }
+    p.handle(blocked(), NOW);
+    let read = p.handle(
+        AppEvent::StatusRead {
+            status: EngineStatus::Ready,
+            mic_switch: None,
+        },
+        NOW,
+    );
     assert_eq!(read.bar, BarAction::Unchanged);
     assert!(!offers(&p));
     assert_eq!(p.tray_snapshot().status_label, "Ready");

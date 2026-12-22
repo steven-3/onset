@@ -36,6 +36,8 @@ pub use hotkey_logic::WindowsHotkeyHealth;
 #[cfg(target_os = "windows")]
 pub use inject::WindowsTextInjector;
 #[cfg(target_os = "windows")]
-pub use permissions::{permissions_check, permissions_open_settings, permissions_request};
+pub use permissions::{
+    microphone_switch, permissions_check, permissions_open_settings, permissions_request,
+};
 #[cfg(target_os = "windows")]
 pub use secrets::{CredentialSecretStore, secret_delete, secret_get, secret_set};

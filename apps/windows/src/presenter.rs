@@ -12,6 +12,7 @@ use inflect_core::copy::{
     STATUS_NO_SPEECH_MODEL_SELECTED, model_speech_downloading,
 };
 use inflect_core::{EngineStatus, HistoryEntry, InflectError, PermissionKind, RecordingTrigger};
+use inflect_platform::windows::permissions_logic::MicrophoneSwitch;
 use std::collections::VecDeque;
 use std::time::Duration;
 
@@ -141,7 +142,10 @@ pub enum AppEvent {
     /// Another shortcut was chosen in the menu and works now.
     ShortcutChanged,
     /// The engine's status as the menu opens. It answers no key press, so the bar stays as it is.
-    StatusRead(EngineStatus),
+    StatusRead {
+        status: EngineStatus,
+        mic_switch: Option<MicrophoneSwitch>,
+    },
     Models {
         news: News,
         /// For `News::Welcome`: this PC has none.
@@ -244,6 +248,7 @@ pub struct AppPresenter {
     /// Windows refused the microphone when the last dictation opened it, though its settings
     /// allow it.
     mic_blocked: bool,
+    mic_switch: Option<MicrophoneSwitch>,
     /// Dialogs to show, one at a time and never during a dictation.
     waiting: VecDeque<Waiting>,
     dialog_open: bool,
@@ -291,6 +296,7 @@ impl AppPresenter {
             menu_settings: MenuSettings::default(),
             models: ModelStates::default(),
             mic_blocked: false,
+            mic_switch: None,
         };
         let last_tray = build_tray_snapshot(&initial_ctx);
         Self {
@@ -311,6 +317,7 @@ impl AppPresenter {
             menu_settings: MenuSettings::default(),
             models: ModelStates::default(),
             mic_blocked: false,
+            mic_switch: None,
             waiting: VecDeque::new(),
             dialog_open: false,
             visible_bar: None,
@@ -534,7 +541,8 @@ impl AppPresenter {
                 self.hotkey_label = hotkey_label;
             }
             AppEvent::ShortcutChanged => self.show_hint(&mut effects),
-            AppEvent::StatusRead(status) => {
+            AppEvent::StatusRead { status, mic_switch } => {
+                self.mic_switch = mic_switch;
                 if matches!(self.engine_status, Some(EngineStatus::NeedsPermission(_))) {
                     self.mic_blocked = false;
                 }
@@ -728,6 +736,7 @@ impl AppPresenter {
             menu_settings: self.menu_settings.clone(),
             models: self.models,
             mic_blocked: self.mic_blocked,
+            mic_switch: self.mic_switch,
         }
     }
 
