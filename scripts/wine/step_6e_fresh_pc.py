@@ -12,7 +12,9 @@ Ways this step could pass when a first start is broken, and how each is closed:
 3. A download that was cut off starts again from nothing. -> The next request must carry a Range
    that starts where the file on disk ends.
 4. Onset restarts to use the model. -> The process that asked must be the one that pastes.
-5. A menu key lands on another item. -> Each choice is checked by what it did, and each menu has
+5. The words of a dictation that failed come from another one. -> The clipboard is emptied, and
+   the newest History entry must say "not pasted" and be newer than the failure.
+6. A menu key lands on another item. -> Each choice is checked by what it did, and each menu has
    a screenshot.
 """
 
@@ -424,6 +426,56 @@ def step_6e_fresh_pc(
         send_key("KEY F8", "KEY_SET")
         text, _ = dictate("5: F8")
         checks.check(words(text) == words(expected), "5: F8 starts the next dictation", repr(text))
+
+        # === 5b. The speech helper ends while it finishes a dictation ===
+        target.send("CLEAR")
+        target.read_until(lambda ln: ln.startswith("CLEARED"), 10.0)
+        target.send("SEED_CLIP " + "before the failure".encode().hex())
+        target.read_until(lambda ln: ln.startswith("CLIP_SET"), 10.0)
+        target.send("FOCUS")
+        target.read_until(lambda ln: ln.startswith("FOCUSED"), 10.0)
+        helper_before = {pid for pid, _ in tools.find_wine_procs("inflect-stt-worker.exe")}
+        offset = len(tools.read_log_text(app_log))
+        send_key("ESC", "KEY_ESC")
+        send_key("DOWN", "KEY_DOWN")
+        tools.wait_for_log_pattern(app_log, r"event=dictation\.first_audio\b", 15.0, start_offset=offset)
+        time.sleep(speech_secs + 0.7)
+        target.drain_nowait()
+        send_key("UP", "KEY_UP")
+        released, _ = tools.wait_for_log_pattern(app_log, r"event=dictation\.released\b", 5.0, start_offset=offset)
+        tools.kill_wine_procs("inflect-stt-worker.exe")
+        failed, _ = tools.wait_for_log_pattern(app_log, r"event=dictation\.failed .*stage=transcribing", 10.0, start_offset=offset)
+        checks.check(released is not None and failed is not None, "5b: the helper ended while it finished a dictation", str(failed))
+        time.sleep(0.4)
+        shot("25-helper-ended", "the bar when the speech helper ended")
+        entry: dict[str, Any] = {}
+
+        def saved() -> bool:
+            lines = tools.read_log_text(local_unix / "Onset" / "history.jsonl").splitlines()
+            entry.clear()
+            entry.update(json.loads(lines[-1]) if lines else {})
+            return entry.get("status") == {"not_pasted": "delivery_failed"}
+
+        checks.check(wait_until(saved, 60.0), "5b: its words are saved in History as not pasted", str(entry.get("status")))
+        checks.check(words(entry.get("final_text", "")) == words(expected), "5b: all of them", repr(entry.get("final_text")))
+        line, _ = target.read_until(lambda ln: ln.startswith("CHANGED"), 3.0)
+        checks.check(line is None, "5b: nothing is pasted, not even later", str(line))
+        helper_after = {pid for pid, _ in tools.find_wine_procs("inflect-stt-worker.exe")}
+        checks.check(bool(helper_after) and not helper_after & helper_before, "5b: a new helper runs", f"{helper_before} {helper_after}")
+
+        def clipboard() -> str:
+            target.send("READ_CLIP")
+            line, _ = target.read_until(lambda ln: ln.startswith("CLIP "), 10.0)
+            return tools.decode_hex_utf8(tools.parse_kv_tokens(line or "")[1].get("text_hex", ""))
+
+        checks.check(clipboard() == "before the failure", "5b: the clipboard is left alone")
+        # 1 Status, 2 the newest dictation.
+        menu("the menu with the words that were not pasted", ["DOWN", "DOWN", "ENTER"], "26-menu-not-pasted")
+        checks.check(wait_until(lambda: words(clipboard()) == words(expected), 5.0), "5b: the tray's recent list has them, and choosing them copies them")
+        text, _ = dictate("5b: after the failure")
+        checks.check(words(text) == words(expected), "5b: the next dictation pastes", repr(text))
+        text = tools.read_log_text(app_log)[offset:]
+        checks.check("kept_audio_dropped" not in text and not any(w in text for w in ("final_text", expected[:20])), "5b: the log has none of the words")
 
         # === 6. Professional without the rewriting model ===
         # Two dictations now, so 5 is Mode.
