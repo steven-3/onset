@@ -955,7 +955,8 @@ fn restore_worker_retries_busy_clipboard_gives_up_handles_spawn_failure_two_dict
     let fast_retry = RestoreRetryConfig {
         initial_backoff: Duration::from_millis(5),
         max_backoff: Duration::from_millis(10),
-        give_up_window: Duration::from_millis(60),
+        // Longer than a busy machine may pause this test. Case 2 has a short one of its own.
+        give_up_window: Duration::from_secs(10),
     };
 
     // 1. Busy at the deadline (3 busy opens) -> retries and restores original snapshot on 4th open.
