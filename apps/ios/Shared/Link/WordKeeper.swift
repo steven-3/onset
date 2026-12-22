@@ -1,7 +1,8 @@
 import Foundation
 
 /// Puts the words of a finished dictation where they are not lost: History, and the clipboard. What
-/// iOS will not let the app copy waits in a file of its own, so it survives with History off too.
+/// iOS will not let the app copy waits in a file of its own while "Tap to copy" is on offer, so it
+/// outlives the app with History off too.
 struct WordKeeper {
     let folder: LinkFolder
     let history: Dictations
@@ -40,6 +41,8 @@ struct WordKeeper {
 
     /// The text that still waits to be copied.
     var uncopied: Listener.Outcome? { folder.read(Uncopied.self, from: .uncopied)?.outcome }
+
+    func dropUncopied() { folder.remove(.uncopied) }
 
     private struct Uncopied: Codable {
         let id: UUID

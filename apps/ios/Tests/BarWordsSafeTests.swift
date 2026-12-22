@@ -242,6 +242,204 @@ struct BarWordsSafeTests {
         #expect(bench.saved == nil)
     }
 
+    @Test func wordsInFrontOfAWordKeepTheirDistance() async {
+        (field.before, field.after) = ("Hi ", "there")
+        await bench.dictate("um see you")
+        #expect(field.text == "Hi See you. there")
+        bar.handle(.sideTapped)
+        #expect(field.text == "Hi um see you there")
+    }
+
+    @Test func aSelectionMadeBeforeTheFirstWordWaitsForTheEnd() async {
+        bench.tapDictate()
+        field.selectedText = "mine"
+        bench.say("um see")
+        #expect(field.selectedText == "mine" && bench.state == .listening(Talk(wordsInBar: true)))
+    }
+
+    // MARK: Scripts whose characters a backspace takes apart
+
+    @Test func hindiWaitsInTheBarAndIsInsertedOnce() async {
+        field.before = "Hi"
+        // The first word has no vowel signs, and goes into the field like any other.
+        talk("कल", "कल मिलत", "कल मिलते हैं")
+        #expect(bench.state == .listening(Talk(wordsInBar: true)) && field.text == "Hi कल")
+        bench.voice.last = "कल मिलते हैं सर"
+        stop()
+        await bench.settle()
+        #expect(field.text == "Hi कल मिलते हैं सर.")
+        #expect(bench.state == .inserted())
+        // What cannot be taken back stays whole.
+        bar.handle(.sideTapped)
+        #expect(field.text.hasPrefix("Hi कल मिलते हैं सर"))
+    }
+
+    @Test func cancellingThaiLeavesNoPieces() {
+        field.before = "Hi"
+        talk("สวัสดีครับ", "สวัสดีครับที่นี่")
+        bar.handle(.cancelTapped)
+        #expect(field.text == "Hi")
+        bar.handle(.sideTapped)
+        #expect(field.text == "Hi สวัสดีครับที่นี่")
+    }
+
+    // MARK: An app that shows only the end of its text
+
+    private let spoken = "um hello Sam. I am late", clean = "Hello Sam. I am late."
+
+    /// Talks in a field that shows one sentence, and stops with the text half replaced.
+    private func stopHalfWay() async {
+        field.shows = \.currentSentence
+        field.before = "Dear all, "
+        await bench.dictate(spoken)
+        #expect(field.text == "Dear all, um hello Sam. " && bench.state.isFinishing)
+    }
+
+    @Test(arguments: [false, true]) func theWholeTextIsReplacedWhereOnlyItsEndShows(sentences: Bool) async {
+        field.shows = sentences ? \.currentSentence : { String($0.suffix(7)) }
+        field.before = "Dear all, "
+        await bench.dictate(spoken)
+        bar.handle(.fieldChanged)
+        bench.clock.pass(1)
+        #expect(field.text == "Dear all, " + clean && bench.state == .inserted())
+        #expect(bench.saved?.delivered == true)
+        bar.handle(.sideTapped)
+        bench.clock.pass(1)
+        #expect(field.text == "Dear all, " + spoken && bench.state == .rest)
+        #expect(bench.saved?.delivered == true)
+    }
+
+    @Test func cancelTakesOutWhatDoesNotShowAtOnce() {
+        field.shows = \.currentSentence
+        talk(spoken)
+        bar.handle(.cancelTapped)
+        bar.handle(.fieldChanged)
+        bench.clock.pass(1)
+        #expect(field.text == "" && bench.state == .cancelled())
+        bar.handle(.sideTapped)
+        #expect(field.text == spoken)
+    }
+
+    @Test func aFieldThatLooksEmptyHalfWayWasNotSent() async {
+        field.shows = \.currentSentence
+        bench.tapDictate()
+        bench.say(spoken)
+        bench.voice.last = spoken
+        stop()
+        await bench.settle()
+        field.shows = { _ in "" }
+        bar.handle(.fieldChanged)
+        bench.clock.pass(0.4)
+        #expect(bench.state.isFinishing)
+        field.shows = \.currentSentence
+        bench.clock.pass(0.1)
+        #expect(field.text == clean && bench.state == .inserted())
+    }
+
+    @Test func aFieldThatStaysEmptyHalfWayOffersAllTheWordsAndInsertDoublesNothing() async {
+        await stopHalfWay()
+        field.shows = { _ in "" }
+        bar.handle(.fieldChanged)
+        bench.clock.pass(1)
+        #expect(bench.state == .notice(.wordsSafe(afterClosing: false)))
+        #expect(bench.saved?.text == clean && bench.saved?.delivered == false)
+        field.shows = \.currentSentence
+        bar.handle(.noticeTapped)
+        bench.clock.pass(1)
+        #expect(field.text == "Dear all, " + clean && bench.state == .inserted())
+        #expect(bench.saved?.delivered == true)
+    }
+
+    @Test func aKeyHalfWayOffersAllTheWords() async {
+        await stopHalfWay()
+        bar.handle(.typed)
+        field.insertText("x")
+        bench.clock.pass(1)
+        #expect(field.text == "Dear all, um hello Sam. x")
+        #expect(bench.state == .notice(.wordsSafe(afterClosing: false)))
+        #expect(bench.saved?.text == clean && bench.saved?.delivered == false)
+        bar.handle(.noticeTapped)
+        #expect(field.text == "Dear all, um hello Sam. x " + clean)
+    }
+
+    @Test func anotherFieldHalfWayGetsNothingUnasked() async {
+        await stopHalfWay()
+        (field.fieldID, field.before) = (UUID(), "Other. ")
+        bar.handle(.fieldChanged)
+        bench.clock.pass(1)
+        #expect(field.text == "Other. " && bench.state == .notice(.wordsSafe(afterClosing: false)))
+        #expect(bench.saved?.delivered == false)
+    }
+
+    @Test func hidingHalfWayOffersAllTheWordsOnReturn() async {
+        await stopHalfWay()
+        bar.handle(.hidden)
+        bench.clock.pass(1)
+        #expect(field.text == "Dear all, um hello Sam. " && bench.saved?.delivered == false)
+        bar.handle(.appeared(hasFullAccess: true))
+        #expect(bench.state == .notice(.wordsSafe(afterClosing: true)))
+        bar.handle(.noticeTapped)
+        bench.clock.pass(1)
+        #expect(field.text == "Dear all, " + clean)
+    }
+
+    enum Interruption: CaseIterable { case key, hiding, dictate, otherField }
+
+    @Test(arguments: Interruption.allCases) func undoThatStopsHalfWayLosesNothing(_ interruption: Interruption) async {
+        bench.preferences.saveHistory = false
+        field.shows = \.currentSentence
+        await bench.dictate(spoken)
+        bench.clock.pass(1)
+        #expect(field.text == clean)
+        bar.handle(.sideTapped)
+        #expect(field.text == "Hello Sam. ")
+        switch interruption {
+        case .key: bar.handle(.typed)
+        case .hiding:
+            bar.handle(.hidden)
+            bar.handle(.appeared(hasFullAccess: true))
+            #expect(bench.state == .notice(.wordsSafe(afterClosing: true)))
+            bar.handle(.typed)
+        case .dictate:
+            bench.tapDictate()
+            bar.handle(.cancelTapped)
+        case .otherField:
+            field.fieldID = UUID()
+            bar.handle(.fieldChanged)
+        }
+        bench.clock.pass(1)
+        #expect(bench.state == .rest && field.text == "Hello Sam. ")
+        bar.handle(.modeTapped)
+        #expect(bar.lastText == clean)
+    }
+
+    @Test func undoThatLosesItsPlaceHalfWayOffersTheSpokenWords() async {
+        field.shows = \.currentSentence
+        await bench.dictate(spoken)
+        bench.clock.pass(1)
+        bar.handle(.sideTapped)
+        field.shows = { _ in "" }
+        bench.clock.pass(1)
+        #expect(bench.state == .notice(.wordsSafe(afterClosing: false)) && bench.saved?.delivered == false)
+        field.shows = \.currentSentence
+        bar.handle(.noticeTapped)
+        bench.clock.pass(1)
+        #expect(field.text == spoken)
+    }
+
+    @Test func cancelThatLosesItsPlaceHalfWayKeepsRestore() {
+        field.shows = \.currentSentence
+        talk(spoken)
+        bar.handle(.cancelTapped)
+        field.shows = { _ in "" }
+        bench.clock.pass(1)
+        #expect(bench.state == .cancelled())
+        field.shows = \.currentSentence
+        bar.handle(.sideTapped)
+        bench.clock.pass(1)
+        #expect(field.text == spoken && bench.state == .rest)
+    }
+
     // MARK: The keyboard goes away
 
     @Test func hidingSavesAtOnceAndTouchesNothing() {
@@ -312,6 +510,31 @@ struct BarWordsSafeTests {
         #expect(bench.voice.stops == 1 && bench.state == .rest)
         bench.voice.finish("late words")
         #expect(bench.saved?.heard == "late words")
+    }
+
+    @Test func wordsThatWereInsertedAreNotOfferedAgain() async {
+        bench.holdRewrite()
+        await bench.dictate("um see you")
+        bar.handle(.hidden)
+        bar.handle(.appeared(hasFullAccess: true))
+        await bench.answerRewrite("Rewritten")
+        bar.handle(.noticeTapped)
+        #expect(field.text == "Rewritten")
+        field.before = ""
+        bar.handle(.hidden)
+        bar.handle(.appeared(hasFullAccess: true))
+        #expect(bench.state == .rest && field.text == "")
+    }
+
+    @Test func insertInAnEmptiedFieldReallyInserts() async {
+        bench.preferences.mode = "raw"
+        bar.handle(.modeChosen("raw"))
+        talk("see you")
+        bar.handle(.hidden)
+        field.before = ""
+        bar.handle(.appeared(hasFullAccess: true))
+        bar.handle(.noticeTapped)
+        #expect(field.text == "see you" && bench.state == .inserted())
     }
 
     // MARK: The dictation ends by itself
@@ -429,6 +652,29 @@ struct BarWordsSafeTests {
         stop()
         await bench.settle()
         #expect(field.text == "See you.")
+    }
+
+    @Test(arguments: [true, false]) func wordsTheAppStillOwesOneFieldReachNoOther(returns: Bool) async {
+        bench.isAppReady = true
+        bench.tapDictate()
+        bench.app.say("um for Anna")
+        #expect(field.text == "um for Anna")
+        bar.handle(.hidden)
+        #expect(bench.app.stops == 1 && bench.app.isActive)
+        let anna = field.fieldID
+        (field.fieldID, field.before) = (UUID(), "")
+        if returns { (field.fieldID, field.before) = (anna, "um for Anna") }
+        bar.handle(.appeared(hasFullAccess: true))
+        bench.app.finish("um for Anna only")
+        await bench.settle()
+        bench.clock.pass(1)
+        #expect(bench.saved?.heard == "um for Anna only")
+        #expect(field.text == (returns ? "um for Anna" : ""))
+        #expect(bench.state == (returns ? .notice(.wordsSafe(afterClosing: true)) : .rest))
+        if returns {
+            bar.handle(.noticeTapped)
+            #expect(field.text == "For Anna only.")
+        }
     }
 
     @Test func wordsTheAppFinishedOnTheWayBackLandInTheField() async {

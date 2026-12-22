@@ -47,6 +47,8 @@ final class AppLink {
         }
     }
 
+    var shown: SharedDictation? { note.dictation }
+
     /// What the keyboard sees from now on. Writes only what changed.
     func show(_ dictation: SharedDictation?) {
         leftover = nil

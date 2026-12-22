@@ -7,26 +7,37 @@ extension BarModel {
         case live
         /// The final text.
         case final
+        /// The same, because the user asked for it: wherever the cursor is.
+        case insert
         /// The words as they were said, in place of the final text.
         case undo
         /// Nothing: the user cancelled.
         case remove
         case restore
+
+        var isLast: Bool { self != .live }
     }
 
     func write(_ goal: Goal) {
         guard let take else { return }
         writing = nil
         alarms.clear(.write)
+        if goal == .live, !take.canWriteLive(in: parts.field) { return moveWordsToBar() }
         take.look(at: parts.field)
-        if goal == .final { take.refresh(in: parts.field) }
+        if goal == .final {
+            take.refresh(in: parts.field)
+            if take.live.isCut, take.live.isLost { take.live.lookAgain() }
+        }
         let text = switch goal {
         case .live: take.words
-        case .final: take.text ?? take.words
+        case .final, .insert: take.text ?? take.words
         case .undo, .restore: take.heard ?? take.words
         case .remove: ""
         }
-        switch take.live.write(text, to: parts.field, at: now) {
+        let result = take.live.write(text, to: parts.field, at: now, isLast: goal.isLast)
+        // Whatever stops this now, the words are still on offer.
+        if take.live.isCut { take.markDelivered(false) }
+        switch result {
         case .waiting:
             writing = goal
             alarms[.write] = now + 0.05
@@ -41,7 +52,7 @@ extension BarModel {
         case .final where take.ending == .kept:
             take.markDelivered()
             endStepBack()
-        case .final:
+        case .final, .insert:
             take.markDelivered()
             state = .inserted(wasInterrupted: take.wasInterrupted)
             alarms[.confirmation] = now + Tokens.Seconds.confirmation
@@ -50,6 +61,7 @@ extension BarModel {
             parts.feel(.inserted)
             parts.announce("\(BarCopy.inserted). \(take.text ?? "")")
         case .undo:
+            take.markDelivered()
             parts.practiced(.undo)
             endStepBack()
         case .restore:
@@ -63,18 +75,28 @@ extension BarModel {
         switch goal {
         case .live:
             if take.wasSent(from: parts.field) { return endAsSent(take) }
-            guard var talk = state.talk else { return }
-            talk.wordsInBar = true
-            setTalk(talk)
+            moveWordsToBar()
         case .final:
             if take.wasSent(from: parts.field) { return endAsSent(take) }
             show(.wordsSafe(afterClosing: false))
-        // The words are still in the field, so there is nothing to offer.
-        case .remove, .undo: endStepBack()
-        case .restore:
+        case .insert:
+            guard parts.field.fieldID == take.fieldID else { return show(.wordsSafe(afterClosing: false)) }
+            take.live = LiveField(field: parts.field, allowsLive: true)
+            write(.insert)
+        // Some of the words are gone from the field. Restore has them all.
+        case .remove where take.live.isCut: break
+        case .undo where take.live.isCut, .restore:
             take.text = take.heard
             show(.wordsSafe(afterClosing: false))
+        // The words are still in the field, so there is nothing to offer.
+        case .remove, .undo: endStepBack()
         }
+    }
+
+    func moveWordsToBar() {
+        guard var talk = state.talk else { return }
+        talk.wordsInBar = true
+        setTalk(talk)
     }
 
     // MARK: The final text
@@ -122,7 +144,7 @@ extension BarModel {
                 take.markDelivered()
             } else {
                 unplaced = take
-                guard take.live.typed.isEmpty, self.take == nil, state == .rest else { return }
+                guard take.live.typed.isEmpty || take.live.isCut, self.take == nil, state == .rest else { return }
                 self.take = take
                 show(.wordsSafe(afterClosing: false))
             }
@@ -159,11 +181,12 @@ extension BarModel {
     // MARK: Taking the last step back
 
     func stepBack() {
-        switch state {
-        case .inserted, .undoable: write(.undo)
-        case .cancelled: write(.restore)
-        default: break
-        }
+        guard state.side != nil else { return }
+        // The time for it must not run out half way.
+        alarms.clear(.stepBack)
+        if state.side == .undo { return write(.undo) }
+        take?.live.lookAgain()
+        write(.restore)
     }
 
     /// For VoiceOver, while the text can still be taken back.
@@ -186,7 +209,7 @@ extension BarModel {
         case .inserted, .undoable, .cancelled:
             if parts.field.fieldID != take.fieldID {
                 endStepBack()
-            } else if !take.live.typed.isEmpty, !take.isShown(in: parts.field) {
+            } else if writing == nil, !take.live.typed.isEmpty, !take.isShown(in: parts.field) {
                 if alarms[.moved] == nil { alarms[.moved] = now + 0.5 }
             }
         case .rest, .notice, .fullAccessSteps: break
@@ -240,15 +263,15 @@ extension BarModel {
     private func insertSafeWords() {
         guard let take else { return }
         alarms.clear(.notice)
-        let text = take.text ?? take.words
-        // The spoken words may still be where they were, and then the final text replaces them.
-        if take.live.typed.isEmpty || take.live.write(text, to: parts.field, at: now) != .written {
-            take.live = LiveField(field: parts.field, allowsLive: true)
-            _ = take.live.write(text, to: parts.field, at: now)
-        }
         take.fieldID = parts.field.fieldID
         take.ending = .stopped
         unplaced = nil
-        written(.final, take)
+        // The spoken words may still be where they were, and then the final text replaces them.
+        if take.isShown(in: parts.field) {
+            take.live.lookAgain()
+        } else {
+            take.live = LiveField(field: parts.field, allowsLive: true)
+        }
+        write(.insert)
     }
 }

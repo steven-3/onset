@@ -501,7 +501,7 @@ title = "Words appear in the text field while you talk, and are cleaned up at th
 settings = ["live_words_in_field"]
 mac = { status = "not-applicable", note = "", checked = "" }
 windows = { status = "not-applicable", note = "", checked = "" }
-ios = { status = "partial", note = "the live words are swapped for the clean text at the end. Only text Onset wrote is deleted", checked = "Tests on the Mac: `LiveFieldTests.swift`, `BarModelTests.swift`, with a string in place of a field. No real app" }
+ios = { status = "partial", note = "the live words are swapped for the clean text at the end. Only text Onset wrote is deleted. In Hindi, Thai and scripts like them the words wait in the bar and are inserted at the end", checked = "Tests on the Mac: `LiveFieldTests.swift`, `BarModelTests.swift`, `BarWordsSafeTests.swift`, with a string in place of a field. No real app" }
 
 [[features]]
 id = "iphone-record-in-keyboard"

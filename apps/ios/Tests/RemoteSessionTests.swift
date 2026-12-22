@@ -122,10 +122,10 @@ struct RemoteSessionTests {
         #expect(!world.written.contains("see you at eight"))
     }
 
-    @Test func wordsOutliveBothProcesses() async throws {
-        _ = try await readyApp()
+    @Test func wordsOfAHandoffOutliveBothProcesses() async {
+        let app = world.launchApp()
+        app.start(.handoff, mode: "casual")
         var keyboard: RemoteSession? = world.keyboard()
-        keyboard?.start(mode: "casual")
         await world.says("remember this", in: keyboard!)
         await until("written") { world.written.contains("remember this") }
         keyboard = nil
@@ -150,10 +150,158 @@ struct RemoteSessionTests {
         #expect(world.history.all().map(\.heard) == ["half a thought"])
         #expect(world.history.all().first?.delivered == false)
 
+        // They belonged to a field that no later keyboard can recognize.
         let next = world.keyboard()
         let results = collect(next)
-        await until("delivered") { !results.all.isEmpty }
-        #expect(results.all.map(\.text) == ["casual:half a thought"])
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(results.all.isEmpty && !next.isActive)
+        #expect(world.history.all().map(\.heard) == ["half a thought"])
+    }
+
+    /// The bar shows a dictation by listening to its words.
+    private func show(_ keyboard: RemoteSession) -> Results {
+        keyboard.onWords = { _ in }
+        return collect(keyboard)
+    }
+
+    @Test(arguments: [true, false])
+    func aStoppedDictationIsNoOtherKeyboards(startedByTheKeyboard: Bool) async throws {
+        world.recognizer.finishHangs = true
+        let app = try await readyApp()
+        // Another one waits behind: its field is in another app.
+        let behind = world.keyboard()
+        let first = world.keyboard()
+        if !startedByTheKeyboard { app.start(.handoff, mode: "casual") }
+        await until("followed") { startedByTheKeyboard || first.isActive && behind.isActive }
+        let results = show(first)
+        if startedByTheKeyboard { first.start(mode: "casual") }
+        await world.says("for Anna", in: first)
+        first.stop()
+        behind.look()
+        let next = world.keyboard()
+        #expect(!behind.isActive && !next.isActive)
+        let others = [collect(behind), collect(next)]
+        await until("the result") { results.all.map(\.heard) == ["for Anna"] }
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(others.allSatisfy { $0.all.isEmpty })
+    }
+
+    @Test func aHandoffThatOneKeyboardShowedIsNoOthersAfterItsEnd() async {
+        let app = world.launchApp()
+        app.start(.handoff, mode: "casual")
+        var first: RemoteSession? = world.keyboard()
+        _ = show(first!)
+        await world.says("for Anna", in: first!)
+        // iOS ends that keyboard without a word.
+        first = nil
+        await until("the app stops listening") { !app.isActive }
+        let results = collect(world.keyboard())
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(results.all.isEmpty && world.history.all().map(\.heard) == ["for Anna"])
+    }
+
+    @Test func aKeyboardBehindTheOthersGetsNoOldWords() async {
+        world.timing.resultFresh = 0.3
+        let app = world.launchApp()
+        let behind = world.keyboard()
+        app.start(.handoff, mode: "casual")
+        await world.says("old news", in: app)
+        await app.finish()
+        await until("it has the result") { !behind.isActive && behind.words.text == "old news" }
+        // Its requests, and what they say about old dictations, are long gone.
+        try? await Task.sleep(for: .milliseconds(350))
+        world.folder.remove(.keyboard)
+        let results = collect(behind)
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(results.all.isEmpty)
+        #expect(world.history.all().map(\.heard) == ["old news"])
+    }
+
+    // MARK: The handoff, with the keyboard behind the app
+
+    @Test func theAppListensOnWhenTheKeyboardBehindItFallsAsleep() async {
+        let app = world.launchApp()
+        // Still awake, or even still on screen, when the first signals come.
+        var keyboard: RemoteSession? = world.keyboard()
+        _ = collect(keyboard!)
+        app.start(.handoff, mode: "casual")
+        await world.says("on my way", in: app)
+        await until("the keyboard follows") { keyboard?.words.text == "on my way" }
+        keyboard = nil
+        try? await Task.sleep(for: .seconds(world.timing.keyboardGoneAfter + 0.4))
+        #expect(app.phase == .listening)
+        await world.says("on my way home", in: app)
+
+        // It comes back, and shows the words. When it goes then, the dictation ends.
+        keyboard = world.keyboard()
+        _ = show(keyboard!)
+        await until("the words are there") { keyboard?.words.text == "on my way home" }
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(app.phase == .listening)
+        keyboard = nil
+        await until("the app stops") { !app.isActive }
+        #expect(world.history.all().map(\.heard) == ["on my way home"])
+    }
+
+    // MARK: No words stay behind
+
+    @Test(arguments: [false, true])
+    func wordsNobodyCameForLeaveTheSharedFolder(afterARelaunch: Bool) async {
+        (world.savesHistory, world.timing.resultFresh) = (false, 0.3)
+        var app: Listener? = world.launchApp()
+        app?.start(.handoff, mode: "casual")
+        await world.says("private", in: app!)
+        await app?.finish()
+        #expect(world.written.contains("private"))
+        if afterARelaunch {
+            app = nil
+            world.killApp()
+            try? await Task.sleep(for: .milliseconds(100))
+            world.launchApp()
+            #expect(world.written.contains("private"))
+        }
+        await until("gone", within: 3) { !world.written.contains("private") }
+    }
+
+    @Test func aKeyboardClearsWhatASleepingAppCannot() async {
+        (world.savesHistory, world.timing.resultFresh) = (false, 0.3)
+        var app: Listener? = world.launchApp()
+        app?.start(.handoff, mode: "casual")
+        await world.says("private", in: app!)
+        await app?.finish()
+        app = nil
+        world.killApp()
+        try? await Task.sleep(for: .seconds(world.timing.deadAfter + 0.1))
+        #expect(world.written.contains("private"))
+        _ = world.keyboard()
+        #expect(!world.written.contains("private"))
+    }
+
+    @Test(arguments: [true, false])
+    func aKeyboardThatWakesLateDoesNotTakeTheWordsOutOfHistory(itShowedThem: Bool) async {
+        world.timing.resultFresh = 0.3
+        let app = world.launchApp()
+        // From here on the keyboard moves only when it gets a signal.
+        world.timing.beat = 60
+        let keyboard = world.keyboard()
+        app.start(.handoff, mode: "casual")
+        await world.says("on my way", in: app)
+        await until("followed") {
+            keyboard.look()
+            return keyboard.words.text == "on my way"
+        }
+        let results = itShowedThem ? show(keyboard) : Results()
+        world.signals.delivery = .never
+        world.recognizer.final = "on my way home"
+        await app.finish()
+        await until("the app let go") { !world.written.contains("on my way") }
+
+        world.signals.delivery = .atOnce
+        keyboard.look()
+        if !itShowedThem { keyboard.onFinish = { results.all.append($0) } }
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(!keyboard.isActive && results.all.allSatisfy { $0.heard.isEmpty })
+        #expect(world.history.all().map(\.heard) == ["on my way home"])
     }
 
     @Test func cancellingHandsBackTheWordsAndKeepsNothing() async throws {

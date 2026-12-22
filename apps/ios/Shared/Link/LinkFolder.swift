@@ -7,7 +7,7 @@ nonisolated struct LinkFolder: Sendable {
         case appPulse = "app-pulse.json"
         case keyboard = "keyboard.json"
         case keyboardPulse = "keyboard-pulse.json"
-        /// Text that could not be copied yet.
+        /// Text that could not be copied yet, while the Live Activity offers it.
         case uncopied = "uncopied.json"
     }
 

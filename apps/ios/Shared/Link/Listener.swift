@@ -115,6 +115,10 @@ final class Listener {
 
     func stopStayingReady() { microphone.stopStayingReady() }
 
+    /// "Stay ready" was changed in Settings. Counts at once for a microphone that is merely ready,
+    /// and never opens one.
+    func readyTimeChanged() { microphone.change(to: parts.stayReady()) }
+
     /// Opens the microphone for the keyboard ahead of a dictation. Only in the foreground.
     func stayReady() async throws {
         guard run == nil, let time = parts.stayReady() else { return }
@@ -267,6 +271,15 @@ final class Listener {
             heard: result.heard, text: result.text, seconds: result.seconds,
             problem: result.problem.map(SharedProblem.init), at: LinkClock.now)
         link.show(shared)
+        letGo(of: shared.id, in: parts.timing.resultFresh)
+    }
+
+    /// Words that no keyboard came for do not stay in the shared folder.
+    private func letGo(of id: UUID, in seconds: Double) {
+        Task { [weak link] in
+            try? await Task.sleep(for: .seconds(seconds))
+            if let link, link.shown?.id == id { link.show(nil) }
+        }
     }
 
     private func conclude(_ outcome: Outcome, isTrial: Bool) {
@@ -284,20 +297,27 @@ final class Listener {
         if isTrial, result.problem != nil, stage == .failed { return }
         feed.update(Glance(stage: stage, since: .now))
         // Nobody else keeps the app awake now that the microphone is closed.
-        endGlance(after: stage == .copyFailed ? parts.limits.done * 5 : parts.limits.done)
+        let end = endGlance(after: stage == .copyFailed ? parts.limits.done * 5 : parts.limits.done)
+        guard stage == .copyFailed else { return }
+        Task { [weak self] in
+            await end.value
+            self?.dropUncopied()
+        }
     }
 
     private func dropGlance() {
         if feed.isShowing { endGlance(after: .zero) }
     }
 
-    private func endGlance(after time: Duration) {
+    @discardableResult
+    private func endGlance(after time: Duration) -> Task<Void, Never> {
         let rest = parts.stayAwake()
         let end = feed.end(after: time)
         Task {
             await end.value
             rest()
         }
+        return end
     }
 
     private func withdraw() async -> Toggled {
@@ -319,11 +339,27 @@ final class Listener {
         return true
     }
 
+    /// Only the Live Activity leads to text that waits to be copied. Once that is gone, with time
+    /// for a tap that is on its way, the text goes too.
+    private func dropUncopied() {
+        guard let last = keeper.uncopied else { return }
+        Task { [keeper, time = parts.timing.resultFresh] in
+            try? await Task.sleep(for: .seconds(time))
+            if keeper.uncopied?.id == last.id { keeper.dropUncopied() }
+        }
+    }
+
     /// Words an earlier app process had when iOS ended it.
     private func rescueWords() {
+        dropUncopied()
         guard let left = link.leftover else { return link.show(nil) }
-        // A finished one is in History already, and still waits for the keyboard.
-        guard left.end == nil else { return link.show(left) }
+        if let end = left.end {
+            // In History already, and it may still wait for the keyboard.
+            let rest = parts.timing.resultFresh - LinkClock.age(of: end.at)
+            guard rest > 0 else { return link.show(nil) }
+            link.show(left)
+            return letGo(of: left.id, in: rest)
+        }
         let heard = left.words.text
         guard !heard.isEmpty else { return link.show(nil) }
         Task {
@@ -343,6 +379,7 @@ final class Listener {
         switch request.ask {
         case .start(let mode):
             if run == nil { begin(.keyboard, mode: mode, id: request.dictation) }
+        case .show: break
         case .stop:
             if isCurrent { stop() }
         case .cancel:
@@ -361,7 +398,9 @@ final class Listener {
     private var stayTime: Duration? {
         switch readyAfterwards {
         case .asChosen: parts.stayReady()
-        case .until(let date): date.map { .seconds($0.timeIntervalSinceNow) }
+        case .until(let date):
+            // Unless Settings say less by now.
+            parts.stayReady().flatMap { time in date.map { min(time, .seconds($0.timeIntervalSinceNow)) } }
         }
     }
 

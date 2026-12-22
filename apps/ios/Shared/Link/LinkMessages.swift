@@ -63,6 +63,8 @@ struct KeyboardRequest: Codable, Equatable {
         case start(mode: String)
         case stop
         case cancel
+        /// The keyboard shows it in its field, so it is no other keyboard's.
+        case show
         /// The keyboard has the words. The app may forget them.
         case took
     }

@@ -115,12 +115,13 @@ final class BarModel {
         self.hasFullAccess = hasFullAccess
         mode = parts.preferences.mode
         guard hasFullAccess else { return show(.needsFullAccess) }
-        if let app = parts.app {
+        // One that this keyboard has let go of was meant for the field it was spoken into.
+        if let app = parts.app, leaving?.session !== app {
             if app.isActive { return adopt(app) }
             // The app finished while the user was on the way back.
             app.onFinish = { [weak self] in self?.receive($0, from: app) }
         }
-        if let left = parts.leftovers.take, left.fieldID == parts.field.fieldID {
+        if let left = parts.leftovers.take, left.fieldID == parts.field.fieldID, !left.isDelivered {
             parts.leftovers.take = nil
             take = left
             return show(.wordsSafe(afterClosing: true))
@@ -147,6 +148,9 @@ final class BarModel {
             }
         case .notice(.wordsSafe, _):
             parts.leftovers.take = take
+        case .inserted, .undoable:
+            // Undo was half way.
+            if take?.live.isCut == true { parts.leftovers.take = take }
         default: break
         }
         take = nil
@@ -174,7 +178,7 @@ final class BarModel {
         isChoosingMode = false
         endStepBack()
         var live = LiveField(field: parts.field, allowsLive: true)
-        _ = live.write(lastText, to: parts.field, at: now)
+        _ = live.write(lastText, to: parts.field, at: now, isLast: true)
         if let unplaced, unplaced.text == lastText {
             unplaced.markDelivered()
             self.unplaced = nil
@@ -204,9 +208,15 @@ final class BarModel {
     func endStepBack() {
         writing = nil
         alarms.clear(.confirmation, .stepBack, .notice, .appOpens, .moved, .write)
-        if case .notice(.wordsSafe, _) = state { unplaced = take }
+        keepUnplaced()
         take = nil
         state = .rest
+    }
+
+    /// Words that are not in the field, or not all of them any more, stay under Insert last.
+    func keepUnplaced() {
+        if case .notice(.wordsSafe, _) = state { unplaced = take }
+        if take?.live.isCut == true { unplaced = take }
     }
 
     // MARK: Time
@@ -234,7 +244,7 @@ final class BarModel {
         case .stepBack, .notice: endStepBack()
         case .appOpens: if case .notice(let notice, _) = state { state = .notice(notice, didNotOpen: true) }
         case .emptied: endIfSent()
-        case .moved: if let take, !take.isShown(in: parts.field) { endStepBack() }
+        case .moved: if let take, writing == nil, !take.isShown(in: parts.field) { endStepBack() }
         case .typing: isTyping = false
         }
     }

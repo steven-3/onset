@@ -66,8 +66,11 @@ final class Take {
         save(text: words, mode: mode)
     }
 
-    func markDelivered() {
-        entry.delivered = true
+    var isDelivered: Bool { entry.delivered }
+
+    func markDelivered(_ isDelivered: Bool = true) {
+        guard isDelivered != entry.delivered else { return }
+        entry.delivered = isDelivered
         try? history?.save(entry)
     }
 
@@ -82,15 +85,23 @@ final class Take {
         if isShown(in: field) { wasSeen = true }
     }
 
+    /// Whether live words can go into the field, and be corrected there.
+    func canWriteLive(in field: any HostField) -> Bool {
+        live.writesLive && !words.contains(where: \.isDeletedInPieces)
+            // The first word would replace what the user has selected since.
+            && !(live.typed.isEmpty && !(field.selectedText ?? "").isEmpty)
+    }
+
     /// Nothing of ours is in the field yet, so the text goes where the cursor is by now.
     func refresh(in field: any HostField) {
         guard live.typed.isEmpty, field.fieldID == fieldID else { return }
         live = LiveField(field: field, allowsLive: true)
     }
 
-    /// Our words were in the field, and now nothing is: the message was sent.
+    /// Our words were in the field, and now nothing is: the message was sent. While they are being
+    /// taken out, an empty field says nothing.
     func wasSent(from field: any HostField) -> Bool {
-        wasSeen && field.fieldID == fieldID && !live.typed.isEmpty
+        wasSeen && field.fieldID == fieldID && !live.typed.isEmpty && !live.isCut
             && (field.textBeforeCursor ?? "").isEmpty && (field.textAfterCursor ?? "").isEmpty
             && (field.selectedText ?? "").isEmpty
     }
