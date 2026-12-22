@@ -22,7 +22,10 @@ struct RootView: View {
                 SetupFlow(setup: setup)
                     .transition(reduceMotion || !setup.isSingle
                         ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-                    .zIndex(2)
+                    .accessibilityHidden(model.talk.isOpen && !setup.isSingle)
+                    // The Action Button may start a dictation before setup is done. Then the
+                    // screen with Stop is in front.
+                    .zIndex(setup.isSingle ? 2 : 0)
             }
         }
         .background(Palette.canvas.ignoresSafeArea())

@@ -44,6 +44,8 @@ python3 scripts/generate-tokens.py --check
 ./scripts/build-ios-core.sh
 
 echo "==> Testing what the app and the keyboard share"
+# Swift's backtracer waits for ever on a Mac whose developer mode is off. A crash then never ends.
+export SWIFT_BACKTRACE=enable=no
 # Apart, because the first two keep the main thread busy and the others wait for it by the clock.
 # Those two are programs of their own, each with its own main thread, so they run side by side.
 swift build --build-tests --package-path apps/ios
