@@ -84,7 +84,16 @@ targets:
   OnsetWidgets:
     type: app-extension
     platform: iOS
-    sources: [Widgets, Shared]
+    sources:
+      - Widgets
+      - Shared
+      # What the app and its widgets both name. The intents run in the app.
+      - App/Intents/DictateIntents.swift
+      - App/Intents/DictateControlKind.swift
+      - App/Intents/DictationActivity.swift
+      - App/Intents/OutsideWords.swift
+      - path: App/Intents/StandIns.swift
+        optional: true
     dependencies:
       - package: OnsetText
     info:

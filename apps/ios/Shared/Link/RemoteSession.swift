@@ -1,0 +1,250 @@
+import Foundation
+import Observation
+import OnsetText
+
+/// The dictation the Onset app runs, as the keyboard sees it. It starts and ends there on request,
+/// and one that began in the app is followed from wherever it is. If the app dies, the words it
+/// showed last are the result.
+@Observable
+final class RemoteSession: Dictating {
+    struct Parts {
+        var folder = LinkFolder.shared
+        var signals: any Signals = DarwinSignals()
+        var timing = LinkTiming()
+        /// For the words of an app that died before it could clean them.
+        var clean: (_ heard: String, _ mode: String) -> String = { RemoteSession.rules($0, $1) }
+    }
+
+    private(set) var phase = DictationSession.Phase.idle
+    private(set) var words = HeardWords()
+    private(set) var levels: [Float] = []
+    private(set) var seconds = 0.0
+    /// The mode of the dictation that runs, which may have begun in the app.
+    private(set) var mode = ""
+    var isActive: Bool { run != nil }
+
+    @ObservationIgnored var onWords: ((String) -> Void)?
+    @ObservationIgnored var onFinish: ((DictationResult) -> Void)? {
+        // On the next turn: whoever sets this may still be setting itself up.
+        didSet { if waiting != nil { Task { deliverWaiting() } } }
+    }
+
+    private struct Run {
+        let id: UUID
+        let since = LinkClock.now
+        /// The app process that runs it, once that process showed it.
+        var launch: UUID?
+        var stoppedAt: Double?
+        var problem: ListeningProblem?
+    }
+    private var run: Run?
+
+    @ObservationIgnored private let parts: Parts
+    @ObservationIgnored private let pulse: Pulse
+    @ObservationIgnored private var listening: AnyObject?
+    @ObservationIgnored private var ticking: Task<Void, Never>?
+    /// Finished before anybody asked for it.
+    @ObservationIgnored private var waiting: (id: UUID, result: DictationResult)?
+    @ObservationIgnored private var note: AppNote?
+
+    convenience init() { self.init(Parts()) }
+
+    init(_ parts: Parts) {
+        self.parts = parts
+        pulse = Pulse(folder: parts.folder, file: .keyboardPulse, launch: UUID())
+        listening = parts.signals.listen(for: .appWrote) { [weak self] in self?.look() }
+        look()
+    }
+
+    /// The app has its microphone open and takes a dictation without being opened.
+    var isAvailable: Bool { beat.map { $0.isReady } ?? false }
+
+    func start(mode: String) {
+        guard run == nil else { return }
+        waiting = nil
+        let id = UUID()
+        begin(id, mode: mode)
+        phase = .starting
+        if !isAvailable {
+            run?.problem = .needsApp
+        } else if !ask(.start(mode: mode), id) {
+            run?.problem = .fullAccessNeeded
+        }
+    }
+
+    func stop() {
+        guard let run, run.stoppedAt == nil else { return }
+        self.run?.stoppedAt = LinkClock.now
+        phase = .finishing
+        ask(.stop, run.id)
+    }
+
+    @discardableResult
+    func cancel() -> String {
+        guard let run else { return "" }
+        close()
+        phase = .idle
+        ask(.cancel, run.id)
+        return words.text
+    }
+
+    func dismiss() {
+        if case .failed = phase { phase = .idle }
+    }
+
+    /// Reads what the app wrote. Call it when the keyboard comes back on screen: a signal sent while
+    /// iOS had the keyboard suspended is lost.
+    func look() {
+        // The beat first. An app that is done writes the result, and then falls silent.
+        let beat = beat
+        if beat == nil || beat?.revision != note?.revision || beat?.launch != note?.launch {
+            note = parts.folder.read(AppNote.self, from: .app)
+        }
+        guard let run else { return follow(beat) }
+        if let problem = run.problem { return give(up: run, problem) }
+
+        if let dictation = note?.dictation, dictation.id == run.id {
+            self.run?.launch = note?.launch
+            show(dictation)
+            if let end = dictation.end { return finish(run.id, end.result(mode: dictation.mode)) }
+        } else if run.launch != nil {
+            if note?.launch == run.launch {
+                // Cancelled in the app.
+                return finish(run.id, DictationResult(heard: "", text: "", mode: mode, seconds: seconds))
+            }
+            return finishWithWordsShown(run)
+        }
+
+        if let beat, run.launch == nil || beat.launch == run.launch {
+            if run.launch != nil { (levels, seconds) = (beat.levels, beat.seconds) }
+        } else if run.launch != nil {
+            return finishWithWordsShown(run)
+        }
+        if run.launch == nil, LinkClock.age(of: run.since) > parts.timing.answerWithin {
+            return give(up: run, .needsApp)
+        }
+        if let stoppedAt = run.stoppedAt, LinkClock.age(of: stoppedAt) > parts.timing.finishWithin {
+            finishWithWordsShown(run)
+        }
+    }
+
+    /// The app's last sign of life, if it is recent enough to count.
+    private var beat: Beat? {
+        parts.folder.read(Beat.self, from: .appPulse)
+            .flatMap { LinkClock.age(of: $0.at) < parts.timing.deadAfter ? $0 : nil }
+    }
+
+    /// Picks up a dictation that began in the app, or that a killed keyboard left there.
+    private func follow(_ beat: Beat?) {
+        guard waiting == nil, let dictation = note?.dictation, dictation.purpose.isForKeyboard,
+              !asked.contains(where: { $0.settles(dictation.id) }) else { return }
+        if let end = dictation.end {
+            guard LinkClock.age(of: end.at) < parts.timing.resultFresh else { return }
+            begin(dictation.id, mode: dictation.mode)
+            show(dictation)
+            finish(dictation.id, end.result(mode: dictation.mode))
+        } else if let beat, beat.launch == note?.launch {
+            begin(dictation.id, mode: dictation.mode)
+            run?.launch = beat.launch
+            show(dictation)
+        }
+    }
+
+    private func begin(_ id: UUID, mode: String) {
+        run = Run(id: id)
+        self.mode = mode
+        (words, levels, seconds) = (HeardWords(), [], 0)
+        pulse.run(every: parts.timing.restingBeat)
+        ticking = Task { [weak self, pace = parts.timing.beat] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(pace))
+                guard !Task.isCancelled, let self else { return }
+                self.look()
+            }
+        }
+    }
+
+    private func close() {
+        run = nil
+        ticking?.cancel()
+        ticking = nil
+        pulse.stop()
+    }
+
+    private func show(_ dictation: SharedDictation) {
+        if run?.stoppedAt == nil {
+            switch dictation.stage {
+            case .starting: phase = .starting
+            case .listening: phase = .listening
+            case .finishing, .ended: phase = .finishing
+            }
+        }
+        guard dictation.words != words else { return }
+        words = dictation.words
+        onWords?(words.text)
+    }
+
+    private func finishWithWordsShown(_ run: Run) {
+        let heard = words.text
+        finish(run.id, DictationResult(
+            heard: heard, text: heard.isEmpty ? "" : parts.clean(heard, mode), mode: mode,
+            seconds: seconds, problem: .interrupted))
+    }
+
+    private func give(up run: Run, _ problem: ListeningProblem) {
+        // In case the app is only late.
+        ask(.cancel, run.id)
+        finish(run.id, DictationResult(heard: "", text: "", mode: mode, seconds: 0, problem: problem))
+    }
+
+    private func finish(_ id: UUID, _ result: DictationResult) {
+        close()
+        phase = result.heard.isEmpty ? result.problem.map(DictationSession.Phase.failed) ?? .idle : .idle
+        waiting = (id, result)
+        deliverWaiting()
+    }
+
+    private func deliverWaiting() {
+        guard let onFinish, let (id, result) = waiting else { return }
+        waiting = nil
+        // A keyboard that iOS keeps behind this one may follow the same dictation.
+        guard !asked.contains(where: { $0.dictation == id && $0.ask == .took }) else { return }
+        onFinish(result)
+        // Only now: whoever got the words has saved them.
+        ask(.took, id)
+    }
+
+    private var asked: [KeyboardRequest] {
+        parts.folder.read(KeyboardNote.self, from: .keyboard)?.requests ?? []
+    }
+
+    /// False when the keyboard may not write, which is what it is without Full Access.
+    @discardableResult
+    private func ask(_ ask: KeyboardRequest.Ask, _ id: UUID) -> Bool {
+        let now = LinkClock.now
+        var requests = asked
+        // Above every earlier number, even when the file with those is gone.
+        let number = max((requests.last?.number ?? 0) + 1, Int(now * 1000))
+        requests.append(KeyboardRequest(number: number, dictation: id, ask: ask, at: now))
+        do {
+            try parts.folder.write(
+                KeyboardNote(requests: requests.suffix(KeyboardNote.kept)), to: .keyboard)
+        } catch { return false }
+        parts.signals.post(.keyboardWrote)
+        return true
+    }
+
+    private static func rules(_ heard: String, _ mode: String) -> String {
+        let preferences = Preferences()
+        return TextEngine(
+            vocabulary: Vocabulary().load(), smartFormatting: preferences.smartFormatting,
+            language: preferences.language.identifier(.bcp47)
+        ).clean(heard: heard, mode: mode).text
+    }
+}
+
+private extension SharedDictation.End {
+    func result(mode: String) -> DictationResult {
+        DictationResult(heard: heard, text: text, mode: mode, seconds: seconds, problem: problem?.problem)
+    }
+}

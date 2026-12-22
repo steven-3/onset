@@ -1,0 +1,61 @@
+import Foundation
+
+/// Puts the words of a finished dictation where they are not lost: History, and the clipboard. What
+/// iOS will not let the app copy waits in a file of its own, so it survives with History off too.
+struct WordKeeper {
+    let folder: LinkFolder
+    let history: Dictations
+    let savesHistory: () -> Bool
+    /// False when iOS refused.
+    let copyText: (String) -> Bool
+
+    func keep(_ outcome: Listener.Outcome) {
+        guard savesHistory() else { return }
+        let origin: Dictation.Origin = switch outcome.purpose {
+        case .keyboard, .handoff: .keyboard
+        case .shortcut: .shortcut
+        case .app: .app
+        }
+        try? history.save(Dictation(
+            id: outcome.id, heard: outcome.result.heard, text: outcome.result.text,
+            mode: outcome.result.mode, seconds: outcome.result.seconds, origin: origin,
+            delivered: outcome.delivered))
+    }
+
+    /// The keyboard took over, and keeps its own copy.
+    func forget(_ id: UUID) { try? history.delete(id) }
+
+    /// The same outcome, delivered if iOS allowed it. History says so too.
+    func copy(_ outcome: Listener.Outcome) -> Listener.Outcome {
+        guard copyText(outcome.result.text) else {
+            try? folder.write(Uncopied(outcome), to: .uncopied)
+            return outcome
+        }
+        folder.remove(.uncopied)
+        var copied = outcome
+        copied.delivered = true
+        keep(copied)
+        return copied
+    }
+
+    /// The text that still waits to be copied.
+    var uncopied: Listener.Outcome? { folder.read(Uncopied.self, from: .uncopied)?.outcome }
+
+    private struct Uncopied: Codable {
+        let id: UUID
+        let purpose: DictationPurpose
+        let heard, text, mode: String
+        let seconds: Double
+
+        init(_ outcome: Listener.Outcome) {
+            (id, purpose) = (outcome.id, outcome.purpose)
+            let result = outcome.result
+            (heard, text, mode, seconds) = (result.heard, result.text, result.mode, result.seconds)
+        }
+
+        var outcome: Listener.Outcome {
+            .init(id: id, purpose: purpose, result: DictationResult(
+                heard: heard, text: text, mode: mode, seconds: seconds), delivered: false)
+        }
+    }
+}
