@@ -205,7 +205,7 @@ impl ModelDownloader {
             );
             let (len, actual_sha) = compute_file_sha256(&part_path)?;
             if len == spec.size_bytes && sha_matches(spec.sha256.as_deref(), &actual_sha) {
-                rename_replacing(&part_path, destination)?;
+                give_name(&part_path, destination)?;
                 emit_progress(on_progress, spec, len, Some(len), DownloadPhase::Completed);
                 return Ok(DownloadOutcome {
                     path: destination.to_path_buf(),
@@ -276,7 +276,7 @@ impl ModelDownloader {
                 if (spec.size_bytes == 0 || len == spec.size_bytes)
                     && sha_matches(spec.sha256.as_deref(), &actual_sha)
                 {
-                    rename_replacing(&part_path, destination)?;
+                    give_name(&part_path, destination)?;
                     emit_progress(on_progress, spec, len, Some(len), DownloadPhase::Completed);
                     return Ok(DownloadOutcome {
                         path: destination.to_path_buf(),
@@ -534,7 +534,7 @@ impl ModelDownloader {
             ));
         }
 
-        rename_replacing(&part_path, destination)?;
+        give_name(&part_path, destination)?;
         emit_progress(
             on_progress,
             spec,
@@ -650,6 +650,14 @@ pub(crate) fn try_acquire_target_lock(destination: &Path) -> Result<Option<Targe
             lock_path.display()
         ))),
     }
+}
+
+/// Gives a complete, checked download its name. It is on the disk first: a PC that loses power
+/// right after would otherwise have a model under that name with holes in it.
+fn give_name(part_path: &Path, destination: &Path) -> Result<()> {
+    OpenOptions::new().write(true).open(part_path)?.sync_all()?;
+    rename_replacing(part_path, destination)?;
+    Ok(())
 }
 
 fn try_verify_existing(
