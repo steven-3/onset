@@ -45,6 +45,8 @@ struct CaptureOutput {
     samples: Vec<f32>,
     stream: Option<Box<dyn SttStream>>,
     had_speech: bool,
+    /// The recognizer stream broke before the end. `samples` has everything all the same.
+    stream_lost: bool,
 }
 
 struct ActiveCapture {

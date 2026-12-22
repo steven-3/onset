@@ -150,7 +150,7 @@ impl EngineActor {
 
     /// A helper that timed out or died took its model with it. Known at once, the audio that
     /// waits does not lose a try on it, and the next key press loads the model.
-    fn forget_dead_recognizer(&mut self) {
+    pub(super) fn forget_dead_recognizer(&mut self) {
         let dead =
             self.loaded_model.is_some() && self.stt.try_lock().is_ok_and(|stt| !stt.is_loaded());
         if dead {

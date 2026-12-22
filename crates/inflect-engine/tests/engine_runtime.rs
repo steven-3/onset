@@ -2369,6 +2369,43 @@ fn a_helper_that_dies_while_the_key_is_held_does_not_cut_the_recording_short() {
 }
 
 #[test]
+fn a_helper_that_dies_just_before_the_release_costs_time_and_no_paste() {
+    let rig = Rig::new("dies-before-release", "um the whole sentence");
+    // The new helper takes a moment, so the release comes first.
+    let load_gate = Gate::closed();
+    rig.audio.push_chunk(voice(3_200, 0.3));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while rig.stt.live_fed_samples.load(Ordering::SeqCst) == 0 {
+        assert!(Instant::now() < deadline, "no stream");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    *rig.stt.load_gate.lock().unwrap() = Some(load_gate.clone());
+    // What the microphone still held at the release finds the helper dead.
+    rig.stt.dies_while_fed.store(true, Ordering::SeqCst);
+    *rig.audio.tail.lock().unwrap() = voice(1_600, 0.3);
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Status(EngineStatus::Transcribing)
+    )));
+    load_gate.open();
+    assert!(
+        wait_count(&rig, 1, |e| {
+            matches!(e, ObservedEvent::Finished(h) if h.final_text == "The whole sentence")
+        }),
+        "{:?}",
+        errors(&rig)
+    );
+    assert!(errors(&rig).is_empty());
+    assert_eq!(
+        rig.stt.fed_sample_counts.lock().unwrap().as_slice(),
+        [4_800]
+    );
+}
+
+#[test]
 fn a_dictation_gets_a_new_helper_when_the_old_one_hung_on_words_kept_earlier() {
     let rig = Rig::new("hung-on-kept", "unheard");
     rig.stt.say(0.3, "um the kept words");

@@ -383,6 +383,10 @@ impl EngineActor {
         if cap_session != session {
             return;
         }
+        if captured.stream_lost {
+            // The helper most likely died. Its model is loaded again before the transcription.
+            self.forget_dead_recognizer();
+        }
         // Beside the transcription, so the rewrite after it does not wait for the look.
         self.look_at_field_on_release(session);
 
@@ -1673,6 +1677,7 @@ fn run_audio_pump(
             samples: Vec::new(),
             stream: None,
             had_speech: false,
+            stream_lost: false,
         };
     }
 
@@ -1759,6 +1764,7 @@ fn run_audio_pump(
                     samples,
                     stream: None,
                     had_speech,
+                    stream_lost: false,
                 };
             }
         }
@@ -1817,6 +1823,7 @@ fn run_audio_pump(
             samples: Vec::new(),
             stream: None,
             had_speech: false,
+            stream_lost: false,
         };
     }
 
@@ -1833,8 +1840,11 @@ fn run_audio_pump(
         );
         if !gated_buf.is_empty()
             && let Some(s) = stream.as_mut()
+            && let Err(error) = s.feed(&gated_buf)
         {
-            let _ = s.feed(&gated_buf);
+            stream = None;
+            stream_lost = true;
+            let _ = engine_tx.send(EngineMsg::StreamLost { session, error });
         }
     }
 
@@ -1843,6 +1853,7 @@ fn run_audio_pump(
         samples,
         stream,
         had_speech,
+        stream_lost,
     }
 }
 
