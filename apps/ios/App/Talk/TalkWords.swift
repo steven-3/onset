@@ -1,0 +1,83 @@
+import SwiftUI
+
+/// The words while the user talks: large, growing upward, new ones fading in behind the caret.
+/// Settled words are solid, words that may still change are softer.
+struct TalkWords: View {
+    let words: HeardWords
+    /// Something is being heard, so the caret waits at the end.
+    let isListening: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = 0.0
+
+    var body: some View {
+        let length = Double(words.settled.count + words.open.count)
+        Text("\(Text(words.settled))\(Text(words.open).foregroundStyle(Palette.muted))")
+            .talkWords()
+            .textRenderer(WordsRenderer(
+                shown: reduceMotion ? length : shown, length: length,
+                caret: isListening && length > 0 ? Palette.accent : nil))
+            .onChange(of: length, initial: true) { _, new in
+                // Fewer characters than before is the recognizer thinking again: no replay.
+                if new < shown { shown = new }
+                withAnimation(.easeOut(duration: 0.28)) { shown = new }
+            }
+            .accessibilityLabel("Live words")
+            .accessibilityValue(words.text)
+            .accessibilityRemoveTraits(.updatesFrequently)
+    }
+}
+
+extension View {
+    /// The type of the words on the talk and result screens. It stops growing at 53.
+    func talkWords() -> some View {
+        scaledFont(32, line: 40, weight: .semibold, largest: 53)
+            .foregroundStyle(Palette.text)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Draws the text with its last characters fading in, and the caret after them. At rest `shown` is
+/// `length` and every glyph is solid, whatever number of glyphs the script needs for a character.
+private struct WordsRenderer: TextRenderer {
+    var shown: Double
+    var length: Double
+    var caret: Color?
+
+    nonisolated var animatableData: Double {
+        get { shown }
+        set { shown = newValue }
+    }
+
+    /// Room for the caret when a line is full.
+    nonisolated var displayPadding: EdgeInsets { EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 8) }
+
+    nonisolated func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        let arriving = max(0, length - shown)
+        var left = Double(layout.reduce(0) { $0 + $1.reduce(0) { $0 + $1.count } })
+        for line in layout {
+            let count = Double(line.reduce(0) { $0 + $1.count })
+            if arriving == 0 || left - count >= arriving {
+                context.draw(line)
+                left -= count
+                continue
+            }
+            for run in line {
+                for glyph in run {
+                    // Four characters are on their way at a time.
+                    var faded = context
+                    faded.opacity = min(1, max(0, (left - arriving) / 4 + 1))
+                    faded.draw(glyph)
+                    left -= 1
+                }
+            }
+        }
+        guard let caret, let last = layout.last else { return }
+        let bounds = last.typographicBounds
+        let height = (bounds.ascent + bounds.descent) * 0.89
+        let box = CGRect(
+            x: bounds.origin.x + bounds.width + 3, y: bounds.origin.y - bounds.ascent + (bounds.ascent + bounds.descent - height) / 2,
+            width: 3, height: height)
+        context.fill(Path(roundedRect: box, cornerRadius: 1.5), with: .color(caret))
+    }
+}

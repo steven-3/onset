@@ -1,0 +1,64 @@
+import Foundation
+@testable import Onset
+
+/// A folder and a settings store nothing else uses.
+struct Scratch {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "onset-\(UUID().uuidString)")
+    let store: UserDefaults
+    let settings: AppSettings
+    let library: Library
+    var history: Dictations { Dictations(folder: folder.appending(path: "History")) }
+
+    init() {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        store = UserDefaults(suiteName: "onset-test-\(UUID().uuidString)")!
+        settings = AppSettings(store)
+        library = Library(
+            history: Dictations(folder: folder.appending(path: "History")),
+            vocabulary: Vocabulary(file: folder.appending(path: "vocabulary.json")))
+    }
+
+    /// What the keyboard does, in its own process.
+    @discardableResult
+    func keyboardSaves(_ text: String, daysAgo: Double = 0) throws -> Dictation {
+        let dictation = Dictation.sample(text, daysAgo: daysAgo)
+        try history.save(dictation)
+        return dictation
+    }
+}
+
+extension Dictation {
+    static func sample(_ text: String, daysAgo: Double = 0, heard: String? = nil) -> Dictation {
+        Dictation(date: Date(timeIntervalSinceNow: -daysAgo * 86_400), heard: heard ?? text, text: text,
+                  mode: "clean", seconds: 4, origin: .keyboard, delivered: true)
+    }
+}
+
+/// A dictation the test speaks.
+final class FakeSession: Dictating {
+    var phase = DictationSession.Phase.idle
+    var words = HeardWords()
+    var levels: [Float] = []
+    var seconds = 0.0
+    var isActive = false
+    var onWords: ((String) -> Void)?
+    var onFinish: ((DictationResult) -> Void)?
+    var final: DictationResult?
+
+    func start(mode: String) { (isActive, phase, words, seconds) = (true, .listening, HeardWords(), 0) }
+    func stop() { if let final { end(final) } }
+    func cancel() -> String {
+        (isActive, phase) = (false, .idle)
+        return words.text
+    }
+    func dismiss() {}
+    func end(_ result: DictationResult) {
+        (isActive, phase) = (false, .idle)
+        onFinish?(result)
+    }
+}
+
+func until(_ condition: () -> Bool) async -> Bool {
+    for _ in 0..<400 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+    return condition()
+}

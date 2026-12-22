@@ -1,0 +1,110 @@
+import Foundation
+import OnsetText
+import Testing
+@testable import Onset
+
+struct AppModelTests {
+    let scratch = Scratch()
+    let session = FakeSession()
+    let model: AppModel
+
+    init() {
+        scratch.settings.finishedSetup = true
+        model = AppModel(
+            settings: scratch.settings, library: scratch.library,
+            talk: .init(session: session, clean: { heard, _ in heard }, copy: { _ in true }),
+            speech: .init(supported: { [] }, isInstalled: { _ in false }, install: { _, _ in }),
+            microphone: .init(access: { .allowed }, ask: {}))
+    }
+
+    @Test func dictateIsATabThatReturnsToTheOneBefore() {
+        model.place = .vocabulary
+        model.place = .dictate
+        #expect(session.isActive && model.talk.isOpen && model.place == .dictate)
+        model.cancelDictation()
+        #expect(!session.isActive && model.place == .vocabulary)
+    }
+
+    @Test func undoBringsBackADeletedDictation() async throws {
+        let dictation = try scratch.keyboardSaves("keep me")
+        await model.activate()
+        model.delete(dictation)
+        #expect(model.library.dictations.isEmpty && scratch.history.all().isEmpty)
+        try #require(model.toast).takeBack()
+        #expect(model.library.dictations == [dictation] && scratch.history.all() == [dictation])
+    }
+
+    @Test func undoBringsBackADeletedWord() throws {
+        let term = Term(id: "1", term: "Kestrel", heardAs: ["castrol"])
+        try model.library.save(term)
+        model.delete(term)
+        #expect(model.library.terms.isEmpty)
+        try #require(model.toast).takeBack()
+        #expect(model.library.terms == [term])
+    }
+
+    @Test func restoreShowsTheCancelledWords() async throws {
+        model.dictate()
+        session.words = HeardWords(settled: "see you")
+        model.cancelDictation()
+        try #require(model.toast).takeBack()
+        #expect(await until { model.talk.outcome?.shown == "see you" })
+        #expect(model.place == .dictate)
+    }
+
+    @Test func undoIsOfferedForAWhile() async throws {
+        model.undoSeconds = 0.02
+        try model.library.save(Term(id: "1", term: "Kestrel", heardAs: []))
+        model.delete(model.library.terms[0])
+        #expect(model.toast != nil)
+        #expect(await until { model.toast == nil })
+    }
+
+    @Test func aFailedDeleteIsSaidAndOffersNoUndo() {
+        model.delete(Dictation.sample("never saved"))
+        #expect(model.failure != nil && model.toast == nil)
+        model.hasFailure = false
+        #expect(model.failure == nil)
+    }
+
+    @Test func setupShowsOnceUnlessAStepIsOpened() {
+        #expect(model.setup == nil)
+        model.openSetup(at: .speech)
+        #expect(model.setup?.step == .speech && model.setup?.isSingle == true)
+    }
+}
+
+struct WordDraftTests {
+    @Test func whatIsSavedIsTidy() {
+        var draft = WordDraft()
+        draft.term = "  Kestrel "
+        draft.mishearings = ["castrol", " ", "Castrol", "Kestrel", "kestral "].map { .init(text: $0) }
+        #expect(draft.saved.term == "Kestrel" && draft.saved.heardAs == ["castrol", "kestral"])
+    }
+
+    @Test func aWordNeedsASpelling() {
+        var draft = WordDraft()
+        draft.term = " \n"
+        #expect(!draft.canSave)
+        draft.term = "Dr. Osei"
+        #expect(draft.canSave)
+    }
+
+    @Test func editingKeepsTheWordTheSameWord() throws {
+        let scratch = Scratch()
+        try scratch.library.save(Term(id: "7", term: "Marlow", heardAs: ["marlo"]))
+        var draft = WordDraft(scratch.library.terms[0])
+        draft.term = "Marlowe"
+        try scratch.library.save(draft.saved)
+        #expect(scratch.library.terms == [Term(id: "7", term: "Marlowe", heardAs: ["marlo"])])
+    }
+
+    @Test(arguments: [
+        (ListeningProblem.microphoneDenied, TalkNotice.Action.openSettings), (.languageUnavailable, .download),
+        (.silent, .dictate), (.interrupted, .dictate), (.failed("x"), .dictate),
+    ])
+    func everyProblemHasItsWayOut(_ problem: ListeningProblem, _ action: TalkNotice.Action) {
+        let notice = TalkNotice(problem, language: "English")
+        #expect(notice.action == action && !notice.title.isEmpty && !notice.line.isEmpty)
+    }
+}

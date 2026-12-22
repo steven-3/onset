@@ -1,0 +1,117 @@
+import Foundation
+import Observation
+import OnsetText
+
+enum Place: Hashable { case history, modes, vocabulary, dictate }
+
+enum SettingsPage: Hashable { case all, keyboard, microphone, speech, about, licences }
+
+/// What the whole app shares: the data, the dictation, and where the user is.
+@Observable
+final class AppModel {
+    let settings: AppSettings
+    let library: Library
+    let talk: AppTalk
+    let speech: SpeechLanguage
+
+    /// Nothing once setup is done.
+    private(set) var setup: SetupProgress?
+    private(set) var toast: Toast?
+    var settingsPath: [SettingsPage] = []
+    /// What a problem kept from happening, in words for an alert.
+    private(set) var failure: String?
+    var hasFailure: Bool {
+        get { failure != nil }
+        set { if !newValue { failure = nil } }
+    }
+
+    /// How long Undo stays. VoiceOver users get longer.
+    @ObservationIgnored var undoSeconds = Tokens.Seconds.undo
+
+    private var tab = Place.history
+    @ObservationIgnored private var toastEnd: Task<Void, Never>?
+
+    @ObservationIgnored private let microphone: SetupProgress.Microphone
+
+    init(
+        settings: AppSettings, library: Library, talk: AppTalk.Parts, speech: SpeechLanguage.Service,
+        microphone: SetupProgress.Microphone = .init()
+    ) {
+        (self.settings, self.library, self.microphone) = (settings, library, microphone)
+        self.talk = AppTalk(talk, library: library, settings: settings)
+        self.speech = SpeechLanguage(speech, settings: settings)
+        if !settings.finishedSetup { setup = SetupProgress(settings: settings, microphone: microphone) }
+    }
+
+    /// The selected tab. Dictate is a tab only for the tab bar: choosing it starts a dictation, and
+    /// the tab before is still there when it ends.
+    var place: Place {
+        get { talk.isOpen ? .dictate : tab }
+        set { if newValue == .dictate { dictate() } else { tab = newValue } }
+    }
+
+    /// The app came to the front.
+    func activate() async {
+        settings.refresh()
+        setup?.refresh()
+        await library.refresh(keepDays: settings.keepDays)
+    }
+
+    func dictate() {
+        dismissToast()
+        talk.start()
+    }
+
+    func cancelDictation() {
+        guard let cancelled = talk.cancel() else { return }
+        show(Toast(kind: .cancelled) { [weak self] in
+            Task { await self?.talk.restore(cancelled) }
+        })
+    }
+
+    func delete(_ dictation: Dictation) {
+        guard attempt("Couldn’t delete the dictation.", { try library.delete(dictation) }) else { return }
+        show(Toast(kind: .dictationDeleted) { [weak self] in
+            self?.attempt("Couldn’t bring the dictation back.") { try self?.library.save(dictation) }
+        })
+    }
+
+    func delete(_ term: Term) {
+        guard attempt("Couldn’t delete the word.", { try library.delete(term) }) else { return }
+        show(Toast(kind: .wordDeleted) { [weak self] in
+            self?.attempt("Couldn’t bring the word back.") { try self?.library.save(term) }
+        })
+    }
+
+    /// Runs what may fail, and says so when it does.
+    @discardableResult
+    func attempt(_ message: String, _ work: () throws -> Void) -> Bool {
+        do { try work() } catch {
+            failure = message
+            return false
+        }
+        return true
+    }
+
+    // MARK: Setup
+
+    func openSetup(at step: SetupStep) { setup = SetupProgress(settings: settings, only: step, microphone: microphone) }
+    func closeSetup() { setup = nil }
+
+    // MARK: Toast
+
+    func show(_ toast: Toast) {
+        let seconds = undoSeconds
+        toastEnd?.cancel()
+        self.toast = toast
+        toastEnd = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            if !Task.isCancelled { self?.toast = nil }
+        }
+    }
+
+    func dismissToast() {
+        toastEnd?.cancel()
+        toast = nil
+    }
+}
