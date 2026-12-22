@@ -3,8 +3,8 @@ import Observation
 import OnsetText
 
 /// The dictation the Onset app runs, as the keyboard sees it. It starts and ends there on request,
-/// and one that began in the app is followed from wherever it is. If the app dies, the words it
-/// showed last are the result.
+/// and one that began in the app is followed from wherever it is, until another keyboard shows it.
+/// If the app dies, the words it showed last are the result.
 @Observable
 final class RemoteSession: Dictating {
     struct Parts {
@@ -23,7 +23,10 @@ final class RemoteSession: Dictating {
     private(set) var mode = ""
     var isActive: Bool { run != nil }
 
-    @ObservationIgnored var onWords: ((String) -> Void)?
+    /// Whoever sets this shows the words, and the dictation is this keyboard's from then on.
+    @ObservationIgnored var onWords: ((String) -> Void)? {
+        didSet { if onWords != nil { claim() } }
+    }
     @ObservationIgnored var onFinish: ((DictationResult) -> Void)? {
         // On the next turn: whoever sets this may still be setting itself up.
         didSet { if waiting != nil { Task { deliverWaiting() } } }
@@ -32,6 +35,9 @@ final class RemoteSession: Dictating {
     private struct Run {
         let id: UUID
         let since = LinkClock.now
+        /// Started or shown here. The app has a keyboard only then: one that merely follows may be
+        /// behind the app, and iOS stops it at any moment.
+        var isOurs = false
         /// The app process that runs it, once that process showed it.
         var launch: UUID?
         var stoppedAt: Double?
@@ -44,7 +50,14 @@ final class RemoteSession: Dictating {
     @ObservationIgnored private var listening: AnyObject?
     @ObservationIgnored private var ticking: Task<Void, Never>?
     /// Finished before anybody asked for it.
-    @ObservationIgnored private var waiting: (id: UUID, result: DictationResult)?
+    @ObservationIgnored private var waiting: Waiting?
+    private struct Waiting {
+        let id: UUID
+        let result: DictationResult
+        let isOurs: Bool
+        /// `LinkClock` time.
+        let at: Double
+    }
     @ObservationIgnored private var note: AppNote?
 
     convenience init() { self.init(Parts()) }
@@ -64,6 +77,8 @@ final class RemoteSession: Dictating {
         waiting = nil
         let id = UUID()
         begin(id, mode: mode)
+        run?.isOurs = true
+        pulse.run(every: parts.timing.restingBeat)
         phase = .starting
         if !isAvailable {
             run?.problem = .needsApp
@@ -74,6 +89,7 @@ final class RemoteSession: Dictating {
 
     func stop() {
         guard let run, run.stoppedAt == nil else { return }
+        claim()
         self.run?.stoppedAt = LinkClock.now
         phase = .finishing
         ask(.stop, run.id)
@@ -101,15 +117,21 @@ final class RemoteSession: Dictating {
             note = parts.folder.read(AppNote.self, from: .app)
         }
         guard let run else { return follow(beat) }
+        if !run.isOurs, isTaken(run.id) {
+            // Another keyboard has it.
+            close()
+            phase = .idle
+            return
+        }
         if let problem = run.problem { return give(up: run, problem) }
 
         if let dictation = note?.dictation, dictation.id == run.id {
             self.run?.launch = note?.launch
             show(dictation)
-            if let end = dictation.end { return finish(run.id, end.result(mode: dictation.mode)) }
+            if let end = dictation.end { return finish(run.id, end.result(mode: dictation.mode), at: end.at) }
         } else if run.launch != nil {
             if note?.launch == run.launch {
-                // Cancelled in the app.
+                // Cancelled in the app, or over for so long that the app has let go of it.
                 return finish(run.id, DictationResult(heard: "", text: "", mode: mode, seconds: seconds))
             }
             return finishWithWordsShown(run)
@@ -134,15 +156,24 @@ final class RemoteSession: Dictating {
             .flatMap { LinkClock.age(of: $0.at) < parts.timing.deadAfter ? $0 : nil }
     }
 
-    /// Picks up a dictation that began in the app, or that a killed keyboard left there.
+    /// Picks up a dictation that began in the app for whichever keyboard comes first. One that a
+    /// keyboard started or showed belongs to a field that only that keyboard knows.
     private func follow(_ beat: Beat?) {
-        guard waiting == nil, let dictation = note?.dictation, dictation.purpose.isForKeyboard,
-              !asked.contains(where: { $0.settles(dictation.id) }) else { return }
+        guard waiting == nil, let dictation = note?.dictation else { return }
+        let isOver = dictation.end.map { LinkClock.age(of: $0.at) >= parts.timing.resultFresh } ?? false
+        if isOver || asked.contains(where: { $0.settles(dictation.id) }) {
+            // Nobody can use the words any more. The app cannot forget them while iOS has it stopped.
+            if beat == nil {
+                parts.folder.remove(.app)
+                note = nil
+            }
+            return
+        }
+        guard dictation.purpose == .handoff, !isTaken(dictation.id) else { return }
         if let end = dictation.end {
-            guard LinkClock.age(of: end.at) < parts.timing.resultFresh else { return }
             begin(dictation.id, mode: dictation.mode)
             show(dictation)
-            finish(dictation.id, end.result(mode: dictation.mode))
+            finish(dictation.id, end.result(mode: dictation.mode), at: end.at)
         } else if let beat, beat.launch == note?.launch {
             begin(dictation.id, mode: dictation.mode)
             run?.launch = beat.launch
@@ -154,7 +185,6 @@ final class RemoteSession: Dictating {
         run = Run(id: id)
         self.mode = mode
         (words, levels, seconds) = (HeardWords(), [], 0)
-        pulse.run(every: parts.timing.restingBeat)
         ticking = Task { [weak self, pace = parts.timing.beat] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(pace))
@@ -164,11 +194,24 @@ final class RemoteSession: Dictating {
         }
     }
 
+    private func claim() {
+        guard let run, !run.isOurs else { return }
+        self.run?.isOurs = true
+        pulse.run(every: parts.timing.restingBeat)
+        ask(.show, run.id)
+    }
+
+    /// Whether some keyboard showed it, stopped it or has its words.
+    private func isTaken(_ id: UUID) -> Bool {
+        asked.contains { $0.settles(id) || $0.dictation == id && ($0.ask == .show || $0.ask == .stop) }
+    }
+
     private func close() {
+        // The file is the other keyboard's if this one only followed.
+        if run?.isOurs == true { pulse.stop() }
         run = nil
         ticking?.cancel()
         ticking = nil
-        pulse.stop()
     }
 
     private func show(_ dictation: SharedDictation) {
@@ -197,21 +240,25 @@ final class RemoteSession: Dictating {
         finish(run.id, DictationResult(heard: "", text: "", mode: mode, seconds: 0, problem: problem))
     }
 
-    private func finish(_ id: UUID, _ result: DictationResult) {
+    private func finish(_ id: UUID, _ result: DictationResult, at time: Double = LinkClock.now) {
+        let isOurs = run?.isOurs == true
         close()
         phase = result.heard.isEmpty ? result.problem.map(DictationSession.Phase.failed) ?? .idle : .idle
-        waiting = (id, result)
+        waiting = Waiting(id: id, result: result, isOurs: isOurs, at: time)
         deliverWaiting()
     }
 
     private func deliverWaiting() {
-        guard let onFinish, let (id, result) = waiting else { return }
-        waiting = nil
-        // A keyboard that iOS keeps behind this one may follow the same dictation.
-        guard !asked.contains(where: { $0.dictation == id && $0.ask == .took }) else { return }
-        onFinish(result)
-        // Only now: whoever got the words has saved them.
-        ask(.took, id)
+        guard let onFinish, let waiting else { return }
+        self.waiting = nil
+        // A keyboard that iOS keeps behind this one may follow the same dictation, and come back
+        // when the words are old.
+        guard waiting.isOurs || !isTaken(waiting.id) && LinkClock.age(of: waiting.at) < parts.timing.resultFresh
+        else { return }
+        onFinish(waiting.result)
+        // Only now: whoever got the words has saved them. What the app no longer shows stays in its
+        // History, because these may not be all the words.
+        if note?.dictation?.id == waiting.id { ask(.took, waiting.id) }
     }
 
     private var asked: [KeyboardRequest] {

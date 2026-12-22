@@ -67,6 +67,54 @@ struct ReadyMicrophoneTests {
         #expect(app.readyUntil == nil)
     }
 
+    @Test func turningItOffClosesTheMicrophoneAtOnce() async throws {
+        let app = world.launchApp()
+        try await app.stayReady()
+        world.stay = nil
+        app.readyTimeChanged()
+        await until("closed", within: 2) { !world.microphone.isOpen }
+        #expect(app.readyUntil == nil && !world.keyboard().isAvailable)
+    }
+
+    @Test func anotherTimeCountsFromNow() async throws {
+        let app = world.launchApp()
+        try await app.stayReady()
+        world.stay = .seconds(600)
+        app.readyTimeChanged()
+        #expect(try #require(app.readyUntil).timeIntervalSinceNow > 500 && world.microphone.isOpen)
+        world.stay = .milliseconds(100)
+        app.readyTimeChanged()
+        await until("closed", within: 5) { !world.microphone.isOpen }
+    }
+
+    @Test func aChangedTimeOpensNoMicrophoneAndEndsNoDictation() async throws {
+        let app = world.launchApp()
+        app.readyTimeChanged()
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(!world.microphone.isOpen && app.readyUntil == nil)
+
+        app.start(.app, mode: "casual")
+        await world.says("still here", in: app)
+        world.stay = nil
+        app.readyTimeChanged()
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(app.phase == .listening && world.microphone.isOpen)
+        await app.finish()
+        #expect(!world.microphone.isOpen && world.clipboard == "casual:still here")
+    }
+
+    @Test func turningItOffDuringTheActionButtonsDictationCountsToo() async throws {
+        let app = world.launchApp()
+        try await app.stayReady()
+        async let toggled = app.toggle(mode: "casual")
+        await world.says("quick", in: app)
+        _ = await toggled
+        world.stay = nil
+        app.readyTimeChanged()
+        await app.finish()
+        #expect(!world.microphone.isOpen && app.readyUntil == nil)
+    }
+
     @Test func turnedOffItNeverStaysOpen() async throws {
         world.stay = nil
         let app = world.launchApp()

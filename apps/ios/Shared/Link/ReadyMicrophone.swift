@@ -41,7 +41,13 @@ final class ReadyMicrophone {
     /// Closes the microphone now, unless a dictation is using it.
     func stopStayingReady() {
         guard isReady else { return }
-        Task { await close() }
+        Task { if isReady { await close() } }
+    }
+
+    /// Another time from now on. Nothing changes for a closed microphone or during a dictation.
+    func change(to time: Duration?) {
+        guard isReady else { return }
+        if let time, time > .zero { wait(time) } else { stopStayingReady() }
     }
 
     private func wait(_ time: Duration) {

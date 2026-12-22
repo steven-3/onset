@@ -82,6 +82,18 @@ struct ListenerTests {
         #expect(!next.copyAgain() && !world.written.contains("bring a torch"))
     }
 
+    @Test func textThatNothingLeadsToAnyMoreLeavesTheSharedFolder() async {
+        (world.clipboardWorks, world.savesHistory, world.timing.resultFresh) = (false, false, 0.2)
+        let app = world.launchApp()
+        await speaking("bring a torch", app)
+        await app.finish()
+        try? await Task.sleep(for: .milliseconds(300))
+        // The Live Activity still offers it.
+        #expect(world.glance.isShowing && world.written.contains("bring a torch"))
+        await until("gone", within: 5) { !world.glance.isShowing && !world.written.contains("bring a torch") }
+        #expect(!app.copyAgain())
+    }
+
     @Test func aRefusedClipboardShowsInHistoryUntilItIsCopied() async {
         world.clipboardWorks = false
         let app = world.launchApp()
