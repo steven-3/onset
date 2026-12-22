@@ -3,7 +3,10 @@ import UIKit
 /// The text field of the app underneath, through iOS.
 final class ProxyField: TypingField {
     private weak var controller: UIInputViewController?
-    init(_ controller: UIInputViewController) { self.controller = controller }
+    private let onWrite: () -> Void
+    init(_ controller: UIInputViewController, onWrite: @escaping () -> Void = {}) {
+        (self.controller, self.onWrite) = (controller, onWrite)
+    }
 
     var proxy: (any UITextDocumentProxy)? { controller?.textDocumentProxy }
 
@@ -20,8 +23,14 @@ final class ProxyField: TypingField {
         return proxy.perform(getter)?.takeUnretainedValue() as? UUID
     }
 
-    func insertText(_ text: String) { proxy?.insertText(text) }
-    func deleteBackward() { proxy?.deleteBackward() }
+    func insertText(_ text: String) {
+        proxy?.insertText(text)
+        onWrite()
+    }
+    func deleteBackward() {
+        proxy?.deleteBackward()
+        onWrite()
+    }
     func moveCursor(by offset: Int) { proxy?.adjustTextPosition(byCharacterOffset: offset) }
 
     var takesLiveWords: Bool {

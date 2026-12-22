@@ -15,7 +15,7 @@ final class KeyboardController: UIInputViewController {
         bar: bar)
     private lazy var opener = AppOpener { [weak self] in self }
     private lazy var bar = BarModel(.init(
-        field: field, inPlace: { [speech] in speech.inPlace }, app: speech.app,
+        field: ProxyField(self, onWrite: { [weak self] in self?.lookSoon() }), inPlace: { [speech] in speech.inPlace }, app: speech.app,
         isAppReady: { [speech] in speech.app.isAvailable },
         clean: { [speech] in await speech.clean($0, mode: $1) },
         rules: { [speech] in speech.cleanByRules($0, mode: $1) },
@@ -32,13 +32,7 @@ final class KeyboardController: UIInputViewController {
 
     private var isShown = false
     private var numbersFor: UUID?
-
-    override init(nibName: String?, bundle: Bundle?) {
-        super.init(nibName: nibName, bundle: bundle)
-        // Dictate is the microphone here. iOS then leaves its own out.
-        hasDictationKey = true
-    }
-    required init?(coder: NSCoder) { nil }
+    private var look: Task<Void, Never>?
 
     // MARK: Building
 
@@ -46,6 +40,7 @@ final class KeyboardController: UIInputViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        holdHeight()
         addChild(face)
         face.sizingOptions = []
         face.safeAreaRegions = []
@@ -54,10 +49,6 @@ final class KeyboardController: UIInputViewController {
         face.didMove(toParent: self)
         // Above the bar, so that a key’s popover is not cut off.
         view.addSubview(keys)
-
-        // The app may ask for a height of its own while the keyboard arrives.
-        height.priority = UILayoutPriority(999)
-        height.isActive = true
 
         keys.shown = shape.size == .compact ? .compact : .letters
         keys.onEvent = { [weak self] in self?.handle($0) }
@@ -77,6 +68,24 @@ final class KeyboardController: UIInputViewController {
         follow(.NSExtensionHostDidBecomeActive) { $0.arrive() }
     }
 
+    /// iOS goes by our height only when something inside is tied to the edges. With views placed by
+    /// hand alone it adds 228 points above the bar.
+    private func holdHeight() {
+        let edges = UIView()
+        edges.isUserInteractionEnabled = false
+        edges.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(edges)
+        NSLayoutConstraint.activate([
+            edges.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            edges.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            edges.topAnchor.constraint(equalTo: view.topAnchor),
+            edges.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        // The app may ask for a height of its own while the keyboard arrives.
+        height.priority = UILayoutPriority(999)
+        height.isActive = true
+    }
+
     /// The app underneath can leave the screen without a word to its keyboard.
     private func follow(_ name: Notification.Name, _ action: @escaping (KeyboardController) -> Void) {
         Task { [weak self] in
@@ -91,6 +100,8 @@ final class KeyboardController: UIInputViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        // Dictate is the microphone here. iOS leaves its own out, but not when told any earlier.
+        hasDictationKey = true
         let preferences = Preferences()
         keys.allowsSwiping = preferences.swipeToType
         (view as? KeyboardView)?.enableInputClicksWhenVisible = preferences.keyClicks
@@ -270,6 +281,17 @@ final class KeyboardController: UIInputViewController {
         super.selectionDidChange(textInput)
         typing.fieldChanged()
         bar.handle(.fieldChanged)
+    }
+
+    /// The bar wrote. iOS reports no change the keyboard made itself, and shift and the suggestions
+    /// go by the text.
+    private func lookSoon() {
+        guard look == nil else { return }
+        look = Task { [weak self] in
+            repeat { try? await Task.sleep(for: .milliseconds(100)) } while self?.bar.isBusy == true
+            self?.look = nil
+            self?.typing.fieldChanged()
+        }
     }
 
     private func readField() {

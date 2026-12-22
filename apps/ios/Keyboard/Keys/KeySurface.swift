@@ -152,12 +152,26 @@ final class KeySurface: UIView {
 
     override func touchesMoved(_ moved: Set<UITouch>, with event: UIEvent?) {
         latestEvent = event
-        for touch in moved { handle { touches.moved(id(touch), to: touch.location(in: self), time: touch.timestamp) } }
+        for touch in moved { handle { follow(touch, with: event) } }
+    }
+
+    /// iOS reports a finger once per frame, or later when it is busy, with every place it was since.
+    private func follow(_ touch: UITouch, with event: UIEvent?) {
+        let places = event?.coalescedTouches(for: touch) ?? [touch]
+        for (index, place) in places.enumerated() {
+            touches.moved(id(touch), to: place.location(in: self), time: place.timestamp,
+                          isLatest: index == places.count - 1)
+        }
     }
 
     override func touchesEnded(_ ended: Set<UITouch>, with event: UIEvent?) {
         for touch in ended.sorted(by: { $0.timestamp < $1.timestamp }) {
-            handle { touches.ended(id(touch), at: touch.location(in: self), time: touch.timestamp) }
+            handle {
+                for place in (event?.coalescedTouches(for: touch) ?? []).dropLast() {
+                    touches.moved(id(touch), to: place.location(in: self), time: place.timestamp, isLatest: false)
+                }
+                touches.ended(id(touch), at: touch.location(in: self), time: touch.timestamp)
+            }
         }
         latestEvent = nil
     }

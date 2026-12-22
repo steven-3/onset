@@ -14,7 +14,7 @@ One row per thing a user can see or do. Each side says how far it is and how tha
 
 "Under Wine" means the Windows programs ran under Wine in a Linux VM (`make check-windows-wine`). Wine is not Windows. **Nothing in the Windows column has run on a real Windows machine yet.** No real key press, no real microphone, no real paste into a real app. A row moves to "on Windows" only after that.
 
-**Nothing in the iPhone column has run on an iPhone or in a simulator.** The app is being built. "Tests on the Mac" means the Swift code the app and its keyboard share, compiled for the Mac and run there (`swift test --package-path apps/ios`). `make check-ios` runs those tests and compiles the app for a device and for the simulator. It says nothing about a microphone, Apple's recognizer or a text field in another app. So no row in this column can be "done" yet.
+**Nothing in the iPhone column has run on an iPhone.** The app is being built. On 2026-12-22 it ran in the iOS 26.5 simulator for the first time: setup, typing, swiping, and a scripted dictation from live words to Undo. "Tests on the Mac" means the Swift code the app and its keyboard share, compiled for the Mac and run there (`swift test --package-path apps/ios`). `make check-ios` runs those tests and compiles the app for a device and for the simulator. It says nothing about a microphone, Apple's recognizer or a text field in another app. So no row in this column can be "done" yet.
 
 ## How to keep it true
 

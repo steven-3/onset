@@ -50,6 +50,19 @@ import Testing
 
     private func letter(_ text: String) -> KeyKind { .character(text) }
 
+    /// Six places in one report, as from a busy phone. All of them are the path, one of them is a guess.
+    @Test func placesReportedTogetherAllCountAndMakeOneGuess() {
+        let hands = Hands()
+        hands.down(letter("h"))
+        let start = hands.middle(letter("h"))
+        for step in 1...6 {
+            hands.touches.moved(1, to: CGPoint(x: start.x - CGFloat(step) * 20, y: start.y),
+                                time: Double(step) * 0.1, isLatest: step == 6)
+        }
+        #expect(hands.touches.path.count == 7)
+        #expect(hands.events.count == 1)
+    }
+
     @Test func aLetterIsTypedWhenTheFingerLifts() {
         let hands = Hands()
         hands.down(letter("g"))

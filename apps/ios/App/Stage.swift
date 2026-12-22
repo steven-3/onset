@@ -18,8 +18,8 @@ enum Stage: String, CaseIterable {
         let folder = FileManager.default.temporaryDirectory.appending(path: "stage")
         try? FileManager.default.removeItem(at: folder)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let store = UserDefaults(suiteName: "app.onset.ios.stage")!
-        store.removePersistentDomain(forName: "app.onset.ios.stage")
+        let store = UserDefaults(suiteName: "app.onset.dictation.stage")!
+        store.removePersistentDomain(forName: "app.onset.dictation.stage")
 
         let settings = AppSettings(store)
         settings.mode = "clean"

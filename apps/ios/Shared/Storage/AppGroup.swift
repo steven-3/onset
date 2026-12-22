@@ -3,7 +3,7 @@ import Foundation
 /// The folder and the settings the app shares with its keyboard. Without Full Access the keyboard
 /// may read them and cannot write.
 enum AppGroup {
-    static let id = "group.app.onset.ios"
+    static let id = "group.app.onset.dictation"
 
     static let folder: URL = FileManager.default
         .containerURL(forSecurityApplicationGroupIdentifier: id)

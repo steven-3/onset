@@ -137,7 +137,9 @@ final class KeyTouches {
         touches.append(touch)
     }
 
-    func moved(_ id: Int, to point: CGPoint, time: TimeInterval) {
+    /// `isLatest` is false for a place the finger has already left again. It counts for the path of a
+    /// swipe, and is not worth a guess of its own.
+    func moved(_ id: Int, to point: CGPoint, time: TimeInterval, isLatest: Bool = true) {
         guard let index = touches.firstIndex(where: { $0.id == id }) else { return }
         switch touches[index].role {
         case .character(let letter):
@@ -150,7 +152,7 @@ final class KeyTouches {
             }
         case .swipe(let lastGuess):
             add(point, time: time)
-            if time - lastGuess >= KeyTiming.guessEvery {
+            if isLatest, time - lastGuess >= KeyTiming.guessEvery {
                 touches[index].role = .swipe(lastGuess: time)
                 onEvent?(.swipe(path, isFinal: false))
             }

@@ -15,6 +15,8 @@ CARGO_OUT="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
 TARGETS=(aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin)
 
 cd "${REPO_ROOT}"
+# This library ships inside the app, so it must not carry the builder's home folder.
+source scripts/hide-build-paths.sh
 
 for target in "${TARGETS[@]}"; do
     if ! rustup target list --installed | grep -qx "${target}"; then
@@ -24,7 +26,7 @@ for target in "${TARGETS[@]}"; do
 done
 
 echo "==> Building the text engine for ${TARGETS[*]}"
-CARGO_PROFILE_RELEASE_STRIP=debuginfo cargo build --release -p inflect-mobile \
+CARGO_PROFILE_RELEASE_STRIP=debuginfo RUSTFLAGS="${RUSTFLAGS:-} ${hide_paths_rust}" cargo build --release -p inflect-mobile \
     --target "${TARGETS[0]}" --target "${TARGETS[1]}" --target "${TARGETS[2]}"
 
 STAGING="$(mktemp -d "${TMPDIR:-/tmp}/onset-ios-core.XXXXXX")"

@@ -3,8 +3,8 @@ import notify
 
 /// "Look again." Carries nothing, and nothing depends on it arriving.
 enum Signal: String, Sendable {
-    case appWrote = "app.onset.ios.link.app"
-    case keyboardWrote = "app.onset.ios.link.keyboard"
+    case appWrote = "app.onset.dictation.link.app"
+    case keyboardWrote = "app.onset.dictation.link.keyboard"
 }
 
 protocol Signals: AnyObject {

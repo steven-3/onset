@@ -8,7 +8,7 @@ nonisolated final class Pulse: Sendable {
     private let file: LinkFolder.File
     private let beat: Mutex<Beat>
     private let timer: Mutex<(source: any DispatchSourceTimer, interval: Double)?>
-    private let queue = DispatchQueue(label: "app.onset.ios.pulse", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "app.onset.dictation.pulse", qos: .userInitiated)
 
     init(folder: LinkFolder, file: LinkFolder.File, launch: UUID) {
         (self.folder, self.file) = (folder, file)

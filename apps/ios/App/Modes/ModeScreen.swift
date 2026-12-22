@@ -14,7 +14,7 @@ struct ModeScreen: View {
                     SaidSentence(mode: mode)
                 }
                 .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+                .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
             }
             if let example = mode.example {
                 Section {

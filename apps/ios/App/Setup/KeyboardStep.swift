@@ -8,7 +8,9 @@ struct KeyboardStep: View {
         let canGoOn = setup.isKeyboardOn || setup.visitedSettings
         SetupPage(
             title: setup.isKeyboardOn ? "The keyboard is on" : "Turn on the keyboard",
-            message: "Settings opens on Onset’s page. Three taps, then come back here.",
+            message: setup.isKeyboardOn
+                ? "You can talk and type with it in every app."
+                : "Settings opens on Onset’s page. Three taps, then come back here.",
             button: canGoOn ? "Continue" : "Open Settings",
             action: canGoOn ? setup.next : openSettings,
             second: canGoOn

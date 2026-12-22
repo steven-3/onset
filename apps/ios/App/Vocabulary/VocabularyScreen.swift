@@ -4,7 +4,6 @@ import SwiftUI
 struct VocabularyScreen: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
-    @State private var isSearching = false
 
     private var found: [Term] {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -20,10 +19,7 @@ struct VocabularyScreen: View {
             page
                 .navigationTitle("Vocabulary")
                 .toolbar {
-                    ToolbarItemGroup(placement: .topBarTrailing) {
-                        if !model.library.terms.isEmpty {
-                            Button("Find a word", systemImage: "magnifyingglass") { isSearching = true }
-                        }
+                    ToolbarItem(placement: .topBarTrailing) {
                         Button("Add word", systemImage: "plus") { model.editWord() }
                     }
                 }
@@ -49,14 +45,14 @@ struct VocabularyScreen: View {
                         .font(.subheadline)
                         .foregroundStyle(Palette.muted)
                         .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+                        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
                 }
                 .listSectionSpacing(14)
                 Section {
                     ForEach(found, id: \.id, content: row)
                 }
             }
-            .searchable(text: $query, isPresented: $isSearching, prompt: "Find a word")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find a word")
             .overlay { if found.isEmpty { NothingFound(query: query) } }
             .toastBar()
         }

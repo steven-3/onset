@@ -2,7 +2,7 @@ name: Onset
 options:
   deploymentTarget:
     iOS: "26.0"
-  bundleIdPrefix: app.onset.ios
+  bundleIdPrefix: app.onset.dictation
 packages:
   OnsetText:
     path: OnsetText
@@ -40,6 +40,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
+        # No encryption of its own, so App Store Connect need not ask for every build.
+        ITSAppUsesNonExemptEncryption: false
         # Our own animations run at 120 Hz where the screen does.
         CADisableMinimumFrameDurationOnPhone: true
         UIApplicationSceneManifest:
@@ -51,15 +53,15 @@ targets:
         NSMicrophoneUsageDescription: Onset uses the microphone while you dictate, and turns your speech into text on this iPhone.
         NSSpeechRecognitionUsageDescription: Onset turns your speech into text on this iPhone.
         CFBundleURLTypes:
-          - CFBundleURLName: app.onset.ios
+          - CFBundleURLName: app.onset.dictation
             CFBundleURLSchemes: [onset]
     entitlements:
       path: .build/Generated/App.entitlements
       properties:
-        com.apple.security.application-groups: [group.app.onset.ios]
+        com.apple.security.application-groups: [group.app.onset.dictation]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.onset.ios
+        PRODUCT_BUNDLE_IDENTIFIER: app.onset.dictation
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   OnsetKeyboard:
     type: app-extension
@@ -87,10 +89,10 @@ targets:
     entitlements:
       path: .build/Generated/Keyboard.entitlements
       properties:
-        com.apple.security.application-groups: [group.app.onset.ios]
+        com.apple.security.application-groups: [group.app.onset.dictation]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.onset.ios.keyboard
+        PRODUCT_BUNDLE_IDENTIFIER: app.onset.dictation.keyboard
         APPLICATION_EXTENSION_API_ONLY: YES
   OnsetWidgets:
     type: app-extension
@@ -116,10 +118,10 @@ targets:
     entitlements:
       path: .build/Generated/Widgets.entitlements
       properties:
-        com.apple.security.application-groups: [group.app.onset.ios]
+        com.apple.security.application-groups: [group.app.onset.dictation]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.onset.ios.widgets
+        PRODUCT_BUNDLE_IDENTIFIER: app.onset.dictation.widgets
         APPLICATION_EXTENSION_API_ONLY: YES
   OnsetTests:
     type: bundle.unit-test

@@ -29,14 +29,14 @@ While you work:
 
 No Apple account is written into the project. You bring your own team, and names that are yours, because a bundle id and an App Group belong to one team.
 
-1. Choose a name of your own, such as `com.example.onset`, and use it in place of `app.onset.ios`:
+1. Choose a name of your own, such as `com.example.onset`, and use it in place of `app.onset.dictation`:
 
    | What | Now | Where |
    | --- | --- | --- |
-   | App | `app.onset.ios` | `project.yml` |
-   | Keyboard | `app.onset.ios.keyboard` | `project.yml`. It must start with the app's id |
-   | Widgets | `app.onset.ios.widgets` | `project.yml`. It must start with the app's id |
-   | App Group | `group.app.onset.ios` | `project.yml`, once for each of the three, and `AppGroup.id` in `Shared/Storage/AppGroup.swift` |
+   | App | `app.onset.dictation` | `project.yml` |
+   | Keyboard | `app.onset.dictation.keyboard` | `project.yml`. It must start with the app's id |
+   | Widgets | `app.onset.dictation.widgets` | `project.yml`. It must start with the app's id |
+   | App Group | `group.app.onset.dictation` | `project.yml`, once for each of the three, and `AppGroup.id` in `Shared/Storage/AppGroup.swift` |
 
    All four App Group entries must be the same. If one differs, the keyboard does not see the app's settings, vocabulary and history.
 2. Run `make ios-core`, then `cd apps/ios && xcodegen generate && open Onset.xcodeproj`.
@@ -45,6 +45,16 @@ No Apple account is written into the project. You bring your own team, and names
 5. On the iPhone, open Onset once and allow the microphone. Then turn on the keyboard and Allow Full Access under Settings > Apps > Onset > Keyboards.
 
 TestFlight and the App Store need a paid Apple Developer team. We have not tried whether a free one can sign the App Group.
+
+### Through TestFlight
+
+`scripts/ios-testflight.sh` builds, signs and uploads the app for the testers of your own team, without Xcode's account window and without a cable. Once, before the first upload:
+
+1. In App Store Connect, make an API key with Admin access. Put `AuthKey.p8`, `key-id` and `issuer-id` in one folder outside the repository.
+2. Register the three bundle ids and the App Group, and give the App Group to all three. The key cannot make an App Group: that takes the website.
+3. Make the app record in App Store Connect. The key cannot do that either.
+
+Then run it with `ONSET_IOS_TEAM` and `ONSET_ASC_DIR` set.
 
 ## How the keyboard records
 
