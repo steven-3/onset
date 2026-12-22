@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 /// What the keys can show.
-enum KeyLayer: Equatable, Sendable {
+enum KeyLayer: Hashable, Sendable {
     /// The two rows under the bar in the compact keyboard.
     case compact
     case letters, numbers, symbols
@@ -19,8 +19,11 @@ enum KeyEvent: Equatable, Sendable {
     case deleteWord
     /// The finger moved along the space bar.
     case moveCursor(by: Int)
-    /// A swipe across the letters, in points of the key surface. `isFinal` when the finger lifts.
-    case swipe([CGPoint], isFinal: Bool)
+    /// Shift was tapped, or tapped twice to stay on.
+    case shift(isOn: Bool, isLocked: Bool)
+    /// A swipe across the letters, in keys, so it means the same at every width and lying down.
+    /// `isFinal` when the finger lifts. Before that it only changes the suggestions.
+    case swipe([SwipePoint], isFinal: Bool)
     case show(KeyLayer)
     /// The Compact key, or ABC in the compact keyboard.
     case resize(KeyboardSize)
@@ -30,6 +33,12 @@ enum KeyEvent: Equatable, Sendable {
 struct TextEdit: Equatable, Sendable {
     var delete = 0
     var insert = ""
+
+    /// `insert` for `insertText`, a return on its own: apps send or search on "\n" alone.
+    var pieces: [String] {
+        guard insert.count > 1, insert.hasSuffix("\n") else { return insert.isEmpty ? [] : [insert] }
+        return [String(insert.dropLast()), "\n"]
+    }
 }
 
 struct Suggestion: Equatable, Sendable, Identifiable {
@@ -46,9 +55,16 @@ protocol Typing: AnyObject {
     var suggestions: [Suggestion] { get }
     var isShifted: Bool { get }
     var isCapsLocked: Bool { get }
+    /// How likely each letter is to come next, 0 for a. Lets a key reach a little into its
+    /// neighbour. Empty when nothing is known.
+    var nextLetters: [Float] { get }
 
     func edit(for event: KeyEvent, before: String, after: String) -> TextEdit
     func edit(choosing suggestion: Suggestion, before: String) -> TextEdit
     /// The cursor or the text changed in a way no key caused.
     func contextChanged(before: String, after: String)
+}
+
+extension Typing {
+    var nextLetters: [Float] { [] }
 }
