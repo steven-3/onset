@@ -38,6 +38,21 @@ target/release/inflect models pull cohere-transcribe-2.0-nano
 target/release/inflect dictate --wav recording.wav --no-paste
 ```
 
+### iPhone (in development)
+
+`apps/ios` is a native iPhone app with a keyboard of its own: tap Dictate, talk, and the words appear in the text field you are in. It is not finished, it has never run on an iPhone, and it is not in the App Store. [docs/PARITY.md](docs/PARITY.md) says how far each part is.
+
+You need a Mac with Xcode 27 or newer, XcodeGen and the Rust targets for iPhone:
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+make check-ios                                  # tests on the Mac, then compiles the app unsigned
+make ios-core                                   # only the Rust part, after changing it
+(cd apps/ios && xcodegen generate) && open apps/ios/Onset.xcodeproj
+```
+
+[apps/ios/README.md](apps/ios/README.md) says how to put it on your own iPhone, how the keyboard records, and why it asks for Full Access.
+
 ## Where your data lives
 
 Everything is under `~/Library/Application Support/Onset`: `settings.json`, `vocab.json`, `history.jsonl`, the `models` folder, and `logs/inflect.log`. The resident menu bar app writes `logs/inflect.log` (mode `0600` in a `0700` folder) and rotates it; the CLI never opens it for writing and reads it read-only in `inflect doctor`. Set `INFLECT_HOME` to use another folder and `INFLECT_MODELS_DIR` to share models between folders. API keys for remote providers are stored in the macOS Keychain, never in these files.
