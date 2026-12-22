@@ -22,7 +22,7 @@ final class OutsideRoutes {
     @ObservationIgnored private let preferences: Preferences
 
     /// `speech` opens the app's microphone and must mix with other apps' sound. `stayReady` is the
-    /// setting "Stay ready after opening Onset".
+    /// setting "Stay ready after a dictation".
     convenience init(
         speech: DictationSession.Parts, preferences: Preferences = Preferences(),
         stayReady: @escaping () -> Duration?

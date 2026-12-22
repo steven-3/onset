@@ -248,7 +248,7 @@ Toolbar: search, plus. Lead text 15 `muted`. Rows: word 17 medium, "Heard as …
 
 ### 9.6 Settings (`13-settings`)
 - **Keyboard** (On or Off): Turn on the keyboard (goes to setup), Size when it opens (Last used, Compact, Full), Key clicks, Haptics, Swipe to type.
-- **Microphone**: Stay ready after opening Onset (Off, 5 minutes, 15 minutes, 1 hour; default 5 minutes). Help: "While it is ready, iOS shows the orange dot. Nothing is recorded until you tap Dictate."
+- **Microphone**: Stay ready after a dictation (Off, 5 minutes, 15 minutes, 1 hour; default 5 minutes). Help: "While it is ready, iOS shows the orange dot. Nothing is recorded until you tap Dictate."
 - **Speech**: language, model state and size, "Rewrite with Apple Intelligence" where available, for Professional and Prompt.
 - Smart formatting. Save history. Keep dictations for. Foot: "Your history is stored on this iPhone."
 - **About Onset**: version, licences and model credits, privacy.

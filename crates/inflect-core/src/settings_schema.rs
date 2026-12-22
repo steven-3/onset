@@ -188,7 +188,7 @@ pub const IOS_SETTINGS: &[IosSetting] = &[
     },
     IosSetting {
         id: "stay_ready_minutes",
-        label: "Stay ready after opening Onset",
+        label: "Stay ready after a dictation",
         help: "While it is ready, iOS shows the orange dot. Nothing is recorded until you tap Dictate.",
     },
     IosSetting {
