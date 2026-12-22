@@ -207,10 +207,10 @@ Secure fields: iOS shows its own keyboard. Phone pads: iOS may do the same.
 ## 8. Live words in the field
 
 1. At start keep `documentContextBeforeInput`, `documentContextAfterInput`, `selectedText`, `documentIdentifier`.
-2. Go to `listening(inBar)` when text is selected, or the field is a one-time code, card number, or cannot be read. Insert once at the end.
+2. Go to `listening(inBar)` when text is selected, or the field is a one-time code, card number, or cannot be read. Insert once at the end. The same from the first word whose characters a backspace takes apart: Hindi, Thai, Tamil, Bengali and scripts like them. Never delete such a character.
 3. Otherwise write partial words with `insertText`, changing only the tail that differs. Before each change check that the text before the cursor ends with exactly what we typed. Delete by grapheme.
 4. On any mismatch stop writing, delete nothing, move the live words into the tall bar.
-5. At the end save raw and clean text to History, check again, replace from the first difference in one turn of the run loop. If the check fails: `wordsSafe`.
+5. At the end save raw and clean text to History, check again, replace from the first difference in one turn of the run loop. If the check fails: `wordsSafe`. A field that shows only the end of our words is cleared from the end, one visible part after the other, and gets the text once the rest can be checked. If that stops half way, all the words count as not inserted. The text keeps a space from a word right behind it.
 6. The field shows partial words in its own style. No underline, no animation.
 7. Undo runs the same check with the clean text. If it fails, remove Undo instead of guessing.
 8. Raw mode inserts the final words and skips "Rewriting…".
@@ -265,6 +265,7 @@ Five steps, progress as five 24 x 5 segments. Back is a glass circle. One violet
 ### 9.8 Handoff (`16-handoff`)
 Opened by "Open Onset". Recording starts before the first frame finishes. "Listening." and "Swipe back to your app." 30 bold, "Keep talking. Your words will be there." 17 `muted`. Live words 28 semibold on 36. The bar 142 above the bottom. Below it a swipe cue on the bottom edge: a 40 thumb travels right over 1.2 s, rests 0.8 s, three times, then stays still at the right.
 Back in the host app the keyboard opens in `listening(handsFree)` with the words so far. If iOS ends the session on the way, use `wordsSafe`.
+Only the first keyboard that shows a handoff gets its words. Those of a dictation that a keyboard started, showed or stopped are never typed by another one, or into another field: they are in History. While the keyboard is behind the app the dictation goes on without it.
 
 ## 10. Beside Apple's keyboard (`11-island`, `11b-island-states`)
 

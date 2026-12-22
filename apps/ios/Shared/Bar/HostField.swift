@@ -2,7 +2,6 @@ import Foundation
 
 /// The text field under the keyboard, with what the bar needs beyond `FieldAccess`.
 protocol HostField: FieldAccess {
-    var textAfterCursor: String? { get }
     /// Words may be written and rewritten while the user talks. Not in one-time codes, card
     /// numbers, or a field that does not show the keyboard its text.
     var takesLiveWords: Bool { get }

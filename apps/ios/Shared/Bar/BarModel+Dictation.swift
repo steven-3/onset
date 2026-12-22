@@ -74,7 +74,7 @@ extension BarModel {
     }
 
     func prepare() {
-        if case .notice(.wordsSafe, _) = state { unplaced = take }
+        keepUnplaced()
         isChoosingMode = false
         isTyping = false
         writing = nil
@@ -250,8 +250,7 @@ extension BarModel {
             alarms[.silence] = now + Limit.silence
         }
         take.saveDraft(mode: mode, at: now)
-        guard state.talk?.wordsInBar != true, take.ending == nil || take.ending == .stopped,
-              take.live.writesLive else { return }
+        guard take.ending == nil || take.ending == .stopped, state.talk?.wordsInBar != true else { return }
         write(.live)
     }
 

@@ -56,8 +56,11 @@ final class HostTextField: HostField {
     var onChange: () -> Void = {}
     private var reported: String?
 
+    /// How much of its text the app shows a keyboard.
+    var shows: (String) -> String = { $0 }
+
     var text: String { before + after }
-    var textBeforeCursor: String? { reported ?? before }
+    var textBeforeCursor: String? { shows(reported ?? before) }
     var textAfterCursor: String? { after }
     /// The app stops telling the keyboard about changes, until `catchUp`.
     func fallBehind() { reported = before }
@@ -70,7 +73,22 @@ final class HostTextField: HostField {
     }
     func deleteBackward() {
         onChange()
-        if !before.isEmpty { before.removeLast() }
+        if selectedText != nil { selectedText = nil } else { before.backspace() }
+    }
+}
+
+extension String {
+    /// As UIKit does it: one vowel or tone mark at a time in Hindi and Thai, a whole character elsewhere.
+    mutating func backspace() {
+        guard let last else { return }
+        let hasMarks = last.unicodeScalars.contains { (0x0900...0x0E7F).contains($0.value) }
+        if hasMarks { unicodeScalars.removeLast() } else { removeLast() }
+    }
+
+    /// All that some apps show of the text before the cursor.
+    var currentSentence: String {
+        let parts = components(separatedBy: ". ")
+        return parts.last?.isEmpty == true ? parts.suffix(2).joined(separator: ". ") : parts.last ?? ""
     }
 }
 
