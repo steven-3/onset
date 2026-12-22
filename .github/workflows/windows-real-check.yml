@@ -1,0 +1,143 @@
+# Runs the shipped Windows setup program and app on a real Windows machine of GitHub: setup, the
+# first start with the download of the speech model, dictations with their times, the bar, the tray
+# menu, the update check and the uninstall. scripts/real-windows/check.py has the details.
+#
+# Started by hand only: Actions, "Windows real check", Run workflow.
+name: Windows real check
+
+on:
+  workflow_dispatch:
+    inputs:
+      setup:
+        description: "Setup program: nightly, a release such as v0.1.0, or build (from the branch chosen above)"
+        type: string
+        default: nightly
+      windows:
+        description: "Windows: 2025 is close to Windows 11, 2022 to Windows 10"
+        type: choice
+        options:
+          - windows-2025
+          - windows-2022
+        default: windows-2025
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-real-check
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Get the setup program and speak the clip
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Speak the test sentence
+        # The clips of fixtures/generate.sh are not in the repo. Without this one, the Windows
+        # machine uses a voice of its own.
+        continue-on-error: true
+        run: |
+          mkdir -p for-windows
+          say -v Samantha -r 185 --file-format=WAVE --data-format=LEI16@16000 \
+            -f fixtures/normal-pace.txt -o "$RUNNER_TEMP/clip.wav"
+          # A voice that is not there can leave an empty file behind.
+          test "$(stat -f %z "$RUNNER_TEMP/clip.wav")" -gt 50000
+          mv "$RUNNER_TEMP/clip.wav" for-windows/clip.wav
+
+      - name: Download the setup program and check its signature
+        if: inputs.setup != 'build'
+        env:
+          RELEASE: ${{ inputs.setup }}
+        run: |
+          # The openssl of this machine is too old for this kind of signature.
+          brew install openssl@3
+          PATH="$(brew --prefix openssl@3)/bin:$PATH"
+          python3 scripts/real-windows/get-setup.py "$RELEASE" for-windows
+
+      - name: Build the setup program from this branch
+        if: inputs.setup == 'build'
+        run: |
+          rustup show active-toolchain
+          brew install cmake mingw-w64 makensis
+          make windows-cross windows-installer
+          mkdir -p for-windows
+          mv target/windows-cross/Onset-Setup-*.exe for-windows/Onset-Setup.exe
+          printf '{"source": "built from this commit", "commit": "%s", "sha256": "%s"}\n' "$GITHUB_SHA" \
+            "$(shasum -a 256 for-windows/Onset-Setup.exe | cut -d' ' -f1)" | tee for-windows/setup.json
+
+      - name: Hand over to Windows
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: for-windows
+          path: for-windows
+          if-no-files-found: error
+          retention-days: 3
+
+  check:
+    name: Check on ${{ inputs.windows }}
+    needs: prepare
+    runs-on: ${{ inputs.windows }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Get the setup program and the clip
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: for-windows
+          path: for-windows
+
+      - name: Check that it is the same setup program
+        run: |
+          cat for-windows/setup.json
+          want="$(python -c 'import json; print(json.load(open("for-windows/setup.json"))["sha256"])' | tr -d '\r')"
+          echo "$want *for-windows/Onset-Setup.exe" | sha256sum -c -
+
+      - name: Build the small helper programs
+        run: |
+          gcc="$(command -v x86_64-w64-mingw32-gcc || echo /c/mingw64/bin/gcc)"
+          "$gcc" --version
+          mkdir -p helpers
+          "$gcc" -O2 -o helpers/send-key.exe scripts/wine/send-key.c
+          "$gcc" -O2 -o helpers/paste-target.exe scripts/wine/paste-target.c -municode -lgdi32 -luser32
+          "$gcc" -O2 -o helpers/win-probe.exe scripts/wine/win-probe.c -municode -luser32
+
+      - name: Start Windows' sound service
+        # A usual PC has it running. A server does not, and Onset would then meet a fault that
+        # hardly a person has, instead of "no microphone".
+        continue-on-error: true
+        shell: pwsh
+        run: Start-Service AudioEndpointBuilder, Audiosrv
+
+      - name: Check
+        timeout-minutes: 50
+        run: |
+          python scripts/real-windows/check.py --setup for-windows/Onset-Setup.exe \
+            --about for-windows/setup.json --clip for-windows/clip.wav --helpers helpers --out real-check
+
+      - name: Show the result
+        if: always()
+        run: |
+          cat real-check/summary.md >> "$GITHUB_STEP_SUMMARY" \
+            || echo "The check wrote no summary. The log of the step before says why." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the pictures and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: onset-on-windows
+          path: real-check
+          if-no-files-found: warn
+          retention-days: 14
