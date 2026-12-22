@@ -18,7 +18,7 @@ struct BarNotice: View {
                             Text(text.line).font(.system(size: metrics.noticeLine)).foregroundStyle(.secondary)
                         }
                     }
-                    .lineLimit(1).minimumScaleFactor(0.75).layoutPriority(1)
+                    .lineLimit(1).minimumScaleFactor(0.7).layoutPriority(1)
                     Spacer(minLength: 0)
                 }
                 .accessibilityElement(children: .ignore)

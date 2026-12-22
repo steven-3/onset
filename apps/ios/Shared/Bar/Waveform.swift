@@ -5,14 +5,17 @@ import SwiftUI
 final class WaveformTrack {
     static let step: TimeInterval = 0.05
 
-    private(set) var levels: [Float]
+    private(set) var levels = MarkShape.firstLevels
     /// How far the newest bar has grown, 0...1.
     private(set) var growth: CGFloat = 1
     private var nextAt: TimeInterval?
     private var heard = (seconds: -1.0, at: 0.0)
     private let limit = 200
 
-    init(levels: [Float] = []) { self.levels = MarkShape.firstLevels + levels }
+    /// Starts with the sound of a dictation that was running before this view.
+    func begin(with earlier: [Float]) {
+        if nextAt == nil { levels += earlier }
+    }
 
     func advance(to now: TimeInterval, level: Float, seconds: Double) {
         if seconds != heard.seconds { heard = (seconds, now) }
@@ -69,12 +72,7 @@ struct WaveformView: View {
     var style = Style.moving
     /// The microphone is open. Without it nothing is drawn over time.
     let isRunning: Bool
-    @State private var track: WaveformTrack
-
-    init(session: any Dictating, style: Style = .moving, isRunning: Bool) {
-        (self.session, self.style, self.isRunning) = (session, style, isRunning)
-        _track = State(initialValue: WaveformTrack(levels: session.levels))
-    }
+    @State private var track = WaveformTrack()
 
     var body: some View {
         TimelineView(.animation(minimumInterval: style == .moving ? nil : 0.1, paused: !isRunning)) { time in
@@ -98,6 +96,8 @@ struct WaveformView: View {
     private func bars(in size: CGSize, at now: TimeInterval) -> [WaveformTrack.Bar] {
         switch style {
         case .moving:
+            // Read here and nowhere earlier: whoever reads a level is drawn again with each of them.
+            track.begin(with: session.levels)
             if isRunning { track.advance(to: now, level: session.levels.last ?? 0, seconds: session.seconds) }
             return track.bars(width: size.width, height: size.height)
         case .still(let count):

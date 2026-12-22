@@ -235,8 +235,8 @@ struct LiveWords: View {
     var body: some View {
         let words = session.words.text
         Text(Self.end(of: words)).font(.system(size: metrics.liveText, weight: .medium))
-            .lineSpacing(0).fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, minHeight: metrics.liveLine * 2, alignment: .topLeading)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(height: metrics.liveLine * 2, alignment: .bottom).clipped()
             .accessibilityElement().accessibilityLabel(BarCopy.Spoken.liveWords).accessibilityValue(words)
             .accessibilityAddTraits(.updatesFrequently)

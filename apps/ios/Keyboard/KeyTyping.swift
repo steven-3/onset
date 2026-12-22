@@ -63,7 +63,8 @@ final class KeyTyping {
     }
 
     private func show() {
-        bar.suggestions = field.takesCorrections ? engine.suggestions : []
+        let hasText = !context.before(field.textBeforeCursor, at: now).isEmpty
+        bar.suggestions = field.takesCorrections && hasText ? engine.suggestions : []
         onChange()
     }
 }

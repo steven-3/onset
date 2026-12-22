@@ -184,7 +184,7 @@ struct BarBody: View {
     }
     /// A finger that began on Dictate holds or cancels.
     private func isVertical(_ value: DragGesture.Value) -> Bool {
-        abs(value.translation.height) > abs(value.translation.width) && model.state.talk?.isHeld != true
+        abs(value.translation.height) > abs(value.translation.width) && !model.isPressed
     }
 }
 
