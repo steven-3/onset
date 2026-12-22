@@ -14,22 +14,8 @@ final class KeySurface: UIView {
             refresh()
         }
     }
-    var isShifted: Bool {
-        get { touches.isShifted }
-        set {
-            guard newValue != touches.isShifted else { return }
-            touches.isShifted = newValue
-            refresh()
-        }
-    }
-    var isCapsLocked: Bool {
-        get { touches.isCapsLocked }
-        set {
-            guard newValue != touches.isCapsLocked else { return }
-            touches.isCapsLocked = newValue
-            refresh()
-        }
-    }
+    var isShifted: Bool { touches.isShifted }
+    var isCapsLocked: Bool { touches.isCapsLocked }
     /// "search", "send". The return symbol when nil.
     var returnKeyLabel: String? { didSet { if returnKeyLabel != oldValue { refresh() } } }
     var showsGlobe = false { didSet { if showsGlobe != oldValue { setNeedsLayout() } } }
@@ -37,16 +23,20 @@ final class KeySurface: UIView {
     var allowsSwiping = true { didSet { updateSwiping() } }
 
     var onEvent: ((KeyEvent) -> Void)?
-    /// For `handleInputModeList(from:with:)`: every touch on the globe, and the held Compact key.
-    var onGlobe: ((UIView, UIEvent) -> Void)?
+    /// The Compact key was held: `handleInputModeList(from:with:)` opens the list of keyboards.
+    var onKeyboardList: ((UIView, UIEvent) -> Void)?
+    /// The globe, chosen without a finger on it.
+    var onNextKeyboard: (() -> Void)?
+    /// Lies over the globe key and draws nothing. iOS reads the touch of a real button to tell a tap,
+    /// which goes to the next keyboard, from a hold, which opens the list.
+    let globe = UIButton()
 
     private let touches: KeyTouches
     private let plates = KeyPlates()
     private let popover = KeyPopover()
     private let trail = SwipeTrail()
-    /// Where the list of keyboards comes out. It draws nothing.
+    /// Where the list of keyboards comes out of the Compact key. It draws nothing.
     private let listAnchor = UIView()
-    private var listTouch: UITouch?
     private var latestEvent: UIEvent?
     private var timer: Timer?
     private var timerRings: TimeInterval = 0
@@ -63,11 +53,15 @@ final class KeySurface: UIView {
         addSubview(listAnchor)
         layer.addSublayer(plates.layer)
         addSubview(trail)
+        addSubview(globe)
         layer.addSublayer(popover.layer)
 
         touches.onEvent = { [weak self] event in self?.send(event) }
         touches.onPress = { UIDevice.current.playInputClick() }
         touches.onKeyboardList = { [weak self] in self?.openKeyboardList() }
+        globe.addAction(UIAction { [weak self] _ in self?.pressGlobe() }, for: .touchDown)
+        globe.addAction(UIAction { [weak self] _ in self?.liftGlobe() },
+                        for: [.touchUpInside, .touchUpOutside, .touchCancel])
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitLegibilityWeight.self, UITraitDisplayScale.self,
                                  UITraitAccessibilityContrast.self]) { (surface: KeySurface, _) in surface.refresh() }
         NotificationCenter.default.addObserver(self, selector: #selector(updateSwiping),
@@ -80,9 +74,9 @@ final class KeySurface: UIView {
 
     /// Takes over shift and the odds of the next letter after every change to the text.
     func follow(_ typing: some Typing) {
-        touches.nextLetters = typing.nextLetters
-        isShifted = typing.isShifted
-        isCapsLocked = typing.isCapsLocked
+        let before = (isShifted, isCapsLocked)
+        touches.follow(typing)
+        if before != (isShifted, isCapsLocked) { refresh() }
     }
 
     var layout: KeyLayout { touches.layout }
@@ -113,16 +107,18 @@ final class KeySurface: UIView {
         }
         plates.show(layout, faces: faces, pressed: touches.look.pressed, style: style)
         trail.color = Tokens.Colors.accent.uiColor.resolvedColor(with: traitCollection)
-        drawn = KeyLook()
-        drawLook()
+        let globeKey = layout.index(of: .globe).map { layout.keys[$0] }
+        globe.isHidden = globeKey == nil
+        globe.frame = globeKey?.touchArea ?? .zero
+        drawLook(again: true)
         elements = nil
     }
 
-    /// Draws only what a touch changed.
-    private func drawLook() {
+    /// Draws only what a touch changed. `again` when the keys below it did.
+    private func drawLook(again: Bool = false) {
         let look = touches.look
         if touches.look.isSwiping { trail.show(touches.path, in: layout) } else if drawn.isSwiping { trail.vanish() }
-        guard look != drawn else { return }
+        guard again || look != drawn else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         plates.setPressed(look.pressed)
@@ -150,34 +146,24 @@ final class KeySurface: UIView {
         latestEvent = event
         for touch in began.sorted(by: { $0.timestamp < $1.timestamp }) {
             let point = touch.location(in: self)
-            if let key = layout.index(at: point), layout.keys[key].kind == .globe {
-                listTouch = touch
-                listAnchor.frame = layout.keys[key].frame
-            }
             handle { touches.began(id(touch), at: point, time: touch.timestamp) }
         }
-        passToList(began, event)
     }
 
     override func touchesMoved(_ moved: Set<UITouch>, with event: UIEvent?) {
         latestEvent = event
         for touch in moved { handle { touches.moved(id(touch), to: touch.location(in: self), time: touch.timestamp) } }
-        passToList(moved, event)
     }
 
     override func touchesEnded(_ ended: Set<UITouch>, with event: UIEvent?) {
         for touch in ended.sorted(by: { $0.timestamp < $1.timestamp }) {
             handle { touches.ended(id(touch), at: touch.location(in: self), time: touch.timestamp) }
         }
-        passToList(ended, event)
-        if let listTouch, ended.contains(listTouch) { self.listTouch = nil }
         latestEvent = nil
     }
 
     override func touchesCancelled(_ cancelled: Set<UITouch>, with event: UIEvent?) {
         for touch in cancelled { handle { touches.cancelled(id(touch)) } }
-        passToList(cancelled, event)
-        if let listTouch, cancelled.contains(listTouch) { self.listTouch = nil }
         latestEvent = nil
     }
 
@@ -220,17 +206,21 @@ final class KeySurface: UIView {
 
     private func send(_ event: KeyEvent) { onEvent?(event) }
 
-    private func passToList(_ changed: Set<UITouch>, _ event: UIEvent?) {
-        guard let listTouch, changed.contains(listTouch), let event else { return }
-        onGlobe?(listAnchor, event)
-    }
-
     private func openKeyboardList() {
         guard let event = latestEvent, let key = layout.index(of: .resize(.compact)) else { return }
         listAnchor.frame = layout.keys[key].frame
-        listTouch = event.allTouches?.first { layout.keys[key].touchArea.contains($0.location(in: self)) }
-        onGlobe?(listAnchor, event)
+        onKeyboardList?(listAnchor, event)
     }
+
+    /// The button has the touch, the key below it still looks and sounds pressed.
+    private func pressGlobe() {
+        let middle = CGPoint(x: globe.frame.midX, y: globe.frame.midY)
+        handle { touches.began(Self.globeFinger, at: middle, time: ProcessInfo.processInfo.systemUptime) }
+    }
+
+    private func liftGlobe() { handle { touches.cancelled(Self.globeFinger) } }
+
+    private static let globeFinger = -2
 
     // MARK: Accessibility
 
@@ -251,6 +241,7 @@ final class KeySurface: UIView {
 
     /// A key chosen without a finger on it: VoiceOver, Voice Control, Switch Control, a keyboard.
     func press(_ kind: KeyKind) {
+        if kind == .globe { onNextKeyboard?() }
         guard let index = layout.index(of: kind) else { return }
         let area = layout.keys[index].frame, point = CGPoint(x: area.midX, y: area.midY)
         let now = ProcessInfo.processInfo.systemUptime

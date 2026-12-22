@@ -61,9 +61,14 @@ final class KeyboardController: UIInputViewController {
 
         keys.shown = shape.size == .compact ? .compact : .letters
         keys.onEvent = { [weak self] in self?.handle($0) }
-        keys.onGlobe = { [weak self] in self?.handleInputModeList(from: $0, with: $1) }
+        keys.onKeyboardList = { [weak self] in self?.handleInputModeList(from: $0, with: $1) }
+        keys.onNextKeyboard = { [weak self] in self?.advanceToNextInputMode() }
+        keys.globe.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
         typing.onChange = { [keys] in keys.follow($0) }
-        requestSupplementaryLexicon { [spelling] in spelling.learn($0) }
+        // iOS answers on a queue of its own.
+        requestSupplementaryLexicon { @Sendable [spelling] lexicon in
+            Task { @MainActor in spelling.learn(lexicon) }
+        }
 
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitVerticalSizeClass.self]) {
             (self: Self, _: UITraitCollection) in self.readTraits()
@@ -94,6 +99,14 @@ final class KeyboardController: UIInputViewController {
         typing.fieldChanged()
         // Known already, and better there from the start than popping up.
         if !hasFullAccess { arrive() }
+        height.constant = wantedHeight
+    }
+
+    /// Only now is it certain how the phone is held.
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        readTraits()
+        height.constant = wantedHeight
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -155,14 +168,15 @@ final class KeyboardController: UIInputViewController {
             keys.accessibilityElementsHidden = isCovered
             UIView.animate(withDuration: 0.15) { self.keys.alpha = isCovered ? 0 : 1 }
         }
-        let points = shape.metrics.keyboardHeight(isTall: bar.state.isTall)
         // Not from in here: animating lays out, and this is the step before layout.
-        if points != height.constant { DispatchQueue.main.async { [weak self] in self?.setHeight(points) } }
+        if wantedHeight != height.constant { DispatchQueue.main.async { [weak self] in self?.changeHeight() } }
     }
 
-    private func setHeight(_ points: CGFloat) {
-        guard points != height.constant else { return }
-        height.constant = points
+    private var wantedHeight: CGFloat { shape.metrics.keyboardHeight(isTall: bar.state.isTall) }
+
+    private func changeHeight() {
+        guard wantedHeight != height.constant else { return }
+        height.constant = wantedHeight
         view.setNeedsLayout()
         guard view.window != nil else { return }
         let settle = { [view] in _ = (view?.superview ?? view)?.layoutIfNeeded() }
@@ -185,7 +199,9 @@ final class KeyboardController: UIInputViewController {
         // From the bottom up: iOS sometimes adds a strip above, and the bar stays with its keys.
         let whole = metrics.keyboardHeight(isTall: bar.state.isTall)
         face.view.frame = CGRect(x: left, y: view.bounds.maxY - whole, width: width, height: whole)
-        keys.frame = CGRect(x: left, y: view.bounds.maxY - metrics.keysHeight, width: width, height: metrics.keysHeight)
+        // Over the bar too, for the popovers of the top row. Not taller with the bar: the keys would jump.
+        let resting = metrics.keyboardHeight(isTall: false)
+        keys.frame = CGRect(x: left, y: view.bounds.maxY - resting, width: width, height: resting)
     }
 
     private func readTraits() {
