@@ -66,7 +66,7 @@ struct HandoffView: View {
     @ViewBuilder private var control: some View {
         switch scene.control {
         case .bar:
-            HandoffBar(levels: listener.levels, stop: listener.stop) {
+            HandoffBar(listener: listener, stop: listener.stop) {
                 listener.cancel()
                 close()
             }
@@ -157,7 +157,8 @@ struct HandoffWords: View {
 
 /// Violet from edge to edge: the microphone is open.
 struct HandoffBar: View {
-    let levels: [Float]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let listener: Listener
     let stop: () -> Void
     let cancel: () -> Void
 
@@ -171,9 +172,11 @@ struct HandoffBar: View {
             }
             .accessibilityLabel(OutsideWords.cancel)
             .accessibilityHint(OutsideWords.cancelHint)
-            WaveformView(levels: levels, color: Palette.onAccent)
+            WaveformView(
+                session: listener, style: reduceMotion ? .still(count: 12) : .moving,
+                isRunning: listener.phase == .listening)
+                .foregroundStyle(Palette.onAccent)
                 .frame(height: 40)
-                .accessibilityHidden(true)
             Button(action: stop) {
                 RoundedRectangle(cornerRadius: 5).fill(Palette.accent)
                     .frame(width: 17, height: 17)

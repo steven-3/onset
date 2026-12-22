@@ -97,11 +97,18 @@ enum Notice: Equatable, Sendable {
 enum Destination: String, Equatable, Sendable {
     case settings, microphone, dictation, language
 
-    /// The app’s page, such as onset://dictation. Settings has an address of its own.
-    var url: URL? { self == .settings ? nil : URL(string: "onset://\(rawValue)") }
+    /// The app’s page, such as onset://language. Settings has an address of its own.
+    var url: URL? {
+        switch self {
+        case .settings: nil
+        // The mode is in the settings both share.
+        case .dictation: OutsideLink.listen(mode: nil).url
+        case .microphone, .language: URL(string: "onset://\(rawValue)")
+        }
+    }
 
     init?(_ url: URL) {
-        guard url.scheme == "onset", let page = url.host().flatMap(Self.init(rawValue:)), page != .settings
+        guard url.scheme == "onset", let page = url.host().flatMap(Self.init(rawValue:)), [.microphone, .language].contains(page)
         else { return nil }
         self = page
     }

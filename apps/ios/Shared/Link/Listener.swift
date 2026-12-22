@@ -384,6 +384,10 @@ extension Listener: Dictating {
     var isActive: Bool { session.isActive }
 
     func start(mode: String) { start(.app, mode: mode) }
+    func change(mode: String) {
+        run?.shared.mode = mode
+        session.change(mode: mode)
+    }
     func stop() {
         stayAwake()
         session.stop()

@@ -1,7 +1,7 @@
 import Foundation
 
 /// Decides whether a word is left alone.
-enum Correction {
+enum TapCorrection {
     /// How much better another word must be before a real word is replaced.
     static let overKnownWord: Float = 4.5
     /// A real word is only replaced by one the touches nearly hit: a finger in the middle of its

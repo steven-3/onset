@@ -98,6 +98,15 @@ final class AppModel {
     func openSetup(at step: SetupStep) { setup = SetupProgress(settings: settings, only: step, microphone: microphone) }
     func closeSetup() { setup = nil }
 
+    /// The keyboard sent the user here, to what it needs.
+    func open(_ url: URL) {
+        switch Destination(url) {
+        case .microphone: openSetup(at: .microphone)
+        case .language: openSetup(at: .speech)
+        case .dictation, .settings, nil: break
+        }
+    }
+
     // MARK: Toast
 
     func show(_ toast: Toast) {

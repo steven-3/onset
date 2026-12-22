@@ -13,9 +13,16 @@ protocol Dictating: AnyObject {
     var onFinish: ((DictationResult) -> Void)? { get set }
 
     func start(mode: String)
+    /// The mode for the whole dictation, chosen while it runs.
+    func change(mode: String)
     func stop()
     @discardableResult func cancel() -> String
     func dismiss()
+}
+
+extension Dictating {
+    /// The keyboard cleans the words of the app's dictation itself, in the mode its own bar shows.
+    func change(mode: String) {}
 }
 
 extension DictationSession: Dictating {}

@@ -90,6 +90,7 @@ struct TalkScreenBar: View {
 
 private struct ListeningControls: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isSlow = false
 
     var body: some View {
@@ -109,10 +110,12 @@ private struct ListeningControls: View {
 
             ZStack {
                 if session.phase != .starting {
-                    WaveformView(levels: session.levels, color: Palette.onAccent)
+                    WaveformView(
+                        session: session, style: reduceMotion ? .still(count: 12) : .moving,
+                        isRunning: session.phase == .listening)
+                        .foregroundStyle(Palette.onAccent)
                         .frame(height: 40)
                         .transition(.opacity)
-                        .accessibilityHidden(true)
                 } else if isSlow {
                     Text("Starting…").font(.body.weight(.medium)).foregroundStyle(Palette.onAccent)
                         .minimumScaleFactor(0.6).lineLimit(1)

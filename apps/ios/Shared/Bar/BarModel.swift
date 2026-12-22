@@ -26,6 +26,8 @@ final class BarModel {
         var microphoneNeverAsked: () -> Bool = { false }
         var open: (Destination) -> Void = { _ in }
         var feel: (BarFeel) -> Void = { _ in }
+        /// Setup ticks off what the user has tried.
+        var practiced: (Practice) -> Void = { _ in }
         var announce: (String) -> Void = { _ in }
     }
 

@@ -5,11 +5,14 @@ import UIKit
 /// The keyboard: the talk bar above, the keys below, and the field of whatever app is underneath.
 final class KeyboardController: UIInputViewController {
     private let shape = KeyboardShape()
-    private let speech = KeyboardSpeech()
+    private lazy var speech = KeyboardSpeech { [weak self] in self?.hasFullAccess ?? false }
+    private let spelling = SystemSpelling()
     private let keys = KeySurface()
     private let feel = KeyboardFeel()
     private lazy var field = ProxyField(self)
-    private lazy var typing = KeyTyping(field: field, engine: TypingEngine(vocabulary: Vocabulary().load()), bar: bar)
+    private lazy var typing = KeyTyping(
+        field: field, engine: TypingEngine(vocabulary: Vocabulary().load(), spelling: spelling),
+        bar: bar)
     private lazy var opener = AppOpener { [weak self] in self }
     private lazy var bar = BarModel(.init(
         field: field, inPlace: { [speech] in speech.inPlace }, app: speech.app,
@@ -19,6 +22,7 @@ final class KeyboardController: UIInputViewController {
         microphoneNeverAsked: { AVAudioApplication.shared.recordPermission == .undetermined },
         open: { [weak self] in self?.opener.open($0) },
         feel: { [weak self] in self?.play($0) },
+        practiced: { Self.note($0) },
         announce: { UIAccessibility.post(notification: .announcement, argument: $0) }))
     private lazy var face = UIHostingController(rootView: KeyboardFace(
         model: bar, shape: shape,
@@ -58,7 +62,8 @@ final class KeyboardController: UIInputViewController {
         keys.shown = shape.size == .compact ? .compact : .letters
         keys.onEvent = { [weak self] in self?.handle($0) }
         keys.onGlobe = { [weak self] in self?.handleInputModeList(from: $0, with: $1) }
-        typing.onChange = { [weak self] in self?.followShift() }
+        typing.onChange = { [keys] in keys.follow($0) }
+        requestSupplementaryLexicon { [spelling] in spelling.learn($0) }
 
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitVerticalSizeClass.self]) {
             (self: Self, _: UITraitCollection) in self.readTraits()
@@ -81,6 +86,9 @@ final class KeyboardController: UIInputViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        let preferences = Preferences()
+        keys.allowsSwiping = preferences.swipeToType
+        (view as? KeyboardView)?.enableInputClicksWhenVisible = preferences.keyClicks
         readTraits()
         readField()
         typing.fieldChanged()
@@ -106,9 +114,13 @@ final class KeyboardController: UIInputViewController {
     private func arrive() {
         guard !isShown else { return }
         isShown = true
+        // The app may have gone on while iOS had this keyboard suspended.
+        speech.app.look()
         bar.isVoiceOverRunning = UIAccessibility.isVoiceOverRunning
         bar.handle(.appeared(hasFullAccess: hasFullAccess))
-        if hasFullAccess { speech.prepare(in: view) }
+        guard hasFullAccess else { return }
+        speech.prepare(in: view)
+        Preferences().keyboardSeen = .now
     }
 
     private func leave() {
@@ -225,13 +237,14 @@ final class KeyboardController: UIInputViewController {
         }
     }
 
-    private func followShift() {
-        if keys.isShifted != typing.isShifted { keys.isShifted = typing.isShifted }
-        if keys.isCapsLocked != typing.isCapsLocked { keys.isCapsLocked = typing.isCapsLocked }
-    }
-
     private func play(_ moment: BarFeel) {
         if hasFullAccess, Preferences().haptics { feel.play(moment) }
+    }
+
+    /// The last step of setup ticks off what the user tries.
+    private static func note(_ practice: Practice) {
+        let preferences = Preferences()
+        if !preferences.finishedSetup { preferences.practiced.insert(practice) }
     }
 
     // MARK: The field
@@ -250,6 +263,7 @@ final class KeyboardController: UIInputViewController {
     }
 
     private func readField() {
+        typing.readRules()
         if keys.returnKeyLabel != field.returnKeyLabel { keys.returnKeyLabel = field.returnKeyLabel }
         guard field.wantsNumbers else {
             if numbersFor != nil {

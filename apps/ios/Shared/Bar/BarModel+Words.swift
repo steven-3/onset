@@ -46,9 +46,12 @@ extension BarModel {
             state = .inserted(wasInterrupted: take.wasInterrupted)
             alarms[.confirmation] = now + Tokens.Seconds.confirmation
             alarms[.stepBack] = now + stepBackTime
+            parts.practiced(take.wasHeld ? .hold : .dictate)
             parts.feel(.inserted)
             parts.announce("\(BarCopy.inserted). \(take.text ?? "")")
-        case .undo: endStepBack()
+        case .undo:
+            parts.practiced(.undo)
+            endStepBack()
         case .restore:
             take.markDelivered()
             unplaced = nil

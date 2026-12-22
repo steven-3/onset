@@ -3,18 +3,16 @@ import Foundation
 /// From keys to text: asks the typing engine what a key means here, and does it.
 final class KeyTyping {
     private let field: ProxyField
-    private let engine: any Typing
+    private let engine: TypingEngine
     private let bar: BarModel
     private var context = TypedContext()
-    /// The keys follow shift, and the bar has new suggestions.
-    var onChange: () -> Void = {}
+    /// The keys follow what the engine expects next.
+    var onChange: (TypingEngine) -> Void = { _ in }
 
-    init(field: ProxyField, engine: any Typing, bar: BarModel) {
+    init(field: ProxyField, engine: TypingEngine, bar: BarModel) {
         (self.field, self.engine, self.bar) = (field, engine, bar)
     }
 
-    var isShifted: Bool { engine.isShifted }
-    var isCapsLocked: Bool { engine.isCapsLocked }
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     func press(_ event: KeyEvent) {
@@ -26,12 +24,19 @@ final class KeyTyping {
             return
         }
         let before = context.before(field.textBeforeCursor, at: now)
-        apply(plainEdit(for: event) ?? engine.edit(for: event, before: before, after: field.textAfterCursor ?? ""))
+        let edit = engine.edit(for: event, before: before, after: field.textAfterCursor ?? "")
+        // Shift, or a swipe still going on: nothing for the field.
+        if edit == TextEdit() { show() } else { apply(edit) }
     }
 
     func choose(_ suggestion: Suggestion) {
         bar.handle(.typed)
         apply(engine.edit(choosing: suggestion, before: context.before(field.textBeforeCursor, at: now)))
+    }
+
+    /// Another field, or one that asks for something else now.
+    func readRules() {
+        if let rules = field.rules, rules != engine.rules { engine.rules = rules }
     }
 
     /// The field reports a change. Most of them are our own keys coming back.
@@ -51,20 +56,9 @@ final class KeyTyping {
         show()
     }
 
-    /// In fields that take no corrections, a word ends as it was typed.
-    private func plainEdit(for event: KeyEvent) -> TextEdit? {
-        guard !field.takesCorrections else { return nil }
-        switch event {
-        case .space: return TextEdit(insert: " ")
-        case .returnKey: return TextEdit(insert: "\n")
-        case .character(let text, _) where !text.allSatisfy(\.isLetter): return TextEdit(insert: text)
-        default: return nil
-        }
-    }
-
     private func show() {
         let hasText = !context.before(field.textBeforeCursor, at: now).isEmpty
-        bar.suggestions = field.takesCorrections && hasText ? engine.suggestions : []
-        onChange()
+        bar.suggestions = engine.rules.corrects && hasText ? engine.suggestions : []
+        onChange(engine)
     }
 }

@@ -1,26 +1,61 @@
 import SwiftUI
 
-extension AppModel {
-    /// The app as the user has it: the real microphone, Apple’s recognizer, the shared folder.
-    static func live() -> AppModel {
-        let settings = AppSettings()
-        let library = Library()
-        let session = DictationSession(.init(
-            source: { AppMicrophone() },
-            recognizer: { AppleRecognizer() },
-            language: { settings.language },
-            hints: { library.terms.map(\.term) },
-            // The mode chosen last counts for the whole dictation, also when it changed on the way.
-            clean: { heard, _ in await Cleaner().clean(heard, mode: settings.mode) }))
-        return AppModel(
+/// The app as the user has it: the real microphone, Apple’s recognizer, the shared folder.
+final class Live {
+    let model: AppModel
+    /// Owns the one dictation of the app, whoever starts it: the app, the Action Button or the keyboard.
+    let routes: OutsideRoutes
+
+    init() {
+        let (settings, library, preferences) = (AppSettings(), Library(), Preferences())
+        let cleaner = Cleaner(rewriter: AppleRewriter(isWanted: { preferences.rewritesWithApple }))
+        let routes = OutsideRoutes(
+            speech: .init(
+                source: {
+                    cleaner.prepare(mode: preferences.mode)
+                    return SpeechParts.microphone(AppMicrophone())
+                },
+                recognizer: { SpeechParts.recognizer() },
+                language: { preferences.language },
+                hints: { cleaner.hints },
+                clean: { await cleaner.clean($0, mode: $1) }),
+            stayReady: { preferences.readyMinutes > 0 ? .seconds(preferences.readyMinutes * 60) : nil })
+        let listener = routes.listener
+        self.routes = routes
+        model = AppModel(
             settings: settings, library: library,
             talk: .init(
-                session: session,
-                clean: { await Cleaner().clean($0, mode: $1) },
-                copy: { Clipboard.copy($0) }),
-            speech: .init(
-                supported: { await SpeechLanguages.supported() },
-                isInstalled: { await SpeechLanguages.isInstalled($0) },
-                install: { try await SpeechLanguages.install($0, progress: $1) }))
+                session: listener,
+                clean: { await cleaner.clean($0, mode: $1) },
+                copy: Clipboard.copy,
+                kept: { listener.outcome.map { ($0.id, $0.delivered) } }),
+            speech: .apple())
+    }
+}
+
+private extension SpeechLanguage.Service {
+    static func apple() -> Self {
+        let languages = SpeechLanguages()
+        return Self(
+            supported: {
+                await languages.refresh()
+                return languages.all.map(\.locale)
+            },
+            isInstalled: { languages.language(for: $0)?.state == .installed },
+            install: { locale, progress in
+                let watch = Task {
+                    while !Task.isCancelled {
+                        if case .downloading(let share) = languages.language(for: locale)?.state { progress(share) }
+                        try? await Task.sleep(for: .milliseconds(200))
+                    }
+                }
+                defer { watch.cancel() }
+                await languages.download(locale)
+                switch languages.language(for: locale)?.state {
+                case .installed: return
+                case .failed(let problem): throw problem
+                default: throw ListeningProblem.languageUnavailable
+                }
+            })
     }
 }

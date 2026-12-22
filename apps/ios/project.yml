@@ -21,7 +21,14 @@ targets:
   Onset:
     type: application
     platform: iOS
-    sources: [App, Shared]
+    sources:
+      - App
+      - Shared
+      # The licences page shows both.
+      - path: ../../LICENSE
+        buildPhase: resources
+      - path: THIRD_PARTY.md
+        buildPhase: resources
     dependencies:
       - package: OnsetText
       - target: OnsetKeyboard
@@ -92,8 +99,6 @@ targets:
       - App/Intents/DictateControlKind.swift
       - App/Intents/DictationActivity.swift
       - App/Intents/OutsideWords.swift
-      - path: App/Intents/StandIns.swift
-        optional: true
     dependencies:
       - package: OnsetText
     info:

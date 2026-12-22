@@ -44,10 +44,14 @@ python3 scripts/generate-tokens.py --check
 ./scripts/build-ios-core.sh
 
 echo "==> Testing what the app and the keyboard share"
-for manifest in apps/ios/Package.swift apps/ios/*Tests/Package.swift; do
-    # The pattern stays as it is when nothing matches.
-    [[ -f "$manifest" ]] && swift test --package-path "$(dirname "$manifest")"
-done
+# Apart, because the first two keep the main thread busy and the others wait for it by the clock.
+swift build --build-tests --package-path apps/ios
+heavy="SwipeDecoderTests|TypingAccuracyTests"
+sound="RealSpeechTests|WebMicrophoneTests"
+swift test --skip-build --package-path apps/ios --filter "$heavy"
+swift test --skip-build --package-path apps/ios --filter "$sound"
+swift test --skip-build --package-path apps/ios --skip "$heavy|$sound"
+swift test --package-path apps/ios/AppTests
 
 cd apps/ios
 xcodegen generate -q

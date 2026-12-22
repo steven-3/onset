@@ -13,7 +13,7 @@ protocol HostField: FieldAccess {
 extension FieldAccess {
     func apply(_ edit: TextEdit) {
         for _ in 0..<edit.delete { deleteBackward() }
-        if !edit.insert.isEmpty { insertText(edit.insert) }
+        for piece in edit.pieces { insertText(piece) }
     }
 }
 

@@ -81,7 +81,7 @@ struct PracticeStep: View {
         .task { await setup.watch() }
     }
 
-    private func move(_ move: AppSettings.Practice, _ title: String) -> some View {
+    private func move(_ move: Practice, _ title: String) -> some View {
         let isDone = model.settings.practiced.contains(move)
         return HStack(spacing: 12) {
             Image(systemName: isDone ? "checkmark.circle.fill" : "circle")

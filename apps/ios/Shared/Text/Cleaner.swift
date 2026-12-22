@@ -34,6 +34,8 @@ final class Cleaner {
         rewriter.prepare(instructions: request.instructions)
     }
 
+    func cleanByRules(_ heard: String, mode: String) -> String { engine.clean(heard: heard, mode: mode).text }
+
     func clean(_ heard: String, mode: String) async -> String {
         let engine = engine
         let rules = engine.clean(heard: heard, mode: mode).text

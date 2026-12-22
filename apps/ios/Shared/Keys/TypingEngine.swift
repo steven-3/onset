@@ -310,7 +310,7 @@ final class TypingEngine: Typing {
         if !isKnown, !isShouted, typed.count > 1, typed == typed.uppercased() { return nil }
         // A capital in the middle of a sentence was asked for.
         let isName = typed.first?.isUppercase == true && !isShouted && !context.isSentenceStart && rules.capitals == .sentences
-        guard let best = Correction.choose(
+        guard let best = TapCorrection.choose(
             typed: typed, readings: readings(in: context, goingOn: false, limit: 8), isKnown: isKnown,
             isName: isName && !isKnown, words: words, after: previous(in: context))
             ?? (isKnown || isName ? nil : phoneGuess(for: typed, letters: letters)) else { return nil }
@@ -320,7 +320,7 @@ final class TypingEngine: Typing {
 
     /// The phone’s dictionary is larger than our list. Its guess counts if the taps could mean it.
     private func phoneGuess(for typed: String, letters: [Int]) -> String? {
-        let taps = tapsInStep(with: typed), limit = Correction.limit(letters: letters.count, isName: false)
+        let taps = tapsInStep(with: typed), limit = TapCorrection.limit(letters: letters.count, isName: false)
         return spelling?.guesses(for: typed).first { guess in
             guard let letters = Letters.of(guess), words?.word(guess).map({ words?.isHidden($0) == true }) != true else { return false }
             return TapReader.cost(of: letters, taps: taps, goingOn: false).map { $0 <= limit } ?? false

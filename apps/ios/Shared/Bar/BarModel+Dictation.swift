@@ -212,6 +212,7 @@ extension BarModel {
         state = .cancelled()
         alarms[.confirmation] = now + Tokens.Seconds.confirmation
         alarms[.stepBack] = now + stepBackTime
+        parts.practiced(.cancel)
         parts.feel(.cancelled)
         parts.announce(BarCopy.cancelled)
         write(.remove)

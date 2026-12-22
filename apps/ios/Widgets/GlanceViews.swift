@@ -26,7 +26,7 @@ struct GlanceMark: View {
             case .copyFailed:
                 Image(systemName: "doc.on.doc").font(.system(size: size - 2, weight: .semibold))
             default:
-                MarkShape().frame(width: size * 31 / 32, height: size)
+                MarkShape(opening: 0, height: size).frame(width: size * 31 / 32, height: size)
             }
         }
         .foregroundStyle(.white)

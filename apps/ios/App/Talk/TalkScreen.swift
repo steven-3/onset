@@ -1,5 +1,23 @@
 import SwiftUI
 
+/// The taps in the hand while dictating.
+private struct TalkFeel: ViewModifier {
+    let talk: AppTalk
+
+    func body(content: Content) -> some View {
+        content
+            .sensoryFeedback(trigger: talk.session.phase) { (_, phase) -> SensoryFeedback? in
+                switch phase {
+                case .listening: .impact(weight: .medium, intensity: 0.8)
+                case .finishing: .impact(weight: .light)
+                default: nil
+                }
+            }
+            .sensoryFeedback(.success, trigger: talk.outcome?.dictation.id) { $1 != nil }
+            .sensoryFeedback(.warning, trigger: talk.problem) { $1 != nil }
+    }
+}
+
 /// Dictating in the app, and the text it ends with. One screen, so the words stay where they are
 /// when the clean text takes their place.
 struct TalkScreen: View {
@@ -16,15 +34,7 @@ struct TalkScreen: View {
             .ignoresSafeArea(.container, edges: .bottom)
             .background { Palette.canvas.ignoresSafeArea() }
             .overlay(alignment: .top) { top }
-            .sensoryFeedback(trigger: talk.session.phase) { _, phase in
-                switch phase {
-                case .listening: .impact(weight: .medium, intensity: 0.8)
-                case .finishing: .impact(weight: .light)
-                default: nil
-                }
-            }
-            .sensoryFeedback(trigger: talk.outcome?.dictation.id) { _, id in id == nil ? nil : .success }
-            .sensoryFeedback(trigger: talk.problem) { _, problem in problem == nil ? nil : .warning }
+            .modifier(TalkFeel(talk: talk))
             .onChange(of: talk.outcome?.dictation.id) { announce() }
             .accessibilityAddTraits(.isModal)
             .accessibilityAction(.magicTap) { talk.session.isActive ? talk.stop() : model.dictate() }

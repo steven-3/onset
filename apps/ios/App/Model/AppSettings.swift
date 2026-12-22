@@ -8,10 +8,6 @@ final class AppSettings {
     /// The size the keyboard opens in.
     enum OpeningSize: String, CaseIterable { case last, compact, full }
 
-    /// What the last setup step lets the user try. The keyboard adds each to `keyboard_practice`
-    /// when it happens.
-    enum Practice: String, CaseIterable { case dictate, hold, cancel, undo }
-
     static let keepChoices: [Int?] = [7, 30, 90, 365, nil]
     static let readyChoices = [0, 5, 15, 60]
 
@@ -60,36 +56,32 @@ final class AppSettings {
         set { write { store.set(newValue ?? 0, forKey: "history_keep_days") } }
     }
     var openingSize: OpeningSize {
-        get { read { store.string(forKey: "keyboard_opens_as").flatMap(OpeningSize.init) } ?? .last }
-        set { write { store.set(newValue.rawValue, forKey: "keyboard_opens_as") } }
+        get { read { preferences.keyboardOpensAs }.flatMap { OpeningSize(rawValue: $0.rawValue) } ?? .last }
+        set { write { preferences.keyboardOpensAs = KeyboardSize(rawValue: newValue.rawValue) } }
     }
     var keyClicks: Bool {
-        get { read { flag("key_clicks") } }
-        set { write { store.set(newValue, forKey: "key_clicks") } }
+        get { read { preferences.keyClicks } }
+        set { write { preferences.keyClicks = newValue } }
     }
     var swipeToType: Bool {
-        get { read { flag("swipe_to_type") } }
-        set { write { store.set(newValue, forKey: "swipe_to_type") } }
+        get { read { preferences.swipeToType } }
+        set { write { preferences.swipeToType = newValue } }
     }
     /// How long the microphone stays ready for the keyboard after the app was open. 0 is off.
     var readyMinutes: Int {
-        get { read { store.object(forKey: "stay_ready_minutes") as? Int } ?? 5 }
-        set { write { store.set(newValue, forKey: "stay_ready_minutes") } }
+        get { read { preferences.readyMinutes } }
+        set { write { preferences.readyMinutes = newValue } }
     }
     var rewritesWithApple: Bool {
-        get { read { flag("rewrite_with_apple_intelligence") } }
-        set { write { store.set(newValue, forKey: "rewrite_with_apple_intelligence") } }
+        get { read { preferences.rewritesWithApple } }
+        set { write { preferences.rewritesWithApple = newValue } }
     }
 
     // MARK: What the keyboard tells the app
 
-    /// When the keyboard last ran with Full Access. iOS gives an app no other way to know.
-    var keyboardSeen: Date? { read { store.object(forKey: "keyboard_seen_with_full_access") as? Date } }
-
-    var practiced: Set<Practice> {
-        read { Set((store.stringArray(forKey: "keyboard_practice") ?? []).compactMap(Practice.init)) }
-    }
-    func forgetPractice() { write { store.removeObject(forKey: "keyboard_practice") } }
+    var keyboardSeen: Date? { read { preferences.keyboardSeen } }
+    var practiced: Set<Practice> { read { preferences.practiced } }
+    func forgetPractice() { write { preferences.practiced = [] } }
 
     // MARK: Setup
 
@@ -108,8 +100,6 @@ final class AppSettings {
         change()
         revision += 1
     }
-    /// On until the user turns it off.
-    private func flag(_ key: String) -> Bool { store.object(forKey: key) as? Bool ?? true }
 }
 
 private extension Int {

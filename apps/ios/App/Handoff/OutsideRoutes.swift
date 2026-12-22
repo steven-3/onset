@@ -14,7 +14,7 @@ final class OutsideRoutes {
     }
 
     let listener: Listener
-    /// What `outside(_:showDictation:)` presents.
+    /// What `outside(_:open:showDictation:)` presents.
     var screen: Screen?
     /// Goes up when the app's dictating screen should show.
     private(set) var dictationsToShow = 0
@@ -86,18 +86,22 @@ final class OutsideRoutes {
 extension View {
     /// Put this on the app's root view. `showDictation` brings the dictating screen forward; the
     /// dictation it shows is `routes.listener`, and it may be running already.
-    func outside(_ routes: OutsideRoutes, showDictation: @escaping () -> Void) -> some View {
-        modifier(OutsideScreens(routes: routes, showDictation: showDictation))
+    /// `open` gets the links that lead to a page of the app.
+    func outside(
+        _ routes: OutsideRoutes, open: @escaping (URL) -> Void, showDictation: @escaping () -> Void
+    ) -> some View {
+        modifier(OutsideScreens(routes: routes, open: open, showDictation: showDictation))
     }
 }
 
 private struct OutsideScreens: ViewModifier {
     @Bindable var routes: OutsideRoutes
+    let open: (URL) -> Void
     let showDictation: () -> Void
 
     func body(content: Content) -> some View {
         content
-            .onOpenURL { _ = routes.handle($0) }
+            .onOpenURL { if !routes.handle($0) { open($0) } }
             // It may have gone up before there was a window.
             .onChange(of: routes.dictationsToShow, initial: true) { _, count in if count > 0 { showDictation() } }
             .fullScreenCover(item: $routes.screen) { screen in

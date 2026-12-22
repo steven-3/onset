@@ -76,7 +76,7 @@ final class KeyboardShape {
 
     init(memory: KeyboardMemory = KeyboardMemory()) {
         self.memory = memory
-        size = memory.size
+        size = memory.opening()
     }
 
     var metrics: BarMetrics { BarMetrics(size: size, isLandscape: isLandscape, textStep: textStep) }

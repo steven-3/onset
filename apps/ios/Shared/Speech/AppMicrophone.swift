@@ -5,15 +5,6 @@ import Synchronization
 /// The microphone of the Onset app. It mixes with other apps' sound and carries on in the
 /// background, which the keyboard relies on when it cannot record by itself.
 final class AppMicrophone: AudioSource {
-    /// Keeps the microphone open between dictations and throws away what it hears. iOS does not let
-    /// an app in the background open it, so this is how the keyboard can start a dictation in an
-    /// app the user has left. iOS shows its orange dot the whole time.
-    var staysReady = false {
-        didSet { if !staysReady, outlet.isIdle { close() } }
-    }
-    /// Whether a dictation can start without the app being on screen.
-    var isReady: Bool { engine?.isRunning == true }
-
     private let outlet = Outlet()
     private var engine: AVAudioEngine?
     private var opening: Task<Void, any Error>?
@@ -43,11 +34,11 @@ final class AppMicrophone: AudioSource {
     func stop() async {
         turn += 1
         outlet.disconnect()
-        if !staysReady { close() }
+        close()
     }
 
     private func open() async throws {
-        guard !isReady else { return }
+        guard engine?.isRunning != true else { return }
         if opening == nil {
             opening = Task {
                 defer { opening = nil }
@@ -56,7 +47,7 @@ final class AppMicrophone: AudioSource {
                 self.engine = engine
                 observe(engine)
                 // Everybody who wanted it stopped while it was opening.
-                if outlet.isIdle, !staysReady { close() }
+                if outlet.isIdle { close() }
             }
         }
         try await opening?.value
@@ -117,6 +108,8 @@ final class AppMicrophone: AudioSource {
     private nonisolated static func open(_ outlet: Outlet) async throws -> sending AVAudioEngine {
         let session = AVAudioSession.sharedInstance()
         // Without the speaker option other apps' music moves to the earpiece.
+        // Without this iOS mutes the taps in the hand while the microphone is open.
+        try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
         try session.setCategory(.playAndRecord, mode: .default, options: [
             .mixWithOthers, .defaultToSpeaker, .allowBluetoothHFP, .bluetoothHighQualityRecording,
         ])

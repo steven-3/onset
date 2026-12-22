@@ -59,7 +59,7 @@ struct KeyboardShapeTests {
     }
 
     @Test func aPageOfTheAppIsFoundAgainFromItsAddress() {
-        for page in [Destination.microphone, .dictation, .language] {
+        for page in [Destination.microphone, .language] {
             #expect(page.url.flatMap(Destination.init) == page)
         }
         #expect(Destination(URL(string: "onset://settings")!) == nil)

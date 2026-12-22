@@ -43,7 +43,7 @@ final class DictationSession {
     @ObservationIgnored private var closing: Task<Void, Never>?
 
     private final class Run {
-        let mode: String
+        var mode: String
         let source: any AudioSource
         let recognizer: any Recognizer
         var pump: Task<Void, Never>?
@@ -69,6 +69,8 @@ final class DictationSession {
         phase = .starting
         run.pump = Task { await self.listen(run) }
     }
+
+    func change(mode: String) { run?.mode = mode }
 
     /// The user is done talking.
     func stop() {

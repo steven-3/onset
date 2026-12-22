@@ -92,6 +92,7 @@ final class AppTalk {
     /// afterwards the text on screen is written again.
     func choose(mode: String) {
         settings.mode = mode
+        session.change(mode: mode)
         guard isOpen, let outcome else { return }
         rewriting?.cancel()
         rewriting = Task {

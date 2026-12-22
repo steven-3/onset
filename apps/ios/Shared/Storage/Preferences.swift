@@ -7,6 +7,9 @@ enum KeyboardSize: String, CaseIterable, Sendable {
     case full
 }
 
+/// What setup lets the user try in the keyboard.
+enum Practice: String, CaseIterable, Sendable { case dictate, hold, cancel, undo }
+
 /// What the user chose. The app writes it, the keyboard reads it and changes the two things its
 /// own menu offers.
 struct Preferences {
@@ -17,9 +20,10 @@ struct Preferences {
         get { store.string(forKey: "mode") ?? "casual" }
         nonmutating set { store.set(newValue, forKey: "mode") }
     }
-    var keyboardSize: KeyboardSize {
-        get { store.string(forKey: "keyboard_size").flatMap(KeyboardSize.init) ?? .compact }
-        nonmutating set { store.set(newValue.rawValue, forKey: "keyboard_size") }
+    /// Nothing: the size it had last.
+    var keyboardOpensAs: KeyboardSize? {
+        get { store.string(forKey: "keyboard_opens_as").flatMap(KeyboardSize.init) }
+        nonmutating set { store.set(newValue?.rawValue ?? "last", forKey: "keyboard_opens_as") }
     }
     var language: Locale {
         get { store.string(forKey: "language").map(Locale.init(identifier:)) ?? .current }
@@ -42,6 +46,38 @@ struct Preferences {
         get { flag("haptics") }
         nonmutating set { store.set(newValue, forKey: "haptics") }
     }
+    var keyClicks: Bool {
+        get { flag("key_clicks") }
+        nonmutating set { store.set(newValue, forKey: "key_clicks") }
+    }
+    var swipeToType: Bool {
+        get { flag("swipe_to_type") }
+        nonmutating set { store.set(newValue, forKey: "swipe_to_type") }
+    }
+    /// Apple Intelligence improves the modes that rewrite.
+    var rewritesWithApple: Bool {
+        get { flag("rewrite_with_apple_intelligence") }
+        nonmutating set { store.set(newValue, forKey: "rewrite_with_apple_intelligence") }
+    }
+    /// How long the app keeps the microphone ready for the keyboard after a dictation. 0 is off.
+    var readyMinutes: Int {
+        get { store.object(forKey: "stay_ready_minutes") as? Int ?? 5 }
+        nonmutating set { store.set(newValue, forKey: "stay_ready_minutes") }
+    }
+
+    // MARK: What the keyboard tells the app
+
+    /// When the keyboard last ran with Full Access. iOS gives an app no other way to know.
+    var keyboardSeen: Date? {
+        get { store.object(forKey: "keyboard_seen_with_full_access") as? Date }
+        nonmutating set { store.set(newValue, forKey: "keyboard_seen_with_full_access") }
+    }
+    /// What the user has tried in the keyboard, for the last step of setup.
+    var practiced: Set<Practice> {
+        get { Set((store.stringArray(forKey: "keyboard_practice") ?? []).compactMap(Practice.init)) }
+        nonmutating set { store.set(newValue.map(\.rawValue).sorted(), forKey: "keyboard_practice") }
+    }
+
     var finishedSetup: Bool {
         get { store.bool(forKey: "finished_setup") }
         nonmutating set { store.set(newValue, forKey: "finished_setup") }

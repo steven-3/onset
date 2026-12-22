@@ -35,13 +35,10 @@ final class ProxyField: HostField {
 
     var isPrivate: Bool { proxy?.isSecureTextEntry == true }
 
-    /// Names, passwords and addresses are typed as they are: correcting them does harm.
-    var takesCorrections: Bool {
-        guard let proxy, !isPrivate, proxy.autocorrectionType != .no else { return false }
-        return switch proxy.keyboardType {
-        case .emailAddress, .URL, .numberPad, .phonePad, .decimalPad, .asciiCapableNumberPad: false
-        default: true
-        }
+    /// What the field asks of typing. Passwords are typed as they are.
+    var rules: FieldRules? {
+        guard let proxy else { return nil }
+        return isPrivate ? FieldRules(capitals: .none, corrects: false, curlsQuotes: false) : FieldRules(proxy)
     }
 
     var wantsNumbers: Bool {

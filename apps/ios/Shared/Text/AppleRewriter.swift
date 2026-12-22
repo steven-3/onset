@@ -15,7 +15,12 @@ final class AppleRewriter: Rewriter {
     private let model = SystemLanguageModel(guardrails: .permissiveContentTransformations)
     private var ready: (instructions: String, session: LanguageModelSession)?
 
-    var isAvailable: Bool { model.isAvailable }
+    /// The switch in Settings.
+    private let isWanted: () -> Bool
+
+    init(isWanted: @escaping () -> Bool = { true }) { self.isWanted = isWanted }
+
+    var isAvailable: Bool { isWanted() && model.isAvailable }
 
     func prepare(instructions: String) {
         guard ready?.instructions != instructions else { return }
