@@ -511,7 +511,12 @@ impl AppHost {
         let mut events = std::mem::take(&mut self.drain_buf);
         self.mailbox.drain_into(&mut events);
         while let Some(queued) = events.pop_front() {
+            let failed = matches!(queued.event, AppEvent::EngineError(_));
             self.dispatch_event(queued.event, queued.at);
+            // The speech model may not have loaded. The menu then offers to get it again.
+            if failed && let Some(models) = &self.models {
+                models.look();
+            }
         }
         self.drain_buf = events;
     }

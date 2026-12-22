@@ -39,6 +39,8 @@ pub enum Problem {
     /// The file that came is not the one the catalog names.
     Damaged,
     NoSpace(SpaceShort),
+    /// The file is there and is the right one, or was not looked at yet, and does not load.
+    DoesNotLoad,
     Other,
 }
 
@@ -51,6 +53,8 @@ pub enum ModelState {
     /// The share that is here, once the server has answered.
     Downloading(Option<u8>),
     Checking,
+    /// The person asked for it while the other one came. It is next.
+    Queued,
     /// The speech model that is set is gone, and another one is installed.
     NotChosen,
 }
@@ -101,6 +105,8 @@ pub struct Found {
     /// The installed speech models, and whether each is the one the engine takes when none is set.
     pub speech: Vec<(String, bool)>,
     pub rewrite: bool,
+    /// The speech model the next dictation would use did not load when it was last tried.
+    pub broken: bool,
 }
 
 /// How far a download is.
@@ -233,6 +239,8 @@ pub struct Setup {
     runs: u64,
     run: Option<Run>,
     retry: Option<(ModelRole, Duration)>,
+    /// What to get once the download that runs has ended, and whether the person asked for it.
+    queued: Option<(ModelRole, bool)>,
     failures: usize,
     looked: bool,
     asked: bool,
@@ -258,6 +266,7 @@ impl Setup {
             runs: 0,
             run: None,
             retry: None,
+            queued: None,
             failures: 0,
             looked: false,
             asked: false,
@@ -294,8 +303,10 @@ impl Setup {
                     todo.push(Do::Stop);
                 }
                 self.retry = self.retry.filter(|(waiting, _)| *waiting != role);
+                self.queued = self.queued.filter(|(waiting, _)| *waiting != role);
                 *self.wanted(role) = false;
                 *self.states.of(role) = ModelState::Missing(None);
+                self.begin_queued(&mut todo);
             }
             Msg::Welcomed => self.memory.welcomed = true,
             Msg::Progress(number, progress) => self.progress(number, progress),
@@ -332,14 +343,23 @@ impl Setup {
     }
 
     fn begin(&mut self, role: ModelRole, clicked: bool, todo: &mut Vec<Do>) {
-        if self.run.is_some() {
+        if let Some(run) = &self.run {
+            if clicked && run.role != role {
+                self.queued = Some((role, true));
+                *self.wanted(role) = true;
+                *self.states.of(role) = ModelState::Queued;
+            }
             return;
+        }
+        if let Some((waiting, _)) = self.retry.take()
+            && waiting != role
+        {
+            self.queued = Some((waiting, false));
         }
         if clicked {
             self.failures = 0;
         }
         *self.wanted(role) = true;
-        self.retry = None;
         self.runs += 1;
         self.run = Some(Run {
             role,
@@ -352,10 +372,21 @@ impl Setup {
         todo.push(Do::Download(role, self.runs));
     }
 
+    /// One download at a time, and one that waits for the network goes before the next.
+    fn begin_queued(&mut self, todo: &mut Vec<Do>) {
+        if self.run.is_none()
+            && self.retry.is_none()
+            && let Some((role, clicked)) = self.queued.take()
+        {
+            self.begin(role, clicked, todo);
+        }
+    }
+
     fn found(&mut self, found: Found, todo: &mut Vec<Do>) {
         let installed = |id: &String| found.speech.iter().any(|(have, _)| have == id);
         self.usable = found.chosen.as_ref().is_some_and(installed);
         let speech = match &found.chosen {
+            _ if found.broken => ModelState::Missing(Some(Problem::DoesNotLoad)),
             Some(_) if self.usable => ModelState::Installed,
             None if found.speech.iter().any(|(_, taken)| *taken) => ModelState::Installed,
             _ if found.speech.is_empty() => ModelState::Missing(None),
@@ -378,10 +409,13 @@ impl Setup {
         for (role, now) in [(ModelRole::Speech, speech), (ModelRole::Rewrite, rewrite)] {
             let running = self.run.as_ref().is_some_and(|run| run.role == role);
             let state = self.states.of(role);
-            // A download that runs, and why the last one ended, say more than "missing".
+            // A download that runs or waits, and why the last one ended, say more than "missing".
             let keeps = matches!(
                 (now, *state),
-                (ModelState::Missing(_), ModelState::Missing(_))
+                (
+                    ModelState::Missing(None),
+                    ModelState::Missing(_) | ModelState::Queued
+                ) | (ModelState::Missing(Some(_)), ModelState::Missing(Some(_)))
             );
             if !running && !keeps {
                 *state = now;
@@ -400,6 +434,7 @@ impl Setup {
                     self.begin(ModelRole::Rewrite, false, todo);
                 }
             }
+            ModelState::Missing(Some(Problem::DoesNotLoad)) => {}
             ModelState::Missing(_) if self.run.is_some() => {}
             ModelState::Missing(_) if first_look && self.memory.speech_wanted => {
                 self.begin(ModelRole::Speech, false, todo);
@@ -448,6 +483,7 @@ impl Setup {
                 }
             }
             todo.push(Do::Look);
+            self.begin_queued(todo);
             return;
         };
         *self.states.of(run.role) = ModelState::Missing(Some(problem));
@@ -470,6 +506,7 @@ impl Setup {
                 answer: run.clicked && !run.moved,
             }));
         }
+        self.begin_queued(todo);
     }
 }
 

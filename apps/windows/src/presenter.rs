@@ -8,7 +8,7 @@ use crate::tray_model::{
 };
 use crate::{BarState, Levels, Stage};
 use inflect_core::copy::{
-    MODEL_NOT_CHOSEN, MODEL_SPEECH_CHECKING, MODEL_SPEECH_CONNECTING,
+    MODEL_NOT_CHOSEN, MODEL_SPEECH_CHECKING, MODEL_SPEECH_CONNECTING, MODEL_SPEECH_QUEUED,
     STATUS_NO_SPEECH_MODEL_SELECTED, model_speech_downloading,
 };
 use inflect_core::{EngineStatus, HistoryEntry, InflectError, PermissionKind, RecordingTrigger};
@@ -866,6 +866,7 @@ impl AppPresenter {
             ModelState::Downloading(None) => notice(MODEL_SPEECH_CONNECTING.to_owned()),
             ModelState::Downloading(Some(percent)) => notice(model_speech_downloading(percent)),
             ModelState::Checking => notice(MODEL_SPEECH_CHECKING.to_owned()),
+            ModelState::Queued => notice(MODEL_SPEECH_QUEUED.to_owned()),
             ModelState::NotChosen => missing(MODEL_NOT_CHOSEN),
             ModelState::Unknown | ModelState::Installed => missing(STATUS_NO_SPEECH_MODEL_SELECTED),
         }

@@ -1042,14 +1042,26 @@ mod tests {
                 enabled,
             )
         };
-        use ModelState::{Downloading, Installed, Missing};
+        use ModelState::{Downloading, Installed, Missing, Queued};
         assert_eq!(tail(Installed, Installed, true), []);
         assert_eq!(
             tail(Installed, Missing(None), true),
             [TrayMenuItem::Separator, get(true)]
         );
         assert_eq!(tail(Installed, Missing(None), false)[1], get(false));
-        assert_eq!(tail(Downloading(None), Missing(None), true)[1], get(false));
+        // A Yes while the other model comes is not lost, and the menu says when its turn is.
+        assert_eq!(tail(Downloading(None), Missing(None), true)[1], get(true));
+        assert_eq!(
+            tail(Downloading(None), Queued, true)[1..],
+            [
+                TrayMenuItem::Note("The rewriting model is next".to_owned()),
+                entry(
+                    TrayCommand::CancelDownload(ModelRole::Rewrite),
+                    "Cancel download",
+                    true
+                ),
+            ]
+        );
         assert_eq!(
             tail(Installed, Downloading(Some(9)), true),
             [

@@ -145,6 +145,14 @@ impl Dialog {
                         size_label(short.needed),
                         size_label(short.free)
                     ),
+                    // Said after another try only. The menu has it before that.
+                    Problem::DoesNotLoad => {
+                        return format!(
+                            "The speech model is on this PC, but it does not start.\n\n\
+                             Restart this PC, then {menu}. If that does not help, install Onset \
+                             again."
+                        );
+                    }
                     Problem::Damaged => {
                         format!("What came was damaged and is deleted. To try again, {menu}.")
                     }
@@ -174,6 +182,7 @@ pub fn problem_line(problem: Problem) -> String {
                                 clock may be in the way."
             .to_owned(),
         Problem::Refused => "Download failed: server fault".to_owned(),
+        Problem::DoesNotLoad => "The speech model did not load".to_owned(),
         Problem::Damaged => "Download failed: the file was damaged".to_owned(),
         Problem::NoSpace(short) => format!(
             "Not enough disk space. {} needed, {} free.",
@@ -228,6 +237,7 @@ mod tests {
                 Problem::Refused,
                 Problem::Damaged,
                 Problem::NoSpace(SHORT),
+                Problem::DoesNotLoad,
                 Problem::Other,
             ] {
                 all.push(Dialog::DownloadFailed { role, problem });
@@ -309,6 +319,11 @@ mod tests {
             .text()
         };
         assert!(text(Problem::Unreachable).contains("tries again by itself"));
+        let broken = text(Problem::DoesNotLoad);
+        assert!(
+            broken.contains("Restart this PC") && !broken.contains("download the"),
+            "{broken}"
+        );
         let refused = text(Problem::Refused);
         assert!(refused.contains("tries again by itself") && !refused.contains("connected"));
         let untrusted = text(Problem::NotTrusted);

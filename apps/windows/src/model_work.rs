@@ -68,6 +68,7 @@ impl ModelWork for WindowsModelWork {
                 .map(|model| (model.spec.id.0.clone(), model.spec.recommended))
                 .collect(),
             rewrite: of(ModelKind::Llm).next().is_some(),
+            broken: self.engine.speech_model_failed_to_load(),
         })
     }
 
@@ -89,7 +90,10 @@ impl ModelWork for WindowsModelWork {
             ModelRole::Rewrite => (&self.rewrite, Some(BackgroundPriority::begin())),
         };
         let space_short = || self.store.space_short(spec).ok().flatten();
-        if let Some(short) = space_short() {
+        // The store reads the file that is there, and gets another one only if this one is not
+        // what the catalog says.
+        let broken = role == ModelRole::Speech && self.engine.speech_model_failed_to_load();
+        if !broken && let Some(short) = space_short() {
             self.log(&format!("no space for {}: {short:?}", spec.id));
             return Err(Problem::NoSpace(short));
         }
@@ -104,6 +108,13 @@ impl ModelWork for WindowsModelWork {
         match pulled {
             Ok(_) => {
                 self.log(&format!("downloaded {}", spec.id));
+                if broken {
+                    self.select(&spec.id.0);
+                    if let Err(err) = self.engine.load_speech_model() {
+                        self.log(&format!("{} still does not load: {err}", spec.id));
+                        return Err(Problem::DoesNotLoad);
+                    }
+                }
                 Ok(())
             }
             Err(err) => {

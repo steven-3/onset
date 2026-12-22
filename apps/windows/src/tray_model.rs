@@ -1,13 +1,13 @@
 use crate::Theme;
 use crate::first_run::problem_line;
-use crate::model_setup::{ModelRole, ModelState, ModelStates};
+use crate::model_setup::{ModelRole, ModelState, ModelStates, Problem};
 use crate::recent::{RECENT_COUNT, escape_mnemonics};
 use crate::settings_menu::{MAX_MENU_MODES, MAX_SETTING_CHANGES, MODE_SUBMENU_LABEL, MenuSettings};
 use inflect_core::copy::{
     MODEL_CANCEL_DOWNLOAD, MODEL_NOT_CHOSEN, MODEL_REWRITE_CHECKING, MODEL_REWRITE_CONNECTING,
-    MODEL_SPEECH_CHECKING, MODEL_SPEECH_CONNECTING, STATUS_NO_SPEECH_MODEL, STATUS_READY,
-    model_rewrite_download, model_rewrite_downloading, model_speech_download,
-    model_speech_downloading,
+    MODEL_REWRITE_QUEUED, MODEL_SPEECH_CHECKING, MODEL_SPEECH_CONNECTING, MODEL_SPEECH_QUEUED,
+    STATUS_NO_SPEECH_MODEL, STATUS_READY, model_rewrite_download, model_rewrite_downloading,
+    model_speech_download, model_speech_download_again, model_speech_downloading,
 };
 use inflect_core::{EngineStatus, HotkeyBinding, Modifier, PermissionKind};
 use std::fmt;
@@ -633,10 +633,19 @@ pub fn tray_status_label(ctx: &TrayStatusContext) -> String {
             MICROPHONE_ACCESS_OFF.to_owned()
         }
         Some(_) if mic_is_off(ctx) => MICROPHONE_ACCESS_OFF.to_owned(),
-        Some(EngineStatus::Ready) => match model_progress(ModelRole::Rewrite, ctx.models.rewrite) {
-            Some(progress) => format!("{STATUS_READY}. {progress}"),
-            None => STATUS_READY.to_owned(),
-        },
+        Some(EngineStatus::Ready) => {
+            // The engine is ready with a model that did not load, too.
+            if let Some(progress) = model_progress(ModelRole::Speech, ctx.models.speech) {
+                return progress;
+            }
+            if ctx.models.speech == ModelState::Missing(Some(Problem::DoesNotLoad)) {
+                return "Not ready".to_owned();
+            }
+            match model_progress(ModelRole::Rewrite, ctx.models.rewrite) {
+                Some(progress) => format!("{STATUS_READY}. {progress}"),
+                None => STATUS_READY.to_owned(),
+            }
+        }
         Some(EngineStatus::NoModel) => model_progress(ModelRole::Speech, ctx.models.speech)
             .unwrap_or_else(|| {
                 if ctx.models.speech == ModelState::NotChosen {
@@ -674,7 +683,7 @@ pub fn mic_is_off(ctx: &TrayStatusContext) -> bool {
     }
 }
 
-/// How far the download of a model is. `None` when none runs.
+/// How far the download of a model is. `None` when none runs or waits.
 pub fn model_progress(role: ModelRole, state: ModelState) -> Option<String> {
     let speech = role == ModelRole::Speech;
     match state {
@@ -684,6 +693,8 @@ pub fn model_progress(role: ModelRole, state: ModelState) -> Option<String> {
         ModelState::Downloading(None) => Some(MODEL_REWRITE_CONNECTING.to_owned()),
         ModelState::Checking if speech => Some(MODEL_SPEECH_CHECKING.to_owned()),
         ModelState::Checking => Some(MODEL_REWRITE_CHECKING.to_owned()),
+        ModelState::Queued if speech => Some(MODEL_SPEECH_QUEUED.to_owned()),
+        ModelState::Queued => Some(MODEL_REWRITE_QUEUED.to_owned()),
         _ => None,
     }
 }
@@ -691,17 +702,12 @@ pub fn model_progress(role: ModelRole, state: ModelState) -> Option<String> {
 /// The items that get a model, or stop getting it. `enabled` is `false` during a dictation. The
 /// caller says how far a running download is.
 pub fn model_items(role: ModelRole, models: &ModelStates, enabled: bool) -> Vec<TrayMenuItem> {
-    let (state, other, label) = match role {
-        ModelRole::Speech => (
-            models.speech,
-            models.rewrite,
-            model_speech_download(models.speech_bytes),
-        ),
-        ModelRole::Rewrite => (
-            models.rewrite,
-            models.speech,
-            model_rewrite_download(models.rewrite_bytes),
-        ),
+    let (state, label) = match (role, models.speech) {
+        (ModelRole::Speech, state @ ModelState::Missing(Some(Problem::DoesNotLoad))) => {
+            (state, model_speech_download_again(models.speech_bytes))
+        }
+        (ModelRole::Speech, state) => (state, model_speech_download(models.speech_bytes)),
+        (ModelRole::Rewrite, _) => (models.rewrite, model_rewrite_download(models.rewrite_bytes)),
     };
     match state {
         ModelState::Missing(problem) => problem
@@ -710,15 +716,17 @@ pub fn model_items(role: ModelRole, models: &ModelStates, enabled: bool) -> Vec<
             .chain([TrayMenuItem::Entry {
                 command: TrayCommand::DownloadModel(role),
                 text: escape_mnemonics(&label),
-                // One download at a time.
-                enabled: enabled && !other.is_busy(),
+                // One asked for while the other one comes waits for it.
+                enabled,
             }])
             .collect(),
-        ModelState::Downloading(_) | ModelState::Checking => vec![TrayMenuItem::Entry {
-            command: TrayCommand::CancelDownload(role),
-            text: MODEL_CANCEL_DOWNLOAD.to_owned(),
-            enabled: true,
-        }],
+        ModelState::Downloading(_) | ModelState::Checking | ModelState::Queued => {
+            vec![TrayMenuItem::Entry {
+                command: TrayCommand::CancelDownload(role),
+                text: MODEL_CANCEL_DOWNLOAD.to_owned(),
+                enabled: true,
+            }]
+        }
         ModelState::Unknown | ModelState::Installed | ModelState::NotChosen => Vec::new(),
     }
 }

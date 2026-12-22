@@ -12,6 +12,9 @@ use inflect_core::copy;
 // 8. A failure says the wrong reason, or nothing, or one nobody waits for interrupts.
 // 9. The model comes and is not set, or Onset is not said to be ready.
 // 10. The first words come before Onset can dictate, or at each start.
+// 11. A model that is there and does not load leaves the person with nothing to do, or is
+//     downloaded, asked about or announced without them.
+// 12. A Yes while the other model comes does nothing, says nothing, or stops the retries of it.
 
 const NANO: &str = "nano";
 const ZERO: Duration = Duration::ZERO;
@@ -32,6 +35,17 @@ fn found(chosen: Option<&str>, speech: &[(&str, bool)], rewrite: bool) -> Msg {
             .map(|(id, r)| ((*id).to_owned(), *r))
             .collect(),
         rewrite,
+        broken: false,
+    }))
+}
+
+/// The recommended model is there and set, and does not load.
+fn broken() -> Msg {
+    Msg::Found(Some(Found {
+        chosen: Some(NANO.to_owned()),
+        speech: vec![(NANO.to_owned(), true)],
+        rewrite: false,
+        broken: true,
     }))
 }
 
@@ -363,11 +377,121 @@ fn the_rewriting_model_comes_only_after_a_yes_and_beside_no_other_download() {
     let todo = s.handle(Msg::Answered(ModelRole::Rewrite, true), ZERO);
     assert_eq!(downloads(&todo), [(ModelRole::Rewrite, 1)]);
     assert!(s.memory.rewrite_wanted);
-    assert_eq!(downloads(&s.handle(Msg::Get(ModelRole::Speech), ZERO)), []);
     let todo = acts(s.handle(Msg::Ended(1, Ok(())), ZERO));
     assert_eq!(todo.last(), Some(&Do::Look));
     assert!(!todo.iter().any(|act| matches!(act, Do::Select(_))));
     assert!(!s.memory.rewrite_wanted);
+}
+
+#[test]
+fn a_model_that_does_not_load_is_offered_again_and_nothing_starts_by_itself() {
+    let does_not_load = ModelState::Missing(Some(Problem::DoesNotLoad));
+    for memory in [
+        Memory::default(),
+        Memory {
+            speech_wanted: true,
+            ..asked()
+        },
+    ] {
+        let mut s = setup(memory);
+        assert_eq!(acts(s.handle(broken(), ZERO)), []);
+        assert_eq!(s.states.speech, does_not_load);
+        let todo = s.handle(Msg::Get(ModelRole::Speech), ZERO);
+        assert_eq!(downloads(&todo), [(ModelRole::Speech, 1)]);
+        // The menu that opens meanwhile keeps the progress.
+        s.handle(Msg::Progress(1, Progress::Percent(4)), ZERO);
+        s.handle(broken(), ZERO);
+        assert_eq!(s.states.speech, ModelState::Downloading(Some(4)));
+
+        // The new file does not load either.
+        let todo = acts(s.handle(Msg::Ended(1, Err(Problem::DoesNotLoad)), ZERO));
+        assert_eq!(
+            todo,
+            [Do::Tell(News::Failed {
+                role: ModelRole::Speech,
+                problem: Problem::DoesNotLoad,
+                answer: true,
+            })]
+        );
+        assert_eq!(s.due(), None);
+        assert_eq!(s.states.speech, does_not_load);
+
+        // It loads the next time.
+        s.handle(Msg::Get(ModelRole::Speech), ZERO);
+        s.handle(Msg::Ended(2, Ok(())), ZERO);
+        let todo = acts(s.handle(found(Some(NANO), &[(NANO, true)], false), ZERO));
+        assert!(todo.contains(&Do::Tell(News::SpeechReady)), "{todo:?}");
+        assert_eq!(s.states.speech, ModelState::Installed);
+    }
+}
+
+#[test]
+fn a_yes_while_the_other_model_comes_waits_for_it() {
+    let start = || {
+        let mut s = setup(asked());
+        s.handle(nothing(), ZERO);
+        s.handle(Msg::Get(ModelRole::Speech), ZERO);
+        let todo = s.handle(Msg::Answered(ModelRole::Rewrite, true), ZERO);
+        assert_eq!(downloads(&todo), [], "two at a time");
+        assert!(s.memory.rewrite_wanted);
+        assert_eq!(s.states.rewrite, ModelState::Queued);
+        s.handle(nothing(), ZERO);
+        assert_eq!(s.states.rewrite, ModelState::Queued, "after a look");
+        s
+    };
+
+    // It starts once the speech model is here.
+    let mut s = start();
+    assert_eq!(
+        downloads(&s.handle(Msg::Ended(1, Ok(())), ZERO)),
+        [(ModelRole::Rewrite, 2)]
+    );
+    assert_eq!(s.states.rewrite, ModelState::Downloading(None));
+
+    // Or once nobody wants that any more.
+    let mut s = start();
+    let todo = s.handle(Msg::Cancel(ModelRole::Speech), ZERO);
+    assert_eq!(downloads(&todo), [(ModelRole::Rewrite, 2)]);
+    assert!(
+        todo.iter().position(|act| *act == Do::Stop)
+            < todo.iter().position(|act| matches!(act, Do::Download(..)))
+    );
+
+    // A lost network does not make it jump the queue.
+    let mut s = start();
+    let todo = s.handle(Msg::Ended(1, Err(Problem::Unreachable)), ZERO);
+    assert_eq!(downloads(&todo), []);
+    assert_eq!(s.states.rewrite, ModelState::Queued);
+    let due = s.due().expect("the speech model is tried again");
+    assert_eq!(
+        downloads(&s.handle(Msg::Due, due)),
+        [(ModelRole::Speech, 2)]
+    );
+    assert_eq!(
+        downloads(&s.handle(Msg::Ended(2, Ok(())), due)),
+        [(ModelRole::Rewrite, 3)]
+    );
+
+    // It can be taken back, and the speech model still comes.
+    let mut s = start();
+    assert_eq!(
+        acts(s.handle(Msg::Cancel(ModelRole::Rewrite), ZERO)).len(),
+        1
+    );
+    assert!(!s.memory.rewrite_wanted);
+    assert_eq!(s.states.rewrite, ModelState::Missing(None));
+    assert_eq!(s.states.speech, ModelState::Downloading(None));
+    assert_eq!(downloads(&s.handle(Msg::Ended(1, Ok(())), ZERO)), []);
+}
+
+#[test]
+fn a_queued_model_does_not_wait_for_one_that_is_given_up() {
+    let mut s = setup(asked());
+    s.handle(nothing(), ZERO);
+    s.handle(Msg::Get(ModelRole::Speech), ZERO);
+    s.handle(Msg::Answered(ModelRole::Rewrite, true), ZERO);
+    let todo = s.handle(Msg::Ended(1, Err(Problem::Damaged)), ZERO);
+    assert_eq!(downloads(&todo), [(ModelRole::Rewrite, 2)]);
 }
 
 #[test]

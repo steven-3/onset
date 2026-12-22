@@ -176,6 +176,7 @@ mod tests {
                 chosen: speech.first().map(|(id, _)| id.clone()),
                 speech,
                 rewrite: true,
+                broken: false,
             })
         }
 

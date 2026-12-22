@@ -368,6 +368,7 @@ mod tests {
             Problem::Interrupted,
             Problem::NotTrusted,
             Problem::Refused,
+            Problem::DoesNotLoad,
             Problem::Damaged,
             Problem::NoSpace(SpaceShort {
                 needed: 544_000_000,

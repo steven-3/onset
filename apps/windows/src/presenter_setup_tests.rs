@@ -449,3 +449,38 @@ fn a_pc_that_cannot_run_onset_says_so_and_offers_no_download() {
         }
     )));
 }
+
+#[test]
+fn a_model_that_does_not_load_is_offered_again_in_the_menu() {
+    let mut p = fresh_pc();
+    status(&mut p, EngineStatus::Ready);
+    let states = |speech| {
+        News::States(ModelStates {
+            speech,
+            speech_bytes: 527_797_280,
+            ..ModelStates::default()
+        })
+    };
+    let broken = ModelState::Missing(Some(Problem::DoesNotLoad));
+    news(&mut p, states(broken));
+    let menu = &p.tray_snapshot().menu;
+    assert_eq!(p.tray_snapshot().status_label, "Not ready");
+    assert_eq!(
+        menu[1..3],
+        [
+            TrayMenuItem::Note("The speech model did not load".to_owned()),
+            TrayMenuItem::Entry {
+                command: TrayCommand::DownloadModel(ModelRole::Speech),
+                text: "Download speech model again (528 MB)".to_owned(),
+                enabled: true,
+            },
+        ]
+    );
+    news(&mut p, states(ModelState::Downloading(Some(7))));
+    assert_eq!(
+        p.tray_snapshot().status_label,
+        "Downloading speech model: 7%"
+    );
+    news(&mut p, states(ModelState::Installed));
+    assert_eq!(p.tray_snapshot().status_label, "Ready");
+}

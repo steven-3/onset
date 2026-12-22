@@ -33,6 +33,8 @@ pub const MODEL_SPEECH_CONNECTING: &str = "Getting the speech model…";
 pub const MODEL_SPEECH_CHECKING: &str = "Checking the speech model…";
 pub const MODEL_REWRITE_CONNECTING: &str = "Getting the rewriting model…";
 pub const MODEL_REWRITE_CHECKING: &str = "Checking the rewriting model…";
+pub const MODEL_SPEECH_QUEUED: &str = "The speech model is next";
+pub const MODEL_REWRITE_QUEUED: &str = "The rewriting model is next";
 pub const MODEL_NOT_CHOSEN: &str = "Choose a speech model in Settings";
 
 /// A file size as people read it: `528 MB`, `1.1 GB`.
@@ -47,6 +49,11 @@ pub fn size_label(bytes: u64) -> String {
 
 pub fn model_speech_download(bytes: u64) -> String {
     format!("Download speech model ({})", size_label(bytes))
+}
+
+/// For one that is there and does not load.
+pub fn model_speech_download_again(bytes: u64) -> String {
+    format!("Download speech model again ({})", size_label(bytes))
 }
 
 pub fn model_rewrite_download(bytes: u64) -> String {
