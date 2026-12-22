@@ -121,7 +121,7 @@ title = "Choose a microphone"
 settings = ["mic_device"]
 mac = { status = "done", note = "", checked = "unchecked" }
 windows = { status = "partial", note = "a Microphone submenu in the tray menu's Settings: Default and the connected inputs. A chosen microphone that is unplugged stays listed as not connected. A choice applies to the next dictation", checked = "Item and value tests (`settings_menu.rs`). Never run with a real microphone list: Wine has none" }
-ios = { status = "not-applicable", note = "iOS chooses the microphone", checked = "" }
+ios = { status = "not-applicable", note = "iOS chooses the microphone. The app never uses the one of a Bluetooth headset, which would spoil its music", checked = "" }
 
 [[features]]
 id = "local-stt"
