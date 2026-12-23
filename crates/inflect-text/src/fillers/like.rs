@@ -216,7 +216,7 @@ impl<'t> Place<'t, '_> {
         if paused_before && !half_said {
             return self.after_a_pause(p, next);
         }
-        if tok.pauses() && (self.leaves_a_gap(p) || self.starts_over(next)) {
+        if tok.pauses() && (self.leaves_a_gap(p) || self.starts_over(p, next)) {
             return true;
         }
         self.after_determiner(p, next)
@@ -262,9 +262,13 @@ impl<'t> Place<'t, '_> {
         ) && talk_about_words(self.tokens, self.arena) != TalkAboutWords::Yes
     }
 
-    /// "The lid can be like, the lid can be flat": the clause begins again after "like".
-    fn starts_over(&self, next: usize) -> bool {
-        let Some(second) = self.after(next) else {
+    /// "The lid can be like, the lid can be flat": the clause begins again after "like". After any
+    /// other word it may be the verb: "whatever you like, whatever you want".
+    fn starts_over(&self, p: usize, next: usize) -> bool {
+        let Some(second) = self.after(next).filter(|_| {
+            // "What it is like, what it is for".
+            BE_FORMS.contains(&self.word(p)) && !matches!(self.word(next), "what" | "how")
+        }) else {
             return false;
         };
         (self.like.saturating_sub(8)..self.like.saturating_sub(1)).any(|k| {

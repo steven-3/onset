@@ -638,12 +638,12 @@ fn phrase_repeat_end(
         || is_epistemic_opener
         || hesitated
         || counts_a_thing;
-    let names_a_thing = span == 2
-        && matches!(
-            first_lower,
-            "the" | "a" | "an" | "my" | "our" | "your" | "this" | "that" | "these" | "those"
-        );
-    if !certain && span == 2 && !names_a_thing {
+    let names_a_thing = matches!(
+        first_lower,
+        "the" | "a" | "an" | "my" | "our" | "your" | "this" | "that" | "these" | "those"
+    );
+    let has_a_subject = span > 2 && SUBJECTS.contains(&first_lower);
+    if !certain && !names_a_thing && !has_a_subject {
         return None;
     }
     // Keep sentence-final or standalone complete phrases like "I love you, I love you." or
@@ -745,9 +745,12 @@ fn phrase_repeat_end(
         .map(|n| tokens[n].lower_str(arena));
     if !certain {
         // The whole phrase again counts only when the second one goes on: "we need the key, we
-        // need the key to log in". "Check the logs, the logs will tell you" holds two clauses.
+        // need the key to log in". "Check the old logs, the old logs will tell you" and "if you
+        // need the key, the key for the shed is here" hold two clauses.
         let goes_further = follower.is_some_and(|word| {
-            if names_a_thing {
+            if has_subordinate_or_relative_opener(tokens, start, arena) {
+                false
+            } else if names_a_thing {
                 matches!(
                     word,
                     "to" | "for" | "which" | "in" | "of" | "on" | "with" | "from" | "where"
@@ -766,9 +769,9 @@ fn phrase_repeat_end(
     if follower == Some(first_lower) && matches!(last_lower, "by" | "after" | "for" | "to") {
         return None;
     }
-    // "If you can, you can start" and "that's how it is, it is what it is".
-    if span == 2
-        && SUBJECTS.contains(&first_lower)
+    // "If you can, you can start", "if you have to, you have to" and "that's how it is, it is
+    // what it is".
+    if SUBJECTS.contains(&first_lower)
         && (is_auxiliary(last_lower) || last_lower == "to")
         && tokens[start + span - 1].ends_comma()
         && has_subordinate_or_relative_opener(tokens, start, arena)
