@@ -294,6 +294,7 @@ final class KeyboardController: UIInputViewController {
         let before = shape.size
         guard shape.pull(up: distance, speed: speed) else { return false }
         if shape.size != before {
+            desk.close()
             show(shape.size == .compact ? .compact : .letters)
             play(.resized)
         }
@@ -393,6 +394,7 @@ final class KeyboardController: UIInputViewController {
         let id = field.fieldID ?? UUID()
         guard numbersFor == nil || field.fieldID != nil && numbersFor != id else { return }
         numbersFor = id
+        desk.close()
         shape.change(to: .full, isRemembered: false)
         show(.numbers)
     }

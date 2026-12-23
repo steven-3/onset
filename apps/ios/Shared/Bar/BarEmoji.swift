@@ -25,6 +25,8 @@ struct BarEmoji: View {
                 .accessibilityLabel(BarCopy.Spoken.closeSearch).accessibilitySortPriority(1)
             }
         }
+        // A tap beside a button is not meant for the empty bar, which would start a dictation.
+        .background { Color.clear.contentShape(Rectangle()).onTapGesture {} }
         .padding(.leading, metrics.inset)
         .padding(.trailing, isOpen ? metrics.inset : metrics.microphoneWidth + metrics.inset + Tokens.Space.tight)
     }

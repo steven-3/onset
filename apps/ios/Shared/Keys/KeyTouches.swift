@@ -247,7 +247,9 @@ final class KeyTouches {
                 onPress?(isWords ? .deleteWords : .deleteAgain)
                 onEvent?(isWords ? .deleteWord : .deleteCharacter)
                 if isWords { onEvent?(.deleteWord) }
-                touches[index].deadline = time + (isWords ? KeyTiming.wordsEvery : KeyTiming.repeatEvery)
+                // From when it was due, or each late timer would slow the rest down.
+                let every = isWords ? KeyTiming.wordsEvery : KeyTiming.repeatEvery
+                touches[index].deadline = max(deadline + every, time + every / 2)
             case .plain:
                 release(index)
                 touches[index].role = .spent
