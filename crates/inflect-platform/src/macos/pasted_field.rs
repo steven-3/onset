@@ -43,6 +43,9 @@ pub struct AxPastedField {
     is_electron: bool,
     /// Off only for a test, whose window never comes to the front.
     needs_focus: bool,
+    /// The app told that the user left it or that the field is gone. The system can name the app
+    /// as the one in front for a moment longer.
+    is_left: bool,
     observer: Option<CFRetained<AXObserver>>,
     // The observer holds a pointer to it.
     news: Box<News>,
@@ -74,6 +77,7 @@ impl AxPastedField {
             pid,
             is_electron: false,
             needs_focus: false,
+            is_left: false,
             observer,
             news,
         }
@@ -85,7 +89,7 @@ impl AxPastedField {
     }
 
     fn is_in_front(&self) -> bool {
-        !self.needs_focus || front_pid() == Some(self.pid)
+        !self.is_left && (!self.needs_focus || front_pid() == Some(self.pid))
     }
 
     fn has_focus(&self) -> bool {
@@ -208,7 +212,8 @@ impl PastedField for AxPastedField {
         let changed = self.news.changed.take();
         // An app can move the focus without the user: within a field, or away and back.
         let focus_moved = self.news.focus.take() && !self.has_focus();
-        if self.news.left.take() || focus_moved || !self.is_in_front() {
+        self.is_left |= self.news.left.take();
+        if focus_moved || !self.is_in_front() {
             FieldNews::Left
         } else if changed {
             FieldNews::Changed

@@ -60,6 +60,7 @@ mod macos {
         view.setString(&NSString::from_str(BEFORE));
         let told = follows_an_edit("text view", || edit(&view));
         assert!(told, "a text view tells about its changes");
+        nothing_is_read_once_the_app_says_it_was_left(&app);
 
         let field = NSTextField::initWithFrame(NSTextField::alloc(mtm), frame);
         window.setContentView(Some(&field));
@@ -83,6 +84,30 @@ mod macos {
 
         assert!(!app.isActive(), "the test must not come to the front");
         println!("pasted_field: ok");
+    }
+
+    /// The system can still name the app as the one in front when the app itself has told that the
+    /// user left it.
+    fn nothing_is_read_once_the_app_says_it_was_left(app: &NSApplication) {
+        #[link(name = "AppKit", kind = "framework")]
+        unsafe extern "C" {
+            fn NSAccessibilityPostNotification(element: &NSApplication, name: &NSString);
+        }
+        let mut field = open().expect("the window has a field");
+        assert!(field.read_after_leaving(0..200).is_some(), "it can be read");
+        // SAFETY: AppKit's function, with the types it takes, on the main thread.
+        unsafe {
+            NSAccessibilityPostNotification(app, &NSString::from_str("AXApplicationDeactivated"));
+        }
+        let left = wait_until(Duration::from_secs(3), || {
+            field.wait(Duration::from_millis(50)) == FieldNews::Left
+        });
+        assert!(left, "the app told that it was left");
+        assert!(
+            field.read_after_leaving(0..200).is_none(),
+            "read after the user left the app"
+        );
+        println!("app left: nothing read");
     }
 
     /// Reads the field, lets `edit` correct the name in it, and reads it again. Returns whether
