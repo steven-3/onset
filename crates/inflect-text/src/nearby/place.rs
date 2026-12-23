@@ -3,7 +3,7 @@
 use super::pick::Kind;
 use super::sound::{DISTANCES, Distances, ONES, Phone};
 use super::{Likely, Part, Way, parts, phones, sound, word_phones};
-use crate::learn::{is_function_word, is_ordinary, plain_letters};
+use crate::learn::{is_function_word, is_known_name, is_ordinary, plain_letters};
 
 /// The most words a run may have. "Hope it's top and six" has five.
 const MAX_RUN: usize = 9;
@@ -19,7 +19,8 @@ struct Token<'a> {
     digits: String,
     ends_sentence: bool,
     starts_sentence: bool,
-    /// No ordinary English word, and no number.
+    /// The recognizer may have made it up: no ordinary English word, no number, no name everybody
+    /// knows and no abbreviation.
     unusual: bool,
 }
 
@@ -212,6 +213,10 @@ fn sounds_meant(likely: &Likely, way: &Way, run: &[Token], away: f32) -> bool {
     {
         return false;
     }
+    // "GPT Astra" is no "GPT-6.3": a number leaves something of itself.
+    if heard_digits.is_empty() && !way.digits.is_empty() && away > 0.2 {
+        return false;
+    }
     // Measured on 2,620 sentences read from books, each with twelve windows that had nothing to do
     // with it: with these limits about one sentence in a thousand has something put in.
     let limit = if unusual {
@@ -227,6 +232,9 @@ fn sounds_meant(likely: &Likely, way: &Way, run: &[Token], away: f32) -> bool {
         // name by chance, and a number that is right makes it less likely still.
         match weight {
             w if w >= 7.0 && !heard_digits.is_empty() => 0.42,
+            // The parts of an identifier are mostly ordinary words themselves, so "fetchSession" is
+            // near to "the session".
+            _ if likely.kind() == Kind::Code => 0.15,
             w if w >= 7.0 => 0.34,
             w if w >= 5.0 => 0.25,
             w if w >= 4.0 => 0.1,
@@ -314,6 +322,7 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
         } else {
             base.chars().filter(char::is_ascii_digit).collect()
         };
+        let abbreviation = base.chars().all(char::is_uppercase);
         let contraction = word.contains(['\'', '’']) && owner.is_none();
         out.push(Token {
             word: base,
@@ -323,8 +332,10 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
             opening: 0,
             unusual: digits.is_empty()
                 && !contraction
+                && !abbreviation
                 && lower.len() >= 3
                 && !is_ordinary(&lower)
+                && !is_known_name(&lower)
                 && !is_function_word(&lower)
                 && !base.contains(['\'', '’']),
             digits,
@@ -400,6 +411,29 @@ mod tests {
             "Use Opus 5.6 for that.",
         ] {
             assert_eq!(near.put_right(heard, |_| false), None, "{heard}");
+        }
+    }
+
+    #[test]
+    fn what_the_recognizer_knows_stays() {
+        let near = with("Gemini 4   ChatGPT   GPT-6.3   T3 Code   MacBook Pro");
+        for heard in [
+            "We went to Germany and Spain.",
+            "I like GPT 6.2 for that.",
+            "The code is ready.",
+            "The page with GPT Astra.",
+        ] {
+            assert_eq!(near.put_right(heard, |_| false), None, "{heard}");
+        }
+        for (heard, right) in [
+            ("I use T three code now.", "I use T3 Code now."),
+            ("On my macbook pro.", "On my MacBook Pro."),
+        ] {
+            assert_eq!(
+                near.put_right(heard, |_| false).as_deref(),
+                Some(right),
+                "{heard}"
+            );
         }
     }
 

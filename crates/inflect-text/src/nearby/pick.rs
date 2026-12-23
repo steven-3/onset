@@ -54,8 +54,16 @@ enum Shape {
     /// Digits, with points between them: "5.6", "14".
     Number,
     Code,
+    /// The first word of a product, written in one piece: "T3", "GPT-6", "MacBook".
+    Brand,
     Lower,
     Other,
+}
+
+impl Shape {
+    fn is_name(self) -> bool {
+        matches!(self, Self::Capital | Self::Brand)
+    }
 }
 
 struct Word<'a> {
@@ -96,6 +104,10 @@ impl Found {
             let word = &words[at];
             match word.shape {
                 Shape::Capital => at += self.name(&words[at..]),
+                Shape::Brand => {
+                    self.code(word.text);
+                    at += self.name(&words[at..]);
+                }
                 Shape::Code => {
                     self.code(word.text);
                     at += 1;
@@ -139,7 +151,7 @@ impl Found {
         while end < words.len()
             && end < 5
             && !words[end].breaks
-            && matches!(words[end].shape, Shape::Capital | Shape::Number)
+            && (words[end].shape.is_name() || words[end].shape == Shape::Number)
         {
             end += 1;
             if words[end - 1].shape == Shape::Number {
@@ -148,6 +160,9 @@ impl Found {
         }
         let run = &words[..end];
         let plain = |w: &Word| {
+            if w.shape == Shape::Brand {
+                return false;
+            }
             let letters = plain_letters(w.text);
             is_ordinary(&letters) || is_function_word(&letters) || is_calendar_word(&letters)
         };
@@ -160,7 +175,7 @@ impl Found {
         if run.is_empty() {
             return end;
         }
-        let names = run.iter().filter(|w| w.shape == Shape::Capital).count();
+        let names = run.iter().filter(|w| w.shape.is_name()).count();
         let has_number = run.last().is_some_and(|w| w.shape == Shape::Number);
         let whole = joined(run);
         if has_number && names > 0 {
@@ -171,13 +186,17 @@ impl Found {
                 // "Assistant Opus 5.6": what stands before the name can be a label.
                 let from = run
                     .iter()
-                    .position(|w| w.shape == Shape::Capital && !plain(w))
+                    .position(|w| w.shape.is_name() && !plain(w))
                     .unwrap_or(0);
                 self.add(&joined(&run[from..]), Kind::Name);
                 self.add(&whole, Kind::Name);
             }
         } else if names >= 2 && run.iter().any(|w| !plain(w)) {
             self.add(&whole, Kind::Name);
+            // "T3 Code Settings".
+            if run[0].shape == Shape::Brand && run.len() > 2 {
+                self.add(&joined(&run[..2]), Kind::Name);
+            }
         }
         for word in run.iter().filter(|w| w.shape == Shape::Capital) {
             let letters = plain_letters(word.text);
@@ -274,7 +293,13 @@ fn shape(word: &str) -> Shape {
         })
     };
     if glued || inner_capital || digit {
-        return Shape::Code;
+        let brand = word.starts_with(char::is_uppercase)
+            && word.len() <= 12
+            && word
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '.'))
+            && (!digit || !word.contains(|c: char| c.is_lowercase()));
+        return if brand { Shape::Brand } else { Shape::Code };
     }
     if word.starts_with(char::is_uppercase) {
         return Shape::Capital;
@@ -299,6 +324,14 @@ mod tests {
         assert!(found.contains(&"Opus 5.6".to_owned()), "{found:?}");
         assert!(found.contains(&"Haiku 4.9".to_owned()), "{found:?}");
         assert!(!found.iter().any(|t| t == "High" || t == "Assistant"));
+    }
+
+    #[test]
+    fn a_product_can_start_with_a_letter_and_a_digit() {
+        let found = texts("T3 Code Settings\nGPT-6 Astra   MacBook Pro   README.md");
+        for name in ["T3 Code", "T3", "GPT-6 Astra", "MacBook Pro", "README.md"] {
+            assert!(found.contains(&name.to_owned()), "{name} in {found:?}");
+        }
     }
 
     #[test]
