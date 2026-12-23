@@ -3,7 +3,12 @@
 //! macOS tells apps that typing is private with one switch, secure input. It counts for the whole
 //! session: a password manager, a terminal or a browser window in the background turns it on for
 //! every app, and one that forgets to turn it off leaves it on. So it only starts the questions:
-//! who turned it on, which app has the keyboard, and what the focused element says it is.
+//! which app has the keyboard, and what the focused element says it is.
+//!
+//! Who turned the switch on is not one of them, because macOS does not tell. Its session has
+//! `kCGSSessionSecureInputPID`, but the window server writes the app in front there, whoever
+//! turned the switch on (read in SkyLight of macOS 27.2: `foregroundSwitchNotifyProc` is the only
+//! place that sets it, and `CGXSetSecureEventInput` does not look at its caller).
 //!
 //! What Chromium does is from its source (`render_widget_host_view_mac.mm`,
 //! `browser_accessibility_cocoa.mm`, `input_method_controller.cc`):
@@ -17,7 +22,7 @@
 //!   with nothing, and never with a text area.
 
 use crate::macos::ax;
-use crate::macos::front_app::FrontAppInfo;
+use crate::macos::front_app::{FrontAppInfo, frontmost_pid};
 use inflect_core::copy::{BLOCKED_BY_SYSTEM, BLOCKED_BY_UNKNOWN};
 use inflect_core::style::is_terminal;
 use inflect_core::{InputHolder, SecretField, SecretWhy};
@@ -25,20 +30,21 @@ use objc2::rc::autoreleasepool;
 use objc2_app_kit::NSRunningApplication;
 use objc2_application_services::AXUIElement;
 use objc2_core_foundation::{
-    CFArray, CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType, Type,
+    CFArray, CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType,
 };
-use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::time::{Duration, Instant};
 
 /// The most the questions about secure input and the later tries take together. A paste waits for
 /// them, and only while secure input is on.
 const BUDGET: Duration = Duration::from_millis(200);
-/// The wait before an app that did not say what its focused element is gets asked again.
+/// The wait before an app that did not say what its focused element is gets asked again, and
+/// before a keyboard that is not in the app in front is believed: while the user changes apps the
+/// two disagree for a moment.
 const ASK_AGAIN: Duration = Duration::from_millis(40);
 const ASK_AGAIN_TIMES: u8 = 3;
-/// How long a Chromium page has to tell that the focus went to a password field. It turns secure
-/// input on at once and changes its accessibility tree a moment later.
+/// How long a web page has to tell that the focus went to a password field. Its browser turns
+/// secure input on at once and changes the accessibility tree a moment later.
 const SETTLE: Duration = Duration::from_millis(60);
 
 /// Apps that ask for a password on behalf of macOS.
@@ -47,18 +53,6 @@ const SYSTEM_DIALOGS: [&str; 3] = [
     "com.apple.LocalAuthentication.UIAgent",
     "com.apple.loginwindow",
 ];
-/// `loginwindow` is named as the holder for daemons too, long after any dialog, so on its own it
-/// means a dialog only while it has the keyboard or the screen is locked.
-const LOGIN_WINDOW: &str = "com.apple.loginwindow";
-
-/// Who turned secure input on, as macOS says.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct Holder {
-    pub pid: Option<libc::pid_t>,
-    pub bundle_id: Option<String>,
-    pub app_name: Option<String>,
-    pub screen_locked: bool,
-}
 
 /// What the focused element says about itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -69,6 +63,17 @@ pub(super) struct Element {
     pub is_editable: bool,
     /// It is in a page Chromium shows.
     pub in_chromium: bool,
+    /// It is in a web page, whatever shows it.
+    pub in_web_page: bool,
+}
+
+impl Element {
+    fn has_text_role(&self) -> bool {
+        matches!(
+            self.role.as_deref(),
+            Some("AXTextField" | "AXTextArea" | "AXComboBox")
+        )
+    }
 }
 
 /// The element with the keyboard, asked of the system and not of the app in front: a password
@@ -79,14 +84,27 @@ pub(super) struct Focus {
     pub element: Option<Element>,
 }
 
-/// The Mac as a look sees it. Tests have their own.
+/// An app that has the keyboard without being the one a look began with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct OtherApp {
+    pub bundle_id: Option<String>,
+    pub name: Option<String>,
+    /// It has come to the front since: the user changed apps, and it is no panel.
+    pub is_in_front: bool,
+}
+
+/// The Mac as a look sees it. Tests have their own. All but `is_secure_input_on` and the
+/// questions about the app in front are asked only while secure input is on.
 pub(super) trait Screen {
     type Handle;
     fn is_secure_input_on(&self) -> bool;
-    /// Asked only while secure input is on.
-    fn holder(&self) -> Holder;
-    /// Asked only while secure input is on.
+    fn is_locked(&self) -> bool;
     fn focus(&self, at_most: Duration) -> Focus;
+    /// Asked only when the keyboard is not in the app in front.
+    fn other_app(&self, pid: libc::pid_t) -> OtherApp;
+    /// Whether macOS shows a window that asks for a password. Asked only when nobody says where
+    /// the keyboard is: such a window can stay open for hours while the user types elsewhere.
+    fn is_password_window_open(&self) -> bool;
     /// The focused element of the app in front, wherever the keyboard is.
     fn focused_in_front(&self) -> Option<Self::Handle>;
     fn takes_passwords(&self, element: &Self::Handle) -> bool;
@@ -109,13 +127,13 @@ pub(super) fn without_an_app_in_front() -> Option<SecretField> {
 
 enum Verdict {
     Ordinary,
-    /// Chromium keeps typing private itself, so its page may be about to say more.
+    /// The page may be about to say more.
     OrdinaryIfItStays,
     Secret(SecretField),
 }
 
 /// The focused element of the app in front, and why the words may not go there, if they may not.
-/// `settled` when another look has just ended: Chromium is not given time again.
+/// `settled` when another look has just ended: a web page is not given time again.
 pub(super) fn look<S: Screen>(
     screen: &S,
     front: &FrontAppInfo,
@@ -135,11 +153,11 @@ pub(super) fn look<S: Screen>(
                 screen.wait(SETTLE);
             }
             Verdict::Secret(field) => {
-                let may_tell_soon = matches!(
+                let may_change_soon = matches!(
                     field.why,
-                    SecretWhy::ElementUnknown | SecretWhy::FocusUnknown
+                    SecretWhy::ElementUnknown | SecretWhy::FocusUnknown | SecretWhy::OtherWindow
                 );
-                if !may_tell_soon || asked_again == ASK_AGAIN_TIMES || left() < ASK_AGAIN {
+                if !may_change_soon || asked_again == ASK_AGAIN_TIMES || left() < ASK_AGAIN {
                     return (Some(field), focused);
                 }
                 asked_again += 1;
@@ -149,6 +167,7 @@ pub(super) fn look<S: Screen>(
     }
 }
 
+/// The rules. In doubt a field counts as a password field.
 fn verdict<S: Screen>(
     screen: &S,
     front: &FrontAppInfo,
@@ -165,115 +184,94 @@ fn verdict<S: Screen>(
     if !screen.is_secure_input_on() {
         return Verdict::Ordinary;
     }
-    let element = focused.map(|element| screen.describe(element));
-    judge(front, &screen.holder(), &screen.focus(left), element)
-}
-
-/// The rules for a field that is not marked, while secure input is on. In doubt it counts as a
-/// password field.
-fn judge(
-    front: &FrontAppInfo,
-    holder: &Holder,
-    focus: &Focus,
-    in_front: Option<Element>,
-) -> Verdict {
-    let holder_id = holder.bundle_id.as_deref();
-    let is_dialog = |id: Option<&str>| id.is_some_and(|id| SYSTEM_DIALOGS.contains(&id));
-    let elsewhere = focus.pid.is_some_and(|pid| pid != front.pid);
-    let holder_has_keyboard = holder.pid.is_some() && holder.pid == focus.pid;
-
-    let kind = if is_dialog(holder_id) {
-        InputHolder::System
-    } else if holder_id.is_some_and(is_terminal) {
-        InputHolder::Terminal
-    } else if holder.pid == Some(front.pid) {
-        InputHolder::AppInFront
-    } else if holder.pid.is_some() {
-        InputHolder::OtherApp
-    } else {
-        InputHolder::Unknown
-    };
-    let element = if elsewhere {
-        focus.element.clone()
-    } else {
-        in_front
-    };
-    let role = element.as_ref().and_then(|element| element.role.clone());
-    let blocked_by = match kind {
-        InputHolder::System => BLOCKED_BY_SYSTEM.to_owned(),
-        _ => holder
-            .app_name
-            .clone()
-            .unwrap_or_else(|| BLOCKED_BY_UNKNOWN.to_owned()),
-    };
-    let secret = |certain, why| {
+    let system_window = |role| {
         Verdict::Secret(SecretField {
-            certain,
-            why,
-            holder: kind,
-            role: role.clone(),
-            blocked_by: Some(blocked_by.clone()),
+            certain: true,
+            why: SecretWhy::SystemDialog,
+            holder: InputHolder::System,
+            role,
+            blocked_by: Some(BLOCKED_BY_SYSTEM.to_owned()),
         })
     };
-
-    if holder.screen_locked || (kind == InputHolder::System && holder_has_keyboard) {
-        return secret(true, SecretWhy::SystemDialog);
+    if screen.is_locked() {
+        return system_window(None);
     }
-    if elsewhere {
-        if element
-            .as_ref()
-            .is_some_and(|element| element.takes_passwords)
-        {
-            return Verdict::Secret(SecretField {
-                holder: kind,
-                role,
-                ..SecretField::password()
-            });
+    let focus = screen.focus(left);
+    match focus.pid {
+        Some(pid) if pid == front.pid => {
+            in_front(front, focused.map(|element| screen.describe(element)))
         }
-        return secret(holder_has_keyboard, SecretWhy::OtherWindow);
+        Some(pid) => {
+            let app = screen.other_app(pid);
+            let element = focus.element.unwrap_or_default();
+            if app
+                .bundle_id
+                .as_deref()
+                .is_some_and(|id| SYSTEM_DIALOGS.contains(&id))
+            {
+                return system_window(element.role);
+            }
+            if element.takes_passwords {
+                return Verdict::Secret(SecretField {
+                    role: element.role,
+                    ..SecretField::password()
+                });
+            }
+            if app.is_in_front {
+                return doubt(SecretWhy::FocusUnknown, element.role);
+            }
+            Verdict::Secret(SecretField {
+                certain: true,
+                why: SecretWhy::OtherWindow,
+                holder: InputHolder::OtherApp,
+                role: element.role,
+                blocked_by: Some(app.name.unwrap_or_else(|| BLOCKED_BY_UNKNOWN.to_owned())),
+            })
+        }
+        None if screen.is_password_window_open() => system_window(None),
+        None => doubt(SecretWhy::FocusUnknown, None),
     }
-    if kind == InputHolder::System && holder_id != Some(LOGIN_WINDOW) {
-        // The dialog is open. Whether the keyboard is really not in it, macOS does not promise.
-        return secret(false, SecretWhy::SystemDialog);
-    }
-    if focus.pid.is_none() {
-        return secret(false, SecretWhy::FocusUnknown);
-    }
+}
 
-    // The app in front has the keyboard.
-    let front_is_terminal = front.bundle_id.as_deref().is_some_and(is_terminal);
-    let front_holds_it = holder.pid == Some(front.pid);
-    if front_is_terminal && front_holds_it {
-        return secret(true, SecretWhy::Terminal);
+fn doubt(why: SecretWhy, role: Option<String>) -> Verdict {
+    Verdict::Secret(SecretField {
+        certain: false,
+        why,
+        holder: InputHolder::Unknown,
+        role,
+        blocked_by: Some(BLOCKED_BY_UNKNOWN.to_owned()),
+    })
+}
+
+/// The rules for a field of the app in front that has the keyboard and is not marked, while that
+/// app or any other keeps typing private.
+fn in_front(front: &FrontAppInfo, element: Option<Element>) -> Verdict {
+    let element = element.unwrap_or_default();
+    let role = element.role.clone();
+    if !element.is_editable && !element.has_text_role() {
+        return doubt(SecretWhy::ElementUnknown, role);
     }
-    let is_text = element.as_ref().is_some_and(|element| element.is_editable);
-    let is_chromium_text = role.as_deref() == Some("AXTextArea")
-        && element
-            .as_ref()
-            .is_some_and(|element| element.in_chromium || front.is_electron);
-    if !front_holds_it && holder.pid.is_some() {
-        // Another app in the background.
-        return if is_text {
-            Verdict::Ordinary
+    if front.bundle_id.as_deref().is_some_and(is_terminal) {
+        // Its question for a password looks like any other line.
+        return doubt(SecretWhy::Terminal, role);
+    }
+    if element.in_chromium || front.is_electron {
+        return if role.as_deref() == Some("AXTextArea") {
+            Verdict::OrdinaryIfItStays
         } else {
-            secret(false, SecretWhy::ElementUnknown)
+            doubt(SecretWhy::NotMarked, role)
         };
     }
-    // The app itself, or nobody knows who.
-    if is_chromium_text && !front_is_terminal {
-        return Verdict::OrdinaryIfItStays;
+    if !element.has_text_role() {
+        // The app draws its fields itself, and may not mark one for passwords.
+        return doubt(SecretWhy::NotMarked, role);
     }
-    if !is_text {
-        return secret(false, SecretWhy::ElementUnknown);
+    // AppKit, WebKit and Gecko mark their password fields.
+    if element.in_web_page {
+        Verdict::OrdinaryIfItStays
+    } else {
+        Verdict::Ordinary
     }
-    secret(
-        false,
-        if front_holds_it {
-            SecretWhy::AppInFront
-        } else {
-            SecretWhy::HolderUnknown
-        },
-    )
 }
 
 /// The Mac this runs on, with `front` in front.
@@ -288,8 +286,8 @@ impl Screen for Mac<'_> {
         ax::is_secure_event_input_enabled()
     }
 
-    fn holder(&self) -> Holder {
-        holder()
+    fn is_locked(&self) -> bool {
+        is_screen_locked()
     }
 
     fn focus(&self, at_most: Duration) -> Focus {
@@ -300,6 +298,27 @@ impl Screen for Mac<'_> {
             pid,
             element: element.map(|element| describe(&element)),
         }
+    }
+
+    fn other_app(&self, pid: libc::pid_t) -> OtherApp {
+        autoreleasepool(|_| {
+            let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid);
+            OtherApp {
+                bundle_id: app
+                    .as_ref()
+                    .and_then(|app| app.bundleIdentifier())
+                    .map(|id| id.to_string()),
+                name: app
+                    .and_then(|app| app.localizedName())
+                    .map(|name| name.to_string())
+                    .filter(|name| !name.trim().is_empty()),
+                is_in_front: frontmost_pid() == Some(pid),
+            }
+        })
+    }
+
+    fn is_password_window_open(&self) -> bool {
+        is_password_window_open()
     }
 
     fn focused_in_front(&self) -> Option<Self::Handle> {
@@ -322,14 +341,13 @@ pub(super) fn describe(element: &AXUIElement) -> Element {
             && role.starts_with("AX")
             && role.bytes().all(|b| b.is_ascii_alphanumeric())
     });
-    let has_text_role = matches!(
-        role.as_deref(),
-        Some("AXTextField" | "AXTextArea" | "AXComboBox")
-    );
+    let in_chromium = ax::copy_string_attribute(element, "ChromeAXNodeId").is_some();
     Element {
         takes_passwords: ax::is_element_secure(element),
-        is_editable: has_text_role || ax::is_attribute_settable(element, "AXSelectedText"),
-        in_chromium: ax::copy_string_attribute(element, "ChromeAXNodeId").is_some(),
+        is_editable: ax::is_attribute_settable(element, "AXSelectedText"),
+        in_chromium,
+        // Every browser engine gives its elements the id the page has for them, or an empty one.
+        in_web_page: in_chromium || ax::copy_string_attribute(element, "AXDOMIdentifier").is_some(),
         role,
     }
 }
@@ -337,80 +355,43 @@ pub(super) fn describe(element: &AXUIElement) -> Element {
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGSessionCopyCurrentDictionary() -> *mut CFDictionary;
+    fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *mut CFArray;
 }
 
-#[link(name = "IOKit", kind = "framework")]
-unsafe extern "C" {
-    fn IORegistryGetRootEntry(main_port: libc::mach_port_t) -> libc::mach_port_t;
-    fn IORegistryEntryCreateCFProperty(
-        entry: libc::mach_port_t,
-        key: &CFString,
-        allocator: *const c_void,
-        options: u32,
-    ) -> *mut CFType;
-    fn IOObjectRelease(object: libc::mach_port_t) -> libc::c_int;
-}
-
-/// The process that turned secure input on. macOS keeps it in the session's description, under a
-/// name Apple does not document but that has been the same for many years.
-const HOLDER_PID: &str = "kCGSSessionSecureInputPID";
-
-fn holder() -> Holder {
+fn is_screen_locked() -> bool {
     // SAFETY: No arguments. The caller owns what a Copy function returns.
-    let session = NonNull::new(unsafe { CGSessionCopyCurrentDictionary() })
-        .map(|session| unsafe { CFRetained::from_raw(session) });
-    let pid = session
-        .as_deref()
-        .and_then(|session| number(session, HOLDER_PID))
-        .or_else(holder_in_registry);
-    let mut holder = Holder {
-        pid,
-        screen_locked: session
-            .as_deref()
-            .is_some_and(|session| is_set(session, "CGSSessionScreenIsLocked")),
-        ..Holder::default()
+    NonNull::new(unsafe { CGSessionCopyCurrentDictionary() })
+        .map(|session| unsafe { CFRetained::from_raw(session) })
+        .is_some_and(|session| is_set(&session, "CGSSessionScreenIsLocked"))
+}
+
+/// Reads which apps have a window on the screen, and nothing else of the windows.
+fn is_password_window_open() -> bool {
+    const ON_SCREEN_ONLY: u32 = 1;
+    // SAFETY: 0 is no window. The caller owns what a Copy function returns.
+    let Some(windows) = NonNull::new(unsafe { CGWindowListCopyWindowInfo(ON_SCREEN_ONLY, 0) })
+        .map(|windows| unsafe { CFRetained::from_raw(windows) })
+    else {
+        return false;
     };
-    if let Some(pid) = pid {
-        autoreleasepool(|_| {
-            let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid);
-            holder.bundle_id = app
-                .as_ref()
+    let mut owners: Vec<libc::pid_t> = (0..windows.len())
+        .filter_map(|index| {
+            // SAFETY: The index is in range, and the list holds CF objects.
+            let window = unsafe { &*windows.value_at_index(index as isize).cast::<CFType>() };
+            let window = window.downcast_ref::<CFDictionary>()?;
+            value(window, "kCGWindowOwnerPID")?
+                .downcast_ref::<CFNumber>()?
+                .as_i32()
+        })
+        .collect();
+    owners.sort_unstable();
+    owners.dedup();
+    autoreleasepool(|_| {
+        owners.into_iter().any(|pid| {
+            NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
                 .and_then(|app| app.bundleIdentifier())
-                .map(|id| id.to_string());
-            holder.app_name = app
-                .and_then(|app| app.localizedName())
-                .map(|name| name.to_string())
-                .filter(|name| !name.trim().is_empty());
-        });
-    }
-    holder
-}
-
-/// The same from the IO registry, which has the description of every session. Only the one on
-/// the screen has a holder that matters.
-fn holder_in_registry() -> Option<libc::pid_t> {
-    number(&*session_on_screen()?, HOLDER_PID)
-}
-
-fn session_on_screen() -> Option<CFRetained<CFDictionary>> {
-    // SAFETY: 0 is the default port. The root entry is released below.
-    let root = unsafe { IORegistryGetRootEntry(0) };
-    if root == 0 {
-        return None;
-    }
-    let key = CFString::from_static_str("IOConsoleUsers");
-    // SAFETY: `root` is a registry entry and `key` a string. The caller owns the property.
-    let users =
-        NonNull::new(unsafe { IORegistryEntryCreateCFProperty(root, &key, std::ptr::null(), 0) })
-            .map(|users| unsafe { CFRetained::from_raw(users) });
-    // SAFETY: `root` came from `IORegistryGetRootEntry` and is not used again.
-    unsafe { IOObjectRelease(root) };
-    let users = users?.downcast::<CFArray>().ok()?;
-    (0..users.len()).find_map(|index| {
-        // SAFETY: The index is in range, and the registry's arrays hold CF objects.
-        let user = unsafe { &*users.value_at_index(index as isize).cast::<CFType>() };
-        let user = user.downcast_ref::<CFDictionary>()?;
-        is_set(user, "kCGSSessionOnConsoleKey").then(|| user.retain())
+                .is_some_and(|id| SYSTEM_DIALOGS.contains(&id.to_string().as_str()))
+        })
     })
 }
 
@@ -422,11 +403,6 @@ fn value<'a>(of: &'a CFDictionary, key: &str) -> Option<&'a CFType> {
             .cast::<CFType>()
             .as_ref()
     }
-}
-
-fn number(of: &CFDictionary, key: &str) -> Option<libc::pid_t> {
-    let number = value(of, key)?.downcast_ref::<CFNumber>()?.as_i32()?;
-    (number > 0).then_some(number)
 }
 
 fn is_set(of: &CFDictionary, key: &str) -> bool {
@@ -445,7 +421,6 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     const FRONT: libc::pid_t = 100;
-    const BEHIND: libc::pid_t = 200;
     const PANEL: libc::pid_t = 300;
 
     fn app(bundle_id: &str, is_electron: bool) -> FrontAppInfo {
@@ -461,25 +436,19 @@ mod tests {
         app("com.example.chat", true)
     }
 
-    fn held_by(pid: libc::pid_t, bundle_id: &str, name: &str) -> Holder {
-        Holder {
-            pid: Some(pid),
-            bundle_id: Some(bundle_id.to_owned()),
-            app_name: Some(name.to_owned()),
-            screen_locked: false,
+    fn one_password() -> OtherApp {
+        OtherApp {
+            bundle_id: Some("com.1password.1password".to_owned()),
+            name: Some("1Password".to_owned()),
+            is_in_front: false,
         }
-    }
-
-    fn one_password() -> Holder {
-        held_by(BEHIND, "com.1password.1password", "1Password")
     }
 
     fn element(role: &str) -> Element {
         Element {
             role: Some(role.to_owned()),
-            takes_passwords: false,
             is_editable: matches!(role, "AXTextArea" | "AXTextField"),
-            in_chromium: false,
+            ..Element::default()
         }
     }
 
@@ -490,28 +459,42 @@ mod tests {
         }
     }
 
-    /// A made-up Mac. Each look at the focused element takes the next one of `elements`, and the
-    /// last one stays.
+    /// A made-up Mac with secure input on, turned on by nobody knows whom. Each look at the
+    /// focused element takes the next one of `elements`, and the last one stays. `focuses` is the
+    /// same for the keyboard.
     struct Fake {
         secure_input: bool,
-        holder: Holder,
-        focus: Focus,
+        locked: bool,
+        password_window: bool,
+        other_app: OtherApp,
+        focuses: RefCell<Vec<Focus>>,
         elements: RefCell<Vec<Option<Element>>>,
-        holder_asked: Cell<u32>,
+        asked: Cell<u32>,
         waited: Cell<Duration>,
     }
 
+    fn next<T: Clone>(of: &RefCell<Vec<T>>) -> T {
+        let mut of = of.borrow_mut();
+        if of.len() > 1 {
+            of.remove(0)
+        } else {
+            of[0].clone()
+        }
+    }
+
     impl Fake {
-        fn new(holder: Holder, element: Option<Element>) -> Self {
+        fn new(element: Option<Element>) -> Self {
             Self {
                 secure_input: true,
-                holder,
-                focus: Focus {
+                locked: false,
+                password_window: false,
+                other_app: OtherApp::default(),
+                focuses: RefCell::new(vec![Focus {
                     pid: Some(FRONT),
                     element: None,
-                },
+                }]),
                 elements: RefCell::new(vec![element]),
-                holder_asked: Cell::new(0),
+                asked: Cell::new(0),
                 waited: Cell::new(Duration::ZERO),
             }
         }
@@ -521,8 +504,17 @@ mod tests {
             self
         }
 
-        fn with_keyboard_in(mut self, pid: Option<libc::pid_t>, element: Option<Element>) -> Self {
-            self.focus = Focus { pid, element };
+        /// The chat app is in front with a chat box, and a window of `other` has the keyboard.
+        fn under(other: OtherApp, element: Option<Element>) -> Self {
+            Self {
+                other_app: other,
+                ..Self::new(Some(self::element("AXTextArea")))
+                    .with_keyboard_in(Some(PANEL), element)
+            }
+        }
+
+        fn with_keyboard_in(self, pid: Option<libc::pid_t>, element: Option<Element>) -> Self {
+            self.focuses.replace(vec![Focus { pid, element }]);
             self
         }
 
@@ -538,22 +530,27 @@ mod tests {
             self.secure_input
         }
 
-        fn holder(&self) -> Holder {
-            self.holder_asked.set(self.holder_asked.get() + 1);
-            self.holder.clone()
+        fn is_locked(&self) -> bool {
+            self.asked.set(self.asked.get() + 1);
+            self.locked
         }
 
         fn focus(&self, _at_most: Duration) -> Focus {
-            self.focus.clone()
+            self.asked.set(self.asked.get() + 1);
+            next(&self.focuses)
+        }
+
+        fn other_app(&self, pid: libc::pid_t) -> OtherApp {
+            assert_eq!(pid, PANEL);
+            self.other_app.clone()
+        }
+
+        fn is_password_window_open(&self) -> bool {
+            self.password_window
         }
 
         fn focused_in_front(&self) -> Option<Element> {
-            let mut elements = self.elements.borrow_mut();
-            if elements.len() > 1 {
-                elements.remove(0)
-            } else {
-                elements[0].clone()
-            }
+            next(&self.elements)
         }
 
         fn takes_passwords(&self, element: &Element) -> bool {
@@ -570,51 +567,54 @@ mod tests {
     }
 
     #[test]
-    fn with_secure_input_off_only_the_element_counts_and_nobody_is_asked_for_the_holder() {
+    fn with_secure_input_off_only_the_element_counts_and_nothing_else_is_asked() {
         for (element, secret) in [
             (Some(element("AXTextArea")), false),
             (None, false),
             (Some(password()), true),
         ] {
-            let mut mac = Fake::new(Holder::default(), element);
+            let mut mac = Fake::new(element);
             mac.secure_input = false;
+            mac.password_window = true;
             let found = mac.look(&chat_app());
             assert_eq!(found.is_some(), secret);
             assert!(found.is_none_or(|field| field.certain && field.blocked_by.is_none()));
-            assert_eq!(mac.holder_asked.get(), 0);
+            assert_eq!(mac.asked.get(), 0);
             assert_eq!(mac.waited.get(), Duration::ZERO);
         }
     }
 
     #[test]
-    fn a_text_in_front_is_ordinary_while_another_app_holds_secure_input() {
-        for front in [chat_app(), app("com.apple.Notes", false)] {
-            for role in ["AXTextArea", "AXTextField"] {
-                let mac = Fake::new(one_password(), Some(element(role)));
-                assert_eq!(mac.look(&front), None, "{role}");
+    fn a_text_of_an_app_that_marks_its_password_fields_is_ordinary_whoever_holds_secure_input() {
+        for front in ["com.apple.Notes", "com.apple.MobileSMS", "com.apple.mail"] {
+            for role in ["AXTextArea", "AXTextField", "AXComboBox"] {
+                let mac = Fake::new(Some(element(role)));
+                assert_eq!(mac.look(&app(front, false)), None, "{front} {role}");
                 assert_eq!(mac.waited.get(), Duration::ZERO, "the paste waited");
             }
-        }
-        // Terminal keeps it on in the background, and so may the login window for a daemon.
-        for holder in [
-            held_by(BEHIND, "com.apple.Terminal", "Terminal"),
-            held_by(BEHIND, LOGIN_WINDOW, "loginwindow"),
-        ] {
-            let mac = Fake::new(holder, Some(element("AXTextArea")));
-            assert_eq!(mac.look(&chat_app()), None);
         }
     }
 
     #[test]
-    fn a_marked_field_is_a_password_field_whoever_holds_secure_input() {
-        for holder in [
-            one_password(),
-            held_by(FRONT, "com.example.chat", "Chat"),
-            Holder::default(),
-        ] {
-            let field = Fake::new(holder, Some(password()))
-                .look(&chat_app())
-                .unwrap();
+    fn a_text_in_safari_is_ordinary_once_the_page_had_time_to_say_otherwise() {
+        let safari = app("com.apple.Safari", false);
+        let page = |of: Element| Element {
+            in_web_page: true,
+            ..of
+        };
+        for role in ["AXTextArea", "AXTextField"] {
+            let mac = Fake::new(Some(page(element(role))));
+            assert_eq!(mac.look(&safari), None, "{role}");
+            assert_eq!(mac.waited.get(), SETTLE);
+        }
+        let mac = Fake::new(Some(page(element("AXTextField")))).then(page(password()));
+        assert!(mac.look(&safari).unwrap().certain);
+    }
+
+    #[test]
+    fn a_marked_field_is_a_password_field() {
+        for front in [chat_app(), app("com.apple.Safari", false)] {
+            let field = Fake::new(Some(password())).look(&front).unwrap();
             assert!(field.certain);
             assert_eq!(field.why, SecretWhy::SaysSo);
             assert_eq!(field.blocked_by, None);
@@ -622,173 +622,191 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_box_is_ordinary_while_its_own_chromium_app_forgot_secure_input() {
-        let mac = Fake::new(
-            held_by(FRONT, "com.example.chat", "Chat"),
-            Some(element("AXTextArea")),
-        );
+    fn a_chat_box_in_a_chromium_app_is_ordinary_whoever_holds_secure_input() {
+        let mac = Fake::new(Some(element("AXTextArea")));
         assert_eq!(mac.look(&chat_app()), None);
+        assert_eq!(mac.waited.get(), SETTLE);
+        // The paste comes right after another look.
+        assert_eq!(look(&mac, &chat_app(), true).0, None);
         assert_eq!(mac.waited.get(), SETTLE);
 
         // A browser is no Electron app: its page says that Chromium shows it.
-        let page = Element {
+        let mac = Fake::new(Some(Element {
             in_chromium: true,
+            in_web_page: true,
             ..element("AXTextArea")
-        };
-        let browser = app("com.google.Chrome", false);
-        let mac = Fake::new(held_by(FRONT, "com.google.Chrome", "Chrome"), Some(page));
-        assert_eq!(mac.look(&browser), None);
-
-        // Nobody knows who holds it: the app or one behind it, and both are ordinary.
-        let mac = Fake::new(Holder::default(), Some(element("AXTextArea")));
-        assert_eq!(mac.look(&chat_app()), None);
+        }));
+        assert_eq!(mac.look(&app("com.google.Chrome", false)), None);
     }
 
     #[test]
     fn a_page_that_tells_of_its_password_field_late_is_believed() {
-        let mac = Fake::new(
-            held_by(FRONT, "com.example.chat", "Chat"),
-            Some(element("AXTextArea")),
-        )
-        .then(password());
+        let mac = Fake::new(Some(element("AXTextArea"))).then(password());
         let field = mac.look(&chat_app()).unwrap();
         assert!(field.certain);
         assert_eq!(field.why, SecretWhy::SaysSo);
     }
 
     #[test]
-    fn a_one_line_field_stays_in_doubt_while_its_own_chromium_app_holds_secure_input() {
+    fn a_one_line_field_in_a_chromium_app_stays_in_doubt_and_nobody_is_blamed_for_it() {
         // It may be a password that is shown, which Chromium does not mark.
-        let mac = Fake::new(
-            held_by(FRONT, "com.example.chat", "Chat"),
-            Some(element("AXTextField")),
-        );
-        let field = mac.look(&chat_app()).unwrap();
+        let field = Fake::new(Some(element("AXTextField")))
+            .look(&chat_app())
+            .unwrap();
         assert!(!field.certain);
-        assert_eq!(field.why, SecretWhy::AppInFront);
-        assert_eq!(field.blocked_by.as_deref(), Some("Chat"));
+        assert_eq!(field.why, SecretWhy::NotMarked);
+        assert_eq!(field.holder, InputHolder::Unknown);
+        assert_eq!(field.blocked_by.as_deref(), Some(BLOCKED_BY_UNKNOWN));
     }
 
     #[test]
     fn an_app_without_an_accessibility_tree_is_asked_again_and_stays_in_doubt() {
-        for holder in [one_password(), held_by(FRONT, "com.example.chat", "Chat")] {
-            for unbuilt in [None, Some(element("AXScrollArea"))] {
-                let mac = Fake::new(holder.clone(), unbuilt.clone());
-                let field = mac.look(&chat_app()).unwrap();
-                assert!(!field.certain);
-                assert_eq!(field.why, SecretWhy::ElementUnknown);
-                assert_eq!(field.blocked_by, holder.app_name);
-                assert_eq!(mac.waited.get(), ASK_AGAIN * u32::from(ASK_AGAIN_TIMES));
-                assert!(mac.waited.get() < BUDGET);
+        for unbuilt in [None, Some(element("AXScrollArea"))] {
+            let mac = Fake::new(unbuilt.clone());
+            let field = mac.look(&chat_app()).unwrap();
+            assert!(!field.certain);
+            assert_eq!(field.why, SecretWhy::ElementUnknown);
+            assert_eq!(mac.waited.get(), ASK_AGAIN * u32::from(ASK_AGAIN_TIMES));
+            assert!(mac.waited.get() < BUDGET);
 
-                // The tree gets there while it is asked.
-                let mac = Fake::new(holder.clone(), unbuilt).then(element("AXTextArea"));
-                assert_eq!(mac.look(&chat_app()), None);
-            }
+            // The tree gets there while it is asked.
+            let mac = Fake::new(unbuilt).then(element("AXTextArea"));
+            assert_eq!(mac.look(&chat_app()), None);
         }
     }
 
     #[test]
-    fn a_terminal_that_holds_secure_input_itself_is_a_password_field() {
+    fn a_terminal_stays_in_doubt_because_an_app_behind_it_may_hold_secure_input() {
         for id in [
             "com.apple.Terminal",
             "com.googlecode.iterm2",
+            "com.mitchellh.ghostty",
             "co.zeit.hyper",
         ] {
             let front = app(id, id == "co.zeit.hyper");
-            let mac = Fake::new(held_by(FRONT, id, "Terminal"), Some(element("AXTextArea")));
-            let field = mac.look(&front).unwrap();
-            assert!(field.certain, "{id}");
+            let field = Fake::new(Some(element("AXTextArea"))).look(&front).unwrap();
+            assert!(!field.certain, "{id}");
             assert_eq!(field.why, SecretWhy::Terminal);
-            assert_eq!(field.blocked_by.as_deref(), Some("Terminal"));
+            assert_eq!(field.blocked_by.as_deref(), Some(BLOCKED_BY_UNKNOWN));
         }
     }
 
     #[test]
-    fn an_app_that_draws_its_own_fields_stays_in_doubt_while_it_holds_secure_input() {
-        let mac = Fake::new(
-            held_by(FRONT, "com.example.drawn", "Drawn"),
-            Some(element("AXTextArea")),
-        );
-        let field = mac.look(&app("com.example.drawn", false)).unwrap();
+    fn an_app_that_draws_its_own_fields_stays_in_doubt() {
+        let drawn = Element {
+            is_editable: true,
+            ..element("AXGroup")
+        };
+        let field = Fake::new(Some(drawn))
+            .look(&app("com.example.drawn", false))
+            .unwrap();
         assert!(!field.certain);
-        assert_eq!(field.why, SecretWhy::AppInFront);
+        assert_eq!(field.why, SecretWhy::NotMarked);
     }
 
     #[test]
-    fn a_floating_panel_with_the_keyboard_is_a_password_field() {
-        let holder = held_by(PANEL, "com.1password.1password", "1Password");
+    fn a_floating_panel_with_the_keyboard_is_a_password_field_and_is_named() {
         // The app in front still tells of its own text, which has no keyboard now.
-        let mac = Fake::new(holder.clone(), Some(element("AXTextArea")))
-            .with_keyboard_in(Some(PANEL), Some(element("AXTextField")));
-        let field = mac.look(&chat_app()).unwrap();
-        assert!(field.certain);
-        assert_eq!(field.why, SecretWhy::OtherWindow);
-        assert_eq!(field.blocked_by.as_deref(), Some("1Password"));
-
-        let mac = Fake::new(holder, Some(element("AXTextArea")))
-            .with_keyboard_in(Some(PANEL), Some(password()));
-        let field = mac.look(&chat_app()).unwrap();
+        for unmarked in [None, Some(element("AXTextField"))] {
+            let field = Fake::under(one_password(), unmarked)
+                .look(&chat_app())
+                .unwrap();
+            assert!(field.certain);
+            assert_eq!(field.why, SecretWhy::OtherWindow);
+            assert_eq!(field.holder, InputHolder::OtherApp);
+            assert_eq!(field.blocked_by.as_deref(), Some("1Password"));
+        }
+        let field = Fake::under(one_password(), Some(password()))
+            .look(&chat_app())
+            .unwrap();
         assert!(field.certain);
         assert_eq!(field.why, SecretWhy::SaysSo);
-
-        // The panel of an app that does not hold secure input: a doubt.
-        let mac = Fake::new(one_password(), Some(element("AXTextArea")))
-            .with_keyboard_in(Some(PANEL), None);
-        assert!(!mac.look(&chat_app()).unwrap().certain);
     }
 
     #[test]
-    fn a_password_window_of_the_system_is_a_password_field() {
-        let agent = held_by(PANEL, "com.apple.SecurityAgent", "SecurityAgent");
-        let mac = Fake::new(agent.clone(), Some(element("AXTextArea")))
-            .with_keyboard_in(Some(PANEL), None);
+    fn changing_apps_during_a_look_makes_no_password_field_for_good() {
+        // The keyboard has gone ahead to the app that comes to the front.
+        let mac = Fake::under(
+            OtherApp {
+                is_in_front: true,
+                ..one_password()
+            },
+            Some(element("AXTextArea")),
+        );
+        assert!(!mac.look(&chat_app()).unwrap().certain);
+
+        // The keyboard is still in the app the user left.
+        let mac = Fake::under(one_password(), None);
+        mac.focuses.borrow_mut().push(Focus {
+            pid: Some(FRONT),
+            element: None,
+        });
+        assert_eq!(mac.look(&chat_app()), None);
+    }
+
+    #[test]
+    fn a_password_window_of_the_system_with_the_keyboard_is_a_password_field_for_good() {
+        // It is not the app in front, and its element says nothing or nothing useful.
+        for id in SYSTEM_DIALOGS {
+            for unmarked in [None, Some(element("AXTextField"))] {
+                let window = OtherApp {
+                    bundle_id: Some(id.to_owned()),
+                    ..OtherApp::default()
+                };
+                let mac = Fake::under(window, unmarked);
+                let field = mac.look(&chat_app()).unwrap();
+                assert!(field.certain, "{id}");
+                assert_eq!(field.why, SecretWhy::SystemDialog);
+                assert_eq!(field.holder, InputHolder::System);
+                assert_eq!(field.blocked_by.as_deref(), Some(BLOCKED_BY_SYSTEM));
+                assert_eq!(mac.waited.get(), Duration::ZERO);
+            }
+        }
+
+        let mut mac = Fake::new(Some(element("AXTextArea")));
+        mac.locked = true;
         let field = mac.look(&chat_app()).unwrap();
         assert!(field.certain);
         assert_eq!(field.why, SecretWhy::SystemDialog);
-        assert_eq!(field.blocked_by.as_deref(), Some(BLOCKED_BY_SYSTEM));
+    }
 
-        // It is open, and macOS says that the keyboard is in the app in front.
-        let field = Fake::new(agent, Some(element("AXTextArea")))
-            .look(&chat_app())
-            .unwrap();
-        assert!(!field.certain);
-
-        let locked = Holder {
-            screen_locked: true,
-            ..held_by(BEHIND, LOGIN_WINDOW, "loginwindow")
-        };
-        let field = Fake::new(locked, Some(element("AXTextArea")))
-            .look(&chat_app())
-            .unwrap();
+    #[test]
+    fn a_password_window_that_hides_the_keyboard_from_accessibility_is_found_by_its_window() {
+        let mut mac = Fake::new(Some(element("AXTextArea"))).with_keyboard_in(None, None);
+        mac.password_window = true;
+        let field = mac.look(&chat_app()).unwrap();
         assert!(field.certain);
+        assert_eq!(field.why, SecretWhy::SystemDialog);
+
+        // One that was left open does not matter while the chat box has the keyboard.
+        let mut mac = Fake::new(Some(element("AXTextArea")));
+        mac.password_window = true;
+        assert_eq!(mac.look(&chat_app()), None);
     }
 
     #[test]
     fn a_look_that_cannot_see_the_keyboard_stays_in_doubt() {
-        let mac =
-            Fake::new(one_password(), Some(element("AXTextArea"))).with_keyboard_in(None, None);
-        let field = mac.look(&chat_app()).unwrap();
+        let field = Fake::new(Some(element("AXTextArea")))
+            .with_keyboard_in(None, None)
+            .look(&chat_app())
+            .unwrap();
         assert!(!field.certain);
         assert_eq!(field.why, SecretWhy::FocusUnknown);
-        assert_eq!(field.blocked_by.as_deref(), Some("1Password"));
+        assert_eq!(field.blocked_by.as_deref(), Some(BLOCKED_BY_UNKNOWN));
     }
 
     #[test]
-    fn asking_this_mac_for_the_holder_is_quick_and_agrees_with_its_switch() {
-        let _ = holder();
-        let started = Instant::now();
-        let found = holder();
-        let took = started.elapsed();
-        println!("the holder took {took:?}, in the registry {:?}", {
+    fn asking_this_mac_about_its_lock_and_its_password_windows_is_quick() {
+        for (what, ask) in [
+            ("lock", is_screen_locked as fn() -> bool),
+            ("password window", is_password_window_open),
+        ] {
+            let _ = ask();
             let started = Instant::now();
-            let _ = holder_in_registry();
-            started.elapsed()
-        });
-        assert!(took < BUDGET);
-        println!("a session on the screen: {}", session_on_screen().is_some());
-        if !ax::is_secure_event_input_enabled() {
-            assert_eq!(found.pid, None);
+            let answer = ask();
+            let took = started.elapsed();
+            println!("{what}: {answer}, in {took:?}");
+            assert!(took < BUDGET, "{what} took {took:?}");
         }
     }
 }

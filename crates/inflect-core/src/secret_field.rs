@@ -1,7 +1,8 @@
 //! Why the words of a dictation count as meant for a password field.
 //!
 //! macOS has one switch, secure input, that keeps typing from other apps. It counts for the whole
-//! session, whoever turned it on, so on its own it does not say what the focused field takes.
+//! session, whoever turned it on, and it does not tell who did. On its own it does not say what
+//! the focused field takes.
 
 /// The answer of a look that did not find an ordinary field.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,8 +14,8 @@ pub struct SecretField {
     pub holder: InputHolder,
     /// The role the app gives the focused element ("AXTextArea"). For the log.
     pub role: Option<String>,
-    /// Who keeps typing private, in words for the user. `None` when the field itself takes
-    /// passwords.
+    /// Who keeps typing private, in words for the user: by name only for a window that has the
+    /// keyboard. `None` when the field itself takes passwords.
     pub blocked_by: Option<String>,
 }
 
@@ -37,18 +38,17 @@ pub enum SecretWhy {
     SaysSo,
     /// macOS asks for a password in a window of its own, or the screen is locked.
     SystemDialog,
-    /// A terminal keeps typing private: its question for a password looks like any other line.
+    /// A terminal is in front while typing is private. If it is the one that keeps it so, it asks
+    /// for a password, and that looks like any other line.
     Terminal,
     /// A window of another app has the keyboard while typing is private.
     OtherWindow,
-    /// The app in front keeps typing private itself, and its field may be one it draws itself.
-    AppInFront,
+    /// The field is not marked, in an app that does not mark every field that takes passwords.
+    NotMarked,
     /// The app does not say what the focused element is.
     ElementUnknown,
     /// macOS does not say which app has the keyboard.
     FocusUnknown,
-    /// macOS does not say who keeps typing private.
-    HolderUnknown,
 }
 
 impl SecretWhy {
@@ -58,23 +58,21 @@ impl SecretWhy {
             Self::SystemDialog => "system_dialog",
             Self::Terminal => "terminal",
             Self::OtherWindow => "other_window",
-            Self::AppInFront => "app_in_front",
+            Self::NotMarked => "not_marked",
             Self::ElementUnknown => "element_unknown",
             Self::FocusUnknown => "focus_unknown",
-            Self::HolderUnknown => "holder_unknown",
         }
     }
 }
 
-/// What kind of app keeps typing private. The log gets this and never the app itself.
+/// What kind of app keeps typing private, as far as the window with the keyboard shows it. The log
+/// gets this and never the app itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputHolder {
     /// The field said enough.
     NotAsked,
     Unknown,
     System,
-    Terminal,
-    AppInFront,
     OtherApp,
 }
 
@@ -84,8 +82,6 @@ impl InputHolder {
             Self::NotAsked => "not_asked",
             Self::Unknown => "unknown",
             Self::System => "system",
-            Self::Terminal => "terminal",
-            Self::AppInFront => "app_in_front",
             Self::OtherApp => "other_app",
         }
     }
