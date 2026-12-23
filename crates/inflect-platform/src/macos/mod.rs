@@ -4,6 +4,7 @@ pub mod front_app;
 pub mod hotkey;
 pub mod inject;
 mod keycodes;
+pub mod memory;
 pub mod pasted_field;
 pub mod permissions;
 pub mod secrets;

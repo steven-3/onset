@@ -24,6 +24,7 @@ impl EngineActor {
             provider.unload();
             self.log_model_unloaded(ModelLoadKind::Llm, Some(cfg.id.to_string()), reason);
         }
+        self.writer_loaded = false;
         self.cached_remote_llm = None;
     }
 
@@ -38,6 +39,11 @@ impl EngineActor {
         let history_policy_changed = settings.history != self.settings.history;
         let warm_changed = settings.warm != self.settings.warm;
         let providers_changed = settings.providers != self.settings.providers;
+        let next_needs_another_model = warm_changed
+            || providers_changed
+            || model_changed
+            || settings.mode != self.settings.mode
+            || settings.app_styles != self.settings.app_styles;
 
         if hotkey_changed {
             if self.hotkey_started {
@@ -113,6 +119,9 @@ impl EngineActor {
         }
 
         self.rearm_idle_unload();
+        if next_needs_another_model {
+            self.load_ahead();
+        }
         self.emit_status_if_changed();
         Ok(())
     }
@@ -795,6 +804,7 @@ impl EngineActor {
         }
         if is_local && let Some((old_cfg, old_provider)) = self.cached_local_llm.take() {
             old_provider.unload();
+            self.writer_loaded = false;
             self.log_model_unloaded(
                 ModelLoadKind::Llm,
                 Some(old_cfg.id.to_string()),

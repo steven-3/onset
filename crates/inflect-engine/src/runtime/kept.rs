@@ -23,7 +23,7 @@ use crate::log::{LogEvent, LogSender};
 use inflect_audio::trim_to_speech;
 use inflect_core::{
     AppContext, AppliedStyle, CancelledDictation, CancelledStage, HistoryEntry, HistoryId,
-    HistoryStatus, InflectError, Mode, ModelId, Rewrite, SessionId, SessionState, SttEngine,
+    HistoryStatus, InflectError, Made, Mode, ModelId, Rewrite, SessionId, SessionState, SttEngine,
     SttInterrupt, SttOptions, Timings, Transcript,
 };
 use inflect_text::{Formatting, VocabMatcher, polish_with_matcher_with_hits};
@@ -60,6 +60,8 @@ pub(super) struct KeptContext {
     pub(super) style: Option<AppliedStyle>,
     /// How the rewrite went, when it had ended: the words are then the ones it left.
     pub(super) rewrite: Option<Rewrite>,
+    /// What made it. The language comes with the transcript.
+    pub(super) made: Made,
     pub(super) ended_at_ms: u64,
     /// What History says happened to the words.
     pub(super) status: HistoryStatus,
@@ -489,6 +491,8 @@ impl Worker {
         )
         .map_or_else(|_| transcript.text.clone(), |polished| polished.text);
         let infer_ms = Some(transcript.infer_ms);
+        let mut context = context;
+        context.made.language = transcript.language;
         entry(
             context,
             model,
@@ -567,6 +571,7 @@ fn entry(
         sensitive,
         style: context.style,
         rewrite: context.rewrite,
+        made: Some(context.made),
     })
 }
 
@@ -626,6 +631,7 @@ impl super::EngineActor {
             app: context.app,
             style: context.style,
             rewrite: context.rewrite,
+            made: context.made,
             ended_at_ms: epoch_ms(),
             status: HistoryStatus::Cancelled,
             timings,

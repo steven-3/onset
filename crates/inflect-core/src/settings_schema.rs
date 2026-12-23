@@ -4,7 +4,7 @@
 use crate::build_info::UpdateChannel;
 use crate::error::{InflectError, Result};
 use crate::ids::{ModeId, ModelId};
-use crate::settings::{Activation, HotkeyBinding, Settings};
+use crate::settings::{Activation, HotkeyBinding, Settings, WarmPolicy};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -83,6 +83,9 @@ pub enum SettingKind {
         unit: &'static str,
         nullable: bool,
         none_label: Option<&'static str>,
+        /// What the choice that leaves it to Onset is called, when there is one. Its value is
+        /// [`WarmPolicy::AUTOMATIC`], outside `min` and `max`.
+        automatic_label: Option<&'static str>,
     },
     Shortcut,
     PlatformList {
@@ -117,6 +120,7 @@ impl SettingValue {
         match self {
             Self::Bool(v) => v.to_string(),
             Self::Choice(v) => v.clone(),
+            Self::Number(Some(WarmPolicy::AUTOMATIC)) => "automatic".to_owned(),
             Self::Number(Some(v)) => v.to_string(),
             Self::Number(None) => "none".to_owned(),
             Self::Shortcut(binding) => binding.to_string(),
@@ -488,6 +492,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
                 unit: "days",
                 nullable: true,
                 none_label: Some("Forever"),
+                automatic_label: None,
             },
             default: SettingValue::Number(defaults.history.retention_days),
             platforms: SettingPlatform::ALL,
@@ -496,13 +501,14 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             id: "warm.unload_after_idle_secs",
             group: SettingGroup::Memory,
             label: "Unload after",
-            help: "Releases memory between dictations.",
+            help: "Automatic keeps models ready while your computer has memory to spare.",
             kind: SettingKind::Number {
                 min: 0,
                 max: 86_400,
                 unit: "seconds",
                 nullable: true,
                 none_label: Some("Keep loaded"),
+                automatic_label: Some("Automatic"),
             },
             default: SettingValue::Number(defaults.warm.unload_after_idle_secs),
             platforms: SettingPlatform::DESKTOP,
@@ -557,10 +563,15 @@ pub fn set_setting(settings: &mut Settings, id: &str, value: SettingValue) -> Re
         }
         (
             SettingKind::Number {
-                min, max, nullable, ..
+                min,
+                max,
+                nullable,
+                automatic_label,
+                ..
             },
             SettingValue::Number(num),
         ) => match num {
+            Some(WarmPolicy::AUTOMATIC) if automatic_label.is_some() => {}
             None if !nullable => {
                 return Err(InflectError::Io(format!("setting {id} requires a number")));
             }

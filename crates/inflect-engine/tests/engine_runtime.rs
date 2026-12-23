@@ -1,15 +1,16 @@
 use inflect_audio::{WavAudioSource, write_wav_16k_mono};
 use inflect_core::{
-    AppContext, AppliedStyle, AudioDevice, AudioLevel, AudioSource, DataPaths, DeliveryOutcome,
-    DownloadPhase, DownloadProgress, EngineObserver, EngineStatus, FieldNews, FieldRead, FieldText,
-    FrontApp, HistoryEntry, HistoryPolicy, HistoryStatus, HotkeyBinding, HotkeyEvent,
-    HotkeyEventKind, HotkeyListener, InflectError, InstalledModel, LearnedWord, LiveText,
-    LlmProvider, LlmRequest, LlmResponse, Mode, ModeId, ModeKind, ModelCapabilities, ModelId,
-    ModelKind, ModelSource, ModelSpec, NotPastedReason, PasteBehavior, PastedField, PermissionKind,
-    PermissionState, Permissions, PolishBackend, ProviderConfig, ProviderId, ProviderKind,
-    RecordingTrigger, Result, Rewrite, RewriteOutcome, SecretRef, SecretStore, SttEngine,
-    SttInterrupt, SttOptions, SttStream, Style, StyleChoice, TextInjector, Transcript, VocabEntry,
-    VocabId, VocabSource, WarmPolicy, copy,
+    AppContext, AppliedStyle, AudioDevice, AudioLevel, AudioSource, ComputerMemory, DataPaths,
+    DeliveryOutcome, DownloadPhase, DownloadProgress, EngineObserver, EngineStatus, FieldNews,
+    FieldRead, FieldText, FrontApp, HistoryEntry, HistoryPolicy, HistoryStatus, HotkeyBinding,
+    HotkeyEvent, HotkeyEventKind, HotkeyListener, InflectError, InstalledModel, LearnedWord,
+    LiveText, LlmProvider, LlmRequest, LlmResponse, Made, MemoryPressure, Microphone,
+    MicrophoneKind, Mode, ModeId, ModeKind, ModelCapabilities, ModelId, ModelKind, ModelSource,
+    ModelSpec, NotPastedReason, PasteBehavior, PastedField, PermissionKind, PermissionState,
+    Permissions, PolishBackend, ProviderConfig, ProviderId, ProviderKind, RecordingTrigger, Result,
+    Rewrite, RewriteOutcome, SecretRef, SecretStore, SttEngine, SttInterrupt, SttOptions,
+    SttStream, Style, StyleChoice, TextInjector, Transcript, VocabEntry, VocabId, VocabSource,
+    WarmPolicy, copy,
 };
 use inflect_engine::{
     ClassificationConfidence, ClassificationKind, ConnectionVerdict, DiskUsage, DownloadCancel,
@@ -96,6 +97,7 @@ struct FakeAudioControl {
     is_capturing: Arc<AtomicBool>,
     /// The microphone goes away once the queued audio is read.
     lost: Arc<AtomicBool>,
+    microphone: Arc<Mutex<Option<Microphone>>>,
 }
 
 impl FakeAudioControl {
@@ -116,6 +118,7 @@ impl FakeAudioControl {
             stop_count: Arc::new(AtomicUsize::new(0)),
             is_capturing: Arc::new(AtomicBool::new(false)),
             lost: Arc::new(AtomicBool::new(false)),
+            microphone: Arc::default(),
         }
     }
 
@@ -133,6 +136,10 @@ struct FakeAudioSource {
 }
 
 impl AudioSource for FakeAudioSource {
+    fn microphone(&self) -> Option<Microphone> {
+        *self.ctrl.microphone.lock().unwrap()
+    }
+
     fn start(&mut self, _device: Option<&str>) -> Result<()> {
         self.ctrl.start_count.fetch_add(1, Ordering::SeqCst);
         self.ctrl.is_capturing.store(true, Ordering::SeqCst);
@@ -1050,6 +1057,8 @@ struct FakeLlmBehavior {
     verdict: Arc<Mutex<ConnectionVerdict>>,
     delay: Arc<Mutex<Duration>>,
     gate: Arc<Mutex<Option<Gate>>>,
+    /// Loading waits here.
+    warm_gate: Arc<Mutex<Option<Gate>>>,
     started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
     warm_count: Arc<AtomicUsize>,
     unload_count: Arc<AtomicUsize>,
@@ -1069,6 +1078,7 @@ impl FakeLlmBehavior {
         Self {
             response: Arc::new(Mutex::new(Ok(text.to_owned()))),
             edit: Arc::new(Mutex::new(None)),
+            warm_gate: Arc::default(),
             verdict: Arc::new(Mutex::new(ConnectionVerdict::Works)),
             delay: Arc::new(Mutex::new(Duration::ZERO)),
             gate: Arc::new(Mutex::new(None)),
@@ -1106,6 +1116,10 @@ impl LlmProvider for FakeLlmProvider {
 
     fn warm(&self, _deadline: Instant) -> Result<()> {
         self.behavior.warm_count.fetch_add(1, Ordering::SeqCst);
+        let gate = self.behavior.warm_gate.lock().unwrap().clone();
+        if let Some(gate) = gate {
+            gate.wait();
+        }
         self.behavior.alive.store(true, Ordering::SeqCst);
         Ok(())
     }
@@ -1545,7 +1559,41 @@ struct Rig {
     secrets: FakeSecretStore,
     llm: FakeLlmBehavior,
     models: FakeModelRepo,
+    memory: FakeMemory,
     observer: Arc<RecordingObserver>,
+}
+
+type OnPressure = Box<dyn Fn(MemoryPressure) + Send + Sync>;
+
+/// A computer with a set amount of memory, which says when it is short.
+#[derive(Clone, Default)]
+struct FakeMemory {
+    gigabytes: Option<u64>,
+    on_pressure: Arc<Mutex<Option<OnPressure>>>,
+}
+
+impl FakeMemory {
+    fn of(gigabytes: u64) -> Self {
+        Self {
+            gigabytes: Some(gigabytes),
+            ..Self::default()
+        }
+    }
+
+    fn says(&self, pressure: MemoryPressure) {
+        self.on_pressure.lock().unwrap().as_ref().unwrap()(pressure);
+    }
+}
+
+impl ComputerMemory for FakeMemory {
+    fn total_bytes(&self) -> Option<u64> {
+        self.gigabytes.map(|gb| gb << 30)
+    }
+
+    fn watch(&self, changed: OnPressure) -> Option<Box<dyn Send>> {
+        *self.on_pressure.lock().unwrap() = Some(changed);
+        None
+    }
 }
 
 impl Rig {
@@ -1606,6 +1654,18 @@ impl Rig {
         select_default: bool,
         log_mode: LogMode,
     ) -> Self {
+        let memory = FakeMemory::default();
+        Self::on_a_computer_with(memory, paths, transcript, models, select_default, log_mode)
+    }
+
+    fn on_a_computer_with(
+        memory: FakeMemory,
+        paths: DataPaths,
+        transcript: &str,
+        models: FakeModelRepo,
+        select_default: bool,
+        log_mode: LogMode,
+    ) -> Self {
         let audio = FakeAudioControl::new();
         let stt = FakeSttControl::new(transcript);
         let hotkey = FakeHotkeyControl::new();
@@ -1627,6 +1687,7 @@ impl Rig {
             secrets: Box::new(secrets.clone()),
             llm_factory: Arc::new(llm.clone()),
             models: Arc::new(models.clone()),
+            memory: Box::new(memory.clone()),
         };
 
         let engine = Engine::with_adapters_and_log_mode(paths.clone(), adapters, log_mode)
@@ -1651,6 +1712,7 @@ impl Rig {
             secrets,
             llm,
             models,
+            memory,
             observer,
         }
     }
@@ -4147,6 +4209,7 @@ fn observer_reentering_engine_from_callback_does_not_deadlock() {
         secrets: Box::new(FakeSecretStore::default()),
         llm_factory: Arc::new(FakeLlmBehavior::immediate("ok")),
         models: Arc::new(models),
+        memory: Box::new(inflect_core::UnknownMemory),
     };
     let engine = Engine::with_adapters(paths.clone(), adapters).unwrap();
     engine.select_model(&ModelId::new("cohere-nano")).unwrap();
@@ -5448,31 +5511,6 @@ fn a_local_model_that_was_deleted_gives_way_to_an_installed_one() {
     );
 }
 
-/// The words of a style a rule chose give way to the selected mode's, which rules wrote.
-#[test]
-fn a_style_set_aside_at_the_paste_leaves_nothing_about_its_rewrite() {
-    let rig = Rig::new("rewrite-set-aside", "um can you send the report");
-    turn_app_styles_on(&rig);
-    rig.front_app
-        .set_app("com.apple.Terminal", "Terminal", None);
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, |e| matches!(
-        e,
-        ObservedEvent::Style(_)
-    )));
-    assert!(wait_count(&rig, 1, is_level));
-    rig.front_app.set_app("com.apple.Notes", "Notes", None);
-    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
-    assert!(wait_count(&rig, 1, |e| matches!(
-        e,
-        ObservedEvent::Finished(_)
-    )));
-    let history = rig.engine.history().unwrap();
-    assert!(history[0].style.as_ref().is_some_and(|s| s.app_changed));
-    assert_eq!(history[0].rewrite, None);
-}
-
 #[test]
 fn recommended_speech_model_is_used_when_none_selected() {
     let models = FakeModelRepo::with_installed("cohere-transcribe-2.0-nano");
@@ -5759,6 +5797,7 @@ fn wav_audio_source_completes_session_at_eof_without_mic_permission() {
         secrets: Box::new(secrets),
         llm_factory: Arc::new(llm),
         models: Arc::new(models),
+        memory: Box::new(inflect_core::UnknownMemory),
     };
 
     let engine = Engine::with_adapters(paths.clone(), adapters).unwrap();
@@ -5876,6 +5915,7 @@ fn history_line(id: &str, created_at: u64, words: &str) -> String {
         sensitive: false,
         style: None,
         rewrite: None,
+        made: None,
     };
     serde_json::to_string(&entry).unwrap()
 }
@@ -6352,13 +6392,14 @@ fn words_for_a_password_field_in_a_terminal_reach_no_language_model() {
     assert_eq!(history[0].style, None);
 }
 
+/// Nobody knows the app until the words are about to go there. Then they are written for it.
 #[test]
-fn a_look_at_the_app_that_answers_after_release_leaves_the_selected_mode() {
+fn a_first_look_at_the_app_that_answers_only_at_the_paste_still_chooses_the_style() {
     let rig = rig_in_front_of(
         "style-late",
         "um can you send the report",
-        "com.apple.Terminal",
-        "Terminal",
+        "com.apple.MobileSMS",
+        "Messages",
     );
     let lookup_gate = Gate::closed();
     *rig.front_app.lookup_gate.lock().unwrap() = Some(lookup_gate.clone());
@@ -6376,16 +6417,15 @@ fn a_look_at_the_app_that_answers_after_release_leaves_the_selected_mode() {
         ObservedEvent::Finished(_)
     )));
 
-    let choices = style_choices(&rig);
-    assert_eq!(choices.len(), 1, "the late look chose again");
-    assert_eq!(choices[0].style, None);
-    assert_eq!(choices[0].mode, ModeId::clean());
-    assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
     assert_eq!(
-        rig.injector.pasted.lock().unwrap().as_slice(),
-        ["Can you send the report"]
+        styles_told(&rig),
+        [None, applied(Style::Casual, "messages")]
     );
-    assert_eq!(rig.engine.history().unwrap()[0].style, None);
+    assert_eq!(pasted(&rig), ["can you send the report"]);
+    assert_eq!(
+        rig.engine.history().unwrap()[0].style,
+        applied(Style::Casual, "messages")
+    );
 }
 
 #[test]
@@ -6545,73 +6585,13 @@ fn a_password_field_seen_for_a_dictation_switches_app_styles_off() {
     );
 }
 
-/// The words go to another app than the one the rule named: the paste sends the selected mode's
-/// text instead, and History keeps that text, the app it went to and the selected mode.
-#[test]
-fn a_rule_s_style_gives_way_when_the_words_go_to_another_app() {
-    let rig = rig_in_front_of(
-        "style-moved",
-        "send the report on friday",
-        "com.apple.Terminal",
-        "Terminal",
-    );
-    *rig.llm.response.lock().unwrap() = Ok("Send the report on Friday.".to_owned());
-    rig.audio.push_chunk(speech_samples(4_800));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
-    rig.stt.settle("send the report on friday");
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while rig.llm.seen_user_prompts.lock().unwrap().is_empty() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(rig.llm.seen_user_prompts.lock().unwrap().len(), 1);
-    rig.front_app
-        .set_app("com.apple.MobileSMS", "Messages", None);
-    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
-    assert!(wait_count(&rig, 1, |e| matches!(
-        e,
-        ObservedEvent::Finished(_)
-    )));
+fn styles_told(rig: &Rig) -> Vec<Option<AppliedStyle>> {
+    style_choices(rig).into_iter().map(|c| c.style).collect()
+}
 
-    let clean = rig
-        .engine
-        .polish_text("send the report on friday", Some(&ModeId::clean()), None)
-        .unwrap()
-        .final_text;
-    assert_eq!(
-        rig.injector.pasted.lock().unwrap().as_slice(),
-        std::slice::from_ref(&clean)
-    );
-    let history = rig.engine.history().unwrap();
-    assert_eq!(
-        history[0].app.as_ref().map(|app| app.app_name.as_str()),
-        Some("Messages")
-    );
-    assert_eq!(history[0].mode, ModeId::clean());
-    assert_eq!(history[0].final_text, clean);
-    assert_eq!(
-        history[0].style,
-        Some(AppliedStyle {
-            style: Style::Prompt,
-            rule: "terminals".to_owned(),
-            app_changed: true,
-        }),
-        "History records the rule's style as set aside"
-    );
-
-    // A browser that moved from Gmail to a document is another page.
-    let rig = rig_in_front_of(
-        "style-moved-page",
-        "send the report on friday",
-        "com.google.Chrome",
-        "Google Chrome",
-    );
-    rig.front_app.set_app(
-        "com.google.Chrome",
-        "Google Chrome",
-        Some("Inbox (3) - me@example.com - Gmail"),
-    );
-    *rig.llm.response.lock().unwrap() = Ok("Send the report on Friday.".to_owned());
+/// Dictates with `from` in front at key down, and `to` from then on.
+fn dictate_across(label: &str, said: &str, from: (&str, &str), to: impl Fn(&FakeFrontApp)) -> Rig {
+    let rig = rig_in_front_of(label, said, from.0, from.1);
     rig.audio.push_chunk(speech_samples(3_200));
     rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
     assert!(wait_count(&rig, 1, is_level));
@@ -6619,18 +6599,305 @@ fn a_rule_s_style_gives_way_when_the_words_go_to_another_app() {
         e,
         ObservedEvent::Style(_)
     )));
-    rig.front_app.set_app(
-        "com.google.Chrome",
-        "Google Chrome",
-        Some("Quarterly notes - Google Docs"),
+    rig.front_app.wait_for_the_lookups_at_key_down();
+    to(&rig.front_app);
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+    rig
+}
+
+/// The words go where the cursor is at release, so the style of that app counts, whichever had
+/// one at key down. An app nobody can read says nothing, and the style stays.
+#[test]
+fn the_app_in_front_at_release_decides_the_style() {
+    const TERMINAL: (&str, &str) = ("com.apple.Terminal", "Terminal");
+    const NOTES: (&str, &str) = ("com.apple.Notes", "Notes");
+    const MESSAGES: (&str, &str) = ("com.apple.MobileSMS", "Messages");
+    const CHROME: (&str, &str) = ("com.google.Chrome", "Google Chrome");
+    let said = "send the report on friday";
+    let (raw, clean) = ("send the report on friday", "Send the report on friday");
+    let casual = applied(Style::Casual, "messages");
+    let cases: [(&str, _, _, Option<&str>, Option<AppliedStyle>, &str); 6] = [
+        (
+            "a rule to another",
+            TERMINAL,
+            Some(MESSAGES),
+            None,
+            casual.clone(),
+            raw,
+        ),
+        ("a rule to none", MESSAGES, Some(NOTES), None, None, clean),
+        (
+            "none to a rule",
+            NOTES,
+            Some(MESSAGES),
+            None,
+            casual.clone(),
+            raw,
+        ),
+        ("nothing to read", MESSAGES, None, None, casual.clone(), raw),
+        (
+            "a page without a title",
+            MESSAGES,
+            Some(CHROME),
+            None,
+            casual,
+            raw,
+        ),
+        (
+            "a page with another style",
+            MESSAGES,
+            Some(CHROME),
+            Some("Quarterly notes - Google Docs"),
+            None,
+            clean,
+        ),
+    ];
+    for (what, from, to, title, style, text) in cases {
+        let rig = dictate_across("style-moved", said, from, |front| match to {
+            Some((id, name)) => front.set_app(id, name, title),
+            None => *front.ctx.lock().unwrap() = None,
+        });
+        let history = rig.engine.history().unwrap();
+        assert_eq!(history[0].style, style, "{what}");
+        assert_eq!(
+            history[0].mode,
+            style.map_or(ModeId::clean(), |s| s.style.mode_id()),
+            "{what}"
+        );
+        assert_eq!(pasted(&rig), [text], "{what}");
+        assert_eq!(history[0].final_text, text, "{what}");
+    }
+}
+
+/// From an app with no rule into one that asks for the model: its rewrite is the one that goes
+/// out, and what was cut for the first app does not.
+#[test]
+fn words_that_move_to_a_coding_assistant_are_rewritten_for_it() {
+    let said = "Can you open the report? It has 40 rows.";
+    let wrote = "Open the report. It has 40 rows.";
+    let rig = rig_in_front_of("style-into-prompt", said, "com.apple.Notes", "Notes");
+    *rig.llm.response.lock().unwrap() = Ok(wrote.to_owned());
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.front_app
+        .set_app("com.anysphere.next", "An assistant", None);
+    // The shell reports the change while the key is still held.
+    rig.engine
+        .app_in_front(Some("com.anysphere.next".to_owned()), "An assistant".into());
+    assert!(
+        wait_count(&rig, 1, |e| matches!(
+            e,
+            ObservedEvent::Style(choice) if choice.mode == ModeId::prompt()
+        )),
+        "the bar shows the new style before release"
     );
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
     assert!(wait_count(&rig, 1, |e| matches!(
         e,
         ObservedEvent::Finished(_)
     )));
-    assert_eq!(rig.injector.pasted.lock().unwrap().as_slice(), [clean]);
-    assert_eq!(rig.engine.history().unwrap()[0].mode, ModeId::clean());
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history[0].style, applied(Style::Prompt, "assistants"));
+    assert_eq!(
+        history[0].rewrite.as_ref().map(|r| r.outcome.clone()),
+        Some(RewriteOutcome::Used)
+    );
+    assert_eq!(pasted(&rig), [wrote]);
+}
+
+/// With the app the shell saw in front, the bar has the right mode at key down, before
+/// anything was read.
+#[test]
+fn the_style_of_the_app_in_front_is_told_before_the_app_is_read() {
+    let rig = rig_in_front_of("style-told", "send it", "com.apple.MobileSMS", "Messages");
+    let lookup_gate = Gate::closed();
+    *rig.front_app.lookup_gate.lock().unwrap() = Some(lookup_gate.clone());
+    rig.engine
+        .app_in_front(Some("com.apple.MobileSMS".to_owned()), "Messages".into());
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Style(_)
+    )));
+    lookup_gate.open();
+    assert!(wait_count(&rig, 1, is_level));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+    assert_eq!(styles_told(&rig), [applied(Style::Casual, "messages")]);
+}
+
+fn rig_with_memory(label: &str, gigabytes: u64) -> Rig {
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
+    Rig::on_a_computer_with(
+        FakeMemory::of(gigabytes),
+        temp_paths(label),
+        "send the report",
+        models,
+        true,
+        LogMode::File,
+    )
+}
+
+/// Automatic: with room for them the models are there before the first key down, and stay. The
+/// app in front decides whose instructions the language model has read.
+#[test]
+fn a_computer_with_room_has_its_models_ready_before_the_first_dictation() {
+    let rig = rig_with_memory("memory-room", 48);
+    wait_until("nothing was loaded ahead", || {
+        rig.engine.is_model_loaded() && rig.llm.alive.load(Ordering::SeqCst)
+    });
+    let read = |rig: &Rig| rig.llm.primed_with.lock().unwrap().len();
+    wait_until("nothing was read ahead", || read(&rig) == 1);
+    rig.engine
+        .app_in_front(Some("com.apple.Terminal".to_owned()), "Terminal".into());
+    wait_until("the new app's style was not read", || read(&rig) == 2);
+    {
+        let primed = rig.llm.primed_with.lock().unwrap();
+        assert_ne!(primed[0].system_prompt, primed[1].system_prompt);
+    }
+    // The same app once more says nothing new.
+    let unloads = rig.stt.unload_count.load(Ordering::SeqCst);
+    rig.engine
+        .app_in_front(Some("com.apple.Terminal".to_owned()), "Terminal".into());
+    assert!(rig.engine.is_model_loaded());
+    assert_eq!(read(&rig), 2);
+    assert_eq!(rig.stt.unload_count.load(Ordering::SeqCst), unloads);
+}
+
+#[test]
+fn a_small_computer_loads_nothing_before_it_is_asked() {
+    let rig = rig_with_memory("memory-small", 8);
+    rig.engine
+        .app_in_front(Some("com.apple.Terminal".to_owned()), "Terminal".into());
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!rig.engine.is_model_loaded());
+    assert_eq!(rig.llm.warm_count.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn short_memory_takes_the_language_model_first_and_nothing_during_a_dictation() {
+    let rig = rig_with_memory("memory-short", 48);
+    let writer = |rig: &Rig| rig.llm.alive.load(Ordering::SeqCst);
+    wait_until("nothing was loaded ahead", || {
+        rig.engine.is_model_loaded() && writer(&rig)
+    });
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.memory.says(MemoryPressure::Critical);
+    assert!(
+        rig.engine.is_model_loaded() && writer(&rig),
+        "a dictation lost its model"
+    );
+    rig.memory.says(MemoryPressure::Normal);
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+
+    rig.memory.says(MemoryPressure::Short);
+    wait_until("the language model stayed", || !writer(&rig));
+    assert!(rig.engine.is_model_loaded(), "the speech model went first");
+    // It is not loaded again right away, or the memory would be full again.
+    rig.engine
+        .app_in_front(Some("com.apple.Terminal".to_owned()), "Terminal".into());
+    assert!(rig.engine.is_model_loaded());
+    assert!(!writer(&rig));
+    rig.memory.says(MemoryPressure::Critical);
+    wait_until("the speech model stayed", || !rig.engine.is_model_loaded());
+    rig.engine.shutdown().unwrap();
+    assert!(rig.log().contains("reason=memory_short"), "{}", rig.log());
+}
+
+/// "Keep loaded" and a number of minutes are the user's word, whatever the system says.
+#[test]
+fn a_time_the_user_chose_does_not_give_way_to_short_memory() {
+    let rig = rig_with_memory("memory-chosen", 48);
+    with_settings(&rig, |s| s.warm.unload_after_idle_secs = None);
+    wait_until("nothing was loaded ahead", || {
+        rig.engine.is_model_loaded() && rig.llm.alive.load(Ordering::SeqCst)
+    });
+    rig.memory.says(MemoryPressure::Critical);
+    assert!(rig.engine.is_model_loaded());
+    assert!(rig.llm.alive.load(Ordering::SeqCst));
+}
+
+/// A cold language model holds a dictation up no longer than the limit, and History says why
+/// the words went without it.
+#[test]
+fn a_cold_language_model_costs_no_more_than_the_limit_and_history_says_so() {
+    let rig = rig_with_a_model(
+        "cold-writer",
+        "can you send the report",
+        ModeId::professional(),
+    );
+    with_settings(&rig, |s| s.llm_timeout_ms = 300);
+    let loading = Gate::closed();
+    *rig.llm.warm_gate.lock().unwrap() = Some(loading.clone());
+    *rig.llm.gate.lock().unwrap() = Some(loading.clone());
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    let released = Instant::now();
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+    let took = released.elapsed();
+    loading.open();
+    assert!(took < Duration::from_millis(900), "{took:?}");
+    assert_eq!(pasted(&rig).len(), 1);
+    assert_eq!(
+        newest_rewrite(&rig),
+        Some(Rewrite::here(RewriteOutcome::StillLoading))
+    );
+}
+
+#[test]
+fn history_and_the_log_know_what_a_dictation_was_made_with() {
+    let rig = Rig::logged("made-with", "um the quarterly figures");
+    let microphone = Microphone {
+        kind: MicrophoneKind::Bluetooth,
+        sample_rate: 24_000,
+    };
+    *rig.audio.microphone.lock().unwrap() = Some(microphone);
+    hold_and_release(&rig);
+    let made = rig.engine.history().unwrap()[0].made.clone().unwrap();
+    assert_eq!(
+        made,
+        Made {
+            version: inflect_core::BuildInfo::current().stamp(),
+            microphone: Some(microphone),
+            language: Some("en".to_owned()),
+        }
+    );
+    rig.engine.shutdown().unwrap();
+    let log = rig.log();
+    let line = log
+        .lines()
+        .find(|line| line.contains("event=dictation.made"))
+        .unwrap_or_else(|| panic!("no such line in {log}"));
+    for part in [
+        "model=cohere-nano",
+        "mic=bluetooth",
+        "mic_hz=24000",
+        "language=en",
+    ] {
+        assert!(line.contains(part), "{part} is not in {line}");
+    }
+    assert!(!log.contains("quarterly"), "{log}");
 }
 
 /// A Prompt rewrite that is wrong in one sentence gives its other sentences, the same way for a

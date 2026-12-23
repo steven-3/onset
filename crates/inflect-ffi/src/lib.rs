@@ -149,6 +149,12 @@ impl InflectHandle {
         Ok(self.engine.diagnostics_json()?)
     }
 
+    /// Another app came to the front: the next words go there, and so do the ones being spoken.
+    /// Returns at once. The engine reads the app itself when a dictation needs it.
+    pub fn app_in_front(&self, bundle_id: Option<String>, name: String) {
+        self.engine.app_in_front(bundle_id, name);
+    }
+
     pub fn log_hotkey_arm_state(&self, state: FfiHotkeyArmState, reason: Option<String>) {
         self.engine.log_hotkey_arm_state(state.into(), reason);
     }
@@ -546,6 +552,12 @@ pub fn download_update(
 pub fn verify_staged_update(staged: FfiStagedUpdate) -> Result<(), FfiError> {
     inflect_update::verify_staged(&staged.into())?;
     Ok(())
+}
+
+/// The value of `warm.unload_after_idle_secs` that says "automatic".
+#[uniffi::export]
+pub fn automatic_idle_secs() -> u32 {
+    inflect_core::WarmPolicy::AUTOMATIC
 }
 
 #[uniffi::export]

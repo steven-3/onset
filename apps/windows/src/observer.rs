@@ -528,6 +528,7 @@ mod tests {
             sensitive: false,
             style: None,
             rewrite: None,
+            made: None,
         });
 
         let mut buf = VecDeque::new();

@@ -165,6 +165,7 @@ fn build_engine_with_audio(
             &paths,
             paths.models_dir().join("test.gguf"),
         )),
+        memory: Box::new(inflect_core::UnknownMemory),
     };
 
     let engine = Engine::with_adapters(paths.clone(), adapters).expect("engine");

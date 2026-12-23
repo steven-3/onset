@@ -175,6 +175,29 @@ pub fn format_log_event(event: &LogEvent, out: &mut String) {
                 write_token_or_quoted(out, id);
             }
         }
+        LogEvent::DictationMade(payload) => {
+            write_ts(out, payload.at_ms);
+            let _ = write!(
+                out,
+                " event=dictation.made session={} version=",
+                payload.session
+            );
+            write_token_or_quoted(out, &payload.made.version);
+            out.push_str(" model=");
+            write_token_or_quoted(out, &payload.model);
+            if let Some(microphone) = payload.made.microphone {
+                let _ = write!(
+                    out,
+                    " mic={} mic_hz={}",
+                    microphone.kind.as_str(),
+                    microphone.sample_rate
+                );
+            }
+            if let Some(language) = &payload.made.language {
+                out.push_str(" language=");
+                write_token_or_quoted(out, language);
+            }
+        }
         LogEvent::RewriteFellBack(payload) => {
             write_ts(out, payload.at_ms);
             let _ = write!(

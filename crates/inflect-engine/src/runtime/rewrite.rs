@@ -415,7 +415,10 @@ impl EngineActor {
 
     /// Loads the built-in model while the user is still speaking, when the mode has it.
     pub(super) fn warm_local_llm_if_active(&mut self) {
-        let mode = self.dictation_mode(None);
+        self.warm_local_llm_for(self.dictation_mode(None));
+    }
+
+    pub(super) fn warm_local_llm_for(&mut self, mode: Mode) {
         if matches!(mode.polish, PolishBackend::Rules) && !only_cuts(&mode) {
             return;
         }
@@ -434,6 +437,7 @@ impl EngineActor {
             return;
         }
         let formatting = self.prompt_formatting();
+        let tx = self.self_tx.clone();
         if let Ok(handle) = thread::Builder::new()
             .name("inflect-llm-warm".to_owned())
             .spawn(move || {
@@ -441,6 +445,7 @@ impl EngineActor {
                 if provider.warm(deadline).is_err() {
                     return;
                 }
+                let _ = tx.send(EngineMsg::WriterLoaded);
                 // Every request for this mode opens with the same instructions, and the helper
                 // keeps what it has read. Have it read them while the user is still speaking,
                 // so the first piece starts at its own words. The prompt is built on this
@@ -474,12 +479,14 @@ impl EngineActor {
         let Some(text) = text.filter(|text| recording && !text.trim().is_empty()) else {
             return;
         };
-        // The style decides the rewrite. Keep the text until the app has been read.
-        if let Some(meta) = self.active_meta.as_mut().filter(|m| m.session == session)
-            && let StyleState::Looking { ahead } = &mut meta.style
-        {
-            *ahead = Some(text);
-            return;
+        if let Some(meta) = self.active_meta.as_mut().filter(|m| m.session == session) {
+            // The style decides the rewrite. Keep the text until the app has been read.
+            if let StyleState::Looking { ahead } = &mut meta.style {
+                *ahead = Some(text);
+                return;
+            }
+            // The words may still go to another app, with another style.
+            meta.heard = Some(text.clone());
         }
         let mode = self.dictation_mode(Some(session));
         // Never sends words to a service while recording.
@@ -641,6 +648,7 @@ impl EngineActor {
         let released = rewriting.release.is_some();
         match answer {
             Ok(text) => {
+                self.writer_loaded |= rewriting.local;
                 rewriting.answers.insert(running.source, Ok(text));
             }
             Err(miss) => {
@@ -670,6 +678,15 @@ impl EngineActor {
         if self.found_a_password_field(session) {
             self.set_style_aside(session, SetAside::PasswordField);
         }
+        let since = match self.active_meta.as_mut().filter(|m| m.session == session) {
+            Some(meta) => {
+                if meta.transcript.is_none() {
+                    meta.transcript = Some(transcript.clone());
+                }
+                *meta.writing_since.get_or_insert(started_at)
+            }
+            None => started_at,
+        };
         let mode = self.dictation_mode(Some(session));
         let matcher = self.vocab_matcher.clone();
         let formatting = self.text_formatting(transcript.language.as_deref());
@@ -744,9 +761,12 @@ impl EngineActor {
         if cuts {
             wait_ms = wait_ms.min(CLEAN_WAIT_MS);
         }
+        // Words written again for another app keep the time limit they started with, and get at
+        // least the short one.
+        let limit = |from: Instant, ms: u32| from + Duration::from_millis(u64::from(ms));
         let release = Release {
             started_at,
-            deadline: Instant::now() + Duration::from_millis(u64::from(wait_ms)),
+            deadline: limit(since, wait_ms).max(limit(started_at, wait_ms.min(CLEAN_WAIT_MS))),
         };
         self.go_on_rewriting(session, draft, provider, local, Some(release));
     }
@@ -763,9 +783,15 @@ impl EngineActor {
         let session = rewriting.session;
         let mode = rewriting.draft.mode.clone();
         let rules_text = rewriting.draft.rules.text.clone();
-        let finished = rewriting
+        let mut finished = rewriting
             .draft
             .finish(&rewriting.answers, &self.vocab_matcher);
+        if finished.outcome == Some(RewriteOutcome::TooSlow)
+            && rewriting.local
+            && !self.writer_loaded
+        {
+            finished.outcome = Some(RewriteOutcome::StillLoading);
+        }
         let password_field = matches!(
             &finished.outcome,
             Some(RewriteOutcome::Refused(reason)) if reason == PASSWORD_FIELD

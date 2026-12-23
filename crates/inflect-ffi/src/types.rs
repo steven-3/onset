@@ -1878,6 +1878,7 @@ pub enum FfiSettingKind {
         unit: String,
         nullable: bool,
         none_label: Option<String>,
+        automatic_label: Option<String>,
     },
     Shortcut,
     PlatformList {
@@ -1899,12 +1900,14 @@ impl From<SettingKind> for FfiSettingKind {
                 unit,
                 nullable,
                 none_label,
+                automatic_label,
             } => Self::Number {
                 min,
                 max,
                 unit: unit.to_owned(),
                 nullable,
                 none_label: none_label.map(str::to_owned),
+                automatic_label: automatic_label.map(str::to_owned),
             },
             SettingKind::Shortcut => Self::Shortcut,
             SettingKind::PlatformList { source, nullable } => Self::PlatformList {

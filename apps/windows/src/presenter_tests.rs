@@ -17,6 +17,7 @@ fn sample_entry(app: Option<AppContext>) -> HistoryEntry {
         sensitive: false,
         style: None,
         rewrite: None,
+        made: None,
     }
 }
 

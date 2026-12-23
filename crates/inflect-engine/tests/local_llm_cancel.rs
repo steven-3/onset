@@ -602,6 +602,7 @@ impl TestHarness {
                 trace: Arc::clone(&trace),
             }),
             models: Arc::new(StaticModelRepo::with_speech_and_llm(gguf)),
+            memory: Box::new(inflect_core::UnknownMemory),
         };
 
         let engine =
@@ -1151,6 +1152,7 @@ fn start_scripted_engine(
         secrets: Box::new(EmptySecrets),
         llm_factory: Arc::new(ScriptedLlmFactory { provider }),
         models: Arc::new(StaticModelRepo::with_speech_and_llm(gguf)),
+        memory: Box::new(inflect_core::UnknownMemory),
     };
 
     let engine =

@@ -6,7 +6,7 @@ use crate::recent::{escape_mnemonics, one_line, one_line_preview};
 use crate::tray_model::windows_hotkey_label;
 use inflect_core::{
     HotkeyBinding, InflectError, Mode, ModeId, Result, SettingDescriptor, SettingKind,
-    SettingListSource, SettingValue, Settings, set_setting,
+    SettingListSource, SettingValue, Settings, WarmPolicy, set_setting,
 };
 use inflect_engine::Engine;
 use std::ops::RangeInclusive;
@@ -174,13 +174,26 @@ pub(crate) fn setting_choices(
                 unit,
                 nullable,
                 none_label,
+                automatic_label,
             },
             SettingValue::Number(now),
         ) => Choices {
             note: None,
-            list: number_steps(unit, *min..=*max, *now)
+            list: automatic_label
+                .map(|label| {
+                    let automatic = SettingValue::Number(Some(WarmPolicy::AUTOMATIC));
+                    (label.to_owned(), automatic)
+                })
                 .into_iter()
-                .map(|step| (number_label(step, unit), SettingValue::Number(Some(step))))
+                .chain(
+                    number_steps(
+                        unit,
+                        *min..=*max,
+                        now.filter(|now| *now != WarmPolicy::AUTOMATIC),
+                    )
+                    .into_iter()
+                    .map(|step| (number_label(step, unit), SettingValue::Number(Some(step)))),
+                )
                 .chain(nullable.then(|| {
                     let none = none_label.unwrap_or(DEFAULT_CHOICE).to_owned();
                     (none, SettingValue::Number(None))
@@ -728,6 +741,7 @@ mod tests {
             (
                 "warm.unload_after_idle_secs",
                 vec![
+                    ("Automatic", number(Some(WarmPolicy::AUTOMATIC))),
                     ("1 minute", number(Some(60))),
                     ("5 minutes", number(Some(300))),
                     ("10 minutes", number(Some(600))),

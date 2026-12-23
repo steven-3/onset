@@ -144,6 +144,7 @@ pub(super) fn entry(at: u64, words: &str) -> HistoryEntry {
         sensitive: false,
         style: None,
         rewrite: None,
+        made: None,
     }
 }
 

@@ -153,12 +153,19 @@ impl SecureField {
         spawned.is_ok()
     }
 
-    fn look_at_release(&self, front_app: &dyn FrontApp) {
-        let secret = front_app.is_secure_field().unwrap_or(false);
+    /// The look at release. With `app` it reads the app too, for the style.
+    fn look_at_release(&self, front_app: &dyn FrontApp, app: bool) -> Option<AppContext> {
+        let (secret, app) = if app {
+            let app = front_app.current().ok().flatten();
+            (app.as_ref().is_some_and(|app| app.is_secure_field), app)
+        } else {
+            (front_app.is_secure_field().unwrap_or(false), None)
+        };
         let mut looks = self.lock();
         looks.secret |= secret;
         looks.release_look_done = true;
         self.looked.notify_all();
+        app
     }
 
     /// Claims the look at release. `false` when it was already started.
@@ -202,20 +209,37 @@ impl EngineActor {
             self.look_at_field(session);
             return;
         }
+        if !self.look_again(session) {
+            self.choose_style(session, None);
+        }
+    }
+
+    /// Reads the app the words of `session` go to, for the style, on a thread of its own.
+    /// Returns whether a look started.
+    pub(super) fn look_again(&mut self, session: SessionId) -> bool {
+        if !self.settings.app_styles.enabled {
+            return false;
+        }
         let Some(field) = self.field_of(session) else {
-            return;
+            return false;
         };
+        let look = self.next_look();
         let tx = self.self_tx.clone();
-        let read = field.read_app_in_background(
+        field.read_app_in_background(
             self.front_app.clone(),
             self.words_go_into_the_field(),
             move |app| {
-                let _ = tx.send(EngineMsg::AppLooked { session, app });
+                let _ = tx.send(EngineMsg::AppLooked { session, look, app });
             },
-        );
-        if !read {
-            self.choose_style(session, None);
-        }
+        )
+    }
+
+    /// Looks are numbered in the order they start, because a slow one can end after a later one.
+    fn next_look(&mut self) -> u32 {
+        self.active_meta.as_mut().map_or(0, |meta| {
+            meta.looks += 1;
+            meta.looks
+        })
     }
 
     /// Whether any look found a secret field for `session`. Waits for nothing.
@@ -223,8 +247,9 @@ impl EngineActor {
         self.field_of(session).is_some_and(|field| field.seen_now())
     }
 
-    /// Starts the look at release on its own thread.
-    pub(super) fn look_at_field_on_release(&self, session: SessionId) {
+    /// Starts the look at release on its own thread. With app styles on it reads the app too:
+    /// the words go where the cursor is now.
+    pub(super) fn look_at_field_on_release(&mut self, session: SessionId) {
         if !self.words_go_into_the_field() {
             return;
         }
@@ -235,11 +260,19 @@ impl EngineActor {
             return;
         }
         let front_app = self.front_app.clone();
+        let styles = self.settings.app_styles.enabled;
+        let look = self.next_look();
+        let tx = self.self_tx.clone();
         let spawned = thread::Builder::new()
             .name("inflect-field-check".to_owned())
             .spawn({
                 let field = field.clone();
-                move || field.look_at_release(front_app.as_ref())
+                move || {
+                    let app = field.look_at_release(front_app.as_ref(), styles);
+                    if styles {
+                        let _ = tx.send(EngineMsg::AppLooked { session, look, app });
+                    }
+                }
             });
         if spawned.is_err() {
             // Without a look, the words count as secret.

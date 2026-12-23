@@ -347,6 +347,7 @@ mod tests {
             sensitive: false,
             style: None,
             rewrite: None,
+            made: None,
         }
     }
 

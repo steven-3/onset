@@ -1,6 +1,6 @@
 use super::{EngineActor, EngineMsg, epoch_ms};
 use crate::log::{
-    ArmStateLogPayload, FailedDictationLogPayload, HotkeyLogAction, LogEvent,
+    ArmStateLogPayload, FailedDictationLogPayload, HotkeyLogAction, LogEvent, MadeLogPayload,
     ModelLoadFailedLogPayload, ModelLoadKind, ModelLoadedLogPayload, ModelUnloadedLogPayload,
     ReasonLogPayload, TapCreatedLogPayload, UpdateLogPayload, UpdateStep,
 };
@@ -469,6 +469,19 @@ impl EngineActor {
                     stt_ms: transcript.infer_ms,
                     char_count,
                 });
+                let mut made = self.made(*session);
+                made.language.clone_from(&transcript.language);
+                self.log
+                    .emit(LogEvent::DictationMade(Box::new(MadeLogPayload {
+                        at_ms: epoch_ms(),
+                        session: session.0,
+                        model: self
+                            .active_meta
+                            .as_ref()
+                            .map(|m| m.model.to_string())
+                            .unwrap_or_default(),
+                        made,
+                    })));
                 None
             }
             (

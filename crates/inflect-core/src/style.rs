@@ -230,6 +230,17 @@ impl AppStyles {
                     .any(|rule| rule.enabled && wants(&rule.style.mode())))
     }
 
+    /// Whether `app` was read well enough to choose by. An app without an id says nothing, and
+    /// a browser without its page's title does not say which page the words go to.
+    pub fn can_choose_for(&self, app: &AppContext) -> bool {
+        let id = app.bundle_id.as_deref().map_or("", str::trim);
+        let titled = app
+            .window_title
+            .as_deref()
+            .is_some_and(|title| !title.trim().is_empty());
+        !id.is_empty() && (titled || !is_browser(id))
+    }
+
     /// The style for a dictation into `app`, or `None` when the selected mode applies: no rule
     /// names the app, or the selected mode is Raw, which keeps every word as it was heard.
     /// A page rule beats an app rule, so Gmail in Chrome is mail even if a rule names Chrome.
@@ -258,7 +269,10 @@ impl AppStyles {
         {
             return Some(rule.applied());
         }
+        // The table knows a browser by its page alone, so a maker's prefix does not reach it. A
+        // rule of the user's own may name one.
         in_order()
+            .filter(|rule| !rule.built_in || !is_browser(id))
             .find(|rule| rule.apps.iter().any(|pattern| app_matches(pattern, id)))
             .map(StyleRule::applied)
     }
@@ -436,6 +450,8 @@ const BROWSERS: &[&str] = &[
     "com.vivaldi.Vivaldi",
     "app.zen-browser.zen",
     "com.kagi.kagimacOS",
+    "com.openai.atlas",
+    "ai.perplexity.comet",
     "chrome.exe",
     "chromium.exe",
     "msedge.exe",
@@ -462,7 +478,9 @@ struct BuiltInRule {
 
 /// The rules every install starts with. Each app is listed by its Mac bundle id and its Windows
 /// exe name or package; the Windows adapter reports a packaged app by its AppUserModelID, so an
-/// app sold both ways needs both. Only a published id goes in here, never a guess.
+/// app sold both ways needs both. Only a published id goes in here, never a guess. A maker of
+/// nothing but coding tools and assistants is listed by its prefix (`com.anthropic.*`), so its next
+/// app is known too; that says nothing about a browser it makes (see `style_for`).
 const BUILT_IN_RULES: &[BuiltInRule] = &[
     BuiltInRule {
         id: "mail",
@@ -575,8 +593,7 @@ const BUILT_IN_RULES: &[BuiltInRule] = &[
             "com.apple.Terminal",
             "com.googlecode.iterm2",
             "com.mitchellh.ghostty",
-            "dev.warp.Warp-Stable",
-            "dev.warp.Warp",
+            "dev.warp.*",
             "org.alacritty",
             "net.kovidgoyal.kitty",
             "com.github.wez.wezterm",
@@ -611,9 +628,13 @@ const BUILT_IN_RULES: &[BuiltInRule] = &[
             "com.microsoft.VSCodeInsiders",
             "com.vscodium",
             "com.todesktop.230313mzl4w4u92",
-            "com.exafunction.windsurf",
-            "dev.zed.Zed",
-            "dev.zed.Zed-Preview",
+            "com.exafunction.*",
+            "dev.zed.*",
+            "com.google.antigravity-ide",
+            "dev.kiro.desktop",
+            "com.trae.app",
+            "com.qoder.app.*",
+            "com.voideditor.Void",
             "com.apple.dt.Xcode",
             "com.jetbrains.intellij",
             "com.jetbrains.intellij.ce",
@@ -659,11 +680,18 @@ const BUILT_IN_RULES: &[BuiltInRule] = &[
         name: "AI assistants",
         style: Style::Prompt,
         apps: &[
-            "com.anthropic.claudefordesktop",
-            "com.openai.chat",
-            "com.openai.codex",
-            "com.t3tools.t3code",
-            "ai.perplexity.mac",
+            "com.anthropic.*",
+            "com.openai.*",
+            "com.anysphere.*",
+            "com.t3tools.*",
+            "ai.perplexity.*",
+            "com.google.antigravity",
+            "com.google.GeminiMacOS",
+            "com.conductor.app",
+            "com.emdash.*",
+            "ai.factory.desktop",
+            "ai.opencode.desktop",
+            "ai.elementlabs.lmstudio",
             "claude.exe",
             "Claude_*",
             "AnthropicPBC.Claude_*",
@@ -967,6 +995,25 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn an_app_that_cannot_be_read_well_enough_chooses_nothing() {
+        let styles = AppStyles::default();
+        for (what, id, title, read) in [
+            ("an app without a title", "com.apple.Terminal", None, true),
+            ("no id", " ", Some("Notes"), false),
+            ("a browser's page", "com.google.Chrome", Some("Inbox"), true),
+            (
+                "a browser without a title",
+                "com.google.Chrome",
+                None,
+                false,
+            ),
+            ("a blank title", "com.google.Chrome", Some(" "), false),
+        ] {
+            assert_eq!(styles.can_choose_for(&app(id, title)), read, "{what}");
         }
     }
 

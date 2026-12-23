@@ -57,10 +57,6 @@ extension Store {
     }
 }
 
-private enum ModelMemory: String, CaseIterable {
-    case keep = "Keep loaded", unload = "Unload when idle"
-}
-
 /// A row with the words of a setting from the Rust schema. `plain` when its label says enough.
 struct SettingItem<Control: View>: View {
     let id: String
@@ -205,22 +201,16 @@ struct SettingsPage: View {
     }
 
     private var memory: some View {
-        CardGroup(SettingMeta.groupLabel("warm.unload_after_idle_secs")) {
-            SettingRow("Speech model") {
-                Segments(items: ModelMemory.allCases, selection: Binding(
-                    get: { store.settings.warm.unloadAfterIdleSecs == nil ? .keep : .unload },
-                    set: { value in store.update { $0.warm.unloadAfterIdleSecs = value == .unload ? 300 : nil } }
-                ), label: "Speech model memory")
-            }
-            if let seconds = store.settings.warm.unloadAfterIdleSecs {
-                Rule()
-                SettingItem("warm.unload_after_idle_secs") {
-                    MenuButton(SettingMeta.label("warm.unload_after_idle_secs"), value: Self.minutes(seconds / 60)) {
-                        Picker(SettingMeta.label("warm.unload_after_idle_secs"), selection: store.binding(\.warm.unloadAfterIdleSecs)) {
-                            ForEach([UInt32(1), 5, 10, 30], id: \.self) { Text(Self.minutes($0)).tag(Optional($0 * 60)) }
-                        }.pickerStyle(.inline)
-                    }.accessibilityIdentifier("warm.unload_after_idle_secs")
-                }
+        let id = "warm.unload_after_idle_secs"
+        return CardGroup(SettingMeta.groupLabel(id)) {
+            SettingItem(id) {
+                MenuButton(SettingMeta.label(id), value: Self.idle(store.settings.warm.unloadAfterIdleSecs)) {
+                    Picker(SettingMeta.label(id), selection: store.binding(\.warm.unloadAfterIdleSecs)) {
+                        ForEach([automaticIdleSecs(), nil, 60, 300, 600, 1800] as [UInt32?], id: \.self) {
+                            Text(Self.idle($0)).tag($0)
+                        }
+                    }.pickerStyle(.inline)
+                }.accessibilityIdentifier("warm.unload_after_idle_secs")
             }
         }
     }
@@ -292,7 +282,14 @@ struct SettingsPage: View {
         default: "\(days) days"
         }
     }
-    private static func minutes(_ count: UInt32) -> String { count == 1 ? "1 minute" : "\(count) minutes" }
+    /// How long idle models stay, in the words of the setting.
+    private static func idle(_ seconds: UInt32?) -> String {
+        guard case let .number(_, _, _, _, none, automatic) = SettingMeta.descriptor("warm.unload_after_idle_secs").kind
+        else { return "" }
+        guard let seconds else { return none ?? "" }
+        if seconds == automaticIdleSecs(), let automatic { return automatic }
+        return seconds < 120 ? "1 minute" : "\(seconds / 60) minutes"
+    }
 
     @ViewBuilder private var about: some View {
         Card {

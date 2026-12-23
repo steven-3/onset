@@ -1,11 +1,12 @@
 use super::history::{self, HistoryCmd};
+use super::style::SetAside;
 use super::{EngineActor, EngineMsg, ObserverEvent, elapsed_ms, epoch_ms, next_unique_id};
 use crate::log::{DeliveredLogPayload, LogEvent};
 use inflect_core::{
-    AppContext, AppliedStyle, DeliveryOutcome, DictationOutcome, FailureKind, FailureReason,
-    HistoryEntry, HistoryId, HistoryStatus, InflectError, LastDelivery, LastDictation, Mode,
-    ModelId, NotPastedReason, PasteBehavior, PendingHistory, Result, Rewrite, SessionId,
-    needs_space_before,
+    AppContext, AppliedStyle, BuildInfo, DeliveryOutcome, DictationOutcome, FailureKind,
+    FailureReason, HistoryEntry, HistoryId, HistoryStatus, InflectError, LastDelivery,
+    LastDictation, Made, Mode, ModelId, NotPastedReason, PasteBehavior, PendingHistory, Result,
+    Rewrite, SessionId, needs_space_before,
 };
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -20,6 +21,7 @@ pub(super) struct SessionContext {
     pub(super) app: Option<AppContext>,
     pub(super) style: Option<AppliedStyle>,
     pub(super) rewrite: Option<Rewrite>,
+    pub(super) made: Made,
 }
 
 impl EngineActor {
@@ -41,7 +43,7 @@ impl EngineActor {
             .filter(|m| m.session == session)
             .map(|m| m.paste.clone())
             .unwrap_or_default();
-        let rule = self.rule_at_paste(session);
+        let style = self.style_at_paste(session);
         let tx = self.self_tx.clone();
 
         let _ = thread::Builder::new()
@@ -57,11 +59,21 @@ impl EngineActor {
                     front_app.current().map(|app| (app, None))
                 };
                 let (app, before_cursor) = looked.unwrap_or_default();
-                // A rule's style that no longer holds gives way to the selected mode's text.
-                let set_aside = rule.as_ref().and_then(|rule| rule.set_aside(app.as_ref()));
-                let text = match (set_aside, rule) {
-                    (Some(_), Some(rule)) => rule.selected_text,
-                    _ => text,
+                let objection = style.as_ref().and_then(|s| s.objection(app.as_ref()));
+                let (text, set_aside) = match (objection, style, &app) {
+                    // The words go to an app they were not written for.
+                    (Some(SetAside::OtherApp), Some(style), Some(app)) if style.may_write_again => {
+                        let _ = tx.send(EngineMsg::OtherAppAtPaste {
+                            session,
+                            app: app.clone(),
+                        });
+                        return;
+                    }
+                    (Some(SetAside::PasswordField), Some(style), _) => match style.selected_text {
+                        Some(selected) => (selected, objection),
+                        None => (text, None),
+                    },
+                    _ => (text, objection),
                 };
                 if paste.paste_at_cursor && app.as_ref().is_some_and(|ctx| ctx.is_secure_field) {
                     let raw = "refused delivery into secure text field";
@@ -198,6 +210,7 @@ impl EngineActor {
             app,
             style,
             rewrite,
+            made,
         } = self.session_context(pending.session);
         if pending.status == HistoryStatus::Delivered {
             self.record_dictation_delivered(&pending, now);
@@ -219,11 +232,13 @@ impl EngineActor {
             sensitive,
             style,
             rewrite,
+            made: Some(made),
         });
     }
 
     /// What History records of `session` besides its words.
     pub(super) fn session_context(&self, session: SessionId) -> SessionContext {
+        let made = self.made(session);
         match self.active_meta.as_ref().filter(|m| m.session == session) {
             Some(m) => SessionContext {
                 mode: m.mode.clone(),
@@ -231,6 +246,7 @@ impl EngineActor {
                 app: m.app.clone(),
                 style: m.style.applied().cloned(),
                 rewrite: m.rewrite.clone(),
+                made,
             },
             None => SessionContext {
                 mode: self.resolve_mode(&self.settings.mode),
@@ -242,7 +258,22 @@ impl EngineActor {
                 app: None,
                 style: None,
                 rewrite: None,
+                made,
             },
+        }
+    }
+
+    /// The version, the microphone and the language of `session`. The microphone is back with
+    /// the engine once a recording has ended.
+    pub(super) fn made(&self, session: SessionId) -> Made {
+        Made {
+            version: BuildInfo::current().stamp(),
+            microphone: self.audio.as_ref().and_then(|audio| audio.microphone()),
+            language: self
+                .active_meta
+                .as_ref()
+                .filter(|m| m.session == session)
+                .and_then(|m| m.transcript.as_ref()?.language.clone()),
         }
     }
 

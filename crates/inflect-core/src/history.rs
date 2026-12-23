@@ -1,3 +1,4 @@
+use crate::audio::Microphone;
 use crate::ids::{HistoryId, ModeId, ModelId};
 use crate::style::AppliedStyle;
 use serde::de::IgnoredAny;
@@ -91,6 +92,8 @@ pub enum RewriteOutcome {
     Refused(String),
     TooSlow,
     ModelError,
+    /// The model was still being loaded when the time was up.
+    StillLoading,
 }
 
 impl RewriteOutcome {
@@ -102,6 +105,7 @@ impl RewriteOutcome {
             Self::Refused(reason) => Some(reason),
             Self::TooSlow => Some("too_slow"),
             Self::ModelError => Some("model_error"),
+            Self::StillLoading => Some("model_loading"),
         }
     }
 }
@@ -119,6 +123,20 @@ fn known_rewrite<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Rewrite>, 
         Read::Known(rewrite) => Some(rewrite),
         Read::Unknown(_) => None,
     })
+}
+
+/// What made a dictation, besides its speech model: so that records of different versions and
+/// microphones can be told apart. Holds no words, and no name anybody gave a device.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Made {
+    /// The version of the app, with its build and channel.
+    pub version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub microphone: Option<Microphone>,
+    /// The language the recognizer named, when it names one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,6 +170,9 @@ pub struct HistoryEntry {
         deserialize_with = "known_rewrite"
     )]
     pub rewrite: Option<Rewrite>,
+    /// Absent in entries written before this field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made: Option<Made>,
 }
 
 #[cfg(test)]
@@ -213,6 +234,7 @@ mod tests {
             RewriteOutcome::Refused("dropped_content".to_owned()),
             RewriteOutcome::TooSlow,
             RewriteOutcome::ModelError,
+            RewriteOutcome::StillLoading,
         ] {
             for service in [false, true] {
                 entry.rewrite = Some(Rewrite {

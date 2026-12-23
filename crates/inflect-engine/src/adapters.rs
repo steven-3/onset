@@ -1,8 +1,8 @@
 use inflect_audio::{MicAudioSource, WavAudioSource};
 use inflect_core::{
-    AudioSource, DataPaths, DownloadProgress, FrontApp, HotkeyListener, InstalledModel,
-    LlmProvider, ModelId, ModelKind, ModelSpec, Permissions, ProviderConfig, Result, SecretStore,
-    SttEngine, TextInjector, WarmPolicy,
+    AudioSource, ComputerMemory, DataPaths, DownloadProgress, FrontApp, HotkeyListener,
+    InstalledModel, LlmProvider, ModelId, ModelKind, ModelSpec, Permissions, ProviderConfig,
+    Result, SecretStore, SttEngine, TextInjector, WarmPolicy,
 };
 use inflect_llm::{
     ConnectionVerdict, LocalLlamaOptions, ProviderBuildOptions, build_provider_with_options,
@@ -13,8 +13,8 @@ use inflect_models::{
     HuggingFaceRepo, HuggingFaceSearchResult, ModelStore,
 };
 use inflect_platform::{
-    PlatformFrontApp, PlatformHotkeyListener, PlatformPermissions, PlatformSecretStore,
-    PlatformTextInjector,
+    PlatformFrontApp, PlatformHotkeyListener, PlatformMemory, PlatformPermissions,
+    PlatformSecretStore, PlatformTextInjector,
 };
 use inflect_stt::TranscribeCppEngine;
 use std::env;
@@ -200,6 +200,7 @@ pub struct EngineAdapters {
     pub secrets: Box<dyn SecretStore>,
     pub llm_factory: Arc<dyn LlmProviderFactory>,
     pub models: Arc<dyn ModelRepository>,
+    pub memory: Box<dyn ComputerMemory>,
 }
 
 impl EngineAdapters {
@@ -227,6 +228,7 @@ impl EngineAdapters {
             secrets: Box::new(PlatformSecretStore::new()),
             llm_factory: Arc::new(RealLlmProviderFactory::new(paths.models_dir())),
             models: Arc::new(RealModelRepository::new(paths.clone())),
+            memory: Box::new(PlatformMemory::new()),
         }
     }
 

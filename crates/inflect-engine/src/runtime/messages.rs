@@ -5,10 +5,10 @@ use crate::log::UpdateStep;
 use inflect_core::{
     AppContext, AudioDevice, AudioLevel, DiagnosticsSnapshot, DownloadProgress, EngineObserver,
     EngineStatus, FailureReason, HistoryEntry, HistoryId, HotkeyArmState, HotkeyEvent,
-    InflectError, InstalledModel, LastDelivery, LearnedWord, Mode, ModeId, ModelCapabilities,
-    ModelId, ModelKind, ModelSpec, NotPastedReason, PermissionKind, PermissionState,
-    ProviderConfig, ProviderId, RecordingTrigger, Result, SecretRef, SessionId, Settings,
-    StyleChoice, Transcript, VocabEntry, VocabId,
+    InflectError, InstalledModel, LastDelivery, LearnedWord, MemoryPressure, Mode, ModeId,
+    ModelCapabilities, ModelId, ModelKind, ModelSpec, NotPastedReason, PermissionKind,
+    PermissionState, ProviderConfig, ProviderId, RecordingTrigger, Result, SecretRef, SessionId,
+    Settings, StyleChoice, Transcript, VocabEntry, VocabId,
 };
 use inflect_llm::ConnectionVerdict;
 use inflect_models::{
@@ -360,7 +360,7 @@ pub(crate) enum EngineMsg {
         /// What went into the app, and not onto the clipboard.
         pasted: Option<String>,
         app: Option<AppContext>,
-        /// Why the rule's style gave way to the selected mode's text at the paste, if it did.
+        /// Why the text is not in the style of the app it went to, if it is not.
         set_aside: Option<super::style::SetAside>,
         fallback_error: Option<InflectError>,
         deliver_ms: u32,
@@ -388,9 +388,24 @@ pub(crate) enum EngineMsg {
     },
     /// Start the local language model for the active mode, if it uses one.
     WarmLocalLlm,
-    /// What the look at key down read of the app the words go to.
+    /// What a look read of the app the words go to.
     AppLooked {
         session: SessionId,
+        look: u32,
         app: Option<AppContext>,
+    },
+    /// The paste found an app that has another style than the words were written in. Nothing
+    /// was pasted.
+    OtherAppAtPaste {
+        session: SessionId,
+        app: AppContext,
+    },
+    /// The computer's memory got short, or is not any more.
+    MemoryPressure(MemoryPressure),
+    /// The language model's helper has loaded its model.
+    WriterLoaded,
+    /// The shell saw another app come to the front.
+    AppInFront {
+        app: Option<super::style::AppInFront>,
     },
 }

@@ -83,6 +83,11 @@ impl BuildInfo {
         }
     }
 
+    /// Version, channel and build in one line, as History and the log keep it per dictation.
+    pub fn stamp(&self) -> String {
+        format!("{} {} {}", self.version, self.channel, self.build)
+    }
+
     /// Development builds have build 0 or channel `dev` and never auto-check for updates.
     pub const fn is_dev(&self) -> bool {
         matches!(self.channel, BuildChannel::Dev) || self.build == 0
