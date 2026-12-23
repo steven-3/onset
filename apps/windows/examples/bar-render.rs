@@ -64,12 +64,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     std::fs::create_dir_all(&dir)?;
     let dir = dir.canonicalize()?;
     for (theme, name) in [(Theme::Light, "light"), (Theme::Dark, "dark")] {
-        let mut on_taskbar = Pixmap::new(208, 48).ok_or("no taskbar picture")?;
+        let mut on_taskbar = Pixmap::new(220, 80).ok_or("no taskbar picture")?;
         on_taskbar.fill(backdrop(theme));
         let mut x = 16;
         for size in [16, 20, 24, 32, 48] {
             let icon = draw_pitch_icon(size, theme)?;
-            place(&mut on_taskbar, &icon, x, (48 - size as i32) / 2);
+            place(&mut on_taskbar, &icon, x, (80 - size as i32) / 2);
             x += size as i32 + 12;
         }
         on_taskbar.save_png(dir.join(format!("tray-icon-{name}.png")))?;
