@@ -6,7 +6,7 @@ use super::model::Msg;
 use super::node::{
     Act, Align, Content, Field, FieldKind, Len, MenuLine, Node, Pad, Paper, Role, Says,
 };
-use inflect_core::tokens::{colors, layout, space};
+use inflect_core::tokens::{colors, layout, space, type_size};
 
 pub fn words(words: impl Into<String>, role: Type, ink: Ink) -> Node {
     text(words, role, ink, Some(1))
@@ -118,7 +118,8 @@ pub fn badge(word: &str) -> Node {
     Node::row(vec![words(word, Type::Control, colors::SECONDARY)])
         .paper(Paper::Badge)
         .pad(space::SMALL, 0.0)
-        .min_height(layout::BADGE)
+        // As high as the name, so that a row with one is as high as a row without.
+        .min_height(type_size::LINE_LABEL)
         .says(Says::new(Role::Words, word))
 }
 
@@ -133,9 +134,18 @@ pub fn progress(name: &str, percent: Option<u8>) -> Node {
         .says(says)
 }
 
+/// A name over one line about it. A name alone takes as much, so that the rows of a card match.
+const NAMED_ROW: f32 =
+    2.0 * space::CARD + type_size::LINE_LABEL + space::OPTICAL + type_size::LINE_CONTROL;
+
 /// A row that says what something is and what can be done with it.
-pub fn named_row(name: Vec<Node>, about: Node, controls: Vec<Node>) -> Node {
-    let said = Node::column(vec![Node::row(name).fill().gap(space::SMALL), about.fill()])
+pub fn named_row(mut name: Vec<Node>, about: Node, controls: Vec<Node>) -> Node {
+    // A long name is cut before the badge beside it is.
+    if let Some(name) = name.first_mut() {
+        name.width = Len::FitLast;
+    }
+    let name = Node::row(name).wraps().fill().gap(space::SMALL);
+    let said = Node::column(vec![name, about.fill()])
         .fill()
         .gap(space::OPTICAL);
     let mut inside = vec![said];
@@ -143,9 +153,11 @@ pub fn named_row(name: Vec<Node>, about: Node, controls: Vec<Node>) -> Node {
         inside.push(Node::row(controls).gap(space::SMALL));
     }
     Node::row(inside)
+        .wraps()
         .fill()
         .gap(space::ROW)
         .pad(space::ROW, space::CARD)
+        .min_height(NAMED_ROW)
 }
 
 /// A button that shows what is chosen and opens the menu to choose from.
@@ -293,6 +305,7 @@ pub fn setting_row(label: &str, help: Option<&str>, control: Option<Node>) -> No
     // The control keeps some room for the label, however long the name of a microphone is.
     inside.extend(control.map(|control| control.max_width(layout::PAGE_WIDTH / 2.0)));
     Node::row(inside)
+        .wraps()
         .fill()
         .gap(space::ROW)
         .pad(space::ROW, space::INSET)
@@ -305,15 +318,19 @@ pub fn setting_row(label: &str, help: Option<&str>, control: Option<Node>) -> No
 
 /// A sentence on top of a page, with what can be done about it.
 pub fn notice(words: &str, controls: Vec<Node>) -> Node {
-    let mut inside = vec![
+    let sentence = Node::row(vec![
         icon(Icon::Alert, colors::WARNING),
         paragraph(words, Type::Label, colors::TEXT)
             .fill()
-            .says(Says::new(Role::Words, words)),
-    ];
+            .says(Says::new(Role::Words, words).at_once()),
+    ])
+    .fill()
+    .gap(space::GAP);
+    let mut inside = vec![sentence];
     inside.extend(controls);
     card(vec![
         Node::row(inside)
+            .wraps()
             .gap(space::GAP)
             .pad(space::ROW, space::INSET)
             .min_height(layout::SETTING_ROW),
@@ -345,11 +362,14 @@ pub fn page(
     scroll: &str,
     body: Vec<Node>,
 ) -> Node {
-    let mut head = vec![
-        words(title, Type::PageTitle, colors::TEXT).says(Says::new(Role::Title, title)),
-        Node::space(Len::Fill, Len::Fit),
-    ];
-    head.extend(controls);
+    let title = words(title, Type::PageTitle, colors::TEXT)
+        .fill()
+        .says(Says::new(Role::Title, title));
+    let controls: Vec<Node> = controls.into_iter().collect();
+    let mut head = vec![title];
+    if !controls.is_empty() {
+        head.push(Node::row(controls).gap(space::GAP));
+    }
     let column = |inside: Node, pad: Pad| {
         Node::column(vec![inside.fill().max_width(layout::PAGE_WIDTH)])
             .align(Align::Middle)
@@ -364,7 +384,10 @@ pub fn page(
     };
     Node::column(vec![
         column(
-            Node::row(head).gap(space::GAP).min_height(layout::FIELD),
+            Node::row(head)
+                .wraps()
+                .gap(space::GAP)
+                .min_height(layout::FIELD),
             side(space::SECTION, space::ROW),
         ),
         column(

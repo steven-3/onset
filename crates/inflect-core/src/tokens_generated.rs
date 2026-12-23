@@ -205,7 +205,7 @@ pub mod layout {
     pub const THUMB: f32 = 18.0;
     pub const PROGRESS: f32 = 5.0;
     pub const ICON: f32 = 16.0;
-    pub const WINDOW_MIN_WIDTH: f32 = 720.0;
+    pub const WINDOW_MIN_WIDTH: f32 = 760.0;
     pub const WINDOW_MIN_HEIGHT: f32 = 480.0;
     pub const SHEET: f32 = 480.0;
     pub const TEXT_AREA: f32 = 112.0;

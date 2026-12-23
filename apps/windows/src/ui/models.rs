@@ -8,7 +8,7 @@ use super::host::WindowCommand;
 use super::icons::Icon;
 use super::kit::{
     Kind, badge, button, explained_group, icon, named_row, page, paragraph, progress, row_button,
-    text, words,
+    words,
 };
 use super::model::{Confirm, Model, Msg, PAGE_SCROLL};
 use super::node::{Len, MenuLine, Node, Pad, Paper, Role, Says};
@@ -142,7 +142,7 @@ fn about(spec: &ModelSpec) -> String {
 }
 
 fn about_line(spec: &ModelSpec) -> Node {
-    text(about(spec), Type::Help, colors::MUTED, Some(3)).fill()
+    paragraph(about(spec), Type::Help, colors::MUTED).fill()
 }
 
 fn installed_row(model: &Model, spec: &ModelSpec) -> Node {

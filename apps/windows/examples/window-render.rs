@@ -1,5 +1,5 @@
 //! Draws the pages of the window into pictures: `cargo run -p inflect-windows --example
-//! window-render [folder]`. The words are invented.
+//! window-render [folder] [scale]`. A scale of 1 is a screen at 100%. The words are invented.
 
 #[cfg(windows)]
 fn main() {}
@@ -17,9 +17,9 @@ mod sample;
 mod pictures {
     use super::sample::{SampleClock, sample_model};
     use inflect_core::copy::STATUS_NO_SPEECH_MODEL;
-    use inflect_core::{PolishBackend, ProviderId, VocabId, find_provider_preset};
+    use inflect_core::{ModeKind, PolishBackend, ProviderId, VocabId, find_provider_preset};
     use inflect_windows::model_setup::{ModelState, Problem};
-    use inflect_windows::ui::host::Tone;
+    use inflect_windows::ui::host::{Notice, Tone, WindowCommand};
     use inflect_windows::ui::model::{HEARD_FIELD, MEANT_FIELD, Model, Msg, Page, SettingsTab};
     use inflect_windows::ui::modes::{ModeMsg, Tried};
     use inflect_windows::ui::node::lay_out;
@@ -83,6 +83,7 @@ mod pictures {
             || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/onset-windows/window"),
             PathBuf::from,
         );
+        let scale: f32 = std::env::args().nth(2).map_or(Ok(2.0), |it| it.parse())?;
         std::fs::create_dir_all(&folder)?;
         // The size of what is inside the window's own title bar.
         let usual = (1040.0, 668.0);
@@ -93,8 +94,35 @@ mod pictures {
             over: "",
             set,
         };
+        let row_over = format!("entry.{}", sample_model().entries[1].id.as_str());
         let shots = [
-            shot("history", &|_: &mut Model| {}),
+            Shot {
+                over: &row_over,
+                ..shot("history", &|_: &mut Model| {})
+            },
+            shot("history-long", &|m| {
+                let long = "Before the review, list every open question with its owner. ".repeat(9);
+                m.entries[0].final_text = long.clone();
+                m.entries[1].final_text = long;
+                m.entries[2].final_text = "Supercalifragilistic".repeat(12);
+                m.entries[3].final_text =
+                    "Eine Zeile.\nNoch eine Zeile mit Größen.\n日本語の行".to_owned();
+                m.search = "review".to_owned();
+                m.older = true;
+                let app = m.entries[2].app.as_mut().expect("an app");
+                app.app_name = "The Extremely Long Name of a Program That Nobody Can Say".repeat(2);
+                m.host.status = "Shortcut unavailable: another app uses it".to_owned();
+                m.host.tone = Tone::Trouble;
+                m.host.hint = None;
+                m.host.notice = Some(Notice {
+                    words: "Turn on \"Let desktop apps access your microphone\".".to_owned(),
+                    action: Some((
+                        "Open microphone settings".to_owned(),
+                        WindowCommand::OpenMicrophoneSettings,
+                    )),
+                });
+                m.failure = Some(Notice::new("Could not copy the dictation"));
+            }),
             shot("history-said", &|m| m.raw = true),
             shot("history-search-nothing", &|m| {
                 m.search = "umbrella".to_owned();
@@ -115,6 +143,15 @@ mod pictures {
                 m.page = Page::Modes;
                 m.host.models.rewrite = ModelState::Missing(None);
                 m.installed = Some(m.catalog.iter().take(1).cloned().collect());
+            }),
+            shot("modes-long", &|m| {
+                m.page = Page::Modes;
+                let mode = m.host.settings.modes.last_mut().expect("a mode");
+                mode.name = "Letters to the housing office and everyone who works there".repeat(3);
+                mode.kind = ModeKind::Custom {
+                    instructions: "Keep it brief, name the flat and ask for an answer. ".repeat(9),
+                };
+                m.host.settings.mode = mode.id.clone();
             }),
             shot("mode-new", &|m| {
                 m.page = Page::Modes;
@@ -210,23 +247,40 @@ mod pictures {
             }),
             Shot {
                 name: "settings-large-text",
-                size: (720.0, 900.0),
+                size: (760.0, 900.0),
                 text: 1.5,
                 over: "",
                 set: &|m| m.page = Page::Settings,
             },
             Shot {
-                size: (720.0, 900.0),
+                size: (760.0, 900.0),
                 text: 1.5,
                 ..shot("models-large-text", &|m| m.page = Page::Models)
             },
+            shot("vocabulary-long", &|m| {
+                m.page = Page::Vocabulary;
+                m.words[0].term = "Donaudampfschifffahrtsgesellschaft".repeat(4);
+                m.words[1].heard_as = vec!["hugging phase".to_owned(); 30];
+            }),
             Shot {
-                size: (720.0, 480.0),
+                size: (760.0, 1100.0),
+                text: 2.25,
+                ..shot("history-largest-text", &|_| {})
+            },
+            Shot {
+                size: (760.0, 480.0),
+                ..shot("mode-edit-small", &|m| {
+                    m.page = Page::Modes;
+                    m.update(Msg::Mode(ModeMsg::Edit("meeting".into())));
+                })
+            },
+            Shot {
+                size: (760.0, 480.0),
                 ..shot("vocabulary-small", &|m| m.page = Page::Vocabulary)
             },
             Shot {
                 name: "history-small",
-                size: (720.0, 480.0),
+                size: (760.0, 480.0),
                 text: 1.0,
                 over: "",
                 set: &|_| {},
@@ -237,7 +291,7 @@ mod pictures {
                 let mut model = sample_model();
                 (shot.set)(&mut model);
                 let (width, height) = shot.size;
-                let mut canvas = PictureCanvas::new(width, height, 2.0, shot.text);
+                let mut canvas = PictureCanvas::new(width, height, scale, shot.text);
                 let page = lay_out(
                     view(&model, &SampleClock),
                     width,

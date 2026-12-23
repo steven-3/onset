@@ -227,7 +227,7 @@ fn a_key_press_without_a_model_says_where_it_is_or_how_far() {
         ),
         (
             ModelState::NotChosen,
-            BarState::NoModel("Choose a speech model in Settings".to_owned()),
+            BarState::NoModel(MODEL_NOT_CHOSEN.to_owned()),
         ),
     ] {
         let mut p = fresh_pc();

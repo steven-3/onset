@@ -113,7 +113,7 @@ pub enum Msg {
     Copy(HistoryId),
     /// The clipboard has the words of this dictation.
     Copied(HistoryId),
-    CopiedShown,
+    CopiedShown(HistoryId),
     Delete(HistoryId),
     Older,
     /// History has a dictation more, or one fewer.
@@ -363,6 +363,8 @@ impl Model {
                     return Vec::new();
                 }
                 self.page = page;
+                // Words from a password field that were opened are closed again.
+                self.open(Open::Newest);
                 let mut effects = vec![Effect::ToTop(PAGE_SCROLL)];
                 if page == Page::Modes {
                     effects.push(Effect::LoadApps);
@@ -453,12 +455,12 @@ impl Model {
                 _ => Vec::new(),
             },
             Msg::Copied(id) => {
-                self.copied = Some(id);
+                self.copied = Some(id.clone());
                 let shown = Duration::from_millis(duration_ms::CONFIRMATION);
-                vec![Effect::After(shown, Msg::CopiedShown)]
+                vec![Effect::After(shown, Msg::CopiedShown(id))]
             }
-            Msg::CopiedShown => {
-                self.copied = None;
+            Msg::CopiedShown(id) => {
+                self.copied.take_if(|copied| *copied == id);
                 Vec::new()
             }
             Msg::Delete(id) => {
@@ -549,7 +551,7 @@ impl Model {
             Msg::Ask(command) => vec![Effect::Ask(command)],
             Msg::Browse(page) => vec![Effect::Browse(page)],
             Msg::Failed(why) => {
-                self.failure = Some(Notice::new(why));
+                self.not_saved(why);
                 Vec::new()
             }
             Msg::CloseNotice => {

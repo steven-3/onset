@@ -39,7 +39,7 @@ pub fn paint(page: &Layout, dark: bool, live: &dyn Live, on: &mut dyn Canvas) {
     let mut painter = Painter { dark, live, on };
     let mut at = 0;
     while at < page.items.len() {
-        at = painter.item(&page.items, at, 1.0, 1.0);
+        at = painter.item(&page.items, at, 1.0, 0.0);
     }
 }
 
@@ -74,10 +74,14 @@ impl Painter<'_> {
         } else {
             lit
         };
-        if item.shy && lit == 0.0 {
+        let mut alpha = match (item.shy, item.yields) {
+            (true, _) => alpha * lit,
+            (_, true) => alpha * (1.0 - lit),
+            _ => alpha,
+        };
+        if alpha == 0.0 {
             return item.end;
         }
-        let mut alpha = if item.shy { alpha * lit } else { alpha };
         if item.faded {
             alpha *= motion::DISABLED_OPACITY as f32;
         }
@@ -266,6 +270,11 @@ impl Painter<'_> {
                 lines,
             } => {
                 let color = self.ink(*ink, alpha);
+                // In the width they were measured in. A hair less would cut or wrap them.
+                let rect = Rect {
+                    w: item.rect.w,
+                    ..rect
+                };
                 self.on.write(rect, words, *role, *lines, color);
             }
             Content::Icon(icon, ink) => {

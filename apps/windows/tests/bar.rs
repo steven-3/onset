@@ -1,3 +1,4 @@
+use inflect_core::copy::MODEL_NOT_CHOSEN;
 use inflect_core::tokens::{ColorPair, bar, colors};
 use inflect_windows::{
     BarButton, BarState, Levels, PermissionKind, RecordingTrigger, Stage, Theme, draw,
@@ -63,7 +64,7 @@ fn only_a_state_with_something_to_do_has_a_button_at_display_scale() {
         }
         for state in [
             held(3, Levels::default()),
-            BarState::NoModel("Choose a speech model in Settings".to_owned()),
+            BarState::NoModel(MODEL_NOT_CHOSEN.to_owned()),
             BarState::Working(Stage::Rewriting),
             BarState::Copied,
         ] {

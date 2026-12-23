@@ -1,6 +1,7 @@
 //! What the pages change through the engine: modes, app styles, words, models and services. Each
 //! is made on the window's worker thread, one after the other.
 
+use crate::settings_menu::changing_settings;
 use inflect_core::{
     AppStyles, Mode, ModeId, ModelId, ModelKind, ProviderConfig, ProviderId, ProviderKind, Result,
     SecretRef, Settings, Style, StyleRule, VocabEntry, VocabId,
@@ -61,12 +62,17 @@ pub fn apply(engine: &Engine, edit: Edit) -> Result<()> {
         }
         Edit::SaveMode(mut mode) if mode.id.as_str().is_empty() => {
             mode.id = ModeId::new(new_mode_id());
+            let _changing = changing_settings();
             engine.create_mode(mode)?;
         }
         Edit::SaveMode(mode) => {
+            let _changing = changing_settings();
             engine.update_mode(mode)?;
         }
-        Edit::DeleteMode(id) => engine.delete_mode(&id)?,
+        Edit::DeleteMode(id) => {
+            let _changing = changing_settings();
+            engine.delete_mode(&id)?;
+        }
         Edit::SetStyle { rule, style } => change_rules(engine, |rules| {
             if let Some(rule) = rules.iter_mut().find(|it| it.id == rule) {
                 rule.enabled = style.is_some();
@@ -110,10 +116,13 @@ pub fn apply(engine: &Engine, edit: Edit) -> Result<()> {
             if let Some(key_ref) = &key_ref {
                 engine.set_provider_api_key(key_ref, &key.0)?;
             }
-            let saved = if is_known {
-                engine.update_provider(config)
-            } else {
-                engine.create_provider(config)
+            let saved = {
+                let _changing = changing_settings();
+                if is_known {
+                    engine.update_provider(config)
+                } else {
+                    engine.create_provider(config)
+                }
             };
             if let (Err(_), Some(key_ref), false) = (&saved, &key_ref, is_known) {
                 let _ = engine.delete_provider_api_key(key_ref);
@@ -129,6 +138,7 @@ pub fn apply(engine: &Engine, edit: Edit) -> Result<()> {
             {
                 engine.delete_provider_api_key(key_ref)?;
             }
+            let _changing = changing_settings();
             engine.delete_provider(&id)?;
         }
     }
@@ -136,6 +146,7 @@ pub fn apply(engine: &Engine, edit: Edit) -> Result<()> {
 }
 
 fn change_settings(engine: &Engine, change: impl FnOnce(&mut Settings)) -> Result<()> {
+    let _changing = changing_settings();
     let mut settings = engine.settings();
     change(&mut settings);
     engine.update_settings(settings)
@@ -189,6 +200,7 @@ mod tests {
     // 3. Choosing the model that rewrites here takes modes off it, or leaves two chosen.
     // 4. A service that is disconnected leaves a mode on it.
     // 5. An API key shows in a log.
+    // 6. A change made in the tray menu undoes one that the window makes at the same moment.
 
     fn with_engine(test: impl FnOnce(&Engine)) {
         static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -327,6 +339,36 @@ mod tests {
             let settings = engine.settings();
             assert!(settings.providers.is_empty());
             assert_eq!(settings.modes.last().unwrap().polish, PolishBackend::Rules);
+        });
+    }
+
+    #[test]
+    fn a_change_in_the_menu_and_one_in_the_window_both_stay() {
+        use crate::settings_menu::{SettingChange, apply_setting_change};
+        use inflect_core::SettingValue;
+        with_engine(|engine| {
+            let before = engine.settings().modes.len();
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    for at in 0..12 {
+                        let change = SettingChange {
+                            id: "sounds",
+                            value: SettingValue::Bool(at % 2 == 0),
+                        };
+                        apply_setting_change(engine, &change, false).unwrap();
+                    }
+                });
+                for at in 0..8 {
+                    let id = format!("app-{at}.exe");
+                    let name = id.clone();
+                    apply(engine, Edit::AddApp { app: id, name }).unwrap();
+                }
+            });
+            let settings = engine.settings();
+            let rules = settings.app_styles.rules();
+            assert_eq!(rules.iter().filter(|rule| !rule.built_in).count(), 8);
+            assert!(!settings.sounds);
+            assert_eq!(settings.modes.len(), before);
         });
     }
 

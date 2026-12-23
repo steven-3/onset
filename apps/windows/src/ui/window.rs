@@ -16,7 +16,7 @@ use super::node::{Act, Content, Field, Layout, MenuLine, Paper, lay_out};
 use super::paint::paint;
 use super::place::{Area, Place, on_screen};
 use super::system::{Look, WindowsClock, allow_dark_menus, choose, dress, wheel_lines, work_area};
-use super::text_field::{FieldLook, TextField, WM_FIELD_KEY, colorref};
+use super::text_field::{FieldLook, TextField, WM_FIELD_KEY, colorref, is_held};
 use super::work::{Job, Worker};
 use crate::observer::{QueuedEvent, UiMailbox};
 use crate::presenter::AppEvent;
@@ -29,6 +29,7 @@ use inflect_core::tokens::{colors, layout};
 use inflect_engine::Engine;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -64,6 +65,9 @@ const PLACE_FILE: &str = "window.json";
 /// Something waits in the inbox.
 const WM_MAIL: u32 = WM_APP + 40;
 
+/// The window has a fault and closes, once nothing is in the middle of anything.
+const WM_BROKEN: u32 = WM_APP + 42;
+
 /// The number of the icon in the resources of Onset.exe, which `build.rs` puts there.
 const EXE_ICON: usize = 1;
 
@@ -72,6 +76,8 @@ const FRAME_TIMER: usize = 1;
 const FIRST_AFTER_TIMER: usize = 2;
 const FRAME_MS: u32 = 16;
 
+const WINDOW_FAILED: &str = "Could not open the window";
+const WINDOW_BROKE: &str = "The window had a problem and closed. Dictation still works.";
 const COPY_FAILED: &str = "Could not copy the dictation";
 const PAGE_FAILED: &str = "Could not open the web page";
 
@@ -109,6 +115,8 @@ enum Mail {
     Front,
     Close,
     Access(ActionRequest),
+    #[cfg(test)]
+    Fault,
 }
 
 #[derive(Default)]
@@ -160,13 +168,18 @@ impl WindowHandle {
         thread::Builder::new()
             .name("inflect-window".to_owned())
             .spawn(move || {
-                if let Err(err) = run(&mine, &outside, host) {
-                    outside.log(&format!("Could not open the window: {err}"));
-                    outside.tell(AppEvent::ActionError(
-                        "Could not open the window".to_owned(),
-                    ));
-                }
+                // The tray and the dictations go on without the window.
+                let ran = catch_unwind(AssertUnwindSafe(|| run(&mine, &outside, host)));
                 mine.close();
+                let why = match ran {
+                    Ok(Ok(End::Closed)) => return,
+                    Ok(Ok(End::Broken)) | Err(_) => WINDOW_BROKE,
+                    Ok(Err(err)) => {
+                        outside.log(&format!("{WINDOW_FAILED}: {err}"));
+                        WINDOW_FAILED
+                    }
+                };
+                outside.tell(AppEvent::ActionError(why.to_owned()));
             })?;
         Ok(Self(inbox))
     }
@@ -192,7 +205,13 @@ impl Drop for WindowHandle {
     }
 }
 
-fn run(inbox: &Arc<Inbox>, outside: &Outside, host: HostState) -> windows::core::Result<()> {
+/// How the window went.
+enum End {
+    Closed,
+    Broken,
+}
+
+fn run(inbox: &Arc<Inbox>, outside: &Outside, host: HostState) -> windows::core::Result<End> {
     // SAFETY: This thread's own apartment, left again below, after everything made in it is gone.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
     let ran = run_in_apartment(inbox, outside, host);
@@ -205,13 +224,42 @@ fn run_in_apartment(
     inbox: &Arc<Inbox>,
     outside: &Outside,
     host: HostState,
-) -> windows::core::Result<()> {
+) -> windows::core::Result<End> {
     allow_dark_menus();
     let place_file = outside.place_file();
     let last = place_file.as_deref().and_then(Place::load);
     let work = work_area(last.map(|last| (last.x, last.y)));
     let shared = Shared::default();
     let hwnd = create(&shared, work)?;
+    let ran = catch_unwind(AssertUnwindSafe(|| {
+        stay_open(&shared, hwnd, inbox, outside, host, place_file, last, work)
+    }));
+    // It uses `shared`, so it cannot outlive it.
+    if !shared.gone.get() {
+        shared.close(hwnd);
+    }
+    match ran {
+        Ok(ran) => ran?,
+        Err(_) => return Ok(End::Broken),
+    }
+    Ok(if shared.broken.get() {
+        End::Broken
+    } else {
+        End::Closed
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stay_open(
+    shared: &Shared,
+    hwnd: HWND,
+    inbox: &Arc<Inbox>,
+    outside: &Outside,
+    host: HostState,
+    place_file: Option<PathBuf>,
+    last: Option<Place>,
+    work: Area,
+) -> windows::core::Result<()> {
     // SAFETY: Our own window.
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
     let place = on_screen(last, work, scale);
@@ -265,7 +313,7 @@ fn run_in_apartment(
     shared.inbox.replace(Some(Arc::clone(inbox)));
 
     let mut msg = MSG::default();
-    // SAFETY: The message loop of this thread. `shared` outlives the window.
+    // SAFETY: The message loop of this thread.
     unsafe {
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             TranslateMessage(&msg);
@@ -370,6 +418,10 @@ struct Shared {
     events: RefCell<VecDeque<Event>>,
     /// The paper and the two inks of a text field.
     field: Cell<Option<(isize, u32, u32)>>,
+    /// A fault left the page half done. Nothing is asked of it any more.
+    broken: Cell<bool>,
+    /// Windows has taken the window down.
+    gone: Cell<bool>,
 }
 
 impl Shared {
@@ -443,14 +495,24 @@ impl Shared {
     }
 
     fn close(&self, hwnd: HWND) {
-        if let Some(inbox) = self.inbox.borrow_mut().take() {
+        let inbox = self.inbox.try_borrow_mut();
+        if let Some(inbox) = inbox.ok().and_then(|mut it| it.take()) {
             inbox.close();
         }
         // The text fields go before the window they are in.
-        drop(self.page.take());
-        drop(self.adapter.take());
+        let page = self.page.try_borrow_mut().ok().and_then(|mut it| it.take());
+        drop(page);
+        let adapter = self.adapter.try_borrow_mut();
+        let adapter = adapter.ok().and_then(|mut it| it.take());
+        drop(adapter);
         // SAFETY: Our own window.
         unsafe { DestroyWindow(hwnd) };
+    }
+
+    fn end(&self) {
+        self.gone.set(true);
+        // SAFETY: Ends the message loop of this thread.
+        unsafe { PostQuitMessage(0) };
     }
 
     fn paint(&self, hwnd: HWND) {
@@ -523,9 +585,36 @@ fn both(l: LPARAM) -> (i32, i32) {
     (i32::from(l as i16), i32::from((l >> 16) as i16))
 }
 
+/// A panic that leaves a window procedure ends the process, and the dictation with it. Here it ends
+/// the window alone.
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    // SAFETY, for the whole procedure: `Shared` is given when the window is created and outlives
-    // it. Every other call is about this window or about a message that Windows gave.
+    // SAFETY: `Shared` is given when the window is created and outlives it.
+    let shared = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Shared).as_ref() };
+    if let Some(shared) = shared.filter(|shared| shared.broken.get()) {
+        match msg {
+            WM_BROKEN => shared.close(hwnd),
+            WM_DESTROY => shared.end(),
+            // SAFETY: Windows' own answer.
+            _ => return unsafe { DefWindowProcW(hwnd, msg, w, l) },
+        }
+        return 0;
+    }
+    match catch_unwind(AssertUnwindSafe(|| answer(hwnd, msg, w, l, shared))) {
+        Ok(result) => result,
+        Err(_) => {
+            if let Some(shared) = shared {
+                shared.broken.set(true);
+            }
+            // SAFETY: Our own window. The page may still be in the middle of something further up.
+            unsafe { PostMessageW(hwnd, WM_BROKEN, 0, 0) };
+            0
+        }
+    }
+}
+
+fn answer(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, shared: Option<&Shared>) -> LRESULT {
+    // SAFETY, for the whole function: every call is about this window or about a message that
+    // Windows gave.
     let otherwise = || unsafe { DefWindowProcW(hwnd, msg, w, l) };
     if msg == WM_NCCREATE {
         unsafe {
@@ -534,7 +623,6 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
         }
         return otherwise();
     }
-    let shared = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Shared).as_ref() };
     let Some(shared) = shared else {
         return otherwise();
     };
@@ -576,7 +664,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             return brush;
         }
         WM_DESTROY => {
-            unsafe { PostQuitMessage(0) };
+            shared.end();
             return 0;
         }
         WM_MAIL => loop {
@@ -629,6 +717,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             EN_CHANGE => Event::Typed(l as HWND),
             _ => return 0,
         },
+        // A key that is still down must not press what it has just brought up, such as the button
+        // that deletes.
+        WM_KEYDOWN if matches!(w as u16, VK_RETURN | VK_SPACE) && is_held(l) => return 0,
         WM_KEYDOWN => Event::Key(w as u16),
         WM_FIELD_KEY => Event::FieldKey(w as u16),
         WM_MOUSEMOVE => {
@@ -769,6 +860,8 @@ impl Page {
                 }
             }
             Event::Mail(Mail::Access(request)) => self.access(&request, &mut after),
+            #[cfg(test)]
+            Event::Mail(Mail::Fault) => panic!("a fault made by a test"),
             Event::Mail(Mail::Close) | Event::Close => {
                 self.save_place();
                 after.close = true;
@@ -891,7 +984,26 @@ impl Page {
         self.lay_out();
         if let Some(id) = focus {
             self.focus_on(Some(id.to_owned()), true);
+        } else if is_sheet_open(&self.layout) {
+            self.focus_in_sheet();
         }
+    }
+
+    /// The keyboard and a screen reader start in a sheet that has opened. The first part of a
+    /// question is its Cancel.
+    fn focus_in_sheet(&mut self) {
+        let focus = self.focus.as_deref();
+        if self
+            .layout
+            .reachable()
+            .any(|item| item.enabled && !item.id.is_empty() && Some(item.id.as_str()) == focus)
+        {
+            return;
+        }
+        let first = self.layout.next_focus(None, false);
+        let first = first.map(|item| item.id.clone());
+        let shows = self.motion.ring.is_some();
+        self.focus_on(first, shows);
     }
 
     fn carry_out(&mut self, effect: Effect) {
@@ -1502,4 +1614,96 @@ fn client_size(hwnd: HWND) -> (u32, u32) {
     // SAFETY: Our own window.
     unsafe { GetClientRect(hwnd, &mut inside) };
     (inside.right.max(1) as u32, inside.bottom.max(1) as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::model::Page as Shown;
+    use super::super::modes::ModeMsg;
+    use super::super::tests::{host, ready};
+    use super::*;
+    use std::time::Duration;
+    use windows_sys::Win32::System::Threading::{
+        GR_GDIOBJECTS, GR_USEROBJECTS, GetCurrentProcess, GetGuiResources,
+    };
+
+    // Failure modes covered:
+    // 1. A fault while a page is laid out or drawn ends Onset, and the dictation with it.
+    // 2. After a fault the tray thinks the window is still open, so it never opens again.
+    // 3. Every time the window opens it keeps fonts, brushes, bitmaps or windows.
+
+    fn open() -> (WindowHandle, Arc<UiMailbox>) {
+        let mailbox = Arc::new(UiMailbox::new());
+        let outside = Outside {
+            engine: None,
+            mailbox: Arc::clone(&mailbox),
+            origin: Instant::now(),
+            dictating: Arc::default(),
+            logs_dir: Some(std::env::temp_dir()),
+        };
+        (
+            WindowHandle::open(outside, host(&ready())).unwrap(),
+            mailbox,
+        )
+    }
+
+    fn until(what: &str, done: impl Fn() -> bool) {
+        let start = Instant::now();
+        while !done() {
+            assert!(start.elapsed() < Duration::from_secs(60), "never: {what}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn is_up(window: &WindowHandle) -> bool {
+        let waiting = window.0.lock();
+        waiting.hwnd != 0 && waiting.mails.is_empty()
+    }
+
+    #[test]
+    fn a_fault_closes_the_window_alone_and_it_opens_again() {
+        let (window, mailbox) = open();
+        until("open", || is_up(&window));
+        assert!(window.0.send(Mail::Fault));
+        until("closed", || !window.is_open());
+        let mut events = VecDeque::new();
+        until("told", || !mailbox.is_empty());
+        mailbox.drain_into(&mut events);
+        let told = events.iter().any(
+            |it| matches!(&it.event, AppEvent::ActionError(why) if why.as_str() == WINDOW_BROKE),
+        );
+        assert!(told);
+
+        let (window, _) = open();
+        until("open again", || is_up(&window));
+        assert!(window.is_open());
+    }
+
+    #[test]
+    fn a_window_that_was_closed_leaves_nothing_behind() {
+        let held = || {
+            // SAFETY: Counts what this process holds.
+            unsafe {
+                let process = GetCurrentProcess();
+                GetGuiResources(process, GR_GDIOBJECTS) + GetGuiResources(process, GR_USEROBJECTS)
+            }
+        };
+        let visit = || {
+            let (window, _) = open();
+            for page in Shown::ALL {
+                window.send(Msg::Go(page));
+            }
+            window.send(Msg::Mode(ModeMsg::New));
+            until("all pages", || is_up(&window));
+            let inbox = Arc::clone(&window.0);
+            drop(window);
+            until("closed", || inbox.lock().closed);
+        };
+        // The first ones load fonts and libraries that stay.
+        (0..3).for_each(|_| visit());
+        let before = held();
+        (0..12).for_each(|_| visit());
+        let after = held();
+        assert!(after <= before + 6, "{before} before, {after} after");
+    }
 }

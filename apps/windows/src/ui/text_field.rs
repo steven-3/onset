@@ -253,6 +253,11 @@ impl Drop for TextField {
     }
 }
 
+/// Whether this `WM_KEYDOWN` repeats one, because the key is still down.
+pub fn is_held(l: LPARAM) -> bool {
+    l & (1 << 30) != 0
+}
+
 unsafe extern "system" fn field_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     // SAFETY: `extra` is set right after the control is made and cleared before it is freed.
     let extra = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Extra).as_ref() };
@@ -262,6 +267,7 @@ unsafe extern "system" fn field_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
     let key = w as u16;
     match msg {
         WM_KEYDOWN | WM_CHAR if extra.area && key == VK_RETURN => {}
+        WM_KEYDOWN if key == VK_RETURN && is_held(l) => return 0,
         WM_KEYDOWN if matches!(key, VK_TAB | VK_RETURN | VK_ESCAPE) => {
             // SAFETY: Asks our own window.
             unsafe { SendMessageW(GetParent(hwnd), WM_FIELD_KEY, w, 0) };

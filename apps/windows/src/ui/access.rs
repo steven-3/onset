@@ -4,13 +4,15 @@
 use super::canvas::Rect;
 use super::node::{Act, Item, Layout, Role, Says};
 use accesskit::{
-    Action, ActionHandler, ActionRequest, ActivationHandler, HasPopup, Node, NodeId, Toggled,
+    Action, ActionHandler, ActionRequest, ActivationHandler, HasPopup, Live, Node, NodeId, Toggled,
     TreeId, TreeInfo, TreeUpdate,
 };
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 const WINDOW: NodeId = NodeId(0);
+/// An open sheet, around everything in it.
+const SHEET: NodeId = NodeId(1);
 
 /// Every part something is said about, each with the same number from one page to the next. A
 /// part without an id is known by its words, and by how many before it have the same ones.
@@ -28,7 +30,7 @@ fn spoken(page: &Layout) -> impl Iterator<Item = (NodeId, &Item, &Says)> {
         let before = seen.entry(hasher.finish()).or_default();
         before.hash(&mut hasher);
         *before += 1;
-        Some((NodeId(hasher.finish().max(1)), item, says))
+        Some((NodeId(hasher.finish().max(2)), item, says))
     })
 }
 
@@ -91,6 +93,9 @@ pub fn tree(page: &Layout, focus: Option<&str>, scale: f32) -> TreeUpdate {
                 node.add_action(Action::Focus);
             }
         }
+        if says.at_once {
+            node.set_live(Live::Polite);
+        }
         node.add_action(Action::ScrollIntoView);
         if !item.enabled {
             node.set_disabled();
@@ -104,6 +109,18 @@ pub fn tree(page: &Layout, focus: Option<&str>, scale: f32) -> TreeUpdate {
     }
     let mut window = Node::new(accesskit::Role::Window);
     window.set_label("Onset");
+    if let Some(sheet) = page.reachable().next().filter(|item| item.modal) {
+        let title = page.reachable().filter_map(|item| item.says.as_ref());
+        let title = title
+            .filter(|says| says.role == Role::Title)
+            .map(|says| says.name.as_str());
+        let mut node = Node::new(accesskit::Role::Dialog);
+        node.set_label(title.collect::<String>());
+        node.set_modal();
+        node.set_bounds(bounds(sheet.rect, scale));
+        node.set_children(std::mem::replace(&mut children, vec![SHEET]));
+        nodes.push((SHEET, node));
+    }
     window.set_children(children);
     nodes.push((WINDOW, window));
     TreeUpdate {
@@ -159,6 +176,7 @@ mod tests {
     // 1. A part loses its number when the page above it changes, so Narrator loses its place.
     // 2. Two parts with the same words get one number.
     // 3. A request from Narrator goes to another part, or to one behind an open sheet.
+    // 5. Narrator does not say that a sheet has opened, and what it is.
     // 4. The part with the focus is not the one Narrator is told about.
 
     fn number(page: &Layout, id: &str) -> NodeId {
@@ -208,6 +226,11 @@ mod tests {
         model.update(Msg::Fix(model.entries[0].id.clone()));
         let page = shown(&model);
         assert!(target(&page, &settings).is_none());
-        assert_eq!(tree(&page, None, 1.0).focus, WINDOW);
+        let read = tree(&page, None, 1.0);
+        assert_eq!(read.focus, WINDOW);
+        let node = |id| &read.nodes.iter().find(|(it, _)| *it == id).unwrap().1;
+        assert_eq!(node(WINDOW).children(), [SHEET]);
+        assert_eq!(node(SHEET).label(), Some("Fix a word"));
+        assert_eq!(node(SHEET).children().len(), read.nodes.len() - 2);
     }
 }

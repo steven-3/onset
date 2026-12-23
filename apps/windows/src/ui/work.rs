@@ -17,9 +17,13 @@ use inflect_engine::{ConnectionVerdict, Engine, HistoryQuery};
 use inflect_platform::windows::open_apps;
 use std::collections::VecDeque;
 use std::io;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+
+const FAULT: &str = "Something went wrong. Try again.";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Job {
@@ -68,7 +72,15 @@ impl Worker {
         let answer: Answer = Arc::new(answer);
         thread::Builder::new()
             .name("inflect-window-work".to_owned())
-            .spawn(move || run(engine.as_ref(), &asked, &answer))?;
+            .spawn(move || {
+                // SAFETY: This thread's own apartment, for the shell's icons.
+                let entered = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+                run(engine.as_ref(), &asked, &answer);
+                if entered {
+                    // SAFETY: Pairs with the call above. Nothing made in the apartment is left.
+                    unsafe { CoUninitialize() };
+                }
+            })?;
         Ok(Self(jobs))
     }
 
@@ -96,7 +108,9 @@ fn run(engine: Option<&Engine>, asked: &Receiver<Job>, answer: &Answer) {
         if is_history(&job) && waiting.iter().any(is_history) {
             continue;
         }
-        if let Some(msg) = work(engine, job, answer) {
+        // A fault in one job must not leave the pages without an answer to all later ones.
+        let done = catch_unwind(AssertUnwindSafe(|| work(engine, job, answer)));
+        if let Some(msg) = done.unwrap_or_else(|_| Some(Msg::Failed(FAULT.to_owned()))) {
             answer(msg);
         }
     }

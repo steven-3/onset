@@ -288,7 +288,7 @@ pub const MODEL_REWRITE_CONNECTING: &str = "Getting the rewriting model…";
 pub const MODEL_REWRITE_CHECKING: &str = "Checking the rewriting model…";
 pub const MODEL_SPEECH_QUEUED: &str = "The speech model is next";
 pub const MODEL_REWRITE_QUEUED: &str = "The rewriting model is next";
-pub const MODEL_NOT_CHOSEN: &str = "Choose a speech model in Settings";
+pub const MODEL_NOT_CHOSEN: &str = "Choose a speech model on the Models page";
 
 /// A file size as people read it: `528 MB`, `1.1 GB`.
 pub fn size_label(bytes: u64) -> String {

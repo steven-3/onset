@@ -10,6 +10,7 @@ use inflect_core::{
 };
 use inflect_engine::Engine;
 use std::ops::RangeInclusive;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 pub const MODE_SUBMENU_LABEL: &str = "Mode";
 
@@ -353,6 +354,13 @@ impl RunningSettings for Engine {
     }
 }
 
+/// Held from reading the running settings until they are written back. The tray's thread and the
+/// window's both change them, and the later one must not write back what the other has replaced.
+pub(crate) fn changing_settings() -> MutexGuard<'static, ()> {
+    static CHANGING: Mutex<()> = Mutex::new(());
+    CHANGING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Makes `change`, and only that, to the running settings and returns them. Settings another
 /// process wrote to the file are not taken up: a new shortcut or speech model must not reach the
 /// engine because the user chose a mode. During a dictation it touches nothing and returns `None`.
@@ -364,6 +372,7 @@ pub fn apply_setting_change(
     if session_in_progress {
         return Ok(None);
     }
+    let _changing = changing_settings();
     let mut settings = running.current();
     if let (MODE_ID, SettingValue::ListItem(Some(id))) = (change.id, &change.value) {
         // `set_setting` also finds built-in modes the list does not hold.

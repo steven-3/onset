@@ -5,7 +5,7 @@ use super::frame::{Clock, SHEET_SCROLL, notices, problem};
 use super::icons::Icon;
 use super::kit::{
     self, Kind, button, empty_page, field, group, icon, labelled, more_button, page, paragraph,
-    picture, sheet_buttons, text, words,
+    picture, row_button, sheet_buttons, text, words,
 };
 use super::model::{
     Fix, HEARD_FIELD, MEANT_FIELD, Model, Msg, PAGE_SCROLL, Past, SEARCH_FIELD, SettingsTab,
@@ -149,8 +149,7 @@ fn row(model: &Model, entry: &HistoryEntry, clock: &dyn Clock) -> Node {
         Node::column(vec![shown, words(&origin, Type::Help, ink)])
             .fill()
             .gap(space::UNIT),
-        // On the line of the first words, which are set larger.
-        Node::row(vec![words(&time, Type::Help, colors::MUTED)]).min_height(Type::Words.line()),
+        at_the_right(model, entry, &time, open),
     ])
     .id(format!("entry.{id}"))
     .align(Align::Start)
@@ -173,12 +172,7 @@ fn row(model: &Model, entry: &HistoryEntry, clock: &dyn Clock) -> Node {
         return head.paper(Paper::Row).context(menu);
     }
 
-    let copied = model.copied.as_ref() == Some(&entry.id);
-    let (symbol, label) = if copied {
-        (Icon::Check, COPIED)
-    } else {
-        (Icon::Copy, COPY)
-    };
+    let (symbol, label) = copy_words(model, entry);
     let mut buttons = vec![
         button(
             format!("copy.{id}"),
@@ -208,10 +202,10 @@ fn row(model: &Model, entry: &HistoryEntry, clock: &dyn Clock) -> Node {
             .says(Says::new(Role::Button, HISTORY_RAW).on(model.raw)),
         );
     }
-    buttons.push(Node::space(Len::Fill, Len::Fit));
-    buttons.push(more_button(format!("more.{id}"), MORE, menu.clone()));
+    let buttons = Node::row(buttons).wraps().fill().gap(space::SMALL);
+    let more = more_button(format!("more.{id}"), MORE, menu.clone());
 
-    let mut under = vec![Node::row(buttons).fill().gap(space::SMALL)];
+    let mut under = vec![Node::row(vec![buttons, more]).fill().gap(space::SMALL)];
     if model.raw {
         let mut said = vec![
             paragraph(&entry.raw_text, Type::Words, colors::SECONDARY).says(Says::new(
@@ -238,6 +232,30 @@ fn row(model: &Model, entry: &HistoryEntry, clock: &dyn Clock) -> Node {
         bottom: space::GAP + space::OPTICAL,
     });
     Node::column(vec![head, under]).context(menu)
+}
+
+fn copy_words(model: &Model, entry: &HistoryEntry) -> (Icon, &'static str) {
+    if model.copied.as_ref() == Some(&entry.id) {
+        (Icon::Check, COPIED)
+    } else {
+        (Icon::Copy, COPY)
+    }
+}
+
+/// The time, on the line of the first words, which are set larger. In a closed row a copy symbol
+/// takes its place under the pointer.
+fn at_the_right(model: &Model, entry: &HistoryEntry, time: &str, open: bool) -> Node {
+    let line = words("", Type::Words, colors::MUTED);
+    let time = words(time, Type::Help, colors::MUTED);
+    let layers = if open {
+        vec![line, time]
+    } else {
+        let (symbol, label) = copy_words(model, entry);
+        let id = format!("copy.{}", entry.id.as_str());
+        let copy = row_button(id, symbol, label, Msg::Copy(entry.id.clone()));
+        vec![line, time.yields(), copy.enabled(!model.host.dictating)]
+    };
+    Node::over(layers).align(Align::Right)
 }
 
 /// What the line under the words says, and whether they never reached their app.

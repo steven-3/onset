@@ -232,7 +232,7 @@ enum DesignTokens {
         static let thumb: CGFloat = 18
         static let progress: CGFloat = 5
         static let icon: CGFloat = 16
-        static let windowMinWidth: CGFloat = 720
+        static let windowMinWidth: CGFloat = 760
         static let windowMinHeight: CGFloat = 480
         static let sheet: CGFloat = 480
         static let textArea: CGFloat = 112

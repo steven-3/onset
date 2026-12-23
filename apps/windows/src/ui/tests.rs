@@ -1,14 +1,16 @@
 //! The pages, from the model to the places on the window. No screen, no font and no Windows.
 
-use super::canvas::{Measure, Rect, Type};
+use super::canvas::{Canvas, Color, Measure, Picture, Rect, Type};
 use super::edit::{Edit, Secret};
 use super::host::{HostState, Notice, Tone, WindowCommand};
+use super::icons::Icon;
 use super::model::{
     Effect, HEARD_FIELD, HISTORY_STEP, MEANT_FIELD, Model, Msg, PAGE_SCROLL, Page, SEARCH_FIELD,
     SettingsTab,
 };
 use super::modes::{INSTRUCTIONS_FIELD, ModeMsg, NAME_FIELD, TRY_FIELD, Tried};
 use super::node::{Act, Content, Item, Layout, Len, Node, Paper, lay_out};
+use super::paint::{Still, paint};
 use super::services::{KEY_FIELD, MODEL_FIELD, ServiceMsg, URL_FIELD, Verdict};
 use super::vocabulary::{HEARD_AS_FIELD, SPELLING_FIELD, WORD_SEARCH_FIELD, WordMsg};
 use super::{Clock, settings, view};
@@ -16,7 +18,8 @@ use crate::model_setup::{ModelRole, ModelState, ModelStates, Problem};
 use crate::settings_menu::{MenuLists, MenuSettings, SettingChange};
 use crate::tray_model::{TrayCommand, TrayStatusContext};
 use crate::update_model::UpdateState;
-use inflect_core::copy::{COPIED, HISTORY_FIX_NOT_FOUND, HISTORY_HIDDEN};
+use inflect_core::copy::{COPIED, HISTORY_FIX_NOT_FOUND, HISTORY_HIDDEN, HISTORY_RAW};
+use inflect_core::tokens::layout;
 use inflect_core::{
     AppContext, AppStyles, EngineStatus, HistoryEntry, HistoryId, HistoryStatus, Mode, ModeId,
     ModeKind, ModelId, ModelKind, PolishBackend, ProviderConfig, ProviderId, ProviderKind,
@@ -46,13 +49,17 @@ use std::collections::HashMap;
 // 15. A press on a row's own button also presses the row, or the row hides its buttons from the
 //     keyboard.
 // 16. A key is drawn or read out.
+// 17. In a small window, with large text or with long words, a part sticks out of what it is in,
+//     or a button's words are cut.
+// 18. On a screen between two whole scales, words are drawn in a width that cuts them.
+// 19. Words from a password field are still open after a look at another page.
 
-/// Every letter is 7 wide.
-struct Letters;
+/// Every letter is this wide.
+struct Letters(f32);
 
 impl Measure for Letters {
     fn words(&mut self, words: &str, role: Type, width: f32, lines: Option<u32>) -> (f32, f32) {
-        let whole = words.chars().count() as f32 * 7.0;
+        let whole = words.chars().count() as f32 * self.0;
         let needed = (whole / width).ceil().max(1.0);
         let shown = lines.map_or(needed, |most| needed.min(most as f32));
         (whole.min(width), shown * role.line())
@@ -82,7 +89,7 @@ impl Clock for Utc {
     }
 }
 
-fn ready() -> TrayStatusContext {
+pub(super) fn ready() -> TrayStatusContext {
     TrayStatusContext {
         engine_available: true,
         starting: false,
@@ -107,7 +114,7 @@ fn ready() -> TrayStatusContext {
     }
 }
 
-fn host(ctx: &TrayStatusContext) -> HostState {
+pub(super) fn host(ctx: &TrayStatusContext) -> HostState {
     HostState::new(
         ctx,
         "Right Ctrl",
@@ -151,7 +158,13 @@ pub(super) fn with_history(entries: Vec<HistoryEntry>) -> Model {
 
 fn shown_at(model: &Model, height: f32, scrolled: f32) -> Layout {
     let offsets = HashMap::from([(PAGE_SCROLL.to_owned(), scrolled)]);
-    lay_out(view(model, &Utc), 1040.0, height, &offsets, &mut Letters)
+    lay_out(
+        view(model, &Utc),
+        1040.0,
+        height,
+        &offsets,
+        &mut Letters(7.0),
+    )
 }
 
 pub(super) fn shown(model: &Model) -> Layout {
@@ -205,7 +218,7 @@ fn what_is_left_goes_to_the_part_that_fills() {
     .gap(5.0)
     .pad(10.0, 0.0)
     .fill();
-    let page = lay_out(row, 200.0, 40.0, &HashMap::new(), &mut Letters);
+    let page = lay_out(row, 200.0, 40.0, &HashMap::new(), &mut Letters(7.0));
     let rect = |id| page.item(id).unwrap().rect;
     assert_eq!(rect("first"), Rect::new(10.0, 15.0, 30.0, 10.0));
     assert_eq!(rect("middle"), Rect::new(45.0, 10.0, 90.0, 20.0));
@@ -300,7 +313,7 @@ fn a_setting_that_is_added_shows_up_with_its_own_words() {
         .clone();
     added.label = "Made for this test";
     let groups = Node::column(settings::groups(&model, &[added])).fill();
-    let page = lay_out(groups, 800.0, 600.0, &HashMap::new(), &mut Letters);
+    let page = lay_out(groups, 800.0, 600.0, &HashMap::new(), &mut Letters(7.0));
     assert!(all_words(&page).contains("Made for this test"));
     assert_eq!(control(&page, "smart_formatting").len(), 1);
 }
@@ -939,20 +952,19 @@ fn nothing_of_the_engine_s_changes_during_a_dictation() {
     }
 }
 
-#[test]
-fn every_part_that_does_something_has_an_id_and_a_name() {
-    let mut model = furnished();
+/// Shows every page and most sheets, one after the other.
+fn every_page(mut model: Model, mut look: impl FnMut(&Model)) {
     model.update(Msg::History {
         search: String::new(),
         entries: Some(vec![entry(NOW, "one"), entry(NOW - DAY, "two")]),
     });
-    let mut pages = vec![shown(&model)];
+    look(&model);
     model.update(Msg::Fix(model.entries[0].id.clone()));
-    pages.push(shown(&model));
+    look(&model);
     model.update(Msg::CloseSheet);
     for tab in SettingsTab::ALL {
         model.update(Msg::Tab(tab));
-        pages.push(shown(&model));
+        look(&model);
     }
     for (page, sheets) in [
         (
@@ -966,14 +978,19 @@ fn every_part_that_does_something_has_an_id_and_a_name() {
         (Page::Models, &["service.ollama"]),
     ] {
         model.update(Msg::Go(page));
-        pages.push(shown(&model));
+        look(&model);
         for id in sheets {
             press(&mut model, id);
-            pages.push(shown(&model));
+            look(&model);
             model.update(Msg::CloseSheet);
         }
     }
-    for page in &pages {
+}
+
+#[test]
+fn every_part_that_does_something_has_an_id_and_a_name() {
+    every_page(furnished(), |model| {
+        let page = shown(model);
         let mut ids = Vec::new();
         for item in page.items.iter().filter(|item| item.act.is_some()) {
             assert!(!item.id.is_empty(), "{:?}", item.paper);
@@ -990,5 +1007,130 @@ fn every_part_that_does_something_has_an_id_and_a_name() {
         assert_eq!(ids.len(), count, "two parts have one id");
         let main = page.reachable().filter(|item| item.paper == Paper::Main);
         assert!(main.count() <= 1, "more than one main button");
+    });
+}
+
+#[test]
+fn nothing_sticks_out_and_no_button_is_cut_in_the_smallest_window() {
+    // The letters of Segoe UI at 100% and at 150%.
+    for letter in [6.5, 9.75] {
+        let long = "word".repeat(40);
+        let mut model = furnished();
+        let settings = &mut model.host.settings;
+        settings.modes.last_mut().unwrap().name = long.clone();
+        model.words[0].term = long;
+        every_page(model, |model| {
+            let (width, height) = (layout::WINDOW_MIN_WIDTH, layout::WINDOW_MIN_HEIGHT);
+            let page = lay_out(
+                view(model, &Utc),
+                width,
+                height,
+                &HashMap::new(),
+                &mut Letters(letter),
+            );
+            for (at, item) in page.items.iter().enumerate() {
+                let inside = &page.items[at + 1..item.end];
+                if item.paper == Paper::Card || item.act.is_some() || item.modal {
+                    for part in inside {
+                        assert!(
+                            part.rect.x >= item.rect.x - 0.1
+                                && part.rect.right() <= item.rect.right() + 0.1,
+                            "{:?} {:?} sticks out of {:?} {:?}",
+                            part.content,
+                            part.rect,
+                            item.id,
+                            item.rect
+                        );
+                    }
+                }
+                let is_button = matches!(
+                    item.paper,
+                    Paper::Main | Paper::Other | Paper::Quiet | Paper::Segment { .. }
+                );
+                if !is_button {
+                    continue;
+                }
+                for part in inside {
+                    if let Content::Words { words, .. } = &part.content {
+                        let needs = words.chars().count() as f32 * letter;
+                        assert!(part.rect.w >= needs, "{words:?} is cut in {:?}", item.id);
+                    }
+                }
+            }
+        });
     }
+}
+
+#[test]
+fn words_are_drawn_in_the_width_they_were_measured_in() {
+    #[derive(Default)]
+    struct Widths(f32, Vec<(String, f32)>);
+
+    impl Measure for Widths {
+        fn words(&mut self, words: &str, role: Type, width: f32, most: Option<u32>) -> (f32, f32) {
+            Letters(7.3).words(words, role, width, most)
+        }
+    }
+
+    impl Canvas for Widths {
+        fn scale(&self) -> f32 {
+            self.0
+        }
+        fn fill(&mut self, _: Rect, _: f32, _: Color) {}
+        fn edge(&mut self, _: Rect, _: f32, _: f32, _: Color) {}
+        fn write(&mut self, rect: Rect, words: &str, _: Type, _: Option<u32>, _: Color) {
+            self.1.push((words.to_owned(), rect.w));
+        }
+        fn icon(&mut self, _: Rect, _: Icon, _: Color) {}
+        fn picture(&mut self, _: Rect, _: &Picture, _: f32) {}
+        fn clip(&mut self, _: Rect) {}
+        fn unclip(&mut self) {}
+        fn shrink(&mut self, _: Rect, _: f32) {}
+        fn unshrink(&mut self) {}
+        fn field(&mut self, _: Rect, _: &str, _: Option<u32>, _: Color) {}
+    }
+
+    let model = with_history(vec![entry(NOW, "one two")]);
+    for scale in [1.0, 1.25, 1.5, 1.75] {
+        let mut drawn = Widths(scale, Vec::new());
+        let page = lay_out(
+            view(&model, &Utc),
+            1040.0,
+            700.0,
+            &HashMap::new(),
+            &mut drawn,
+        );
+        paint(&page, false, &Still, &mut drawn);
+        let (_, width) = drawn
+            .1
+            .iter()
+            .find(|(words, _)| words == HISTORY_RAW)
+            .unwrap();
+        let needs = HISTORY_RAW.len() as f32 * 7.3;
+        assert!(*width >= needs - 0.01, "{width} for {needs} at {scale}");
+    }
+}
+
+#[test]
+fn a_closed_dictation_is_copied_from_its_row_and_an_opened_secret_closes_again() {
+    let mut secret = entry(NOW - 1, "hunter two");
+    secret.sensitive = true;
+    let id = secret.id.as_str().to_owned();
+    let mut model = with_history(vec![entry(NOW, "one"), secret]);
+    let page = shown(&model);
+    let time = page.items.iter().find(|item| item.yields).unwrap();
+    let copy = page.item(&format!("copy.{id}")).unwrap();
+    assert!(copy.shy);
+    assert_eq!(copy.rect.right(), time.rect.right());
+    assert!(matches!(
+        press(&mut model, &format!("copy.{id}")).as_slice(),
+        [Effect::Copy { secret: true, .. }]
+    ));
+    assert!(!all_words(&shown(&model)).contains("hunter"));
+
+    press(&mut model, &format!("entry.{id}"));
+    assert!(all_words(&shown(&model)).contains("hunter"));
+    press(&mut model, "page.Settings");
+    press(&mut model, "page.History");
+    assert!(!all_words(&shown(&model)).contains("hunter"));
 }

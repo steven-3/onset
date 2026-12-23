@@ -8,7 +8,6 @@ use std::ffi::c_void;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ptr::{null, null_mut};
 use windows::Win32::Foundation::SIZE;
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::UI::Shell::{
     IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_ICONONLY,
 };
@@ -34,10 +33,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 const APP_PATHS: &str = r"Software\Microsoft\Windows\CurrentVersion\App Paths";
 
-/// The icon of `app`, `side` pixels wide, or `None` when Windows does not know it.
+/// The icon of `app`, `side` pixels wide, or `None` when Windows does not know it. Asks the shell,
+/// so the thread has to be in an apartment.
 pub fn app_icon(app: &str, side: u32) -> Option<Picture> {
-    // SAFETY: Readies this thread for the shell. Doing it again changes nothing.
-    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     let is_file = app.to_ascii_lowercase().ends_with(".exe") && !app.contains(['\\', '/', ':']);
     let rgba = if is_file {
         let path = running(app)

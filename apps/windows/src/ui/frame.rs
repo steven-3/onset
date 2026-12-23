@@ -88,7 +88,7 @@ pub fn problem(model: &Model) -> Option<Node> {
     Some(
         paragraph(problem, Type::Help, colors::DANGER)
             .fill()
-            .says(Says::new(Role::Words, problem)),
+            .says(Says::new(Role::Words, problem).at_once()),
     )
 }
 

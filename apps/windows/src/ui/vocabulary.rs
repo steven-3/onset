@@ -227,7 +227,6 @@ fn row(model: &Model, word: &VocabEntry) -> Node {
     named_row(name, about, buttons)
         .id(format!("word.{id}"))
         .paper(Paper::Row)
-        .min_height(layout::SETTING_ROW_HELP)
         .act(Act::Do(edit))
         .context(menu.into())
         .says(Says::new(Role::Button, &word.term).help(heard))

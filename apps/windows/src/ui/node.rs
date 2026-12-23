@@ -6,6 +6,7 @@
 use super::canvas::{Ink, Measure, Picture, Rect, Type};
 use super::icons::Icon;
 use super::model::Msg;
+use inflect_core::tokens::{layout, space};
 use std::cell::Cell;
 use std::collections::HashMap;
 
@@ -13,12 +14,21 @@ use std::collections::HashMap;
 pub enum Len {
     /// As much as its content takes.
     Fit,
+    /// As much as its content takes, or what the others leave of it.
+    FitLast,
     /// This much, or what the others leave of it.
     UpTo(f32),
     /// What the others leave.
     Fill,
     Px(f32),
 }
+
+/// Wide enough for any words on one line.
+const UNWRAPPED: f32 = 100_000.0;
+
+/// The least that words on several lines, or on one that is cut, are given beside something else.
+const LEAST_COLUMN: f32 = layout::PAGE_WIDTH / 4.0;
+const LEAST_LINE: f32 = layout::PAGE_WIDTH / 3.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Axis {
@@ -32,6 +42,8 @@ pub enum Axis {
 pub enum Align {
     Start,
     Middle,
+    /// At the right, in the middle of its height.
+    Right,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -182,6 +194,8 @@ pub struct Says {
     pub value: String,
     /// On, chosen or open, for a part that can be.
     pub on: Option<bool>,
+    /// Read out as soon as it is there, wherever the person is.
+    pub at_once: bool,
 }
 
 impl Says {
@@ -192,11 +206,17 @@ impl Says {
             help: String::new(),
             value: String::new(),
             on: None,
+            at_once: false,
         }
     }
 
     pub fn on(mut self, on: bool) -> Self {
         self.on = Some(on);
+        self
+    }
+
+    pub fn at_once(mut self) -> Self {
+        self.at_once = true;
         self
     }
 
@@ -235,8 +255,13 @@ pub struct Node {
     pub scrolls: bool,
     /// Nothing outside it can be reached.
     pub modal: bool,
-    /// Shows only while the pointer or the keyboard is at the row it is in.
+    /// Shows only while the pointer or the keyboard is at the row it is in. Over another part it
+    /// takes no height of its own.
     pub shy: bool,
+    /// Gives its place to a shy part while the pointer or the keyboard is at the row.
+    pub yields: bool,
+    /// Children that do not fit beside each other go on to a next line.
+    pub wraps: bool,
     pub children: Vec<Node>,
     memo: Cell<Option<(f32, f32, f32)>>,
 }
@@ -262,6 +287,8 @@ impl Node {
             scrolls: false,
             modal: false,
             shy: false,
+            yields: false,
+            wraps: false,
             children: Vec::new(),
             memo: Cell::new(None),
         }
@@ -389,6 +416,69 @@ impl Node {
         self
     }
 
+    pub fn yields(mut self) -> Self {
+        self.yields = true;
+        self
+    }
+
+    pub fn wraps(mut self) -> Self {
+        self.wraps = true;
+        self
+    }
+
+    /// The least width its words can be read in.
+    fn least(&self, by: &mut dyn Measure) -> f32 {
+        let inside = match &self.content {
+            Content::Words {
+                words, role, lines, ..
+            } => {
+                let whole = by.words(words, *role, UNWRAPPED, *lines).0;
+                whole.min(if *lines == Some(1) {
+                    LEAST_LINE
+                } else {
+                    LEAST_COLUMN
+                })
+            }
+            _ => {
+                let all: Vec<f32> = self.children.iter().map(|child| child.least(by)).collect();
+                if self.axis == Axis::Across && !self.wraps {
+                    all.iter().sum::<f32>() + self.gaps()
+                } else {
+                    all.into_iter().fold(0.0, f32::max)
+                }
+            }
+        };
+        match self.width {
+            Len::Px(w) => w,
+            Len::UpTo(w) => w / 2.0,
+            Len::Fit | Len::FitLast | Len::Fill => inside + self.pad.left + self.pad.right,
+        }
+    }
+
+    /// Whether its children need more than one line in this width.
+    fn is_wrapped(&self, inside: f32, by: &mut dyn Measure) -> bool {
+        self.wraps && {
+            let needs: f32 = self.children.iter().map(|child| child.least(by)).sum();
+            needs + self.gaps() > inside
+        }
+    }
+
+    /// Where children of these sizes start when they go on to a next line, and how high they are
+    /// together.
+    fn flow(&self, sizes: &[(f32, f32)], inside: f32) -> (Vec<(f32, f32)>, f32) {
+        let (mut x, mut y, mut line) = (0.0, 0.0, 0.0_f32);
+        let mut places = Vec::with_capacity(sizes.len());
+        for &(w, h) in sizes {
+            if x > 0.0 && x + w > inside {
+                (x, y, line) = (0.0, y + line + self.gap.min(space::SMALL), 0.0);
+            }
+            places.push((x, y));
+            x += w + self.gap;
+            line = line.max(h);
+        }
+        (places, y + line)
+    }
+
     fn measure(&self, room: f32, by: &mut dyn Measure) -> (f32, f32) {
         if let Some((asked, w, h)) = self.memo.get()
             && asked == room
@@ -417,7 +507,7 @@ impl Node {
             Len::Px(w) => w,
             Len::Fill => most,
             Len::UpTo(w) => w.min(most),
-            Len::Fit => (w + self.pad.left + self.pad.right).min(most),
+            Len::Fit | Len::FitLast => (w + self.pad.left + self.pad.right).min(most),
         };
         let h = match self.height {
             Len::Px(h) => h,
@@ -432,19 +522,28 @@ impl Node {
     }
 
     fn measure_children(&self, inside: f32, by: &mut dyn Measure) -> (f32, f32) {
-        let sizes = self.child_sizes(inside, by);
+        let wrapped = self.is_wrapped(inside, by);
+        let sizes = self.child_sizes(wrapped, inside, by);
+        if wrapped {
+            return (inside, self.flow(&sizes, inside).1);
+        }
         let across: Vec<f32> = sizes.iter().map(|size| size.0).collect();
         let down: Vec<f32> = sizes.iter().map(|size| size.1).collect();
         let most = |sizes: &[f32]| sizes.iter().copied().fold(0.0, f32::max);
         match self.axis {
             Axis::Across => (across.iter().sum::<f32>() + self.gaps(), most(&down)),
             Axis::Down => (most(&across), down.iter().sum::<f32>() + self.gaps()),
-            Axis::Over => (most(&across), most(&down)),
+            Axis::Over => {
+                let lasting = self.children.iter().zip(&down);
+                let lasting = lasting.filter(|(child, _)| !child.shy);
+                let down: Vec<f32> = lasting.map(|(_, h)| *h).collect();
+                (most(&across), most(&down))
+            }
         }
     }
 
-    fn child_sizes(&self, inside: f32, by: &mut dyn Measure) -> Vec<(f32, f32)> {
-        if self.axis != Axis::Across {
+    fn child_sizes(&self, wrapped: bool, inside: f32, by: &mut dyn Measure) -> Vec<(f32, f32)> {
+        if wrapped || self.axis != Axis::Across {
             return self
                 .children
                 .iter()
@@ -454,7 +553,7 @@ impl Node {
         let mut left = (inside - self.gaps()).max(0.0);
         let mut sizes = vec![(0.0, 0.0); self.children.len()];
         let fills = |child: &Node| child.width == Len::Fill;
-        let gives_way = |child: &Node| matches!(child.width, Len::UpTo(_));
+        let gives_way = |child: &Node| matches!(child.width, Len::UpTo(_) | Len::FitLast);
         for later in [false, true] {
             for (child, size) in self.children.iter().zip(&mut sizes) {
                 if !fills(child) && gives_way(child) == later {
@@ -491,6 +590,7 @@ pub struct Item {
     pub says: Option<Says>,
     pub modal: bool,
     pub shy: bool,
+    pub yields: bool,
     /// Whether this part is what clips the ones in it.
     pub clips: bool,
     /// Where the parts in it end in the list. They follow it.
@@ -553,6 +653,7 @@ impl Layout {
             says: node.says.take(),
             modal: node.modal,
             shy: node.shy,
+            yields: node.yields,
             clips: node.scrolls,
             end: 0,
         });
@@ -563,7 +664,9 @@ impl Layout {
             (rect.h - node.pad.top - node.pad.bottom).max(0.0),
         );
         node.children = children;
-        let sizes = node.child_sizes(inside.w, by);
+        let wrapped = node.is_wrapped(inside.w, by);
+        let sizes = node.child_sizes(wrapped, inside.w, by);
+        let flowing = wrapped.then(|| node.flow(&sizes, inside.w).0);
         let gaps = node.gaps();
         let children = std::mem::take(&mut node.children);
 
@@ -605,11 +708,15 @@ impl Layout {
         };
         let middle = |room: f32, size: f32| match node.align {
             Align::Start => 0.0,
-            Align::Middle => ((room - size) / 2.0).max(0.0),
+            Align::Middle | Align::Right => ((room - size) / 2.0).max(0.0),
         };
-        for (child, (w, h)) in children.into_iter().zip(sizes) {
+        for (at, (child, (w, h))) in children.into_iter().zip(sizes).enumerate() {
             let grows = child.height == Len::Fill;
             let place = match node.axis {
+                Axis::Across if let Some(places) = &flowing => {
+                    let (x, y) = places[at];
+                    Rect::new(inside.x + x, inside.y + y, w, h)
+                }
                 Axis::Across => {
                     let h = if grows { inside.h } else { h };
                     let place = Rect::new(x, y + middle(inside.h, h), w, h);
@@ -623,8 +730,22 @@ impl Layout {
                     place
                 }
                 Axis::Over => {
-                    let h = if grows { inside.h } else { h.min(inside.h) };
-                    Rect::new(x + middle(inside.w, w), y + middle(inside.h, h), w, h)
+                    let h = match grows {
+                        true => inside.h,
+                        false if child.shy => h,
+                        false => h.min(inside.h),
+                    };
+                    let aside = if node.align == Align::Right {
+                        inside.w - w
+                    } else {
+                        middle(inside.w, w)
+                    };
+                    let down = if child.shy {
+                        (inside.h - h) / 2.0
+                    } else {
+                        middle(inside.h, h)
+                    };
+                    Rect::new(x + aside, y + down, w, h)
                 }
             };
             self.place(child, place, clip, enabled, offsets, by);
