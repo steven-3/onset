@@ -860,7 +860,10 @@ impl FakeField {
 
     /// Waits until the engine has read the field `more` times from now on.
     fn wait_for_reads(&self, more: usize) {
-        let wanted = self.reads.load(Ordering::SeqCst) + more;
+        self.wait_for_reads_in_all(self.reads.load(Ordering::SeqCst) + more);
+    }
+
+    fn wait_for_reads_in_all(&self, wanted: usize) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while self.reads.load(Ordering::SeqCst) < wanted {
             assert!(Instant::now() < deadline, "the field was not read");
@@ -6930,11 +6933,12 @@ fn an_app_that_hangs_does_not_hold_up_the_next_dictation() {
     *field.hang.lock().unwrap() = Some(gate.clone());
     field.holds(&format!("{KATELYN}|"));
     start(rounds + 1);
-    let hanging = median((rounds + 2..=2 * rounds + 1).map(start).collect());
-    assert!(
-        field.reads.load(Ordering::SeqCst) >= rounds,
-        "the field was not asked"
-    );
+    let hanging = (1..=rounds).map(|round| {
+        // Asked after the dictation before, and without an answer when the next one starts.
+        field.wait_for_reads_in_all(round);
+        start(rounds + 1 + round)
+    });
+    let hanging = median(hanging.collect());
     println!(
         "key down to microphone: {without:?} without a field, {hanging:?} with one that hangs"
     );

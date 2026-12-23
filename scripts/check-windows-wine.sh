@@ -221,6 +221,11 @@ if [[ "${WINE_SKIP_TESTS:-0}" != "1" && -f "$REPO_ROOT/target/windows-tests/test
     TESTS_TSV="$REPO_ROOT/target/windows-tests/tests.tsv"
 fi
 
+# The spoken test sentences are made on this Mac, not kept in the repository.
+if [[ ! -f "$REPO_ROOT/fixtures/normal-pace.wav" || ! -f "$REPO_ROOT/fixtures/filler-heavy.wav" ]]; then
+    "$REPO_ROOT/fixtures/generate.sh"
+fi
+
 GUEST_REPORT_DIR="/tmp/onset-wine-report-$$"
 echo "check-windows-wine: running checks against $BIN_DIR..."
 
