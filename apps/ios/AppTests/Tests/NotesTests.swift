@@ -283,6 +283,17 @@ struct NoteTalkTests {
         #expect(await until { notes[note.id]?.text == "A bad day.\nclean:very" })
     }
 
+    @Test func wordsTheKeyboardTookOverAreCleanInTheNoteToo() async {
+        let talk = AppTalk(.init(
+            session: session, clean: { heard, _ in heard }, copy: { _ in Issue.record("copied"); return false },
+            kept: { (UUID(), true) }, tick: .milliseconds(2)), library: scratch.library, settings: scratch.settings)
+        talk.start(NotePiece())
+        session.words = HeardWords(settled: "see you")
+        #expect(await until { notes.all.map(\.text) == ["see you"] })
+        end("see you")
+        #expect(notes.all.map(\.text) == ["clean:see you"])
+    }
+
     @Test func aModeThatIsTriedOutLeavesNoNote() {
         model.dictate()
         end("just a test")

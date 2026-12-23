@@ -172,6 +172,8 @@ final class AppTalk {
         var dictation = dictation(heard: result.heard, text: result.text, seconds: result.seconds)
         let wasInterrupted = result.problem == .interrupted
         guard let kept = parts.kept?() else { return deliver(dictation, wasInterrupted: wasInterrupted) }
+        // The keyboard asked for the words of a note while they came. Both have them.
+        if let piece { try? library.notes.save(piece.note(saying: dictation.text)) }
         (dictation.id, dictation.delivered) = kept
         outcome = Outcome(dictation: dictation, isCopied: kept.delivered, wasInterrupted: wasInterrupted)
         Task { await library.refresh(keepDays: settings.keepDays) }
