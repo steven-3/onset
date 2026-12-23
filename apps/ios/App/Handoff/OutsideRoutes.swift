@@ -91,6 +91,8 @@ final class OutsideRoutes {
         if await listener.toggle(mode: preferences.mode) == .needsApp {
             // Without a Live Activity, or to say on the dictating screen what is wrong.
             listener.start(.app, mode: preferences.mode)
+            // It is another one than the page may show by now.
+            dictationsToShow += 1
         }
     }
 }

@@ -4,24 +4,6 @@ import Observation
 /// Dictating in the app: from the tap on Dictate to the text on the clipboard, and in Notes.
 @Observable
 final class AppTalk {
-    struct Parts {
-        var session: any Dictating
-        var clean: (_ heard: String, _ mode: String) async -> String
-        /// Puts text on the clipboard. False when it did not get there.
-        var copy: (String) -> Bool
-        /// For a session that saves and copies the words itself before `onFinish`: what became of them.
-        var kept: (() -> Kept?)?
-        /// How often the open microphone is looked at.
-        var tick: Duration = .milliseconds(250)
-    }
-
-    struct Kept {
-        let id: UUID
-        /// The text got to the clipboard, or to the keyboard.
-        let delivered: Bool
-        let isForKeyboard: Bool
-    }
-
     /// The end of a dictation, as the result screen shows it.
     struct Outcome: Equatable {
         var dictation: Dictation
@@ -33,6 +15,8 @@ final class AppTalk {
         var note: UUID?
         /// The note could not be written, so the words went to History and the clipboard alone.
         var isNoteLost = false
+        /// The words go on changing in their note while they are on screen.
+        fileprivate var place: NoteInProgress?
         var shown: String { showsOriginal ? dictation.heard : dictation.text }
     }
 
@@ -49,7 +33,13 @@ final class AppTalk {
     /// The words of a cancelled dictation, and where they were going.
     struct Cancelled {
         var dictation: Dictation
-        fileprivate var piece: NotePiece?
+        fileprivate var place: NoteInProgress?
+    }
+
+    private struct Mine {
+        let id: UUID
+        /// Where in Notes the words go. Nothing: to History.
+        var place: NoteInProgress?
     }
 
     private(set) var isOpen = false
@@ -61,10 +51,10 @@ final class AppTalk {
     @ObservationIgnored private let parts: Parts
     @ObservationIgnored private let library: Library
     @ObservationIgnored private let settings: AppSettings
-    /// Where in Notes the words go. Nothing: to History.
-    @ObservationIgnored private var piece: NotePiece?
-    /// The words the note has by now.
-    @ObservationIgnored private var saved = ""
+    /// The dictation this screen waits for. The session may run others.
+    @ObservationIgnored private var mine: Mine?
+    /// Where the next words go when the user dictates again on the screen of the last ones.
+    @ObservationIgnored private var next: NotePiece?
     @ObservationIgnored private var watch: Task<Void, Never>?
     @ObservationIgnored private var rewriting: Task<Void, Never>?
 
@@ -76,24 +66,35 @@ final class AppTalk {
     /// Into `piece` of a note, or to the clipboard and History.
     func start(_ piece: NotePiece? = nil) {
         guard !session.isActive else { return show() }
-        rewriting?.cancel()
-        (isOpen, outcome, problem) = (true, nil, nil)
-        (self.piece, saved) = (piece, "")
         if piece == nil { session.start(mode: settings.mode) } else { session.startNote(mode: settings.mode) }
-        keepWatch()
+        guard let id = parts.running() else { return }
+        wait(for: Mine(id: id, place: piece.map(NoteInProgress.init)), next: piece)
+        keepWatch(id)
     }
 
     /// Dictate on the screen of the last dictation: the same again. After a note that is another.
-    func again() { start(outcome?.note == nil ? piece : NotePiece()) }
+    func again() { start(next) }
 
     /// Shows a dictation that was started from outside the app.
     func show() {
-        guard session.isActive, !isOpen else { return }
-        (isOpen, outcome, problem, piece) = (true, nil, nil, nil)
+        guard session.isActive, let id = parts.running() else { return }
+        if id == mine?.id { isOpen = true } else { wait(for: Mine(id: id), next: nil) }
     }
 
+    private func wait(for dictation: Mine, next: NotePiece?) {
+        watch?.cancel()
+        rewriting?.cancel()
+        (isOpen, outcome, problem) = (true, nil, nil)
+        (mine, self.next) = (dictation, next)
+    }
+
+    /// The dictation of this screen is the one that runs.
+    private var isMine: Bool { session.isActive && mine != nil && parts.running() == mine?.id }
+
     /// The dictation on screen was cancelled from outside the app: in the Island or in the keyboard.
-    var isOver: Bool { isOpen && session.phase == .idle && outcome == nil && problem == nil }
+    var isOver: Bool {
+        isOpen && outcome == nil && problem == nil && (session.phase == .idle || parts.running() != mine?.id)
+    }
 
     func stop() {
         watch?.cancel()
@@ -104,34 +105,36 @@ final class AppTalk {
     /// Returns the words so far, for whoever offers to bring them back.
     @discardableResult
     func cancel() -> Cancelled? {
+        guard isMine, var place = mine.map(\.place) else {
+            close()
+            return nil
+        }
         watch?.cancel()
-        let (seconds, piece) = (session.seconds, piece)
+        let seconds = session.seconds
         let heard = session.cancel()
-        takeBack()
+        place?.takeBack(from: library.notes)
         close()
         return heard.isEmpty ? nil : Cancelled(
-            dictation: dictation(heard: heard, text: "", seconds: seconds), piece: piece)
+            dictation: dictation(heard: heard, text: "", seconds: seconds), place: place)
     }
 
-    /// Brings back a cancelled dictation, as if it had been stopped.
+    /// Brings back a cancelled dictation, as if it had been stopped. While another one runs, the screen
+    /// is that one's.
     func restore(_ cancelled: Cancelled) async {
-        guard !session.isActive else { return }
         var dictation = cancelled.dictation
         dictation.text = await written(dictation.heard)
-        guard !session.isActive else { return }
-        (isOpen, problem, piece) = (true, nil, cancelled.piece.map(upToDate))
-        deliver(dictation)
-    }
-
-    /// The user may have changed or deleted the note since.
-    private func upToDate(_ piece: NotePiece) -> NotePiece {
-        guard !piece.isNew, let note = library.notes[piece.note.id] else { return NotePiece() }
-        return note == piece.note ? piece : NotePiece(in: note)
+        guard !session.isActive else {
+            _ = keep(dictation, in: cancelled.place)
+            return
+        }
+        (isOpen, problem) = (true, nil)
+        deliver(dictation, to: cancelled.place)
     }
 
     func close() {
         rewriting?.cancel()
-        piece = nil
+        // One that still runs brings its words to where they belong, without the screen.
+        if !isMine { mine = nil }
         session.dismiss()
         // The words stay for the screen to fade out with. The next dictation clears them.
         isOpen = false
@@ -147,20 +150,21 @@ final class AppTalk {
         rewriting = Task {
             var dictation = outcome.dictation
             dictation.text = await written(dictation.heard)
-            guard !Task.isCancelled, self.outcome?.dictation.id == dictation.id else { return }
+            guard !Task.isCancelled, let now = self.outcome, now.dictation.id == dictation.id else { return }
             dictation.mode = settings.mode
-            deliver(dictation)
+            deliver(dictation, to: now.place)
         }
     }
 
     /// Swaps the clean text for the words as spoken, and back. The clipboard follows, so what the
     /// user sees is what a paste brings.
     func toggleOriginal() {
-        guard var next = outcome else { return }
-        next.showsOriginal.toggle()
-        next.isCopied = parts.copy(next.shown)
-        outcome = next
-        if let piece { try? library.notes.save(piece.note(saying: next.shown)) }
+        guard var changed = outcome else { return }
+        changed.showsOriginal.toggle()
+        let shown = changed.shown
+        changed.isCopied = parts.copy(shown)
+        _ = changed.place?.write(shown, to: library.notes)
+        outcome = changed
     }
 
     func copyAgain() {
@@ -169,63 +173,84 @@ final class AppTalk {
     }
 
     private func finished(_ result: DictationResult) {
+        guard let ended = parts.ended() else { return }
+        guard let mine, mine.id == ended.id else { return othersFinished(result, ended) }
+        self.mine = nil
         watch?.cancel()
-        let isWaiting = isOpen && outcome == nil && problem == nil
-        guard isWaiting || parts.kept?()?.isForKeyboard != true else {
-            // The user dictated in another app. The screen keeps what it shows.
-            Task { await library.refresh(keepDays: settings.keepDays) }
-            return
-        }
+        var place = mine.place
         guard !result.text.isEmpty else {
-            takeBack()
+            place?.takeBack(from: library.notes)
             problem = result.problem ?? .silent
             return
         }
-        var dictation = dictation(heard: result.heard, text: result.text, seconds: result.seconds)
-        let wasInterrupted = result.problem == .interrupted
-        guard let kept = parts.kept?() else { return deliver(dictation, wasInterrupted: wasInterrupted) }
+        let dictation = dictation(of: result, ended)
+        guard ended.isKept else {
+            return deliver(dictation, to: place, wasInterrupted: result.problem == .interrupted)
+        }
         // The keyboard asked for the words of a note while they came. Both have them.
-        if let piece { try? library.notes.save(piece.note(saying: dictation.text)) }
-        (dictation.id, dictation.delivered) = (kept.id, kept.delivered)
-        outcome = Outcome(dictation: dictation, isCopied: kept.delivered, wasInterrupted: wasInterrupted)
+        if place?.write(dictation.text, to: library.notes) == false { place = nil }
+        show(dictation, wasInterrupted: result.problem == .interrupted, in: place)
+    }
+
+    /// The Action Button or the keyboard dictated. Whatever was said before is not touched.
+    private func othersFinished(_ result: DictationResult, _ ended: Ended) {
+        if !ended.isKept, !result.text.isEmpty { _ = keep(dictation(of: result, ended), in: nil) }
+        // The keyboard's is meant for another app. The Action Button's is the user's next dictation in
+        // Onset, so a screen with an earlier one goes on with it.
+        guard isOpen, !ended.isForKeyboard, !result.text.isEmpty else {
+            Task { await library.refresh(keepDays: settings.keepDays) }
+            return
+        }
+        (mine, next, problem) = (nil, nil, nil)
+        show(dictation(of: result, ended), wasInterrupted: result.problem == .interrupted, in: nil)
+    }
+
+    /// Words that the session has saved and copied.
+    private func show(_ dictation: Dictation, wasInterrupted: Bool, in place: NoteInProgress?) {
+        outcome = Outcome(
+            dictation: dictation, isCopied: dictation.delivered, wasInterrupted: wasInterrupted,
+            note: place?.piece.note.id, place: place)
+        if let place { next = place.next }
         Task { await library.refresh(keepDays: settings.keepDays) }
     }
 
-    /// Saves first, so the words survive whatever the clipboard does.
-    private func deliver(_ dictation: Dictation, wasInterrupted: Bool = false) {
-        var dictation = dictation
-        if let piece, (try? library.notes.save(piece.note(saying: dictation.text))) != nil {
+    private func deliver(_ dictation: Dictation, to place: NoteInProgress?, wasInterrupted: Bool = false) {
+        guard var outcome = keep(dictation, in: place) else { return close() }
+        outcome.wasInterrupted = wasInterrupted
+        next = outcome.place?.next ?? place?.piece
+        self.outcome = outcome
+    }
+
+    /// Saves first, so the words survive whatever the clipboard does. Nothing to show for words that
+    /// were added to a note: its page shows them.
+    private func keep(_ dictation: Dictation, in place: NoteInProgress?) -> Outcome? {
+        var (dictation, place) = (dictation, place)
+        if place?.write(dictation.text, to: library.notes) == true, let piece = place?.piece {
             guard piece.isNew else {
                 added = Added(note: piece.note.id, text: dictation.text, end: piece.end(of: dictation.text))
-                return close()
+                return nil
             }
             dictation.delivered = parts.copy(dictation.text)
-            outcome = Outcome(
-                dictation: dictation, isCopied: dictation.delivered, wasInterrupted: wasInterrupted,
-                note: piece.note.id)
-            return
+            return Outcome(
+                dictation: dictation, isCopied: dictation.delivered, note: piece.note.id, place: place)
         }
         if settings.saveHistory { try? library.save(dictation) }
         dictation.delivered = parts.copy(dictation.text)
         if settings.saveHistory { try? library.save(dictation) }
-        outcome = Outcome(
-            dictation: dictation, isCopied: dictation.delivered, wasInterrupted: wasInterrupted,
-            isNoteLost: piece != nil)
+        return Outcome(dictation: dictation, isCopied: dictation.delivered, isNoteLost: place != nil)
     }
 
     /// The words so far, as spoken. iOS may end the app at any moment.
     private func saveWords() {
-        guard let piece, session.isActive else { return }
+        guard isMine else { return }
         let words = session.words.text
-        guard !words.isEmpty, words != saved else { return }
-        if (try? library.notes.save(piece.note(saying: words))) != nil { saved = words }
+        if !words.isEmpty { _ = mine?.place?.write(words, to: library.notes) }
     }
 
-    /// The note is again what it was before the dictation.
-    private func takeBack() {
-        guard let piece, !saved.isEmpty else { return }
-        if piece.isNew { try? library.notes.delete(piece.note.id) } else { try? library.notes.save(piece.note) }
-        saved = ""
+    private func dictation(of result: DictationResult, _ ended: Ended) -> Dictation {
+        var dictation = dictation(heard: result.heard, text: result.text, seconds: result.seconds)
+        if ended.isKept { (dictation.id, dictation.delivered) = (ended.id, ended.delivered) }
+        return dictation
     }
 
     private func dictation(heard: String, text: String, seconds: Double) -> Dictation {
@@ -238,13 +263,12 @@ final class AppTalk {
         return text.isEmpty ? heard : text
     }
 
-    private func keepWatch() {
-        watch?.cancel()
+    private func keepWatch(_ id: UUID) {
         watch = Task {
             var patience = Patience()
-            while session.isActive {
+            while true {
                 try? await Task.sleep(for: parts.tick)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, mine?.id == id, isMine else { return }
                 saveWords()
                 switch patience.judge(words: session.words.text, at: session.seconds) {
                 case .goOn: continue

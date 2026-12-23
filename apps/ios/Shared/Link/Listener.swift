@@ -8,6 +8,8 @@ import Observation
 final class Listener {
     private(set) var purpose: DictationPurpose?
     private(set) var outcome: Outcome?
+    /// The one that runs.
+    var dictation: UUID? { purpose == nil ? nil : run?.id }
     /// With History off: words that iOS cut short by ending the app, until the user has seen them.
     private(set) var rescued: [Outcome] = [] {
         didSet { keeper.offer(rescued) }
