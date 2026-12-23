@@ -687,7 +687,7 @@ fn run_audio_pump(
 }
 
 fn is_talking(gate: &SpeechGate) -> bool {
-    gate.quiet_samples()
+    gate.since_talk()
         .is_some_and(|quiet| quiet < STOPPED_TALKING)
 }
 

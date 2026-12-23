@@ -1833,6 +1833,26 @@ fn the_microphone_closes_at_the_release_when_the_talking_was_over() {
 }
 
 #[test]
+fn a_breath_at_the_release_does_not_keep_the_microphone_open() {
+    let mut noise = 1u32;
+    let mut hiss = |count: usize, peak: f32| -> Vec<f32> {
+        (0..count)
+            .map(|_| {
+                noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (noise as f32 / u32::MAX as f32 - 0.5) * 2.0 * peak
+            })
+            .collect()
+    };
+    let before = [hiss(3_200, 0.000_1), voice(8_000, 0.1), hiss(3_200, 0.001)].concat();
+    let later = hiss(16_000, 0.001);
+    let heard_before = before.len();
+    let late = Duration::from_millis(40);
+    let (fed, _) = release_into("breath", before, later, late);
+    // A busy machine can let a few pieces in before it handles the release. The tail is 4,800.
+    assert!(fed < heard_before + 2_400, "{fed} samples: it stayed open");
+}
+
+#[test]
 fn release_before_any_audio_discards_without_transcribing() {
     let rig = Rig::new("no-audio", "should not transcribe");
     rig.hotkey.emit(HotkeyEventKind::Down, 100);

@@ -384,19 +384,21 @@ impl SpeechEndTracker {
         Self::default()
     }
 
-    /// Absolute sample index just past the last speech.
+    /// Absolute sample index just past the last word.
     pub fn speech_end(&self) -> Option<usize> {
-        self.voice.end()
+        self.voice.words_end()
     }
 
-    /// Quiet since the last speech, in samples of whole frames.
+    /// Quiet since the last word, in samples of whole frames.
     pub fn quiet_samples(&self) -> Option<usize> {
-        self.voice.quiet()
+        self.speech_end().map(|end| self.voice.heard() - end)
     }
 
-    /// Returns `true` when these samples revealed speech.
+    /// Returns `true` when these samples revealed words.
     pub fn push(&mut self, samples: &[f32]) -> bool {
-        self.voice.push(samples).is_some()
+        let before = self.speech_end();
+        self.voice.push(samples);
+        self.speech_end() != before
     }
 }
 

@@ -28,9 +28,9 @@ impl SpeechGate {
         self.voice.end().is_some()
     }
 
-    /// Samples since speech last ended. `None` before the first word.
-    pub fn quiet_samples(&self) -> Option<usize> {
-        self.voice.quiet()
+    /// Samples since somebody last clearly talked. `None` before the first word.
+    pub fn since_talk(&self) -> Option<usize> {
+        self.voice.since_talk()
     }
 
     /// `recording` is everything recorded so far. Appends to `out` what the recognizer is to
@@ -114,7 +114,7 @@ mod tests {
         assert_eq!(loud_samples(&out), loud_samples(&recording));
         assert!(out.len() < 5_000 * MS, "{} ms", out.len() / MS);
         assert!(gate.had_speech());
-        assert!(gate.quiet_samples().unwrap() >= 3_000 * MS);
+        assert!(gate.since_talk().unwrap() >= 3_000 * MS);
         for chunk in [1, 160, 777, 100_000] {
             assert_eq!(passed(&recording, chunk).0, out, "in chunks of {chunk}");
         }
@@ -129,7 +129,7 @@ mod tests {
     #[test]
     fn silence_passes_nothing() {
         let (out, gate) = passed(&silence(4_000), 240);
-        assert!(out.is_empty() && !gate.had_speech() && gate.quiet_samples().is_none());
+        assert!(out.is_empty() && !gate.had_speech() && gate.since_talk().is_none());
         assert!(trim_to_speech(&silence(4_000)).is_empty());
     }
 

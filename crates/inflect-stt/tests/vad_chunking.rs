@@ -251,6 +251,33 @@ fn speech_end_tracker_finds_the_same_end_however_the_audio_is_split() {
 }
 
 #[test]
+fn speech_end_tracker_does_not_wait_for_a_breath_after_the_last_word() {
+    let mut noise = 1u32;
+    let mut hiss = |ms: u32, peak: f32| -> Vec<f32> {
+        (0..ms_to_samples(ms))
+            .map(|_| {
+                noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (noise as f32 / u32::MAX as f32 - 0.5) * 2.0 * peak
+            })
+            .collect()
+    };
+    let mut tracker = SpeechEndTracker::new();
+    tracker.push(&hiss(300, 0.000_1));
+    tracker.push(&tone(1_000, 0.1));
+    assert!(tracker.push(&hiss(170, 0.001)));
+    let end = tracker.speech_end().unwrap();
+    assert!(end.abs_diff(ms_to_samples(1_450)) <= ms_to_samples(10));
+    assert!(
+        !tracker.push(&hiss(200, 0.001)),
+        "a decode would start again"
+    );
+    assert_eq!(tracker.quiet_samples(), Some(ms_to_samples(1_670) - end));
+    // So long can be whispered words.
+    assert!(tracker.push(&hiss(80, 0.001)));
+    assert_eq!(tracker.speech_end(), Some(ms_to_samples(1_750)));
+}
+
+#[test]
 fn speech_end_tracker_signals_the_pushes_that_reveal_speech() {
     let mut tracker = SpeechEndTracker::new();
     assert!(!tracker.push(&silence(200)));

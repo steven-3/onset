@@ -36,6 +36,13 @@ const FLOOR_BLOCK_FRAMES: usize = 50;
 const FLOOR_BLOCKS: usize = 6;
 /// Frames judged again when the floor falls: a pause shows that what came before was speech.
 const RECENT_FRAMES: usize = 100;
+/// Sound this far under the loudest moment of the last second (30 dB) is a breath or an echo,
+/// unless vocal cords sound in it.
+const CLEARLY: f32 = 0.031_6;
+/// Doubtful sound this long after somebody clearly talked still belongs to the last word.
+const DOUBTFUL_FRAMES: usize = 15;
+/// Doubtful sound that goes on this long can be whispered words. All of it counts.
+const WHISPERED_FRAMES: usize = 40;
 /// Rumble below the voice says nothing about speech and hides soft consonants.
 const HIGH_PASS_HZ: f64 = 150.0;
 
@@ -56,6 +63,53 @@ pub struct VoiceTracker {
     floors: VecDeque<f32>,
     /// The end of the newest speech, in frames.
     end: Option<usize>,
+    /// Not followed where only `end` is asked for, because it takes time.
+    talk: Option<Talk>,
+}
+
+/// Follows where somebody clearly talks. `end` counts every sound that may be speech, a breath
+/// and the echo of the last word too, so that no word is left out. Whoever waits for the
+/// speaker to stop would wait for those as well.
+#[derive(Debug, Clone, Default)]
+struct Talk {
+    /// The filtered sound of the frames that can still be judged, and the first sample in it.
+    sound: Vec<f32>,
+    first: usize,
+    /// The newest frame that was clear. One alone can be a click.
+    clear: Option<usize>,
+    /// The end of the newest clear speech, in frames.
+    end: Option<usize>,
+}
+
+impl Talk {
+    const MOST: usize = RECENT_FRAMES * VOICE_FRAME_SAMPLES + REPEAT_SAMPLES;
+
+    fn hear(&mut self, sample: f32) {
+        if self.sound.len() == 2 * Self::MOST {
+            self.sound.drain(..Self::MOST);
+            self.first += Self::MOST;
+        }
+        self.sound.push(sample);
+    }
+
+    /// `frame` is speech. `loudest` is the loudest frame of the second up to it.
+    fn judge(&mut self, frame: usize, rms: f32, loudest: f32) {
+        let until = (frame + 1) * VOICE_FRAME_SAMPLES - self.first;
+        let clear = rms >= loudest * CLEARLY
+            || until.checked_sub(REPEAT_SAMPLES).is_some_and(|from| {
+                let heard = &self.sound[from..until];
+                // A breath right after a word is not the voice of that word.
+                let before = (energy(heard) / heard.len() as f32).sqrt();
+                rms * 4.0 >= before && repeats(heard)
+            });
+        if !clear {
+            return;
+        }
+        if self.clear.is_some_and(|before| before + 1 == frame) {
+            self.end = Some(frame + 1);
+        }
+        self.clear = Some(frame);
+    }
 }
 
 impl Default for VoiceTracker {
@@ -75,6 +129,7 @@ impl VoiceTracker {
             awake: 0,
             floors: VecDeque::with_capacity(FLOOR_BLOCKS + 1),
             end: None,
+            talk: Some(Talk::default()),
         }
     }
 
@@ -98,6 +153,26 @@ impl VoiceTracker {
         self.end().map(|end| self.heard() - end)
     }
 
+    /// Samples since somebody last clearly talked. A breath or an echo is no reason to wait.
+    pub fn since_talk(&self) -> Option<usize> {
+        let end = self.talk.as_ref().and_then(|talk| talk.end).or(self.end)?;
+        Some((self.frames - end) * VOICE_FRAME_SAMPLES)
+    }
+
+    /// Where the words end, in samples: `end` without the breath or the echo after the last
+    /// word. When in doubt for long, all of it counts.
+    pub fn words_end(&self) -> Option<usize> {
+        let end = self.end?;
+        let clear = self.talk.as_ref().and_then(|talk| talk.end).unwrap_or(end);
+        let doubtful = end - clear;
+        let frames = if (DOUBTFUL_FRAMES..WHISPERED_FRAMES).contains(&doubtful) {
+            clear + DOUBTFUL_FRAMES
+        } else {
+            end
+        };
+        Some(frames * VOICE_FRAME_SAMPLES)
+    }
+
     /// The speech these samples revealed, from the first of it to the last. It can lie up to
     /// a second back.
     pub fn push(&mut self, samples: &[f32]) -> Option<Range<usize>> {
@@ -106,6 +181,9 @@ impl VoiceTracker {
             let sample = if sample.is_finite() { sample } else { 0.0 };
             let passed = self.filter.pass(f64::from(sample));
             self.power += passed * passed;
+            if let Some(talk) = &mut self.talk {
+                talk.hear(passed as f32);
+            }
             self.in_frame += 1;
             if self.in_frame < VOICE_FRAME_SAMPLES {
                 continue;
@@ -145,6 +223,11 @@ impl VoiceTracker {
                 let start = found.map_or(frame + 1 - run, |f| f.start);
                 found = Some(start..frame + 1);
                 self.end = Some(frame + 1);
+                if let Some(talk) = &mut self.talk {
+                    let at = frame - first;
+                    let second = self.recent.iter().take(at + 1);
+                    talk.judge(frame, self.recent[at], second.copied().fold(0.0, f32::max));
+                }
             }
         }
         found
@@ -184,7 +267,10 @@ impl VoiceTracker {
 
 /// The part of a whole recording from the first speech to the last. `None` when nobody speaks.
 pub fn speech_range(samples: &[f32]) -> Option<Range<usize>> {
-    let mut voice = VoiceTracker::new();
+    let mut voice = VoiceTracker {
+        talk: None,
+        ..VoiceTracker::new()
+    };
     let found = voice.push(samples)?;
     Some(found.start..found.end)
 }
@@ -194,10 +280,6 @@ pub fn speech_range(samples: &[f32]) -> Option<Range<usize>> {
 /// wind and a car do not repeat like that. Whispering does not either, so sound that is loud and
 /// stands out from the room counts too.
 pub fn holds_voice(samples: &[f32]) -> bool {
-    /// 70 to 400 Hz.
-    const PERIODS: Range<usize> = SAMPLE_RATE as usize / 400..SAMPLE_RATE as usize / 70;
-    const WINDOW: usize = 4 * VOICE_FRAME_SAMPLES;
-    const ALIKE: f32 = 0.6;
     const LEAST_FRAMES: usize = 6;
     const LOUD: f32 = 0.008;
     const LOUD_OVER_FLOOR: f32 = 2.5;
@@ -208,7 +290,6 @@ pub fn holds_voice(samples: &[f32]) -> bool {
         .iter()
         .map(|&s| filter.pass(f64::from(if s.is_finite() { s } else { 0.0 })) as f32)
         .collect();
-    let energy = |part: &[f32]| part.iter().map(|s| s * s).sum::<f32>();
     let mut quietest: Vec<f32> = sound.chunks(VOICE_FRAME_SAMPLES).map(energy).collect();
     quietest.sort_by(f32::total_cmp);
     let floor = quietest.get(quietest.len() / 10).copied().unwrap_or(0.0);
@@ -227,26 +308,10 @@ pub fn holds_voice(samples: &[f32]) -> bool {
         if loud_run >= LOUD_RUN {
             return true;
         }
-        let Some(here) = sound.get(start..start + WINDOW + PERIODS.end) else {
-            continue;
-        };
-        let window = &here[..WINDOW];
-        let own = energy(window);
-        if own < LEAST_SPEECH * LEAST_SPEECH * WINDOW as f32 {
-            continue;
-        }
-        let alike = |period: usize| {
-            let later = &here[period..period + WINDOW];
-            let product: f32 = window.iter().zip(later).map(|(a, b)| a * b).sum();
-            product / (own * energy(later)).sqrt().max(f32::MIN_POSITIVE)
-        };
-        let best = PERIODS
-            .map(|period| (alike(period), period))
-            .max_by(|a, b| a.0.total_cmp(&b.0));
-        // At either end the sound is only slow, not repeating.
-        if best.is_some_and(|(alike, period)| {
-            alike > ALIKE && period > PERIODS.start && period + 1 < PERIODS.end
-        }) {
+        if sound
+            .get(start..start + REPEAT_SAMPLES)
+            .is_some_and(repeats)
+        {
             repeating += 1;
             if repeating >= LEAST_FRAMES {
                 return true;
@@ -254,6 +319,38 @@ pub fn holds_voice(samples: &[f32]) -> bool {
         }
     }
     false
+}
+
+/// How often vocal cords open, 70 to 400 Hz, as samples between two times.
+const PERIODS: Range<usize> = SAMPLE_RATE as usize / 400..SAMPLE_RATE as usize / 70;
+const REPEAT_WINDOW: usize = 4 * VOICE_FRAME_SAMPLES;
+/// What `repeats` listens to.
+const REPEAT_SAMPLES: usize = REPEAT_WINDOW + PERIODS.end;
+
+fn energy(part: &[f32]) -> f32 {
+    part.iter().map(|s| s * s).sum()
+}
+
+/// Whether these `REPEAT_SAMPLES` repeat themselves as often as vocal cords open.
+fn repeats(here: &[f32]) -> bool {
+    const ALIKE: f32 = 0.6;
+    let window = &here[..REPEAT_WINDOW];
+    let own = energy(window);
+    if own < LEAST_SPEECH * LEAST_SPEECH * REPEAT_WINDOW as f32 {
+        return false;
+    }
+    let alike = |period: usize| {
+        let later = &here[period..period + REPEAT_WINDOW];
+        let product: f32 = window.iter().zip(later).map(|(a, b)| a * b).sum();
+        product / (own * energy(later)).sqrt().max(f32::MIN_POSITIVE)
+    };
+    let best = PERIODS
+        .map(|period| (alike(period), period))
+        .max_by(|a, b| a.0.total_cmp(&b.0));
+    // At either end the sound is only slow, not repeating.
+    best.is_some_and(|(alike, period)| {
+        alike > ALIKE && period > PERIODS.start && period + 1 < PERIODS.end
+    })
 }
 
 /// A second-order Butterworth high-pass filter.
@@ -376,6 +473,54 @@ mod tests {
         }
     }
 
+    /// Loud speech, then `after`, in a quiet room. Returns the tracker and where the speech ended.
+    fn after_loud_speech(after: Vec<f32>) -> (VoiceTracker, usize) {
+        let said = [silence(300), talk(1_480, db(-26.0)), after].concat();
+        let mut voice = VoiceTracker::new();
+        voice.push(&over(&room(said.len() / MS, db(-75.0)), &said));
+        (voice, 1_780)
+    }
+
+    #[test]
+    fn a_breath_after_the_last_word_is_kept_but_nobody_waits_for_it() {
+        let (voice, said) = after_loud_speech(room(350, db(-62.0)));
+        assert!(
+            near(voice.end().unwrap(), said + 350),
+            "in doubt sound counts"
+        );
+        assert!(near(voice.since_talk().unwrap(), 350), "{voice:?}");
+        let words_end = voice.words_end().unwrap();
+        assert!(near(words_end, said + 150), "{}", words_end / MS);
+    }
+
+    #[test]
+    fn a_long_whisper_after_loud_speech_counts_whole() {
+        let (voice, said) = after_loud_speech(room(700, db(-62.0)));
+        assert!(near(voice.words_end().unwrap(), said + 700));
+    }
+
+    #[test]
+    fn a_short_soft_word_right_after_loud_speech_counts_to_its_end() {
+        let word = [
+            silence(60),
+            talk(160, db(-57.0)),
+            silence(60),
+            talk(160, db(-57.0)),
+        ]
+        .concat();
+        let (voice, said) = after_loud_speech([word, silence(200)].concat());
+        assert!(
+            near(voice.words_end().unwrap(), said + 440),
+            "{:?}",
+            voice.words_end()
+        );
+        assert!(
+            near(voice.since_talk().unwrap(), 200),
+            "{:?}",
+            voice.since_talk()
+        );
+    }
+
     #[test]
     fn a_soft_word_after_a_long_pause_counts() {
         let said = [talk(880, db(-26.0)), silence(6_000), talk(440, db(-52.0))].concat();
@@ -434,6 +579,10 @@ mod tests {
             }
             assert_eq!((start, voice.end()), (Some(whole.start), Some(whole.end)));
             assert_eq!(voice.quiet(), Some(voice.heard() - whole.end));
+            let mut at_once = VoiceTracker::new();
+            at_once.push(&sound);
+            assert_eq!(voice.words_end(), at_once.words_end());
+            assert_eq!(voice.since_talk(), at_once.since_talk());
         }
     }
 
