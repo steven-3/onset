@@ -125,7 +125,9 @@ nonisolated struct Settings: Codable {
     var activation = Activation.holdAndDoubleTap
     var micDevice: String?
     var speechModel: ModelId?
+    /// Read and changed with `picked`, `pick` and `otherApps`.
     var mode: ModeId = "clean"
+    var modeForOtherApps: ModeId?
     var modes: [Mode] = []
     var providers: [ProviderConfig] = []
     var paste = PasteBehavior()
@@ -137,7 +139,7 @@ nonisolated struct Settings: Codable {
     var smartFormatting = false
     /// The bar's words keep up while the user talks, instead of arriving at pauses.
     var liveWords = false
-    /// The engine supplies both the default switch setting and the app rules.
+    /// Auto and its rules. The engine supplies both.
     var appStyles = defaultAppStyles()
     /// Update channel and background check policy.
     var updates = defaultUpdateSettings()
@@ -289,6 +291,8 @@ nonisolated enum EngineEvent: Codable {
     var observer: ((EngineEvent) -> Void)? { get set }
     var settings: Settings { get }
     func updateSettings(_ settings: Settings) throws
+    /// The mode Auto uses, or would use, in the app in front.
+    func autoHere() async throws -> StyleChoice
     func createMode(_ mode: Mode) throws
     func updateMode(_ mode: Mode) throws
     func deleteMode(_ id: ModeId) throws

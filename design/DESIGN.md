@@ -58,7 +58,7 @@ iPhone text follows Dynamic Type. No text below 13, except key labels that iOS s
 
 - **History.** Days as groups. A row is the icon of the app the words went to (32), the words, then `App · Mode` in `muted`, and the time at the right. The open row shows Copy (main), Fix a word, What you said. With a pointer, a closed row shows a copy symbol in place of the time. A dictation that did not reach its app says so in `warning` in place of the mode line.
 - **Notes** (iPhone). Days as in History. A row is the first line, how the note goes on in `muted`, and the time at the right. An open note is the system's text editor on `canvas`. Dictate is the main button: it makes a note, or goes on with the open one.
-- **Modes.** One card of modes: name, one line on what it does, a check on the chosen one. A click chooses. Try and edit show on hover. A second group sets the mode per app. The editor is a sheet.
+- **Modes.** One card of modes: name, one line on what it does, a check on the chosen one. A click chooses. Try and edit show on hover. On the Mac Auto is the first row, and a second group shows what Auto picks: a row for each kind of app, All other apps, Add an app. While another mode is chosen that group is folded away, with a line that says it is not in use and a button that shows it, its names in `secondary`. The editor is a sheet.
 - **Vocabulary.** One card of words: the word, what it is heard as, edit and delete on hover. Add a word is the main button.
 - **Models.** Three groups: Speech, Rewriting on this device, Connected services. The line under each name says what the group does, whether it is there, and what happens without it. A row is the name, one line on what it is good at and its size, and one control: Download, progress with Cancel, or a check when in use. Only services that are connected have a row, and a menu button connects another one. A connected service opens a sheet for its key.
 - **Settings.** General, Privacy, About as a segmented control beside the title. Groups as in the picture.
@@ -66,13 +66,13 @@ iPhone text follows Dynamic Type. No text below 13, except key labels that iOS s
 
 ## Menu bar popover (Mac)
 
-376 wide, 16 around, 16 between its parts. From the top: the state with its dot and the shortcut, Pause and a small menu at the right. The mode as a segmented control, with all modes in a menu at its end. The three newest dictations in a card, 40 a row: a small app icon (24), one line of words, the time. A click copies, and the copy symbol takes the place of the time under the pointer. Microphone and speech model in a card. Then Open Onset (main), Settings, and Quit at the right. When dictation cannot start, one card says why with the button that fixes it, which is then the main one.
+376 wide, 16 around, 16 between its parts. From the top: the state with its dot and the shortcut, Pause and a small menu at the right. The mode as a segmented control that starts with Auto, with all modes in a menu at its end. It has five parts here, because they fit and one click is worth it. Under it one line in `muted` says what a dictation started now becomes: "Prompt in Terminal" on Auto, "Casual in every app" with a mode chosen. The three newest dictations in a card, 40 a row: a small app icon (24), one line of words, the time. A click copies, and the copy symbol takes the place of the time under the pointer. Microphone and speech model in a card. Then Open Onset (main), Settings, and Quit at the right. When dictation cannot start, one card says why with the button that fixes it, which is then the main one.
 
 ## Recording bar
 
 A dark capsule, 48 high, the same in light and dark, wherever it shows.
 
-- **Listening (Mac):** a round badge, 48 by 48, with five bars of the waveform and nothing else. It is there at its full size from the first frame. No red dot, no time, no mode name: the tooltip and VoiceOver say the mode, and the one the app's rule picked as soon as it is known.
+- **Listening (Mac):** a round badge, 48 by 48, with five bars of the waveform and nothing else. It is there at its full size from the first frame. No red dot, no time, no mode name: the tooltip and VoiceOver say the mode, and the one Auto picked for the app as soon as it is known.
 - **Listening (Windows, iPhone):** red dot, waveform, time, mode name in `bar_muted`.
 - **The waveform** is plain upright bars with round ends, 3 wide, 6 from one to the next, 4 to 30 high, in `bar_text`, centred on one line, moving with the voice. In silence the bars are 4 high.
 - **Rewriting:** the bars settle to 4 high in `bar_muted`, with "Cleaning up".

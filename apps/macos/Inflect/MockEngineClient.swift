@@ -1,4 +1,5 @@
 import Foundation
+import InflectCore
 import ServiceManagement
 
 final class MockEngineClient: EngineClient {
@@ -78,6 +79,8 @@ final class MockEngineClient: EngineClient {
     private var downloads: [ModelId: Task<Void, Never>] = [:]
     private var session: Task<Void, Never>?
     private var paused = false
+    /// What Auto chose for the dictation under way.
+    private var chosen: StyleChoice?
 
     init(setup: Bool = false, isDemo: Bool = true) {
         self.isDemo = isDemo
@@ -95,6 +98,14 @@ final class MockEngineClient: EngineClient {
     }
 
     func updateSettings(_ settings: Settings) { self.settings = settings }
+    /// The app the demo dictates into.
+    var front = AppContext(bundleId: "com.apple.Notes", appName: "Notes")
+    /// As the engine: the core chooses, from the app in front.
+    var autoChoiceHere: StyleChoice {
+        autoChoice(settings: settings.record, app: FfiAppContext(bundleId: front.bundleId, appName: front.appName,
+            windowTitle: front.windowTitle, isSecureField: front.isSecureField))
+    }
+    func autoHere() async -> StyleChoice { autoChoiceHere }
     func createMode(_ mode: Mode) { settings.modes.append(mode) }
     func updateMode(_ mode: Mode) {
         settings.modes = settings.modes.map { $0.id == mode.id ? mode : $0 }
@@ -102,6 +113,7 @@ final class MockEngineClient: EngineClient {
     func deleteMode(_ id: ModeId) {
         settings.modes.removeAll { $0.id == id }
         if settings.mode == id { settings.mode = "clean" }
+        if settings.modeForOtherApps == id { settings.modeForOtherApps = nil }
     }
     func createWord(_ entry: VocabEntry) { vocabulary.insert(entry, at: 0) }
     func updateWord(_ entry: VocabEntry) {
@@ -225,6 +237,8 @@ final class MockEngineClient: EngineClient {
     func beginDictation(_ trigger: RecordingTrigger) throws {
         guard !paused, status == .ready else { throw CocoaError(.userCancelled) }
         status = .recording(trigger)
+        chosen = settings.picked == .auto ? autoChoiceHere : nil
+        if let chosen { observer?(.styleChosen(chosen)) }
         session = Task {
             var index = 0
             while !Task.isCancelled {
@@ -245,8 +259,8 @@ final class MockEngineClient: EngineClient {
             guard !Task.isCancelled else { return }
             let entry = HistoryEntry(createdAt: UInt64(Date().timeIntervalSince1970 * 1000),
                                       rawText: "see you this afternoon", finalText: "See you this afternoon.",
-                                      mode: settings.mode, model: settings.speechModel ?? "nano",
-                                      app: AppContext(bundleId: "com.apple.Notes", appName: "Notes"), audioMs: 3000)
+                                      mode: chosen.map { ModeId($0.modeId) } ?? settings.mode, model: settings.speechModel ?? "nano",
+                                      app: front, audioMs: 3000, style: chosen?.style)
             if settings.history.enabled { entries.insert(entry, at: 0) }
             observer?(.dictationFinished(entry))
             status = .ready

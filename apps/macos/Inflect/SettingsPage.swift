@@ -175,8 +175,6 @@ struct SettingsPage: View {
                 }
             }
             Rule()
-            AppStyleSwitch()
-            Rule()
             SettingToggle("smart_formatting", store.binding(\.smartFormatting))
             Rule()
             SettingToggle("live_words", store.binding(\.liveWords))

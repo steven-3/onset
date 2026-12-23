@@ -61,7 +61,7 @@ struct MenuPopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.row) {
             header
-            if blocked && !store.paused { blocker } else { ModeBar { open(.modes) } }
+            if blocked && !store.paused { blocker } else { modes }
             if updating {
                 if store.updateState.stuck {
                     Notice("exclamationmark.triangle", store.updateState.line, tint: Onset.warning) {} more: {
@@ -90,6 +90,15 @@ struct MenuPopover: View {
                 try? await Task.sleep(for: .milliseconds(DesignTokens.DurationMs.confirmation))
                 if !Task.isCancelled { copied = nil }
             }
+    }
+
+    /// The modes, and under them what a dictation started now becomes.
+    private var modes: some View {
+        VStack(alignment: .leading, spacing: Space.small) {
+            ModeBar { open(.modes) }
+            Text(store.modeInUse).truncationMode(.middle).font(Type.body).muted().oneLine(store.modeInUse).padding(.leading, Space.unit)
+                .accessibilityIdentifier("mode_in_use")
+        }
     }
 
     private var header: some View {
@@ -248,40 +257,40 @@ struct MenuPopover: View {
     }
 }
 
-/// The built-in modes side by side, and all of them in the menu at the end. A mode of the user's own
-/// shows as the value of that menu.
+/// Auto and the built-in modes side by side, and every mode in the menu at the end. A mode of the
+/// user's own shows as the value of that menu.
 struct ModeBar: View {
     @Environment(Store.self) private var store
     @Namespace private var highlight
     let manage: () -> Void
 
     var body: some View {
-        let items = store.settings.modes.filter { !$0.custom }
-        if items.contains(where: { $0.id == store.settings.mode }) {
+        let picked = store.settings.picked
+        let items = [(CoreCopy.modeAuto, ModePick.auto)] + store.settings.modes.filter { !$0.custom }.map { ($0.name, $0.pick) }
+        if items.contains(where: { $0.1 == picked }) {
             HStack(spacing: 0) {
-                ForEach(items) { item in
-                    Segment(title: item.name, active: item.id == store.settings.mode, highlight: highlight, wide: true) {
-                        store.update { $0.mode = item.id }
-                    }
+                ForEach(items, id: \.1) { name, item in
+                    Segment(title: name, active: item == picked, highlight: highlight, wide: true) { store.pick(item) }
                 }
                 all {
                     UpDown().frame(width: LayoutSize.target, height: LayoutSize.control - 2 * Space.optical).contentShape(Rectangle())
                 }.buttonStyle(.bare)
-            }.padding(Space.optical).groove().motion(store.settings.mode)
+            }.padding(Space.optical).groove().motion(picked)
         } else {
             all {
                 HStack(spacing: Space.small) {
-                    Text(store.currentMode).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(store.pickedName).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
                     UpDown()
                 }
-            }.buttonStyle(.other).help(store.currentMode)
+            }.buttonStyle(.other).help(store.pickedName)
         }
     }
 
     private func all(@ViewBuilder label: @escaping () -> some View) -> some View {
-        PopoverMenu("All modes", value: store.currentMode, identifier: "mode") {
-            Picker("Mode", selection: store.binding(\.mode)) {
-                ForEach(store.settings.modes) { mode in Text(mode.name).tag(mode.id) }
+        PopoverMenu("All modes", value: store.pickedName, identifier: "mode") {
+            Picker("Mode", selection: store.pick) {
+                Text(CoreCopy.modeAuto).tag(ModePick.auto)
+                ForEach(store.settings.modes) { mode in Text(mode.name).tag(mode.pick) }
             }.pickerStyle(.inline)
             Divider()
             Button("Manage modes…", action: manage)

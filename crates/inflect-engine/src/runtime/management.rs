@@ -168,6 +168,9 @@ impl EngineActor {
         if &next.mode == id {
             next.mode = next.modes[0].id.clone();
         }
+        if next.mode_for_other_apps.as_ref() == Some(id) {
+            next.mode_for_other_apps = None;
+        }
         self.update_settings(next)
     }
 

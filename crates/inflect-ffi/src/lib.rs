@@ -5,10 +5,10 @@ pub use diagnostics::*;
 pub use types::*;
 
 use inflect_core::{
-    APP_BUNDLE_ID, AppStyles, AudioLevel, BuildInfo, DataPaths, DownloadProgress, EngineObserver,
-    EngineStatus, HistoryEntry, HistoryId, HotkeyBinding, InflectError, LearnedWord, ModeId,
-    ModeKind, ModelId, PROVIDER_PRESETS, ProviderId, SecretRef, Settings, StyleChoice,
-    UpdateSettings, VocabId, copy, get_setting as core_get_setting,
+    APP_BUNDLE_ID, AppContext, AppStyles, AudioLevel, BuildInfo, DataPaths, DownloadProgress,
+    EngineObserver, EngineStatus, HistoryEntry, HistoryId, HotkeyBinding, InflectError,
+    LearnedWord, ModeId, ModeKind, ModelId, PROVIDER_PRESETS, ProviderId, SecretRef, Settings,
+    StyleChoice, UpdateSettings, VocabId, copy, get_setting as core_get_setting,
     set_setting as core_set_setting, setting_descriptors as core_setting_descriptors,
 };
 use inflect_engine::{Engine, LogMode};
@@ -221,6 +221,11 @@ impl InflectHandle {
             .into_iter()
             .map(Into::into)
             .collect())
+    }
+
+    /// The mode Auto uses, or would use, in the app in front. Can take half a second in a browser.
+    pub fn auto_here(&self) -> Result<FfiStyleChoice, FfiError> {
+        Ok(self.engine.auto_here()?.into())
     }
 
     pub fn create_vocab(&self, entry: FfiVocabEntry) -> Result<FfiVocabEntry, FfiError> {
@@ -565,6 +570,47 @@ pub fn default_app_styles() -> FfiAppStyles {
     AppStyles::default().into()
 }
 
+/// The settings of a fresh install, for a shell that keeps its own copy of them.
+#[uniffi::export]
+pub fn default_settings() -> FfiSettings {
+    Settings::default().into()
+}
+
+/// What every list of modes marks as picked: Auto, or one mode.
+#[uniffi::export]
+pub fn picked_mode(settings: FfiSettings) -> FfiModePick {
+    Settings::from(settings).picked().into()
+}
+
+/// The settings after the user picks Auto, or one mode for every app.
+#[uniffi::export]
+pub fn pick_mode(settings: FfiSettings, pick: FfiModePick) -> FfiSettings {
+    let mut settings = Settings::from(settings);
+    settings.pick(pick.into());
+    settings.into()
+}
+
+/// The mode Auto uses, or would use, in the apps no rule names.
+#[uniffi::export]
+pub fn other_apps_mode(settings: FfiSettings) -> String {
+    Settings::from(settings).other_apps_mode().0
+}
+
+/// The settings with another mode for the apps no rule names. What is picked stays.
+#[uniffi::export]
+pub fn set_other_apps_mode(settings: FfiSettings, id: String) -> FfiSettings {
+    let mut settings = Settings::from(settings);
+    settings.set_other_apps_mode(ModeId::new(id));
+    settings.into()
+}
+
+/// The mode Auto uses, or would use, in `app`.
+#[uniffi::export]
+pub fn auto_choice(settings: FfiSettings, app: Option<FfiAppContext>) -> FfiStyleChoice {
+    let app = app.map(AppContext::from);
+    Settings::from(settings).auto_choice(app.as_ref()).into()
+}
+
 /// Whether the selected mode, or a style a rule may choose, asks for the built-in language model.
 #[uniffi::export]
 pub fn wants_local_model(selected: FfiMode, styles: FfiAppStyles) -> bool {
@@ -637,6 +683,17 @@ pub fn shared_copy() -> FfiSharedCopy {
         confirm_copied_to_clipboard: copy::CONFIRM_COPIED_TO_CLIPBOARD.to_owned(),
         copy: copy::COPY.to_owned(),
         history_status_not_pasted: copy::HISTORY_STATUS_NOT_PASTED.to_owned(),
+        mode_auto: copy::MODE_AUTO.to_owned(),
+        mode_auto_about: copy::MODE_AUTO_ABOUT.to_owned(),
+        auto_apps: copy::AUTO_APPS.to_owned(),
+        auto_apps_show: copy::AUTO_APPS_SHOW.to_owned(),
+        auto_apps_hide: copy::AUTO_APPS_HIDE.to_owned(),
+        auto_other_apps: copy::AUTO_OTHER_APPS.to_owned(),
+        auto_as_other_apps: copy::AUTO_AS_OTHER_APPS.to_owned(),
+        auto_add_app: copy::STYLE_ADD_APP.to_owned(),
+        auto_add_app_about: copy::AUTO_ADD_APP_ABOUT.to_owned(),
+        auto_choose_app: copy::STYLE_CHOOSE_APP.to_owned(),
+        auto_no_apps: copy::STYLE_NO_APPS.to_owned(),
         history_status_cancelled: copy::HISTORY_STATUS_CANCELLED.to_owned(),
         history_off: copy::HISTORY_OFF.to_owned(),
         history_empty_paste: copy::HISTORY_EMPTY_PASTE.to_owned(),
@@ -681,6 +738,30 @@ pub fn update_line(line: FfiUpdateLine) -> String {
 pub fn mode_summary(kind: FfiModeKind) -> String {
     let core: ModeKind = kind.into();
     copy::mode_summary(&core).to_owned()
+}
+
+/// The name of the control that sets the mode in `app`.
+#[uniffi::export]
+pub fn auto_mode_in(app: String) -> String {
+    copy::auto_mode_in(&app)
+}
+
+/// Above the apps of Auto while another mode is picked.
+#[uniffi::export]
+pub fn auto_apps_not_in_use(mode: String) -> String {
+    copy::auto_apps_not_in_use(&mode)
+}
+
+/// What Onset does in the app in front, under the modes of the menu.
+#[uniffi::export]
+pub fn mode_in_use(on_auto: bool, mode: String, app: Option<String>) -> String {
+    copy::mode_in_use(on_auto, &mode, app.as_deref())
+}
+
+/// How a dictation in History got its mode from Auto.
+#[uniffi::export]
+pub fn style_origin(style: FfiStyle, rule: String, app_changed: bool) -> String {
+    copy::style_origin(style.into(), &rule, app_changed)
 }
 
 /// What became of words that were not pasted, for the bar.

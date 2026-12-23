@@ -91,6 +91,8 @@ struct Behavior {
         let screen = NSScreen.screens[0]
         let visible = ScreenLayout(screen).usable
         let popover = StatusPopover()
+        // As the app does when the popover opens.
+        store.lookAtAppInFront()
         popover.present(MenuPopover(open: { _ in }, setup: {}, demo: {}).onset(store),
                         for: CGRect(x: visible.midX - 16, y: visible.maxY + 4, width: 32, height: 22), on: screen)
         try await Task.sleep(for: .milliseconds(350))
@@ -99,19 +101,21 @@ struct Behavior {
         }
         let modes = try await menuRows("All modes", under: host, in: window)
         guard popover.isShown else { throw EngineFailure(message: "Opening All modes closed the popover") }
-        let selected = store.settings.mode
-        for name in ["Prompt", "Professional", "Casual", "Clean"] {
+        precondition(store.pickedName == "Auto", "A new install does not start on Auto")
+        for name in ["Prompt", "Professional", "Casual", "Clean", "Auto"] {
             guard let button = elements(host).first(where: { $0.value(forKey: "accessibilityLabel") as? String == name }),
                   let frame = button.value(forKey: "accessibilityFrame") as? CGRect, !frame.isEmpty
             else { throw EngineFailure(message: "Missing mode button " + name) }
             click(window.convertPoint(fromScreen: CGPoint(x: frame.midX, y: frame.midY)), in: window)
             try await Task.sleep(for: .milliseconds(250))
-            guard store.currentMode == name else { throw EngineFailure(message: "Could not select " + name) }
+            let line = name == "Auto" ? "Clean in Notes" : name + " in every app"
+            guard store.pickedName == name, store.modeInUse == line else {
+                throw EngineFailure(message: "Picking \(name) gave \(store.pickedName), \(store.modeInUse)")
+            }
         }
-        store.update { $0.mode = selected }
-        print("PASS all four modes switch with one click")
+        print("PASS Auto and all four modes switch with one click, and the menu says what a dictation becomes")
         try await switchAway(from: popover)
-        let expected = store.settings.modes.map(\.name) + ["Manage modes…"]
+        let expected = ["Auto"] + store.settings.modes.map(\.name) + ["Manage modes…"]
         guard modes == expected else { throw EngineFailure(message: "Mode menu rows \(modes), expected \(expected)") }
 
         let panel = NSPanel(contentRect: CGRect(origin: .zero, size: LayoutSize.window),
@@ -127,7 +131,7 @@ struct Behavior {
         print("PASS the mode and microphone menus name every row")
     }
 
-    /// The menu's mode bar names Casual, Clean, Professional and Prompt, each with room on both sides of
+    /// The menu's mode bar names Auto, Casual, Clean, Professional and Prompt, each with room on both sides of
     /// its name in its slot. A picture shows the bar with each one selected.
     private static func checkModeBar() throws {
         let shown = MockEngineClient().settings.modes.filter { !$0.custom }
@@ -140,22 +144,22 @@ struct Behavior {
         guard needed <= available else { throw EngineFailure(message: "The mode bar needs \(needed) of \(available) points") }
         let pictures = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appending(path: ".build/Checks")
         try FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
-        let stores = shown.map { mode in
+        let stores = ([.auto] + shown.map(\.pick)).map { pick in
             let client = MockEngineClient()
-            client.settings.mode = mode.id
+            client.settings.pick(pick)
             return Store(client)
         }
-        try SnapshotRenderer.writePair(to: pictures, name: "menu-modes", size: CGSize(width: LayoutSize.popover, height: 220)) {
+        try SnapshotRenderer.writePair(to: pictures, name: "menu-modes", size: CGSize(width: LayoutSize.popover, height: 260)) {
             VStack(spacing: Space.gap) {
                 ForEach(stores.indices, id: \.self) { index in
                     ModeBar(manage: {}).onset(stores[index])
                 }
             }.padding(.horizontal, Space.row).frame(maxHeight: .infinity).background(Onset.canvas)
         }
-        guard try RenderFixtures(in: pictures).store(.typical).settings.appStyles.enabled else {
-            throw EngineFailure(message: "App styles defaulted off")
+        guard try RenderFixtures(in: pictures).store(.typical).settings.picked == .auto else {
+            throw EngineFailure(message: "The engine does not start on Auto")
         }
-        print("PASS the mode bar fits Casual, Clean, Professional and Prompt")
+        print("PASS the mode bar fits Auto, Casual, Clean, Professional and Prompt")
     }
 
     private static func checkMenu(_ store: Store) async throws {
@@ -260,11 +264,11 @@ struct Behavior {
         }
         let store = Store(engine)
 
-        // Clean is selected. A style that is on wants the model, and so does Prompt.
-        precondition(store.settings.appStyles.enabled && store.languageModelOffer?.id == model.id)
-        store.update { $0.appStyles.enabled = false }
+        // Auto wants the model for some apps. Of the modes, Prompt wants it and Clean does not.
+        precondition(store.settings.picked == .auto && store.languageModelOffer?.id == model.id)
+        store.pick(.mode(id: "clean"))
         precondition(store.languageModelOffer == nil, "Clean alone needs no language model")
-        store.update { $0.mode = "prompt" }
+        store.pick(.mode(id: "prompt"))
         precondition(store.languageModelOffer?.id == model.id, "Prompt without a language model went unmentioned")
         engine.status = .noModel
         precondition(store.languageModelOffer == nil, "The offer stands beside a dictation that cannot start")
@@ -341,8 +345,8 @@ struct Behavior {
         print("PASS the app says when Prompt and Professional have no language model, offers it, and stops once it is there")
     }
 
-    /// A click on a mode uses it, its two buttons are there for VoiceOver without the pointer, and the menu
-    /// of an app rule can hand its apps back to the selected mode.
+    /// A click on a mode picks it for every app and one on Auto lets the app choose again. The two buttons of
+    /// a mode are there for VoiceOver without the pointer. The apps of Auto fold away while it is not picked.
     private static func checkModes() async throws {
         let store = Store(MockEngineClient())
         let panel = NSPanel(contentRect: CGRect(origin: .zero, size: CGSize(width: LayoutSize.window.width, height: 1200)),
@@ -364,22 +368,81 @@ struct Behavior {
             }
             return frame
         }
-        for name in ["Prompt", "Clean"] {
-            _ = try (button("Try " + name), button("Edit " + name))
+        func has(_ text: String) -> Bool {
+            elements(page).contains { node in
+                ["accessibilityLabel", "accessibilityValue"].contains { (node.value(forKey: $0) as? String)?.contains(text) == true }
+            }
+        }
+        let apps = "Terminals", others = CoreCopy.autoOtherApps
+        for name in ["Prompt", "Clean", "Auto"] {
+            if name != "Auto" { _ = try (button("Try " + name), button("Edit " + name)) }
             let frame = try button(name)
             click(panel.convertPoint(fromScreen: CGPoint(x: frame.midX, y: frame.midY)), in: panel)
             try await Task.sleep(for: .milliseconds(250))
-            guard store.currentMode == name else { throw EngineFailure(message: "A click on \(name) left \(store.currentMode)") }
+            guard store.pickedName == name else { throw EngineFailure(message: "A click on \(name) left \(store.pickedName)") }
+            // The apps show with Auto, and are one click away and said to be out of use without it.
+            let used = name == "Auto"
+            guard has(apps) == used, has(others) == used, has(autoAppsNotInUse(mode: name)) != used, has(CoreCopy.autoAppsShow) != used
+            else { throw EngineFailure(message: "The apps of Auto do not fit \(name)") }
+            if !used {
+                let show = try button(CoreCopy.autoAppsShow)
+                click(panel.convertPoint(fromScreen: CGPoint(x: show.midX, y: show.midY)), in: panel)
+                try await Task.sleep(for: .milliseconds(250))
+                guard has(apps), has(others) else { throw EngineFailure(message: "Show apps showed none") }
+                let hide = try button(CoreCopy.autoAppsHide)
+                click(panel.convertPoint(fromScreen: CGPoint(x: hide.midX, y: hide.midY)), in: panel)
+                try await Task.sleep(for: .milliseconds(250))
+            }
         }
+
+        // The mode for all other apps can change on any pick, and changes no pick.
+        store.pick(.mode(id: "casual"))
+        store.update { $0.otherApps = "professional" }
+        precondition(store.pickedName == "Casual" && store.settings.mode == "casual")
+        store.pick(.auto)
+        precondition(store.settings.otherApps == "professional" && store.settings.mode == "professional")
+        store.update { $0.otherApps = "clean" }
+        precondition(store.pickedName == "Auto")
 
         func rule() -> StyleRule { store.settings.appStyles.rules.first { $0.builtIn }! }
         let style = rule().style
         store.ruleStyle(rule()).wrappedValue = nil
         precondition(!rule().enabled && rule().style == style && store.ruleStyle(rule()).wrappedValue == nil,
-                     "Selected mode did not turn the rule off")
+                     "Same as other apps did not turn the rule off")
         store.ruleStyle(rule()).wrappedValue = .casual
         precondition(rule().enabled && rule().style == .casual, "A style did not turn the rule on again")
-        print("PASS a click on a mode uses it, and an app rule can go back to the selected mode")
+        print("PASS a click picks a mode or Auto, and an app can get the mode of all other apps")
+    }
+
+    /// Casual picked and a dictation into a mail app gives Casual. Auto gives Professional there, and says so
+    /// before, in the bar, in History and in the confirmation. The core chooses; only the words are made up.
+    private static func checkPickCounts() async throws {
+        let engine = MockEngineClient()
+        engine.front = AppContext(bundleId: "com.apple.mail", appName: "Mail")
+        let store = Store(engine)
+        let pill = RecordingPill(engine: engine, chooseModel: {})
+        let receive = engine.observer
+        engine.observer = { event in receive?(event); pill.receive(event) }
+        store.lookAtAppInFront()
+        try await Task.sleep(for: .milliseconds(50))
+        let picks: [(ModePick, line: String, mode: String, confirmation: String, origin: String?)] = [
+            (.mode(id: "casual"), "Casual in every app", "Casual", "Added to Mail", nil),
+            (.auto, "Professional in Mail", "Professional", "Professional · Added to Mail", "Auto picked Professional for Mail")
+        ]
+        for (pick, line, mode, confirmation, origin) in picks {
+            store.pick(pick)
+            precondition(store.modeInUse == line, store.modeInUse)
+            try engine.beginDictation(.hold)
+            precondition(pill.state == .listening(.hold, mode), "The bar says \(String(describing: pill.state))")
+            engine.endDictation()
+            for _ in 0..<40 where store.lastEntry == nil || engine.status != .ready { try await Task.sleep(for: .milliseconds(50)) }
+            guard let entry = store.history.first, store.modeName(entry.mode) == mode, store.styleOrigin(entry) == origin else {
+                throw EngineFailure(message: "\(line): History says \(store.history.first.map { store.modeName($0.mode) } ?? "nothing")")
+            }
+            precondition(pill.state?.message == confirmation, pill.state?.message ?? "no confirmation")
+            try await Task.sleep(for: .milliseconds(DesignTokens.DurationMs.confirmation + 300))
+        }
+        print("PASS Casual counts in a mail app once picked, and Auto gives Professional there")
     }
 
     private static func checkHistory() async throws {
@@ -1460,6 +1523,16 @@ struct Behavior {
             settingsIds.formUnion(collectIds(in: page))
         }
 
+        // Auto is the switch of app styles, in the list of modes.
+        let modes = NSHostingView(rootView: ModesPage().onset(store))
+        panel.contentView = modes
+        await Task.detached {
+            var windows: CFTypeRef?
+            _ = AXUIElementCopyAttributeValue(AXUIElementCreateApplication(getpid()), kAXWindowsAttribute as CFString, &windows)
+        }.value
+        try await Task.sleep(for: .milliseconds(250))
+        settingsIds.formUnion(collectIds(in: modes))
+
         // Mode and speech model selectors live in the menu bar popover (and their workspace pages).
         let screen = NSScreen.screens[0]
         let visible = ScreenLayout(screen).usable
@@ -1560,6 +1633,7 @@ struct Behavior {
         try await checkHistory()
         try await checkLanguageModel()
         try await checkModes()
+        try await checkPickCounts()
         checkTranscript()
         precondition(Shortcut.parse(key: "a", flags: []) == nil)
         precondition(Shortcut.parse(key: "\u{1b}", flags: .option) == nil)
@@ -1584,7 +1658,7 @@ struct Behavior {
         try await Task.sleep(for: .milliseconds(250))
         precondition(store.status == .recording(.hold) && store.level > 0)
         precondition(pill.state == .listening(.hold, "Clean"))
-        // An app with a style of its own: the bar never goes on naming the selected mode.
+        // Auto picks another mode for the app: the bar never goes on naming the one it started in.
         pill.receive(.styleChosen(StyleChoice(appName: "Terminal", style: nil, modeId: "prompt")))
         precondition(pill.state == .listening(.hold, "Prompt"))
         pill.receive(.styleChosen(StyleChoice(appName: "Notes", style: nil, modeId: "clean")))

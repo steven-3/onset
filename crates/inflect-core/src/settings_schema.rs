@@ -2,6 +2,7 @@
 //! platform applicability, and typed by-id accessors shared by every platform shell and the CLI.
 
 use crate::build_info::UpdateChannel;
+use crate::copy::MODE_AUTO_ABOUT;
 use crate::error::{InflectError, Result};
 use crate::ids::{ModeId, ModelId};
 use crate::settings::{Activation, HotkeyBinding, Settings};
@@ -142,6 +143,9 @@ impl SettingDescriptor {
     pub fn help_on(&self, platform: SettingPlatform) -> &'static str {
         match (platform, self.id) {
             (SettingPlatform::Ios, "mode") => "How Onset writes what you say.",
+            (SettingPlatform::Windows, "mode") => {
+                "The mode for every app that has no style of its own."
+            }
             (SettingPlatform::Ios, "history.enabled" | "history.retention_days") => {
                 "Your history is stored on this iPhone."
             }
@@ -247,8 +251,12 @@ pub const NON_USER_FACING_SETTINGS: &[NonUserFacingSetting] = &[
         reason: "List of language-model providers managed on the Models screen.",
     },
     NonUserFacingSetting {
+        id: "mode_for_other_apps",
+        reason: "The mode Auto had for all other apps, kept while one mode is picked for every app.",
+    },
+    NonUserFacingSetting {
         id: "app_styles.changed",
-        reason: "Per-rule overrides for built-in app style groups, edited under App styles in Modes.",
+        reason: "Per-rule overrides for built-in app style groups, edited in the list of apps in Modes.",
     },
     NonUserFacingSetting {
         id: "app_styles.added",
@@ -387,7 +395,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             id: "mode",
             group: SettingGroup::Dictation,
             label: "Mode",
-            help: "Writing mode used when no app style overrides it.",
+            help: "The mode for every app. On Auto, the mode for all other apps.",
             kind: SettingKind::PlatformList {
                 source: SettingListSource::Modes,
                 nullable: false,
@@ -399,7 +407,8 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             id: "app_styles.enabled",
             group: SettingGroup::AppStyles,
             label: "Write for the app",
-            help: "Mail, chat and code apps get their own style. Other apps use your selected mode.",
+            // On the Mac this is the mode Auto. Windows still has a switch.
+            help: MODE_AUTO_ABOUT,
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.app_styles.enabled),
             platforms: SettingPlatform::DESKTOP,

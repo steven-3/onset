@@ -1,6 +1,7 @@
 //! App styles: the app a dictation goes to picks how it is written. A table of rules names apps
 //! (a Mac bundle id, a Windows AppUserModelID or exe name) and pages open in a browser, and gives
-//! each a style. A dictation into an app no rule names keeps the mode the user selected.
+//! each a style. A dictation into an app no rule names keeps the mode the user selected. In the list
+//! of modes this is Auto (`pick.rs`).
 
 use crate::history::AppContext;
 use crate::ids::ModeId;
@@ -108,7 +109,7 @@ pub struct StyleRule {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppStyles {
-    /// When off, every dictation keeps the selected mode.
+    /// Auto. When off, every dictation keeps the selected mode.
     pub enabled: bool,
     /// Built-in rules whose style or switch the user changed.
     pub changed: Vec<RuleChange>,

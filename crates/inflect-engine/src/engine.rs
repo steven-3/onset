@@ -7,7 +7,7 @@ use inflect_core::{
     EngineObserver, EngineStatus, FailureKind, FailureReason, HistoryEntry, HistoryId,
     HotkeyArmState, InflectError, InstalledModel, LearnedWord, Mode, ModeId, ModelCapabilities,
     ModelId, ModelKind, ModelSpec, PermissionKind, PermissionState, ProviderConfig, ProviderId,
-    RecordingTrigger, Result, SecretRef, Settings, Timings, VocabEntry, VocabId,
+    RecordingTrigger, Result, SecretRef, Settings, StyleChoice, Timings, VocabEntry, VocabId,
 };
 use inflect_llm::ConnectionVerdict;
 use inflect_models::{
@@ -279,6 +279,13 @@ impl Engine {
 
     pub fn update_settings(&self, settings: Settings) -> Result<()> {
         self.call_res(|reply| EngineMsg::UpdateSettings { settings, reply })
+    }
+
+    /// The mode Auto uses, or would use, in the app in front. Reads that app, and in a browser its
+    /// page, which can take half a second. A dictation does not wait for it.
+    pub fn auto_here(&self) -> Result<StyleChoice> {
+        self.call(|reply| EngineMsg::AutoHere { reply })
+            .ok_or_else(|| InflectError::Io("the app in front could not be read".to_owned()))
     }
 
     pub fn list_modes(&self) -> Vec<Mode> {
