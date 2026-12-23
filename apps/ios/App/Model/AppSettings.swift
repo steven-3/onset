@@ -65,6 +65,11 @@ final class AppSettings {
         get { read { preferences.keyClicks } }
         set { write { preferences.keyClicks = newValue } }
     }
+    /// Only while two feels are compared.
+    var feelOnTrial: KeyFeel? {
+        get { read { preferences.feelOnTrial } }
+        set { write { preferences.feelOnTrial = newValue } }
+    }
     var autoCapitalization: Bool {
         get { read { preferences.autoCapitalization } }
         set { write { preferences.autoCapitalization = newValue } }

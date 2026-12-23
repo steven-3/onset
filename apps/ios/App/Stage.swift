@@ -57,6 +57,7 @@ enum Stage: String, CaseIterable {
                     }
                 }),
             microphone: .init(access: { microphone }, ask: { microphone = .allowed }))
+        model.soundForMeasuring = { ScriptedMicrophone() }
         open(model, session)
         return model
     }

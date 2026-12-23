@@ -20,6 +20,7 @@ struct AboutScreen: View {
             } header: {
                 CardTitle("Privacy")
             }
+            Section { NavigationLink("Compare with Apple’s keyboard", value: SettingsPage.compare) }
             Section {
                 Text("Speech recognition by Apple. Text rules by Onset.")
             } header: {
