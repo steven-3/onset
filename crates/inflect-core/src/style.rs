@@ -72,6 +72,13 @@ pub struct AppliedStyle {
     pub app_changed: bool,
 }
 
+impl AppliedStyle {
+    /// The words go to a mail app or a mail page, in the style that writes a mail.
+    pub fn writes_a_mail(&self) -> bool {
+        self.rule == "mail" && self.style == Style::Professional
+    }
+}
+
 /// What the app is told once a dictation's style is known.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StyleChoice {

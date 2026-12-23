@@ -1,3 +1,4 @@
+pub mod account;
 pub mod front_app;
 pub mod hotkey;
 pub mod inject;

@@ -4,6 +4,7 @@ use crate::smart::Formatting;
 use inflect_core::ModeKind;
 
 mod cuts;
+mod mail;
 mod own_words;
 mod prompt;
 mod tidy;
@@ -11,6 +12,7 @@ mod tidy;
 use cuts::leaves_out_a_sentence;
 pub use cuts::{ModelRewrite, cuts_from_model, is_messy, rewrite_from_model};
 use prompt::{check_prompt_output, dropped_qualifier, lost_a_question};
+pub use tidy::capitalized;
 pub(crate) use tidy::{cut_spoken_fluff, split_sentences};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,7 +35,7 @@ pub enum RejectReason {
     AddedMarkup,
     /// A Prompt edit stated a claim the speaker hedged ("I think", "maybe") as fact.
     ChangedCertainty,
-    /// A Prompt edit gave the speaker's words to another person ("I" for "you").
+    /// A Prompt or Professional edit gave the speaker's words to another person ("I" for "you").
     ChangedActor,
     /// A Prompt edit moved a word, traded it for another, or split or joined sentences so that a
     /// part holds for something else.
@@ -173,9 +175,17 @@ pub fn check_model_output(
         if dropped_qualifier(raw_trim, cand)
             || drops_a_named_word(raw_trim, cand)
             || leaves_out_a_sentence(raw_trim, cand)
+            || mail::loses_a_word(raw_trim, cand)
         {
             return AcceptanceDecision::Reject(RejectReason::DroppedContent);
         }
+        if mail::changes_who(raw_trim, cand) {
+            return AcceptanceDecision::Reject(RejectReason::ChangedActor);
+        }
+        let Some(quoted) = mail::with_quotes_of(raw_trim, cand) else {
+            return AcceptanceDecision::Reject(RejectReason::ChangedLiteral);
+        };
+        return AcceptanceDecision::Accept(mail::with_contractions_of(raw_trim, &quoted));
     }
 
     AcceptanceDecision::Accept(cand.to_owned())

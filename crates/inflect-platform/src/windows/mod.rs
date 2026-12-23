@@ -17,6 +17,8 @@ pub mod permissions_logic;
 pub mod secrets_logic;
 
 #[cfg(target_os = "windows")]
+pub mod account;
+#[cfg(target_os = "windows")]
 pub mod clipboard;
 #[cfg(target_os = "windows")]
 pub mod cursor;

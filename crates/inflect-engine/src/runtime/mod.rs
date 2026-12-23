@@ -30,11 +30,11 @@ use inflect_core::{
     VocabEntry, transition,
 };
 use inflect_models::DownloadCancel;
-use inflect_text::VocabMatcher;
+use inflect_text::{OwnName, VocabMatcher};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -234,6 +234,7 @@ pub(crate) fn spawn_runtime(
         tx.clone(),
         log_handle.sender.clone(),
     )?;
+    let front_app: Arc<dyn FrontApp> = Arc::from(adapters.front_app);
     let actor = EngineActor {
         self_tx: tx.clone(),
         obs_tx,
@@ -279,6 +280,7 @@ pub(crate) fn spawn_runtime(
         active_downloads: HashMap::new(),
         vocab_entries,
         vocab_matcher,
+        own_name: rewrite::read_own_name(&front_app),
         learning: learning::Learning::default(),
         settings_store,
         history,
@@ -289,7 +291,7 @@ pub(crate) fn spawn_runtime(
         hotkey: adapters.hotkey,
         injector: Arc::from(adapters.injector),
         permissions: Arc::from(adapters.permissions),
-        front_app: Arc::from(adapters.front_app),
+        front_app,
         secrets: Arc::from(adapters.secrets),
         llm_factory: adapters.llm_factory,
         models: adapters.models,
@@ -360,6 +362,8 @@ struct EngineActor {
     active_downloads: HashMap<ModelId, DownloadCancel>,
     vocab_entries: Vec<VocabEntry>,
     vocab_matcher: Arc<VocabMatcher>,
+    /// The name on the account, read once in the background, to spell it right under a mail.
+    own_name: Arc<OnceLock<Option<OwnName>>>,
     /// Corrections the user makes in the text field after a paste.
     learning: learning::Learning,
     settings_store: SettingsStore,
@@ -803,10 +807,11 @@ impl EngineActor {
             EngineMsg::PolishText {
                 text,
                 mode,
+                to_mail,
                 timeout_ms,
                 reply,
             } => {
-                self.spawn_polish_text(text, mode, timeout_ms, reply);
+                self.spawn_polish_text(text, mode, to_mail, timeout_ms, reply);
             }
             EngineMsg::Hotkey { generation, event } => self.handle_hotkey_event(generation, event),
             EngineMsg::FirstAudioSample { session, at_ms } => {

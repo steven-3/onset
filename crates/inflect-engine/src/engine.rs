@@ -570,11 +570,23 @@ impl Engine {
         mode: Option<&ModeId>,
         timeout_ms: Option<u32>,
     ) -> Result<PolishRun> {
+        self.polish_text_for(text, mode, false, timeout_ms)
+    }
+
+    /// `polish_text`, for words that go to a mail when `to_mail` says so.
+    pub fn polish_text_for(
+        &self,
+        text: &str,
+        mode: Option<&ModeId>,
+        to_mail: bool,
+        timeout_ms: Option<u32>,
+    ) -> Result<PolishRun> {
         let text = text.to_owned();
         let mode = mode.cloned();
         self.call_res(|reply| EngineMsg::PolishText {
             text,
             mode,
+            to_mail,
             timeout_ms,
             reply,
         })

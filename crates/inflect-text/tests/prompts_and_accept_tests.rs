@@ -435,7 +435,7 @@ fn check_model_output_keeps_edits_that_only_rearrange_what_was_said() {
         // Spoken short forms written out, and the other way round.
         (
             "I'm gonna send it cause they wanna see it and I do not know when",
-            "I am going to send it because they want to see it, and I don't know when.",
+            "I'm going to send it because they want to see it, and I don't know when.",
             ModeKind::Professional,
         ),
         // Another form of a word that was said.
@@ -530,4 +530,46 @@ fn a_rewrite_must_keep_each_list_item_in_its_place_and_its_words() {
         ),
         AcceptanceDecision::Accept(_)
     ));
+}
+
+/// "I read it" as "you read it" says that someone else did it.
+#[test]
+fn a_professional_edit_keeps_who_did_what() {
+    let said = "I read the chapter and it's really strong. The opening pulled me in right away.";
+    let check =
+        |wrote: &str| check_model_output(said, wrote, &ModeKind::Professional, Formatting::Plain);
+    for wrote in [
+        "You read the chapter and it's really strong. The opening pulled you in right away.",
+        "I read the chapter and it's really strong. The opening pulled you in right away.",
+        "We read the chapter and it's really strong. The opening pulled us in right away.",
+    ] {
+        assert!(
+            matches!(check(wrote), AcceptanceDecision::Reject(_)),
+            "{wrote}"
+        );
+    }
+    let wrote = "I read the chapter, and it's really strong. The opening pulled me in right away.";
+    assert_eq!(check(wrote), AcceptanceDecision::Accept(wrote.to_owned()));
+}
+
+/// A long quotation is edited in pieces, and each piece holds one mark of the pair.
+#[test]
+fn a_professional_edit_keeps_a_quotation_mark_without_its_pair() {
+    let check = |said: &str, wrote: &str| {
+        check_model_output(said, wrote, &ModeKind::Professional, Formatting::Plain)
+    };
+    assert_eq!(
+        check(
+            "Could you look me up by my birthday?\"",
+            "Could you look me up by my birthday?"
+        ),
+        AcceptanceDecision::Accept("Could you look me up by my birthday?\"".to_owned())
+    );
+    assert_eq!(
+        check(
+            "You can just say, \"Hey, my card is in the new system.",
+            "You can just say, hey, my card is in the new system."
+        ),
+        AcceptanceDecision::Reject(RejectReason::ChangedLiteral)
+    );
 }

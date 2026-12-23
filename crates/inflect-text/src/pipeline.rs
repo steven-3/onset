@@ -2,6 +2,8 @@ use crate::accept::cut_spoken_fluff;
 use crate::false_starts::remove_safe_false_starts;
 use crate::fillers::remove_fillers;
 use crate::format::format_for;
+use crate::run_ons::end_run_ons;
+use crate::said_words::quote_said_words;
 use crate::smart::{self, Formatting};
 use crate::vocab::{VocabMatchResult, VocabMatcher};
 use inflect_core::{Mode, ModeKind, Result, VocabEntry};
@@ -107,6 +109,17 @@ fn polish_traced(
     let matched = matcher.apply_with_hits_keeping(&cleaned, &spelled.spelled);
     let shaped = smart::shape(&matched.text, formatting, fired);
     let mut formatted = format_for(&shaped, &mode.kind, formatting, matcher)?;
+    let english = matches!(mode.kind, ModeKind::Clean | ModeKind::Professional)
+        && smart::looks_english(&formatted);
+    if english
+        && matches!(mode.kind, ModeKind::Professional)
+        && let Some(ended) = end_run_ons(&formatted)
+    {
+        formatted = ended;
+    }
+    if english && let Some(quoted) = quote_said_words(&formatted) {
+        formatted = quoted;
+    }
     if matches!(mode.kind, ModeKind::Prompt)
         && let Some(cut) = cut_spoken_fluff(&formatted, formatting, || {
             prepare_for_model(text, mode, matcher, formatting).text

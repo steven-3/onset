@@ -14,6 +14,10 @@ pub struct FixedFrontApp {
 }
 
 impl FrontApp for FixedFrontApp {
+    fn account_name(&self) -> Option<String> {
+        self.real.account_name()
+    }
+
     fn current(&self) -> Result<Option<AppContext>> {
         let secure = self
             .real

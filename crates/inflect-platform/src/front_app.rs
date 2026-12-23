@@ -33,6 +33,10 @@ impl FrontApp for PlatformFrontApp {
         }
     }
 
+    fn account_name(&self) -> Option<String> {
+        crate::account::full_name()
+    }
+
     #[cfg(target_os = "macos")]
     fn is_secure_field(&self) -> Result<bool> {
         Ok(crate::macos::front_app::is_secure_field())
