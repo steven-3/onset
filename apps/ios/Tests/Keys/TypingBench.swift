@@ -22,7 +22,10 @@ final class Desk {
     }
 
     func apply(_ edit: TextEdit) { before = String(before.dropLast(edit.delete)) + edit.insert }
-    func send(_ event: KeyEvent) { apply(engine.edit(for: event, before: before, after: after)) }
+    func send(_ event: KeyEvent) {
+        if !before.isEmpty { engine.fieldShowsText = true }
+        apply(engine.edit(for: event, before: before, after: after))
+    }
 
     /// Types with a finger in the middle of each key, the capitals from the engine’s own shift.
     func type(_ text: String) {

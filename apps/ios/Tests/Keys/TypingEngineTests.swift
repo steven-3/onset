@@ -48,6 +48,25 @@ import Testing
         #expect(desk.before == "See you. Bye")
     }
 
+    @Test func twoSpacesMakeAFullStopAfterACorrectionToo() {
+        for (typed, right) in [("teh", "the"), ("dont", "don’t")] {
+            let desk = Desk("Well, ")
+            desk.type(typed + "  ")
+            #expect(desk.before == "Well, \(right). " && desk.engine.isShifted)
+        }
+        // Too late for that, but not for taking the correction back.
+        let late = Desk("Well, ")
+        late.type("teh ")
+        late.engine.forgetSpace()
+        late.type(" ")
+        #expect(late.before == "Well, the  ")
+        let undone = Desk("Well, ")
+        undone.type("teh ")
+        undone.engine.forgetSpace()
+        undone.type("⌫")
+        #expect(undone.before == "Well, teh")
+    }
+
     @Test func dashesAndDotsJoinWhereTheFieldWantsIt() {
         let desk = Desk("Well ")
         desk.type("--")
@@ -125,6 +144,22 @@ import Testing
             desk.type(typed + " ")
             #expect(desk.before == "Well, \(right) ")
         }
+    }
+
+    /// "love u", "k", "size m": one letter in the middle of its key was meant.
+    @Test func aLetterOnItsOwnStays() {
+        let phone = PhoneWords()
+        phone.known = Set("abcdefghijklmnopqrstuvwxyz".map(String.init))
+        for spelling in [nil, phone] {
+            for text in ["love u ", "how are u ", "where r u ", "r u ok ", "k ", "n ", "y ", "size m ", "t shirt ", "love u.", "plan b\n"] {
+                let desk = Desk("So ", spelling: spelling)
+                desk.type(text)
+                #expect(desk.before == "So " + text)
+            }
+        }
+        let desk = Desk("So ")
+        desk.type("i am ")
+        #expect(desk.before == "So I am ")
     }
 
     @Test func contractionsGetTheirApostrophe() {
@@ -242,6 +277,24 @@ import Testing
         let desk = Desk("What a ", spelling: phone)
         desk.type("flibbertigibet ")
         #expect(desk.before == "What a flibbertigibbet ")
+    }
+
+    /// Nobody hits ë by accident: it takes holding the key.
+    @Test func anAccentTheUserChoseStays() {
+        let phone = PhoneWords()
+        phone.known = ["zoë", "à", "andré", "maría", "über"]
+        for spelling in [nil, phone] {
+            for text in ["We met Zoë ", "The menu à la carte ", "Ask André ", "We met María and Sofía ", "It was über good "] {
+                let desk = Desk(spelling: spelling)
+                desk.type(text)
+                #expect(desk.before == text)
+            }
+        }
+        // One the phone knows by name still gets its capital.
+        phone.names = ["Zoë"]
+        let desk = Desk("We met ", spelling: phone)
+        desk.type("zoë ")
+        #expect(desk.before == "We met Zoë ")
     }
 
     @Test func addressesTagsAndNumbersAreNotTouched() {
@@ -390,6 +443,35 @@ import Testing
         #expect(desk.before == "Hello, there!")
     }
 
+    @Test func aSwipedWordAfterTheEndOfASentenceGetsACapital() {
+        for mark in [".", "?", "!"] {
+            let desk = Desk()
+            desk.swipe("hello"); desk.type(mark); desk.swipe("there"); desk.swipe("house")
+            #expect(desk.before == "Hello\(mark) There house")
+        }
+    }
+
+    /// Swipe "house", tap .com. A space there makes a search of an address, or a wrong password.
+    @Test func addressesGetNoSpaceNobodyTyped() {
+        let rules = FieldRules(capitals: .none, corrects: false, curlsQuotes: false, joinsDashes: false, joinsDots: false, addsSpaces: false)
+        let site = Desk("", rules: rules)
+        site.swipe("house"); site.type(".com")
+        #expect(site.before == "house.com")
+        let key = Desk("", rules: rules)
+        key.swipe("house"); key.send(.character(".com", candidates: [:]))
+        #expect(key.before == "house.com")
+        let mail = Desk("", rules: rules)
+        mail.swipe("hello"); mail.type("@"); mail.swipe("house"); mail.type("."); mail.swipe("there")
+        #expect(mail.before == "hello@house.there")
+        let shown = Desk("", rules: rules)
+        shown.swipe("house"); shown.type("9x"); shown.swipe("there")
+        #expect(shown.before == "house9xthere")
+        // Where words are searched for too, the key for .com still ends an address.
+        let search = Desk("")
+        search.swipe("apple"); search.send(.character(".com", candidates: [:]))
+        #expect(search.before == "Apple.com")
+    }
+
     @Test func wordsTheUserTaughtCanBeSwiped() {
         let desk = Desk("Ask ", vocabulary: ["Kestrelle"])
         desk.swipe("kestrelle")
@@ -446,6 +528,17 @@ import Testing
             engine.contextChanged(before: "", after: "")
         }
         #expect(typed == "Hey")
+    }
+
+    @Test func swipedWordsStandApartInAFieldThatShowsNothing() {
+        let engine = Desk("").engine
+        var typed = ""
+        for word in ["hello", "there", "house"] {
+            typed += engine.edit(for: .swipe(Desk.path(word), isFinal: true), before: "", after: "").insert
+            engine.contextChanged(before: "", after: "")
+        }
+        typed += engine.edit(for: .character("a", candidates: [:]), before: "", after: "").insert
+        #expect(typed == "Hello there house a")
     }
 
     @Test func aReturnIsHandedOverOnItsOwn() {

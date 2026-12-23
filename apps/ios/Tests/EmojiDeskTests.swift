@@ -54,5 +54,10 @@ import Testing
         desk.isPrivate = { true }
         desk.choose(desk.list.groups[1].items[0])
         #expect(!desk.recent.map(\.text).contains("🍕") || EmojiMemory.starters.contains("🍕"))
+        var typed = ""
+        desk.onChoose = { typed += $0 }
+        let hand = desk.list.groups[0].items[0]
+        desk.choose(hand, tone: 4)
+        #expect(typed == "👋🏿" && desk.shown(hand) == "👋", "typed as chosen, and yellow again after it")
     }
 }

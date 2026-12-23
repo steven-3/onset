@@ -10,6 +10,8 @@ struct FieldRules: Equatable {
     /// Two hyphens become a dash, three full stops an ellipsis.
     var joinsDashes = true
     var joinsDots = true
+    /// A space of ours around swiped words. Addresses and passwords have none.
+    var addsSpaces = true
 }
 
 /// Reads the text around the cursor: which word is being written and what it follows.

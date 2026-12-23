@@ -50,7 +50,8 @@ final class ProxyField: TypingField {
     /// What the field asks of typing. Passwords are typed as they are.
     var rules: FieldRules? {
         guard let proxy else { return nil }
-        return isPrivate ? FieldRules(capitals: .none, corrects: false, curlsQuotes: false, joinsDashes: false, joinsDots: false) : FieldRules(proxy)
+        guard isPrivate else { return FieldRules(proxy) }
+        return FieldRules(capitals: .none, corrects: false, curlsQuotes: false, joinsDashes: false, joinsDots: false, addsSpaces: false)
     }
 
     var wantsNumbers: Bool {

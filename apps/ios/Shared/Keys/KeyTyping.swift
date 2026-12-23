@@ -34,6 +34,13 @@ final class KeyTyping {
 
     private var now: TimeInterval { clock() }
 
+    /// What the field says stands before the cursor.
+    private var reported: String? {
+        let text = field.textBeforeCursor
+        if text?.isEmpty == false { engine.fieldShowsText = true }
+        return text
+    }
+
     func press(_ event: KeyEvent) {
         // First: a running dictation lets go of the field before the key changes it. Shift never does.
         if case .shift = event {} else { bar.handle(.typed) }
@@ -47,7 +54,7 @@ final class KeyTyping {
             if now - lastSpace > KeyTiming.doubleSpace { engine.forgetSpace() }
             lastSpace = now
         }
-        let before = context.before(field.textBeforeCursor, at: now)
+        let before = context.before(reported, at: now)
         let edit = engine.edit(for: event, before: before, after: field.textAfterCursor ?? "")
         // Shift, or a swipe still going on: nothing for the field.
         if edit == TextEdit() { show() } else { apply(edit) }
@@ -68,7 +75,7 @@ final class KeyTyping {
 
     func choose(_ suggestion: Suggestion) {
         bar.handle(.typed)
-        apply(engine.edit(choosing: suggestion, before: context.before(field.textBeforeCursor, at: now)))
+        apply(engine.edit(choosing: suggestion, before: context.before(reported, at: now)))
     }
 
     /// Another field, or one that asks for something else now.
@@ -80,7 +87,7 @@ final class KeyTyping {
 
     /// The field reports a change. Most of them are our own keys coming back.
     func fieldChanged() {
-        let before = field.textBeforeCursor
+        let before = reported
         if !context.explains(before, at: now) {
             context.forget()
             engine.contextChanged(before: before ?? "", after: field.textAfterCursor ?? "")

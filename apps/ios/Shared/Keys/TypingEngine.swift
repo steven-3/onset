@@ -25,6 +25,9 @@ final class TypingEngine: Typing {
     private let swipes: SwipeDecoder?
     private let spelling: Spelling?
     private var own = OwnWords()
+    /// Without the names. Looking for thousands of them in every part of a very long word takes too long.
+    private var ownTerms = OwnWords()
+    private static let mostTapsWithNames = 14
     /// The same with the words in the field that no list has, for swipes. Kept while the text stays.
     private var ownHere: (text: String, words: OwnWords)?
     private var names: [String] = []
@@ -38,8 +41,11 @@ final class TypingEngine: Typing {
     private var known = ""
     private var knownAfter = ""
     /// Some fields never say what is in them. Until one does, nothing is read into its silence.
-    private var fieldShowsText = false
+    /// Set by whoever asks the field: `before` can hold what was typed and not reported yet.
+    var fieldShowsText = false
     private var last = Last.nothing
+    /// The next space comes too late to be the second of two.
+    private var isSpaceLate = false
     /// Words the user put back after a correction. They stay as typed from then on.
     private var kept: Set<String> = []
 
@@ -78,8 +84,8 @@ final class TypingEngine: Typing {
     // MARK: Events
 
     func edit(for event: KeyEvent, before: String, after: String) -> TextEdit {
-        if !before.isEmpty { fieldShowsText = true }
         meantLetters = []
+        defer { isSpaceLate = false }
         let lastBefore = last
         let edit = answer(event, before: before, after: after)
         if edit != TextEdit() || last != lastBefore {
@@ -121,7 +127,7 @@ final class TypingEngine: Typing {
         if isAfterSwipe(before) {
             taps = tap.map { [$0] } ?? []
             last = .nothing
-            return TextEdit(insert: tap == nil ? markAfterSwipe(text, before: before) : " " + text)
+            return TextEdit(insert: tap == nil ? markAfterSwipe(text, before: before) : (rules.addsSpaces ? " " : "") + text)
         }
         if let tap {
             taps = tapsInStep(with: TypingContext(before: before).word) + [tap]
@@ -156,11 +162,14 @@ final class TypingEngine: Typing {
     }
 
     private func isAfterSwipe(_ before: String) -> Bool {
-        if case .swipe(let written, _) = last { before.hasSuffix(written) } else { false }
+        guard case .swipe(let written, _) = last else { return false }
+        return before.hasSuffix(written) || before.isEmpty && !fieldShowsText
     }
 
     /// As on Apple’s keyboard: what belongs to the word stands at it, anything else apart.
     private func markAfterSwipe(_ text: String, before: String) -> String {
+        // Also .com, from its own key.
+        if !rules.addsSpaces || text.first == "." { return text }
         if text == "”" || text == "\"" {
             let isOpen = before.reduce(false) { $1 == "“" || $1 == "\"" && !$0 ? true : $1 == "”" || $1 == "\"" ? false : $0 }
             return isOpen ? curled(text, before: before) : " " + curled(text, before: " ")
@@ -174,7 +183,7 @@ final class TypingEngine: Typing {
             last = .space
             return TextEdit()
         }
-        if last == .space, before.last == " ", let mark = before.dropLast().last,
+        if !isSpaceLate, isAfterSpace(before), before.last == " ", let mark = before.dropLast().last,
            mark.isLetter || mark.isNumber || ")]”’\"%".contains(mark) {
             last = .nothing
             return TextEdit(delete: 1, insert: ". ")
@@ -196,6 +205,11 @@ final class TypingEngine: Typing {
                             mayChange: mayChange)
         }
         return edit
+    }
+
+    /// The user typed the space that stands there, also when it corrected the word.
+    private func isAfterSpace(_ before: String) -> Bool {
+        if case .correction(_, let written, " ") = last { before.hasSuffix(written + " ") } else { last == .space }
     }
 
     /// Ends the word being written, corrected if it needs to be.
@@ -256,7 +270,12 @@ final class TypingEngine: Typing {
         let context = TypingContext(before: before)
         let previous = context.word.isEmpty ? self.previous(in: context)
             : words.word(context.word).map { .word($0) } ?? .unknown
-        let guesses = swipes.guesses(for: path, after: previous, own: ownWords(in: before), limit: 4).map { shaped($0.text) }
+        let joins = !rules.addsSpaces
+            || !isAfterSwipe(before) && (before.last.map { $0.isWhitespace || "([{“‘\"/-—@#".contains($0) } ?? true)
+        // Shift looks at the text as it is. Our space may end a sentence.
+        let isShifted = isShifted || !joins && !before.isEmpty && TypingContext(before: before + " ").wantsCapital(rules.capitals)
+        let guesses = swipes.guesses(for: path, after: previous, own: ownWords(in: before), limit: 4)
+            .map { shaped($0.text, isShifted: isShifted) }
         guard isFinal else {
             suggestions = guesses.prefix(3).map { Suggestion(text: $0) }
             // The likeliest in the middle, where the word that space puts in stands too.
@@ -270,7 +289,6 @@ final class TypingEngine: Typing {
         }
         taps = []
         earlier = nil
-        let joins = before.last.map { $0.isWhitespace || "([{“‘\"/-—@#".contains($0) } ?? true
         last = .swipe(written: first, others: Array(guesses.dropFirst()))
         return TextEdit(insert: (joins ? "" : " ") + first)
     }
@@ -290,7 +308,7 @@ final class TypingEngine: Typing {
     }
 
     /// The capitals shift asks for.
-    private func shaped(_ word: String) -> String {
+    private func shaped(_ word: String, isShifted: Bool) -> String {
         isCapsLocked || rules.capitals == .all ? word.uppercased() : isShifted ? Capitals.first(of: word) : word
     }
 
@@ -330,7 +348,7 @@ final class TypingEngine: Typing {
     }
 
     /// The next space is a second one too late to make a full stop.
-    func forgetSpace() { if last == .space { last = .nothing } }
+    func forgetSpace() { isSpaceLate = true }
 
     private func forgetWord() {
         taps = []
@@ -344,7 +362,7 @@ final class TypingEngine: Typing {
         knownAfter = after
         learnOwnWords()
         // What comes after a swiped word starts a new one.
-        let context = TypingContext(before: isAfterSwipe(before) ? before + " " : before, after: after)
+        let context = TypingContext(before: isAfterSwipe(before) && rules.addsSpaces ? before + " " : before, after: after)
         isShifted = isCapsLocked || context.wantsCapital(rules.capitals)
         suggestions = suggested(in: context)
         next = reader?.next(after: tapsInStep(with: context.word), previous: previous(in: context)) ?? .init()
@@ -359,7 +377,7 @@ final class TypingEngine: Typing {
             // Nothing to go by in an empty field.
             guard !context.before.isEmpty else { return [] }
             return words.followers(of: previous(in: context), limit: 3)
-                .map { Suggestion(text: shaped(words.text(of: $0))) }
+                .map { Suggestion(text: shaped(words.text(of: $0), isShifted: isShifted)) }
         }
         var result: [Suggestion] = []
         if let change = change(in: context, looksBack: false) {
@@ -393,7 +411,8 @@ final class TypingEngine: Typing {
 
         let taps = tapsInStep(with: typed), now = written ?? typed
         if written != nil || !isKnown(typed),
-           let parts = phrases.split(taps, written: now, readings: found, after: previous(in: context), own: own) {
+           let parts = phrases.split(taps, written: now, readings: found, after: previous(in: context),
+                                     own: taps.count > Self.mostTapsWithNames ? ownTerms : own) {
             return Change(typed: typed, written: Capitals.apply(of: typed, to: parts))
         }
         guard let earlier, letters.count == taps.count else { return one }
@@ -412,7 +431,8 @@ final class TypingEngine: Typing {
     /// Not a name, a word of the vocabulary, or one the user put back.
     private func mayChange(in context: TypingContext) -> Bool {
         let typed = context.word
-        guard rules.corrects, !context.isSpecial, let letters = Letters.of(typed), let end = typed.last, !TypingContext.isApostrophe(end),
+        guard rules.corrects, !context.isSpecial, !Letters.hasAccent(typed),
+              let letters = Letters.of(typed), let end = typed.last, !TypingContext.isApostrophe(end),
               !kept.contains(typed.lowercased()), spelling?.replacements[typed.lowercased()] == nil else { return false }
         return own.word(typedAs: letters) == nil && !isName(context) && (isShouting || typed.dropFirst().allSatisfy(\.isLowercase))
     }
@@ -436,6 +456,13 @@ final class TypingEngine: Typing {
         if let term = own.word(typedAs: letters) {
             return term.text == Letters.straightened(typed) || typed.contains(where: \.isUppercase) && term.text == typed
                 ? nil : Capitals.apply(of: typed, to: term.text)
+        }
+        // Nobody hits é by accident.
+        if Letters.hasAccent(typed) { return nil }
+        // "love u" and "size m" were meant. Only i becomes I.
+        if letters.count == 1 {
+            return readings.first { $0.word != nil && Letters.of($0.text) == letters && $0.text != typed.lowercased() }
+                .map { Capitals.apply(of: typed, to: $0.text) }.flatMap { $0 == typed ? nil : $0 }
         }
         let isKnown = isKnown(typed), isName = isName(context)
         // NLRB. Not when caps lock writes everything that way.
@@ -507,6 +534,7 @@ final class TypingEngine: Typing {
         ownHere = nil
         own = OwnWords()
         for term in terms { term.term.split(separator: " ").forEach { addOwn(String($0), share: -4.3) } }
+        ownTerms = own
         for name in latest { name.split(separator: " ").forEach { addOwn(String($0), share: -5) } }
     }
 

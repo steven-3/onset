@@ -18,6 +18,7 @@ extension FieldRules {
         curlsQuotes = traits.smartQuotesType != .no && !isAddress
         joinsDashes = traits.smartDashesType != .no && !isAddress
         joinsDots = joinsDashes
+        addsSpaces = !isAddress
     }
 }
 

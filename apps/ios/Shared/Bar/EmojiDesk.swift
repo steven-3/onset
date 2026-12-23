@@ -81,6 +81,7 @@ final class EmojiDesk {
     func choose(_ emoji: Emoji) { write(shown(emoji)) }
 
     func choose(_ emoji: Emoji, tone: Int?) {
+        if isPrivate() { return write(tone.map(emoji.inTone) ?? emoji.text) }
         memory.choose(tone: tone, of: emoji)
         write(shown(emoji))
         find()

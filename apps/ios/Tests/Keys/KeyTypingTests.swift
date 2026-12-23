@@ -24,6 +24,8 @@ private final class SearchField: TypingField {
     func insertText(_ text: String) { send { insert += text } }
     func deleteBackward() { send { if insert.isEmpty { deletes += 1 } else { insert.removeLast() } } }
     func moveCursor(by offset: Int) {}
+    /// The app takes the text away.
+    func clear() { text = ""; onReport() }
 
     private func send(_ change: () -> Void) {
         change()
@@ -62,6 +64,24 @@ extension HostTextField: TypingField {
             typing.press(letter == " " ? .space : .character(String(letter), candidates: [:]))
             await turns()
         }
+    }
+
+    /// Sending a message empties the field. What was swiped into it says nothing about the next one.
+    @Test func aSwipeAfterTheMessageWasSentStartsAfresh() async {
+        let field = SearchField()
+        var now = 100.0
+        let typing = KeyTyping(field: field, engine: TypingEngine(vocabulary: [], spelling: nil, data: Desk.data), bar: bench.bar) { now }
+        field.onReport = { typing.fieldChanged() }
+        typing.fieldChanged()
+        typing.press(.swipe(Desk.path("hello"), isFinal: true))
+        await turns()
+        #expect(field.text == "Hello")
+        now += 2
+        field.clear()
+        now += 2
+        typing.press(.swipe(Desk.path("there"), isFinal: true))
+        await turns()
+        #expect(field.text == "There")
     }
 
     /// Apple’s keyboard: 1.2 seconds between them still, 1.26 no more.

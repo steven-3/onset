@@ -170,6 +170,10 @@ nonisolated enum Letters {
         return letters.isEmpty ? nil : letters
     }
 
+    static func hasAccent(_ text: some StringProtocol) -> Bool {
+        text.decomposedStringWithCanonicalMapping.unicodeScalars.contains { (0x300...0x36F).contains($0.value) }
+    }
+
     /// As a finger draws them: two equal letters in a row are one.
     static func merged(_ letters: [Int]) -> [Int] {
         letters.enumerated().filter { $0.offset == 0 || letters[$0.offset - 1] != $0.element }.map(\.element)
