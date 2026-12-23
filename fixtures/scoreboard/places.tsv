@@ -1,0 +1,21 @@
+# Where a dictation goes: name, style family, app id, window title or -.
+# Family says what the finished text looks like there: mail, casual, plain, search, command.
+mail	mail	com.apple.mail	-
+gmail	mail	com.google.Chrome	Compose - robin@hollowaydesk.example - Gmail - Google Chrome
+slack	casual	com.tinyspeck.slackmacgap	-
+discord	casual	com.hnc.Discord	-
+messages	casual	com.apple.MobileSMS	-
+whatsapp	casual	net.whatsapp.WhatsApp	-
+cursor	plain	com.todesktop.230313mzl4w4u92	-
+vscode	plain	com.microsoft.VSCode	-
+claude	plain	com.anthropic.claudefordesktop	-
+agent	plain	com.apple.Terminal	-
+shell	command	com.googlecode.iterm2	-
+notes	plain	com.apple.Notes	-
+pages	plain	com.apple.iWork.Pages	-
+gdocs	plain	com.google.Chrome	Offsite plan - Google Docs - Google Chrome
+search	search	com.apple.Safari	Start Page
+maps	search	com.apple.Maps	-
+webform	plain	com.google.Chrome	Contact us - Brightwater Dental - Google Chrome
+review	plain	com.apple.Safari	Write a review - Larkfield Outdoor
+issue	plain	com.google.Chrome	New issue · fernhill/orbit-sync · GitHub - Google Chrome
