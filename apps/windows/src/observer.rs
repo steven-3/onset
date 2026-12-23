@@ -368,7 +368,7 @@ impl HostSignals {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tray_model::{TrayMenuTrigger, TrayTriggerSource};
+    use crate::tray_model::{TrayAsk, TrayMenuTrigger, TrayTriggerSource};
     use inflect_core::{
         AudioLevel, EngineObserver, EngineStatus, HistoryId, HistoryStatus, ModeId, ModelId,
         RecordingTrigger, Timings,
@@ -607,6 +607,7 @@ mod tests {
     fn host_signals_preserve_menu_trigger_dedup_timers_and_separate_non_menu_drains() {
         let signals = HostSignals::default();
         let kb_trigger = TrayMenuTrigger {
+            ask: TrayAsk::Menu,
             source: TrayTriggerSource::Keyboard,
             anchor: Some((-100, 900)),
         };

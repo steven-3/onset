@@ -50,7 +50,7 @@ struct TalkScreen: View {
                         .textSelection(.enabled)
                         .id(outcome.shown)
                 } else {
-                    TalkWords(words: talk.session.words, isListening: talk.session.phase == .listening)
+                    TalkWords(words: talk.words, isListening: talk.session.phase == .listening)
                 }
             }
             .transition(.opacity)

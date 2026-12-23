@@ -7,12 +7,13 @@ import WidgetKit
 @Observable
 final class OutsideRoutes {
     enum Screen: Hashable, Identifiable {
-        case handoff
+        case handoff(DictationPurpose)
         /// Text that iOS did not let the background copy.
         case text
         /// Words that iOS cut short, with History off.
-        case rescued(String)
-        var id: Self { self }
+        case rescued(String, [UUID])
+        /// One handoff after the other is the same screen.
+        var id: Self { if case .handoff = self { .handoff(.handoff) } else { self } }
     }
 
     let listener: Listener
@@ -59,13 +60,14 @@ final class OutsideRoutes {
 
     func handle(_ url: URL) {
         switch OutsideLink(url) {
-        case .listen(let mode):
+        case .listen(let mode, let isPrivate):
             // Before anything is drawn: the user is talking already.
-            listener.start(.handoff, mode: mode ?? preferences.mode)
-            screen = .handoff
+            let purpose = isPrivate ? DictationPurpose.privateHandoff : .handoff
+            listener.start(purpose, mode: mode ?? preferences.mode)
+            screen = .handoff(purpose)
         case .show:
-            guard listener.isActive else { break }
-            if listener.purpose == .handoff { screen = .handoff } else { dictationsToShow += 1 }
+            guard listener.isActive, let purpose = listener.purpose else { break }
+            if purpose.isHandoff { screen = .handoff(purpose) } else { dictationsToShow += 1 }
         case .copy:
             if listener.copyAgain() { screen = .text }
         case nil: break
@@ -73,11 +75,14 @@ final class OutsideRoutes {
     }
 
     func cameToFront() {
+        // Before History is read again.
+        listener.look()
         Task {
             await listener.rescue?.value
             guard !listener.isActive else { return }
             if screen == nil, !listener.rescued.isEmpty {
-                screen = .rescued(listener.rescued.map(\.result.text).joined(separator: "\n\n"))
+                let words = listener.rescued
+                screen = .rescued(words.map(\.result.text).joined(separator: "\n\n"), words.map(\.id))
             }
             // The first words of the next dictation show sooner.
             await AppleRecognizer.prepare(language: preferences.language)
@@ -91,6 +96,8 @@ final class OutsideRoutes {
         if await listener.toggle(mode: preferences.mode) == .needsApp {
             // Without a Live Activity, or to say on the dictating screen what is wrong.
             listener.start(.app, mode: preferences.mode)
+            // It is another one than the page may show by now.
+            dictationsToShow += 1
         }
     }
 }
@@ -123,14 +130,18 @@ private struct OutsideScreens: ViewModifier {
             .onChange(of: scenePhase, initial: true) { if scenePhase == .active { routes.cameToFront() } }
             .fullScreenCover(item: $routes.screen) { screen in
                 switch screen {
-                case .handoff: HandoffView(listener: routes.listener) { routes.screen = nil }
+                case .handoff(let purpose):
+                    HandoffView(listener: routes.listener, purpose: purpose) { routes.screen = nil }
                 case .text:
                     CopiedTextView(
                         text: routes.listener.outcome?.result.text ?? "",
                         isCopied: routes.listener.outcome?.delivered == true) { routes.screen = nil }
-                case .rescued(let text):
-                    CopiedTextView(text: text, title: OutsideWords.stopped, onCopy: routes.listener.dropRescued) {
-                        routes.listener.dropRescued()
+                case .rescued(let text, let ids):
+                    CopiedTextView(
+                        text: text, title: OutsideWords.stopped,
+                        onCopy: { routes.listener.dropRescued(ids) }
+                    ) {
+                        routes.listener.dropRescued(ids)
                         routes.screen = nil
                     }
                 }

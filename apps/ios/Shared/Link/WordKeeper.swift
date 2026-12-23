@@ -11,10 +11,10 @@ struct WordKeeper {
     let copyText: (String) -> Bool
 
     func keep(_ outcome: Listener.Outcome) {
-        // A dictation is kept in one place, and a note is one.
-        guard savesHistory(), outcome.purpose != .note else { return }
+        // A dictation is kept in one place, and a note is one. Private words are kept nowhere.
+        guard savesHistory(), outcome.purpose != .note, !outcome.purpose.isPrivate else { return }
         let origin: Dictation.Origin = switch outcome.purpose {
-        case .keyboard, .handoff: .keyboard
+        case .keyboard, .handoff, .privateHandoff: .keyboard
         case .shortcut: .shortcut
         case .app, .note: .app
         }

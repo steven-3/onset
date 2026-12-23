@@ -131,6 +131,10 @@ final class AppMicrophone: AudioSource {
         // The iPhone's own microphone, also with a Bluetooth headset: the phone is in the hand, and
         // changing a headset to its call profile costs the first words and spoils the music.
         // Without the speaker option other apps' music moves to the earpiece.
+        // The default mode, for the sake of a quiet voice: Apple says of the measurement mode, and
+        // of the chat modes without voice processing, that they turn off dynamics processing of the
+        // input. Voice processing would turn down other apps' sound and may take a quiet voice for
+        // noise.
         try session.setCategory(.playAndRecord, mode: .default, options: [
             .mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP,
         ])

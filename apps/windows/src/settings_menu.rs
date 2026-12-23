@@ -1,37 +1,29 @@
-//! The tray menu's Mode submenu and its Settings submenu, which is drawn from the engine's list of
-//! settings (`setting_descriptors`): a setting added there shows up here by itself. They show and
-//! change the running engine's settings. An edit `inflect config` makes to the file while the app
-//! runs is neither shown nor applied, and the next change here replaces it, as on the Mac.
+//! The tray menu's modes, what each setting in the window can be set to, and how a choice changes
+//! the running engine's settings. An edit `inflect config` makes to the file while the app runs is
+//! neither shown nor applied, and the next change here replaces it, as on the Mac.
 
-use crate::model_setup::{ModelRole, ModelStates};
 use crate::recent::{escape_mnemonics, one_line, one_line_preview};
-use crate::tray_model::{
-    TrayCommand, TrayMenuItem, TrayRadioItem, model_items, model_progress, windows_hotkey_label,
-};
+use crate::tray_model::windows_hotkey_label;
 use inflect_core::{
-    HotkeyBinding, InflectError, ModeId, Result, SettingDescriptor, SettingKind, SettingListSource,
-    SettingPlatform, SettingValue, Settings, get_setting, set_setting, setting_descriptors,
+    HotkeyBinding, InflectError, Mode, ModeId, Result, SettingDescriptor, SettingKind,
+    SettingListSource, SettingValue, Settings, set_setting,
 };
 use inflect_engine::Engine;
 use std::ops::RangeInclusive;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 pub const MODE_SUBMENU_LABEL: &str = "Mode";
-pub const SETTINGS_SUBMENU_LABEL: &str = "Settings";
 
-/// The mode has its own submenu, so Settings does not list it again.
-pub const MODE_ID: &str = "mode";
-/// Windows keeps this one in the registry, where setup and Startup apps change it too. The menu
+const MODE_ID: &str = "mode";
+/// Windows keeps this one in the registry, where setup and Startup apps change it too. The window
 /// shows and changes the registry's value, not the one in the settings file.
 pub const LAUNCH_AT_LOGIN_ID: &str = "launch_at_login";
 
 /// Upper bound on mode items assigned Win32 menu command IDs (4 built-in + up to 60 custom).
 pub const MAX_MENU_MODES: usize = 64;
 
-/// The most microphones or models one submenu lists. A chosen one past it is still listed.
+/// The most microphones or models one menu lists. A chosen one past it is still listed.
 pub const MAX_LIST_CHOICES: usize = 64;
-
-/// Upper bound on the choices of the whole Settings submenu, which each take a menu command ID.
-pub const MAX_SETTING_CHANGES: usize = 1000;
 
 /// The most characters a microphone's or a model's name shows. Windows puts the port first and
 /// the device after it, so the limit a dictation's words have would hide which device it is.
@@ -71,6 +63,8 @@ pub struct MenuMode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuSettings {
     pub mode: ModeId,
+    /// The selected mode's name in one line, for the bar.
+    pub mode_name: String,
     pub modes: Vec<MenuMode>,
 }
 
@@ -86,19 +80,18 @@ impl MenuSettings {
             .modes
             .iter()
             .take(MAX_MENU_MODES)
-            .map(|mode| {
-                let name = match one_line_preview(&mode.name) {
-                    name if name.is_empty() => one_line_preview(mode.id.as_str()),
-                    name => name,
-                };
-                MenuMode {
-                    id: mode.id.clone(),
-                    label: escape_mnemonics(&name),
-                }
+            .map(|mode| MenuMode {
+                id: mode.id.clone(),
+                label: escape_mnemonics(&shown_name(mode)),
             })
             .collect();
+        // The menu does not list Raw, and the engine falls back to Clean.
+        let selected = settings
+            .find_mode(&settings.mode)
+            .unwrap_or_else(Mode::clean);
         Self {
             mode: settings.mode.clone(),
+            mode_name: shown_name(&selected),
             modes,
         }
     }
@@ -109,6 +102,13 @@ impl MenuSettings {
 
     pub fn selected_mode_slot(&self) -> Option<usize> {
         self.modes.iter().position(|mode| mode.id == self.mode)
+    }
+}
+
+fn shown_name(mode: &Mode) -> String {
+    match one_line_preview(&mode.name) {
+        name if name.is_empty() => one_line_preview(mode.id.as_str()),
+        name => name,
     }
 }
 
@@ -124,20 +124,10 @@ pub struct ListChoice {
 pub type ListRead = Option<Vec<ListChoice>>;
 
 /// The lists some settings choose from. `None` when no read has finished yet.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct MenuLists {
     pub microphones: Option<ListRead>,
     pub speech_models: Option<ListRead>,
-}
-
-/// What the Settings submenu is drawn from.
-pub struct SettingsState<'a> {
-    pub settings: &'a Settings,
-    /// Whether a click may change the engine's settings. `false` during a dictation.
-    pub editable: bool,
-    /// What the registry says about starting at sign-in.
-    pub start_at_sign_in: bool,
-    pub lists: &'a MenuLists,
 }
 
 /// One setting and the value a click gives it.
@@ -156,98 +146,15 @@ impl SettingChange {
     }
 }
 
-/// The Settings submenu as it opens, and what each of its choices changes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SettingsSubmenu {
-    pub item: TrayMenuItem,
-    changes: Vec<SettingChange>,
-}
-
-impl SettingsSubmenu {
-    pub fn new(state: &SettingsState<'_>) -> Self {
-        Self::from_descriptors(&setting_descriptors(), state)
-    }
-
-    fn from_descriptors(descriptors: &[SettingDescriptor], state: &SettingsState<'_>) -> Self {
-        let mut items = Vec::new();
-        let mut changes = Vec::new();
-        let mut group = None;
-        for desc in descriptors {
-            if desc.id == MODE_ID || !desc.platforms.contains(&SettingPlatform::Windows) {
-                continue;
-            }
-            let Ok(value) = get_setting(state.settings, desc.id) else {
-                continue;
-            };
-            if group.is_some_and(|last| last != desc.group) {
-                items.push(TrayMenuItem::Separator);
-            }
-            group = Some(desc.group);
-            items.push(setting_item(desc, value, state, &mut changes));
-        }
-        Self {
-            item: TrayMenuItem::Submenu {
-                label: SETTINGS_SUBMENU_LABEL.to_owned(),
-                // Open to look at during a dictation too: its items are then disabled.
-                enabled: true,
-                items,
-            },
-            changes,
-        }
-    }
-
-    /// Adds the rewriting model at the end: how far its download is, or the item that gets it.
-    pub fn add_rewriting_model(&mut self, models: &ModelStates, enabled: bool) {
-        let progress = model_progress(ModelRole::Rewrite, models.rewrite).map(TrayMenuItem::Note);
-        let more = model_items(ModelRole::Rewrite, models, enabled);
-        if let TrayMenuItem::Submenu { items, .. } = &mut self.item
-            && !more.is_empty()
-        {
-            items.push(TrayMenuItem::Separator);
-            items.extend(progress);
-            items.extend(more);
-        }
-    }
-
-    /// What choosing the item with [`TrayCommand::ChangeSetting`] of `slot` changes.
-    pub fn change_at(&self, slot: usize) -> Option<&SettingChange> {
-        self.changes.get(slot)
-    }
-}
-
-fn setting_item(
+/// What `desc` can be set to, `value` among them. A switch has no list.
+pub(crate) fn setting_choices(
     desc: &SettingDescriptor,
-    value: SettingValue,
-    state: &SettingsState<'_>,
-    changes: &mut Vec<SettingChange>,
-) -> TrayMenuItem {
-    let mut label = escape_mnemonics(desc.label);
-    let mut command = |value: SettingValue| {
-        changes.push(SettingChange { id: desc.id, value });
-        TrayCommand::ChangeSetting(changes.len() - 1)
-    };
-    let choices = match (&desc.kind, &value) {
-        (SettingKind::Switch, _) => {
-            let (checked, enabled) = if desc.id == LAUNCH_AT_LOGIN_ID {
-                // The registry, not the engine, so it also works during a dictation.
-                (state.start_at_sign_in, true)
-            } else {
-                (value == SettingValue::Bool(true), state.editable)
-            };
-            return TrayMenuItem::Check {
-                command: command(SettingValue::Bool(!checked)),
-                label,
-                checked,
-                enabled,
-            };
-        }
-        (SettingKind::Shortcut, SettingValue::Shortcut(binding)) => {
-            label = format!(
-                "{label}\t{}",
-                escape_mnemonics(&windows_hotkey_label(binding))
-            );
-            shortcut_choices(binding)
-        }
+    value: &SettingValue,
+    settings: &Settings,
+    lists: &MenuLists,
+) -> Choices {
+    match (&desc.kind, value) {
+        (SettingKind::Shortcut, SettingValue::Shortcut(binding)) => shortcut_choices(binding),
         (SettingKind::Choice { choices }, _) => Choices {
             note: None,
             list: choices
@@ -281,36 +188,18 @@ fn setting_item(
                 .collect(),
         },
         (SettingKind::PlatformList { source, nullable }, SettingValue::ListItem(now)) => {
-            list_choices(*source, *nullable, now.as_deref(), state)
+            list_choices(*source, *nullable, now.as_deref(), settings, lists)
         }
         // `get_setting` gives each kind its own type of value.
         _ => Choices::default(),
-    };
-    let items = choices
-        .note
-        .into_iter()
-        .map(|note| TrayMenuItem::Note(note.to_owned()))
-        .chain(choices.list.into_iter().map(|(text, choice)| {
-            TrayMenuItem::Radio(TrayRadioItem {
-                selected: choice == value,
-                command: command(choice),
-                text: escape_mnemonics(&text),
-                enabled: state.editable,
-            })
-        }))
-        .collect();
-    TrayMenuItem::Submenu {
-        label,
-        enabled: state.editable,
-        items,
     }
 }
 
-/// The choices of one submenu, each with its text and the value it sets, under an optional note.
+/// The choices of one setting, each with its text and the value it sets, under an optional note.
 #[derive(Default)]
-struct Choices {
-    note: Option<&'static str>,
-    list: Vec<(String, SettingValue)>,
+pub(crate) struct Choices {
+    pub note: Option<&'static str>,
+    pub list: Vec<(String, SettingValue)>,
 }
 
 /// `SHORTCUTS`, and the one set now if it is another.
@@ -377,16 +266,16 @@ fn list_choices(
     source: SettingListSource,
     nullable: bool,
     now: Option<&str>,
-    state: &SettingsState<'_>,
+    settings: &Settings,
+    lists: &MenuLists,
 ) -> Choices {
     let modes;
     let read = match source {
-        SettingListSource::Microphones => state.lists.microphones.as_ref(),
-        SettingListSource::SpeechModels => state.lists.speech_models.as_ref(),
+        SettingListSource::Microphones => lists.microphones.as_ref(),
+        SettingListSource::SpeechModels => lists.speech_models.as_ref(),
         SettingListSource::Modes => {
             modes = Some(
-                state
-                    .settings
+                settings
                     .modes
                     .iter()
                     .map(|mode| ListChoice {
@@ -465,6 +354,13 @@ impl RunningSettings for Engine {
     }
 }
 
+/// Held from reading the running settings until they are written back. The tray's thread and the
+/// window's both change them, and the later one must not write back what the other has replaced.
+pub(crate) fn changing_settings() -> MutexGuard<'static, ()> {
+    static CHANGING: Mutex<()> = Mutex::new(());
+    CHANGING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Makes `change`, and only that, to the running settings and returns them. Settings another
 /// process wrote to the file are not taken up: a new shortcut or speech model must not reach the
 /// engine because the user chose a mode. During a dictation it touches nothing and returns `None`.
@@ -476,6 +372,7 @@ pub fn apply_setting_change(
     if session_in_progress {
         return Ok(None);
     }
+    let _changing = changing_settings();
     let mut settings = running.current();
     if let (MODE_ID, SettingValue::ListItem(Some(id))) = (change.id, &change.value) {
         // `set_setting` also finds built-in modes the list does not hold.
@@ -491,8 +388,9 @@ pub fn apply_setting_change(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model_setup::ModelState;
-    use inflect_core::{DataPaths, Mode, ModeKind, ModelId, PolishBackend};
+    use inflect_core::{
+        DataPaths, Mode, ModeKind, ModelId, PolishBackend, get_setting, setting_descriptors,
+    };
     use inflect_engine::SettingsStore;
     use std::cell::{Cell, RefCell};
 
@@ -510,17 +408,12 @@ mod tests {
     // 7. A mode that left the list while the menu was open is saved, or a deleted custom mode
     //    with a built-in mode's id quietly becomes that built-in mode.
     // 8. A failed save is reported as done.
-    // 9. A setting the engine lists for Windows is missing from the submenu, one it does not list
-    //    (live words) shows, Mode shows twice, or a help text reaches a label.
-    // 10. A choice changes another setting or another value than its label says, or the mark sits
-    //     on another choice than the one set.
-    // 11. A chosen microphone that was unplugged, a deleted model, or a number between the steps
-    //     leaves no choice marked, so the menu says nothing about what is set.
-    // 12. A list that has not been read yet or cannot be read looks like a PC with no microphone.
-    // 13. During a dictation a choice stays enabled, or the marks change.
-    // 14. The sign-in switch shows the settings file instead of the registry, or is disabled when
-    //     the engine is not there, where it still works.
-    // 15. A device name with `&`, a line break or a hundred characters breaks the menu.
+    // 9. A choice changes another setting or another value than its label says, or the mark sits
+    //    on another choice than the one set.
+    // 10. A chosen microphone that was unplugged, a deleted model, or a number between the steps
+    //     leaves no choice marked, so the window says nothing about what is set.
+    // 11. A list that has not been read yet or cannot be read looks like a PC with no microphone.
+    // 12. A device name with a line break or a hundred characters breaks the menu.
 
     struct FakeEngine {
         settings: RefCell<Settings>,
@@ -606,6 +499,7 @@ mod tests {
             ]
         );
         assert_eq!(menu.selected_mode_slot(), Some(4));
+        assert_eq!(menu.mode_name, "Q&A Notes draft");
         assert_eq!(menu.mode_id_at(4), Some(&ModeId::new("qa-notes")));
         assert_eq!(menu.mode_id_at(6), None);
     }
@@ -619,6 +513,7 @@ mod tests {
         let menu = MenuSettings::from_settings(&settings);
         assert_eq!(menu.selected_mode_slot(), None);
         assert_eq!(menu.modes.len(), 4);
+        assert_eq!(menu.mode_name, "Raw", "the bar still names it");
     }
 
     #[test]
@@ -756,61 +651,24 @@ mod tests {
         }
     }
 
-    fn submenu(settings: &Settings, lists: &MenuLists) -> SettingsSubmenu {
-        SettingsSubmenu::new(&SettingsState {
-            settings,
-            editable: true,
-            start_at_sign_in: false,
-            lists,
-        })
-    }
-
-    fn items(submenu: &SettingsSubmenu) -> &[TrayMenuItem] {
-        let TrayMenuItem::Submenu { items, .. } = &submenu.item else {
-            panic!("not a submenu: {:?}", submenu.item);
-        };
-        items
-    }
-
-    /// The choices of the submenu titled `title`, which may show its value after a tab.
-    fn choices<'a>(submenu: &'a SettingsSubmenu, title: &str) -> &'a [TrayMenuItem] {
-        items(submenu)
-            .iter()
-            .find_map(|item| match item {
-                TrayMenuItem::Submenu { label, items, .. }
-                    if label.split('\t').next() == title.split('\t').next() =>
-                {
-                    Some(&items[..])
-                }
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("no submenu {title:?}"))
+    /// What the setting `id` can be set to, and what is chosen.
+    fn choices(settings: &Settings, lists: &MenuLists, id: &str) -> Choices {
+        let desc = inflect_core::setting_descriptor(id).unwrap();
+        let value = get_setting(settings, id).unwrap();
+        setting_choices(&desc, &value, settings, lists)
     }
 
     /// Each choice as its label, whether it is marked, and the value choosing it sets.
-    fn values(submenu: &SettingsSubmenu, title: &str) -> Vec<(String, bool, SettingValue)> {
-        choices(submenu, title)
-            .iter()
-            .filter_map(|item| match item {
-                TrayMenuItem::Radio(radio) => {
-                    let TrayCommand::ChangeSetting(slot) = radio.command else {
-                        panic!("{radio:?} changes no setting");
-                    };
-                    let change = submenu.change_at(slot).expect("the choice has a change");
-                    Some((radio.text.clone(), radio.selected, change.value.clone()))
-                }
-                _ => None,
-            })
-            .collect()
-    }
-
-    fn notes(items: &[TrayMenuItem]) -> Vec<&str> {
-        items
-            .iter()
-            .filter_map(|item| match item {
-                TrayMenuItem::Note(text) => Some(text.as_str()),
-                _ => None,
-            })
+    fn values(
+        settings: &Settings,
+        lists: &MenuLists,
+        id: &str,
+    ) -> Vec<(String, bool, SettingValue)> {
+        let now = get_setting(settings, id).unwrap();
+        choices(settings, lists, id)
+            .list
+            .into_iter()
+            .map(|(label, value)| (label, value == now, value))
             .collect()
     }
 
@@ -822,94 +680,16 @@ mod tests {
             .collect()
     }
 
-    /// The label of every item, and "-" for a separator.
-    fn outline(items: &[TrayMenuItem]) -> Vec<String> {
-        items
-            .iter()
-            .map(|item| match item {
-                TrayMenuItem::Separator => "-".to_owned(),
-                TrayMenuItem::Note(text) => format!("({text})"),
-                TrayMenuItem::Check { label, checked, .. } => {
-                    format!("[{}] {label}", if *checked { "x" } else { " " })
-                }
-                TrayMenuItem::Submenu { label, .. } => format!("{label} >"),
-                other => panic!("unexpected item {other:?}"),
-            })
-            .collect()
-    }
-
-    #[test]
-    fn the_settings_submenu_is_the_engine_s_list_for_windows_in_its_groups() {
-        let settings = Settings {
-            // The default differs between the Mac this also runs on and Windows.
-            hotkey: HotkeyBinding::parse("Ctrl+Shift+J").unwrap(),
-            ..Settings::default()
-        };
-        let menu = submenu(&settings, &read_lists(&[], &[]));
-        assert!(matches!(
-            &menu.item,
-            TrayMenuItem::Submenu { label, enabled: true, .. } if label == "Settings"
-        ));
-        assert_eq!(
-            outline(items(&menu)),
-            [
-                "Hold to talk\tCtrl + Shift + J >",
-                "Double-tap for hands-free >",
-                "[ ] Smart formatting",
-                "Microphone >",
-                "Speech model >",
-                "-",
-                "[x] Write for the app",
-                "-",
-                "After dictation >",
-                "[x] Restore previous clipboard",
-                "-",
-                "[ ] Launch at login",
-                "[x] Play sounds when recording starts and stops",
-                "-",
-                "Release channel >",
-                "[x] Check automatically",
-                "-",
-                "[x] Save history",
-                "Keep dictations for >",
-                "-",
-                "Unload after >",
-            ]
-        );
-    }
-
-    #[test]
-    fn a_setting_the_engine_adds_shows_up_and_one_not_for_windows_does_not() {
-        let mut added = inflect_core::setting_descriptor("smart_formatting").unwrap();
-        added.label = "Tabs & spaces";
-        added.help = "Kept on this Mac.";
-        let mut mac_only = added.clone();
-        mac_only.label = "Dock icon";
-        mac_only.platforms = &[SettingPlatform::MacOs];
-        let settings = Settings::default();
-        let menu = SettingsSubmenu::from_descriptors(
-            &[mac_only, added],
-            &SettingsState {
-                settings: &settings,
-                editable: true,
-                start_at_sign_in: false,
-                lists: &MenuLists::default(),
-            },
-        );
-        assert_eq!(outline(items(&menu)), ["[ ] Tabs && spaces"]);
-    }
-
     #[test]
     fn every_choice_makes_the_change_its_label_names_and_the_mark_follows() {
         let lists = read_lists(&[("usb", "USB mic")], &[("nano", "Nano")]);
         let settings = Settings::default();
-        let menu = submenu(&settings, &lists);
         let choice = |id: &str| SettingValue::Choice(id.to_owned());
         let item = |id: Option<&str>| SettingValue::ListItem(id.map(str::to_owned));
         let number = SettingValue::Number;
-        for (title, expected) in [
+        for (id, expected) in [
             (
-                "Double-tap for hands-free",
+                "activation",
                 vec![
                     ("Hold to talk", choice("hold")),
                     ("Toggle", choice("toggle")),
@@ -917,26 +697,26 @@ mod tests {
                 ],
             ),
             (
-                "Microphone",
+                "mic_device",
                 vec![("Default", item(None)), ("USB mic", item(Some("usb")))],
             ),
             (
-                "Speech model",
+                "speech_model",
                 vec![("Default", item(None)), ("Nano", item(Some("nano")))],
             ),
             (
-                "After dictation",
+                "paste.paste_at_cursor",
                 vec![
                     ("Paste at cursor", choice("true")),
                     ("Clipboard only", choice("false")),
                 ],
             ),
             (
-                "Release channel",
+                "updates.channel",
                 vec![("Stable", choice("stable")), ("Nightly", choice("nightly"))],
             ),
             (
-                "Keep dictations for",
+                "history.retention_days",
                 vec![
                     ("1 day", number(Some(1))),
                     ("7 days", number(Some(7))),
@@ -946,7 +726,7 @@ mod tests {
                 ],
             ),
             (
-                "Unload after",
+                "warm.unload_after_idle_secs",
                 vec![
                     ("1 minute", number(Some(60))),
                     ("5 minutes", number(Some(300))),
@@ -956,7 +736,7 @@ mod tests {
                 ],
             ),
         ] {
-            let offered: Vec<(String, SettingValue)> = values(&menu, title)
+            let offered: Vec<(String, SettingValue)> = values(&settings, &lists, id)
                 .into_iter()
                 .map(|(label, _, value)| (label, value))
                 .collect();
@@ -964,136 +744,46 @@ mod tests {
                 .into_iter()
                 .map(|(label, value)| (label.to_owned(), value))
                 .collect();
-            assert_eq!(offered, expected, "{title}");
+            assert_eq!(offered, expected, "{id}");
         }
 
-        // Each choice, made in turn, is the one the next menu marks, and no other setting moves.
-        for slot in 0..menu.changes.len() {
-            let change = menu.change_at(slot).unwrap();
-            if change.id == LAUNCH_AT_LOGIN_ID {
-                continue;
-            }
-            let engine = FakeEngine::new(settings.clone());
-            let changed = apply_setting_change(&engine, change, false)
-                .unwrap()
-                .unwrap();
-            assert_eq!(get_setting(&changed, change.id).unwrap(), change.value);
-            for desc in setting_descriptors() {
-                if desc.id != change.id {
-                    assert_eq!(
-                        get_setting(&changed, desc.id).unwrap(),
-                        get_setting(&settings, desc.id).unwrap(),
-                        "{change:?} moved {}",
-                        desc.id
-                    );
+        // Each choice, made in turn, is the one marked next, and no other setting moves.
+        for desc in setting_descriptors() {
+            for (_, _, value) in values(&settings, &lists, desc.id) {
+                let change = SettingChange { id: desc.id, value };
+                let engine = FakeEngine::new(settings.clone());
+                let changed = apply_setting_change(&engine, &change, false)
+                    .unwrap()
+                    .unwrap();
+                for other in setting_descriptors() {
+                    let expected = if other.id == desc.id {
+                        change.value.clone()
+                    } else {
+                        get_setting(&settings, other.id).unwrap()
+                    };
+                    assert_eq!(get_setting(&changed, other.id).unwrap(), expected);
                 }
-            }
-            let next = submenu(&changed, &lists);
-            let desc = inflect_core::setting_descriptor(change.id).unwrap();
-            if desc.kind == SettingKind::Switch {
-                let on = SettingValue::Bool(true) == change.value;
-                assert!(
-                    outline(items(&next)).contains(&format!(
-                        "[{}] {}",
-                        if on { "x" } else { " " },
-                        desc.label
-                    )),
-                    "{change:?}"
-                );
-            } else {
-                let shown = values(&next, desc.label);
-                let marks: Vec<&SettingValue> = shown
+                let marks = values(&changed, &lists, desc.id)
                     .iter()
                     .filter(|(_, selected, _)| *selected)
-                    .map(|(_, _, value)| value)
-                    .collect();
-                assert_eq!(marks, [&change.value], "{change:?}");
+                    .count();
+                assert_eq!(marks, 1, "{change:?}");
             }
         }
-        assert_eq!(menu.change_at(menu.changes.len()), None);
-    }
-
-    // Failure modes: the rewriting model is offered when it is here or before the speech model is,
-    // or its download cannot be followed or stopped.
-    #[test]
-    fn the_rewriting_model_is_the_last_item_until_it_is_here() {
-        let tail = |speech, rewrite, enabled| {
-            let mut menu = submenu(&Settings::default(), &read_lists(&[], &[]));
-            let before = items(&menu).len();
-            let models = ModelStates {
-                speech,
-                rewrite,
-                rewrite_bytes: 1_117_320_736,
-                ..ModelStates::default()
-            };
-            menu.add_rewriting_model(&models, enabled);
-            items(&menu)[before..].to_vec()
-        };
-        let entry = |command, text: &str, enabled| TrayMenuItem::Entry {
-            command,
-            text: text.to_owned(),
-            enabled,
-        };
-        let get = |enabled| {
-            let label = "Download rewriting model (1.1 GB)…";
-            entry(
-                TrayCommand::DownloadModel(ModelRole::Rewrite),
-                label,
-                enabled,
-            )
-        };
-        use ModelState::{Downloading, Installed, Missing, Queued};
-        assert_eq!(tail(Installed, Installed, true), []);
-        assert_eq!(
-            tail(Installed, Missing(None), true),
-            [TrayMenuItem::Separator, get(true)]
-        );
-        assert_eq!(tail(Installed, Missing(None), false)[1], get(false));
-        // A Yes while the other model comes is not lost, and the menu says when its turn is.
-        assert_eq!(tail(Downloading(None), Missing(None), true)[1], get(true));
-        assert_eq!(
-            tail(Downloading(None), Queued, true)[1..],
-            [
-                TrayMenuItem::Note("The rewriting model is next".to_owned()),
-                entry(
-                    TrayCommand::CancelDownload(ModelRole::Rewrite),
-                    "Cancel download",
-                    true
-                ),
-            ]
-        );
-        assert_eq!(
-            tail(Installed, Downloading(Some(9)), true),
-            [
-                TrayMenuItem::Separator,
-                TrayMenuItem::Note("Downloading rewriting model: 9%".to_owned()),
-                entry(
-                    TrayCommand::CancelDownload(ModelRole::Rewrite),
-                    "Cancel download",
-                    true
-                ),
-            ]
-        );
     }
 
     // Failure modes: the shortcut that works now has no mark or two, a choice sets another key than
     // it names, one cannot be saved, or one types a character or opens the Start menu unsaid.
     #[test]
-    fn the_shortcut_submenu_marks_the_one_that_is_set_and_offers_keys_that_are_safe_to_hold() {
+    fn the_shortcuts_mark_the_one_that_is_set_and_offer_keys_that_are_safe_to_hold() {
         let menu_for = |hotkey: &str| {
             let settings = Settings {
                 hotkey: HotkeyBinding::parse(hotkey).unwrap(),
                 ..Settings::default()
             };
-            let menu = submenu(&settings, &read_lists(&[], &[]));
-            let title = match &items(&menu)[0] {
-                TrayMenuItem::Submenu { label, .. } => label.clone(),
-                other => panic!("{other:?}"),
-            };
-            (title.clone(), values(&menu, &title))
+            values(&settings, &read_lists(&[], &[]), "hotkey")
         };
-        let (title, offered) = menu_for("Right Control");
-        assert_eq!(title, "Hold to talk\tRight Ctrl");
+        let offered = menu_for("Right Control");
         assert_eq!(marked(&offered), ["Right Ctrl"]);
         assert!((4..=6).contains(&offered.len()));
 
@@ -1108,14 +798,13 @@ mod tests {
             if name == "Right Alt" {
                 assert!(label.contains('@'), "{label} does not say what it types");
             }
-            let (_, after) = menu_for(&binding.to_string());
+            let after = menu_for(&binding.to_string());
             assert_eq!(marked(&after), [label.as_str()], "after choosing {name}");
             assert_eq!(after.len(), offered.len());
         }
 
         // One set with `inflect config`.
-        let (title, values) = menu_for("Ctrl+Shift+J");
-        assert_eq!(title, "Hold to talk\tCtrl + Shift + J");
+        let values = menu_for("Ctrl+Shift+J");
         assert_eq!(marked(&values), ["Ctrl + Shift + J"]);
         assert_eq!(values.len(), offered.len() + 1);
     }
@@ -1130,9 +819,7 @@ mod tests {
         settings.history.retention_days = Some(14);
         settings.warm.unload_after_idle_secs = Some(45);
         let lists = read_lists(&[("usb", "USB mic")], &[("nano", "Nano")]);
-        let menu = submenu(&settings, &lists);
-
-        let microphones = values(&menu, "Microphone");
+        let microphones = values(&settings, &lists, "mic_device");
         assert_eq!(marked(&microphones), ["Chosen microphone (not connected)"]);
         assert_eq!(
             microphones.last().unwrap().2,
@@ -1140,18 +827,21 @@ mod tests {
             "choosing it again keeps it"
         );
         assert_eq!(
-            marked(&values(&menu, "Speech model")),
+            marked(&values(&settings, &lists, "speech_model")),
             ["deleted-model (not installed)"]
         );
-        let days = values(&menu, "Keep dictations for");
+        let days = values(&settings, &lists, "history.retention_days");
         assert_eq!(marked(&days), ["14 days"]);
         assert_eq!(days[2].0, "14 days", "in its place between the steps");
-        assert_eq!(marked(&values(&menu, "Unload after")), ["45 seconds"]);
+        assert_eq!(
+            marked(&values(&settings, &lists, "warm.unload_after_idle_secs")),
+            ["45 seconds"]
+        );
 
         // The engine also finds a microphone by its name.
         settings.mic_device = Some("usb MIC".to_owned());
         assert_eq!(
-            marked(&values(&submenu(&settings, &lists), "Microphone")),
+            marked(&values(&settings, &lists, "mic_device")),
             ["USB mic"]
         );
     }
@@ -1163,104 +853,27 @@ mod tests {
             ..Settings::default()
         };
         for (microphones, note) in [(None, LOADING_LIST), (Some(None), UNREADABLE_LIST)] {
-            let menu = submenu(
-                &settings,
-                &MenuLists {
-                    microphones,
-                    speech_models: None,
-                },
-            );
-            assert_eq!(notes(choices(&menu, "Microphone")), [note]);
-            // Nothing says it is gone: the list is not known.
-            assert_eq!(marked(&values(&menu, "Microphone")), ["Chosen microphone"]);
-            assert_eq!(marked(&values(&menu, "Speech model")), ["Default"]);
-        }
-        let read = submenu(&settings, &read_lists(&[], &[]));
-        assert!(notes(choices(&read, "Microphone")).is_empty());
-    }
-
-    #[test]
-    fn during_a_dictation_nothing_but_the_sign_in_switch_can_be_chosen() {
-        fn enabled(items: &[TrayMenuItem], out: &mut Vec<String>) {
-            for item in items {
-                match item {
-                    TrayMenuItem::Check {
-                        label,
-                        enabled: true,
-                        ..
-                    } => out.push(label.clone()),
-                    TrayMenuItem::Radio(radio) if radio.enabled => out.push(radio.text.clone()),
-                    TrayMenuItem::Submenu {
-                        label,
-                        enabled: on,
-                        items,
-                    } => {
-                        if *on {
-                            out.push(label.clone());
-                        }
-                        enabled(items, out);
-                    }
-                    _ => {}
-                }
-            }
-        }
-        let settings = Settings::default();
-        let lists = read_lists(&[("usb", "USB mic")], &[]);
-        let state = |editable| SettingsState {
-            settings: &settings,
-            editable,
-            start_at_sign_in: true,
-            lists: &lists,
-        };
-        let during = SettingsSubmenu::new(&state(false));
-        let mut choosable = Vec::new();
-        enabled(std::slice::from_ref(&during.item), &mut choosable);
-        assert_eq!(choosable, ["Settings", "Launch at login"]);
-        let after = SettingsSubmenu::new(&state(true));
-        assert_eq!(
-            outline(items(&during)),
-            outline(items(&after)),
-            "the marks stay as they were"
-        );
-    }
-
-    #[test]
-    fn the_sign_in_switch_shows_the_registry_not_the_settings_file() {
-        let label = inflect_core::setting_descriptor(LAUNCH_AT_LOGIN_ID)
-            .unwrap()
-            .label;
-        for (in_file, in_registry) in [(true, false), (false, true)] {
-            let settings = Settings {
-                launch_at_login: in_file,
-                ..Settings::default()
+            let lists = MenuLists {
+                microphones,
+                speech_models: None,
             };
-            let menu = SettingsSubmenu::new(&SettingsState {
-                settings: &settings,
-                editable: true,
-                start_at_sign_in: in_registry,
-                lists: &MenuLists::default(),
-            });
-            let change = items(&menu)
-                .iter()
-                .find_map(|item| match item {
-                    TrayMenuItem::Check {
-                        command: TrayCommand::ChangeSetting(slot),
-                        label: text,
-                        checked,
-                        ..
-                    } if text == label => Some((*checked, menu.change_at(*slot).unwrap().clone())),
-                    _ => None,
-                })
-                .expect("the sign-in switch");
+            assert_eq!(choices(&settings, &lists, "mic_device").note, Some(note));
+            // Nothing says it is gone: the list is not known.
             assert_eq!(
-                change,
-                (in_registry, switch(LAUNCH_AT_LOGIN_ID, !in_registry))
+                marked(&values(&settings, &lists, "mic_device")),
+                ["Chosen microphone"]
+            );
+            assert_eq!(
+                marked(&values(&settings, &lists, "speech_model")),
+                ["Default"]
             );
         }
+        let read = choices(&settings, &read_lists(&[], &[]), "mic_device");
+        assert_eq!(read.note, None);
     }
 
     #[test]
-    fn a_long_or_odd_device_name_fits_a_menu_item_and_every_choice_has_an_id() {
+    fn a_long_or_odd_device_name_fits_a_menu_item() {
         let long = "n".repeat(200);
         let mut found = vec![("a", "Mic & line\r\n\tin"), ("b", " \u{0} "), ("c", &long)];
         let ids: Vec<String> = (0..200).map(|n| format!("mic-{n}")).collect();
@@ -1269,14 +882,13 @@ mod tests {
             mic_device: Some("mic-199".to_owned()),
             ..Settings::default()
         };
-        let menu = submenu(&settings, &read_lists(&found, &found));
-        let shown = values(&menu, "Microphone");
-        assert_eq!(shown[1].0, "Mic && line in");
+        let lists = read_lists(&found, &found);
+        let shown = values(&settings, &lists, "mic_device");
+        assert_eq!(shown[1].0, "Mic & line in");
         assert_eq!(shown[2].0, "b", "a blank name shows the id");
         assert_eq!(shown[3].0.chars().count(), LIST_NAME_MAX_CHARS);
         assert!(shown[3].0.ends_with('…'));
         assert_eq!(shown.len(), 1 + MAX_LIST_CHOICES + 1);
         assert_eq!(marked(&shown), ["mic-199"]);
-        assert!(menu.changes.len() <= MAX_SETTING_CHANGES);
     }
 }

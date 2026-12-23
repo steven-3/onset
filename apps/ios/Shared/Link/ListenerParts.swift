@@ -16,8 +16,9 @@ extension Listener {
         /// False when iOS refused.
         var copy: (String) -> Bool
         var glance: any GlanceDisplay
-        /// Asks iOS for time to finish. Calling the answer gives it back.
-        var stayAwake: () -> () -> Void = { {} }
+        /// Asks iOS for time to finish. Calling the answer gives it back. `timeIsUp`: iOS wants it back,
+        /// and stops the app right after.
+        var stayAwake: (_ timeIsUp: @escaping () -> Void) -> () -> Void = { _ in {} }
     }
 
     struct Limits {

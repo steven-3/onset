@@ -3,7 +3,8 @@
 //! ("3.30pm", "3:30 p.m.") and converts the number words they leave. Numbers under ten stay
 //! words unless a unit follows ("five percent"), and so do idioms: "one of us", "a hundred
 //! times", "in her twenties". A number word next to another number ("three thirty" with no
-//! "PM") is ambiguous and stays as it is.
+//! "PM") is ambiguous and stays as it is. "Two fifty five" is "255" and "three oh two" is "302",
+//! unless a time or a count fits as well.
 
 use super::words::{Out, Word, split};
 
@@ -475,7 +476,7 @@ fn with_unit(words: &[Word<'_>], at: usize, digits: &str) -> Option<(String, usi
 
 /// Joins what belongs to one number, whether or not the rest of the numbers are formatted:
 /// "$14 50 cents" is "$14.50", "ten x faster" is "10x faster", "two K followers" is "2K
-/// followers".
+/// followers", "two fifty five" is "255".
 pub(super) fn join_units(text: &str) -> Option<String> {
     let words = split(text);
     let mut out = Out::with_capacity(text.len());
@@ -514,6 +515,16 @@ fn joined_at(words: &[Word<'_>], i: usize) -> Option<(String, usize)> {
     // The digits after "point" belong to the number before it.
     if i > 0 && words[i - 1].is("point") {
         return None;
+    }
+    // A capitalized number word inside a sentence is part of a name or title.
+    let named =
+        word.starts_upper() && !(i == 0 || words[i - 1].ends_sentence() || word.starts_line());
+    if !named
+        && let Some(hundreds) = spoken_hundreds(words, i)
+        && !may_be_time_or_count(words, i, hundreds)
+    {
+        let (digits, end) = decimal(words, hundreds, hundreds.value.to_string());
+        return Some((format!("{digits}{}", words[end - 1].trail), end));
     }
     let phrase = parse_phrase(words, i).filter(|p| !p.ordinal)?;
     // "One point five x faster" is "1.5x faster".
@@ -711,6 +722,121 @@ fn parse_year(words: &[Word<'_>], i: usize) -> Option<Phrase> {
         words: end - i,
         year: true,
     })
+}
+
+/// "two fifty five" is 255 and "three oh two" is 302. "Two fifty" is left out: it is as often
+/// a time or a price.
+fn spoken_hundreds(words: &[Word<'_>], i: usize) -> Option<Phrase> {
+    let is_zero = |part: &str| {
+        ["oh", "o", "zero"]
+            .iter()
+            .any(|it| part.eq_ignore_ascii_case(it))
+    };
+    if i > 0 && words[i - 1].trail.is_empty() && is_zero(words[i - 1].core) {
+        return None;
+    }
+    let mut value = 0;
+    let mut parts = 0;
+    let mut end = i;
+    while parts < 3 {
+        let word = words.get(end)?;
+        if end > i && (!word.lead.is_empty() || !words[end - 1].trail.is_empty()) {
+            return None;
+        }
+        for part in word.core.split('-') {
+            value += match (parts, number_word(part)) {
+                (1, _) if is_zero(part) => 0,
+                (1, Some((_, tens, Class::Tens, false))) => tens,
+                (0, Some((_, unit @ 1.., Class::Unit, false))) => unit * 100,
+                (2, Some((_, unit @ 1.., Class::Unit, false))) => unit,
+                _ => return None,
+            };
+            parts += 1;
+        }
+        end += 1;
+    }
+    // More digits after it make it a code or a phone number.
+    let goes_on = words[end - 1].trail.is_empty()
+        && words
+            .get(end)
+            .is_some_and(|next| is_number(next) || is_zero(next.core));
+    (parts == 3 && !goes_on).then_some(Phrase {
+        value,
+        end,
+        ordinal: false,
+        words: end - i,
+        year: false,
+    })
+}
+
+/// Words before a time of day: "at two fifty five".
+const TIME_CUES: &[&str] = &[
+    "at", "by", "until", "till", "around", "before", "after", "since", "from", "past", "it's",
+    "its",
+];
+
+const OF_A_TIME: &[&str] = &["am", "pm", "a.m", "p.m", "o'clock"];
+
+/// What comes in one size, so the number before it can be a count and a size: "two twenty five
+/// pound plates".
+const SIZES: &[&str] = &[
+    "cent",
+    "day",
+    "degree",
+    "dollar",
+    "foot",
+    "gallon",
+    "gram",
+    "hour",
+    "inch",
+    "kilo",
+    "meter",
+    "mile",
+    "millimeter",
+    "minute",
+    "month",
+    "ounce",
+    "page",
+    "person",
+    "pound",
+    "second",
+    "watt",
+    "week",
+    "yard",
+    "year",
+];
+
+/// "Meet at two fifty five" may be a time, and so may both ends of "from two fifty five to three
+/// oh two". "We need three oh one more thing" is no number at all.
+fn may_be_time_or_count(words: &[Word<'_>], i: usize, number: Phrase) -> bool {
+    let next = words
+        .get(number.end)
+        .filter(|_| words[number.end - 1].trail.is_empty());
+    // "A four oh four page" has no count in it.
+    let sized = number.value % 100 >= 10;
+    if next.is_some_and(|next| next.is_any(OF_A_TIME) || sized && next.is_any(SIZES)) {
+        return true;
+    }
+    if words[number.end - 1].is("one") && next.is_some_and(|next| next.is_any(&["of", "more"])) {
+        return true;
+    }
+    let Some(before) = i.checked_sub(1).map(|at| &words[at]) else {
+        return false;
+    };
+    if !before.trail.is_empty() {
+        return false;
+    }
+    if before.is_any(TIME_CUES) {
+        return true;
+    }
+    before.is_any(&["to", "and", "or", "through"])
+        && (2..=3).any(|len| {
+            i.checked_sub(len + 1).is_some_and(|start| {
+                spoken_hundreds(words, start).is_some_and(|other| {
+                    other.end == i - 1 && may_be_time_or_count(words, start, other)
+                })
+            })
+        })
 }
 
 /// A year the rules before filler removal already wrote in digits: "2026".

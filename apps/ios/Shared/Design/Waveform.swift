@@ -9,22 +9,38 @@ final class WaveformTrack {
     /// How far the newest bar has grown, 0...1.
     private(set) var growth: CGFloat = 1
     private var nextAt: TimeInterval?
-    private var heard = (seconds: -1.0, at: 0.0)
+    /// How many levels the sound had when it was last looked at, and when that was.
+    private var heard = (count: 0, seconds: 0.0, at: -1.0)
+    /// Levels that came at once and get a bar each, one after the other.
+    private var waiting: [Float] = []
     private let limit = 200
+    /// Sound comes in lumps of a tenth of a second. More than this is behind the voice.
+    private static let mostWaiting = 3
 
     /// Starts with the sound of a dictation that was running before this view.
     func begin(with earlier: [Float]) {
         if nextAt == nil { levels = earlier }
     }
 
-    func advance(to now: TimeInterval, level: Float, seconds: Double) {
-        if seconds != heard.seconds { heard = (seconds, now) }
+    /// `newest` are the levels up to now, one for every 50 ms of the `seconds` heard.
+    func advance(to now: TimeInterval, newest: [Float], seconds: Double) {
+        if seconds != heard.seconds {
+            let count = Int(seconds / Self.step + 0.01)
+            if nextAt != nil { waiting += newest.suffix(max(0, count - heard.count)) }
+            heard = (count, seconds, now)
+        }
         var next = nextAt ?? now + Self.step
         // After a pause of the process there is nothing to catch up with.
         if now - next > 1 { next = now }
         while next <= now {
+            if waiting.count > Self.mostWaiting {
+                // The loudest of what is skipped, so that no word goes by without a bar.
+                let skipped = waiting.count - Self.mostWaiting + 1
+                waiting.replaceSubrange(..<skipped, with: [waiting[..<skipped].max() ?? 0])
+            }
             // A microphone that went quiet mid-word is not still that loud.
-            levels.append(now - heard.at < 0.25 ? level : 0)
+            let last = now - heard.at < 0.25 ? levels.last ?? 0 : 0
+            levels.append(waiting.isEmpty ? last : waiting.removeFirst())
             next += Self.step
         }
         if levels.count > limit { levels.removeFirst(levels.count - limit) }
@@ -109,7 +125,7 @@ struct WaveformView: View {
 
     private func moving(at now: TimeInterval) -> WavePicture {
         track.begin(with: session.levels)
-        if isRunning { track.advance(to: now, level: session.levels.last ?? 0, seconds: session.seconds) }
+        if isRunning { track.advance(to: now, newest: session.levels, seconds: session.seconds) }
         return track.picture
     }
 

@@ -48,8 +48,13 @@ final class FakeSession: Dictating {
     var final: DictationResult?
     /// The words of the last start go into a note.
     private(set) var isNote = false
+    /// Another one with every start.
+    private(set) var id = UUID()
 
-    func start(mode: String) { (isActive, phase, words, seconds, isNote) = (true, .listening, HeardWords(), 0, false) }
+    func start(mode: String) {
+        id = UUID()
+        (isActive, phase, words, seconds, isNote) = (true, .listening, HeardWords(), 0, false)
+    }
     func startNote(mode: String) {
         start(mode: mode)
         isNote = true

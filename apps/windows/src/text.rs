@@ -1,8 +1,25 @@
+use inflect_core::tokens::{type_size, type_weight};
 use std::{fs, io, sync::OnceLock};
 use tiny_skia::{Path, PathBuilder, Transform};
-use ttf_parser::{Face, GlyphId, OutlineBuilder};
+use ttf_parser::{Face, GlyphId, OutlineBuilder, Tag};
 
-pub(crate) fn system_font() -> io::Result<Face<'static>> {
+/// The system font in the two weights the bar uses.
+pub(crate) struct Fonts {
+    pub regular: Face<'static>,
+    pub medium: Face<'static>,
+}
+
+impl Fonts {
+    pub fn system() -> io::Result<Self> {
+        Ok(Self {
+            regular: system_font(type_weight::REGULAR, type_size::LABEL)?,
+            medium: system_font(type_weight::MEDIUM, type_size::LABEL)?,
+        })
+    }
+}
+
+/// A font with one weight stays at that weight, and one drawn for one size stays as it is.
+pub(crate) fn system_font(weight: u16, size: f32) -> io::Result<Face<'static>> {
     static FONT: OnceLock<Vec<u8>> = OnceLock::new();
     if FONT.get().is_none() {
         #[cfg(windows)]
@@ -11,21 +28,27 @@ pub(crate) fn system_font() -> io::Result<Face<'static>> {
                 std::env::var_os("WINDIR").unwrap_or_else(|| r"C:\Windows".into()),
             )
             .join("Fonts");
-            // Segoe UI ships with every supported Windows. The others keep the bar drawing where
-            // it is missing, which includes Wine.
-            ["segoeui.ttf", "tahoma.ttf", "arial.ttf", "micross.ttf"]
-                .iter()
-                .find_map(|name| {
-                    fs::read(fonts.join(name))
-                        .ok()
-                        .filter(|bytes| Face::parse(bytes, 0).is_ok())
-                })
-                .ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::NotFound,
-                        "No usable font in the Windows Fonts folder",
-                    )
-                })?
+            // Windows 11 has Segoe UI Variable, and Windows 10 only Segoe UI. The others keep the
+            // bar drawing where both are missing, which includes Wine.
+            [
+                "SegUIVar.ttf",
+                "segoeui.ttf",
+                "tahoma.ttf",
+                "arial.ttf",
+                "micross.ttf",
+            ]
+            .iter()
+            .find_map(|name| {
+                fs::read(fonts.join(name))
+                    .ok()
+                    .filter(|bytes| Face::parse(bytes, 0).is_ok())
+            })
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "No usable font in the Windows Fonts folder",
+                )
+            })?
         };
         #[cfg(target_os = "macos")]
         let bytes = fs::read("/System/Library/Fonts/SFNS.ttf")?;
@@ -33,14 +56,17 @@ pub(crate) fn system_font() -> io::Result<Face<'static>> {
         let bytes = fs::read("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")?;
         let _ = FONT.set(bytes);
     }
-    let face = Face::parse(FONT.get().unwrap(), 0)
+    let mut face = Face::parse(FONT.get().unwrap(), 0)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Cannot read system font"))?;
+    let _ = face.set_variation(Tag::from_bytes(b"wght"), f32::from(weight));
+    let _ = face.set_variation(Tag::from_bytes(b"opsz"), size);
     Ok(face)
 }
 
 /// An outlined single line, measured in logical pixels from its left edge and baseline.
 pub(crate) struct Line {
     pub width: f32,
+    pub cap_height: f32,
     path: Option<Path>,
 }
 
@@ -86,11 +112,18 @@ impl Line {
             .path
             .finish()
             .and_then(|p| p.transform(Transform::from_scale(em, -em)));
-        Self { width, path }
+        let cap_height = f32::from(face.capital_height().unwrap_or_else(|| face.ascender())) * em;
+        Self {
+            width,
+            cap_height,
+            path,
+        }
     }
 
-    pub fn at(self, x: f32, baseline: f32) -> Option<Path> {
-        self.path?.transform(Transform::from_translate(x, baseline))
+    pub fn at(&self, x: f32, baseline: f32) -> Option<Path> {
+        self.path
+            .clone()?
+            .transform(Transform::from_translate(x, baseline))
     }
 }
 

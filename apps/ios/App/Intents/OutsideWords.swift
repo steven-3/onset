@@ -27,6 +27,7 @@ enum OutsideWords {
     static let handoffStartingLine = "Stay here until Onset is listening."
     static let handoffReady = "Your words are ready.\nSwipe back to your app."
     static let handoffReadyLine = "The Onset keyboard will insert them."
+    static let handoffPrivateLine = "The Onset keyboard will insert them. After a minute they are gone."
     static let microphoneOff = "Microphone is off"
     static let microphoneOffLine = "Turn it on for Onset in Settings."
     static let interrupted = "Interrupted"

@@ -268,6 +268,49 @@ static void cmd_tray_open(DWORD filter_pid) {
 }
 
 /*
+ * Posts one key to Onset's window of `filter_pid`, which passes it to the part with the focus.
+ */
+static void cmd_window_key(DWORD filter_pid, const char *key) {
+    static const struct { const char *name; WPARAM key; } keys[] = {
+        {"TAB", VK_TAB}, {"SPACE", VK_SPACE}, {"ENTER", VK_RETURN}, {"ESCAPE", VK_ESCAPE}, {"END", VK_END},
+    };
+    EnumCtx ctx;
+    ZeroMemory(&ctx, sizeof(ctx));
+    wcscpy(ctx.class_name, L"Onset.Window");
+    ctx.filter_pid = filter_pid;
+    EnumWindows(enum_windows_cb, (LPARAM)&ctx);
+    BOOL ok = FALSE;
+    for (size_t i = 0; ctx.first_visible && i < sizeof(keys) / sizeof(keys[0]); ++i) {
+        if (strcmp(key, keys[i].name) == 0) {
+            ok = PostMessageW(ctx.first_visible, WM_KEYDOWN, keys[i].key, 1);
+        }
+    }
+    fprintf(stdout, "WINDOW_KEY key=%s ok=%d\nEND found=%d\n", key, ok ? 1 : 0, ctx.first_visible ? 1 : 0);
+    fflush(stdout);
+}
+
+/* Puts `text` in the text field of Onset's window that has the focus. */
+static void cmd_window_text(DWORD filter_pid, const char *text) {
+    EnumCtx ctx;
+    ZeroMemory(&ctx, sizeof(ctx));
+    wcscpy(ctx.class_name, L"Onset.Window");
+    ctx.filter_pid = filter_pid;
+    EnumWindows(enum_windows_cb, (LPARAM)&ctx);
+    GUITHREADINFO gui;
+    ZeroMemory(&gui, sizeof(gui));
+    gui.cbSize = sizeof(gui);
+    BOOL ok = FALSE;
+    if (ctx.first_visible && GetGUIThreadInfo(GetWindowThreadProcessId(ctx.first_visible, NULL), &gui)
+        && gui.hwndFocus && gui.hwndFocus != ctx.first_visible) {
+        wchar_t wide[256] = {0};
+        MultiByteToWideChar(CP_UTF8, 0, text, -1, wide, 255);
+        ok = (BOOL)SendMessageW(gui.hwndFocus, WM_SETTEXT, 0, (LPARAM)wide);
+    }
+    fprintf(stdout, "WINDOW_TEXT ok=%d\nEND found=%d\n", ok ? 1 : 0, ctx.first_visible ? 1 : 0);
+    fflush(stdout);
+}
+
+/*
  * Posts one key to the open popup menu (class #32768) of `filter_pid`. The menu's modal loop
  * reads every message of its thread, so the key reaches it whichever window has the focus.
  * Enter goes as the WM_CHAR the loop acts on, the arrows and Escape as WM_KEYDOWN.
@@ -303,6 +346,22 @@ static void cmd_menu_key(DWORD filter_pid, const char *key) {
         (unsigned long)err,
         ctx.first_visible ? 1 : 0
     );
+    fflush(stdout);
+}
+
+/* Clicks the button on the bar of `filter_pid`: the visible bar window that another one owns. */
+static void cmd_bar_click(DWORD filter_pid) {
+    HWND hwnd = NULL;
+    BOOL ok = FALSE;
+    while (!ok && (hwnd = FindWindowExW(NULL, hwnd, L"Onset.RecordingBar", NULL)) != NULL) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(hwnd, &pid);
+        if (pid == filter_pid && IsWindowVisible(hwnd) && GetWindow(hwnd, GW_OWNER)) {
+            ok = PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(16, 16))
+                && PostMessageW(hwnd, WM_LBUTTONUP, 0, MAKELPARAM(16, 16));
+        }
+    }
+    fprintf(stdout, "END ok=%d\n", ok ? 1 : 0);
     fflush(stdout);
 }
 
@@ -388,6 +447,12 @@ int wmain(int argc, wchar_t **argv) {
                 cmd_dialog((DWORD)pid, min_count);
             } else if (sscanf(line, "DIALOG %lu", &pid) == 1) {
                 cmd_dialog((DWORD)pid, 0);
+            } else if (sscanf(line, "WINDOW_KEY %lu %63s", &pid, cmd) == 2) {
+                cmd_window_key((DWORD)pid, cmd);
+            } else if (sscanf(line, "WINDOW_TEXT %lu %63[^\r\n]", &pid, cmd) == 2) {
+                cmd_window_text((DWORD)pid, cmd);
+            } else if (sscanf(line, "BAR_CLICK %lu", &pid) == 1) {
+                cmd_bar_click((DWORD)pid);
             } else if (sscanf(line, "MENU_KEY %lu %63s", &pid, cmd) == 2) {
                 cmd_menu_key((DWORD)pid, cmd);
             } else {

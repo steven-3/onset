@@ -116,7 +116,7 @@ mod tests {
     fn key_bar_and_timing_tokens_match_spec() {
         assert_eq!(bar::WIDTH, 544.0);
         assert_eq!(bar::HEIGHT, 64.0);
-        assert_eq!(bar::WINDOWS_WIDTH, 320.0);
+        assert_eq!(bar::WINDOWS_WIDTH, 480.0);
         assert_eq!(bar::WINDOWS_HEIGHT, 48.0);
         assert_eq!(duration_ms::PROCESSING_DELAY, 150);
         assert_eq!(duration_ms::CONFIRMATION, 900);

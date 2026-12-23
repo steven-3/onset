@@ -2858,6 +2858,35 @@ fn quitting_right_after_a_cancel_saves_the_recording_before_it_returns() {
     assert_eq!(kept[0].final_text, "Still working");
 }
 
+#[test]
+fn quitting_tries_a_cancelled_recording_again_when_the_helper_died_on_it() {
+    let rig = Rig::new("kept-quit-retry", "um still working");
+    rig.stt.turns.hold();
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.engine.cancel_dictation().unwrap();
+    assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
+    rig.stt.failing_passes.store(1, Ordering::SeqCst);
+
+    let engine = rig.engine.clone();
+    let quit = std::thread::spawn(move || engine.shutdown());
+    std::thread::sleep(Duration::from_millis(100));
+    rig.stt.turns.let_go();
+    quit.join().unwrap().unwrap();
+    assert_eq!(rig.stt.failing_passes.load(Ordering::SeqCst), 0);
+
+    let kept = HistoryStore::new(rig.paths.history_path())
+        .list(&HistoryPolicy {
+            enabled: true,
+            max_entries: None,
+            retention_days: None,
+        })
+        .unwrap();
+    assert_eq!(kept.len(), 1, "quitting gave the recording up");
+    assert_eq!(kept[0].final_text, "Still working");
+}
+
 // Quitting during a dictation. Failure modes covered:
 // 1. The words are lost: while the key is held, while they are transcribed, or while they are
 //    pasted.

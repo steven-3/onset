@@ -10,6 +10,9 @@ final class RemoteSession: Dictating {
         var folder = LinkFolder.shared
         var signals: any Signals = DarwinSignals()
         var timing = LinkTiming()
+        /// The text field is for a password, a one-time code or a card number. Words that were spoken
+        /// for such a field go into no other.
+        var isFieldPrivate: () -> Bool = { false }
     }
 
     private(set) var phase = DictationSession.Phase.idle
@@ -35,6 +38,7 @@ final class RemoteSession: Dictating {
         /// Started or shown here. The app has a keyboard only then: one that merely follows may be
         /// behind the app, and iOS stops it at any moment.
         var isOurs = false
+        var isPrivate = false
         /// The app process that runs it, once that process showed it.
         var launch: UUID?
         var stoppedAt: Double?
@@ -52,6 +56,7 @@ final class RemoteSession: Dictating {
         let id: UUID
         let result: DictationResult
         let isOurs: Bool
+        let isPrivate: Bool
         /// `LinkClock` time.
         let at: Double
     }
@@ -114,8 +119,8 @@ final class RemoteSession: Dictating {
             note = parts.folder.read(AppNote.self, from: .app)
         }
         guard let run else { return follow(beat) }
-        if !run.isOurs, isTaken(run.id) {
-            // Another keyboard has it.
+        if !run.isOurs, isTaken(run.id) || run.isPrivate && !parts.isFieldPrivate() {
+            // Another keyboard has it, or this one is over another field by now.
             close()
             phase = .idle
             return
@@ -166,27 +171,40 @@ final class RemoteSession: Dictating {
             }
             return
         }
-        guard dictation.purpose == .handoff, !isTaken(dictation.id) else { return }
+        let isPrivate = dictation.purpose.isPrivate
+        guard dictation.purpose.isHandoff, !isTaken(dictation.id), !isPrivate || parts.isFieldPrivate() else { return }
         if let end = dictation.end {
             begin(dictation.id, mode: dictation.mode)
+            run?.isPrivate = isPrivate
             show(dictation)
             finish(dictation.id, end.result(mode: dictation.mode), at: end.at)
         } else if let beat, beat.launch == note?.launch {
             begin(dictation.id, mode: dictation.mode)
+            run?.isPrivate = isPrivate
             run?.launch = beat.launch
             show(dictation)
         }
     }
 
     /// The words of a dictation whose keyboard iOS ended before it had them. Never for a field on
-    /// their own: only that keyboard knew which one.
+    /// their own: only that keyboard knew which one. Private words are not offered at all.
     var unclaimed: LeftWords? {
         guard run == nil, waiting == nil, let dictation = note?.dictation, dictation.purpose.isForKeyboard,
+              !dictation.purpose.isPrivate,
               let end = dictation.end, !end.heard.isEmpty, LinkClock.age(of: end.at) < parts.timing.resultFresh,
               !asked.contains(where: { $0.settles(dictation.id) }) else { return nil }
         return LeftWords(id: dictation.id, text: end.text.isEmpty ? end.heard : end.text, at: end.at) { [weak self] in
-            self?.ask(.took, dictation.id)
-            // An app that is gone cannot delete them itself.
+            self?.take(dictation.id)
+        }
+    }
+
+    /// The words are here. An app that is gone cannot delete them itself, and one that iOS has just
+    /// stopped still looks alive.
+    private func take(_ id: UUID) {
+        ask(.took, id)
+        look()
+        Task { [weak self, time = parts.timing.deadAfter] in
+            try? await Task.sleep(for: .seconds(time * 1.1))
             self?.look()
         }
     }
@@ -250,10 +268,10 @@ final class RemoteSession: Dictating {
     }
 
     private func finish(_ id: UUID, _ result: DictationResult, at time: Double = LinkClock.now) {
-        let isOurs = run?.isOurs == true
+        let (isOurs, isPrivate) = (run?.isOurs == true, run?.isPrivate == true)
         close()
         phase = result.heard.isEmpty ? result.problem.map(DictationSession.Phase.failed) ?? .idle : .idle
-        waiting = Waiting(id: id, result: result, isOurs: isOurs, at: time)
+        waiting = Waiting(id: id, result: result, isOurs: isOurs, isPrivate: isPrivate, at: time)
         deliverWaiting()
     }
 
@@ -264,10 +282,12 @@ final class RemoteSession: Dictating {
         // when the words are old.
         guard waiting.isOurs || !isTaken(waiting.id) && LinkClock.age(of: waiting.at) < parts.timing.resultFresh
         else { return }
+        // Still in the shared file, for the field they were spoken for.
+        guard waiting.isOurs || !waiting.isPrivate || parts.isFieldPrivate() else { return }
         onFinish(waiting.result)
         // Only now: whoever got the words has saved them. What the app no longer shows stays in its
         // History, because these may not be all the words.
-        if note?.dictation?.id == waiting.id { ask(.took, waiting.id) }
+        if note?.dictation?.id == waiting.id { take(waiting.id) }
     }
 
     private var asked: [KeyboardRequest] {
@@ -291,7 +311,7 @@ final class RemoteSession: Dictating {
     }
 }
 
-private extension SharedDictation.End {
+extension SharedDictation.End {
     func result(mode: String) -> DictationResult {
         DictationResult(heard: heard, text: text, mode: mode, seconds: seconds, problem: problem?.problem)
     }

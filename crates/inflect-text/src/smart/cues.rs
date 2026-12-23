@@ -26,6 +26,8 @@ impl Cues {
 }
 
 const COUNT: Cues = Cues::NUMBERS.with(Cues::YEARS).with(Cues::LISTS);
+/// The second word of "two fifty five" and "three oh two".
+const TENS: Cues = COUNT.with(Cues::UNITS);
 const ORDINAL: Cues = Cues::NUMBERS.with(Cues::LISTS);
 const DATE: Cues = Cues::NUMBERS.with(Cues::YEARS);
 const MONEY: Cues = Cues::NUMBERS.with(Cues::UNITS);
@@ -57,7 +59,7 @@ const WORDS: &[(&str, Cues)] = &[
     ("eighteenth", Cues::NUMBERS),
     ("eighth", ORDINAL),
     ("eighthly", Cues::LISTS),
-    ("eighty", COUNT),
+    ("eighty", TENS),
     ("el", Cues::SPELLING),
     ("eleven", COUNT),
     ("eleventh", Cues::NUMBERS),
@@ -70,12 +72,12 @@ const WORDS: &[(&str, Cues)] = &[
     ("fifteenth", Cues::NUMBERS),
     ("fifth", ORDINAL),
     ("fifthly", Cues::LISTS),
-    ("fifty", COUNT),
+    ("fifty", TENS),
     ("finally", Cues::LISTS),
     ("first", ORDINAL),
     ("firstly", Cues::LISTS),
     ("five", COUNT),
-    ("forty", COUNT),
+    ("forty", TENS),
     ("four", COUNT),
     ("fourteen", COUNT),
     ("fourteenth", Cues::NUMBERS),
@@ -97,12 +99,14 @@ const WORDS: &[(&str, Cues)] = &[
     ("nine", COUNT),
     ("nineteen", COUNT),
     ("nineteenth", Cues::NUMBERS),
-    ("ninety", COUNT),
+    ("ninety", TENS),
     ("ninth", ORDINAL),
     ("ninthly", Cues::LISTS),
     ("november", DATE),
     ("number", Cues::LISTS),
+    ("o", Cues::UNITS),
     ("october", DATE),
+    ("oh", Cues::UNITS),
     ("one", COUNT),
     ("paragraph", Cues::BREAKS),
     ("paren", Cues::QUOTES),
@@ -123,13 +127,13 @@ const WORDS: &[(&str, Cues)] = &[
     ("seventeenth", Cues::NUMBERS),
     ("seventh", ORDINAL),
     ("seventhly", Cues::LISTS),
-    ("seventy", COUNT),
+    ("seventy", TENS),
     ("six", COUNT),
     ("sixteen", COUNT),
     ("sixteenth", Cues::NUMBERS),
     ("sixth", ORDINAL),
     ("sixthly", Cues::LISTS),
-    ("sixty", COUNT),
+    ("sixty", TENS),
     ("ten", COUNT),
     ("tenth", ORDINAL),
     ("tenthly", Cues::LISTS),
@@ -138,13 +142,13 @@ const WORDS: &[(&str, Cues)] = &[
     ("thirteen", COUNT),
     ("thirteenth", Cues::NUMBERS),
     ("thirtieth", Cues::NUMBERS),
-    ("thirty", COUNT),
+    ("thirty", TENS),
     ("thousand", Cues::NUMBERS),
     ("three", COUNT),
     ("twelfth", Cues::NUMBERS),
     ("twelve", COUNT),
     ("twentieth", Cues::NUMBERS),
-    ("twenty", COUNT),
+    ("twenty", TENS),
     ("two", COUNT),
     ("unquote", Cues::QUOTES),
     ("vee", Cues::SPELLING),
@@ -152,7 +156,7 @@ const WORDS: &[(&str, Cues)] = &[
     ("x", Cues::UNITS),
     ("zed", Cues::SPELLING),
     ("zee", Cues::SPELLING),
-    ("zero", COUNT),
+    ("zero", TENS),
 ];
 
 /// The rules that have a cue in `text`.

@@ -881,7 +881,7 @@ class Check:
         self.shot("tray-menu")
         texts = [text.replace("\t", "  ") for text, _ in items if text]
         if texts:
-            part.check(any("Check for updates" in t or "pdate" in t for t in texts) and "Settings" in " ".join(texts),
+            part.check(any("Check for updates" in t or "pdate" in t for t in texts) and "Open Onset" in texts,
                        "the menu has its items", texts)
         else:
             part.check(True, "the menu opens")
@@ -935,10 +935,10 @@ class Check:
             part.not_possible("reading the answer in the menu", f"see the picture; no error in the log: {log}")
 
     def choose_updates_by_key(self, popup: int) -> None:
-        """The item after status, up to two dictations, Pause, Mode and Settings."""
+        """The item after status, up to two dictations, Pause and Mode."""
         pid = self.onset_pid()
         history = tools.read_log_text(LOCAL / "Onset" / "history.jsonl").splitlines()
-        for _ in range(5 + min(2, len(history))):
+        for _ in range(4 + min(2, len(history))):
             self.ask_probe(f"MENU_KEY {pid} DOWN")
             time.sleep(0.15)
         self.ask_probe(f"MENU_KEY {pid} ENTER")

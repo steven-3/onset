@@ -97,6 +97,9 @@ for json_path, line in json_lines():
         # release build from the worker step is the one to run.
         if name == "worker_cancel" and json_path != worker_json_path:
             continue
+        # A test of AppKit is an empty program here.
+        if name.startswith("macos_"):
+            continue
         test_exes.add(to_rel(exe))
         # cargo runs a test with its package folder as the working directory.
         pkg_manifest = msg.get("manifest_path") or ""

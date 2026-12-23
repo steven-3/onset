@@ -314,6 +314,10 @@ fn abandoned(line: &Line<'_>, from: usize, to: usize) -> bool {
     if first(after).as_ref() != Some(&anchor) {
         return false;
     }
+    // "As well as" and "if and only if" say a word twice.
+    if anchor == "as" || dropped.windows(2).any(|two| two == ["and", "only"]) {
+        return false;
+    }
     // "She called it again and it rang" goes on, "and it, and it rang" starts over.
     let joins =
         |word: &String| ["and", "but", "so", "or", "then", "because"].contains(&word.as_str());
@@ -329,11 +333,17 @@ fn abandoned(line: &Line<'_>, from: usize, to: usize) -> bool {
     }
     // "Love love love this" and "waited and waited" are meant. "He kicked the ball, the ball hit
     // the window" is two clauses, and "if I, if I open it" is one.
+    // "If you like, you can".
+    let is_the_verb_like = |at: usize| {
+        line.word(at) == "like"
+            && at > from
+            && matches!(line.word(at - 1), "i" | "we" | "you" | "they")
+    };
     let ends_there = (from + 1..=to).any(|at| {
         let before = line.word(at - 1);
         !line.gap(at).trim().is_empty()
-            && !LEFT_OPEN.contains(&before)
-            && !empty(&line.words[at - 1])
+            && (is_the_verb_like(at - 1)
+                || (!LEFT_OPEN.contains(&before) && !empty(&line.words[at - 1])))
     });
     if ends_there || dropped[1..].contains(&dropped[0]) {
         return false;
@@ -514,6 +524,10 @@ fn like_means_something(line: &Line<'_>, at: usize) -> bool {
             prev,
             "good" | "bad" | "a" | "the" | "or" | "and" | "but" | "so"
         );
+    }
+    // "If you like, you can".
+    if line.pause(at + 1) && !line.pause(at) && matches!(prev, "i" | "we" | "you" | "they") {
+        return true;
     }
     // "To me it's like, okay, rent could go up": what was thought follows.
     let who = WHO_IS.contains(&prev)

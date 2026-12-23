@@ -195,6 +195,7 @@ nonisolated enum Tokens {
         static let pointerC1Y: Double = 1
         static let pointerC2X: Double = 0.32
         static let pointerC2Y: Double = 1
+        static let scrimOpacity: Double = 0.32
         static let pressedOpacity: Double = 0.82
         static let trailOpacity: Double = 0.15
     }

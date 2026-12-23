@@ -727,6 +727,7 @@ impl super::EngineActor {
                 Ok(
                     msg @ (EngineMsg::KeptReady { .. }
                     | EngineMsg::KeptIdle
+                    | EngineMsg::KeptNeedsModel
                     | EngineMsg::TranscriptDone { .. }
                     | EngineMsg::ModelLoaded { .. }
                     | EngineMsg::DeliverDone { .. }
