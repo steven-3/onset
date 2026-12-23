@@ -77,6 +77,15 @@ fn polish_traced(
         });
     }
 
+    // Every other rule reads English words, and other languages have the same ones for something else.
+    if formatting == Formatting::Foreign {
+        let matched = matcher.apply_with_hits(text);
+        return Ok(VocabMatchResult {
+            text: format_for(&matched.text, &mode.kind, formatting, matcher)?,
+            matched_ids: matched.matched_ids,
+        });
+    }
+
     let formatting = smart::for_text(text, formatting);
     let repaired = smart::repair(text);
     let spelled = smart::respell(&repaired, formatting, fired);
@@ -120,12 +129,13 @@ pub fn prepare_for_model(
     matcher: &VocabMatcher,
     formatting: Formatting,
 ) -> VocabMatchResult {
-    let formatting = if matches!(mode.kind, ModeKind::Raw) {
+    let as_heard = matches!(mode.kind, ModeKind::Raw) || formatting == Formatting::Foreign;
+    let formatting = if as_heard {
         Formatting::Plain
     } else {
         smart::for_text(text, formatting)
     };
-    let repaired = if matches!(mode.kind, ModeKind::Raw) {
+    let repaired = if as_heard {
         std::borrow::Cow::Borrowed(text)
     } else {
         smart::repair(text)

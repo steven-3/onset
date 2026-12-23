@@ -1,121 +1,210 @@
-use crate::text::{Line, system_font};
-use crate::tray_model::MICROPHONE_OFF;
-use crate::{BarState, Frame, Levels, PermissionKind, RecordingTrigger, Stage, Theme};
+use crate::text::{Fonts, Line};
+use crate::{BarButton, BarState, Frame, Stage, Theme};
+use inflect_core::copy::{
+    DOWNLOAD, MICROPHONE_ACCESS_OFF, OPEN_SETTINGS, STATUS_COPYING, STATUS_INSERTING,
+    STATUS_NO_SPEECH_MODEL, STATUS_REWRITING, STATUS_TRANSCRIBING, format_delivery_confirmation,
+};
+use inflect_core::tokens::{ColorPair, bar, colors, layout, radius, space, type_size};
+use inflect_core::{PermissionKind, RecordingTrigger};
 use std::io;
 use tiny_skia::{
-    Color, FillRule, IntRect, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Stroke,
-    Transform,
+    Color, FillRule, IntRect, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap,
+    PremultipliedColorU8, Stroke, Transform,
 };
 
-const WIDTH: f32 = 320.0;
-const HEIGHT: f32 = 48.0;
-pub(crate) const PAD: f32 = 16.0;
+const HEIGHT: f32 = bar::WINDOWS_HEIGHT;
+pub(crate) const PAD: f32 = bar::WINDOWS_PAD;
 const MID: f32 = HEIGHT / 2.0;
-const STOP: f32 = 32.0;
-const STOP_X: f32 = WIDTH - 8.0 - STOP;
+/// Between a button and the end of the bar it follows.
+const BUTTON_INSET: f32 = (HEIGHT - bar::CONTROL) / 2.0;
+/// The most a mode's name takes, so that a long one leaves the bar in one piece.
+const MODE_WIDTH: f32 = bar::RECOVERY_WIDTH;
 
-fn rgb(hex: u32) -> Color {
-    Color::from_rgba8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8, 255)
-}
-
-struct Palette {
-    surface: Color,
-    edge: Color,
-    text: Color,
-    muted: Color,
-    inset: Color,
-    stop: Color,
-    on_stop: Color,
-}
-
-impl Theme {
-    fn palette(self) -> Palette {
+impl BarState {
+    /// What the button in this state does. Most states have none.
+    pub fn button(&self) -> Option<BarButton> {
         match self {
-            Theme::Light => Palette {
-                surface: rgb(0xfaf9f6),
-                edge: rgb(0xd6d4ce),
-                text: rgb(0x262521),
-                muted: rgb(0x5f5b55),
-                inset: rgb(0xefede9),
-                stop: rgb(0xd6cbed),
-                on_stop: rgb(0x413454),
-            },
-            Theme::Dark => Palette {
-                surface: rgb(0x292826),
-                edge: rgb(0x494744),
-                text: rgb(0xf5f3ef),
-                muted: rgb(0xbfbab2),
-                inset: rgb(0x363532),
-                stop: rgb(0xbeb1db),
-                on_stop: rgb(0x272237),
-            },
+            // Letting go of the key ends a held recording.
+            Self::Recording {
+                trigger: RecordingTrigger::HandsFree,
+                ..
+            } => Some(BarButton::Stop),
+            Self::Permission(PermissionKind::Microphone) => Some(BarButton::OpenMicrophoneSettings),
+            Self::ModelMissing => Some(BarButton::GetSpeechModel),
+            _ => None,
         }
     }
 }
 
 /// Rasterize at physical display scale (DPI / 96). Transparent margins contain the shadow.
-pub fn draw(state: &BarState, theme: Theme, scale: f32) -> io::Result<Frame> {
+pub fn draw(state: &BarState, scale: f32) -> io::Result<Frame> {
     if !(0.5..=8.0).contains(&scale) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "Invalid display scale",
         ));
     }
-    let px = |dip: f32| (dip * scale).round() as u32;
-    let mut bar = Bar {
-        pixels: Pixmap::new(px(WIDTH + PAD * 2.0), px(HEIGHT + PAD * 2.0)).unwrap(),
-        transform: Transform::from_scale(scale, scale).pre_translate(PAD, PAD),
-        ink: theme.palette(),
-        font: system_font()?,
+    let fonts = Fonts::system()?;
+    Canvas::draw(&parts(state, &fonts, scale), state.button(), scale)
+}
+
+/// One thing the bar shows, from left to right.
+enum Part {
+    Dot,
+    Waveform(Vec<f32>, ColorPair),
+    Text(Line, ColorPair),
+    Symbol(Symbol),
+    /// The name of a key between the words of a hint.
+    Key(Line),
+    Stop,
+    Button(Line),
+}
+
+enum Symbol {
+    Check,
+    Trouble,
+}
+
+impl Part {
+    fn width(&self, scale: f32) -> f32 {
+        match self {
+            Self::Dot => bar::DOT,
+            Self::Waveform(bars, _) => {
+                let (stroke, step) = waveform(scale);
+                step * (bars.len() - 1) as f32 + stroke
+            }
+            Self::Text(line, _) => line.width,
+            Self::Symbol(_) => bar::SYMBOL,
+            Self::Key(line) => line.width + 2.0 * space::SMALL,
+            Self::Stop => bar::CONTROL,
+            Self::Button(line) => line.width + 2.0 * bar::GAP,
+        }
+    }
+
+    fn is_button(&self) -> bool {
+        matches!(self, Self::Stop | Self::Button(_))
+    }
+
+    /// Between this part and the one after it.
+    fn gap(&self, next: &Self) -> f32 {
+        if matches!(self, Self::Key(_)) || matches!(next, Self::Key(_)) {
+            space::SMALL
+        } else {
+            bar::GAP
+        }
+    }
+}
+
+/// The width of a bar of the waveform, and from one to the next: whole pixels, so that all look
+/// the same.
+fn waveform(scale: f32) -> (f32, f32) {
+    let whole = |dip: f32| (dip * scale).round().max(1.0) / scale;
+    (
+        whole(bar::WAVEFORM_STROKE_WINDOWS),
+        whole(bar::WAVEFORM_STEP),
+    )
+}
+
+fn parts(state: &BarState, fonts: &Fonts, scale: f32) -> Vec<Part> {
+    let label = |text: &str, room: f32| {
+        Part::Text(
+            Line::new(&fonts.medium, text, type_size::LABEL, room),
+            colors::BAR_TEXT,
+        )
     };
-    bar.surface();
-    let mut stop = None;
+    let working = |text: &str| {
+        let rest = Part::Waveform(
+            vec![0.0; bar::WAVEFORM_REST_COUNT as usize],
+            colors::BAR_MUTED,
+        );
+        let room = room_beside(&[&rest], scale);
+        vec![rest, label(text, room)]
+    };
+    let message = |symbol: Symbol, text: &str, button: Option<&str>| {
+        let mut parts = vec![Part::Symbol(symbol)];
+        parts.extend(button.map(|text| {
+            Part::Button(Line::new(
+                &fonts.medium,
+                text,
+                type_size::CONTROL,
+                bar::RECOVERY_WIDTH,
+            ))
+        }));
+        let room = room_beside(&parts.iter().collect::<Vec<_>>(), scale);
+        parts.insert(1, label(text, room));
+        parts
+    };
     match state {
-        BarState::Hint(key) => bar.hint(key),
+        BarState::Hint(key) => vec![
+            label("Hold", bar::WINDOWS_WIDTH),
+            Part::Key(Line::new(
+                &fonts.medium,
+                key,
+                type_size::CONTROL,
+                bar::RECOVERY_WIDTH * 2.0,
+            )),
+            label("to talk", bar::WINDOWS_WIDTH),
+        ],
         BarState::Recording {
             trigger,
             seconds,
             levels,
+            mode,
         } => {
-            bar.recording(*trigger, *seconds, levels);
-            stop = IntRect::from_xywh(
-                px(PAD + STOP_X) as i32,
-                px(PAD + 8.0) as i32,
-                px(STOP),
-                px(STOP),
-            );
+            let time = format!("{}:{:02}", seconds / 60, seconds % 60);
+            let mode = Line::new(&fonts.regular, mode, type_size::LABEL, MODE_WIDTH);
+            let mut parts = vec![
+                Part::Dot,
+                Part::Waveform(levels.newest(), colors::BAR_TEXT),
+                label(&time, bar::WINDOWS_WIDTH),
+                Part::Text(mode, colors::BAR_MUTED),
+            ];
+            if *trigger == RecordingTrigger::HandsFree {
+                parts.push(Part::Stop);
+            }
+            parts
         }
-        BarState::Working(stage) => bar.message(
-            Icon::Pitch,
-            match stage {
-                Stage::Transcribing => "Transcribing…",
-                Stage::Rewriting => "Rewriting…",
-                Stage::Inserting => "Inserting…",
-                Stage::Copying => "Copying…",
-            },
-        ),
-        BarState::Inserted(Some(app)) => bar.message(Icon::Check, &format!("Inserted in {app}")),
-        BarState::Inserted(None) => bar.message(Icon::Check, "Text inserted"),
-        BarState::Copied => bar.message(Icon::Copy, "Copied to clipboard"),
-        BarState::Permission(kind) => bar.message(
-            Icon::Alert,
-            match kind {
-                PermissionKind::Microphone => MICROPHONE_OFF,
-                PermissionKind::Accessibility => "Accessibility is off",
-                PermissionKind::InputMonitoring => "Input monitoring is off",
-            },
-        ),
-        BarState::NoModel(text) => bar.message(Icon::Alert, text),
-        BarState::Notice(text) => bar.message(Icon::Pitch, text),
-        BarState::Error(message) => {
-            let summary = message.split(". ").next().unwrap_or(message);
-            bar.message(Icon::Alert, summary);
+        BarState::Working(stage) => working(match stage {
+            Stage::Transcribing => STATUS_TRANSCRIBING,
+            Stage::Rewriting => STATUS_REWRITING,
+            Stage::Inserting => STATUS_INSERTING,
+            Stage::Copying => STATUS_COPYING,
+        }),
+        BarState::Inserted(app) => {
+            let text = format_delivery_confirmation(true, app.as_deref(), None);
+            message(Symbol::Check, &text, None)
+        }
+        BarState::Copied => {
+            let text = format_delivery_confirmation(false, None, None);
+            message(Symbol::Check, &text, None)
+        }
+        BarState::Permission(PermissionKind::Microphone) => {
+            message(Symbol::Trouble, MICROPHONE_ACCESS_OFF, Some(OPEN_SETTINGS))
+        }
+        BarState::Permission(PermissionKind::Accessibility) => {
+            message(Symbol::Trouble, "Accessibility is off", None)
+        }
+        BarState::Permission(PermissionKind::InputMonitoring) => {
+            message(Symbol::Trouble, "Input monitoring is off", None)
+        }
+        BarState::ModelMissing => message(Symbol::Trouble, STATUS_NO_SPEECH_MODEL, Some(DOWNLOAD)),
+        BarState::NoModel(text) => message(Symbol::Trouble, text, None),
+        BarState::Notice(text) => vec![label(text, bar::WINDOWS_WIDTH - 2.0 * bar::INSET)],
+        BarState::Error(message_text) => {
+            let sentence = message_text.split(". ").next().unwrap_or(message_text);
+            message(Symbol::Trouble, sentence, None)
         }
     }
-    Ok(Frame {
-        pixels: bar.pixels,
-        stop,
-    })
+}
+
+/// What is left for one line of text next to `parts` in the widest bar.
+fn room_beside(parts: &[&Part], scale: f32) -> f32 {
+    let end = match parts.last() {
+        Some(last) if last.is_button() => BUTTON_INSET,
+        _ => bar::INSET,
+    };
+    let taken: f32 = parts.iter().map(|part| part.width(scale) + bar::GAP).sum();
+    bar::WINDOWS_WIDTH - bar::INSET - end - taken
 }
 
 /// Rasterize the Pitch mark at `size × size` pixels for the tray icon.
@@ -130,10 +219,21 @@ pub fn draw_pitch_icon(size: u32, theme: Theme) -> io::Result<Pixmap> {
         io::Error::new(io::ErrorKind::InvalidInput, "Cannot allocate icon surface")
     })?;
     let mut builder = PathBuilder::new();
-    push_pitch_mark(&mut builder, 0.0, 0.0);
+    // 16 px master from apps/macos/Artwork/pitch-16.svg.
+    for points in [
+        &[(0.0, 7.0), (4.0, 2.0), (4.0, 11.0)][..],
+        &[(6.0, 5.0), (10.0, 0.0), (10.0, 11.0), (6.0, 16.0)],
+        &[(12.0, 4.0), (16.0, 6.0), (16.0, 9.0), (12.0, 14.0)],
+    ] {
+        builder.move_to(points[0].0, points[0].1);
+        for &(x, y) in &points[1..] {
+            builder.line_to(x, y);
+        }
+        builder.close();
+    }
     let path = builder.finish().expect("pitch mark path");
     let mut paint = Paint::default();
-    paint.set_color(theme.palette().text);
+    paint.set_color(color(colors::TEXT, theme));
     let scale = size as f32 / 16.0;
     pixels.fill_path(
         &path,
@@ -145,203 +245,257 @@ pub fn draw_pitch_icon(size: u32, theme: Theme) -> io::Result<Pixmap> {
     Ok(pixels)
 }
 
-fn push_pitch_mark(p: &mut PathBuilder, x: f32, y: f32) {
-    // 16 px master from apps/macos/Artwork/pitch-16.svg.
-    for points in [
-        &[(0, 7), (4, 2), (4, 11)][..],
-        &[(6, 5), (10, 0), (10, 11), (6, 16)],
-        &[(12, 4), (16, 6), (16, 9), (12, 14)],
-    ] {
-        let (a, b) = points[0];
-        p.move_to(x + a as f32, y + b as f32);
-        for &(a, b) in &points[1..] {
-            p.line_to(x + a as f32, y + b as f32);
-        }
-        p.close();
-    }
+fn color(pair: ColorPair, theme: Theme) -> Color {
+    let (r, g, b) = pair.rgb(theme == Theme::Dark);
+    Color::from_rgba8(r, g, b, 255)
 }
 
-struct Bar {
+struct Canvas {
     pixels: Pixmap,
-    transform: Transform,
-    ink: Palette,
-    font: ttf_parser::Face<'static>,
+    scale: f32,
+    width: f32,
 }
 
-enum Icon {
-    Pitch,
-    Lock,
-    Check,
-    Copy,
-    Alert,
-}
-
-impl Bar {
-    fn surface(&mut self) {
-        for i in 1..=11 {
-            let d = i as f32;
-            let alpha = (5.0 * (1.0 - d / 12.0)).round() as u8;
-            self.fill(
-                rounded(-d, 2.0 - d, WIDTH + 2.0 * d, HEIGHT + 2.0 * d, 11.0 + d),
-                Color::from_rgba8(27, 23, 18, alpha),
-            );
-        }
-        self.fill(rounded(0.0, 0.0, WIDTH, HEIGHT, 11.0), self.ink.edge);
-        self.fill(
-            rounded(1.0, 1.0, WIDTH - 2.0, HEIGHT - 2.0, 10.0),
-            self.ink.surface,
-        );
-    }
-
-    fn recording(&mut self, trigger: RecordingTrigger, seconds: u32, levels: &Levels) {
-        self.icon(
-            match trigger {
-                RecordingTrigger::Hold => Icon::Pitch,
-                RecordingTrigger::HandsFree => Icon::Lock,
-            },
-            16.0,
-        );
-        let time = format!("{:02}:{:02}", seconds / 60, seconds % 60);
-        let timer = Line::new(&self.font, &time, 14.0, 108.0);
-        let left = STOP_X - 14.0 - timer.width.max(40.0);
-        self.label(timer, (left + STOP_X - 14.0) / 2.0, self.ink.text);
-        let count = (((left - 60.0) / 5.0) as usize).min(Levels::COUNT);
-        if levels.0.is_empty() {
-            self.label(
-                Line::new(&self.font, "Listening…", 14.0, left - 56.0),
-                (left + 32.0) / 2.0,
-                self.ink.muted,
-            );
+impl Canvas {
+    fn draw(parts: &[Part], button: Option<BarButton>, scale: f32) -> io::Result<Frame> {
+        let gaps: f32 = parts.windows(2).map(|pair| pair[0].gap(&pair[1])).sum();
+        let shown: f32 = parts.iter().map(|part| part.width(scale)).sum();
+        let end = if button.is_some() {
+            BUTTON_INSET
         } else {
-            let mut wave = PathBuilder::new();
-            for i in 0..count {
-                let x = 48.5 + 5.0 * i as f32;
-                let level = levels
-                    .0
-                    .iter()
-                    .rev()
-                    .nth(count - 1 - i)
-                    .copied()
-                    .unwrap_or(0.0);
-                let half = 0.1 + 11.9 * level.sqrt();
-                wave.move_to(x, MID - half);
-                wave.line_to(x, MID + half);
-            }
-            self.stroke(wave.finish().unwrap(), self.ink.text, 2.6);
-        }
-        self.fill(rounded(STOP_X, 8.0, STOP, STOP, 8.0), self.ink.stop);
-        self.fill(
-            rounded(STOP_X + 10.0, MID - 6.0, 12.0, 12.0, 2.0),
-            self.ink.on_stop,
-        );
-    }
-
-    fn hint(&mut self, key: &str) {
-        let prefix = Line::new(&self.font, "Hold", 14.0, 50.0);
-        let suffix = Line::new(&self.font, "to talk", 14.0, 60.0);
-        let label = Line::new(&self.font, key, 13.0, 170.0);
-        let width = label.width + 20.0;
-        let x = ((WIDTH - width + prefix.width - suffix.width) / 2.0).round();
-        let before = x - 8.0 - prefix.width / 2.0;
-        let after = x + width + 8.0 + suffix.width / 2.0;
-        self.label(prefix, before, self.ink.text);
-        self.fill(rounded(x, 11.0, width, 26.0, 5.0), self.ink.edge);
-        self.fill(
-            rounded(x + 1.0, 12.0, width - 2.0, 23.0, 4.0),
-            self.ink.inset,
-        );
-        self.label(label, x + width / 2.0, self.ink.text);
-        self.label(suffix, after, self.ink.text);
-    }
-
-    fn message(&mut self, icon: Icon, text: &str) {
-        let line = Line::new(&self.font, text, 14.0, WIDTH - 60.0);
-        self.icon(icon, ((WIDTH - line.width - 24.0) / 2.0).round());
-        self.label(line, WIDTH / 2.0 + 12.0, self.ink.text);
-    }
-
-    fn label(&mut self, line: Line, center: f32, color: Color) {
-        let x = center - line.width / 2.0;
-        if let Some(path) = line.at(x, MID + 5.0) {
-            self.fill(path, color);
-        }
-    }
-
-    fn icon(&mut self, icon: Icon, x: f32) {
-        let mut p = PathBuilder::new();
-        match icon {
-            Icon::Pitch => {
-                push_pitch_mark(&mut p, x, 16.0);
-                self.fill(p.finish().unwrap(), self.ink.muted);
-                return;
-            }
-            Icon::Lock => {
-                p.move_to(x + 4.5, 23.0);
-                p.line_to(x + 4.5, 20.5);
-                p.cubic_to(x + 4.5, 15.8, x + 11.5, 15.8, x + 11.5, 20.5);
-                p.line_to(x + 11.5, 23.0);
-                p.push_path(&rounded(x + 2.5, 23.0, 11.0, 8.0, 2.0));
-                p.move_to(x + 8.0, 26.0);
-                p.line_to(x + 8.0, 28.0);
-            }
-            Icon::Check => {
-                p.move_to(x + 2.0, MID);
-                p.line_to(x + 6.0, MID + 4.0);
-                p.line_to(x + 14.0, MID - 4.0);
-            }
-            Icon::Copy => {
-                p.push_path(&rounded(x + 5.5, 20.5, 9.0, 10.5, 2.0));
-                p.move_to(x + 2.0, 27.0);
-                p.line_to(x + 2.0, 19.0);
-                p.quad_to(x + 2.0, 17.0, x + 4.0, 17.0);
-                p.line_to(x + 10.0, 17.0);
-            }
-            Icon::Alert => {
-                p.push_circle(x + 8.0, MID, 7.0);
-                p.move_to(x + 8.0, MID - 3.0);
-                p.line_to(x + 8.0, MID + 0.4);
-                p.move_to(x + 8.0, MID + 3.0);
-                p.line_to(x + 8.0, MID + 3.1);
-            }
-        }
-        self.stroke(p.finish().unwrap(), self.ink.muted, 1.6);
-    }
-
-    fn fill(&mut self, path: Path, color: Color) {
-        let mut paint = Paint::default();
-        paint.set_color(color);
-        self.pixels
-            .fill_path(&path, &paint, FillRule::Winding, self.transform, None);
-    }
-
-    fn stroke(&mut self, path: Path, color: Color, width: f32) {
-        let mut paint = Paint::default();
-        paint.set_color(color);
-        let stroke = Stroke {
+            bar::INSET
+        };
+        let px = |dip: f32| (dip * scale).round();
+        let width = px(bar::INSET + shown + gaps + end) / scale;
+        let pixels = Pixmap::new(
+            (px(PAD) * 2.0 + px(width)) as u32,
+            (px(PAD) * 2.0 + px(HEIGHT)) as u32,
+        )
+        .ok_or_else(|| io::Error::other("Cannot allocate the bar's surface"))?;
+        let mut canvas = Self {
+            pixels,
+            scale,
             width,
+        };
+        canvas.shadow();
+        canvas.surface();
+        let mut x = bar::INSET;
+        let mut target = None;
+        for (index, part) in parts.iter().enumerate() {
+            canvas.part(part, x);
+            if part.is_button() {
+                target = IntRect::from_xywh(
+                    (px(PAD) + px(x)) as i32,
+                    (px(PAD) + px(BUTTON_INSET)) as i32,
+                    px(part.width(scale)) as u32,
+                    px(bar::CONTROL) as u32,
+                );
+            }
+            if let Some(next) = parts.get(index + 1) {
+                x += part.width(scale) + part.gap(next);
+            }
+        }
+        Ok(Frame {
+            pixels: canvas.pixels,
+            button: button.and(target),
+        })
+    }
+
+    /// Black that fades with the distance from the bar's shape, a little below it.
+    fn shadow(&mut self) {
+        let (scale, columns) = (self.scale, self.pixels.width() as usize);
+        let origin = (PAD * scale).round();
+        let blur = bar::SHADOW_BLUR * scale;
+        let end = MID * scale;
+        let (left, right) = (origin + end, origin + self.width * scale - end);
+        let middle = origin + (MID + bar::SHADOW_DROP) * scale;
+        let strongest = bar::SHADOW_ALPHA * f32::from(u8::MAX);
+        for (y, row) in self.pixels.pixels_mut().chunks_mut(columns).enumerate() {
+            let dy = y as f32 + 0.5 - middle;
+            for (x, pixel) in row.iter_mut().enumerate() {
+                let x = x as f32 + 0.5;
+                let dx = x - x.clamp(left, right);
+                let distance = dx.hypot(dy) - end;
+                let near = ((blur - distance) / (2.0 * blur)).clamp(0.0, 1.0);
+                let alpha = (strongest * near * near * (3.0 - 2.0 * near)).round() as u8;
+                if let Some(black) = PremultipliedColorU8::from_rgba(0, 0, 0, alpha) {
+                    *pixel = black;
+                }
+            }
+        }
+    }
+
+    fn surface(&mut self) {
+        let edge = space::HAIRLINE;
+        self.fill(
+            rounded(0.0, 0.0, self.width, HEIGHT, radius::BAR_SURFACE),
+            colors::BAR_EDGE,
+        );
+        self.fill(
+            rounded(
+                edge,
+                edge,
+                self.width - 2.0 * edge,
+                HEIGHT - 2.0 * edge,
+                radius::BAR_SURFACE_INNER,
+            ),
+            colors::BAR_SURFACE,
+        );
+    }
+
+    fn part(&mut self, part: &Part, x: f32) {
+        match part {
+            Part::Dot => {
+                let half = bar::DOT / 2.0;
+                self.fill(
+                    rounded(x, MID - half, bar::DOT, bar::DOT, half),
+                    colors::BAR_RECORDING,
+                );
+            }
+            Part::Waveform(levels, ink) => {
+                let (stroke, step) = waveform(self.scale);
+                let start = self.whole(x);
+                let mut wave = PathBuilder::new();
+                for (index, level) in levels.iter().enumerate() {
+                    let height =
+                        bar::WAVEFORM_MIN + (bar::WAVEFORM_MAX - bar::WAVEFORM_MIN) * level.sqrt();
+                    wave.push_path(&rounded(
+                        start + step * index as f32,
+                        MID - height / 2.0,
+                        stroke,
+                        height,
+                        stroke / 2.0,
+                    ));
+                }
+                if let Some(path) = wave.finish() {
+                    self.fill(path, *ink);
+                }
+            }
+            Part::Text(line, ink) => self.text(line, x, *ink),
+            Part::Symbol(symbol) => self.symbol(symbol, x),
+            Part::Key(line) => {
+                let (edge, height) = (space::HAIRLINE, layout::KEY_HEIGHT);
+                let (top, width) = (MID - height / 2.0, part.width(self.scale));
+                self.fill(
+                    rounded(x, top, width, height, radius::BADGE),
+                    colors::BAR_EDGE,
+                );
+                self.fill(
+                    rounded(
+                        x + edge,
+                        top + edge,
+                        width - 2.0 * edge,
+                        height - 2.0 * edge,
+                        radius::BAR_KEYCAP_INNER,
+                    ),
+                    colors::BAR_CONTROL,
+                );
+                self.text(line, x + space::SMALL, colors::BAR_TEXT);
+            }
+            Part::Stop => {
+                self.control(x, bar::CONTROL);
+                let inset = (bar::CONTROL - bar::STOP_GLYPH) / 2.0;
+                self.fill(
+                    rounded(
+                        x + inset,
+                        MID - bar::STOP_GLYPH / 2.0,
+                        bar::STOP_GLYPH,
+                        bar::STOP_GLYPH,
+                        bar::STOP_GLYPH_RADIUS,
+                    ),
+                    colors::BAR_TEXT,
+                );
+            }
+            Part::Button(line) => {
+                self.control(x, part.width(self.scale));
+                self.text(line, x + bar::GAP, colors::BAR_TEXT);
+            }
+        }
+    }
+
+    fn control(&mut self, x: f32, width: f32) {
+        self.fill(
+            rounded(x, BUTTON_INSET, width, bar::CONTROL, bar::CONTROL / 2.0),
+            colors::BAR_CONTROL,
+        );
+    }
+
+    fn text(&mut self, line: &Line, x: f32, ink: ColorPair) {
+        let baseline = self.whole(MID + line.cap_height / 2.0);
+        if let Some(path) = line.at(x, baseline) {
+            self.fill(path, ink);
+        }
+    }
+
+    fn symbol(&mut self, symbol: &Symbol, x: f32) {
+        let middle = x + bar::SYMBOL / 2.0;
+        let mut path = PathBuilder::new();
+        let ink = match symbol {
+            Symbol::Check => {
+                path.move_to(middle - 5.0, MID + 0.5);
+                path.line_to(middle - 1.5, MID + 4.0);
+                path.line_to(middle + 5.0, MID - 4.0);
+                colors::BAR_SUCCESS
+            }
+            Symbol::Trouble => {
+                path.push_circle(middle, MID, (bar::SYMBOL - bar::SYMBOL_STROKE) / 2.0);
+                path.move_to(middle, MID - 3.25);
+                path.line_to(middle, MID + 0.25);
+                path.move_to(middle, MID + 3.25);
+                path.line_to(middle, MID + 3.3);
+                colors::BAR_WARNING
+            }
+        };
+        let mut paint = Paint::default();
+        paint.set_color(color(ink, Theme::Dark));
+        let stroke = Stroke {
+            width: bar::SYMBOL_STROKE,
             line_cap: LineCap::Round,
             line_join: LineJoin::Round,
             ..Default::default()
         };
+        let transform = self.transform();
+        if let Some(path) = path.finish() {
+            self.pixels
+                .stroke_path(&path, &paint, &stroke, transform, None);
+        }
+    }
+
+    fn fill(&mut self, path: Path, ink: ColorPair) {
+        let mut paint = Paint::default();
+        paint.set_color(color(ink, Theme::Dark));
+        let transform = self.transform();
         self.pixels
-            .stroke_path(&path, &paint, &stroke, self.transform, None);
+            .fill_path(&path, &paint, FillRule::Winding, transform, None);
+    }
+
+    fn transform(&self) -> Transform {
+        let margin = (PAD * self.scale).round();
+        Transform::from_scale(self.scale, self.scale).post_translate(margin, margin)
+    }
+
+    /// `dip` moved to the nearest whole pixel.
+    fn whole(&self, dip: f32) -> f32 {
+        (dip * self.scale).round() / self.scale
     }
 }
 
 fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> Path {
+    // How far a cubic curve's handles reach to draw a quarter of a circle.
+    const HANDLE: f32 = 0.552_284_8;
+    let (right, bottom, k) = (x + w, y + h, r * (1.0 - HANDLE));
     let mut path = PathBuilder::new();
-    let (right, bottom) = (x + w, y + h);
     path.move_to(x + r, y);
     path.line_to(right - r, y);
-    path.quad_to(right, y, right, y + r);
+    path.cubic_to(right - k, y, right, y + k, right, y + r);
     path.line_to(right, bottom - r);
-    path.quad_to(right, bottom, right - r, bottom);
+    path.cubic_to(right, bottom - k, right - k, bottom, right - r, bottom);
     path.line_to(x + r, bottom);
-    path.quad_to(x, bottom, x, bottom - r);
+    path.cubic_to(x + k, bottom, x, bottom - k, x, bottom - r);
     path.line_to(x, y + r);
-    path.quad_to(x, y, x + r, y);
+    path.cubic_to(x, y + k, x + k, y, x + r, y);
     path.close();
-    path.finish().unwrap()
+    path.finish().expect("a rectangle with a size")
 }
 
 #[cfg(test)]
@@ -355,14 +509,11 @@ mod tests {
         MODEL_SPEECH_CHECKING, MODEL_SPEECH_CONNECTING, SPEECH_MODEL_NOT_LOADED,
         SPEECH_MODEL_NOT_LOADED_KEPT, model_speech_downloading,
     };
-
     use inflect_models::SpaceShort;
 
     // Failure mode: the bar cuts off the part that says what is wrong.
     #[test]
     fn what_stops_a_first_dictation_fits_the_bar() {
-        let font = system_font().unwrap();
-        let downloading = model_speech_downloading(99);
         let problems = [
             Problem::Unreachable,
             Problem::Interrupted,
@@ -378,8 +529,6 @@ mod tests {
         ]
         .map(problem_line);
         let fixed = [
-            crate::presenter::NO_SPEECH_MODEL,
-            MICROPHONE_OFF,
             MIC_NONE,
             MIC_CHOSEN_GONE,
             MIC_DISCONNECTED,
@@ -392,14 +541,34 @@ mod tests {
             SPEECH_MODEL_NOT_LOADED,
             SPEECH_MODEL_NOT_LOADED_KEPT,
             MODEL_NOT_CHOSEN,
-            MODEL_SPEECH_CHECKING,
-            MODEL_SPEECH_CONNECTING,
-            &downloading,
+        ];
+        let mut states = vec![
+            (
+                BarState::Permission(PermissionKind::Microphone),
+                MICROPHONE_ACCESS_OFF.to_owned(),
+            ),
+            (BarState::ModelMissing, STATUS_NO_SPEECH_MODEL.to_owned()),
         ];
         for text in fixed.into_iter().chain(problems.iter().map(String::as_str)) {
-            let shown = text.split(". ").next().unwrap();
-            let width = Line::new(&font, shown, 14.0, 10_000.0).width;
-            assert!(width <= WIDTH - 60.0, "{shown:?} is {width} wide");
+            let sentence = text.split(". ").next().unwrap();
+            states.push((BarState::Error(text.to_owned()), sentence.to_owned()));
+        }
+        for text in [
+            MODEL_SPEECH_CHECKING,
+            MODEL_SPEECH_CONNECTING,
+            &model_speech_downloading(99),
+        ] {
+            states.push((BarState::Notice(text.to_owned()), text.to_owned()));
+        }
+        let fonts = Fonts::system().unwrap();
+        for (state, words) in states {
+            let whole = Line::new(&fonts.medium, &words, type_size::LABEL, f32::MAX).width;
+            let shown = parts(&state, &fonts, 1.0);
+            let shown = shown.iter().find_map(|part| match part {
+                Part::Text(line, _) => Some(line.width),
+                _ => None,
+            });
+            assert_eq!(shown, Some(whole), "{words:?} is cut");
         }
     }
 }

@@ -12,14 +12,17 @@ enum Phone {
     }
 
     /// Time to finish after the microphone closed in the background. Call the answer when done.
-    static func stayAwake() -> () -> Void {
+    static func stayAwake(_ timeIsUp: @escaping () -> Void) -> () -> Void {
         var task = UIBackgroundTaskIdentifier.invalid
         let end = {
             guard task != .invalid else { return }
             UIApplication.shared.endBackgroundTask(task)
             task = .invalid
         }
-        task = UIApplication.shared.beginBackgroundTask(withName: "Finish dictation") { end() }
+        task = UIApplication.shared.beginBackgroundTask(withName: "Finish dictation") {
+            timeIsUp()
+            end()
+        }
         return end
     }
 }

@@ -26,11 +26,14 @@ final class DictationSession {
         /// How long an open microphone may deliver only zeros.
         var silenceBudget: TimeInterval = 2.5
         var longest: TimeInterval = 600
+        /// The longest wait after Stop for a word that is still being spoken. Of a word that is cut
+        /// 100 ms short the recognizer still makes the word, and from 200 ms on it is missing.
+        var tail: Duration = .milliseconds(300)
     }
 
     private(set) var phase = Phase.idle
     private(set) var words = HeardWords()
-    /// The loudness of the last moments, 0...1, newest last.
+    /// The loudness of the last moments, 0...1, one for every 50 ms, newest last.
     private(set) var levels: [Float] = []
     private(set) var seconds: Double = 0
 
@@ -49,6 +52,8 @@ final class DictationSession {
         var pump: Task<Void, Never>?
         var reader: Task<Void, Never>?
         var ending = false
+        var meter = LoudnessMeter()
+        var leveler = Leveler()
         init(mode: String, source: any AudioSource, recognizer: any Recognizer) {
             (self.mode, self.source, self.recognizer) = (mode, source, recognizer)
         }
@@ -117,8 +122,8 @@ final class DictationSession {
                 guard self.run === run else { return }
                 if phase == .starting { phase = .listening }
                 seconds += Double(samples.count) / 16_000
-                append(level: Self.level(of: samples))
-                await run.recognizer.feed(samples)
+                append(run.meter.levels(of: samples))
+                await run.recognizer.feed(run.leveler.level(samples))
                 if isSilent, samples.contains(where: { $0 != 0 }) { isSilent = false }
                 if isSilent, seconds > parts.silenceBudget { throw ListeningProblem.silent }
                 if seconds > parts.longest, !run.ending { end(run, problem: nil) }
@@ -153,6 +158,9 @@ final class DictationSession {
         run.ending = true
         phase = .finishing
         Task {
+            if problem == nil { await lastWord(run) }
+            // Cancelled meanwhile, and the microphone may belong to the next dictation already.
+            guard self.run === run else { return }
             let budget = self.parts.finishBudget
             await Self.within(budget) {
                 await run.source.stop()
@@ -180,6 +188,14 @@ final class DictationSession {
         }
     }
 
+    /// Waits while the user is still talking. Whoever has stopped before Stop waits for nothing.
+    private func lastWord(_ run: Run) async {
+        let limit = ContinuousClock.now + parts.tail
+        while self.run === run, run.leveler.hearsVoice, ContinuousClock.now < limit {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
     /// The answer of `work`, or nothing once the budget is spent. A microphone or a recognizer that
     /// hangs keeps hanging on its own, and the dictation goes on without it.
     @discardableResult
@@ -200,15 +216,8 @@ final class DictationSession {
         return nil
     }
 
-    private func append(level: Float) {
-        levels.append(level)
+    private func append(_ newest: [Float]) {
+        levels.append(contentsOf: newest)
         if levels.count > Self.levelCount { levels.removeFirst(levels.count - Self.levelCount) }
-    }
-
-    /// Loudness on the scale the waveform draws. The same curve as the Mac's `Envelope`.
-    static func level(of samples: Samples) -> Float {
-        guard !samples.isEmpty else { return 0 }
-        let power = samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count)
-        return min(1, (power.squareRoot() * 3).squareRoot())
     }
 }

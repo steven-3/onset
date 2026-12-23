@@ -1,9 +1,11 @@
+use crate::level::LEVEL_MIN_INTERVAL;
 use crate::process::to_wide;
 use crate::tray_model::BAR_WINDOW_CLASS;
-use crate::{BarState, Theme, draw};
+use crate::{BarButton, BarState, draw};
+use inflect_core::tokens::space;
 use std::io;
 use std::ptr::{null, null_mut};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tiny_skia::{IntRect, Pixmap};
 use windows_sys::Win32::Foundation::{
     ERROR_CLASS_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
@@ -14,20 +16,20 @@ use windows_sys::Win32::UI::HiDpi::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
 
-const FRAME_INTERVAL: Duration = Duration::from_nanos(1_000_000_000_u64.div_ceil(30));
 const FRAME_TIMER: usize = 1;
 const REFLOW: u32 = WM_APP + 1;
 
 /// Own this on the GUI thread. Pass retrieved messages to `handle_message` before dispatch.
 pub struct RecordingBar {
     // HTTRANSPARENT alone only forwards to windows on the same thread. The whole bar passes
-    // through to other apps. An owned popup displays the exact Stop crop and takes its clicks.
-    stop: Layer,
+    // through to other apps. An owned popup displays the exact crop of the button and takes its
+    // clicks.
+    button: Layer,
     body: Layer,
-    current: Option<(BarState, Theme)>,
+    current: Option<BarState>,
     last_draw: Option<Instant>,
     pending: bool,
-    pressed: bool,
+    pressed: Option<BarButton>,
     presented: bool,
 }
 
@@ -35,24 +37,24 @@ impl RecordingBar {
     pub fn new() -> io::Result<Self> {
         let _dpi = PerMonitor::enter()?;
         let body = Layer::new(null_mut(), WS_EX_TRANSPARENT)?;
-        let stop = Layer::new(body.0, 0)?;
+        let button = Layer::new(body.0, 0)?;
         Ok(Self {
-            stop,
+            button,
             body,
             current: None,
             last_draw: None,
             pending: false,
-            pressed: false,
+            pressed: None,
             presented: false,
         })
     }
 
     /// Newer updates replace a pending frame. No timer runs between updates.
-    pub fn show(&mut self, state: BarState, theme: Theme) -> io::Result<()> {
-        if !matches!(state, BarState::Recording { .. }) {
-            self.pressed = false;
+    pub fn show(&mut self, state: BarState) -> io::Result<()> {
+        if self.pressed != state.button() {
+            self.pressed = None;
         }
-        self.current = Some((state, theme));
+        self.current = Some(state);
         self.presented = false;
         self.refresh()
     }
@@ -66,19 +68,19 @@ impl RecordingBar {
     pub fn hide(&mut self) {
         self.cancel_timer();
         self.current = None;
-        self.pressed = false;
+        self.pressed = None;
         self.presented = false;
-        self.stop.hide();
+        self.button.hide();
         self.body.hide();
     }
 
     pub(crate) fn hwnds(&self) -> (HWND, HWND) {
-        (self.body.0, self.stop.0)
+        (self.body.0, self.button.0)
     }
 
     /// Hide both layered bar windows by handle without borrowing `RecordingBar`.
-    pub(crate) fn hide_by_hwnds(body: HWND, stop: HWND) {
-        for hwnd in [stop, body] {
+    pub(crate) fn hide_by_hwnds(body: HWND, button: HWND) {
+        for hwnd in [button, body] {
             if !hwnd.is_null() && unsafe { IsWindow(hwnd) != 0 } {
                 unsafe {
                     SetWindowPos(
@@ -95,11 +97,11 @@ impl RecordingBar {
         }
     }
 
-    /// Returns true only for a Stop click. Dispatch the message normally afterwards.
-    pub fn handle_message(&mut self, msg: &MSG) -> io::Result<bool> {
-        if self.current.is_none() {
-            return Ok(false);
-        }
+    /// The button this message is a click on. Dispatch the message normally afterwards.
+    pub fn handle_message(&mut self, msg: &MSG) -> io::Result<Option<BarButton>> {
+        let Some(state) = &self.current else {
+            return Ok(None);
+        };
         if msg.hwnd == self.body.0 {
             match msg.message {
                 WM_TIMER if msg.wParam == FRAME_TIMER && self.pending => {
@@ -109,16 +111,14 @@ impl RecordingBar {
                 REFLOW => self.refresh()?,
                 _ => {}
             }
-        } else if msg.hwnd == self.stop.0
-            && matches!(self.current, Some((BarState::Recording { .. }, _)))
-        {
+        } else if msg.hwnd == self.button.0 {
             match msg.message {
-                WM_LBUTTONDOWN => self.pressed = true,
-                WM_LBUTTONUP => return Ok(std::mem::take(&mut self.pressed)),
+                WM_LBUTTONDOWN => self.pressed = state.button(),
+                WM_LBUTTONUP => return Ok(self.pressed.take()),
                 _ => {}
             }
         }
-        Ok(false)
+        Ok(None)
     }
 
     fn cancel_timer(&mut self) {
@@ -130,14 +130,14 @@ impl RecordingBar {
     }
 
     fn refresh(&mut self) -> io::Result<()> {
-        let Some((state, theme)) = &self.current else {
+        let Some(state) = &self.current else {
             return Ok(());
         };
         if self.pending {
             return Ok(());
         }
         if let Some(last) = self.last_draw
-            && let Some(wait) = FRAME_INTERVAL.checked_sub(last.elapsed())
+            && let Some(wait) = LEVEL_MIN_INTERVAL.checked_sub(last.elapsed())
         {
             let ms = wait.as_nanos().div_ceil(1_000_000) as u32;
             if unsafe { SetTimer(self.body.0, FRAME_TIMER, ms, None) } == 0 {
@@ -149,19 +149,21 @@ impl RecordingBar {
         let _dpi = PerMonitor::enter()?;
         let (work, scale) = self.body.placement()?;
         self.last_draw = Some(Instant::now());
-        let frame = draw(state, *theme, scale)?;
+        let frame = draw(state, scale)?;
         let bounds = IntRect::from_xywh(0, 0, frame.pixels.width(), frame.pixels.height()).unwrap();
         let origin = POINT {
             x: work.left + (work.right - work.left - bounds.width() as i32) / 2,
-            y: work.bottom - bounds.height() as i32 - ((28.0 - draw::PAD) * scale).round() as i32,
+            y: work.bottom
+                - bounds.height() as i32
+                - ((space::LARGE - draw::PAD) * scale).round() as i32,
         };
         let surface = Surface::new(&frame.pixels)?;
-        if frame.stop.is_none() {
-            self.stop.hide();
+        if frame.button.is_none() {
+            self.button.hide();
         }
         self.body.present(&surface, origin, bounds)?;
-        if let Some(stop) = frame.stop {
-            self.stop.present(&surface, origin, stop)?;
+        if let Some(button) = frame.button {
+            self.button.present(&surface, origin, button)?;
         }
         self.presented = true;
         Ok(())

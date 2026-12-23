@@ -192,6 +192,14 @@ impl UpdateWork for WindowsUpdateWork {
         self.dictating.load(Ordering::Acquire)
     }
 
+    /// The window shows the state too. The event only wakes the thread that tells it.
+    fn changed(&self) {
+        self.mailbox.push(QueuedEvent {
+            event: AppEvent::UpdateChanged,
+            at: self.origin.elapsed(),
+        });
+    }
+
     fn log(&self, message: &str) {
         let paths = self.engine.paths();
         // Takes home folders and signed addresses out.

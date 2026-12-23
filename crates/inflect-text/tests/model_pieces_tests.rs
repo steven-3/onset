@@ -111,6 +111,19 @@ fn a_start_that_holds_something_of_its_own_stays() {
         ("It went on and on.", "It went on."),
         // The words after "I mean" are the ones that count.
         ("Paint it blue, I mean green.", "Paint it blue."),
+        // Set phrases that say a word twice, and "like" as the verb.
+        (
+            "It is under the first license as well as the second one.",
+            "It is under the first license as the second one.",
+        ),
+        (
+            "It opens if and only if you push it.",
+            "It opens if you push it.",
+        ),
+        (
+            "If you like, you can enter a text.",
+            "If you can enter a text.",
+        ),
     ] {
         assert_eq!(clean(rules, model), rules, "{model}");
     }
@@ -262,6 +275,8 @@ fn an_edit_ends_and_starts_as_its_piece_did() {
             "and it stops there,",
         ),
         ("No mark at all", "No mark at all", "No mark at all"),
+        // The same word, written with letters of another length.
+        ("straße is wet", "Straẞe is wet", "straße is wet"),
     ] {
         assert_eq!(fit_between(piece, edit), fits);
     }

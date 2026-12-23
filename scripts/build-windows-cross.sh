@@ -182,7 +182,10 @@ is_allowed_windows_system_dll() {
         bcryptprimitives.dll|\
         combase.dll|\
         crypt32.dll|\
+        d2d1.dll|\
         dbghelp.dll|\
+        dwmapi.dll|\
+        dwrite.dll|\
         gdi32.dll|\
         imm32.dll|\
         kernel32.dll|\
@@ -198,8 +201,10 @@ is_allowed_windows_system_dll() {
         shell32.dll|\
         shlwapi.dll|\
         ucrtbase.dll|\
+        uiautomationcore.dll|\
         user32.dll|\
         userenv.dll|\
+        uxtheme.dll|\
         version.dll|\
         winmm.dll|\
         ws2_32.dll|\

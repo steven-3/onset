@@ -1,9 +1,20 @@
-use inflect_windows::{BarState, Levels, PermissionKind, RecordingTrigger, Stage, Theme, draw};
+//! Pictures of the recording bar in every state, at 100%, 150% and 200%, and of the tray icon.
+use inflect_core::copy::{MODEL_NOT_CHOSEN, MODEL_SPEECH_CONNECTING, model_speech_downloading};
+use inflect_core::tokens::{bar, colors, space};
+use inflect_windows::{
+    BarState, Levels, PermissionKind, RecordingTrigger, Stage, Theme, draw, draw_pitch_icon,
+};
 use std::error::Error;
 use std::path::Path;
 use tiny_skia::{Color, Pixmap, PixmapPaint, Transform};
 
-fn recording(trigger: RecordingTrigger, seconds: u32, samples: &[f32]) -> BarState {
+const SPEECH: [f32; 33] = [
+    0.00, 0.01, 0.04, 0.14, 0.09, 0.38, 0.74, 0.21, 0.06, 0.03, 0.00, 0.03, 0.11, 0.35, 0.91, 0.56,
+    0.15, 0.27, 0.07, 0.01, 0.0, 0.03, 0.17, 0.09, 0.38, 0.69, 0.24, 0.1, 0.02, 0.01, 0.0, 0.04,
+    0.01,
+];
+
+fn recording(trigger: RecordingTrigger, seconds: u32, samples: &[f32], mode: &str) -> BarState {
     let mut levels = Levels::default();
     for &sample in samples {
         levels.push(sample);
@@ -12,6 +23,7 @@ fn recording(trigger: RecordingTrigger, seconds: u32, samples: &[f32]) -> BarSta
         trigger,
         seconds,
         levels,
+        mode: mode.to_owned(),
     }
 }
 
@@ -19,105 +31,94 @@ fn main() -> Result<(), Box<dyn Error>> {
     use BarState::*;
     use RecordingTrigger::*;
     let states = [
+        ("listening", recording(Hold, 7, &SPEECH, "Prompt")),
+        ("listening-silence", recording(Hold, 0, &[], "Clean")),
         (
-            "recording",
-            recording(
-                Hold,
-                14,
-                &[
-                    0.00, 0.01, 0.04, 0.14, 0.09, 0.38, 0.74, 0.21, 0.06, 0.03, 0.00, 0.03, 0.11,
-                    0.35, 0.91, 0.56, 0.15, 0.27, 0.07, 0.01, 0.0, 0.03, 0.17, 0.09, 0.38, 0.69,
-                    0.24, 0.1, 0.02, 0.01, 0.0, 0.04, 0.01,
-                ],
-            ),
+            "listening-loud",
+            recording(Hold, 754, &[1.0; 33], "Professional"),
         ),
+        ("hands-free", recording(HandsFree, 72, &SPEECH, "Prompt")),
         (
-            "locked",
-            recording(
-                HandsFree,
-                72,
-                &[
-                    0.01, 0.04, 0.21, 0.08, 0.01, 0.00, 0.00, 0.02, 0.13, 0.38, 0.65, 0.2, 0.09,
-                    0.18, 0.08, 0.01, 0.0, 0.03, 0.1, 0.48, 0.78, 0.16, 0.22, 0.04, 0.01, 0.00,
-                    0.06, 0.24, 0.09, 0.33, 0.11, 0.04, 0.0,
-                ],
-            ),
+            "hands-free-long-name",
+            recording(HandsFree, 3661, &SPEECH, "Letters to the housing office"),
         ),
-        ("listening", recording(Hold, 0, &[])),
         ("hint", Hint("Right Ctrl".into())),
         ("transcribing", Working(Stage::Transcribing)),
         ("rewriting", Working(Stage::Rewriting)),
         ("inserting", Working(Stage::Inserting)),
         ("copying", Working(Stage::Copying)),
-        ("copied", Copied),
         ("inserted-app", Inserted(Some("Notepad".into()))),
         ("inserted", Inserted(None)),
-        (
-            "permission-microphone",
-            Permission(PermissionKind::Microphone),
-        ),
-        (
-            "permission-accessibility",
-            Permission(PermissionKind::Accessibility),
-        ),
-        (
-            "permission-input",
-            Permission(PermissionKind::InputMonitoring),
-        ),
-        (
-            "no-model",
-            NoModel("No speech model: click the Onset icon".to_owned()),
-        ),
+        ("copied", Copied),
+        ("microphone-off", Permission(PermissionKind::Microphone)),
+        ("model-missing", ModelMissing),
+        ("model-not-chosen", NoModel(MODEL_NOT_CHOSEN.into())),
         (
             "error",
-            Error("Microphone disconnected. Check your cable.".into()),
+            Error("The microphone was disconnected. Connect it, then try again.".into()),
         ),
+        ("getting-model", Notice(MODEL_SPEECH_CONNECTING.into())),
+        ("downloading", Notice(model_speech_downloading(42))),
     ];
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/onset-windows/bar");
     std::fs::create_dir_all(&dir)?;
     let dir = dir.canonicalize()?;
-    let sample = draw(&states[0].1, Theme::Light, 1.0)?.pixels;
-    let (w, h) = (sample.width(), sample.height());
-    let rows = (states.len() - 2).div_ceil(2) as u32;
-    let mut sheet = Pixmap::new(4 * w + 112, (4 + rows) * h + 132).unwrap();
-    sheet.fill(Color::from_rgba8(226, 225, 222, 255));
-    for (index, (name, state)) in states.iter().enumerate() {
-        for (column, (theme, mode)) in [(Theme::Light, "light"), (Theme::Dark, "dark")]
-            .into_iter()
-            .enumerate()
-        {
-            for scale in [1, 2] {
-                let frame = draw(state, theme, scale as f32)?;
-                frame
-                    .pixels
-                    .save_png(dir.join(format!("{name}-{mode}@{scale}x.png")))?;
-                // Give live recording and hands-free the top two rows at 2x.
-                let col = column as u32;
-                let i = index as u32;
-                let (x, y) = match (i, scale) {
-                    (0..2, 2) => (40 + col * (2 * w + 32), 36 + i * 2 * h),
-                    (2.., 1) => {
-                        let pair = (i - 2) / rows;
-                        (
-                            40 + pair * (2 * w + 32) + col * w,
-                            88 + 4 * h + ((i - 2) % rows) * h,
-                        )
-                    }
-                    _ => continue,
-                };
-                sheet.draw_pixmap(
-                    x as i32,
-                    y as i32,
-                    frame.pixels.as_ref(),
-                    &PixmapPaint::default(),
-                    Transform::identity(),
-                    None,
-                );
+    for (theme, name) in [(Theme::Light, "light"), (Theme::Dark, "dark")] {
+        let mut on_taskbar = Pixmap::new(220, 80).ok_or("no taskbar picture")?;
+        on_taskbar.fill(backdrop(theme));
+        let mut x = 16;
+        for size in [16, 20, 24, 32, 48] {
+            let icon = draw_pitch_icon(size, theme)?;
+            place(&mut on_taskbar, &icon, x, (80 - size as i32) / 2);
+            x += size as i32 + 12;
+        }
+        on_taskbar.save_png(dir.join(format!("tray-icon-{name}.png")))?;
+    }
+    for scale in [1.0_f32, 1.5, 2.0] {
+        let px = |dip: f32| (dip * scale) as u32;
+        let gap = px(space::GAP);
+        let column = px(bar::WINDOWS_WIDTH + 2.0 * bar::WINDOWS_PAD);
+        let row = px(bar::WINDOWS_HEIGHT + 2.0 * bar::WINDOWS_PAD);
+        let width = 2 * column + 3 * gap;
+        let height = states.len() as u32 * row + 2 * gap;
+        let mut sheet = Pixmap::new(width, height).ok_or("no sheet")?;
+        for (side, theme) in [Theme::Light, Theme::Dark].into_iter().enumerate() {
+            let left = side as u32 * width / 2;
+            let half =
+                tiny_skia::Rect::from_xywh(left as f32, 0.0, width as f32 / 2.0, height as f32)
+                    .ok_or("no half")?;
+            let mut paint = tiny_skia::Paint::default();
+            paint.set_color(backdrop(theme));
+            sheet.fill_rect(half, &paint, Transform::identity(), None);
+        }
+        for (index, (name, state)) in states.iter().enumerate() {
+            let frame = draw(state, scale)?.pixels;
+            frame.save_png(dir.join(format!("{name}@{scale}x.png")))?;
+            for side in 0..2 {
+                let middle = side * width / 2 + width / 4;
+                let x = (middle - frame.width() / 2) as i32;
+                place(&mut sheet, &frame, x, (gap + index as u32 * row) as i32);
             }
         }
+        let path = dir.join(format!("every-state@{scale}x.png"));
+        sheet.save_png(&path)?;
+        println!("{}", path.display());
     }
-    let path = dir.join("contact-sheet.png");
-    sheet.save_png(&path)?;
-    println!("{}", path.display());
     Ok(())
+}
+
+fn backdrop(theme: Theme) -> Color {
+    let (r, g, b) = colors::DESKTOP.rgb(theme == Theme::Dark);
+    Color::from_rgba8(r, g, b, 255)
+}
+
+fn place(on: &mut Pixmap, picture: &Pixmap, x: i32, y: i32) {
+    on.draw_pixmap(
+        x,
+        y,
+        picture.as_ref(),
+        &PixmapPaint::default(),
+        Transform::identity(),
+        None,
+    );
 }

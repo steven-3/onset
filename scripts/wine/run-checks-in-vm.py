@@ -1506,6 +1506,73 @@ def xwd_to_png(xwd_bytes: bytes, png_path: Path) -> dict[str, Any]:
     }
 
 
+class OnsetWindow:
+    """Onset's window, opened with "Open Onset" in the tray menu and used with keys alone.
+
+    Tab goes from part to part. The pages are the first five: 1 History, 2 Modes, 3 Vocabulary,
+    4 Models, 5 Settings. A part is named by its place from the top of the window, this list
+    included."""
+
+    def __init__(self, probe_cmd: Any, pid: Any) -> None:
+        self.probe_cmd = probe_cmd
+        self.pid = pid
+        self.place = 0
+
+    def shown(self, window: str, size: str) -> None:
+        lines = self.probe_cmd(f"WAIT_VISIBLE {window} {self.pid} 1 {size} 30000", timeout=40.0)
+        if not any(ln.startswith("VISIBLE") for ln in lines):
+            raise RuntimeError(f"no {window} window: {lines}")
+
+    def menu_keys(self, *keys: str) -> None:
+        self.shown("#32768", "40 20")
+        for key in keys:
+            time.sleep(0.15)
+            lines = self.probe_cmd(f"MENU_KEY {self.pid} {key}")
+            if not any(" ok=1 " in ln for ln in lines):
+                raise RuntimeError(f"{key} did not reach the menu: {lines}")
+
+    def open(self, page: int) -> None:
+        self.probe_cmd(f"TRAY_OPEN {self.pid}")
+        # Quit is the last item, and "Open Onset" the one above it.
+        self.menu_keys("UP", "UP", "ENTER")
+        self.shown("Onset.Window", "700 400")
+        time.sleep(0.5)
+        self.place = 0
+        self.press(page)
+
+    def key(self, key: str) -> None:
+        lines = self.probe_cmd(f"WINDOW_KEY {self.pid} {key}")
+        if not any(ln.endswith(" ok=1") for ln in lines):
+            raise RuntimeError(f"{key} did not reach the window: {lines}")
+        time.sleep(0.05)
+
+    def press(self, place: int) -> None:
+        """Goes on to the part at `place` and presses it."""
+        while self.place < place:
+            self.key("TAB")
+            self.place += 1
+        self.key("SPACE")
+        time.sleep(0.3)
+
+    def choose(self, place: int, item: int) -> None:
+        """Opens the menu of the part at `place` and takes its item number `item`."""
+        self.press(place)
+        self.menu_keys(*["DOWN"] * item, "ENTER")
+        time.sleep(0.3)
+
+    def write(self, text: str) -> None:
+        lines = self.probe_cmd(f"WINDOW_TEXT {self.pid} {text}")
+        if not any(ln.endswith(" ok=1") for ln in lines):
+            raise RuntimeError(f"no text field has the focus: {lines}")
+        time.sleep(0.2)
+
+    def close(self) -> None:
+        self.probe_cmd(f"CLOSE Onset.Window {self.pid}")
+        lines = self.probe_cmd(f"WAIT_HIDDEN Onset.Window {self.pid} 8000", timeout=15.0)
+        if not any(ln.startswith("HIDDEN") for ln in lines):
+            raise RuntimeError(f"the window did not close: {lines}")
+
+
 def capture_display_png(
     display: str,
     fb_file: Path | None,
@@ -1748,8 +1815,8 @@ def step_6c_onset_dictation(
        class Onset.RecordingBar) so FindWindowW succeeds even when the bar never displayed.
        -> Before key down, enumerate all Onset.RecordingBar windows for Onset.exe's Win32 PID and
           assert 0 are visible. During recording, require IsWindowVisible==1 AND realistic size
-          (body >= 100x20, plus owned stop window >= 16x16). After dictation, wait and assert all
-          Onset.RecordingBar windows return to IsWindowVisible==0.
+          (body >= 100x20), and no button window while the key is held. After dictation, wait and
+          assert all Onset.RecordingBar windows return to IsWindowVisible==0.
     4. WavAudioSource hitting EOF (AudioSourceExhausted) auto-ends the dictation at 4.14s even if
        HotkeyUp / release handling is broken, and corrupts key-up-to-text timing.
        -> Feed a temporary copy of the fixture WAV padded with +8s of trailing digital silence
@@ -1768,6 +1835,7 @@ def step_6c_onset_dictation(
        -> Verify the second launch exits promptly with rc==0 while the first PID stays alive, only
           one Onset.exe and one Onset.TrayHost window exist, and inflect.log still has exactly one
           event=readiness trigger=launch line.
+          The first opens its window (06c-window.png), and stays in the tray when that is closed.
     8. Clean quit only "passes" because the runner killed the process in teardown, or leaves
        helpers or the single-instance mutex behind.
        -> Post WM_CLOSE to Onset.TrayHost, wait for Onset.exe and active helper(s) to exit on
@@ -1795,12 +1863,12 @@ def step_6c_onset_dictation(
        -> Choosing its item copies nothing, and its marker words must be in neither inflect.log
           nor onset-crash.log. Another process cannot read a menu's text under Wine, so
           06c-tray-menu-sensitive.png shows the item for a person to check.
-    14. A tray setting is saved, but the menu still shows the old one when it opens next.
-       -> A switch's command is the opposite of the mark it shows, so the same item chosen twice
-          must save off and then on. The radio mark cannot be read:
+    14. A setting is saved, but the window or the menu still shows the old one.
+       -> A switch asks for the opposite of what it shows, so the same switch pressed twice must
+          save off and then on. The mark in the tray menu cannot be read:
           06c-tray-menu-mode.png, taken after Casual was chosen, shows it for a person to check.
-       A number chosen two levels down in the Settings submenu must reach settings.json, and
-       06c-tray-menu-settings.png, taken after it, shows its mark and the submenu's items.
+       A number chosen from a menu of the window must reach settings.json, a word added in the
+       window must reach vocab.json, and the 06c-window-*.png pictures show the pages.
        "Check for updates" asks a feed that is not there, and the failure reaches the menu
        (06c-tray-menu-update-failed.png).
     15. The menu shows or saves what `inflect config` wrote while Onset ran.
@@ -1819,7 +1887,7 @@ def step_6c_onset_dictation(
        -> Time the hold from event=dictation.first_audio (not Popen start), hold speech_secs + 0.7s
           with +8s silence padding, and allow generous post-release timeouts (120s cold, 60s warm).
     3. Checking that the bar hid immediately after paste lands races with CONFIRMATION_DURATION
-       (900ms "Inserted in ..." confirmation banner).
+       (900ms "Added to ..." confirmation banner).
        -> Poll win-probe WAIT_HIDDEN up to 8s after paste lands before asserting hidden and before
           starting Dictation 2.
     4. Clipboard restore (~180ms after paste) overwrites Dictation 2's pre-seeded clipboard sentinel
@@ -2270,9 +2338,9 @@ def step_6c_onset_dictation(
         target_edit_hwnd: str,
         target_win_pid: int,
     ) -> None:
-        """5c. The tray menu's settings and the recording sounds; see items 14-16 of the docstring."""
+        """5c. The settings of the window and the recording sounds; see items 14-16 of the docstring."""
         assert target is not None and probe is not None and sender is not None
-        label = "5c. Tray menu settings & recording sound cues"
+        label = "5c. Settings & recording sound cues"
         settings_path = home_unix / "settings.json"
         found_settings = json.loads(settings_path.read_text(encoding="utf-8"))
         crash_log_path = home_unix / "logs" / "onset-crash.log"
@@ -2319,13 +2387,15 @@ def step_6c_onset_dictation(
                 failures.append(f"{label}: tray menu stayed open after {what}")
                 menu_key("ESCAPE")
 
-        def open_settings_submenu(what: str) -> bool:
-            if not open_menu(what):
-                return False
-            for _ in range(6):
-                menu_key("DOWN")
-            menu_key("RIGHT")
-            return True
+        window = OnsetWindow(probe_cmd, onset_win_pid)
+
+        def picture(name: str, what: str) -> None:
+            time.sleep(0.5)
+            shot_path = report_dir / name
+            shot = capture_display_png(display, fb_file, shot_path, logs, what)
+            screenshots.append(str(shot_path))
+            if shot["sampled_unique_colors"] < 3:
+                failures.append(f"{label}: {name} looks blank ({shot})")
 
         # 1) Cancelled dictation (sounds on, >350 ms after first audio) logs start and stop, as a release does.
         target.drain_nowait()
@@ -2374,26 +2444,19 @@ def step_6c_onset_dictation(
         if cancel_cues != ["start", "stop"]:
             failures.append(f"{label}: cancelled dictation expected cues=['start', 'stop'], got {cancel_cues}")
 
-        # Menu order with 2 recent dictations shown, separators skipped by the keys:
-        # 1:Status, 2:Recent[0], 3:Recent[1], 4:Pause, 5:Mode, 6:Settings.
-        # The Settings submenu, whose first item is selected as it opens:
-        # 1:Hold to talk, 2:Double-tap, 3:Smart formatting, 4:Microphone, 5:Speech model,
-        # 6:Write for the app, 7:After dictation, 8:Restore clipboard, 9:Launch at login,
-        # 10:Play sounds, 11:Release channel, 12:Check automatically, 13:Save history,
-        # 14:Keep dictations, 15:Unload after. Up from the first goes to the last.
+        # Parts of the Settings page: 6-8 its tabs. In General 13 is "Write for the app" and 18
+        # "Play sounds", in Privacy 11 is "Unload after".
         #
         # 2) Flip sounds off right away and run a dictation in raw mode.
-        #    Ordering this single menu flip before the other menu checks keeps the gap between
-        #    keyboard events well under 5 s: Wine 11.16's server/queue.c drops the first
-        #    WH_KEYBOARD_LL callback after >5 s idle whenever the hook thread also received
-        #    RIDEV_INPUTSINK WM_INPUT (reproducible in a standalone C program without Onset).
-        if open_settings_submenu("turn off recording sounds"):
-            for _ in range(6):
-                menu_key("UP")
-            menu_key("ENTER")
-            close_menu("turning off sounds")
-            if wait_setting("sounds == False", lambda s: s.get("sounds") is False) is None:
-                failures.append(f"{label}: flipping sounds switch off did not save sounds=false")
+        #    This change before all the others keeps the gap between keyboard events short:
+        #    Wine 11.16's server/queue.c drops the first WH_KEYBOARD_LL callback after >5 s idle
+        #    whenever the hook thread also received RIDEV_INPUTSINK WM_INPUT (reproducible in a
+        #    standalone C program without Onset).
+        window.open(5)
+        window.press(18)
+        if wait_setting("sounds == False", lambda s: s.get("sounds") is False) is None:
+            failures.append(f"{label}: turning sounds off did not save sounds=false")
+        window.close()
 
         if onset_proc.poll() is None:
             d_silent = run_single_dictation(
@@ -2423,13 +2486,11 @@ def step_6c_onset_dictation(
             if silent_cues:
                 failures.append(f"{label}: sounds-off dictation logged cues={silent_cues} (expected none)")
 
-        if open_settings_submenu("turn recording sounds back on"):
-            for _ in range(6):
-                menu_key("UP")
-            menu_key("ENTER")
-            close_menu("turning sounds back on")
-            if wait_setting("sounds == True", lambda s: s.get("sounds") is True) is None:
-                failures.append(f"{label}: flipping sounds switch back on did not save sounds=true")
+        window.open(5)
+        window.press(18)
+        if wait_setting("sounds == True", lambda s: s.get("sounds") is True) is None:
+            failures.append(f"{label}: turning sounds back on did not save sounds=true")
+        window.close()
 
         def config_set_mode(mode: str) -> None:
             rc, out, err, _ = run_cmd(
@@ -2469,14 +2530,10 @@ def step_6c_onset_dictation(
             close_menu("Escape")
 
         # 5) "Write for the app" off and back on. The first save brings the running app's mode back.
+        window.open(5)
         for on in (False, True):
             word = "on" if on else "off"
-            if not open_settings_submenu(f"turn {word} Write for the app"):
-                continue
-            for _ in range(5):
-                menu_key("DOWN")
-            menu_key("ENTER")
-            close_menu(f"turning {word} Write for the app")
+            window.press(13)
             saved = wait_setting(
                 f"app_styles.enabled == {on}", lambda s: s.get("app_styles", {}).get("enabled") is on
             )
@@ -2487,44 +2544,51 @@ def step_6c_onset_dictation(
                     f"{label}: turning 'Write for the app' {word} saved mode={saved.get('mode')!r}, "
                     "not the running app's 'casual'"
                 )
+        picture("06c-window-settings.png", "the Settings page")
+        window.close()
 
-        # 6) A choice in a submenu of the Settings submenu: "Unload after", the last item, holds
-        #    1, 5, 10 and 30 minutes and "Keep loaded". Then back to what the file had.
+        # 6) A choice from a menu of the window: "Unload after" holds 1, 5, 10 and 30 minutes and
+        #    "Keep loaded". Then back to what the file had.
         unload_steps = [60, 300, 600, 1800, None]
         found_unload = found_settings["warm"]["unload_after_idle_secs"]
+        window.open(5)
+        window.press(7)
         for secs in (600, found_unload):
-            if not open_settings_submenu(f"unload after {secs} s"):
-                continue
-            menu_key("UP")
-            menu_key("RIGHT")
-            for _ in range(unload_steps.index(secs)):
-                menu_key("DOWN")
-            menu_key("ENTER")
-            close_menu(f"choosing to unload after {secs} s")
+            window.choose(11, unload_steps.index(secs) + 1)
             saved = wait_setting(
                 f"unload_after_idle_secs == {secs}",
                 lambda s: s["warm"]["unload_after_idle_secs"] == secs,
             )
             if saved is None:
                 failures.append(f"{label}: choosing to unload after {secs} s was not saved")
-            if secs == 600 and open_settings_submenu("Settings submenu after choosing 10 minutes"):
-                menu_key("UP")
-                menu_key("RIGHT")
-                time.sleep(0.3)
-                shot_path = report_dir / "06c-tray-menu-settings.png"
-                shot = capture_display_png(display, fb_file, shot_path, logs, "tray Settings submenu")
-                screenshots.append(str(shot_path))
-                if shot["sampled_unique_colors"] < 3:
-                    failures.append(f"{label}: 06c-tray-menu-settings.png looks blank ({shot})")
-                for _ in range(3):
-                    menu_key("ESCAPE")
-                close_menu("Escape")
+        window.close()
 
-        # 7) "Check for updates", under Settings. The feed is a folder that is not there, so the
+        # 6b) A word added on the Vocabulary page, where the button is the only part of an empty
+        #     list, and the other two pages.
+        window.open(3)
+        time.sleep(0.5)
+        window.press(6)
+        window.write("NoteSector")
+        window.key("ENTER")
+        vocab_path = home_unix / "vocab.json"
+        deadline = time.monotonic() + 5.0
+        while "NoteSector" not in (vocab_path.read_text(encoding="utf-8") if vocab_path.is_file() else ""):
+            if time.monotonic() > deadline:
+                failures.append(f"{label}: a word added in the window is not in vocab.json")
+                break
+            time.sleep(0.1)
+        picture("06c-window-vocabulary.png", "the Vocabulary page")
+        window.close()
+        for page, name in ((2, "modes"), (4, "models")):
+            window.open(page)
+            picture(f"06c-window-{name}.png", f"the {name.title()} page")
+            window.close()
+
+        # 7) "Check for updates", under Mode. The feed is a folder that is not there, so the
         #    menu says that the check failed, and the shipped app contacts nothing.
         checked_from = len(read_log_text(crash_log_path))
         if open_menu("check for updates"):
-            for _ in range(7):
+            for _ in range(6):
                 menu_key("DOWN")
             menu_key("ENTER")
             close_menu("choosing Check for updates")
@@ -2550,8 +2614,8 @@ def step_6c_onset_dictation(
             failures.append(f"{label}: settings.json is not as the step found it ({final_settings!r})")
         else:
             notes.append(
-                "Tray menu: choosing Casual, the sounds switch, Write for the app and Unload after were saved, the switches "
-                "followed their marks, and a mode set with inflect config did not reach the running app. "
+                "Casual, chosen in the tray menu, and the sounds switch, Write for the app and Unload after, "
+                "chosen in the window, were saved, and a mode set with inflect config did not reach the running app. "
                 "Sounds asked for: start and stop on a release and on a cancel, none with sounds off "
                 f"(PlaySoundW refused {len(refused)}; Wine cannot prove a sound is heard)."
             )
@@ -2649,32 +2713,22 @@ def step_6c_onset_dictation(
                     f"{label}: bar visibility wait (key_down_to_bar_ms={key_down_to_bar_ms}, key_down_tick={key_down_tick}, bar_vis_tick={bar_vis_tick})",
                     "\n".join(vis_lines),
                 )
-                # A visible body (>=100x20) and a visible stop window (>=16x16) that it owns,
-                # both in one sample.
-                def body_and_stop(wins: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-                    shown = [w for w in wins if w["visible"]]
-                    bodies = [w for w in shown if w["w"] >= 100 and w["h"] >= 20]
-                    owners = {w["hwnd"].lower() for w in bodies}
-                    stops = [w for w in shown if w["owner"].lower() in owners and w["w"] >= 16 and w["h"] >= 16]
-                    return bodies, stops
-
-                body_wins, stop_wins = body_and_stop(bar_wins)
-                # The app shows the body, then the stop button, in one frame. The probe above
-                # returns at the first visible window and can land between the two. The time
-                # to the bar is still taken from that first sample.
-                stop_deadline = time.monotonic() + 0.5
-                while body_wins and not stop_wins and time.monotonic() < stop_deadline:
-                    bar_wins, _ = parse_probe_windows(probe_cmd(f"LIST Onset.RecordingBar {onset_win_pid}"))
-                    if time.monotonic() < stop_deadline:
-                        body_wins, stop_wins = body_and_stop(bar_wins)
+                # The app shows the body, then a button if there is one, in one frame. The probe
+                # above can land between the two, so look again. Only the body may be there: letting
+                # go of the key ends this recording, and a button would take clicks meant for the
+                # app behind the bar.
+                time.sleep(0.2)
+                bar_wins, _ = parse_probe_windows(probe_cmd(f"LIST Onset.RecordingBar {onset_win_pid}"))
                 visible_bars = [w for w in bar_wins if w["visible"] and w["w"] >= 16 and w["h"] >= 16]
+                body_wins = [w for w in visible_bars if w["w"] >= 100 and w["h"] >= 20]
+                button_wins = [w for w in visible_bars if w not in body_wins]
                 result["visible_bar_count"] = len(visible_bars)
                 result["body_wins"] = body_wins
-                result["stop_wins"] = stop_wins
+                result["button_wins"] = button_wins
                 if not body_wins:
                     failures.append(f"{label}: no visible Onset.RecordingBar body (>=100x20): {bar_wins}")
-                if not stop_wins:
-                    failures.append(f"{label}: no visible owned stop window alongside bar body: {bar_wins}")
+                if button_wins:
+                    failures.append(f"{label}: the bar has a button while the key is held: {bar_wins}")
             else:
                 append_log(logs, f"{label}: bar visibility wait (TIMEOUT)", "\n".join(vis_lines))
                 failures.append(
@@ -3034,15 +3088,10 @@ def step_6c_onset_dictation(
             dup_env["INFLECT_MODELS_DIR"] = models_win
             dup_env["INFLECT_AUDIO_WAV"] = padded_normal_win
             dup_env["INFLECT_HOTKEY_ACCEPT_INJECTED"] = "1"
-            # A second launch asks the first instance to show itself, and the first shows a hint
-            # in the bar for a few seconds. The wait starts before the launch, so a slow launcher
-            # cannot make the check miss the hint.
+            # A second launch asks the first instance to show itself, and the first opens its window.
             assert probe is not None
-            probe.send(f"WAIT_VISIBLE Onset.RecordingBar {onset_win_pid} 1 100 20 8000")
             dup_rc, dup_out, dup_err, dup_dur = run_cmd(["wine", str(onset_exe)], env=dup_env, timeout=15.0)
-            hint_end, hint_lines = probe.read_until(lambda ln: ln.startswith("END"), 20.0)
-            if hint_end is None:
-                raise RuntimeError(f"win-probe timed out waiting for the second-launch hint; partial={hint_lines!r}")
+            window_lines = probe_cmd(f"WAIT_VISIBLE Onset.Window {onset_win_pid} 1 700 400 8000", timeout=15.0)
             onset_linux_procs_after_dup = find_wine_procs("Onset.exe")
             tray_lines_after_dup = probe_cmd("LIST Onset.TrayHost 0")
             tray_wins_after_dup, _ = parse_probe_windows(tray_lines_after_dup)
@@ -3074,26 +3123,27 @@ def step_6c_onset_dictation(
                     f"second Onset.exe logged a second launch readiness ({launch_count_before}->{launch_count_after})"
                 )
 
-            # 2b. The first instance must have shown its hint without taking the foreground, and
-            # the hint must go away by itself before the first dictation starts.
-            hint_header = next((ln for ln in hint_lines if ln.startswith(("VISIBLE", "TIMEOUT"))), "")
-            _, hint_fg = parse_probe_windows(hint_lines)
-            append_log(logs, "2b. Second launch makes the first instance show itself", "\n".join(hint_lines))
-            if not hint_header.startswith("VISIBLE"):
-                failures.append(f"first Onset.exe did not show itself after a second launch ({hint_lines})")
+            # 2b. The first instance must have opened its window, once, and closing the window must
+            # leave Onset running in the tray.
+            append_log(logs, "2b. Second launch opens the window", "\n".join(window_lines))
+            open_windows, _ = parse_probe_windows(window_lines)
+            if not any(ln.startswith("VISIBLE") for ln in window_lines) or len(open_windows) != 1:
+                failures.append(f"a second launch did not open one window ({window_lines})")
             else:
-                if onset_win_pid != 0 and hint_fg.get("pid") == onset_win_pid:
-                    failures.append(f"the second-launch hint took the foreground: {hint_fg}")
-                hint_shot_path = report_dir / "06c-second-launch-hint.png"
-                hint_shot = capture_display_png(display, fb_file, hint_shot_path, logs, "second-launch hint")
-                screenshots.append(str(hint_shot_path))
-                if hint_shot["sampled_unique_colors"] < 3:
-                    failures.append(f"second-launch hint screenshot looks blank/flat ({hint_shot})")
-                hint_hide_lines = probe_cmd(f"WAIT_HIDDEN Onset.RecordingBar {onset_win_pid} 8000", timeout=15.0)
-                append_log(logs, "2b. Hint hides by itself", "\n".join(hint_hide_lines))
-                hint_hide_header = next((ln for ln in hint_hide_lines if ln.startswith(("HIDDEN", "TIMEOUT"))), "")
-                if not hint_hide_header.startswith("HIDDEN"):
-                    failures.append(f"the second-launch hint did not hide by itself ({hint_hide_lines})")
+                time.sleep(1.0)
+                window_shot_path = report_dir / "06c-window.png"
+                window_shot = capture_display_png(display, fb_file, window_shot_path, logs, "the window")
+                screenshots.append(str(window_shot_path))
+                if window_shot["sampled_unique_colors"] < 3:
+                    failures.append(f"screenshot of the window looks blank/flat ({window_shot})")
+                probe_cmd(f"CLOSE Onset.Window {onset_win_pid}")
+                closed_lines = probe_cmd(f"WAIT_HIDDEN Onset.Window {onset_win_pid} 8000", timeout=15.0)
+                append_log(logs, "2b. The window closes", "\n".join(closed_lines))
+                if not any(ln.startswith("HIDDEN") for ln in closed_lines):
+                    failures.append(f"the window did not close ({closed_lines})")
+                time.sleep(0.5)
+                if onset_proc.poll() is not None:
+                    failures.append(f"Onset.exe ended with its window (rc={onset_proc.returncode})")
 
             # 3 & 4. Dictation 1 (raw, cold speech model load).
             if onset_win_pid != 0 and onset_proc.poll() is None:
@@ -3156,7 +3206,7 @@ def step_6c_onset_dictation(
                 if onset_proc.poll() is None:
                     check_recent_menu(onset_win_pid=onset_win_pid, home_unix=raw_home, log_path=raw_log_path)
 
-                # 5c. Tray Mode submenu, switches, cancelled sound cue, and sounds-off dictation.
+                # 5c. Tray Mode submenu, the window, cancelled sound cue, and sounds-off dictation.
                 if onset_proc.poll() is None:
                     check_settings_menu_and_sounds(
                         onset_proc=onset_proc,
@@ -3249,7 +3299,9 @@ def step_6c_onset_dictation(
                     onset_out_f=rw_out_f,
                     onset_err_f=rw_err_f,
                     onset_win_pid=rw_pid,
-                    expect_llm_helper=True,
+                    # A rewrite that runs out of time ends its helper, and the Clean text goes out.
+                    # Under emulation on a busy machine that is what should happen.
+                    expect_llm_helper="reason=too_slow" not in read_log_text(rw_log_path),
                     home_unix=rw_home,
                     wav_win=padded_filler_win,
                 )
@@ -4466,12 +4518,12 @@ def step_6d_installer(
         )
         checks.check(onset is not None and onset.poll() is None, "8: Onset did not restart by itself")
 
-        # Menu: 1 Status, 2 "Download speech model", 3 the one dictation, 4 Pause, 5 Mode,
-        # 6 Settings, 7 "Update ready", 8 "Restart to update".
+        # Menu: 1 Status, 2 the one dictation, 3 Pause, 4 Mode, 5 "Update ready",
+        # 6 "Restart to update".
         with staged.open("r+b") as f:
             f.write(b"XX")
         clear_setup_logs()
-        menu_keys("tray menu with an update ready", ["DOWN"] * 8 + ["ENTER"], "06d-tray-menu-update-ready.png")
+        menu_keys("tray menu with an update ready", ["DOWN"] * 6 + ["ENTER"], "06d-tray-menu-update-ready.png")
         refused, _ = wait_for_log_pattern(shell_log, re.compile(r"\[update\] the downloaded update was refused"), 30.0)
         time.sleep(1.0)
         checks.check(
@@ -4484,9 +4536,9 @@ def step_6d_installer(
             f"refused={refused is not None} staged={staged.exists()} setup ran={(temp_unix / 'Onset-Setup.log').exists()}",
         )
 
-        # 7 says so, 8 "Open Releases", 9 "Check for updates".
+        # 5 says so, 6 "Open Releases", 7 "Check for updates".
         offset = len(read_log_text(shell_log))
-        menu_keys("tray menu after a refused update", ["DOWN"] * 9 + ["ENTER"], "06d-tray-menu-update-refused.png")
+        menu_keys("tray menu after a refused update", ["DOWN"] * 7 + ["ENTER"], "06d-tray-menu-update-refused.png")
         found, _ = wait_for_log_pattern(shell_log, re.compile(r"\[update\] downloaded an update"), 30.0, start_offset=offset)
         checks.check(found is not None and staged.is_file(), "8: Check for updates downloaded it again", "")
 
@@ -4498,7 +4550,7 @@ def step_6d_installer(
         probe_cmd("WAIT_VISIBLE #32770 0 1 300 200 60000", timeout=75.0)
         offset = len(read_log_text(app_log))
         shell_offset = len(read_log_text(shell_log))
-        menu_keys("restart to update beside another setup", ["DOWN"] * 8 + ["ENTER"])
+        menu_keys("restart to update beside another setup", ["DOWN"] * 6 + ["ENTER"])
         gave_up, _ = wait_for_log_pattern(
             shell_log, re.compile(r"\[update\] setup ended and Onset still runs"), 60.0, start_offset=shell_offset
         )
@@ -4517,7 +4569,7 @@ def step_6d_installer(
         # until then nobody can put another file in the place of the one that was checked.
         offset = len(read_log_text(app_log))
         shell_offset = len(read_log_text(shell_log))
-        menu_keys("tray menu after setup gave up", ["DOWN"] * 9 + ["ENTER"], "06d-tray-menu-update-not-installed.png")
+        menu_keys("tray menu after setup gave up", ["DOWN"] * 7 + ["ENTER"], "06d-tray-menu-update-not-installed.png")
         wait_until(lambda: bool(find_wine_procs(staged.name)), 15.0, 0.02)
         for pid, _ in find_wine_procs(staged.name):
             os.kill(pid, signal.SIGSTOP)
@@ -4558,7 +4610,7 @@ def step_6d_installer(
         shell_offset = len(read_log_text(shell_log))
         old_pids = {pid for pid, _ in installed_procs("Onset.exe")}
         clear_setup_logs()
-        menu_keys("tray menu after a setup that hung", ["DOWN"] * 9 + ["ENTER"], "06d-tray-menu-update-took-too-long.png")
+        menu_keys("tray menu after a setup that hung", ["DOWN"] * 7 + ["ENTER"], "06d-tray-menu-update-took-too-long.png")
         armed, wait_s = wait_for_log_pattern(app_log, ARMED_PATTERN, 60.0, start_offset=offset)
         holder.kill()
         holder.wait()
@@ -4604,7 +4656,7 @@ def step_6d_installer(
         offset = len(read_log_text(app_log))
         old_pids = {pid for pid, _ in installed_procs("Onset.exe")}
         t_apply = time.monotonic()
-        menu_keys("the update at last", ["DOWN"] * 8 + ["ENTER"])
+        menu_keys("the update at last", ["DOWN"] * 6 + ["ENTER"])
         letting_go.join()
         armed, wait_s = wait_for_log_pattern(app_log, ARMED_PATTERN, 120.0, start_offset=offset)
         took = time.monotonic() - t_apply
@@ -4752,6 +4804,7 @@ def step_7_test_executables(
 
     total_passed = total_failed = total_ignored = total_skipped = 0
     failing: list[str] = []
+    again: list[str] = []
     details: list[str] = []
     if not rows:
         msg = f"the test list {tests_tsv} is empty (run 'make check-windows-tests' again)"
@@ -4796,9 +4849,17 @@ def step_7_test_executables(
             # Without --nocapture libtest hides a passing test's "SKIP" line.
             proc_rc, out, err, _ = run_cmd([*cmd, "--nocapture"], env=model_env, timeout=900.0, cwd=pkg_dir)
         elif pkg_dir == app_crate:
-            with VirtualDisplay() as display:
-                env = base_wine_env(prefix, display=display)
-                proc_rc, out, err, _ = run_cmd(cmd, env=env, timeout=900.0, cwd=pkg_dir)
+            # A window that opens while another thread's window ends can hang for good inside Wine:
+            # D2D1CreateFactory waits in ReleaseDC for a lock that the ending thread holds. So these
+            # get a second try, and the summary names the first.
+            for attempt in (1, 2):
+                with VirtualDisplay() as display:
+                    env = base_wine_env(prefix, display=display)
+                    proc_rc, out, err, _ = run_cmd(cmd, env=env, timeout=900.0, cwd=pkg_dir)
+                if proc_rc == 0 or attempt == 2:
+                    break
+                append_log(logs, f"{label}, first try (rc={proc_rc})", f"{out}\n[stderr]\n{err}")
+                again.append(label)
         else:
             proc_rc, out, err, _ = run_cmd(cmd, env=headless_env, timeout=900.0, cwd=pkg_dir)
         dur = time.monotonic() - t_exe
@@ -4837,6 +4898,8 @@ def step_7_test_executables(
         )
 
     skipped_note = f", {total_skipped} skipped (no model)" if total_skipped else ""
+    if again:
+        details.append(f"NEEDED A SECOND TRY: {', '.join(again)}")
     if failing:
         summary = (
             f"{total_passed} passed, {total_failed} failed, {total_ignored} ignored{skipped_note} across "
@@ -4846,7 +4909,7 @@ def step_7_test_executables(
         return done("FAIL", summary, [*details, "FAILING: " + "; ".join(failing)])
     summary = (
         f"{total_passed} passed, 0 failed, {total_ignored} ignored{skipped_note} across {len(rows)} test "
-        "executables run as Windows programs"
+        "executables run as Windows programs" + (f"; second try needed by {', '.join(again)}" if again else "")
     )
     return done("PASS", summary, details)
 

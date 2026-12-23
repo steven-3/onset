@@ -28,9 +28,9 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CheckMenuRadioItem, CreateIconIndirect, CreatePopupMenu, DestroyIcon, DestroyMenu,
     GetCursorPos, GetForegroundWindow, GetMenuItemCount, GetSystemMetrics, HICON, HMENU, ICONINFO,
-    IsWindow, MF_BYPOSITION, MF_CHECKED, MF_DISABLED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
-    MF_UNCHECKED, PostMessageW, SM_CXSMICON, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_APP, WM_NULL,
+    IsWindow, MF_BYPOSITION, MF_DISABLED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
+    PostMessageW, SM_CXSMICON, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    TrackPopupMenuEx, WM_APP, WM_NULL,
 };
 
 pub const TRAY_ICON_ID: u32 = 1;
@@ -374,15 +374,6 @@ fn popup_menu(items: &[TrayMenuItem]) -> Option<OwnedMenu> {
             } => {
                 append(choosable(*enabled), tray_menu_id(*command), text);
             }
-            TrayMenuItem::Check {
-                command,
-                label,
-                checked,
-                enabled,
-            } => {
-                let mark = if *checked { MF_CHECKED } else { MF_UNCHECKED };
-                append(choosable(*enabled) | mark, tray_menu_id(*command), label);
-            }
             TrayMenuItem::Radio(radio) => {
                 let id = tray_menu_id(radio.command);
                 if append(choosable(radio.enabled), id, &radio.text) && radio.selected {
@@ -447,17 +438,14 @@ fn menu_anchor_point(hwnd: HWND, trigger: TrayMenuTrigger) -> POINT {
     pt
 }
 
-/// The local time of `epoch_ms` (milliseconds since the Unix epoch) in the user's own time
-/// format, with or without seconds. Empty when Windows cannot convert or format it.
-pub fn format_local_time(epoch_ms: u64, with_seconds: bool) -> String {
+/// `epoch_ms` (milliseconds since the Unix epoch) on the clock of the person's own time zone.
+/// `None` when Windows cannot convert it.
+pub fn local_time(epoch_ms: u64) -> Option<SYSTEMTIME> {
     // A FILETIME counts 100-nanosecond intervals from 1601-01-01 UTC.
     const UNIX_EPOCH_IN_FILETIME_MS: u64 = 11_644_473_600_000;
-    let Some(ticks) = epoch_ms
-        .checked_add(UNIX_EPOCH_IN_FILETIME_MS)
-        .and_then(|ms| ms.checked_mul(10_000))
-    else {
-        return String::new();
-    };
+    let ticks = epoch_ms
+        .checked_add(UNIX_EPOCH_IN_FILETIME_MS)?
+        .checked_mul(10_000)?;
     let file_time = FILETIME {
         dwLowDateTime: ticks as u32,
         dwHighDateTime: (ticks >> 32) as u32,
@@ -470,9 +458,15 @@ pub fn format_local_time(epoch_ms: u64, with_seconds: bool) -> String {
         FileTimeToSystemTime(&file_time, &mut utc) != 0
             && SystemTimeToTzSpecificLocalTime(ptr::null(), &utc, &mut local) != 0
     };
-    if !converted {
+    converted.then_some(local)
+}
+
+/// The local time of `epoch_ms` in the user's own time format, with or without seconds. Empty
+/// when Windows cannot convert or format it.
+pub fn format_local_time(epoch_ms: u64, with_seconds: bool) -> String {
+    let Some(local) = local_time(epoch_ms) else {
         return String::new();
-    }
+    };
     let flags = if with_seconds { 0 } else { TIME_NOSECONDS };
     let mut buf = [0u16; 64];
     // SAFETY: A null locale name is the user's default locale and a null format is its own time

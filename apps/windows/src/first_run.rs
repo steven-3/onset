@@ -1,9 +1,9 @@
 //! What Onset's dialogs say, and whether this PC's processor can run Onset. The dialogs are the
 //! standard Windows message box (`dialogs.rs`), so all there is to decide is their words.
 
-use crate::model_setup::{ModelRole, Problem};
+use crate::model_setup::Problem;
 use crate::tray_model::OPEN_MICROPHONE_SETTINGS;
-use inflect_core::copy::{model_rewrite_question, model_speech_question, size_label};
+use inflect_core::copy::{model_speech_question, size_label};
 
 pub const PROCESSOR_TOO_OLD: &str = "This PC's processor cannot run Onset";
 
@@ -51,15 +51,11 @@ pub enum Dialog {
     SpeechQuestion {
         bytes: u64,
     },
-    RewriteQuestion {
-        bytes: u64,
-    },
     Welcome {
         shortcut: String,
         microphone: Microphone,
     },
     DownloadFailed {
-        role: ModelRole,
         problem: Problem,
     },
     ProcessorTooOld,
@@ -68,10 +64,7 @@ pub enum Dialog {
 impl Dialog {
     /// Whether it has Yes and No instead of OK.
     pub fn is_question(&self) -> bool {
-        matches!(
-            self,
-            Self::SpeechQuestion { .. } | Self::RewriteQuestion { .. }
-        )
+        matches!(self, Self::SpeechQuestion { .. })
     }
 
     pub fn is_warning(&self) -> bool {
@@ -87,7 +80,6 @@ impl Dialog {
     pub fn text(&self) -> String {
         match self {
             Self::SpeechQuestion { bytes } => model_speech_question(*bytes),
-            Self::RewriteQuestion { bytes } => model_rewrite_question(*bytes),
             Self::Welcome {
                 shortcut,
                 microphone,
@@ -113,17 +105,8 @@ impl Dialog {
                      To use another key, click the Onset icon, then Settings, then Hold to talk."
                 )
             }
-            Self::DownloadFailed { role, problem } => {
-                let model = match role {
-                    ModelRole::Speech => "speech model",
-                    ModelRole::Rewrite => "rewriting model",
-                };
-                let menu = match role {
-                    ModelRole::Speech => "click the Onset icon near the clock and choose Download",
-                    ModelRole::Rewrite => {
-                        "click the Onset icon near the clock, then Settings, and choose Download"
-                    }
-                };
+            Self::DownloadFailed { problem } => {
+                let menu = "click the Onset icon near the clock and choose Download";
                 let why = match problem {
                     Problem::Unreachable | Problem::Interrupted => format!(
                         "No answer came from the internet. Check that this PC is connected.\n\n\
@@ -160,7 +143,7 @@ impl Dialog {
                         format!("The file could not be saved on this PC. To try again, {menu}.")
                     }
                 };
-                format!("Onset could not download the {model}.\n\n{why}")
+                format!("Onset could not download the speech model.\n\n{why}")
             }
             Self::ProcessorTooOld => format!(
                 "{PROCESSOR_TOO_OLD}.\n\n\
@@ -173,7 +156,7 @@ impl Dialog {
     }
 }
 
-/// Why the last download ended, as one line of the menu. The bar shows its first sentence.
+/// Why the last download ended, as one line of the window. The bar shows its first sentence.
 pub fn problem_line(problem: Problem) -> String {
     match problem {
         Problem::Unreachable => "Download failed: no internet".to_owned(),
@@ -221,27 +204,22 @@ mod tests {
     fn every_dialog() -> Vec<Dialog> {
         let mut all = vec![
             Dialog::SpeechQuestion { bytes: 527_797_280 },
-            Dialog::RewriteQuestion {
-                bytes: 1_117_320_736,
-            },
             Dialog::ProcessorTooOld,
         ];
         for microphone in [Microphone::Ready, Microphone::Blocked, Microphone::None] {
             all.push(welcome("Right Ctrl", microphone));
         }
-        for role in [ModelRole::Speech, ModelRole::Rewrite] {
-            for problem in [
-                Problem::Unreachable,
-                Problem::Interrupted,
-                Problem::NotTrusted,
-                Problem::Refused,
-                Problem::Damaged,
-                Problem::NoSpace(SHORT),
-                Problem::DoesNotLoad,
-                Problem::Other,
-            ] {
-                all.push(Dialog::DownloadFailed { role, problem });
-            }
+        for problem in [
+            Problem::Unreachable,
+            Problem::Interrupted,
+            Problem::NotTrusted,
+            Problem::Refused,
+            Problem::Damaged,
+            Problem::NoSpace(SHORT),
+            Problem::DoesNotLoad,
+            Problem::Other,
+        ] {
+            all.push(Dialog::DownloadFailed { problem });
         }
         all
     }
@@ -273,28 +251,15 @@ mod tests {
     }
 
     #[test]
-    fn the_questions_say_the_size_and_ask() {
-        for (dialog, size) in [
-            (Dialog::SpeechQuestion { bytes: 527_797_280 }, "528 MB"),
-            (
-                Dialog::RewriteQuestion {
-                    bytes: 1_117_320_736,
-                },
-                "1.1 GB",
-            ),
-        ] {
-            assert!(dialog.is_question() && dialog.takes_focus());
-            let text = dialog.text();
-            assert!(
-                text.contains(size) && text.ends_with("Download it now?"),
-                "{text}"
-            );
-        }
+    fn the_question_says_the_size_and_asks() {
+        let dialog = Dialog::SpeechQuestion { bytes: 527_797_280 };
+        assert!(dialog.is_question() && dialog.takes_focus());
+        let text = dialog.text();
         assert!(
-            Dialog::SpeechQuestion { bytes: 1 }
-                .text()
-                .contains("on this PC, without the internet")
+            text.contains("528 MB") && text.ends_with("Download it now?"),
+            "{text}"
         );
+        assert!(text.contains("on this PC, without the internet"));
     }
 
     #[test]
@@ -311,13 +276,7 @@ mod tests {
 
     #[test]
     fn a_failure_says_why_and_what_to_do() {
-        let text = |problem| {
-            Dialog::DownloadFailed {
-                role: ModelRole::Speech,
-                problem,
-            }
-            .text()
-        };
+        let text = |problem| Dialog::DownloadFailed { problem }.text();
         assert!(text(Problem::Unreachable).contains("tries again by itself"));
         let broken = text(Problem::DoesNotLoad);
         assert!(

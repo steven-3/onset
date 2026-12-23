@@ -94,7 +94,8 @@ pub fn fit_between(piece: &str, edit: &str) -> String {
     let first = |text: &str| text.split_whitespace().next().map(str::to_lowercase);
     if piece.starts_with(char::is_lowercase) && first(piece) == first(&out) {
         let word = piece.split_whitespace().next().unwrap_or_default();
-        out.replace_range(..word.len(), word);
+        let end = out.find(char::is_whitespace).unwrap_or(out.len());
+        out.replace_range(..end, word);
     }
     out
 }

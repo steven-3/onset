@@ -30,7 +30,8 @@ use windows_sys::Win32::UI::HiDpi::{
 };
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, RegisterWindowMessageW, SMTO_ABORTIFHUNG, SW_SHOWNORMAL, SendMessageTimeoutW,
+    AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, RegisterWindowMessageW,
+    SMTO_ABORTIFHUNG, SW_SHOWNORMAL, SendMessageTimeoutW,
 };
 use windows_sys::core::w;
 
@@ -246,6 +247,14 @@ fn ask_existing_instance_to_show(class_wide: &[u16], show_msg: u32) -> ExistingI
     if show_msg == 0 {
         return ExistingInstance::Unanswered;
     }
+    let mut process = 0;
+    // SAFETY: This process was started by the person a moment ago, so it may put a window in
+    // front. It hands that on, or the window of the first instance would only blink in the
+    // taskbar.
+    unsafe {
+        GetWindowThreadProcessId(existing, &mut process);
+        AllowSetForegroundWindow(process);
+    }
     let mut reply: usize = 0;
     // SAFETY: A bounded cross-process send. It returns early for a window Windows already
     // counts as hung, and `reply` is written only on success.
@@ -313,11 +322,14 @@ fn read_personalize_dword(value_name: &str) -> Option<u32> {
     Some(u32::from_ne_bytes(raw))
 }
 
-/// Returns `(bar_theme, tray_theme)` from Windows personalization settings.
-pub fn read_windows_themes() -> (Theme, Theme) {
-    let bar = theme_from_light_dword(read_personalize_dword("AppsUseLightTheme"), Theme::Light);
-    let tray = theme_from_light_dword(read_personalize_dword("SystemUsesLightTheme"), Theme::Light);
-    (bar, tray)
+/// The theme of the taskbar, which Windows sets apart from the theme of apps.
+pub fn read_tray_theme() -> Theme {
+    theme_from_light_dword(read_personalize_dword("SystemUsesLightTheme"), Theme::Light)
+}
+
+/// The theme of apps, which the window follows.
+pub fn read_app_theme() -> Theme {
+    theme_from_light_dword(read_personalize_dword("AppsUseLightTheme"), Theme::Light)
 }
 
 /// Ensure the log directory exists and open it in File Explorer.
@@ -328,7 +340,7 @@ pub fn open_folder_in_explorer(dir: &Path) -> io::Result<()> {
 
 /// Opens `url` in the default browser.
 pub fn open_page(url: &str) -> io::Result<()> {
-    shell_open(OsStr::new(url), "releases page")
+    shell_open(OsStr::new(url), "web page")
 }
 
 fn shell_open(target: &OsStr, what: &str) -> io::Result<()> {

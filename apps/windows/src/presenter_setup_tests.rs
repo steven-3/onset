@@ -1,6 +1,8 @@
 use super::tests::ready_presenter;
 use super::*;
+use crate::BarButton;
 use crate::tray_model::{TrayCommand, TrayMenuItem};
+use crate::ui::host::WindowCommand;
 use inflect_models::SpaceShort;
 
 // Failure modes covered:
@@ -8,11 +10,11 @@ use inflect_models::SpaceShort;
 // 2. The question about the speech model comes though the model is there by now.
 // 3. The first words come while the shortcut does not work, or name an old shortcut.
 // 4. A key press without a model says nothing about where to get it or how far it is.
-// 5. The menu, the status line or the icon's tooltip does not follow a download, or a download
+// 5. The window, the status line or the icon's tooltip does not follow a download, or a download
 //    changes the bar or the status during a dictation.
 // 6. A dialog that could not be shown counts as a No.
 // 7. A microphone that Windows blocks at the moment of recording shows "Ready" at once, or stays
-//    "off" after it works again, or the menu does not offer Windows' page.
+//    "off" after it works again, or the window does not offer Windows' page.
 // 8. A new shortcut is not named by the bar.
 
 const NOW: Duration = Duration::from_millis(10);
@@ -22,7 +24,7 @@ fn states(speech: ModelState, rewrite: ModelState) -> ModelStates {
         speech,
         rewrite,
         speech_bytes: 527_797_280,
-        rewrite_bytes: 1_117_320_736,
+        ..ModelStates::default()
     }
 }
 
@@ -57,21 +59,26 @@ fn recording() -> EngineStatus {
     }
 }
 
-/// The menu's lines above the first separator.
+/// The status line of the menu, and what the window says to do about it.
 fn head(p: &AppPresenter) -> Vec<String> {
     let menu = &p.tray_snapshot().menu;
-    menu.iter()
-        .take_while(|item| !matches!(item, TrayMenuItem::Separator))
-        .map(|item| match item {
-            TrayMenuItem::Status(text) | TrayMenuItem::Note(text) => format!("({text})"),
-            TrayMenuItem::Entry {
-                command,
-                text,
-                enabled,
-            } => format!("{text}{} {command:?}", if *enabled { "" } else { " [off]" }),
-            other => panic!("{other:?}"),
-        })
-        .collect()
+    let [TrayMenuItem::Status(status), TrayMenuItem::Separator, ..] = menu.as_slice() else {
+        panic!("{menu:?}");
+    };
+    let mut lines = vec![format!("({status})")];
+    if let Some(notice) = host(p).notice {
+        lines.push(format!("({})", notice.words));
+        lines.extend(
+            notice
+                .action
+                .map(|(label, command)| format!("{label} {command:?}")),
+        );
+    }
+    lines
+}
+
+fn host(p: &AppPresenter) -> HostState {
+    p.host_state(&Settings::default(), false, UpdateState::Idle)
 }
 
 #[test]
@@ -99,9 +106,9 @@ fn dialogs_come_one_at_a_time_and_never_over_a_dictation() {
     status(&mut p, recording());
     assert_eq!(news(&mut p, News::Welcome).dialog, None);
     assert_eq!(
-        p.handle(AppEvent::ModelChosen(ModelRole::Rewrite), NOW)
-            .dialog,
-        None
+        p.handle(AppEvent::ProcessorTooOld, NOW).dialog,
+        None,
+        "another one that waits"
     );
     let done = status(&mut p, EngineStatus::Ready);
     let welcome = done
@@ -117,12 +124,7 @@ fn dialogs_come_one_at_a_time_and_never_over_a_dictation() {
         NOW,
     );
     assert_eq!(closed.models, Some(Msg::Welcomed));
-    assert_eq!(
-        closed.dialog,
-        Some(Dialog::RewriteQuestion {
-            bytes: 1_117_320_736
-        })
-    );
+    assert_eq!(closed.dialog, Some(Dialog::ProcessorTooOld));
 }
 
 #[test]
@@ -214,10 +216,7 @@ fn a_new_shortcut_is_named_by_the_bar() {
 #[test]
 fn a_key_press_without_a_model_says_where_it_is_or_how_far() {
     for (state, expected) in [
-        (
-            ModelState::Missing(None),
-            BarState::NoModel("No speech model: click the Onset icon".to_owned()),
-        ),
+        (ModelState::Missing(None), BarState::ModelMissing),
         (
             ModelState::Downloading(Some(43)),
             BarState::Notice("Downloading speech model: 43%".to_owned()),
@@ -228,7 +227,7 @@ fn a_key_press_without_a_model_says_where_it_is_or_how_far() {
         ),
         (
             ModelState::NotChosen,
-            BarState::NoModel("Choose a speech model in Settings".to_owned()),
+            BarState::NoModel(MODEL_NOT_CHOSEN.to_owned()),
         ),
     ] {
         let mut p = fresh_pc();
@@ -239,8 +238,30 @@ fn a_key_press_without_a_model_says_where_it_is_or_how_far() {
     let mut p = fresh_pc();
     assert!(matches!(
         news(&mut p, News::StillMissing).bar,
-        BarAction::Show(BarState::NoModel(_))
+        BarAction::Show(BarState::ModelMissing)
     ));
+}
+
+// Failure mode: Windows Settings open, and the bar goes on asking for what the person now does. Or
+// a late answer takes down the bar of a dictation.
+#[test]
+fn a_notice_leaves_when_its_button_was_used_and_a_dictation_stays() {
+    let mut p = fresh_pc();
+    let refused = InflectError::Permission(PermissionKind::Microphone);
+    p.handle(AppEvent::EngineError(refused), NOW);
+    assert_eq!(
+        p.visible_bar().and_then(BarState::button),
+        Some(BarButton::OpenMicrophoneSettings)
+    );
+    assert_eq!(p.handle(AppEvent::NoticeAnswered, NOW).bar, BarAction::Hide);
+
+    let trigger = RecordingTrigger::Hold;
+    let recording = AppEvent::StatusChanged(EngineStatus::Recording { trigger });
+    p.handle(recording, NOW);
+    assert_eq!(
+        p.handle(AppEvent::NoticeAnswered, NOW).bar,
+        BarAction::Unchanged
+    );
 }
 
 #[test]
@@ -250,7 +271,8 @@ fn the_menu_and_the_tooltip_follow_the_speech_model() {
         head(&p),
         [
             "(No speech model)",
-            "Download speech model (528 MB) DownloadModel(Speech)"
+            "(No speech model)",
+            "Download speech model (528 MB) Download(Speech)"
         ]
     );
     let first = speech(&mut p, ModelState::Downloading(None));
@@ -258,6 +280,7 @@ fn the_menu_and_the_tooltip_follow_the_speech_model() {
     assert_eq!(
         head(&p),
         [
+            "(Getting the speech model…)",
             "(Getting the speech model…)",
             "Cancel download CancelDownload(Speech)"
         ]
@@ -272,6 +295,7 @@ fn the_menu_and_the_tooltip_follow_the_speech_model() {
         head(&p),
         [
             "(Checking the speech model…)",
+            "(Checking the speech model…)",
             "Cancel download CancelDownload(Speech)"
         ]
     );
@@ -285,7 +309,7 @@ fn the_menu_and_the_tooltip_follow_the_speech_model() {
         [
             "(No speech model)",
             "(Not enough disk space. 544 MB needed, 120 MB free.)",
-            "Download speech model (528 MB) DownloadModel(Speech)"
+            "Download speech model (528 MB) Download(Speech)"
         ]
     );
     speech(&mut p, ModelState::Installed);
@@ -303,7 +327,7 @@ fn a_download_that_ends_says_so_and_never_during_a_dictation() {
         BarAction::Show(BarState::Hint("Right Ctrl".to_owned()))
     );
     let failed = |problem, answer| News::Failed {
-        role: ModelRole::Rewrite,
+        role: ModelRole::Speech,
         problem,
         answer,
     };
@@ -313,7 +337,6 @@ fn a_download_that_ends_says_so_and_never_during_a_dictation() {
     assert_eq!(
         news(&mut p, failed(Problem::Unreachable, true)).dialog,
         Some(Dialog::DownloadFailed {
-            role: ModelRole::Rewrite,
             problem: Problem::Unreachable,
         })
     );
@@ -338,7 +361,7 @@ fn a_download_that_ends_says_so_and_never_during_a_dictation() {
 }
 
 #[test]
-fn choosing_the_speech_model_starts_it_and_the_rewriting_model_asks_first() {
+fn choosing_a_model_starts_it_and_only_the_speech_model_shows_on_the_bar() {
     let mut p = fresh_pc();
     let chosen = p.handle(AppEvent::ModelChosen(ModelRole::Speech), NOW);
     assert_eq!(chosen.models, Some(Msg::Get(ModelRole::Speech)));
@@ -346,12 +369,11 @@ fn choosing_the_speech_model_starts_it_and_the_rewriting_model_asks_first() {
         chosen.bar,
         BarAction::Show(BarState::Notice("Getting the speech model…".to_owned()))
     );
-    let chosen = p.handle(AppEvent::ModelChosen(ModelRole::Rewrite), NOW);
-    assert_eq!(chosen.models, None);
-    assert!(matches!(
-        chosen.dialog,
-        Some(Dialog::RewriteQuestion { .. })
-    ));
+    for role in [ModelRole::Rewrite, ModelRole::Other(3)] {
+        let chosen = p.handle(AppEvent::ModelChosen(role), NOW);
+        assert_eq!(chosen.models, Some(Msg::Get(role)));
+        assert_eq!((chosen.dialog, chosen.bar), (None, BarAction::Unchanged));
+    }
 }
 
 // Failure mode: the bar still says "Getting the speech model…" beside the dialog that says it failed.
@@ -457,12 +479,15 @@ fn a_blocked_microphone_offers_windows_page_until_it_works() {
 
 #[test]
 fn a_pc_that_cannot_run_onset_says_so_and_offers_no_download() {
-    let mut p = AppPresenter::new(true);
+    let mut p = AppPresenter::default();
     let effects = p.handle(AppEvent::ProcessorTooOld, NOW);
     assert_eq!(effects.dialog, Some(Dialog::ProcessorTooOld));
     assert_eq!(
         head(&p),
-        ["(Error: This PC's processor cannot run Onset)"],
+        [
+            "(Error: This PC's processor cannot run Onset)",
+            "(This PC's processor cannot run Onset)"
+        ],
         "and nothing to download"
     );
     assert!(p.tray_snapshot().menu.iter().any(|item| matches!(
@@ -476,7 +501,7 @@ fn a_pc_that_cannot_run_onset_says_so_and_offers_no_download() {
 }
 
 #[test]
-fn a_model_that_does_not_load_is_offered_again_in_the_menu() {
+fn a_model_that_does_not_load_is_offered_again() {
     let mut p = fresh_pc();
     status(&mut p, EngineStatus::Ready);
     let states = |speech| {
@@ -488,18 +513,13 @@ fn a_model_that_does_not_load_is_offered_again_in_the_menu() {
     };
     let broken = ModelState::Missing(Some(Problem::DoesNotLoad));
     news(&mut p, states(broken));
-    let menu = &p.tray_snapshot().menu;
     assert_eq!(p.tray_snapshot().status_label, "Not ready");
+    let again = "Download speech model again (528 MB)".to_owned();
+    let notice = host(&p).notice.unwrap();
+    assert_eq!(notice.words, "The speech model did not load");
     assert_eq!(
-        menu[1..3],
-        [
-            TrayMenuItem::Note("The speech model did not load".to_owned()),
-            TrayMenuItem::Entry {
-                command: TrayCommand::DownloadModel(ModelRole::Speech),
-                text: "Download speech model again (528 MB)".to_owned(),
-                enabled: true,
-            },
-        ]
+        notice.action,
+        Some((again, WindowCommand::Download(ModelRole::Speech)))
     );
     news(&mut p, states(ModelState::Downloading(Some(7))));
     assert_eq!(

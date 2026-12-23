@@ -98,9 +98,12 @@ pub mod type_size {
     pub const BLOCKER: f32 = 22.0;
     pub const BRAND: f32 = 24.0;
     pub const PAGE: f32 = 26.0;
-    pub const PAGE_TRACKING: f32 = -0.39;
-    pub const ENTRY_LINE: f32 = 22.0;
-    pub const BODY_LINE: f32 = 18.0;
+    pub const LINE_CONTROL: f32 = 18.0;
+    pub const LINE_LABEL: f32 = 20.0;
+    pub const LINE_ENTRY: f32 = 22.0;
+    pub const LINE_PAGE: f32 = 32.0;
+    pub const TRACKING_PAGE: f32 = -0.015;
+    pub const LINE_SECTION: f32 = 26.0;
 }
 
 pub mod type_weight {
@@ -136,6 +139,7 @@ pub mod motion {
     pub const POINTER_C1_Y: f64 = 1.0;
     pub const POINTER_C2_X: f64 = 0.32;
     pub const POINTER_C2_Y: f64 = 1.0;
+    pub const SCRIM_OPACITY: f64 = 0.32;
     pub const PRESSED_OPACITY: f64 = 0.82;
     pub const TRAIL_OPACITY: f64 = 0.15;
 }
@@ -148,9 +152,9 @@ pub mod bar {
     pub const HEIGHT: f32 = 64.0;
     pub const COMPACT_WIDTH: f32 = 352.0;
     pub const COMPACT_HEIGHT: f32 = 48.0;
-    pub const WINDOWS_WIDTH: f32 = 320.0;
+    pub const WINDOWS_WIDTH: f32 = 480.0;
     pub const WINDOWS_HEIGHT: f32 = 48.0;
-    pub const WINDOWS_PAD: f32 = 16.0;
+    pub const WINDOWS_PAD: f32 = 24.0;
     pub const CONTROL: f32 = 32.0;
     pub const STOP_GLYPH: f32 = 12.0;
     pub const STOP_GLYPH_RADIUS: f32 = 2.0;
@@ -199,6 +203,9 @@ pub mod layout {
     pub const TOGGLE_HEIGHT: f32 = 22.0;
     pub const THUMB: f32 = 18.0;
     pub const PROGRESS: f32 = 5.0;
+    pub const ICON: f32 = 16.0;
+    pub const WINDOW_MIN_WIDTH: f32 = 760.0;
+    pub const WINDOW_MIN_HEIGHT: f32 = 480.0;
     pub const COMPACT_RAIL_MAC: f32 = 96.0;
     pub const SHEET: f32 = 480.0;
     pub const SHEET_LIST: f32 = 400.0;

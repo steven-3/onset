@@ -46,8 +46,13 @@ fn bar_without_model() -> BarState {
     BarState::NoModel("No speech model selected".to_owned())
 }
 
+fn editable(p: &AppPresenter) -> bool {
+    p.host_state(&Settings::default(), false, UpdateState::Idle)
+        .editable
+}
+
 pub(super) fn ready_presenter() -> AppPresenter {
-    let mut p = AppPresenter::new(true);
+    let mut p = AppPresenter::default();
     let ready = p.handle(
         AppEvent::EngineReady {
             paste_at_cursor: true,
@@ -80,7 +85,7 @@ pub(super) fn ready_presenter() -> AppPresenter {
 // 2. Slow (>150 ms) dictation fails to show Working(Transcribing -> Rewriting -> Inserting/Copying).
 // 3. Clipboard fallback during Delivering (Deliver error followed by DictationFinished) wrongly
 //    shows Inserted instead of Copied.
-// 4. Secure field or blank app name leaks into "Inserted in <app>" instead of "Text inserted".
+// 4. Secure field or blank app name leaks into "Added to <app>" instead of "Text inserted".
 // 5. Cancelling during Recording or before the 150 ms processing delay leaves the bar stuck open
 //    or lets a stale ProcessingDelay timer re-open Working after Idle.
 // 6. Double-tap upgrade (Hold -> HandsFree) resets elapsed seconds or wipes waveform levels.
@@ -173,7 +178,7 @@ fn fast_dictation_skips_working_flash_and_survives_trailing_ready_until_dismiss(
         BarAction::Show(BarState::Inserted(Some("Notepad".to_owned())))
     );
     assert!(done.timers.contains(&TimerAction::Cancel(proc_id)));
-    assert_eq!(p.tray_snapshot().status_label, "Inserted in Notepad");
+    assert_eq!(p.tray_snapshot().status_label, "Added to Notepad");
 
     // Engine immediately emits Ready after DictationFinished -> MUST NOT hide confirmation.
     let ready = p.handle(
@@ -203,7 +208,7 @@ fn fast_dictation_skips_working_flash_and_survives_trailing_ready_until_dismiss(
 
 #[test]
 fn slow_dictation_shows_working_stages_and_respects_copy_only_setting() {
-    let mut p = AppPresenter::new(true);
+    let mut p = AppPresenter::default();
     p.handle(
         AppEvent::EngineReady {
             paste_at_cursor: false,
@@ -413,8 +418,10 @@ fn hold_to_handsfree_preserves_levels_and_clock_and_skips_tray_rebuilds_on_level
             trigger,
             seconds,
             levels,
+            mode,
         }) => {
             assert_eq!(trigger, RecordingTrigger::HandsFree);
+            assert_eq!(mode, "Clean");
             assert_eq!(seconds, 1);
             assert_ne!(levels, Levels::default(), "levels must be preserved");
         }
@@ -434,7 +441,7 @@ fn hold_to_handsfree_preserves_levels_and_clock_and_skips_tray_rebuilds_on_level
 
 #[test]
 fn startup_problems_show_in_bar_temporarily_and_persist_in_tray_tooltip() {
-    let mut no_model = AppPresenter::new(true);
+    let mut no_model = AppPresenter::default();
     assert_eq!(no_model.tray_snapshot().tooltip, "Onset · Starting…");
     no_model.handle(
         AppEvent::EngineReady {
@@ -469,7 +476,7 @@ fn startup_problems_show_in_bar_temporarily_and_persist_in_tray_tooltip() {
     assert!(no_model.active_timer_ids().is_empty());
     assert_eq!(no_model.tray_snapshot().tooltip, "Onset · No speech model");
 
-    let mut mic = AppPresenter::new(true);
+    let mut mic = AppPresenter::default();
     mic.handle(
         AppEvent::EngineReady {
             paste_at_cursor: true,
@@ -491,7 +498,7 @@ fn startup_problems_show_in_bar_temporarily_and_persist_in_tray_tooltip() {
         "Onset · Microphone access is off"
     );
 
-    let mut hook = AppPresenter::new(true);
+    let mut hook = AppPresenter::default();
     hook.handle(
         AppEvent::EngineReady {
             paste_at_cursor: true,
@@ -515,7 +522,7 @@ fn startup_problems_show_in_bar_temporarily_and_persist_in_tray_tooltip() {
     );
     assert!(!hook.is_listening());
 
-    let mut fatal = AppPresenter::new(false);
+    let mut fatal = AppPresenter::default();
     let err = fatal.handle(
         AppEvent::StartupError("APPDATA environment variable is not set".to_owned()),
         Duration::ZERO,
@@ -857,30 +864,8 @@ fn bar_failure_exposes_degraded_tray_status_and_clears_on_recovery() {
 }
 
 #[test]
-fn show_existing_instance_shows_hint_when_idle_and_does_not_disrupt_recording() {
-    let mut p = ready_presenter();
-    let show = p.handle(AppEvent::ShowExistingInstance, Duration::from_millis(10));
-    assert_eq!(
-        show.bar,
-        BarAction::Show(BarState::Hint("Right Ctrl".to_owned()))
-    );
-    let _dismiss = timer_set_id(&show, AppTimer::Dismiss);
-
-    // While recording, ShowExistingInstance must not replace the recording bar.
-    p.handle(
-        AppEvent::StatusChanged(EngineStatus::Recording {
-            trigger: RecordingTrigger::Hold,
-        }),
-        Duration::from_millis(50),
-    );
-    let during_rec = p.handle(AppEvent::ShowExistingInstance, Duration::from_millis(60));
-    assert_eq!(during_rec.bar, BarAction::Unchanged);
-    assert!(matches!(p.visible_bar(), Some(BarState::Recording { .. })));
-}
-
-#[test]
 fn failed_hotkey_arm_retries_at_2s_5s_15s_then_stops_with_zero_idle_timers() {
-    let mut p = AppPresenter::new(true);
+    let mut p = AppPresenter::default();
     p.handle(
         AppEvent::EngineReady {
             paste_at_cursor: true,
@@ -941,7 +926,7 @@ fn failed_hotkey_arm_retries_at_2s_5s_15s_then_stops_with_zero_idle_timers() {
     assert!(p.active_timer_ids().is_empty());
 
     // Succeeding on an earlier retry cancels the retry sequence and leaves zero timers.
-    let mut p2 = AppPresenter::new(true);
+    let mut p2 = AppPresenter::default();
     p2.handle(
         AppEvent::EngineReady {
             paste_at_cursor: true,
@@ -988,7 +973,7 @@ fn a_failed_resume_leaves_pause_and_keeps_retrying() {
 // The retries must still happen, and still stop after the same three attempts.
 #[test]
 fn a_retry_timer_that_cannot_be_set_retries_at_once_within_the_same_limit() {
-    let mut p = AppPresenter::new(true);
+    let mut p = AppPresenter::default();
     p.handle(
         AppEvent::EngineReady {
             paste_at_cursor: true,
@@ -1028,7 +1013,7 @@ fn a_retry_timer_that_cannot_be_set_retries_at_once_within_the_same_limit() {
 // failure notice stays on screen and keeps its timer although the problem is gone.
 #[test]
 fn arming_on_a_retry_takes_the_failure_notice_down_at_once() {
-    let mut p = AppPresenter::new(true);
+    let mut p = AppPresenter::default();
     p.handle(
         AppEvent::EngineReady {
             paste_at_cursor: true,
@@ -1055,7 +1040,7 @@ fn arming_on_a_retry_takes_the_failure_notice_down_at_once() {
 // Failure mode: taking the arm failure down also removes a newer, unrelated notice.
 #[test]
 fn arming_on_a_retry_leaves_a_newer_notice_alone() {
-    let mut p = AppPresenter::new(true);
+    let mut p = AppPresenter::default();
     p.handle(
         AppEvent::EngineReady {
             paste_at_cursor: true,
@@ -1081,53 +1066,11 @@ fn arming_on_a_retry_leaves_a_newer_notice_alone() {
     );
 }
 
-// Failure mode: starting Onset again while it is paused shows "Hold Right Ctrl to talk",
-// although the key does nothing until the user resumes.
-#[test]
-fn a_second_launch_while_paused_does_not_promise_the_shortcut() {
-    let mut p = ready_presenter();
-    p.handle(AppEvent::Paused, Duration::from_secs(1));
-
-    let shown = p.handle(AppEvent::ShowExistingInstance, Duration::from_secs(2));
-
-    assert_eq!(shown.bar, BarAction::Unchanged);
-    assert_eq!(p.visible_bar(), None);
-}
-
-// Failure mode: a second launch shows the shortcut error again, which gives the notice a new
-// timer. The retry then arms the shortcut but no longer recognises the notice as its own.
-#[test]
-fn a_shortcut_error_shown_again_by_a_second_launch_still_goes_when_a_retry_arms() {
-    let mut p = AppPresenter::new(true);
-    p.handle(
-        AppEvent::EngineReady {
-            paste_at_cursor: true,
-            hotkey_label: "Right Ctrl".to_owned(),
-        },
-        Duration::ZERO,
-    );
-    p.handle(
-        AppEvent::HotkeyArmFailed("hook busy".to_owned()),
-        Duration::ZERO,
-    );
-    let again = p.handle(AppEvent::ShowExistingInstance, Duration::from_secs(1));
-    assert_eq!(
-        again.bar,
-        BarAction::Show(BarState::Error("hook busy".to_owned()))
-    );
-
-    let armed = p.handle(AppEvent::HotkeyArmSucceeded, Duration::from_secs(2));
-
-    assert_eq!(armed.bar, BarAction::Hide);
-    assert_eq!(p.visible_bar(), None);
-    assert!(p.active_timer_ids().is_empty());
-}
-
 // Failure mode: the user does not wait for the retry and chooses Resume. It works, the tray
 // says Ready, and the bar still says the shortcut is unavailable.
 #[test]
 fn resuming_by_hand_takes_the_shortcut_error_down() {
-    let mut p = AppPresenter::new(true);
+    let mut p = AppPresenter::default();
     p.handle(
         AppEvent::EngineReady {
             paste_at_cursor: true,
@@ -1154,30 +1097,10 @@ fn resuming_by_hand_takes_the_shortcut_error_down() {
     assert!(p.is_listening());
 }
 
-// Failure mode: a notice shown for a second launch that is not the shortcut error gets marked
-// as the shortcut error, and the next arm success takes it down early.
-#[test]
-fn arming_leaves_a_second_launch_hint_alone() {
-    let mut p = ready_presenter();
-    p.handle(AppEvent::ShowExistingInstance, Duration::from_secs(1));
-    assert_eq!(
-        p.visible_bar(),
-        Some(&BarState::Hint("Right Ctrl".to_owned()))
-    );
-
-    let armed = p.handle(AppEvent::HotkeyArmSucceeded, Duration::from_secs(2));
-
-    assert_eq!(armed.bar, BarAction::Unchanged);
-    assert_eq!(
-        p.visible_bar(),
-        Some(&BarState::Hint("Right Ctrl".to_owned()))
-    );
-}
-
 // Failure mode: Resume takes down whatever notice is on screen, not only the shortcut error.
 #[test]
 fn resuming_by_hand_leaves_a_newer_notice_alone() {
-    let mut p = AppPresenter::new(true);
+    let mut p = AppPresenter::default();
     p.handle(
         AppEvent::EngineReady {
             paste_at_cursor: true,
@@ -1273,7 +1196,7 @@ fn the_menu_takes_the_read_mode_and_settings_are_not_editable_during_a_dictation
             .iter()
             .any(|item| matches!(item, TrayMenuItem::Submenu { enabled: true, .. }))
     };
-    assert!(p.settings_editable() && mode_enabled(&p));
+    assert!(editable(&p) && mode_enabled(&p));
 
     for status in [
         EngineStatus::Recording {
@@ -1284,14 +1207,14 @@ fn the_menu_takes_the_read_mode_and_settings_are_not_editable_during_a_dictation
         EngineStatus::Delivering,
     ] {
         p.handle(AppEvent::StatusChanged(status), Duration::from_secs(2));
-        assert!(!p.settings_editable() && !mode_enabled(&p));
+        assert!(!editable(&p) && !mode_enabled(&p));
     }
 
     p.handle(
         AppEvent::StatusChanged(EngineStatus::Ready),
         Duration::from_secs(3),
     );
-    assert!(p.settings_editable() && mode_enabled(&p));
+    assert!(editable(&p) && mode_enabled(&p));
 }
 
 // Failure modes: while setup closes Onset, the menu or a retry turns the shortcut back on, and a
@@ -1313,14 +1236,14 @@ fn installing_an_update_leaves_the_shortcut_alone_until_it_ends() {
         })
     };
     let mut p = ready_presenter();
-    assert!(pause_enabled(&p) && p.settings_editable());
+    assert!(pause_enabled(&p) && editable(&p));
     p.handle(AppEvent::UpdateInstalling, at);
-    assert!(!pause_enabled(&p) && !p.settings_editable());
+    assert!(!pause_enabled(&p) && !editable(&p));
     assert_eq!(p.tray_snapshot().status_label, "Installing update…");
 
     let ended = p.handle(AppEvent::UpdateNotInstalled { shortcut_off: true }, at);
     assert!(ended.retry_hotkey_arm);
-    assert!(pause_enabled(&p) && p.settings_editable());
+    assert!(pause_enabled(&p) && editable(&p));
     assert_eq!(p.tray_snapshot().status_label, "Ready");
 
     p.handle(AppEvent::Paused, at);

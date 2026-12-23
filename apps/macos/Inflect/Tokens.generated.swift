@@ -103,9 +103,12 @@ enum DesignTokens {
         static let blocker: CGFloat = 22
         static let brand: CGFloat = 24
         static let page: CGFloat = 26
-        static let pageTracking: CGFloat = -0.39
-        static let entryLine: CGFloat = 22
-        static let bodyLine: CGFloat = 18
+        static let lineControl: CGFloat = 18
+        static let lineLabel: CGFloat = 20
+        static let lineEntry: CGFloat = 22
+        static let linePage: CGFloat = 32
+        static let trackingPage: CGFloat = -0.015
+        static let lineSection: CGFloat = 26
     }
 
     enum TypeWeight {
@@ -163,6 +166,7 @@ enum DesignTokens {
         static let pointerC1Y: Double = 1
         static let pointerC2X: Double = 0.32
         static let pointerC2Y: Double = 1
+        static let scrimOpacity: Double = 0.32
         static let pressedOpacity: Double = 0.82
         static let trailOpacity: Double = 0.15
     }
@@ -175,9 +179,9 @@ enum DesignTokens {
         static let height: CGFloat = 64
         static let compactWidth: CGFloat = 352
         static let compactHeight: CGFloat = 48
-        static let windowsWidth: CGFloat = 320
+        static let windowsWidth: CGFloat = 480
         static let windowsHeight: CGFloat = 48
-        static let windowsPad: CGFloat = 16
+        static let windowsPad: CGFloat = 24
         static let control: CGFloat = 32
         static let stopGlyph: CGFloat = 12
         static let stopGlyphRadius: CGFloat = 2
@@ -226,6 +230,9 @@ enum DesignTokens {
         static let toggleHeight: CGFloat = 22
         static let thumb: CGFloat = 18
         static let progress: CGFloat = 5
+        static let icon: CGFloat = 16
+        static let windowMinWidth: CGFloat = 760
+        static let windowMinHeight: CGFloat = 480
         static let compactRailMac: CGFloat = 96
         static let sheet: CGFloat = 480
         static let sheetList: CGFloat = 400

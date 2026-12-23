@@ -234,7 +234,7 @@ mod tests {
                 installed: Arc::default(),
                 server: Arc::new(Mutex::new(answers)),
             };
-            let setup = Setup::new("nano".to_owned(), Memory::default(), 528, 1117);
+            let setup = Setup::new("nano".to_owned(), Memory::default(), 528);
             let models = ModelThread::spawn(work, setup).unwrap();
             Self {
                 models,

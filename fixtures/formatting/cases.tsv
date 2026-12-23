@@ -78,6 +78,14 @@ NT14	number	typed	Send me the first twenty pages.	Send me the first 20 pages.
 NT15	number	typed	The meeting is on the twenty third.	The meeting is on the 23rd.
 NT16	number	typed	It's about five percent.	It's about 5%.
 NT17	number	typed	Tickets are thirty dollars each.	Tickets are $30 each.
+NT18	number	typed	two fifty five and three oh two	255 and 302
+NT19	number	typed	I got two fifty five and three oh two.	I got 255 and 302.
+NT20	number	typed	The totals are two fifty-five and three-oh-two.	The totals are 255 and 302.
+NT21	number	typed	Open ticket four eighty seven, then ticket six zero nine.	Open ticket 487, then ticket 609.
+NT22	number	typed	It returns a four oh four error.	It returns a 404 error.
+NT23	number	typed	It costs one twenty five dollars.	It costs $125.
+NT24	number	typed	We counted two fifty five people and three oh two chairs.	We counted 255 people and 302 chairs.
+NT25	number	typed	The call is at two fifty five pm.	The call is at 2:55 PM.
 NN01	negative	cohere	One of us has to read them.	=
 NN02	negative	cohere	I need a couple of minutes to think.	=
 NN03	negative	cohere	That's the one thing I forgot.	=
@@ -94,6 +102,16 @@ NTN02	negative	typed	she's in her twenties	=
 NTN03	negative	typed	we need a dozen eggs and one of the big pans	=
 NTN04	negative	typed	I'll be there in a second.	=
 NTN05	negative	typed	They won the first round and lost the second.	=
+NTN06	negative	typed	Let's meet at two fifty five.	=
+NTN07	negative	typed	It runs from two fifty five to three oh two.	=
+NTN08	negative	typed	Bring two twenty five pound plates.	=
+NTN09	negative	typed	I counted three thirty packs in the garage.	=
+NTN10	negative	typed	The flight is three thirty from Seattle.	=
+NTN11	negative	typed	It takes two twenty five minute sessions.	=
+NTN12	negative	typed	I have two, oh, five of them.	=
+NTN13	negative	typed	Call five five five oh one two three.	=
+NTN14	negative	typed	The store is a seven eleven.	=
+NTN15	negative	typed	We need two oh one more thing.	=
 C01	command	cohere	He said in quotations ship it, and then left.	He said "ship it", and then left.
 C02	command	parakeet	He said in quotations ship it, and then left.	He said "ship it", and then left.
 C03	command	cohere	Tell them quote we are not ready and quote and move on.	Tell them "we are not ready" and move on.

@@ -136,7 +136,7 @@ struct PageHeader<Trailing: View>: View {
 
     var body: some View {
         HStack(spacing: Space.inset) {
-            Text(title).font(Type.page).tracking(DesignTokens.TypeSize.pageTracking).lineLimit(1)
+            Text(title).font(Type.page).tracking(DesignTokens.TypeSize.trackingPage * TypeSize.page).lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
             trailing()
