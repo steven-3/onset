@@ -8,46 +8,29 @@ struct LanguageModelOffer: View {
     var compact = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.small) {
-            if compact {
-                words
-                HStack { download; Spacer(); dismiss }
-            } else {
-                HStack(spacing: Space.inset) {
-                    Image(systemName: "sparkles").muted().accessibilityHidden(true)
-                    words
+        if compact {
+            VStack(alignment: .leading, spacing: Space.small) {
+                Text(CoreCopy.languageModelOffer).font(Type.body).foregroundStyle(Onset.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
                     download
-                    dismiss
+                    Spacer()
+                    if let dismiss {
+                        Button(dismiss.name, systemImage: "xmark", action: dismiss.act).buttonStyle(.icon).help(dismiss.name)
+                    }
                 }
+                ModelDownloadStatus(model: model)
+            }.padding(Space.gap).card()
+        } else {
+            Notice("sparkles", CoreCopy.languageModelOffer, dismiss: dismiss) { download } more: {
+                ModelDownloadStatus(model: model)
             }
-            ModelDownloadStatus(model: model, bottom: Space.unit)
-        }
-        .padding(.horizontal, Space.gap).padding(.vertical, compact ? Space.inset : Space.small)
-        .card()
-    }
-
-    private var words: some View {
-        Text(CoreCopy.languageModelOffer).font(Type.body).foregroundStyle(Onset.secondary)
-            .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-    }
-    private var download: some View { LanguageModelDownload(model: model, height: LayoutSize.target) }
-    @ViewBuilder private var dismiss: some View {
-        if !store.isDownloading(model.id) {
-            Button("Don’t show this again", systemImage: "xmark") { store.dismissLanguageModelOffer() }
-                .labelStyle(.iconOnly).buttonStyle(QuietButton()).muted().help("Don’t show this again")
         }
     }
-}
 
-/// The download as the one main action on the page. Cancel, while it runs, is not one.
-private struct LanguageModelDownload: View {
-    @Environment(Store.self) private var store
-    let model: ModelSpec
-    var height = LayoutSize.control
-
-    var body: some View {
-        ModelDownloadButton(model: model, title: "Download \(model.size)")
-            .buttonStyle(ActionButton(primary: !store.isDownloading(model.id), height: height)).fixedSize()
+    private var download: some View { ModelDownloadButton(model: model, title: "Download \(model.size)").fixedSize() }
+    private var dismiss: (name: String, act: () -> Void)? {
+        store.isDownloading(model.id) ? nil : ("Don’t show this again", { store.dismissLanguageModelOffer() })
     }
 }
 
@@ -56,10 +39,10 @@ struct LanguageModelMissing: View {
     @Environment(Store.self) private var store
 
     var body: some View {
-        Text(CoreCopy.languageModelWithout).muted().lineSpacing(Space.bar).fixedSize(horizontal: false, vertical: true)
+        Text(CoreCopy.languageModelWithout).muted().fixedSize(horizontal: false, vertical: true)
         if let model = store.missingLanguageModel {
-            LanguageModelDownload(model: model)
-            ModelDownloadStatus(model: model, bottom: 0)
+            ModelDownloadButton(model: model, title: "Download \(model.size)").fixedSize()
+            ModelDownloadStatus(model: model)
         }
     }
 }

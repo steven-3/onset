@@ -51,7 +51,7 @@ struct MenuPopover: View {
                 VStack(alignment: .leading, spacing: Space.row) {
                     Text("Dictation is paused").font(Type.blocker)
                     Text("Resume to use your shortcut.").foregroundStyle(Onset.secondary)
-                    Button("Resume dictation") { store.togglePause() }.action(height: LayoutSize.primary)
+                    Button("Resume dictation") { store.togglePause() }.buttonStyle(.main)
                 }.frame(maxWidth: .infinity, minHeight: MenuLayout.blocker, alignment: .leading)
             } else if missing != nil || store.status == .noModel {
                 blocked
@@ -95,9 +95,9 @@ struct MenuPopover: View {
             }
             Spacer()
             if listening {
-                Circle().fill(Onset.accent).frame(width: LayoutSize.dot, height: LayoutSize.dot).accessibilityHidden(true)
+                StatusDot(color: Onset.recording)
             }
-            Text(store.availability).font(Type.body).foregroundStyle(listening ? Onset.accent : Onset.muted)
+            Text(store.availability).font(Type.body).foregroundStyle(listening ? Onset.text : Onset.muted)
         }.frame(height: MenuLayout.header)
     }
 
@@ -117,12 +117,12 @@ struct MenuPopover: View {
             HStack {
                 if let missing {
                     Button(store.permissionAction(missing)) { Task { await store.request(missing) } }
-                        .action(height: LayoutSize.primary)
+                        .buttonStyle(.main)
                 } else {
-                    Button("Choose model") { store.modelKind = .speech; open(.models) }.action(height: LayoutSize.primary)
+                    Button("Choose model") { store.modelKind = .speech; open(.models) }.buttonStyle(.main)
                 }
                 Spacer()
-                Button("Open setup", action: setup).buttonStyle(QuietButton())
+                Button("Open setup", action: setup).buttonStyle(.quiet)
             }.padding(.top, Space.small)
         }.frame(maxWidth: .infinity, minHeight: MenuLayout.blocker, alignment: .leading)
     }
@@ -143,7 +143,7 @@ struct MenuPopover: View {
         Text(store.settings.paste.pasteAtCursor ? "to talk" : "to copy").font(Type.label.weight(.medium)).foregroundStyle(Onset.secondary)
     }
     @ViewBuilder private var lock: some View {
-        if store.handsFree.wrappedValue { Label("Double-tap to lock", systemImage: "lock").font(Type.small).muted() }
+        if store.handsFree.wrappedValue { Label("Double-tap to lock", systemImage: "lock").font(Type.body).muted() }
     }
 
     func modes(_ store: Store, at position: CGFloat? = nil) -> some View {
@@ -159,14 +159,14 @@ struct MenuPopover: View {
                             .foregroundStyle(active ? Onset.text : Onset.secondary).oneLine(item.name)
                             .frame(width: widths[index], height: Space.page)
                             .contentShape(Rectangle())
-                    }.buttonStyle(QuietButton()).accessibilityAddTraits(active ? .isSelected : [])
+                    }.buttonStyle(.bare).accessibilityAddTraits(active ? .isSelected : [])
                 }
             } else {
                 Button { open(.modes) } label: {
                     Text(store.currentMode).oneLine(store.currentMode).fontWeight(.medium).foregroundStyle(Onset.text)
                         .padding(.horizontal, Space.inset).frame(maxWidth: .infinity, minHeight: Space.page, alignment: .leading)
-                        .selectionFill(true)
-                }.buttonStyle(QuietButton()).accessibilityAddTraits(.isSelected)
+                        .background(Onset.segment, in: .rect(cornerRadius: Radius.segment))
+                }.buttonStyle(.bare).accessibilityAddTraits(.isSelected)
             }
             Spacer(minLength: 0)
             popoverMenu("All modes", value: store.currentMode, identifier: "mode") {
@@ -181,7 +181,7 @@ struct MenuPopover: View {
                 ModeHighlight(widths: widths, index: position ?? CGFloat(selected))
             }
         }.motion(selected)
-            .padding(.horizontal, Space.unit).frame(height: Space.setup).card(Radius.sample)
+            .padding(.horizontal, Space.unit).frame(height: Space.setup).groove()
     }
 
     private var selectors: some View {
@@ -210,12 +210,12 @@ struct MenuPopover: View {
                 if store.settings.history.enabled {
                     Button { open(.history) } label: {
                         HStack(spacing: Space.tight) { Text("History"); Image(systemName: "chevron.right") }
-                            .frame(minHeight: LayoutSize.target)
-                    }.buttonStyle(QuietButton()).keyboardShortcut(.return, modifiers: [])
+                            .foregroundStyle(Onset.secondary).frame(minHeight: LayoutSize.target)
+                    }.buttonStyle(.bare).keyboardShortcut(.return, modifiers: [])
                 } else {
-                    Button("Privacy & storage") { store.tab = .privacy; open(.settings) }.link()
+                    Button("Privacy settings") { store.tab = .privacy; open(.settings) }.buttonStyle(.textLink)
                 }
-            }.font(Type.small.weight(.medium)).frame(height: Space.setup)
+            }.font(Type.control).frame(height: Space.setup)
             if store.settings.history.enabled && store.history.isEmpty {
                 Text(store.settings.paste.pasteAtCursor ? CoreCopy.historyEmptyPaste : CoreCopy.historyEmptyCopy)
                     .foregroundStyle(Onset.muted).frame(maxWidth: .infinity, minHeight: LayoutSize.target, alignment: .leading)
@@ -231,10 +231,10 @@ struct MenuPopover: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             HistoryMark(status: entry.status).labelStyle(.iconOnly)
                             Text(entry.date, format: sameMinute ? .dateTime.hour().minute().second() : .dateTime.hour().minute())
-                                .font(Type.small).muted().fixedSize()
-                            Image(systemName: entry.keptFromPasswordField ? "chevron.right" : "doc.on.doc").muted().frame(width: Space.row)
+                                .font(Type.body).muted().fixedSize()
+                            Image(systemName: entry.keptFromPasswordField ? "chevron.right" : "square.on.square").muted().frame(width: Space.row)
                         }.frame(height: MenuLayout.recent).contentShape(Rectangle())
-                    }.buttonStyle(QuietButton())
+                    }.buttonStyle(.bare)
                         .accessibilityLabel(entry.recentAccessibilityLabel(time: entry.date.formatted()))
                         .help(entry.recentHelp)
                 }
@@ -248,9 +248,9 @@ struct MenuPopover: View {
             VStack(alignment: .leading, spacing: Space.optical) {
                 if case .ready(let update) = store.updateState {
                     Text("Update ready").font(Type.body.weight(.semibold))
-                    Text(update.version).font(Type.small).muted().oneLine(update.version)
+                    Text(update.version).font(Type.body).muted().oneLine(update.version)
                 } else {
-                    Text(store.updateState.line).font(Type.small).foregroundStyle(Onset.secondary)
+                    Text(store.updateState.line).font(Type.body).foregroundStyle(Onset.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -258,29 +258,29 @@ struct MenuPopover: View {
             UpdateActions()
         }
         .padding(.horizontal, Space.inset).padding(.vertical, Space.small)
-        .card(Radius.row)
+        .card()
         .padding(.bottom, Space.small)
     }
 
     private var utilities: some View {
-        HStack(spacing: Space.section) {
+        HStack(spacing: 0) {
             Button("Settings…", systemImage: "gearshape") { open(.settings) }.keyboardShortcut(",")
             Spacer()
             Button(store.paused ? "Resume" : "Pause", systemImage: store.paused ? "play" : "pause") { store.togglePause() }
                 .disabled(!store.paused && (!store.ready || store.microphones.isEmpty || store.activeModel == nil))
             Button("Quit", systemImage: "power") { NSApp.terminate(nil) }.keyboardShortcut("q")
-        }.font(Type.body.weight(.medium)).buttonStyle(QuietButton()).frame(height: MenuLayout.footer)
+        }.buttonStyle(.quiet).padding(.horizontal, -Space.gap).frame(height: MenuLayout.footer)
             .overlay(alignment: .top) { Rule() }
     }
 
-    private var chevron: some View { Image(systemName: "chevron.down").font(Type.small).muted().accessibilityHidden(true) }
+    private var chevron: some View { Image(systemName: "chevron.down").font(Type.body).muted().accessibilityHidden(true) }
 
     private func popoverMenu<Items: View, Label: View>(_ title: String, value: String = "",
                                                       identifier: String? = nil,
                                                       @ViewBuilder items: @escaping () -> Items,
                                                       @ViewBuilder label: () -> Label) -> some View {
         // A menu builds a picker's rows as toggles, and the app's switch style draws no label.
-        Menu(content: items, label: label).menuStyle(.button).buttonStyle(QuietButton()).menuIndicator(.hidden)
+        Menu(content: items, label: label).menuStyle(.button).buttonStyle(.bare).menuIndicator(.hidden)
             .accessibilityRepresentation {
                 if let identifier {
                     Menu(title, content: items).accessibilityValue(value).accessibilityIdentifier(identifier)
@@ -312,7 +312,7 @@ struct ModeHighlight: View {
         let end = min(start + 1, widths.count - 1)
         let width = widths[start] + (widths[end] - widths[start]) * fraction
         let x = widths.prefix(start).reduce(0, +) + CGFloat(start) * Space.unit
-        RoundedRectangle(cornerRadius: Radius.row).fill(Onset.selection)
+        RoundedRectangle(cornerRadius: Radius.segment).fill(Onset.segment)
             .frame(width: width, height: Space.page)
             .offset(x: x + (widths[start] + Space.unit) * fraction)
             .allowsHitTesting(false)

@@ -26,17 +26,17 @@ extension Application {
         guard let root = window?.attachedSheet ?? window ?? popover?.contentViewController?.view.window,
               let host = root.contentView else { throw Failure(detail: "Missing window for " + label) }
         let points: [String: CGPoint] = [
-            "History": CGPoint(x: 80, y: 140),
-            "Modes": CGPoint(x: 80, y: 178), "Vocabulary": CGPoint(x: 80, y: 216),
-            "Models": CGPoint(x: 80, y: 292), "Providers": CGPoint(x: 80, y: 330),
-            "Settings": CGPoint(x: 80, y: 552), "Record shortcut": CGPoint(x: window?.title == "Onset" ? 805 : 558, y: window?.title == "Onset" ? 211 : 222),
-            "Cancel": CGPoint(x: 254, y: 288), "Get started": CGPoint(x: 579, y: 520),
+            "History": CGPoint(x: 80, y: 121),
+            "Modes": CGPoint(x: 80, y: 157), "Vocabulary": CGPoint(x: 80, y: 193),
+            "Models": CGPoint(x: 80, y: 229),
+            "Settings": CGPoint(x: 80, y: 265), "Record shortcut": CGPoint(x: window?.title == "Onset" ? 924 : 578, y: window?.title == "Onset" ? 147 : 222),
+            "Cancel": CGPoint(x: 280, y: 259), "Get started": CGPoint(x: 579, y: 520),
             "Allow microphone": CGPoint(x: 563, y: 243), "Open System Settings": CGPoint(x: 541, y: 318),
             "Continue": CGPoint(x: 587, y: 521), "Download 528 MB": CGPoint(x: 574, y: 521),
             "Finish setup": CGPoint(x: 583, y: 521), "Try again": CGPoint(x: 588, y: 521),
-            "Add word": CGPoint(x: 578, y: 423), "Preferred spelling": CGPoint(x: 128, y: 114),
-            "Heard as": CGPoint(x: 128, y: 194), "Save word": CGPoint(x: host.bounds.width - 66, y: host.bounds.height - 40),
-            "Save shortcut": CGPoint(x: 361, y: 288)
+            "Add a word": CGPoint(x: 626, y: 412), "Preferred spelling": CGPoint(x: 128, y: 106),
+            "Heard as": CGPoint(x: 128, y: 178), "Save word": CGPoint(x: host.bounds.width - 66, y: host.bounds.height - 40),
+            "Save shortcut": CGPoint(x: 377, y: 259)
         ]
         let bounds = host.bounds
         let audit = URL(filePath: ".audit", directoryHint: .isDirectory)

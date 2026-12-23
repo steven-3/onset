@@ -2,7 +2,7 @@
 
 ## Native render coverage
 
-Follow [SHELL.md](SHELL.md) to generate the screen captures under `apps/macos/.audit/scenarios-v4`. The renderer uses the app’s SwiftUI views and AppKit recording bar. It captures an offscreen window in light and dark appearances at 1× in sRGB. macOS supplies the title bar, traffic lights, and panel shadow in a live window.
+Follow [SHELL.md](SHELL.md) to generate the screen captures under `apps/macos/.audit/scenarios-v4`. The renderer uses the app’s SwiftUI views and AppKit recording bar. It captures an offscreen window in light and dark appearances at 1× in sRGB. The pictures draw the window buttons. macOS supplies them, the title bar and the shadow in a live window.
 
 | Capture | What to check |
 |---|---|
@@ -10,12 +10,12 @@ Follow [SHELL.md](SHELL.md) to generate the screen captures under `apps/macos/.a
 | `worst/menu` | Long names and transcripts keep the beginning of the text. Times distinguish similar previews. Hover to read the full text. |
 | `fresh/menu` and `microphone/menu` | First use asks for the microphone. A denial directs the user to System Settings. Pause is disabled until Onset can record. |
 | `typical/pills` and `engine/error` | Both recording modes have Cancel, a waveform, a timer, and Stop. Processing and delivery each show one message. An error stays at the same height. Hover or use the accessibility label for the full message. |
-| `typical/history` | Each day groups transcripts by time. Expand an entry to see its actions, recording duration, and measured delivery time when available. |
-| `typical/general`, `compact-general`, `compact-privacy` and `compact-settings` | Settings uses the same neutral selection fill as the sidebar. At 824 × 564, check the sound switch, unload timer and both footers. |
+| `typical/history` | A card for each day. The open row has its actions. What you said adds the speech as heard, the recording duration, and the measured delivery time when available. |
+| `typical/general`, `compact-general`, `compact-privacy` and `compact-settings` | Groups of rows in cards, with the three tabs beside the title. At 924 × 564, check the sound switch, unload timer and both footers. |
 | `fresh/setup-welcome` and `fresh/setup-access` | The welcome screen offers both delivery choices. The next screen aligns the two permission icons and gives one instruction for the current permission. |
 | `downloading`, `failed`, and `rejected` | Check download progress, retry controls, and the provider’s error message. |
 
-The windows use warm charcoal and off-white. The muted violet marks primary actions and active recording. A high-contrast neutral outline marks keyboard focus. Disabled controls fade. The shortcut cap uses monospaced system type. Pitch and the status templates come from the two SVG masters in `Artwork`.
+[DESIGN.md](../../design/DESIGN.md) says how it should look, and `v3-components` and `v3-parts` among the snapshots show every control and part. Pitch and the status templates come from the two SVG masters in `Artwork`.
 
 ## Data behind the captures
 

@@ -20,9 +20,9 @@ Choose **Paste at cursor** or **Clipboard only** on the first setup screen. Then
 
 The bundle identifier is `app.onset.mac`. Settings, vocabulary, history and models default to `~/Library/Application Support/Onset`. Onset leaves previous installations alone. The new bundle can require new permission grants. An explicit `INFLECT_HOME` isolates data and skips setup persistence and login registration. `INFLECT_MODELS_DIR` overrides model storage independently.
 
-Hold Right Option and speak, then release to insert. Double-tap for hands-free use. Click the square on the right of the recording bar to finish. Click the cross on the left or press Esc to cancel. Open the menu bar item to switch modes, choose a device, or copy recent text. Pause is available when Onset can record. Command-1 through Command-5 navigate the workspace. Command-comma opens Settings. Smart formatting in Settings, off by default, writes spoken lists, numbers, quotes and spelled-out words the way they were meant. The recording bar shows the words as heard, so a list appears only in the inserted text. In History, use Copy on any row, including cancelled dictations and ones marked Not pasted. If a password field was focused, Recent hides the words and opens History. Choose Show hidden words to reveal them. Expand a row to inspect raw speech or fix a word. Fix a word teaches a spelling without changing the saved transcript. More provides deletion and Clear history. The automatic spelling suggestion is available in the demo only. The live observer has no suggestion event.
+Hold Right Option and speak, then release to insert. Double-tap for hands-free use. Click the square on the right of the recording bar to finish. Click the cross on the left or press Esc to cancel. Open the menu bar item to switch modes, choose a device, or copy recent text. Pause is available when Onset can record. Command-1 through Command-4 open the first four pages. Command-comma opens Settings. The sidebar shrinks to symbols in a window narrower than 1040 points and with View > Hide Sidebar. Smart formatting in Settings, off by default, writes spoken lists, numbers, quotes and spelled-out words the way they were meant. The recording bar shows the words as heard, so a list appears only in the inserted text. In History, point at a row and click the copy symbol that takes the place of the time, or click the row to open it. The open row has Copy, Fix a word and What you said, which shows the speech as heard. This works for cancelled dictations and ones marked Not pasted too. If a password field was focused, Recent hides the words and opens History. Choose Show hidden words to reveal them. Fix a word teaches a spelling without changing the saved transcript. More, or a right click on any row, provides deletion and Clear history. The automatic spelling suggestion is available in the demo only. The live observer has no suggestion event.
 
-The built-in provider picks a recommended installed model unless you select one. Set each rewrite mode’s provider in Models → Language. Provider keys use the core’s secret store. Save changes before testing a connection. Remote rewrite modes send transcript text to the chosen provider. Speech recognition stays on this Mac.
+The built-in provider picks a recommended installed model unless you select one. Set each rewrite mode’s provider in Models → Language, and connect a service there with Set up. Provider keys use the core’s secret store. Save changes before testing a connection. Remote rewrite modes send transcript text to the chosen provider. Speech recognition stays on this Mac.
 
 **Play sounds when recording starts and stops** is on by default in Settings. A rising tone plays after the first microphone sample. A falling tone plays when you stop or cancel. Changes apply at the next sound, even during a recording. If the switch is on and Onset is silent, check the sound effects output, alert volume and interface sound effects in **System Settings > Sound**.
 
@@ -40,7 +40,7 @@ macOS ignores a request for focus from a process that Launch Services did not st
 
 Speech and language model workers start only when needed.
 
-Onset uses the macOS system font. Shortcut key caps use the system monospaced font. The Dock, menu, in-app and README artwork come from the two Pitch masters. To regenerate them on macOS with librsvg and iconutil, run
+Onset uses the macOS system font. The Dock, menu, in-app and README artwork come from the two Pitch masters. To regenerate them on macOS with librsvg and iconutil, run
 
 ```sh
 python3 apps/macos/Artwork/generate.py apps/macos/Artwork/pitch.svg apps/macos/Artwork/pitch-16.svg
@@ -105,10 +105,10 @@ The build wrapper changes into `apps/macos`. The native renderer uses the Rust c
 | typical | Installed models, populated lists, search, compact workspace, setup trial, listening, paused, clipboard-only and disabled history |
 | worst | Mixed scripts, emoji, long selectors, a multi-modifier shortcut and 1,000 history entries |
 | no-model | Access granted without a speech model |
-| no-language-model | Prompt and Professional without a language model: the offer in the menu and History, the Built-in pane, its download and a failed one |
+| no-language-model | Prompt and Professional without a language model: the offer in the menu and History, the language half of Models, its download and a failed one |
 | downloading, failed | Progress, disk space recovery and retry |
 | microphone, accessibility, input-monitoring | Each denied permission and its recovery instructions |
-| rejected | Saved provider with a rejected key |
+| rejected | Saved service with a rejected key |
 | engine | Disconnected input with a short message and full error available on hover |
 
 See [PARITY.md](PARITY.md) for the native screen checklist. If you have earlier native captures, compare matching files at their original size with ImageMagick 7. The snapshot filenames keep their original prefix for this script.

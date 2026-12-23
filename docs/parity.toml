@@ -135,7 +135,7 @@ ios = { status = "partial", note = "Apple's on-device recognizer (`AppleRecogniz
 id = "rewrite-modes"
 group = "dictation"
 title = "Rewrite modes with the built-in language model. A Prompt rewrite that is wrong in one sentence still gives its other sentences"
-mac = { status = "done", note = "never downloaded by itself. While none is installed and the selected mode or an app style that is on wants it, History and the menu offer it in one line with its size, progress, cancel and retry, which can be dismissed for good. Providers says what the model does, that it is not installed and what happens meanwhile. Modes marks the modes that need it", checked = "Benchmarks (`scripts/hillclimb`), Prompt rewrite tests (`prompt_cleanup_tests.rs`, `engine_runtime.rs`) and the style sets through the real model. Behavior check (`apps/macos/Checks/Behavior.swift`): the offer, both pages and the mode editor without a model, during a download and with one, against a faked engine. Pictures of both states. The download itself from these places: unchecked" }
+mac = { status = "done", note = "never downloaded by itself. While none is installed and the selected mode or an app style that is on wants it, History and the menu offer it in one line with its size, progress, cancel and retry, which can be dismissed for good. Models says what the model does, that it is not installed and what happens meanwhile. Modes marks the modes that need it", checked = "Benchmarks (`scripts/hillclimb`), Prompt rewrite tests (`prompt_cleanup_tests.rs`, `engine_runtime.rs`) and the style sets through the real model. Behavior check (`apps/macos/Checks/Behavior.swift`): the offer, both pages and the mode editor without a model, during a download and with one, against a faked engine. Pictures of both states. The download itself from these places: unchecked" }
 windows = { status = "partial", note = "the helper loads and answers under Wine. Not run through the app. The part-used Prompt rewrite is shared code, not run on Windows", checked = "Wine step 5" }
 ios = { status = "partial", note = "Professional and Prompt use the shared rules, then Apple's on-device model where the iPhone has it. Its answer has two seconds and has to pass the shared checks, or the rules' text stays", checked = "Rust tests (`inflect-mobile`) and tests on the Mac (`CleanerTests.swift`), with a made-up model" }
 
@@ -188,7 +188,7 @@ ios = { status = "partial", note = "Keep as spoken, in the bar while a rewrite r
 id = "cloud-rewrite"
 group = "dictation"
 title = "Rewrite with a cloud provider and an API key"
-mac = { status = "done", note = "", checked = "Wire tests (`inflect-llm/tests/*_wire.rs`)" }
+mac = { status = "done", note = "Models lists the connected services, and each opens a sheet for its key", checked = "Wire tests (`inflect-llm/tests/*_wire.rs`)" }
 windows = { status = "partial", note = "keys go to Windows Credential Manager. No screen to enter one", checked = "Unit tests" }
 ios = { status = "not-started", note = ". Not planned for the first version", checked = "" }
 
@@ -274,7 +274,7 @@ id = "keep-history"
 group = "delivery"
 title = "Keep every dictation in History, delivered or not"
 settings = ["history.enabled"]
-mac = { status = "done", note = "delivered, not pasted, refused for a password field, and cancelled (a cancelled dictation is transcribed afterwards). A dictation that fails is transcribed afterwards too and shows as not pasted: the speech helper times out or dies, the model does not load, or the microphone goes away. A recording that makes the helper fail three times is given up. No limit by default. Every Onset process on the machine shares one History. Each entry keeps how its language model rewrite went, shown under Show raw", checked = "Engine tests (`inflect-engine/tests/stores.rs`, `engine_runtime.rs`), two-process tests (`history_processes.rs`), the live dictation check (History data) and the behavior check. Failed dictations: engine tests with a fake helper and microphone only, not the Mac app" }
+mac = { status = "done", note = "delivered, not pasted, refused for a password field, and cancelled (a cancelled dictation is transcribed afterwards). A dictation that fails is transcribed afterwards too and shows as not pasted: the speech helper times out or dies, the model does not load, or the microphone goes away. A recording that makes the helper fail three times is given up. No limit by default. Every Onset process on the machine shares one History. Each entry keeps how its language model rewrite went, shown under What you said", checked = "Engine tests (`inflect-engine/tests/stores.rs`, `engine_runtime.rs`), two-process tests (`history_processes.rs`), the live dictation check (History data) and the behavior check. Failed dictations: engine tests with a fake helper and microphone only, not the Mac app" }
 windows = { status = "partial", note = "the shared engine keeps History in `%LOCALAPPDATA%\\Onset\\history.jsonl`, failed dictations included. The tray menu shows the two newest entries. How a rewrite went is kept and not shown. \"Save history\" in its Settings. No History window", checked = "Under Wine, step 6c reads the two newest back through the tray menu after Onset.exe saves them, and one another process appended. Step 6e ends the speech helper while it finishes a dictation: nothing is pasted, the words show in the tray menu as \"Not pasted\", and the next dictation pastes. The engine's own History tests pass as Windows programs under Wine (step 7)" }
 ios = { status = "partial", note = "one file per dictation in the folder the app and the keyboard share, with or without delivery (`Dictations.swift`)", checked = "Tests on the Mac: `LibraryTests.swift`, `BarWordsSafeTests.swift`" }
 
@@ -283,7 +283,7 @@ id = "history-retention"
 group = "delivery"
 title = "History retention window (`history.retention_days`)"
 settings = ["history.retention_days"]
-mac = { status = "done", note = "Settings > Privacy & storage > Keep dictations for (Don’t save, 1/7/30/90 days, Forever)", checked = "Engine store tests (`inflect-engine/tests/stores.rs`) and Settings coverage check (`apps/macos/Checks/Behavior.swift`)" }
+mac = { status = "done", note = "Settings > Privacy > Keep dictations for (Don’t save, 1/7/30/90 days, Forever)", checked = "Engine store tests (`inflect-engine/tests/stores.rs`) and Settings coverage check (`apps/macos/Checks/Behavior.swift`)" }
 windows = { status = "partial", note = "the shared engine applies it. \"Keep dictations for\" in the tray menu's Settings: 1, 7, 30 or 90 days, or Forever. A shorter choice removes older dictations at once, as on the Mac", checked = "Engine tests as Windows programs under Wine (step 7): `words_past_the_retention_period_leave_the_disk_when_onset_starts`, `words_a_retention_period_hid_do_not_come_back_when_it_is_lifted`" }
 ios = { status = "partial", note = "the app applies it when it opens or comes back", checked = "Tests on the Mac: `LibraryTests.swift`" }
 
@@ -326,7 +326,7 @@ ios = { status = "not-applicable", note = "an iPhone has no menu bar", checked =
 id = "app-menus"
 group = "ui"
 title = "The window as a normal app: menus, Dock or taskbar icon, focus"
-mac = { status = "done", note = "one process has the Dock icon, the window and the full menu bar: Onset, File, Edit, View, Window and Help. Closing the window gives focus and the caret back to the app before it. The process starts over in place 60 s after its last window closes, which drops what the window loaded and keeps the Dock icon. If it crashes it is started again. The scroll bar has its own space beside the page and covers no control. No \"Copy diagnostics\" item: the app has no such feature yet", checked = "Focus check (`apps/macos/Checks/focus.sh`: Dock icon, menu bar, focus and caret, fresh start, crash, one quit, silent login). Walkthrough (`--verify-demo --demo --keyboard`: every menu, its items, what is enabled, that an open menu stays open, minimize and reopen). Behavior check (scroll bar on every page, floating and always shown). A real click in the Dock and a real Command-Tab: unchecked" }
+mac = { status = "done", note = "one process has the Dock icon, the window and the full menu bar: Onset, File, Edit, View, Window and Help. The sidebar has the five pages, and at the bottom the state and the shortcut. In a window narrower than 1040, or with View > Hide Sidebar, it shrinks to symbols. Closing the window gives focus and the caret back to the app before it. The process starts over in place 60 s after its last window closes, which drops what the window loaded and keeps the Dock icon. If it crashes it is started again. The scroll bar has its own space beside the page and covers no control. No \"Copy diagnostics\" item: the app has no such feature yet", checked = "Focus check (`apps/macos/Checks/focus.sh`: Dock icon, menu bar, focus and caret, fresh start, crash, one quit, silent login). Walkthrough (`--verify-demo --demo --keyboard`: every menu, its items, what is enabled, that an open menu stays open, minimize and reopen). Behavior check (scroll bar on every page, floating and always shown). A real click in the Dock and a real Command-Tab: unchecked" }
 windows = { status = "not-started", note = ". There is no window yet, so there is nothing to give a menu to", checked = "" }
 ios = { status = "not-applicable", note = "an iPhone app has no menu bar", checked = "" }
 
@@ -342,7 +342,7 @@ ios = { status = "not-applicable", note = "it guards a shortcut, and there is no
 id = "history-window"
 group = "ui"
 title = "History window"
-mac = { status = "done", note = "", checked = "Live dictation check (History data). Behavior check: paging, a dictation saved while a row is open, deleting a search hit, pictures of the page. The open window: unchecked" }
+mac = { status = "done", note = "a card for each day. A row has the icon of the app the words went to, the words, the app and mode, and the time. The open row has Copy, Fix a word and What you said", checked = "Live dictation check (History data). Behavior check: paging, a dictation saved while a row is open, deleting a search hit, pictures of the page. The open window: unchecked" }
 windows = { status = "not-started", note = "", checked = "" }
 ios = { status = "partial", note = "the History tab, with search, Copy, Original and Fix a word", checked = "Tests on the Mac: `LibraryTests.swift`, and drawings made on the Mac" }
 
@@ -350,7 +350,7 @@ ios = { status = "partial", note = "the History tab, with search, Copy, Original
 id = "settings-window"
 group = "ui"
 title = "Settings window"
-mac = { status = "done", note = "", checked = "unchecked" }
+mac = { status = "done", note = "General, Privacy and About, in groups", checked = "unchecked" }
 windows = { status = "partial", note = "no window. A Settings submenu in the tray menu, built from the shared setting list (`settings_schema.rs`), so a new setting shows up in it by itself: check items, and submenus for choices, microphones, speech models, days and minutes. The shortcut is shown and cannot be changed there. App style rules, vocabulary and cloud providers: `inflect` or the settings file. Settings cannot be changed during a dictation. Help lines are not shown", checked = "Settings menu tests (`settings_menu.rs`), and Wine step 6c changes three settings in it and reads each back from `settings.json`. Wine step 2 for `inflect config`" }
 ios = { status = "partial", note = "the names and help lines come from the shared list (`setting_labels` in `inflect-mobile`), worded for an iPhone", checked = "Rust tests (`inflect-core`, `inflect-mobile`), and drawings made on the Mac" }
 
@@ -454,7 +454,7 @@ id = "warm-unload-idle"
 group = "running"
 title = "Unload speech model when idle (`warm.unload_after_idle_secs`)"
 settings = ["warm.unload_after_idle_secs"]
-mac = { status = "done", note = "Settings > Privacy & storage > Memory (Keep loaded or unload after 1/5/10/30 minutes)", checked = "Engine idle-unload tests (`engine_runtime.rs`) and Settings coverage check (`apps/macos/Checks/Behavior.swift`)" }
+mac = { status = "done", note = "Settings > Privacy > Memory (Keep loaded or unload after 1/5/10/30 minutes)", checked = "Engine idle-unload tests (`engine_runtime.rs`) and Settings coverage check (`apps/macos/Checks/Behavior.swift`)" }
 windows = { status = "partial", note = "the shared engine applies it. In the tray menu's Settings: 1, 5, 10 or 30 minutes, or keep it loaded", checked = "Engine tests as Windows programs under Wine (step 7), with a fake speech engine: `idle_unload_unloads_model_after_configured_period`. Wine step 6c chooses 10 minutes in the menu, reads it back from `settings.json` and takes `06c-tray-menu-settings.png` with the mark on it. The unload itself: not run with the real helper" }
 ios = { status = "not-applicable", note = "the recognizer is Apple's", checked = "" }
 

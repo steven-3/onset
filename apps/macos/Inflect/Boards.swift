@@ -46,11 +46,7 @@ extension SnapshotRenderer {
         }
         for section in SectionName.allCases {
             normal.section = section
-            let paired = section != .providers && section != .settings
-            let name = section.rawValue.lowercased() + (paired ? "" : "-dark")
-            try board(name, 1008, 712, store: normal, paired: paired) {
-                Workspace().frame(width: LayoutSize.window.width, height: LayoutSize.window.height).windowSurface()
-            }
+            try board(section.rawValue.lowercased(), 1200, 820, store: normal) { Workspace().windowProof() }
         }
         let steps: [(String, SetupStep, Scenario)] = [
             ("1-welcome", .welcome, .fresh), ("2a-microphone", .access, .fresh),
@@ -64,7 +60,8 @@ extension SnapshotRenderer {
                 Setup(step: step, text: store.lastEntry?.finalText ?? "", finish: {}).windowSurface()
             }
         }
-        try board("components", 1344, 1052, store: fixtures.store(.downloading)) { ControlExamples() }
+        try board("components", 1440, 820, store: fixtures.store(.downloading)) { ControlExamples() }
+        try board("parts", 1440, 860, store: normal) { PartExamples() }
         // Compare the final identity with each proposal in its original presentation frame.
         for (name, height) in [("explore", 824), ("pitch", 804),
                                ("round2", 920), ("round3", 956)] {
@@ -107,16 +104,16 @@ struct StripExamples: View {
         ]
         if annotated {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Onset recording bar").captionLabel()
+                Text("Onset recording bar").groupName()
                 HStack {
                     Text("Dictation feedback").font(Type.page)
                     Spacer()
-                    Text("Up to 544 × 64 pt below the menu bar").font(Type.small).foregroundStyle(Onset.secondary)
+                    Text("Up to 544 × 64 pt below the menu bar").font(Type.body).foregroundStyle(Onset.secondary)
                 }.frame(height: ProofSize.stripHeader)
                 ForEach(examples.indices, id: \.self) { i in
                     let example = examples[i]
                     HStack(spacing: 0) {
-                        Text(String(format: "%02d", i + 1)).font(Type.small).muted().frame(width: ProofSize.index, alignment: .leading)
+                        Text(String(format: "%02d", i + 1)).font(Type.body).muted().frame(width: ProofSize.index, alignment: .leading)
                         Text(example.0).font(Type.label.weight(.medium)).frame(width: ProofSize.label, alignment: .leading)
                         PillExample(state: example.1, sample: sample).fixedSize()
                         Spacer()
@@ -141,14 +138,30 @@ struct StripExamples: View {
 }
 
 
+extension View {
+    /// The window as macOS draws it, for a picture.
+    func windowProof(_ size: CGSize = LayoutSize.window) -> some View {
+        frame(width: size.width, height: size.height)
+            .overlay(alignment: .topLeading) {
+                HStack(spacing: ProofSize.windowButtonGap) {
+                    ForEach([Onset.close, Onset.minimize, Onset.zoom], id: \.self) { color in
+                        Circle().fill(color).frame(width: ProofSize.windowButton, height: ProofSize.windowButton)
+                    }
+                }.padding(ProofSize.windowButtons)
+            }
+            .windowSurface()
+            .overlay(RoundedRectangle(cornerRadius: Radius.window).strokeBorder(Onset.edge))
+    }
+}
+
+/// Every control in every state.
 private struct ControlExamples: View {
     @Environment(Store.self) private var store
-    @Environment(\.colorScheme) private var appearance
-    private enum Segment: String, CaseIterable { case casual = "Casual", clean = "Clean" }
+    private enum Segment: String, CaseIterable { case cursor = "At the cursor", clipboard = "Copy" }
 
     private func row(_ title: String, @ViewBuilder content: @escaping (Interaction) -> some View) -> some View {
         HStack(spacing: 0) {
-            Text(title).font(Type.label.weight(.medium)).foregroundStyle(Onset.secondary).frame(width: ProofSize.rowName, alignment: .leading)
+            Text(title).font(Type.label).frame(width: ProofSize.rowName, alignment: .leading)
             ForEach(Interaction.allCases, id: \.self) { state in
                 content(state).disabled(state == .disabled).environment(\.previewInteraction, state)
                     .frame(width: ProofSize.column, alignment: .leading)
@@ -158,80 +171,95 @@ private struct ControlExamples: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Onset controls").captionLabel()
-            HStack {
-                Text("Components and states").font(Type.page)
-                Spacer()
-                Text(appearance == .dark ? "Charcoal" : "Off-white").font(Type.small).muted()
-            }.frame(height: ProofSize.heading).overlay(alignment: .bottom) { Rule() }
+            PageHeader("Controls")
             HStack(spacing: 0) {
                 ForEach(Interaction.allCases, id: \.self) { state in
-                    Text(state.rawValue).captionLabel().frame(width: ProofSize.column, alignment: .leading)
+                    Text(state.rawValue).groupName().frame(width: ProofSize.column, alignment: .leading)
                 }
             }.padding(.leading, ProofSize.rowName).frame(height: ProofSize.controlHeader)
-            row("Primary button") { _ in Button {} label: { Text("Save changes").frame(width: ProofSize.button) }.action() }
-            row("Secondary") { _ in Button {} label: { Label("Download", systemImage: "arrow.down").frame(width: ProofSize.button) } }
-            row("Toggle") { state in
-                HStack(spacing: Space.gap) {
-                    Toggle("Enable", isOn: .constant(state == .active))
-                    Text(state == .disabled ? "Unavailable" : state == .active ? "On" : "Off")
-                        .foregroundStyle(state == .disabled ? Onset.muted : Onset.secondary)
-                }
+            row("Main button") { _ in Button("Copy", systemImage: "square.on.square") {}.buttonStyle(.main) }
+            row("Other button") { _ in Button("Fix a word", systemImage: "pencil") {} }
+            row("Delete") { _ in Button("Delete word", role: .destructive) {} }
+            row("Quiet button") { _ in Button("Manage storage") {}.buttonStyle(.quiet) }
+            row("Symbol") { _ in Button("Edit", systemImage: "pencil") {}.buttonStyle(.icon) }
+            row("Link") { _ in Button("Open Releases ↗") {}.buttonStyle(.textLink) }
+            row("Menu button") { _ in
+                MenuButton("Microphone", value: "Studio Microphone") { Text("Studio Microphone") }.fixedSize()
             }
-            row("Input") { state in
-                SearchField(title: "Find a word", query: .constant(state == .active ? "SwiftUI" : ""), width: ProofSize.field)
+            row("Switch") { state in Toggle("Play sounds", isOn: .constant(state == .active || state == .focus)) }
+            row("Segmented control") { state in
+                Segments(items: Segment.allCases, selection: .constant(state == .active ? .clipboard : .cursor), label: "Put the text")
             }
-            row("Segmented") { state in
-                Segments(items: Segment.allCases, selection: .constant(state == .active ? .clean : .casual), label: "Mode")
-                    .frame(width: ProofSize.field)
+            row("Field") { state in
+                LineField("Name", text: .constant(state == .active ? "SwiftUI" : ""), example: "https://huggingface.co/…").frame(width: LayoutSize.search)
             }
-            row("List row") { state in
-                Button {} label: {
-                    Label("History", systemImage: SectionName.history.symbol)
-                        .fontWeight(state == .active ? .semibold : .regular)
-                        .padding(.leading, Space.gap).frame(width: ProofSize.field, height: LayoutSize.primary, alignment: .leading)
-                        .selectionFill(state == .active)
-                }.buttonStyle(QuietButton())
+            row("Search field") { state in
+                SearchField(title: "Search", query: .constant(state == .active ? "SwiftUI" : ""))
             }
-            row("Badge") { state in
-                if state == .active { Text("Active").pill() }
-                else {
-                    Text(state == .normal ? "Learned" : state == .hover ? "Manual" : state == .focus ? "On device" : "Paused")
-                        .font(Type.small).padding(.horizontal, Space.small).frame(height: LayoutSize.badge).card(Radius.badge)
-                }
+            Spacer()
+        }.padding(.horizontal, Space.setup).background(Onset.canvas)
+    }
+}
+
+/// The parts a page is built from.
+private struct PartExamples: View {
+    @Environment(Store.self) private var store
+    private enum Tab: String, CaseIterable { case general = "General", privacy = "Privacy", about = "About" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PageHeader("Parts") {
+                Segments(items: Tab.allCases, selection: .constant(.general), label: "Page")
             }
-            row("Key cap") { _ in Button {} label: { Keycap(text: store.settings.hotkey.display) }.buttonStyle(QuietButton()) }
-            row("Progress") { _ in
-                if let download = store.progress.values.first, let bytes = download.totalBytes, bytes > 0 {
-                    let fraction = Double(download.downloadedBytes) / Double(bytes)
-                    HStack {
-                        ProgressView(value: fraction).progressViewStyle(OnsetProgress()).frame(width: ProofSize.progress)
-                        Text(fraction, format: .percent).font(Type.small)
+            HStack(alignment: .top, spacing: Space.setup) {
+                VStack(alignment: .leading, spacing: Space.section) {
+                    Notice("sparkles", "Prompt and Professional need a language model.", dismiss: ("Dismiss", {})) {
+                        Button("Download 1.1 GB") {}
+                    } more: {
+                        ProgressView(value: 0.62).progressViewStyle(OnsetProgress())
+                    }
+                    Notice("exclamationmark.triangle", "Onset cannot hear you.", tint: Onset.warning) {
+                        Button("Open System Settings") {}
+                    }
+                    CardGroup("Dictation") {
+                        SettingRow("Shortcut", help: "Hold it, talk, then let go.") { Keycap(text: store.settings.hotkey.display) }
+                        Rule()
+                        SettingRow("Microphone") { MenuButton("Microphone", value: "Studio Microphone") { Text("Studio Microphone") } }
+                        Rule()
+                        SettingRow("Match the app I’m in", help: "A help line can be long. Then it wraps before it reaches the control, and the row grows with it as far as it needs to.") {
+                            Toggle("Match the app", isOn: .constant(true))
+                        }
                     }
                 }
-            }
-            Rule()
-            Text("Badges are labels. The examples show their meanings. For downloads, hover and focus apply to Cancel.")
-                .muted().frame(height: ProofSize.caption)
-            HStack(spacing: Space.group) {
-                VStack(alignment: .leading, spacing: Space.menu) {
-                    Text("Empty history").captionLabel()
-                    Text("No dictations yet").font(Type.section)
-                    Text("Hold your shortcut in a text field. Your dictations will appear here.").font(Type.label)
-                    HStack { Keycap(text: store.settings.hotkey.display); Text("Hold to talk") }.frame(height: LayoutSize.control)
-                }.frame(maxWidth: .infinity, alignment: .leading)
-                VStack(alignment: .leading, spacing: Space.menu) {
-                    Text("Download error").captionLabel(Onset.danger)
-                    Label("Not enough space", systemImage: "exclamationmark.triangle").font(Type.section)
-                    Text("Free up space on this Mac, then try the download again.").font(Type.label)
-                    HStack { Button("Try again") {}.action(); Button("Manage storage") {} }
-                }.frame(maxWidth: .infinity, alignment: .leading)
-            }.frame(height: ProofSize.examples)
+                VStack(alignment: .leading, spacing: Space.section) {
+                    CardGroup("App icons") {
+                        ForEach(["com.apple.Notes", "com.apple.mail", nil], id: \.self) { app in
+                            if app != "com.apple.Notes" { Rule() }
+                            HStack(alignment: .top, spacing: Space.card) {
+                                AppIcon(bundleId: app)
+                                VStack(alignment: .leading, spacing: Space.unit) {
+                                    Text("Send the launch checklist to the team before Thursday.").words()
+                                    Text(app ?? "An app the system does not know").font(Type.body).muted()
+                                }
+                            }.cardRow()
+                        }
+                    }
+                    Card {
+                        HStack(spacing: Space.section) {
+                            ForEach([("Ready", Onset.success), ("Listening", Onset.recording), ("Needs access", Onset.warning)], id: \.0) { word, color in
+                                HStack(spacing: Space.small) { StatusDot(color: color); Text(word).font(Type.control) }
+                            }
+                            Text("Nightly").pill()
+                        }.cardRow()
+                    }
+                    EmptyPage(symbol: SectionName.history.symbol, title: "No dictations yet",
+                              message: "Hold your shortcut and talk. What you say is kept here.") {
+                        Button("Choose model") {}.buttonStyle(.main)
+                    }
+                }
+            }.padding(.top, Space.inset)
             Spacer()
-            Rule()
-            Text("Keyboard focus follows the outline of the control.")
-                .font(Type.small).muted().frame(height: ProofSize.controlRow)
-        }.padding(.top, Space.page).padding(.horizontal, Space.setup).padding(.bottom, Space.menu).background(Onset.canvas)
+        }.padding(.horizontal, Space.setup).background(Onset.canvas)
     }
 }
 
@@ -302,7 +330,7 @@ private struct IdentityExamples: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.large) {
             VStack(alignment: .leading, spacing: Space.gap) {
-                Text("Onset mark").captionLabel()
+                Text("Onset mark").groupName()
                 Text("Pitch").font(.system(size: ProofSize.identityTitle, weight: .semibold))
                 Rule()
             }.frame(height: ProofSize.identityHeader)
@@ -317,14 +345,14 @@ private struct IdentityExamples: View {
                         Text("Onset").font(.system(size: ProofSize.displayType, weight: .semibold)).tracking(-ProofSize.displayType * 0.043)
                     }.frame(width: ProofSize.leftColumn, height: ProofSize.displayRow).background(Onset.panel)
                     Spacer()
-                    Text("Menu bar / 16 px / Template").captionLabel().frame(maxWidth: .infinity, alignment: .leading)
+                    Text("Menu bar / 16 px / Template").groupName().frame(maxWidth: .infinity, alignment: .leading)
                     VStack(spacing: 0) {
                         MenuProof(dark: true)
                         MenuProof(dark: false)
                     }.frame(height: ProofSize.templates)
                     HStack(spacing: 0) {
                         ForEach(["Idle", "Listening", "Processing", "Error"], id: \.self) { title in
-                            Text(title).font(Type.small).frame(maxWidth: .infinity)
+                            Text(title).font(Type.body).frame(maxWidth: .infinity)
                         }
                     }.frame(height: ProofSize.identityTitle)
                 }.frame(width: ProofSize.leftColumn)
@@ -337,7 +365,7 @@ private struct IdentityExamples: View {
                             }
                         }
                     }
-                    Text("macOS / 418 px face on 512 px canvas / no baked shadow").font(Type.small).muted()
+                    Text("macOS / 418 px face on 512 px canvas / no baked shadow").font(Type.body).muted()
                 }
             }.frame(height: ProofSize.identityBody)
         }.padding(.horizontal, Space.block).frame(maxHeight: .infinity).background(Onset.canvas)
@@ -347,10 +375,9 @@ private struct IdentityExamples: View {
 // Proof sheet geometry is independent of the native control sizes.
 private enum ProofSize {
     static let stripHeader: CGFloat = 66, index: CGFloat = 39, label: CGFloat = 223
-    static let note: CGFloat = 218, stripRow: CGFloat = 81, rowName: CGFloat = 174
-    static let column: CGFloat = 216, controlRow: CGFloat = 58, heading: CGFloat = 68
-    static let controlHeader: CGFloat = 52, button: CGFloat = 113, field: CGFloat = 184
-    static let progress: CGFloat = 116, caption: CGFloat = 95, examples: CGFloat = 185
+    static let note: CGFloat = 218, stripRow: CGFloat = 81, rowName: CGFloat = 170
+    static let column: CGFloat = 238, controlRow: CGFloat = 58, controlHeader: CGFloat = 52
+    static let windowButton: CGFloat = 14, windowButtonGap: CGFloat = 9, windowButtons: CGFloat = 19
     static let studyTitle: CGFloat = 48, studyHeader: CGFloat = 74, studyMark: CGFloat = 124
     static let mediumIcon: CGFloat = 128, studyColumn: CGFloat = 256, iconRow: CGFloat = 172
     static let signature: CGFloat = 42, signatureType: CGFloat = 44, signatureRow: CGFloat = 104

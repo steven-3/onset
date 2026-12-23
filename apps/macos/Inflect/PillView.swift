@@ -1,3 +1,4 @@
+import InflectCore
 import AppKit
 
 // The window stays prewarmed at the available size. Only the ink inside it moves.
@@ -127,7 +128,7 @@ final class PillView: NSView {
 
         var label: String {
             switch state {
-            case let .hint(key, mode): "Hold \(key) to talk, \(mode)"
+            case let .hint(key, mode): "\(shortcutHint(shortcut: key)), \(mode)"
             case let .listening(_, mode): (locked ? "Listening hands-free, " : "Listening, ") + mode
             case .working(let stage): stage
             case .inserted(let destination, let style): destination.title(style: style)
@@ -540,7 +541,7 @@ private final class PillButton: NSView {
         let title = control.name
         let fill: NSColor
         if intent == .stop {
-            fill = isHighlighted ? Ink.actionPressed : hovered ? Ink.actionHover : Ink.accent
+            fill = isHighlighted ? Ink.actionPressed : hovered ? Ink.actionHover : Ink.action
         } else {
             fill = isHighlighted ? Ink.pressed : hovered ? Ink.hover : Ink.inset
         }
@@ -548,7 +549,7 @@ private final class PillButton: NSView {
         NSBezierPath(roundedRect: bounds, xRadius: bounds.midY, yRadius: bounds.midY).fill()
         switch intent {
         case .stop:
-            Ink.onAccent.setFill()
+            Ink.onAction.setFill()
             NSBezierPath(roundedRect: bounds.insetBy(dx: Space.inset, dy: Space.inset),
                          xRadius: Space.optical, yRadius: Space.optical).fill()
         case .cancel, .dismiss:

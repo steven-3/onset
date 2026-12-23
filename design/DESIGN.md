@@ -47,14 +47,16 @@ iPhone text follows Dynamic Type. No text below 13, except key labels that iOS s
 - **Buttons.** 30 high, radius 8, 13 medium. Main: `action`. Other: `inset` with `edge`. Quiet: text only, `secondary`, `hover` behind it on hover. Pressed scales to 0.97. Disabled fades to 46%.
 - **Switch.** 38 x 22, `accent` when on, `toggle_off` when off, white thumb of 18.
 - **Segmented control.** `track` with `edge`, the chosen part `segment`. For two to four short choices. More than that is a menu button.
+- **Menu button.** An other button with the chosen value and a small up and down chevron.
 - **Field.** 34 high, `inset` with `edge`, the focus ring replaces the edge.
-- **Sidebar.** 212 wide: logo and name, then History, Modes, Vocabulary, Models, Settings, 34 high each. At the bottom the state (a dot and a word) and the shortcut. Providers is a part of Models, not a page.
+- **Sidebar.** 212 wide: logo and name, then History, Modes, Vocabulary, Models, Settings, 34 high each. At the bottom the state (a dot and a word) and the shortcut. Providers is a part of Models, not a page. On Mac it shrinks to symbols, 96 wide, in a window narrower than 1040 and with View > Hide Sidebar.
 - **Empty page.** One symbol, one line that says what will be here, one line that says how, at most one button.
 - **Notice.** A row at the top of the page in a card: symbol, one sentence, one button, and a cross when it can wait.
+- **Sheet.** `canvas` with 24 around: a title of 20 semibold, the content 16 apart, then the buttons at the right with the main one last.
 
 ## Pages
 
-- **History.** Days as groups. A row is the icon of the app the words went to (32), the words, then `App · Mode` in `muted`, and the time at the right. The open row shows Copy (main), Fix a word, What you said. A dictation that did not reach its app says so in `warning` in place of the mode line.
+- **History.** Days as groups. A row is the icon of the app the words went to (32), the words, then `App · Mode` in `muted`, and the time at the right. The open row shows Copy (main), Fix a word, What you said. With a pointer, a closed row shows a copy symbol in place of the time. A dictation that did not reach its app says so in `warning` in place of the mode line.
 - **Modes.** One card of modes: name, one line on what it does, a check on the chosen one. A second group sets the mode per app. The editor is a sheet.
 - **Vocabulary.** One card of words: the word, what it is heard as, edit and delete on hover. Add a word is the main button.
 - **Models.** Three groups: Speech, Rewriting on this device, Connected services. A row is the name, one line on what it is good at and its size, and one control: Download, progress with Cancel, or a check when in use. A connected service opens a sheet for its key.

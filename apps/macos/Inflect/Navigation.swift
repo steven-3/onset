@@ -2,20 +2,27 @@ import Foundation
 
 enum SectionName: String, CaseIterable {
     case history = "History", modes = "Modes", vocabulary = "Vocabulary"
-    case models = "Models", providers = "Providers", settings = "Settings"
+    case models = "Models", settings = "Settings"
 
     var symbol: String {
         switch self {
         case .history: "clock.arrow.circlepath"
         case .modes: "slider.horizontal.3"
-        case .vocabulary: "book"
-        case .models: "square.3.layers.3d"
-        case .providers: "point.3.connected.trianglepath.dotted"
+        case .vocabulary: "book.closed"
+        case .models: "square.2.layers.3d"
         case .settings: "gearshape"
         }
     }
 }
 
 enum SettingsTab: String, CaseIterable {
-    case general = "General", privacy = "Privacy & storage", about = "About"
+    case general = "General", privacy = "Privacy", about = "About"
+}
+
+extension Store {
+    /// Where the language model and the connected services are set up.
+    func openLanguageModels() {
+        modelKind = .llm
+        section = .models
+    }
 }

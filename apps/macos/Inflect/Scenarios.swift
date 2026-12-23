@@ -151,13 +151,18 @@ extension SnapshotRenderer {
             func menu(_ name: String) throws {
                 try render(name) { MenuPopover(open: { _ in }, setup: {}, demo: {}, correct: {}) }
             }
-            func workspace(_ name: String, _ section: SectionName, correcting: Bool = false, mode: Mode? = nil,
-                           preset: ProviderPreset = .openai, verdict: ConnectionVerdict? = nil) throws {
-                store.section = section
-                try render(name) {
-                    Workspace(correcting: correcting, editing: mode, preset: preset, connection: verdict)
-                        .frame(width: LayoutSize.window.width, height: LayoutSize.window.height)
+            func window(_ name: String, size: CGSize = LayoutSize.window, @ViewBuilder _ view: () -> some View) throws {
+                try writePair(to: folder, name: name, size: CGSize(width: size.width + Space.section, height: size.height + Space.section)) {
+                    ZStack { Onset.desktop; view().windowProof(size) }.onset(store).environment(\.appearsActive, true)
                 }
+            }
+            func workspace(_ name: String, _ section: SectionName, correcting: Bool = false, mode: Mode? = nil) throws {
+                store.section = section
+                try window(name) { Workspace(correcting: correcting, editing: mode) }
+            }
+            func service(_ name: String, _ preset: ProviderPreset, verdict: ConnectionVerdict? = nil) throws {
+                let saved = store.settings.providers.first { $0.id == preset.id }
+                try render(name) { ServiceSheet(preset: preset, saved: saved, example: verdict) }
             }
 
             try menu("menu")
@@ -189,8 +194,8 @@ extension SnapshotRenderer {
                 store.modelKind = kind
                 try workspace(kind.rawValue.lowercased(), .models)
             }
-            try workspace("providers", .providers, verdict: scenario == .rejected ?
-                          .badKey(detail: "The provider rejected this API key. Replace it, save, and test again.") : nil)
+            try service("service", .openai, verdict: scenario == .rejected ?
+                        .badKey(detail: "The provider rejected this API key. Replace it, save, and test again.") : nil)
             for tab in SettingsTab.allCases {
                 store.tab = tab
                 try workspace(String(describing: tab), .settings)
@@ -212,16 +217,11 @@ extension SnapshotRenderer {
                 client.entries[0].rewrite = scenario == .typical ? "Rewritten on this Mac" : "Word rules only: no language model"
                 store.reload()
                 store.section = .history
-                try render("history-rewrite") {
-                    MainWindow { HistoryPage(raw: true) }.frame(width: LayoutSize.window.width, height: LayoutSize.window.height)
-                }
+                try window("history-rewrite") { MainWindow { HistoryPage(raw: true) } }
             }
             if scenario == .rulesOnly, let model = store.missingLanguageModel {
                 store.section = .history
-                try render("compact-history") {
-                    Workspace().frame(width: LayoutSize.compactWindow.width, height: LayoutSize.compactWindow.height)
-                }
-                try workspace("local", .providers, preset: .builtin)
+                try window("compact-history", size: LayoutSize.compactWindow) { Workspace() }
                 try workspace("new-mode", .modes, mode: Mode(name: "", kind: .custom(instructions: ""), polish: .llm("local")))
                 for (name, phase) in [("downloading", DownloadPhase.downloading),
                                       ("failed", .failed(message: "Check your internet connection, then try again."))] {
@@ -229,13 +229,13 @@ extension SnapshotRenderer {
                         downloadedBytes: model.sizeBytes * 38 / 100, totalBytes: model.sizeBytes, phase: phase)))
                     try menu("menu-" + name)
                     try workspace("history-" + name, .history)
-                    try workspace("local-" + name, .providers, preset: .builtin)
+                    store.modelKind = .llm
+                    try workspace("llm-" + name, .models)
                 }
             }
 
             guard [.fresh, .typical, .worst].contains(scenario) else { continue }
-            try workspace("local", .providers, preset: .builtin)
-            try workspace("endpoint", .providers, preset: .custom)
+            try service("endpoint", .custom)
             try workspace("new-mode", .modes, mode: Mode(name: "", kind: .custom(instructions: "")))
             if let mode = store.settings.modes.last(where: \.custom) {
                 try workspace("edit-mode", .modes, mode: mode)
@@ -262,24 +262,16 @@ extension SnapshotRenderer {
             if scenario == .typical {
                 for section in SectionName.allCases {
                     store.section = section
-                    try render("compact-" + section.rawValue.lowercased()) {
-                        Workspace().frame(width: LayoutSize.compactWindow.width, height: LayoutSize.compactWindow.height)
-                    }
+                    try window("compact-" + section.rawValue.lowercased(), size: LayoutSize.compactWindow) { Workspace() }
                 }
                 for tab in [SettingsTab.general, .privacy] {
                     store.tab = tab
-                    try render("compact-\(tab)") {
-                        Workspace().frame(width: LayoutSize.compactWindow.width, height: LayoutSize.compactWindow.height)
-                    }
+                    try window("compact-\(tab)", size: LayoutSize.compactWindow) { Workspace() }
                 }
                 store.section = .history
-                try render("history-search") {
-                    MainWindow { HistoryPage(query: "Helsinki") }.frame(width: LayoutSize.window.width, height: LayoutSize.window.height)
-                }
+                try window("history-search") { MainWindow { HistoryPage(query: "Helsinki") } }
                 store.section = .vocabulary
-                try render("word-search") {
-                    MainWindow { VocabularyPage(query: "Helsinki") }.frame(width: LayoutSize.window.width, height: LayoutSize.window.height)
-                }
+                try window("word-search") { MainWindow { VocabularyPage(query: "Helsinki") } }
                 try render("setup-complete") { Setup(step: .model, downloading: true, finish: {}) }
                 if let entry = store.history.first {
                     store.engine.observer?(.dictationFinished(entry))
@@ -301,9 +293,8 @@ extension SnapshotRenderer {
                     store.reload()
                     try menu("menu-recovery")
                     try workspace("history-recovery", .history)
-                    try render("history-revealed") {
+                    try window("history-revealed") {
                         MainWindow { HistoryPage(disclosure: .open(client.entries[2].id), copied: client.entries[0].id) }
-                            .frame(width: LayoutSize.window.width, height: LayoutSize.window.height)
                     }
                     client.entries[0].sensitive = true
                     client.entries[1].status = .delivered
@@ -337,9 +328,7 @@ extension SnapshotRenderer {
                 store.tab = .general
                 try workspace("clipboard-settings", .settings)
                 store.update { $0.appStyles.enabled = true }
-                try render("app-styles") {
-                    MainWindow { SettingsPage(compact: false) }.frame(width: LayoutSize.window.width, height: 1500)
-                }
+                try window("app-styles", size: CGSize(width: LayoutSize.window.width, height: 1700)) { MainWindow { SettingsPage() } }
                 store.update { $0.appStyles.enabled = false }
             }
         }

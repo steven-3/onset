@@ -109,7 +109,7 @@ struct Behavior {
 
         let panel = NSPanel(contentRect: CGRect(origin: .zero, size: LayoutSize.window),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        let page = NSHostingView(rootView: SettingsPage(compact: false).onset(store))
+        let page = NSHostingView(rootView: SettingsPage().onset(store))
         panel.contentView = page
         panel.orderFrontRegardless()
         defer { panel.orderOut(nil) }
@@ -159,7 +159,7 @@ struct Behavior {
         settings.section = .settings
         guard settings.settings.appStyles.enabled else { throw EngineFailure(message: "App styles defaulted off") }
         try SnapshotRenderer.writePair(to: pictures, name: "app-styles", size: CGSize(width: LayoutSize.window.width, height: 1360)) {
-            MainWindow { SettingsPage(compact: false) }.onset(settings)
+            MainWindow { SettingsPage() }.onset(settings)
         }
         print("PASS the mode bar fits Casual, Clean, Professional and Prompt")
     }
@@ -300,8 +300,10 @@ struct Behavior {
         let keepsText = CoreCopy.languageModelKeepsText
         let custom = store.settings.modes.last(where: \.custom)
 
-        try expect(await words(ProvidersPage()), shows: [CoreCopy.languageModelNotInstalled, download],
-                   hides: ["uses Built-in", "is active", keepsText], "Providers without a model")
+        store.openLanguageModels()
+        precondition(store.section == .models && store.modelKind == .llm, "The language model is set up on Models")
+        try expect(await words(ModelsPage()), shows: [CoreCopy.languageModelNotInstalled, download, "Set up OpenAI"],
+                   hides: [CoreCopy.languageModelInstalled + ": ", keepsText], "Models without a language model")
         try expect(await words(ModesPage(edit: custom)), shows: [CoreCopy.languageModelNeeded, download],
                    hides: [keepsText], "Mode editor without a model")
         try expect(await words(ModesPage()), shows: [CoreCopy.languageModelNeeded], "Modes without a model")
@@ -322,13 +324,13 @@ struct Behavior {
         store.reload()
         precondition(store.languageModelOffer == nil)
         try expect(await words(HistoryPage()), hides: [CoreCopy.languageModelOffer], "History with the model")
-        try expect(await words(ProvidersPage()), shows: ["Prompt uses Built-in", "\(CoreCopy.languageModelInstalled): \(model.name)"],
-                   hides: [CoreCopy.languageModelNotInstalled, download], "Providers with the model")
+        try expect(await words(ModelsPage()), shows: ["\(CoreCopy.languageModelInstalled): \(model.name)"],
+                   hides: [CoreCopy.languageModelNotInstalled, download], "Models with the language model")
         try expect(await words(ModesPage(edit: custom)), shows: [keepsText], "Mode editor with the model")
 
         engine.entries[0].rewrite = "Word rules only: no language model"
         store.reload()
-        try expect(await words(HistoryPage()), hides: ["Word rules only"], "A History row before Show raw")
+        try expect(await words(HistoryPage()), hides: ["Word rules only"], "A History row before What you said")
         try expect(await words(HistoryPage(raw: true)), shows: ["Word rules only: no language model"], "A History row with its raw words")
         print("PASS the app says when Prompt and Professional have no language model, offers it, and stops once it is there")
     }
@@ -690,7 +692,7 @@ struct Behavior {
 
         let panel = NSPanel(contentRect: CGRect(origin: .zero, size: CGSize(width: LayoutSize.window.width, height: 1600)),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        let page = NSHostingView(rootView: SettingsPage(compact: false).onset(store))
+        let page = NSHostingView(rootView: SettingsPage().onset(store))
         panel.contentView = page
         panel.orderFrontRegardless()
         defer { panel.orderOut(nil) }
@@ -1098,7 +1100,7 @@ struct Behavior {
         // Render both Settings tabs at full height so every control is mounted in the accessibility tree.
         let panel = NSPanel(contentRect: CGRect(origin: .zero, size: CGSize(width: LayoutSize.window.width, height: 1800)),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        let page = NSHostingView(rootView: SettingsPage(compact: false).onset(store))
+        let page = NSHostingView(rootView: SettingsPage().onset(store))
         panel.contentView = page
         panel.orderFrontRegardless()
         defer { panel.orderOut(nil) }
@@ -1184,7 +1186,7 @@ struct Behavior {
                 if frame.minX >= track.minX && frame.maxX <= track.maxX { continue }
                 checked += 1
                 // Pages that fit have no bar, and must still end where their heading does.
-                guard frame.maxX <= page.maxX - Space.page + 0.5 else {
+                guard frame.maxX <= page.maxX - LayoutSize.pageMargin + 0.5 else {
                     throw EngineFailure(message: "'\(node.value(forKey: "accessibilityLabel") as? String ?? role)' sticks out past the page on \(section.rawValue)")
                 }
                 // Rows scrolled out of sight count too: they pass under the same track.

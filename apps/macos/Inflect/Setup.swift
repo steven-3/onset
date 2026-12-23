@@ -54,16 +54,16 @@ struct Setup: View {
                 switch step {
                 case .welcome: Text("Free and open source. No account required.").muted()
                 case .model where downloading && !installed:
-                    Button("Choose another model", systemImage: "chevron.left") { cancel() }.link()
+                    Button("Choose another model", systemImage: "chevron.left") { cancel() }.buttonStyle(.quiet)
                 default:
                     Button("Back", systemImage: "chevron.left") {
                         step = SetupStep(rawValue: step.rawValue - 1) ?? .welcome
-                    }.buttonStyle(ActionButton())
+                    }
                 }
                 Spacer()
                 Button { advance() } label: {
                     Text(nextTitle).frame(minWidth: WorkspaceSize.row)
-                }.action(height: LayoutSize.primary).keyboardShortcut(.defaultAction)
+                }.buttonStyle(.main).keyboardShortcut(.defaultAction)
                     .disabled((step == .access && missing != nil) ||
                               (step == .model && (model == nil || (downloading && failure == nil && !installed))))
             }.frame(height: LayoutSize.header)
@@ -163,7 +163,7 @@ struct Setup: View {
             Image(systemName: "arrow.right").font(Type.section).muted().accessibilityHidden(true)
             Text("See you at two.").font(Type.blocker.weight(.medium)).tracking(-TypeSize.blocker * 0.03)
         }.frame(maxWidth: .infinity, minHeight: SetupSize.intro)
-            .background(Onset.inset, in: .rect(cornerRadius: Radius.sample))
+            .card()
             .accessibilityElement(children: .ignore).accessibilityLabel("Dictation example. See you at two.")
         heading("Dictate anywhere on your Mac",
                 store.settings.paste.pasteAtCursor ? "Hold your shortcut and speak. Release it to put the words at your cursor." :
@@ -173,7 +173,6 @@ struct Setup: View {
             Text("After dictation").font(Type.label.weight(.medium))
             Spacer()
             Segments(items: DeliveryChoice.allCases, selection: store.deliveryChoice, label: "After dictation")
-                .frame(width: WorkspaceSize.insertion)
         }.padding(.top, Space.gap)
         Label("Your audio stays on this Mac.", systemImage: "lock")
             .font(Type.body).muted().padding(.top, Space.menu)
@@ -181,7 +180,7 @@ struct Setup: View {
 
     private func heading(_ title: String, _ detail: String) -> some View {
         VStack(alignment: .leading, spacing: Space.gap) {
-            Text(title).font(Type.page).tracking(-TypeSize.page * 0.03).accessibilityAddTraits(.isHeader)
+            Text(title).font(Type.page).tracking(DesignTokens.TypeSize.pageTracking).accessibilityAddTraits(.isHeader)
             Text(detail).font(step == .welcome ? Type.intro : Type.entry).foregroundStyle(Onset.secondary)
                 .lineSpacing(Space.unit).fixedSize(horizontal: false, vertical: true)
         }.frame(minHeight: SetupSize.heading, alignment: .top)
@@ -224,7 +223,7 @@ struct Setup: View {
                         .foregroundStyle(Onset.secondary).accessibilityLabel("\(kind.rawValue) allowed")
                 } else {
                     Button(store.permissionAction(kind)) { Task { await store.request(kind) } }
-                        .buttonStyle(ActionButton(primary: missing == kind, height: LayoutSize.primary))
+                        .buttonStyle(missing == kind ? .main : .other)
                         .accessibilityLabel(store.permissionAction(kind, includeName: true))
                         .disabled(!mic && !microphone)
                 }
@@ -259,7 +258,7 @@ struct Setup: View {
                     Label(failure, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(Onset.danger).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                }.scrollerInMargin().padding(.top, EditorSize.section)
+                }.scrollerInMargin(Space.menu).padding(.top, EditorSize.section)
             } else if installed {
                 Label("Download complete", systemImage: "checkmark.circle").foregroundStyle(Onset.secondary)
             } else {
@@ -271,10 +270,10 @@ struct Setup: View {
                 }.frame(height: Space.page)
                 ProgressView(value: value?.fraction ?? 0).progressViewStyle(OnsetProgress()).accessibilityLabel("Download progress")
                 HStack {
-                    Text(value?.percent ?? "…").font(Type.small).foregroundStyle(Onset.secondary)
+                    Text(value?.percent ?? "…").font(Type.body).foregroundStyle(Onset.secondary)
                     Spacer()
                     if value?.phase == .downloading || value?.phase == .resolving {
-                        Button("Cancel download", systemImage: "xmark") { cancel() }.link()
+                        Button("Cancel download", systemImage: "xmark") { cancel() }.buttonStyle(.quiet)
                     }
                 }.frame(height: EditorSize.action)
             }
@@ -290,7 +289,7 @@ struct Setup: View {
                             if item.recommended { Text("Recommended").pill() }
                             Spacer()
                             Text(item.language).muted().frame(width: EditorSize.speechLanguage, alignment: .leading)
-                            Text(item.size).font(Type.small).frame(width: SetupSize.bytes, alignment: .trailing)
+                            Text(item.size).font(Type.body).frame(width: SetupSize.bytes, alignment: .trailing)
                         }.frame(width: SetupSize.option, height: WorkspaceSize.wordHeight)
                             .anchorPreference(key: SelectedModelBounds.self, value: .bounds) { item.id == model?.id ? $0 : nil }
                             .contentShape(Rectangle()).tag(Optional(item.id))
@@ -306,7 +305,7 @@ struct Setup: View {
                             }
                         }
                     }
-            }.scrollerInMargin()
+            }.scrollerInMargin(Space.menu)
         }
     }
     @ViewBuilder private var test: some View {
@@ -315,7 +314,7 @@ struct Setup: View {
             Text("Hold to talk").font(Type.label.weight(.medium))
             Spacer()
             Keycap(text: store.settings.hotkey.display)
-            Button("Record shortcut") { recording = true }.buttonStyle(ActionButton())
+            Button("Record shortcut") { recording = true }
         }.frame(height: WorkspaceSize.wordHeight)
         Rule()
         HStack(spacing: Space.menu) {
@@ -324,19 +323,15 @@ struct Setup: View {
             Text("Press again to stop. Esc cancels.").muted()
             Toggle("Double-tap for hands-free", isOn: store.handsFree).labelsHidden()
         }.frame(height: MenuLayout.shortcut)
-        Text("Test dictation").captionLabel().padding(.top, Space.menu)
+        Text("Test dictation").groupName().padding(.top, Space.menu)
         TextEditor(text: $text).editorNavigation().focused($trialFocused).onAppear { trialFocused = true }
-            .font(.system(size: TypeSize.selected)).scrollContentBackground(.hidden).accessibilityLabel("Test dictation")
-            .padding(Space.gap).frame(height: SetupSize.trial)
-            .background(Onset.inset, in: .rect(cornerRadius: Radius.control))
-            .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(trialFocused ? Onset.focus : .clear,
-                lineWidth: trialFocused ? Space.optical : Space.hairline).allowsHitTesting(false)).padding(.top, Space.inset)
+            .accessibilityLabel("Test dictation").fieldArea().frame(height: SetupSize.trial).padding(.top, Space.inset)
         HStack {
             if !text.isEmpty && text == store.lastEntry?.finalText {
                 Label("You’re ready to dictate.", systemImage: "checkmark").foregroundStyle(Onset.secondary)
             }
             Spacer()
-            Button("Clear field") { text = "" }.link().disabled(text.isEmpty)
+            Button("Clear field") { text = "" }.buttonStyle(.quiet).disabled(text.isEmpty)
         }.frame(height: Space.block)
     }
 }

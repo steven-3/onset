@@ -50,11 +50,11 @@ extension Application {
         }
         try check(store.installed.contains { $0.spec.kind == .speech } &&
                   store.installed.contains { $0.spec.kind == .llm }, "shared speech and language models")
-        try await press("Providers")
+        try await press("Models")
         let verdict = try await store.engine.testConnection("local")
         try check(verdict == .works, "local provider returned \(verdict)")
         try await press("Vocabulary")
-        try await press("Add word")
+        try await press("Add a word")
         try check(window?.attachedSheet != nil, "vocabulary editor open")
         try await fill("Preferred spelling", "AlpineCheck")
         try await fill("Heard as", "alpine check")
