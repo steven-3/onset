@@ -37,6 +37,9 @@ const PREVIEW_SNAP_MS: u32 = 60;
 /// of it is recorded audio, so a decode made ahead of release hears exactly what a decode at
 /// release would. With less than this the recognizer's punctuation becomes erratic.
 const TAIL_SILENCE_MS: u32 = 300;
+/// Longest a release waits for who spoke once the words are there. After that every word stays.
+/// A look takes about as long as the decode beside it, and longer only on a busy GPU.
+const LATE_LOOK: Duration = Duration::from_millis(100);
 
 pub(super) enum StreamStrategy {
     Native { parakeet_buffered: bool },
@@ -432,12 +435,45 @@ pub(super) struct ClauseDecoder<'a> {
     pub(super) profile: ModelProfile,
     pub(super) trim: Option<TrimConfig>,
     pub(super) runs: RunControl,
+    /// Leaves out what others say. `None` where nobody asked for that.
+    pub(super) own_voice: Option<OwnVoice>,
     pub(super) text: String,
     pub(super) segments: Vec<Segment>,
     pub(super) language: Option<String>,
 }
 
 impl ClauseDecoder<'_> {
+    /// Decodes like [`Self::decode`], from sample `start` of the dictation on, but only what the
+    /// user says. Who speaks is heard while the recognizer runs, so where the user is alone this
+    /// takes no longer. Where somebody else turns up the recognizer runs again without them.
+    fn decode_user(
+        &mut self,
+        samples: &[f32],
+        start: usize,
+        silence_fill: usize,
+        force_word_timings: bool,
+    ) -> Result<Decoded> {
+        let start_ms = samples_to_ms(start);
+        let Some(mut own_voice) = self.own_voice.take() else {
+            return self.decode(samples, start_ms, silence_fill, force_word_timings, None);
+        };
+        let part = start..start + samples.len();
+        own_voice.look(part.end);
+        let known = own_voice.only_user(samples, start);
+        let mut decoded = self.decode(&known, start_ms, silence_fill, force_word_timings, None);
+        let decoded_at = Instant::now();
+        let changed = own_voice.learn(&part, || {
+            self.runs.cancel.is_cancelled()
+                || (self.runs.gate.lock().finishing && decoded_at.elapsed() >= LATE_LOOK)
+        });
+        if changed && matches!(decoded, Ok(Decoded::Clause(_) | Decoded::Silent)) {
+            let user = own_voice.only_user(samples, start);
+            decoded = self.decode(&user, start_ms, silence_fill, force_word_timings, None);
+        }
+        self.own_voice = Some(own_voice);
+        decoded
+    }
+
     /// Decodes `samples`, followed by `silence_fill` samples of silence, as the clause that
     /// follows `context`, or the committed text when it is `None`. The caller has called
     /// [`RunControl::begin`].
@@ -522,14 +558,14 @@ impl ClauseDecoder<'_> {
     fn decode_and_commit(
         &mut self,
         samples: &[f32],
-        start_ms: u32,
+        start: usize,
         silence_fill: usize,
     ) -> Result<()> {
         let cancelled = || InflectError::Stt("clause transcription was cancelled".to_owned());
         if !self.runs.begin(RunKind::Commit) {
             return Err(cancelled());
         }
-        let decoded = self.decode(samples, start_ms, silence_fill, false, None);
+        let decoded = self.decode_user(samples, start, silence_fill, false);
         self.runs.end();
         match decoded? {
             Decoded::Clause(clause) => self.commit(clause),
@@ -889,12 +925,11 @@ pub(super) fn run_pause_chunked_loop(
                     let want_commit = plan
                         .sentence_commit_min_ms
                         .is_some_and(|min_ms| samples_to_ms(pending_len_before) >= min_ms);
-                    let decoded = clauses.decode(
+                    let decoded = clauses.decode_user(
                         pending_slice,
-                        samples_to_ms(cut.start_sample),
+                        cut.start_sample,
                         cut.silence_fill,
                         want_commit,
-                        None,
                     );
                     clauses.runs.end();
                     match decoded {
@@ -993,11 +1028,15 @@ pub(super) fn run_pause_chunked_loop(
                                 let base = chunker.base_sample();
                                 let audio =
                                     &chunker.pending_until(window.end)[window.start - base..];
+                                let audio = match &clauses.own_voice {
+                                    Some(own_voice) => own_voice.only_user(audio, window.start),
+                                    None => audio.into(),
+                                };
                                 let context = preview.as_ref().map(|(schedule, _)| {
                                     join_chunk_text(&clauses.text, &schedule.kept)
                                 });
                                 let decoded = clauses.decode(
-                                    audio,
+                                    &audio,
                                     samples_to_ms(window.start),
                                     window.silence_fill,
                                     true,
@@ -1059,8 +1098,12 @@ pub(super) fn run_pause_chunked_loop(
                     unsettle(shared);
                 }
                 speech_end = end;
+                if let Some(own_voice) = clauses.own_voice.as_mut() {
+                    own_voice.hear(&samples);
+                }
                 for chunk in chunker.push(&samples) {
-                    if let Err(err) = clauses.decode_and_commit(&chunk.samples, chunk.start_ms(), 0)
+                    if let Err(err) =
+                        clauses.decode_and_commit(&chunk.samples, chunk.start_sample, 0)
                     {
                         fail(err, &mut failed);
                         break;
@@ -1096,7 +1139,7 @@ pub(super) fn run_pause_chunked_loop(
                                     .truncate(cut.end_sample.saturating_sub(tail.start_sample));
                             }
                             let fill = cut.map_or(0, |cut| cut.silence_fill);
-                            clauses.decode_and_commit(&tail.samples, tail.start_ms(), fill)
+                            clauses.decode_and_commit(&tail.samples, tail.start_sample, fill)
                         }
                         None => Ok(()),
                     },

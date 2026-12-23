@@ -9,6 +9,7 @@ pub mod history;
 pub mod ids;
 pub mod mode;
 pub mod model;
+pub mod own_voice;
 pub mod paths;
 pub mod ports;
 pub mod provider;

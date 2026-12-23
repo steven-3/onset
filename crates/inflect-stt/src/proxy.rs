@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 
 /// Environment variable overriding the path to the `inflect-stt-worker` helper binary.
 pub const INFLECT_STT_WORKER_ENV: &str = "INFLECT_STT_WORKER";
+/// Names the speaker model for the helper.
+pub(crate) const OWN_VOICE_ENV: &str = "INFLECT_STT_OWN_VOICE";
 
 const WORKER_BIN_NAME: &str = if cfg!(windows) {
     "inflect-stt-worker.exe"
@@ -34,6 +36,9 @@ pub struct WorkerConfig {
     pub worker_path: Option<PathBuf>,
     /// Extra command-line arguments passed to the helper binary.
     pub worker_args: Vec<String>,
+    /// The speaker model with which the helper leaves out what others say
+    /// (`NativeConfig::own_voice`). `None` writes down every voice.
+    pub own_voice: Option<PathBuf>,
     /// Timeout for starting the helper and loading a model.
     pub load_timeout: Duration,
     /// Timeout for a single transcribe, stream, or control RPC.
@@ -57,6 +62,7 @@ impl Default for WorkerConfig {
         Self {
             worker_path: None,
             worker_args: Vec::new(),
+            own_voice: None,
             load_timeout: Duration::from_secs(30),
             request_timeout: Duration::from_secs(30),
             warm_up_timeout: Duration::from_secs(60),
@@ -206,6 +212,9 @@ impl LiveWorker {
     fn spawn(config: &WorkerConfig, generation: u64) -> Result<Self> {
         let worker_bin = resolve_worker_path(config)?;
         let mut cmd = Command::new(&worker_bin);
+        if let Some(path) = &config.own_voice {
+            cmd.env(OWN_VOICE_ENV, path);
+        }
         cmd.args(&config.worker_args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

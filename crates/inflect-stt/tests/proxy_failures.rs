@@ -91,6 +91,7 @@ fn config_for(worker: &Path, mode: &str) -> WorkerConfig {
     WorkerConfig {
         worker_path: Some(worker.to_path_buf()),
         worker_args: vec![mode.to_owned()],
+        own_voice: None,
         load_timeout: Duration::from_secs(2),
         request_timeout: Duration::from_millis(400),
         warm_up_timeout: Duration::from_secs(2),
