@@ -43,6 +43,9 @@ final class FocusProbe: NSObject, NSApplicationDelegate {
                 try await checkReturn()
                 try await checkCrashAndQuit()
                 try await checkLogin()
+                try await checkQuietRestart()
+                // It leaves the focus with whatever comes after Onset, so nothing follows it.
+                try await checkRepeatedCrash()
                 NSApp.terminate(nil)
             } catch {
                 print("FAIL", error)
@@ -185,6 +188,48 @@ final class FocusProbe: NSObject, NSApplicationDelegate {
         print("PASS one quit ended both processes")
     }
 
+    /// After three crashes in a minute the resident process holds the Dock icon, until a window process
+    /// runs again.
+    private func checkRepeatedCrash() async throws {
+        let process = Process()
+        process.executableURL = URL(filePath: CommandLine.arguments[1])
+        process.arguments = ["--demo"]
+        try process.run()
+        defer { if process.isRunning { process.terminate() } }
+        let (owner, first) = try await processes(of: process)
+        var last = first
+        kill(first, SIGKILL)
+        for _ in 0..<2 {
+            var next = pid_t()
+            for _ in 0..<100 {
+                next = child(of: owner)
+                if next > 0, next != last { break }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            guard next > 0, next != last else { throw Failure(detail: "The window process did not come back") }
+            last = next
+            kill(next, SIGKILL)
+        }
+        for _ in 0..<60 where owner.activationPolicy != .regular { try await Task.sleep(for: .milliseconds(50)) }
+        guard owner.activationPolicy == .regular else { throw Failure(detail: "Nobody holds the Dock icon after three crashes") }
+        // As a click on that Dock icon.
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        guard let url = owner.bundleURL else { throw Failure(detail: "Onset has no bundle") }
+        _ = try await NSWorkspace.shared.openApplication(at: url, configuration: config)
+        var pid = pid_t()
+        for _ in 0..<300 {
+            pid = child(of: owner)
+            if pid > 0, hasWindow(pid), owner.activationPolicy == .accessory { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard pid > 0, hasWindow(pid) else { throw Failure(detail: "Onset did not open after three crashes") }
+        guard owner.activationPolicy == .accessory, NSRunningApplication(processIdentifier: pid)?.activationPolicy == .regular else {
+            throw Failure(detail: "Onset is in the Dock twice")
+        }
+        print("PASS Onset is in the Dock once after repeated crashes")
+    }
+
     /// The resident process and the window process, once both are up.
     /// The two processes. Unless `starting`, also waits until macOS has settled who owns the menu bar.
     private func processes(of process: Process, starting: Bool = false) async throws -> (NSRunningApplication, pid_t) {
@@ -284,6 +329,32 @@ final class FocusProbe: NSObject, NSApplicationDelegate {
             throw Failure(detail: "Foreground app exit reopened the workspace")
         }
         print("PASS activation from a quitting app kept the workspace closed")
+    }
+
+    /// An update starts the new version this way when no window was open. The demo never opens one by
+    /// itself, so this is the real app, with the home and pasteboard of this check.
+    private func checkQuietRestart() async throws {
+        let executable = URL(filePath: CommandLine.arguments[1])
+        let url = executable.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = true
+        config.activates = false
+        config.arguments = ["--quiet"]
+        config.environment = ProcessInfo.processInfo.environment
+        let owner = try await NSWorkspace.shared.openApplication(at: url, configuration: config)
+        defer { owner.terminate() }
+        var pid = pid_t()
+        for _ in 0..<200 {
+            pid = child(of: owner)
+            if pid > 0, NSRunningApplication(processIdentifier: pid)?.activationPolicy == .regular { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard pid > 0 else { throw Failure(detail: "The quiet restart has no window process") }
+        for _ in 0..<40 {
+            guard !hasWindow(pid) else { throw Failure(detail: "A restart without a window opened one") }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        print("PASS a restart after an update opens no window when none was open")
     }
 
     private func checkFocus() async throws {

@@ -3,12 +3,13 @@
 
 use crate::recent::{escape_mnemonics, one_line_preview};
 use crate::tray_model::{TrayCommand, TrayMenuItem};
+pub use inflect_core::copy::UPDATE_DICTATION_UNSAVED as DICTATION_WAITS;
 use inflect_core::copy::{
     UPDATE_CHECK, UPDATE_CHECKING, UPDATE_NEWER_FORMAT, UPDATE_OPEN_RELEASES, UPDATE_RESTART,
     update_check_failed, update_downloading, update_installing, update_ready,
 };
 use inflect_core::{UpdateSettings, WebFault};
-use inflect_update::UpdateError;
+use inflect_update::{UpdateError, retry_delay};
 use std::path::Path;
 use std::time::Duration;
 
@@ -21,7 +22,6 @@ pub const DICTATION_RETRY: Duration = Duration::from_secs(5);
 /// a whole day would come late.
 pub const MAX_SLEEP: Duration = Duration::from_secs(60 * 60);
 
-pub const DICTATION_WAITS: &str = "Onset is still saving a dictation. Try again in a moment.";
 pub const SETUP_NOT_STARTED: &str = "Could not start setup.";
 pub const SETUP_FAILED: &str = "Setup did not install the update.";
 pub const DOWNLOAD_CHANGED: &str = "The downloaded update is damaged. Check for updates again.";
@@ -136,6 +136,16 @@ pub struct Situation {
 pub enum Step {
     Check,
     Sleep(Duration),
+}
+
+/// How long after a check the next automatic one is due, when `failures` in a row, that one
+/// included, got no answer.
+pub fn next_check_after(failures: u32) -> Duration {
+    if failures == 0 {
+        DAILY_INTERVAL
+    } else {
+        retry_delay(failures)
+    }
 }
 
 pub fn next_step(situation: &Situation) -> Step {
@@ -417,5 +427,12 @@ mod tests {
         ] {
             assert_eq!(is_installed_copy(Path::new(exe), local), installed, "{exe}");
         }
+    }
+
+    #[test]
+    fn a_check_without_an_answer_is_not_put_off_for_a_day() {
+        let minutes = |failures| next_check_after(failures).as_secs() / 60;
+        assert_eq!([1, 2, 3, 4, 50].map(minutes), [1, 5, 15, 60, 60]);
+        assert_eq!(next_check_after(0), DAILY_INTERVAL);
     }
 }

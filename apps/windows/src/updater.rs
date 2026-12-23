@@ -3,8 +3,8 @@
 //! a dictation or quitting.
 
 use crate::update_model::{
-    DAILY_INTERVAL, DICTATION_RETRY, DICTATION_WAITS, DOWNLOAD_CHANGED, SETUP_FAILED,
-    SETUP_NOT_STARTED, Situation, Step, UpdateState, check_failed, next_step,
+    DICTATION_RETRY, DICTATION_WAITS, DOWNLOAD_CHANGED, SETUP_FAILED, SETUP_NOT_STARTED, Situation,
+    Step, UpdateState, check_failed, next_check_after, next_step,
 };
 use inflect_core::{BuildInfo, UpdateChannel, UpdateSettings};
 use inflect_update::{AvailableUpdate, CheckOutcome, StagedUpdate, UpdateError};
@@ -211,14 +211,16 @@ impl<W: UpdateWork> Worker<W> {
         self.work.clean_up();
         let started = Instant::now();
         let mut next_automatic = first_check;
+        let mut failures = 0;
         while let Some(job) = self.next_job(started, next_automatic) {
             match job {
                 Job::Check {
                     channel,
                     generation,
                 } => {
-                    self.check(channel, generation);
-                    next_automatic = started.elapsed() + DAILY_INTERVAL;
+                    let answered = self.check(channel, generation);
+                    failures = if answered { 0 } else { failures + 1 };
+                    next_automatic = started.elapsed() + next_check_after(failures);
                 }
                 Job::Install(staged) => self.install(&staged),
             }
@@ -262,8 +264,15 @@ impl<W: UpdateWork> Worker<W> {
         inner.generation == generation && !inner.install && !inner.quit
     }
 
-    fn check(&self, channel: UpdateChannel, generation: u64) {
+    /// Checks, and downloads what it found. Returns whether the check got an answer.
+    fn check(&self, channel: UpdateChannel, generation: u64) -> bool {
         let outcome = self.work.check(channel);
+        let answered = outcome.is_ok();
+        self.act_on(outcome, generation);
+        answered
+    }
+
+    fn act_on(&self, outcome: Result<CheckOutcome, UpdateError>, generation: u64) {
         let mut inner = self.shared.lock();
         if !Self::is_current(&inner, generation) {
             return;
@@ -383,7 +392,7 @@ enum Job {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::update_model::{INITIAL_DELAY, failure_words};
+    use crate::update_model::{DAILY_INTERVAL, INITIAL_DELAY, failure_words};
     use inflect_core::BuildChannel;
     use inflect_update::Asset;
     use std::collections::VecDeque;
@@ -831,6 +840,31 @@ mod tests {
         drop(updater);
         assert!(started.elapsed() < Duration::from_secs(1));
         work.set_network(true);
+    }
+
+    #[test]
+    fn a_check_says_whether_it_got_an_answer() {
+        let work = Fake::new();
+        let offline = Err(UpdateError::Network("down".to_owned()));
+        work.on_check(offline);
+        let worker = Worker {
+            shared: Arc::new(Shared {
+                inner: Mutex::new(Inner {
+                    state: UpdateState::Idle,
+                    staged: None,
+                    settings: settings(UpdateChannel::Stable),
+                    asked: false,
+                    install: false,
+                    generation: 0,
+                    quit: false,
+                }),
+                changed: Condvar::new(),
+            }),
+            work,
+            dev_build: false,
+        };
+        assert!(!worker.check(UpdateChannel::Stable, 0));
+        assert!(worker.check(UpdateChannel::Stable, 0));
     }
 
     #[test]

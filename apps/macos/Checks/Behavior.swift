@@ -772,6 +772,18 @@ struct Behavior {
         precondition(applyRequested, "Restart to update did not invoke applyUpdate")
         print("PASS Settings Updates rows and Popover Update ready notice show and trigger restart")
 
+        // With no window open, a failed action in the popover has nowhere else to say so.
+        store.error = "The disk is full."
+        try await Task.sleep(for: .milliseconds(150))
+        let failed = textAndLabels(in: popHost)
+        guard failed.contains("The disk is full."), failed.contains("Dismiss") else {
+            throw EngineFailure(message: "The popover hides a failed action: \(failed)")
+        }
+        store.error = nil
+        try await Task.sleep(for: .milliseconds(150))
+        precondition(!textAndLabels(in: popHost).contains("The disk is full."))
+        print("PASS the popover says why an action failed")
+
         // Every other step says the same words in Settings and in the popover, and a failure names its step.
         let releases = releasesPageUrl()
         let steps: [(UpdateState, String, Bool)] = [
@@ -922,6 +934,9 @@ struct Behavior {
         precondition(observedStates.contains(.checking))
         print("PASS automatic check + concurrent manual Check now runs exactly one check and one download")
 
+        try await checkUpdateSchedule(home, fakeAvailable)
+        try await checkAbandonedDownload(home, fakeAvailable)
+
         // An install asked for during a dictation says so and starts by itself afterwards. A copy that
         // refuses the signature says it has to be replaced, and does not offer the same update again.
         var speaking: EngineStatus = .recording(.hold)
@@ -947,7 +962,7 @@ struct Behavior {
         await refusing.performCheckAndStage(manual: true)
         guard case .ready = refusing.state else { throw EngineFailure(message: "Not ready: \(refusing.state)") }
         speaking = .recording(.hold)
-        let install = Task { await refusing.applyReadyUpdate { _ in } }
+        let install = Task { await refusing.applyReadyUpdate(stopIfNothingWaits: { true }) { _ in } }
         try await Task.sleep(for: .milliseconds(80))
         precondition(refusing.state == .waitingToInstall(version: fakeAvailable.version), "The install click was dropped")
         speaking = .ready
@@ -961,6 +976,7 @@ struct Behavior {
         precondition(refusing.state == .failed(.replaceByHand, releasesUrl: releasesPageUrl()) && downloadCalls.get() == before,
                      "A copy that must be replaced downloaded the update again")
         print("PASS an install waits for the dictation, and a refused signature asks for a replacement by hand")
+        try await checkInstallKeepsWords(home, fakeAvailable)
 
         // The first start of a new version is told apart once, by the copy it replaced.
         let updatedRoot = home.appending(path: "first-start", directoryHint: .isDirectory)
@@ -1070,6 +1086,224 @@ struct Behavior {
                          "Error did not report rollback path \(rollbackURL.path): \(desc)")
         }
         print("PASS unpackAndVerify catches tampered staged zips, swapBundles catches post-move swaps, and failed restores name rollback path")
+    }
+
+    /// The first check often comes before the network does. The next one must not wait for a day, and
+    /// neither must the first one on a new channel.
+    private static func checkUpdateSchedule(_ home: URL, _ update: FfiAvailableUpdate) async throws {
+        var channel = UpdateChannel.stable
+        var failures: [UInt32] = []
+        nonisolated final class Feed: @unchecked Sendable {
+            private let lock = NSLock()
+            private var asked = [UpdateChannel]()
+            func ask(_ channel: UpdateChannel) -> Int { lock.withLock { asked.append(channel); return asked.count } }
+            var all: [UpdateChannel] { lock.withLock { asked } }
+        }
+        let feed = Feed()
+        let coordinator = UpdateCoordinator(
+            buildInfo: BuildInfo(version: "0.1.0", build: 1, channel: .stable, isDev: false),
+            currentStatus: { .ready },
+            currentSettings: { FfiUpdateSettings(channel: channel, autoCheck: true) },
+            updatesRoot: { home.appending(path: "schedule", directoryHint: .isDirectory) },
+            checkFn: { channel in
+                if feed.ask(channel) <= 2 { throw EngineFailure(message: "offline") }
+                return .upToDate
+            },
+            downloadFn: { _, _ in throw EngineFailure(message: "unexpected download") },
+            initialDelay: .milliseconds(10),
+            dailyInterval: .seconds(60),
+            retryDelay: { failures.append($0); return .milliseconds(20) },
+            onStateChange: { _ in },
+            onLog: { _, _, _ in }
+        )
+        defer { coordinator.stop() }
+        coordinator.startScheduling(enabled: true)
+        try await Task.sleep(for: .milliseconds(400))
+        precondition(feed.all == [.stable, .stable, .stable] && failures == [1, 2], "\(feed.all) \(failures)")
+        precondition(coordinator.state == .upToDate)
+        channel = .nightly
+        coordinator.settingsChanged(FfiUpdateSettings(channel: .nightly, autoCheck: true), allowAutoSchedule: true)
+        try await Task.sleep(for: .milliseconds(300))
+        precondition(feed.all.dropFirst(3) == [.nightly], "\(feed.all)")
+        precondition([1, 2, 3, 4, 9].map { updateRetryDelaySecs(failures: $0) } == [60, 300, 900, 3600, 3600])
+        print("PASS a check without an answer is tried again soon, and a new channel is checked at once")
+    }
+
+    /// A download that ends clears the staging folder, so the one a new channel starts must wait for it.
+    private static func checkAbandonedDownload(_ home: URL, _ update: FfiAvailableUpdate) async throws {
+        nonisolated final class Downloads: @unchecked Sendable {
+            private let lock = NSLock()
+            private var steps = [String]()
+            func add(_ step: String) { lock.withLock { steps.append(step) } }
+            var all: [String] { lock.withLock { steps } }
+        }
+        let downloads = Downloads()
+        var channel = UpdateChannel.nightly
+        let coordinator = UpdateCoordinator(
+            buildInfo: BuildInfo(version: "0.1.0", build: 1, channel: .nightly, isDev: false),
+            currentStatus: { .ready },
+            currentSettings: { FfiUpdateSettings(channel: channel, autoCheck: false) },
+            updatesRoot: { home.appending(path: "abandoned", directoryHint: .isDirectory) },
+            checkFn: { channel in
+                var found = update
+                found.channel = channel
+                return .available(update: found)
+            },
+            downloadFn: { update, _ in
+                downloads.add("start \(update.channel)")
+                Thread.sleep(forTimeInterval: update.channel == .nightly ? 0.3 : 0.02)
+                downloads.add("end \(update.channel)")
+                return FfiStagedUpdate(channel: update.channel, version: update.version, build: update.build,
+                                       commit: update.commit, notesUrl: update.notesUrl, assetPath: "", size: 0, sha256: "")
+            },
+            onStateChange: { _ in },
+            onLog: { _, _, _ in }
+        )
+        coordinator.checkNow()
+        for _ in 0..<50 where downloads.all.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        channel = .stable
+        coordinator.settingsChanged(FfiUpdateSettings(channel: .stable, autoCheck: false), allowAutoSchedule: true)
+        await coordinator.performCheckAndStage(manual: true)
+        precondition(downloads.all == ["start nightly", "end nightly", "start stable", "end stable"], "\(downloads.all)")
+        guard case .ready(let staged) = coordinator.state, staged.channel == .stable else {
+            throw EngineFailure(message: "The new channel's download is not ready: \(coordinator.state)")
+        }
+        print("PASS a download starts only after an abandoned one has ended")
+    }
+
+    /// A dictation can start after the last look at the status, and one that was cancelled does not
+    /// show there. The engine has the last word before the app is moved aside.
+    private static func checkInstallKeepsWords(_ home: URL, _ update: FfiAvailableUpdate) async throws {
+        nonisolated final class Moves: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = [String]()
+            func add(_ step: String) { lock.withLock { value.append(step) } }
+            var all: [String] { lock.withLock { value } }
+        }
+        func install(refusals: Int, unsavedWait: Duration) async throws -> (steps: [String], states: [UpdateState]) {
+            let root = home.appending(path: "words-\(refusals)", directoryHint: .isDirectory)
+            let target = root.appending(path: "Installed/Onset.app", directoryHint: .isDirectory)
+            let candidate = MacBundleApplier.unpackedDirectoryURL(updatesRoot: root)
+                .appending(path: "Onset.app", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+            let moves = Moves()
+            var states: [UpdateState] = []
+            let coordinator = UpdateCoordinator(
+                buildInfo: BuildInfo(version: "0.1.0", build: 1, channel: .nightly, isDev: false),
+                currentStatus: { .ready },
+                currentSettings: { FfiUpdateSettings(channel: .nightly, autoCheck: true) },
+                updatesRoot: { root },
+                checkFn: { _ in .available(update: update) },
+                downloadFn: { update, _ in
+                    FfiStagedUpdate(channel: update.channel, version: update.version, build: update.build,
+                                    commit: update.commit, notesUrl: update.notesUrl, assetPath: "", size: 0, sha256: "")
+                },
+                prepareFn: { _, _, _ in
+                    moves.add("unpack")
+                    try FileManager.default.createDirectory(at: candidate, withIntermediateDirectories: true)
+                    return candidate
+                },
+                dictationRetryDelay: .milliseconds(20),
+                unsavedWait: unsavedWait,
+                onStateChange: { states.append($0) },
+                onLog: { _, _, _ in }
+            )
+            await coordinator.performCheckAndStage(manual: true)
+            var left = refusals
+            // The unsigned folder is refused after the move, so nothing is ever started.
+            let applied = await coordinator.applyReadyUpdate(
+                targetBundle: target, beforeMoveToTarget: { moves.add("move") },
+                stopIfNothingWaits: {
+                    defer { left -= 1 }
+                    moves.add(left > 0 ? "words wait" : "stop")
+                    return left <= 0
+                },
+                terminateAndRelaunch: { _ in moves.add("relaunch") }
+            )
+            precondition(!applied && FileManager.default.fileExists(atPath: target.path))
+            precondition(!FileManager.default.fileExists(atPath: candidate.path), "The unpacked update was left behind")
+            return (moves.all, states)
+        }
+        let waited = try await install(refusals: 2, unsavedWait: .seconds(5))
+        precondition(waited.steps == ["unpack", "words wait", "words wait", "stop", "move"], "\(waited.steps)")
+        precondition(waited.states.contains(.waitingToInstall(version: update.version)), "\(waited.states)")
+        let stuck = try await install(refusals: .max, unsavedWait: .milliseconds(100))
+        precondition(stuck.steps.first == "unpack" && Set(stuck.steps.dropFirst()) == ["words wait"], "\(stuck.steps)")
+        precondition(stuck.states.last == .failed(.install(CoreCopy.updateDictationUnsaved), releasesUrl: update.notesUrl),
+                     "\(stuck.states)")
+        print("PASS an update moves nothing while words wait, and gives up in plain words when they never land")
+    }
+
+    /// Keeps the pipes of the check below open: a window process that loses its agent exits.
+    private static var agentPipes: [Pipe] = []
+
+    /// A click that reaches the window process as it is about to start over is answered by the old one.
+    private static func checkClickBeforeStartingOver() async throws {
+        let requests = Pipe(), messages = Pipe()
+        agentPipes = [requests, messages]
+        fflush(stdout)
+        let output = dup(STDOUT_FILENO)
+        dup2(requests.fileHandleForWriting.fileDescriptor, STDOUT_FILENO)
+        let connection = PanelConnection()
+        dup2(output, STDOUT_FILENO)
+        close(output)
+        dup2(messages.fileHandleForReading.fileDescriptor, STDIN_FILENO)
+        var opened = 0
+        connection.listen { message in if case .openWindow = message { opened += 1 } }
+
+        let writer = PipeWriter(messages.fileHandleForWriting)
+        let reader = requests.fileHandleForReading
+        nonisolated final class Lines: @unchecked Sendable {
+            private var buffer = Data()
+            func next(_ file: FileHandle) -> PanelRequest? {
+                while true {
+                    if let end = buffer.firstIndex(of: 10) {
+                        defer { buffer = Data(buffer[(end + 1)...]) }
+                        return try? JSONDecoder().decode(PanelRequest.self, from: buffer[..<end])
+                    }
+                    let data = file.availableData
+                    if data.isEmpty { return nil }
+                    buffer.append(data)
+                }
+            }
+        }
+        let lines = Lines()
+        func answer(clickFirst: Bool) {
+            DispatchQueue.global().async {
+                guard let request = lines.next(reader), case .restarting = request.operation else { return }
+                if clickFirst { writer.send(PanelMessage.openWindow) }
+                writer.send(PanelMessage.result(request.id, Data("true".utf8)))
+            }
+        }
+        answer(clickFirst: true)
+        let lostClick = try connection.mayStartOver()
+        precondition(!lostClick && opened == 0, "The window process started over with a click waiting")
+        let released = await Task.detached { lines.next(reader) }.value
+        guard case .ready = released?.operation else { throw EngineFailure(message: "The agent still holds its messages") }
+        for _ in 0..<50 where opened == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(opened == 1, "The click was lost")
+        answer(clickFirst: false)
+        let idle = try connection.mayStartOver()
+        precondition(idle, "The window process never starts over")
+        print("PASS a click just before the window process starts over is answered")
+    }
+
+    /// The shortcut is off while the sheet that records one listens, and only then.
+    private static func checkRecordingShortcut() {
+        let engine = MockEngineClient(isDemo: false)
+        let store = Store(engine)
+        func on() -> Bool { engine.diagnostics().hotkey != .notStarted }
+        func post(_ name: Notification.Name) { NotificationCenter.default.post(name: name, object: NSApp) }
+        store.setRecordingShortcut(true)
+        precondition(!on(), "The shortcut worked while the sheet listened for keys")
+        post(NSApplication.didResignActiveNotification)
+        precondition(on(), "The shortcut stayed off in another app")
+        post(NSApplication.didBecomeActiveNotification)
+        precondition(!on(), "Back in the sheet, the shortcut was still on")
+        store.setRecordingShortcut(false)
+        post(NSApplication.didBecomeActiveNotification)
+        precondition(on(), "The closed sheet turned the shortcut off")
+        print("PASS a shortcut sheet left open does not turn dictation off in other apps")
     }
 
     private static func checkSettingsCoverage() async throws {
@@ -1209,6 +1443,8 @@ struct Behavior {
         try checkRecordingSounds()
         try await checkUpdates()
         try await checkSettingsCoverage()
+        checkRecordingShortcut()
+        try await checkClickBeforeStartingOver()
         try await checkHistory()
         try await checkLanguageModel()
         checkTranscript()

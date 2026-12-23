@@ -199,6 +199,9 @@ pub const UPDATE_REOPEN: &str =
     "The update is installed. Quit Onset and open it again to use the new version.";
 /// A click on "Check for updates" while words are being dictated.
 pub const UPDATE_CHECK_WAITS: &str = "The check starts when your dictation ends.";
+/// Why an update was not installed: words are not in History yet, and closing would lose them.
+pub const UPDATE_DICTATION_UNSAVED: &str =
+    "Onset is still saving a dictation. Try again in a moment.";
 
 pub fn update_downloading(version: &str) -> String {
     format!("Downloading {version}…")

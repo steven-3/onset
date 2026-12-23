@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import InflectCore
 import Observation
 import ServiceManagement
@@ -33,6 +33,7 @@ enum Correction: Equatable {
     private(set) var diskBytes: UInt64 = 0
     private(set) var microphones: [AudioDevice] = []
     private var recordingShortcut = false
+    @ObservationIgnored private var recorderWatch: [NSObjectProtocol] = []
     private(set) var status: EngineStatus
     private(set) var paused = false
     private(set) var permissions: [PermissionKind: PermissionState] = [:]
@@ -148,8 +149,21 @@ enum Correction: Equatable {
             refreshPermissions()
         } catch { self.error = error.userMessage }
     }
+    /// The sheet that records a shortcut opened or closed. It hears keys only while Onset is in
+    /// front, so with the sheet left open the shortcut works again in any other app.
     func setRecordingShortcut(_ value: Bool) {
         guard !engine.isDemo else { return }
+        recorderWatch.forEach(NotificationCenter.default.removeObserver)
+        recorderWatch = !value ? [] : [
+            (NSApplication.didBecomeActiveNotification, true), (NSApplication.didResignActiveNotification, false)
+        ].map { name, active in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.suspendShortcut(active) }
+            }
+        }
+        suspendShortcut(value)
+    }
+    private func suspendShortcut(_ value: Bool) {
         recordingShortcut = value
         if value {
             do { try engine.setShortcutSuspended(true) } catch { self.error = error.userMessage }

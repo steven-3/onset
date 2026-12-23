@@ -2742,6 +2742,121 @@ fn quitting_right_after_a_cancel_saves_the_recording_before_it_returns() {
     assert_eq!(kept[0].final_text, "Still working");
 }
 
+// Quitting during a dictation. Failure modes covered:
+// 1. The words are lost: while the key is held, while they are transcribed, or while they are
+//    pasted.
+// 2. They are pasted into whatever is in front as the app closes.
+// 3. What the recognizer already did is thrown away and done again.
+// 4. A long recording gets no more time than one that was cancelled before the quit.
+// 5. With History off, the words are kept, or hold up the quit.
+
+/// Quits and returns what is in History on disk.
+fn history_after_quitting(rig: &Rig) -> Vec<HistoryEntry> {
+    let engine = rig.engine.clone();
+    let (done_tx, done_rx) = mpsc::channel();
+    std::thread::spawn(move || done_tx.send(engine.shutdown()));
+    done_rx
+        .recv_timeout(Duration::from_secs(15))
+        .expect("quit returned")
+        .unwrap();
+    HistoryStore::new(rig.paths.history_path())
+        .list(&HistoryPolicy {
+            enabled: true,
+            max_entries: None,
+            retention_days: None,
+        })
+        .unwrap()
+}
+
+#[test]
+fn quitting_while_recording_keeps_the_words_the_recognizer_already_heard() {
+    let rig = Rig::new("quit-recording", "um the whole thought");
+    rig.stt.show("the whole");
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.engine
+        .begin_dictation(RecordingTrigger::HandsFree)
+        .unwrap();
+    assert!(wait_count(&rig, 1, is_partial));
+
+    let kept = history_after_quitting(&rig);
+    assert_eq!(kept.len(), 1, "quitting lost the words");
+    assert_eq!(kept[0].final_text, "The whole thought");
+    assert_eq!(kept[0].status, HistoryStatus::Cancelled);
+    assert!(rig.injector.pasted.lock().unwrap().is_empty());
+    assert!(rig.injector.clipboard.lock().unwrap().is_none());
+    // The stream was finished. Nothing was transcribed from the start again.
+    assert_eq!(rig.stt.abandoned_streams.load(Ordering::SeqCst), 0);
+    assert_eq!(rig.stt.turns.passes(), 0);
+}
+
+#[test]
+fn quitting_while_transcribing_waits_for_the_words_longer_than_for_a_cancelled_dictation() {
+    let rig = Rig::new("quit-transcribing", "unheard");
+    rig.stt.streams.store(false, Ordering::SeqCst);
+    rig.stt.streaming.store(false, Ordering::SeqCst);
+    rig.stt.say(0.3, "um a long note");
+    rig.stt.turns.hold();
+    rig.audio.push_chunk(voice(3_200, 0.3));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
+
+    let turns = rig.stt.turns.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(2_300));
+        turns.let_go();
+    });
+    let kept = history_after_quitting(&rig);
+    assert_eq!(kept.len(), 1, "quitting lost the words");
+    assert_eq!(kept[0].final_text, "A long note");
+    assert!(rig.injector.pasted.lock().unwrap().is_empty());
+    assert_eq!(rig.stt.turns.passes(), 1, "the recording was heard twice");
+}
+
+#[test]
+fn quitting_while_the_words_are_pasted_still_records_them() {
+    let rig = Rig::new("quit-pasting", "um going out");
+    let gate = Gate::closed();
+    let (started_tx, started_rx) = mpsc::channel();
+    *rig.injector.deliver_gate.lock().unwrap() = Some(gate.clone());
+    *rig.injector.deliver_started.lock().unwrap() = Some(started_tx);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    started_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("paste started");
+
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        gate.open();
+    });
+    let kept = history_after_quitting(&rig);
+    assert_eq!(kept.len(), 1, "quitting lost the record of the paste");
+    assert_eq!(kept[0].status, HistoryStatus::Delivered);
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["Going out"]
+    );
+}
+
+#[test]
+fn quitting_while_recording_with_history_off_keeps_nothing_and_does_not_wait() {
+    let rig = Rig::new("quit-history-off", "um never kept");
+    let mut settings = rig.engine.settings();
+    settings.history.enabled = false;
+    rig.engine.update_settings(settings).unwrap();
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+
+    assert!(history_after_quitting(&rig).is_empty());
+    assert!(rig.stt.transcribed.lock().unwrap().is_empty());
+    assert!(rig.injector.pasted.lock().unwrap().is_empty());
+}
+
 #[test]
 fn quitting_while_the_recognizer_ignores_the_interruption_stops_it_and_returns() {
     let rig = Rig::new("kept-quit-deaf", "um still working");

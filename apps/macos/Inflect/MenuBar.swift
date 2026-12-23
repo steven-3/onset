@@ -64,6 +64,7 @@ struct MenuPopover: View {
                     LanguageModelOffer(model: model, compact: true).padding(.bottom, Space.small)
                 }
             }
+            if let error = store.error { ErrorNotice(message: error) }
             switch store.updateState {
             case .idle, .upToDate, .updated: EmptyView()
             default: updateNotice

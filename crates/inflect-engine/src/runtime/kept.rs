@@ -14,8 +14,8 @@
 //! At most `MAX_WAITING` recordings and `MAX_WAITING_MS` of audio wait. Past either, the oldest
 //! waiting recording is given up, and the log says so without its words. Turning History off
 //! and clearing it give up everything that waits, and a pass in flight is interrupted. Quitting
-//! from idle first gives what waits two seconds to finish and be saved, then gives up the rest
-//! the same way, so it spends at most `QUIT_BUDGET` on cancelled dictations.
+//! first gives what waits `KEPT_WAIT` to finish and be saved, or `CUT_OFF_WAIT` when it cut a
+//! dictation off, then gives up the rest the same way.
 
 use super::field::SecureField;
 use super::{EngineMsg, epoch_ms, next_unique_id};
@@ -41,9 +41,11 @@ const MAX_ATTEMPTS: u8 = 2;
 /// How long quitting waits for a pass to end once interrupted, and again once the recognizer
 /// was stopped.
 const QUIT_WAIT: Duration = Duration::from_secs(1);
-/// What quitting spends on cancelled dictations: time to finish and be saved, then `QUIT_WAIT`
-/// for a pass still running to give the recognizer back once interrupted.
-const QUIT_BUDGET: Duration = Duration::from_secs(3);
+/// How long quitting lets cancelled dictations finish and be saved.
+const KEPT_WAIT: Duration = Duration::from_secs(2);
+/// The same when quitting cut a dictation off, whose whole recording may be left to transcribe.
+/// The Windows app is ended 5 s after it was asked to quit, with `QUIT_WAIT` still to come.
+const CUT_OFF_WAIT: Duration = Duration::from_secs(if cfg!(windows) { 3 } else { 10 });
 /// How long saving a cancelled dictation waits for the looks at its field. A look that has not
 /// ended by then counts as one that found a password field.
 const FIELD_LOOK_WAIT: Duration = Duration::from_millis(500);
@@ -706,15 +708,17 @@ impl super::EngineActor {
         }
     }
 
-    /// Lets cancelled dictations finish and go to History before the engine quits, for at most
-    /// `QUIT_BUDGET` less `QUIT_WAIT`. Only their messages are handled meanwhile; the engine no
-    /// longer answers anything else. A dictation in progress at quit keeps the recognizer, so
-    /// then nothing waits.
-    pub(super) fn finish_kept_before_quitting(&mut self, rx: &mpsc::Receiver<EngineMsg>) {
-        if self.session != SessionState::Idle {
-            return;
-        }
-        let deadline = Instant::now() + (QUIT_BUDGET - QUIT_WAIT);
+    /// Ends the dictation in progress, if any, and lets it and those cancelled before go to
+    /// History before the engine quits, for a bounded time. Only their messages are handled
+    /// meanwhile; the engine no longer answers anything else.
+    pub(super) fn finish_dictations_before_quitting(&mut self, rx: &mpsc::Receiver<EngineMsg>) {
+        let wait = if self.session == SessionState::Idle {
+            KEPT_WAIT
+        } else {
+            self.cut_dictation_off();
+            CUT_OFF_WAIT
+        };
+        let deadline = Instant::now() + wait;
         while self.kept_work_can_finish() {
             let now = Instant::now();
             if now >= deadline {
@@ -726,6 +730,7 @@ impl super::EngineActor {
                     | EngineMsg::KeptIdle
                     | EngineMsg::TranscriptDone { .. }
                     | EngineMsg::ModelLoaded { .. }
+                    | EngineMsg::DeliverDone { .. }
                     | EngineMsg::HistorySaved { .. }),
                 ) => {
                     let _ = self.handle_msg(msg);
@@ -736,10 +741,27 @@ impl super::EngineActor {
         }
     }
 
-    /// Something cancelled is not yet in History, and the recognizer it needs is there or on
-    /// its way. Quitting starts no model load.
+    /// Ends the dictation in progress as a cancel does, except that what the recognizer already
+    /// did is not thrown away: a recording ends as on release, and a transcription under way
+    /// runs on. A paste that has begun cannot be taken back, and stays the session.
+    fn cut_dictation_off(&mut self) {
+        let keep = self.settings.history.enabled;
+        if keep {
+            self.end_dictation_at(epoch_ms());
+        }
+        let heard_out = keep && matches!(self.session, SessionState::Transcribing { .. });
+        if heard_out || self.cancel_active_session_internal() {
+            self.apply_session_event(self.cancel_event());
+        }
+    }
+
+    /// A paste has not ended, or something cancelled is not yet in History and the recognizer it
+    /// needs is there or on its way.
     fn kept_work_can_finish(&self) -> bool {
-        let waiting = self.kept.is_busy() || !self.cancelled_in_flight.is_empty();
+        if self.session != SessionState::Idle {
+            return true;
+        }
+        let waiting = self.kept.has_unsaved() || !self.cancelled_in_flight.is_empty();
         waiting && (!self.kept.needs_model() || self.model_load_in_flight.is_some())
     }
 

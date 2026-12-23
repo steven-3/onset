@@ -387,7 +387,7 @@ impl EngineActor {
             };
 
             if let Some(EngineMsg::Shutdown { reply }) = msg {
-                self.finish_kept_before_quitting(&rx);
+                self.finish_dictations_before_quitting(&rx);
                 self.teardown();
                 let _ = reply.send(Ok(()));
                 break;
@@ -1081,7 +1081,7 @@ impl EngineActor {
         Ok(())
     }
 
-    fn end_dictation_at(&mut self, at_ms: u64) {
+    pub(super) fn end_dictation_at(&mut self, at_ms: u64) {
         match self.session {
             SessionState::Recording {
                 trigger: RecordingTrigger::Hold,

@@ -110,9 +110,11 @@ extension Application {
         if CommandLine.arguments.contains("--keyboard") {
             try await press("Casual")
             try check(store.currentMode == "Casual" && popover?.isShown == true, "mode button leaves the popover open")
+            store.error = "The disk is full."
             try send(.keyDown, key: "\u{1b}", code: 53, flags: [])
             try await Task.sleep(for: .milliseconds(350))
             try check(popover == nil && window == nil, "Escape closes the popover")
+            try check(store.error == nil, "an error shown in the popover ends with it")
             try client.connection.perform(.showMenu)
             try await Task.sleep(for: .milliseconds(550))
             try send(.keyDown, key: "\r", code: 36, flags: [])
