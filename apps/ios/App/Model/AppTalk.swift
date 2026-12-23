@@ -9,11 +9,17 @@ final class AppTalk {
         var clean: (_ heard: String, _ mode: String) async -> String
         /// Puts text on the clipboard. False when it did not get there.
         var copy: (String) -> Bool
-        /// For a session that saves and copies the words itself before `onFinish`: which dictation it
-        /// saved, and whether the text got to the clipboard.
-        var kept: (() -> (id: UUID, delivered: Bool)?)?
+        /// For a session that saves and copies the words itself before `onFinish`: what became of them.
+        var kept: (() -> Kept?)?
         /// How often the open microphone is looked at.
         var tick: Duration = .milliseconds(250)
+    }
+
+    struct Kept {
+        let id: UUID
+        /// The text got to the clipboard, or to the keyboard.
+        let delivered: Bool
+        let isForKeyboard: Bool
     }
 
     /// The end of a dictation, as the result screen shows it.
@@ -164,6 +170,12 @@ final class AppTalk {
 
     private func finished(_ result: DictationResult) {
         watch?.cancel()
+        let isWaiting = isOpen && outcome == nil && problem == nil
+        guard isWaiting || parts.kept?()?.isForKeyboard != true else {
+            // The user dictated in another app. The screen keeps what it shows.
+            Task { await library.refresh(keepDays: settings.keepDays) }
+            return
+        }
         guard !result.text.isEmpty else {
             takeBack()
             problem = result.problem ?? .silent
@@ -174,7 +186,7 @@ final class AppTalk {
         guard let kept = parts.kept?() else { return deliver(dictation, wasInterrupted: wasInterrupted) }
         // The keyboard asked for the words of a note while they came. Both have them.
         if let piece { try? library.notes.save(piece.note(saying: dictation.text)) }
-        (dictation.id, dictation.delivered) = kept
+        (dictation.id, dictation.delivered) = (kept.id, kept.delivered)
         outcome = Outcome(dictation: dictation, isCopied: kept.delivered, wasInterrupted: wasInterrupted)
         Task { await library.refresh(keepDays: settings.keepDays) }
     }

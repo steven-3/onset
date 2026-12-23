@@ -29,7 +29,12 @@ final class Live {
                 session: listener,
                 clean: { await cleaner.clean($0, mode: $1) },
                 copy: Phone.copy,
-                kept: { listener.outcome.flatMap { $0.purpose == .note ? nil : ($0.id, $0.delivered) } }),
+                kept: {
+                    listener.outcome.flatMap {
+                        $0.purpose == .note ? nil : AppTalk.Kept(
+                            id: $0.id, delivered: $0.delivered, isForKeyboard: $0.purpose.isForKeyboard)
+                    }
+                }),
             speech: .apple())
         NewNoteIntent.start = model.newNote
     }

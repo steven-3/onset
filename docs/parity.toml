@@ -251,7 +251,7 @@ title = "Copy only, when pasting is off or fails"
 settings = ["paste.paste_at_cursor"]
 mac = { status = "done", note = "", checked = "Live dictation check (copy only) and engine tests (`engine_runtime.rs`)" }
 windows = { status = "done", note = "under Wine. \"After dictation\" in the tray menu's Settings", checked = "Unit tests. The copy retries for one second if another program holds the clipboard" }
-ios = { status = "partial", note = "new notes, modes that are tried out and dictations from the Action Button go to the clipboard", checked = "Tests on the Mac: `TalkTests.swift`, `ListenerTests.swift`, with a fake clipboard" }
+ios = { status = "partial", note = "new notes, modes that are tried out and dictations from the Action Button go to the clipboard. What you dictate with the keyboard does not, and leaves a text that is still on Onset's screen alone", checked = "Tests on the Mac: `TalkTests.swift`, `ListenerTests.swift`, with a fake clipboard" }
 
 [[features]]
 id = "refuse-password-field"
