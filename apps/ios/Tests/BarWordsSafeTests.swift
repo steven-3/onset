@@ -300,7 +300,7 @@ struct BarWordsSafeTests {
         field.before = "Dear all, "
         await bench.dictate(spoken)
         bar.handle(.fieldChanged)
-        bench.clock.pass(1)
+        bench.clock.pass(0.8)
         #expect(field.text == "Dear all, " + clean && bench.state == .inserted())
         #expect(bench.saved?.delivered == true)
         bar.handle(.sideTapped)
@@ -314,7 +314,7 @@ struct BarWordsSafeTests {
         talk(spoken)
         bar.handle(.cancelTapped)
         bar.handle(.fieldChanged)
-        bench.clock.pass(1)
+        bench.clock.pass(0.8)
         #expect(field.text == "" && bench.state == .cancelled())
         bar.handle(.sideTapped)
         #expect(field.text == spoken)
@@ -345,7 +345,7 @@ struct BarWordsSafeTests {
         #expect(bench.saved?.text == clean && bench.saved?.delivered == false)
         field.shows = \.currentSentence
         bar.handle(.noticeTapped)
-        bench.clock.pass(1)
+        bench.clock.pass(0.8)
         #expect(field.text == "Dear all, " + clean && bench.state == .inserted())
         #expect(bench.saved?.delivered == true)
     }
@@ -432,7 +432,7 @@ struct BarWordsSafeTests {
         talk(spoken)
         bar.handle(.cancelTapped)
         field.shows = { _ in "" }
-        bench.clock.pass(1)
+        bench.clock.pass(0.8)
         #expect(bench.state == .cancelled())
         field.shows = \.currentSentence
         bar.handle(.sideTapped)

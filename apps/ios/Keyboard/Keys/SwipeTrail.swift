@@ -1,6 +1,6 @@
 import UIKit
 
-/// The violet line behind a swiping finger, faint at its tail.
+/// The line behind a swiping finger, faint at its tail.
 final class SwipeTrail: UIView {
     var color = UIColor.clear
 

@@ -54,9 +54,6 @@ enum Tokens {
         static let key = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.8, darkAlpha: 0.164)
         static let keyPressed = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 1, darkAlpha: 0.34)
         static let restControl = ColorPair(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.07, darkAlpha: 0.13)
-        static let liveControl = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.13, darkAlpha: 0.13)
-        static let liveQuiet = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.72, darkAlpha: 0.72)
-        static let cardButton = ColorPair(light: 0xF1F2F4, dark: 0x34373D)
     }
 
     enum Space {
@@ -120,18 +117,22 @@ enum Tokens {
         static let cardRadius: CGFloat = 26
         static let appBar: CGFloat = 62
         static let appMargin: CGFloat = 21
+        static let appBarControl: CGFloat = 50
+        static let touch: CGFloat = 44
         static let stopGlyph: CGFloat = 14
         static let stopGlyphRadius: CGFloat = 4
+        static let recordingDot: CGFloat = 8
+        static let barCross: CGFloat = 15
+        static let settledWave: CGFloat = 105
+        static let readableWidth: CGFloat = 600
     }
 
     enum Seconds {
-        static let flood: Double = 0.38
-        static let morphOpen: Double = 0.3
-        static let morphClose: Double = 0.28
-        static let drain: Double = 0.24
-        static let split: Double = 0.4
-        static let size: Double = 0.42
-        static let confirmation: Double = 1.5
+        static let change: Double = 0.18
+        static let pointer: Double = 0.12
+        static let processingDelay: Double = 0.15
+        static let confirmation: Double = 0.9
+        static let grow: Double = 0.3
         static let undo: Double = 8
         static let holdThreshold: Double = 0.25
         static let slowStart: Double = 0.5
@@ -149,5 +150,6 @@ enum Tokens {
         static let pointerC1Y: Double = 1
         static let pointerC2X: Double = 0.32
         static let pointerC2Y: Double = 1
+        static let pressedOpacity: Double = 0.82
     }
 }

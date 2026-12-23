@@ -25,15 +25,14 @@ struct CopyTextButton<Label: View>: View {
         } label: {
             label(isCopied)
         }
-        .buttonStyle(ShrinkStyle())
         .accessibilityLabel(isCopied ? "Copied" : "Copy")
         .sensoryFeedback(.impact(weight: .light), trigger: copies)
         .task(id: copies) {
             guard copies > 0 else { return }
-            withAnimation(Moves.text) { isCopied = true }
+            withAnimation(Moves.change) { isCopied = true }
             try? await Task.sleep(for: .seconds(Tokens.Seconds.confirmation))
             guard !Task.isCancelled else { return }
-            withAnimation(Moves.text) { isCopied = false }
+            withAnimation(Moves.change) { isCopied = false }
         }
     }
 }

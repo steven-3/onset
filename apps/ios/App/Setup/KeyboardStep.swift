@@ -78,7 +78,7 @@ private struct SwitchesToTurnOn: View {
             Text("\(number)")
                 .font(.footnote.weight(.semibold))
                 .frame(minWidth: 26, minHeight: 26)
-                .background(Palette.cardButton, in: .circle)
+                .background(Palette.track, in: .circle)
             Text(title).font(.body)
             Spacer(minLength: 8)
             end()

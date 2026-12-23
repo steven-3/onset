@@ -18,7 +18,7 @@ struct ModeScreen: View {
             }
             if let example = mode.example {
                 Section {
-                    Text(example).font(.title2.weight(.semibold)).padding(.vertical, 4)
+                    Text(example).font(.words)
                 } header: {
                     CardTitle("Onset writes")
                 }

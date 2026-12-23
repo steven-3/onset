@@ -21,7 +21,7 @@ struct DictationRow: View {
         HStack(spacing: 10) {
             Button { toggle?() } label: {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(text).font(.body).foregroundStyle(Palette.text)
+                    Text(text).font(.words).foregroundStyle(Palette.text)
                         .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                     details
                 }
@@ -38,6 +38,7 @@ struct DictationRow: View {
                     .frame(width: 44, height: 44)
                     .contentShape(.rect)
             }
+            .buttonStyle(PressStyle())
             .padding(.trailing, -10)
         }
     }
@@ -46,7 +47,7 @@ struct DictationRow: View {
         VStack(alignment: .leading, spacing: 13) {
             VStack(alignment: .leading, spacing: 7) {
                 Text(text)
-                    .font(.title2.weight(.semibold))
+                    .font(.words)
                     .foregroundStyle(Palette.text)
                     .contentTransition(.opacity)
                     .fixedSize(horizontal: false, vertical: true)
@@ -74,15 +75,16 @@ struct DictationRow: View {
 
     @ViewBuilder private var actions: some View {
         CopyTextButton(text: text) { isCopied in
-            CardButtonLabel(title: isCopied ? "Copied" : "Copy", symbol: isCopied ? "checkmark" : "doc.on.doc")
+            Label(isCopied ? "Copied" : "Copy", systemImage: isCopied ? "checkmark" : "doc.on.doc")
+                .contentTransition(.symbolEffect(.replace))
         }
-        Button { withAnimation(Moves.text) { showsSpoken.toggle() } } label: {
-            CardButtonLabel(title: showsSpoken ? "Cleaned" : "Original", symbol: "arrow.left.arrow.right")
+        .buttonStyle(.mainInRow)
+        Button(showsSpoken ? "Cleaned" : "Original", systemImage: "arrow.left.arrow.right") {
+            withAnimation(Moves.change) { showsSpoken.toggle() }
         }
-        .buttonStyle(ShrinkStyle())
+        .buttonStyle(.inRow)
         .accessibilityHint(showsSpoken ? "Shows the text Onset wrote" : "Shows your exact words")
-        Button(action: fix) { CardButtonLabel(title: "Fix a word", symbol: "pencil") }
-            .buttonStyle(ShrinkStyle())
+        Button("Fix a word", systemImage: "pencil", action: fix).buttonStyle(.inRow)
     }
 
     /// “Not pasted · 8:20 · Clean · 0:05”. One text, so it wraps at large sizes.
@@ -94,7 +96,7 @@ struct DictationRow: View {
                 Text("\(undelivered) · \(dictation.details)")
             }
         }
-        .font(.footnote.monospacedDigit())
+        .font(.help.monospacedDigit())
         .foregroundStyle(Palette.muted)
     }
 

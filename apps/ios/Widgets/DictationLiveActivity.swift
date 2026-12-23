@@ -30,7 +30,7 @@ struct DictationLiveActivity: Widget {
             } minimal: {
                 GlanceMark(glance: glance, size: 16)
             }
-            .keylineTint(Tokens.Colors.accent.darkColor)
+            .keylineTint(Tokens.Colors.barEdge.darkColor)
             .widgetURL(link(glance, isStale: isStale))
         }
     }

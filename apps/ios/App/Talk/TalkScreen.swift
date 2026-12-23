@@ -54,7 +54,7 @@ struct TalkScreen: View {
                 }
             }
             .transition(.opacity)
-            .frame(maxWidth: CardList<EmptyView>.widest)
+            .frame(maxWidth: Tokens.Size.readableWidth)
             .padding(.horizontal, 24)
             .padding(.top, 72)
             .frame(maxWidth: .infinity)
@@ -64,7 +64,7 @@ struct TalkScreen: View {
         .scrollIndicators(.hidden)
         .mask(alignment: .top) { TopFade() }
         .offset(y: isGrown || reduceMotion ? 0 : 24)
-        .animation(Moves.text, value: talk.outcome?.shown)
+        .animation(Moves.change, value: talk.outcome?.shown)
     }
 
     private var bottom: some View {
@@ -92,13 +92,7 @@ struct TalkScreen: View {
                     .accessibilityHidden(true)
             } else {
                 Button("Close", systemImage: "xmark") { talk.close() }
-                    .labelStyle(.iconOnly)
-                    .font(.system(size: 19, weight: .medium))
-                    .foregroundStyle(Palette.text)
-                    .frame(width: 44, height: 44)
-                    .contentShape(.circle)
-                    .buttonStyle(ShrinkStyle())
-                    .onsetGlass(in: .circle)
+                    .buttonStyle(.floating)
             }
         }
         .frame(minHeight: 44)
@@ -126,8 +120,7 @@ private struct ModeMenu: View {
             .pickerStyle(.inline)
         } label: {
             HStack(spacing: 9) {
-                MarkShape(opening: 0).fill(Palette.text).frame(width: 17.4, height: 18)
-                Text(AppModes.name(mode.wrappedValue)).font(.body.weight(.semibold)).foregroundStyle(Palette.text)
+                Text(AppModes.name(mode.wrappedValue)).font(.name).foregroundStyle(Palette.text)
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Palette.muted)
             }
@@ -136,7 +129,7 @@ private struct ModeMenu: View {
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
-        .onsetGlass()
+        .glassEffect(.regular.interactive(), in: .capsule)
         .accessibilityLabel("Mode")
         .accessibilityValue(AppModes.name(mode.wrappedValue))
         .accessibilityHint("Opens the list of modes")
@@ -153,12 +146,10 @@ private struct CopiedLine: View {
             if outcome.isCopied {
                 Label(said.copiedToClipboard, systemImage: "checkmark")
             } else {
-                Button { model.talk.copyAgain() } label: { CardButtonLabel(title: "Copy", symbol: "doc.on.doc") }
-                    .buttonStyle(ShrinkStyle())
+                Button("Copy", systemImage: "doc.on.doc") { model.talk.copyAgain() }.buttonStyle(.inRow)
             }
         }
-        .labelStyle(TightLabel(spacing: 7))
-        .font(.subheadline.weight(.medium))
+        .font(.button)
         .foregroundStyle(Palette.muted)
     }
 }

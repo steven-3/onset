@@ -14,7 +14,7 @@ struct FixWordSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     TextField("Text", text: $draft.text, axis: .vertical)
-                        .font(.title2.weight(.semibold))
+                        .font(.words)
                         .foregroundStyle(Palette.text)
                         .focused($isEditing)
                         .padding(16)
@@ -24,10 +24,10 @@ struct FixWordSheet: View {
                         .foregroundStyle(Palette.muted)
                         .padding(.horizontal, 16)
                         .contentTransition(.opacity)
-                        .animation(Moves.text, value: correction)
+                        .animation(Moves.change, value: correction)
                 }
                 .padding(16)
-                .frame(maxWidth: CardList<EmptyView>.widest)
+                .frame(maxWidth: Tokens.Size.readableWidth)
                 .frame(maxWidth: .infinity)
             }
             .background(Palette.canvas)

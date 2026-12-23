@@ -33,24 +33,44 @@ extension Tokens.ColorPair {
     }
 }
 
-/// Onset’s colours by name.
+/// Onset’s colours by what they are for. The rules are in design/DESIGN.md.
 enum Palette {
+    // From back to front.
     static let canvas = Tokens.Colors.canvas.color
     static let panel = Tokens.Colors.panel.color
     static let inset = Tokens.Colors.inset.color
     static let selection = Tokens.Colors.selection.color
+    static let track = Tokens.Colors.track.color
+    static let edge = Tokens.Colors.edge.color
+    static let divider = Tokens.Colors.divider.color
+
     static let text = Tokens.Colors.text.color
     static let secondary = Tokens.Colors.secondary.color
     static let muted = Tokens.Colors.muted.color
-    static let divider = Tokens.Colors.divider.color
-    static let controlEdge = Tokens.Colors.controlEdge.color
+
+    /// The main button of a view, and Dictate. At most one in a view.
+    static let action = Tokens.Colors.action.color
+    static let onAction = Tokens.Colors.onAction.color
+    /// A switch that is on, and progress. Nothing else.
     static let accent = Tokens.Colors.accent.color
-    static let onAccent = Tokens.Colors.onAccent.color
+    static let link = Tokens.Colors.link.color
+
+    // Always with a word or a symbol.
+    static let success = Tokens.Colors.success.color
+    static let warning = Tokens.Colors.warning.color
     static let danger = Tokens.Colors.danger.color
+
+    // The recording bar, the same in light and dark.
+    static let barSurface = Tokens.Colors.barSurface.color
+    static let barEdge = Tokens.Colors.barEdge.color
+    static let barText = Tokens.Colors.barText.color
+    static let barMuted = Tokens.Colors.barMuted.color
+    static let barControl = Tokens.Colors.barControl.color
+    static let barRecording = Tokens.Colors.barRecording.color
+    static let barSuccess = Tokens.Colors.barSuccess.color
+
+    // The keyboard, over what iOS draws behind it.
     static let key = Tokens.Colors.key.color
     static let keyPressed = Tokens.Colors.keyPressed.color
     static let restControl = Tokens.Colors.restControl.color
-    static let liveControl = Tokens.Colors.liveControl.color
-    static let liveQuiet = Tokens.Colors.liveQuiet.color
-    static let cardButton = Tokens.Colors.cardButton.color
 }

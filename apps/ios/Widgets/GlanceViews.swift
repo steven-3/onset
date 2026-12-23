@@ -26,7 +26,7 @@ struct GlanceMark: View {
             case .copyFailed:
                 Image(systemName: "doc.on.doc").font(.system(size: size - 2, weight: .semibold))
             default:
-                MarkShape(opening: 0, height: size).frame(width: size * 31 / 32, height: size)
+                LogoShape().frame(width: size * LogoShape.aspect, height: size)
             }
         }
         .foregroundStyle(.white)
@@ -180,8 +180,8 @@ struct GlanceButtons: View {
                     Text(OutsideWords.stop)
                 }
                 .frame(maxWidth: .infinity).frame(height: 44)
-                .background(Tokens.Colors.accent.darkColor, in: .capsule)
-                .foregroundStyle(Tokens.Colors.onAccent.darkColor)
+                .background(Tokens.Colors.action.darkColor, in: .capsule)
+                .foregroundStyle(Tokens.Colors.onAction.darkColor)
             }
             .accessibilityLabel(OutsideWords.stopAndCopy)
         }

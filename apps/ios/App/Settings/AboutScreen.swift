@@ -40,7 +40,7 @@ struct LicencesScreen: View {
                 .font(.footnote)
                 .foregroundStyle(Palette.text)
                 .textSelection(.enabled)
-                .frame(maxWidth: CardList<EmptyView>.widest, alignment: .leading)
+                .frame(maxWidth: Tokens.Size.readableWidth, alignment: .leading)
                 .padding(20)
                 .frame(maxWidth: .infinity)
         }

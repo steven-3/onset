@@ -15,36 +15,39 @@ struct WaveformTests {
     @Test func aBarStandsForFiftyMilliseconds() {
         let track = WaveformTrack()
         play(0.5, seconds: 1.04, into: track)
-        #expect(track.levels.count == MarkShape.firstLevels.count + 20)
+        #expect(track.levels.count == 20)
     }
 
-    @Test func barsFillFromTheLeftAndThenMoveOn() throws {
+    @Test func barsFillTheWidthFromTheStart() throws {
         let track = WaveformTrack()
+        let silent = track.bars(width: 243)
+        #expect(silent.count == 41 && silent.allSatisfy { $0.level == 0 })
+
         play(0.5, seconds: 0.51, into: track)
-        let early = track.bars(width: 203, height: 32)
-        #expect(early.first?.x == 0 && early.first?.opacity == 1)
-        #expect(early.count == 13)
+        let early = track.bars(width: 243)
+        #expect(early.count == 41 && early.filter { $0.level > 0 }.count == 10)
+        #expect(early.first?.level == 0 && early[39].level == 0.5)
 
         play(0.5, seconds: 5, into: track, from: 0.52)
-        let late = track.bars(width: 203, height: 32)
+        let late = track.bars(width: 243)
         #expect(late.count == 41)
-        #expect(try #require(late.first).opacity < 0.2)
         let last = try #require(late.last)
-        #expect(last.x + 3 <= 203 && last.x > 190)
-        #expect(late.allSatisfy { $0.height >= 3 && $0.height <= 32 })
+        #expect(last.x + Tokens.Wave.waveformStrokeMac <= 243 && last.x > 230)
+        // One comes while one goes, so the row is always equally long.
+        #expect(abs(try #require(late.first).opacity + last.opacity - 1) < 0.001)
     }
 
     @Test func theNewestBarMovesSmoothlyFromFrameToFrame() {
         let track = WaveformTrack()
         play(0.5, seconds: 5, into: track)
-        var second = track.bars(width: 203, height: 32)[1].x
+        var second = track.bars(width: 243)[1].x
         for frame in 1...12 {
             let time = 5 + Double(frame) / 120
             track.advance(to: time, level: 0.5, seconds: time)
             // The same bar, or the next one in its place.
-            let moved = second - track.bars(width: 203, height: 32)[1].x
-            #expect(moved > -5 && moved < 1.5)
-            second = track.bars(width: 203, height: 32)[1].x
+            let moved = second - track.bars(width: 243)[1].x
+            #expect(moved > -6 && moved < 1.5)
+            second = track.bars(width: 243)[1].x
         }
     }
 

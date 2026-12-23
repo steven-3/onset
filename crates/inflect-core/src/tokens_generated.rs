@@ -130,6 +130,7 @@ pub mod motion {
     pub const POINTER_C1_Y: f64 = 1.0;
     pub const POINTER_C2_X: f64 = 0.32;
     pub const POINTER_C2_Y: f64 = 1.0;
+    pub const PRESSED_OPACITY: f64 = 0.82;
 }
 
 pub mod bar {

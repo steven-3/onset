@@ -33,8 +33,7 @@ struct VocabularyScreen: View {
                 symbol: "character.book.closed", title: "Add your first word",
                 message: "Add a name or phrase, then enter the ways Onset hears it. You can also fix a word in History."
             ) {
-                Button { model.editWord() } label: { CardButtonLabel(title: "Add word", symbol: "plus") }
-                    .buttonStyle(ShrinkStyle())
+                Button("Add word", systemImage: "plus") { model.editWord() }.buttonStyle(.mainInRow)
             }
             .toastBar()
         } else {
@@ -53,7 +52,7 @@ struct VocabularyScreen: View {
                 }
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find a word")
-            .overlay { if found.isEmpty { NothingFound(query: query) } }
+            .overlay { if found.isEmpty { ContentUnavailableView.search(text: query) } }
             .toastBar()
         }
     }
@@ -61,10 +60,10 @@ struct VocabularyScreen: View {
     private func row(_ term: Term) -> some View {
         Button { model.editWord(term) } label: {
             VStack(alignment: .leading, spacing: 0) {
-                Text(term.term).font(.body.weight(.medium)).foregroundStyle(Palette.text)
+                Text(term.term).font(.name).foregroundStyle(Palette.text)
                 if !term.heardAs.isEmpty {
                     Text("Heard as \(term.heardAs.joined(separator: ", "))")
-                        .font(.subheadline).foregroundStyle(Palette.muted)
+                        .font(.help).foregroundStyle(Palette.muted)
                 }
             }
             .multilineTextAlignment(.leading)

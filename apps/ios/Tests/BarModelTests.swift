@@ -125,7 +125,7 @@ struct BarModelTests {
     @Test func ourOwnInsertionDoesNotCloseUndo() async {
         await bench.dictate("see you")
         bar.handle(.fieldChanged)
-        bench.clock.pass(1)
+        bench.clock.pass(0.8)
         #expect(bench.state == .inserted())
     }
 

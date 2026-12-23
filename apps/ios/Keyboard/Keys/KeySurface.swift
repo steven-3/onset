@@ -106,7 +106,7 @@ final class KeySurface: UIView {
                     isLandscape: touches.place.isLandscape)
         }
         plates.show(layout, faces: faces, pressed: touches.look.pressed, style: style)
-        trail.color = Tokens.Colors.accent.uiColor.resolvedColor(with: traitCollection)
+        trail.color = Tokens.Colors.muted.uiColor.resolvedColor(with: traitCollection)
         let globeKey = layout.index(of: .globe).map { layout.keys[$0] }
         globe.isHidden = globeKey == nil
         globe.frame = globeKey?.touchArea ?? .zero
