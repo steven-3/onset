@@ -22,7 +22,8 @@ struct NoteScreen: View {
             .foregroundStyle(Palette.text)
             .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.interactively)
-            .contentMargins(.horizontal, Tokens.Space.gap, for: .scrollContent)
+            // The editor forgets content margins when its text changes.
+            .padding(.horizontal, Tokens.Space.gap)
             .frame(maxWidth: Tokens.Size.readableWidth)
             .frame(maxWidth: .infinity)
             .toastBar()
