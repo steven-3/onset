@@ -8,28 +8,54 @@ struct TalkBar: View {
     var onPull: (CGFloat, CGFloat) -> Bool = { _, _ in false }
     var onChoose: (Suggestion) -> Void = { _ in }
 
-    @Namespace private var glass
     @Environment(\.accessibilityReduceMotion) private var reducesMotion
 
     var body: some View {
         let side = model.state.side
-        GlassEffectContainer(spacing: Tokens.Size.undoGap) {
-            HStack(alignment: .bottom, spacing: Tokens.Size.undoGap) {
-                if let side {
-                    SideButton(side: side, metrics: metrics, onRead: model.readText) { model.handle(.sideTapped) }
-                        .glassEffectID("side", in: glass)
-                        .glassEffectTransition(.matchedGeometry)
-                        .transition(.opacity)
-                }
-                BarBody(model: model, metrics: metrics, onPull: onPull, onChoose: onChoose)
-                    .glassEffectID("bar", in: glass)
+        HStack(alignment: .bottom, spacing: Tokens.Size.undoGap) {
+            if let side {
+                SideButton(side: side, metrics: metrics, onRead: model.readText) { model.handle(.sideTapped) }
+                    .transition(.opacity)
             }
+            BarBody(model: model, metrics: metrics, onPull: onPull, onChoose: onChoose)
         }
+        .background { BarGlass(side: side, isTall: model.state.isTall, metrics: metrics) }
         .animation(Moves.grow(reducesMotion), value: side)
         .animation(Moves.grow(reducesMotion), value: metrics)
         .animation(Moves.grow(reducesMotion), value: model.state.isTall)
         .accessibilityElement(children: .contain)
         .onMagicTap { model.handle(.toggled) }
+    }
+}
+
+/// What the bar at rest and the piece beside it are made of. Behind them, because glass keeps what
+/// lies in it as it was while that fades, and draws its rim over it.
+private struct BarGlass: View {
+    let side: SidePiece?
+    let isTall: Bool
+    let metrics: BarMetrics
+
+    @Namespace private var glass
+
+    var body: some View {
+        let radius = metrics.radius(isTall: isTall)
+        GlassEffectContainer(spacing: Tokens.Size.undoGap) {
+            HStack(alignment: .bottom, spacing: Tokens.Size.undoGap) {
+                if let side {
+                    Color.clear.frame(width: metrics.sideWidth(side), height: metrics.barHeight)
+                        .glassEffect(.regular, in: Capsule(style: .circular))
+                        .glassEffectID("side", in: glass)
+                        .glassEffectTransition(.matchedGeometry)
+                }
+                Color.clear
+                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: radius, style: .circular))
+                    .glassEffectID("bar", in: glass)
+            }
+        }
+        // Its shadow would end in a line where iOS ends our view.
+        .clipShape(BarPieces(
+            side: side.map(metrics.sideWidth) ?? 0, gap: side == nil ? 0 : Tokens.Size.undoGap,
+            sideHeight: metrics.barHeight, radius: radius))
     }
 }
 
@@ -43,17 +69,16 @@ struct SideButton: View {
     var body: some View {
         let title = side == .undo ? BarCopy.undo : BarCopy.restore
         Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: "arrow.uturn.backward").font(.system(size: metrics.text - 1, weight: .medium))
+            HStack(spacing: Tokens.Space.tight) {
+                Image(systemName: "arrow.uturn.backward").font(.system(size: metrics.quietText, weight: .medium))
                 Text(title).font(.system(size: metrics.text, weight: .medium)).lineLimit(1)
             }
             .minimumScaleFactor(0.8)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, Tokens.Space.small)
             .frame(width: metrics.sideWidth(side), height: metrics.barHeight)
             .touchArea(0, metrics.top)
         }
         .buttonStyle(PressStyle())
-        .glassEffect(.regular.interactive(), in: .capsule)
         .largeContent(title, symbol: "arrow.uturn.backward")
         .accessibilityLabel(side == .undo ? BarCopy.Spoken.undo : BarCopy.Spoken.restore)
         .accessibilityHint(side == .undo ? BarCopy.Spoken.undoHint : "")
@@ -125,9 +150,13 @@ struct BarBody: View {
         .animation(Moves.change(reducesMotion), value: model.state)
         .frame(maxWidth: .infinity)
         .frame(height: metrics.height(isTall: isTall))
-        .recordingBar(isOn: face.isRecordingBar, in: shape)
+        // Apart from the height, which moves with the keyboard.
+        .animation(Moves.change(reducesMotion)) {
+            $0.recordingBar(isOn: face.isRecordingBar, in: GrowingBar(
+                growth: face.isRecordingBar || reducesMotion ? 1 : 0, radius: metrics.radius(isTall: isTall),
+                button: CGSize(width: dictateWidth, height: metrics.control), inset: metrics.inset))
+        }
         .clipShape(shape)
-        .glassEffect(.regular.interactive(), in: shape)
         .simultaneousGesture(pull)
     }
 
@@ -148,7 +177,7 @@ struct BarBody: View {
 
     /// Up for every key, down for the compact keyboard.
     private var pull: some Gesture {
-        DragGesture(minimumDistance: 12)
+        DragGesture(minimumDistance: Tokens.Space.gap)
             .onChanged { value in
                 guard !isPullSpent, isVertical(value) else { return }
                 isPullSpent = onPull(-value.translation.height, 0)

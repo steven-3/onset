@@ -36,7 +36,7 @@ final class KeyPlates {
     /// While space moves the cursor the keys are blank, as on Apple’s keyboard.
     func setFaded(_ isFaded: Bool) {
         CATransaction.begin()
-        CATransaction.setAnimationDuration(0.15)
+        CATransaction.setAnimationDuration(Tokens.Seconds.change)
         for face in faces { face.opacity = isFaded ? 0 : 1 }
         CATransaction.commit()
     }

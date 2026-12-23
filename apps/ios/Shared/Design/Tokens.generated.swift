@@ -51,6 +51,7 @@ enum Tokens {
         static let barRecording = ColorPair(light: 0xFF5A52, dark: 0xFF5A52)
         static let barSuccess = ColorPair(light: 0x6CC892, dark: 0x6CC892)
         static let barShadow = ColorPair(light: 0x000000, dark: 0x000000)
+        static let barWarning = ColorPair(light: 0xF0B95A, dark: 0xF0B95A)
         static let key = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.8, darkAlpha: 0.164)
         static let keyPressed = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 1, darkAlpha: 0.34)
         static let restControl = ColorPair(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.07, darkAlpha: 0.13)
@@ -125,6 +126,39 @@ enum Tokens {
         static let barCross: CGFloat = 15
         static let settledWave: CGFloat = 105
         static let readableWidth: CGFloat = 600
+        static let barLandscape: CGFloat = 36
+        static let barControlLandscape: CGFloat = 30
+        static let barTallLandscape: CGFloat = 60
+        static let barText: CGFloat = 17
+        static let barTextFull: CGFloat = 16
+        static let barTextLandscape: CGFloat = 15
+        static let barQuietText: CGFloat = 15
+        static let barQuietTextLandscape: CGFloat = 14
+        static let barSmallText: CGFloat = 13
+        static let barChevron: CGFloat = 11
+        static let barLead: CGFloat = 16
+        static let barLeadFull: CGFloat = 14
+        static let waveFull: CGFloat = 28
+        static let waveLandscape: CGFloat = 22
+        static let dictateCompact: CGFloat = 124
+        static let dictateFull: CGFloat = 112
+        static let dictateLandscape: CGFloat = 104
+        static let dictateNarrow: CGFloat = 56
+        static let undoCompact: CGFloat = 98
+        static let undoFull: CGFloat = 90
+        static let restoreCompact: CGFloat = 112
+        static let restoreFull: CGFloat = 102
+        static let suggestion: CGFloat = 68
+        static let suggestionMode: CGFloat = 110
+        static let keyboardWidth: CGFloat = 620
+        static let keyRadiusLandscape: CGFloat = 6
+        static let trail: CGFloat = 7
+        static let trailTip: CGFloat = 18
+        static let trailLength: CGFloat = 420
+        static let glanceMark: CGFloat = 16
+        static let glanceClock: CGFloat = 40
+        static let glanceCancel: CGFloat = 112
+        static let glanceLine: CGFloat = 22
     }
 
     enum Seconds {
@@ -151,5 +185,6 @@ enum Tokens {
         static let pointerC2X: Double = 0.32
         static let pointerC2Y: Double = 1
         static let pressedOpacity: Double = 0.82
+        static let trailOpacity: Double = 0.15
     }
 }

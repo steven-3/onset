@@ -131,6 +131,7 @@ private extension BarModel {
         state = sample.state
         isChoosingMode = sample.isChoosingMode
         slide = sample.slide
+        secondsSpoken = 7
         isTyping = !sample.suggestions.isEmpty
         suggestions = sample.suggestions.map {
             $0.hasPrefix("=") ? Suggestion(text: String($0.dropFirst()), isVerbatim: true) : Suggestion(text: $0)

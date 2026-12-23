@@ -68,6 +68,7 @@ enum Palette {
     static let barControl = Tokens.Colors.barControl.color
     static let barRecording = Tokens.Colors.barRecording.color
     static let barSuccess = Tokens.Colors.barSuccess.color
+    static let barWarning = Tokens.Colors.barWarning.color
 
     // The keyboard, over what iOS draws behind it.
     static let key = Tokens.Colors.key.color
