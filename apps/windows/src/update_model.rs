@@ -3,6 +3,7 @@
 
 use crate::recent::{escape_mnemonics, one_line_preview};
 use crate::tray_model::{TrayCommand, TrayMenuItem};
+pub use inflect_core::copy::UPDATE_DICTATION_UNSAVED as DICTATION_WAITS;
 use inflect_core::copy::{
     UPDATE_CHECK, UPDATE_CHECKING, UPDATE_NEWER_FORMAT, UPDATE_OPEN_RELEASES, UPDATE_RESTART,
     update_check_failed, update_downloading, update_installing, update_ready,
@@ -21,7 +22,6 @@ pub const DICTATION_RETRY: Duration = Duration::from_secs(5);
 /// a whole day would come late.
 pub const MAX_SLEEP: Duration = Duration::from_secs(60 * 60);
 
-pub const DICTATION_WAITS: &str = "Onset is still saving a dictation. Try again in a moment.";
 pub const SETUP_NOT_STARTED: &str = "Could not start setup.";
 pub const SETUP_FAILED: &str = "Setup did not install the update.";
 pub const DOWNLOAD_CHANGED: &str = "The downloaded update is damaged. Check for updates again.";

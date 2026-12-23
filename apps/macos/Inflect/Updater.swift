@@ -176,6 +176,7 @@ nonisolated enum MacUpdateError: LocalizedError {
     case untrustedCodeSignature(OSStatus)
     case swapFailed(String)
     case relaunchFailed(String)
+    case dictationUnsaved
 
     var errorDescription: String? {
         switch self {
@@ -197,6 +198,8 @@ nonisolated enum MacUpdateError: LocalizedError {
             "Could not replace Onset.app: \(detail)"
         case .relaunchFailed(let detail):
             detail
+        case .dictationUnsaved:
+            CoreCopy.updateDictationUnsaved
         }
     }
 }
@@ -515,6 +518,9 @@ nonisolated enum MacBundleApplier {
     static let defaultDailyInterval: Duration = .seconds(86_400)
     static let defaultDictationRetryDelay: Duration = .milliseconds(500)
     static let defaultRollbackCleanupDelay: Duration = .seconds(30)
+    /// How long an install waits for words that are not in History yet. A model that does not load or
+    /// a full disk can keep them out for ever.
+    static let defaultUnsavedWait: Duration = .seconds(60)
 
     private(set) var state: UpdateState = .idle
     private(set) var checkCallCount = 0
@@ -531,6 +537,7 @@ nonisolated enum MacBundleApplier {
     private let initialDelay: Duration
     private let dailyInterval: Duration
     private let dictationRetryDelay: Duration
+    private let unsavedWait: Duration
 
     private var scheduleTask: Task<Void, Never>?
     private var activeTask: Task<UpdateState, Never>?
@@ -554,6 +561,7 @@ nonisolated enum MacBundleApplier {
         initialDelay: Duration = UpdateCoordinator.defaultInitialDelay,
         dailyInterval: Duration = UpdateCoordinator.defaultDailyInterval,
         dictationRetryDelay: Duration = UpdateCoordinator.defaultDictationRetryDelay,
+        unsavedWait: Duration = UpdateCoordinator.defaultUnsavedWait,
         onStateChange: @escaping (UpdateState) -> Void,
         onLog: @escaping Log
     ) {
@@ -567,6 +575,7 @@ nonisolated enum MacBundleApplier {
         self.initialDelay = initialDelay
         self.dailyInterval = dailyInterval
         self.dictationRetryDelay = dictationRetryDelay
+        self.unsavedWait = unsavedWait
         self.onStateChange = onStateChange
         self.onLog = onLog
         self.lastChannel = currentSettings().channel
@@ -773,10 +782,13 @@ nonisolated enum MacBundleApplier {
     }
 
     /// Verifies and applies the staged update. Never interrupts an active dictation: it waits for
-    /// the end of one. Returns `true` when the bundle was swapped and the relauncher was started.
+    /// the end of one. The bundle is swapped only after `stopIfNothingWaits` agreed, and from then on
+    /// no dictation can start. Returns `true` when the bundle was swapped and the relauncher was
+    /// started. After `false` the shortcut may be off.
     func applyReadyUpdate(
         targetBundle: URL = Bundle.main.bundleURL,
         beforeMoveToTarget: (@Sendable () -> Void)? = nil,
+        stopIfNothingWaits: () async throws -> Bool,
         terminateAndRelaunch: @escaping (URL) throws -> Void
     ) async -> Bool {
         guard case .ready(let staged) = state else { return false }
@@ -797,25 +809,30 @@ nonisolated enum MacBundleApplier {
         let root: URL
         do {
             root = try updatesRoot()
-            var unpacked: URL?
-            repeat {
-                if dictating {
-                    enter(.waitingToInstall(version: staged.version))
-                    guard await dictationEnded(generation) else { return false }
-                }
-                enter(.applying(version: staged.version))
-                let prepareFn = self.prepareFn
-                let candidate = try await Task.detached(priority: .userInitiated) {
-                    try prepareFn(staged, root, targetBundle)
-                }.value
-                // Dictation wins if one started while unpacking or verifying the signature.
-                if dictating {
-                    try? FileManager.default.removeItem(at: MacBundleApplier.unpackedDirectoryURL(updatesRoot: root))
-                } else {
-                    unpacked = candidate
-                }
-            } while unpacked == nil
-            candidateApp = unpacked!
+            if dictating {
+                enter(.waitingToInstall(version: staged.version))
+                guard await dictationEnded(generation) else { return false }
+            }
+            enter(.applying(version: staged.version))
+            let prepareFn = self.prepareFn
+            candidateApp = try await Task.detached(priority: .userInitiated) {
+                try prepareFn(staged, root, targetBundle)
+            }.value
+            var stopped = false
+            defer { if !stopped { try? FileManager.default.removeItem(at: MacBundleApplier.unpackedDirectoryURL(updatesRoot: root)) } }
+            // The engine knows of words this process does not: a cancelled dictation on its way to History.
+            var giveUpAt = ContinuousClock.now + unsavedWait
+            while true {
+                let nothingWaits = try await stopIfNothingWaits()
+                guard checkGeneration == generation else { return false }
+                if nothingWaits { break }
+                enter(.waitingToInstall(version: staged.version))
+                if dictating { giveUpAt = .now + unsavedWait }
+                guard ContinuousClock.now < giveUpAt else { throw MacUpdateError.dictationUnsaved }
+                try? await Task.sleep(for: dictationRetryDelay)
+            }
+            stopped = true
+            enter(.applying(version: staged.version))
         } catch {
             return fail(error)
         }

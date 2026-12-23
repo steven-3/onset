@@ -1957,6 +1957,7 @@ pub struct FfiSharedCopy {
     pub update_check: String,
     pub update_restart: String,
     pub update_open_releases: String,
+    pub update_dictation_unsaved: String,
 }
 
 /// What the updater is doing, for the one line the app shows about it.

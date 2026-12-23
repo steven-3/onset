@@ -195,6 +195,7 @@ final class LiveEngineClient: EngineClient {
     }
     func armHotkey() async throws { try await run { try $0.start() } }
     func disarmHotkey() async throws { try await run { try $0.stop() } }
+    func stopIfNothingWaits() async throws -> Bool { try await run { try $0.stopIfNothingWaits() } }
     func ensureHotkeyActive() async throws { try await run { try $0.ensureHotkeyActive() } }
     func fetchStatus() async -> EngineStatus {
         guard let (rawStatus, pasteAtCursor) = try? await run({ ($0.status(), $0.settings().paste.pasteAtCursor) }) else {

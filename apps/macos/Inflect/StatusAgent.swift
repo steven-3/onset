@@ -23,6 +23,8 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
     private var paused = false
     private var shortcutSuspended = false
     private var hotkeyArmed = false
+    /// An update turned the shortcut off to replace the app. Words said now would be lost.
+    private var installing = false
     private var armingInFlightCount = 0
     private var armingInFlight: Bool { armingInFlightCount > 0 }
     private var lastStatus: EngineStatus = .noModel
@@ -145,7 +147,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
     }
 
     private var shouldArmHotkey: Bool {
-        !engine.isDemo && !paused && !shortcutSuspended && !arguments.contains("--verify-live")
+        !engine.isDemo && !paused && !shortcutSuspended && !installing && !arguments.contains("--verify-live")
             && !isUpdateCheckInvocation
     }
 
@@ -483,9 +485,11 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
                     response = try JSONEncoder().encode(true)
                 case .applyUpdate:
                     Task { [weak agent = self] in
-                        await agent?.applyReadyUpdateFromUI()
+                        await agent?.applyReadyUpdate()
                     }
                     response = try JSONEncoder().encode(true)
+                case .beginDictation where installing:
+                    throw EngineFailure(message: updater.state.line)
                 case .setShortcutSuspended(let suspended):
                     shortcutSuspended = suspended
                     if !arguments.contains("--verify-live") && !engine.isDemo {
@@ -583,11 +587,30 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
     }
 
-    private func applyReadyUpdateFromUI() async {
-        _ = await updater.applyReadyUpdate { [weak self] bundleURL in
-            guard let self else { return }
-            try self.terminateAndRelaunch(bundleURL: bundleURL)
+    @discardableResult
+    private func applyReadyUpdate(beforeMoveToTarget: (@Sendable () -> Void)? = nil) async -> Bool {
+        // A second click must not turn the shortcut back on under the install of the first.
+        guard case .ready = updater.state else { return false }
+        let applied = await updater.applyReadyUpdate(
+            beforeMoveToTarget: beforeMoveToTarget,
+            stopIfNothingWaits: { [weak self] in try await self?.stopIfNothingWaits() ?? false },
+            terminateAndRelaunch: { [weak self] in try self?.terminateAndRelaunch(bundleURL: $0) }
+        )
+        if !applied {
+            // The app stays as it is. Arming a shortcut that is still on changes nothing.
+            installing = false
+            hotkeyArmed = false
+            attemptArmHotkey()
         }
+        return applied
+    }
+
+    private func stopIfNothingWaits() async throws -> Bool {
+        installing = true
+        let stopped = try await engine.stopIfNothingWaits()
+        if stopped { hotkeyArmed = false } else { installing = false }
+        attemptArmHotkey()
+        return stopped
     }
 
     private func terminateAndRelaunch(bundleURL: URL) throws {
@@ -666,10 +689,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
             fputs("REFUSED \(state.line)\n", stderr)
             exit(1)
         case .ready:
-            let applied = await updater.applyReadyUpdate(beforeMoveToTarget: beforeMoveHook) { [weak self] bundleURL in
-                guard let self else { return }
-                try self.terminateAndRelaunch(bundleURL: bundleURL)
-            }
+            let applied = await applyReadyUpdate(beforeMoveToTarget: beforeMoveHook)
             if !applied {
                 if case .failed = updater.state {
                     fputs("REFUSED \(updater.state.line)\n", stderr)

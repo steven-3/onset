@@ -947,7 +947,7 @@ struct Behavior {
         await refusing.performCheckAndStage(manual: true)
         guard case .ready = refusing.state else { throw EngineFailure(message: "Not ready: \(refusing.state)") }
         speaking = .recording(.hold)
-        let install = Task { await refusing.applyReadyUpdate { _ in } }
+        let install = Task { await refusing.applyReadyUpdate(stopIfNothingWaits: { true }) { _ in } }
         try await Task.sleep(for: .milliseconds(80))
         precondition(refusing.state == .waitingToInstall(version: fakeAvailable.version), "The install click was dropped")
         speaking = .ready
@@ -961,6 +961,7 @@ struct Behavior {
         precondition(refusing.state == .failed(.replaceByHand, releasesUrl: releasesPageUrl()) && downloadCalls.get() == before,
                      "A copy that must be replaced downloaded the update again")
         print("PASS an install waits for the dictation, and a refused signature asks for a replacement by hand")
+        try await checkInstallKeepsWords(home, fakeAvailable)
 
         // The first start of a new version is told apart once, by the copy it replaced.
         let updatedRoot = home.appending(path: "first-start", directoryHint: .isDirectory)
@@ -1070,6 +1071,69 @@ struct Behavior {
                          "Error did not report rollback path \(rollbackURL.path): \(desc)")
         }
         print("PASS unpackAndVerify catches tampered staged zips, swapBundles catches post-move swaps, and failed restores name rollback path")
+    }
+
+    /// A dictation can start after the last look at the status, and one that was cancelled does not
+    /// show there. The engine has the last word before the app is moved aside.
+    private static func checkInstallKeepsWords(_ home: URL, _ update: FfiAvailableUpdate) async throws {
+        nonisolated final class Moves: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = [String]()
+            func add(_ step: String) { lock.withLock { value.append(step) } }
+            var all: [String] { lock.withLock { value } }
+        }
+        func install(refusals: Int, unsavedWait: Duration) async throws -> (steps: [String], states: [UpdateState]) {
+            let root = home.appending(path: "words-\(refusals)", directoryHint: .isDirectory)
+            let target = root.appending(path: "Installed/Onset.app", directoryHint: .isDirectory)
+            let candidate = MacBundleApplier.unpackedDirectoryURL(updatesRoot: root)
+                .appending(path: "Onset.app", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+            let moves = Moves()
+            var states: [UpdateState] = []
+            let coordinator = UpdateCoordinator(
+                buildInfo: BuildInfo(version: "0.1.0", build: 1, channel: .nightly, isDev: false),
+                currentStatus: { .ready },
+                currentSettings: { FfiUpdateSettings(channel: .nightly, autoCheck: true) },
+                updatesRoot: { root },
+                checkFn: { _ in .available(update: update) },
+                downloadFn: { update, _ in
+                    FfiStagedUpdate(channel: update.channel, version: update.version, build: update.build,
+                                    commit: update.commit, notesUrl: update.notesUrl, assetPath: "", size: 0, sha256: "")
+                },
+                prepareFn: { _, _, _ in
+                    moves.add("unpack")
+                    try FileManager.default.createDirectory(at: candidate, withIntermediateDirectories: true)
+                    return candidate
+                },
+                dictationRetryDelay: .milliseconds(20),
+                unsavedWait: unsavedWait,
+                onStateChange: { states.append($0) },
+                onLog: { _, _, _ in }
+            )
+            await coordinator.performCheckAndStage(manual: true)
+            var left = refusals
+            // The unsigned folder is refused after the move, so nothing is ever started.
+            let applied = await coordinator.applyReadyUpdate(
+                targetBundle: target, beforeMoveToTarget: { moves.add("move") },
+                stopIfNothingWaits: {
+                    defer { left -= 1 }
+                    moves.add(left > 0 ? "words wait" : "stop")
+                    return left <= 0
+                },
+                terminateAndRelaunch: { _ in moves.add("relaunch") }
+            )
+            precondition(!applied && FileManager.default.fileExists(atPath: target.path))
+            precondition(!FileManager.default.fileExists(atPath: candidate.path), "The unpacked update was left behind")
+            return (moves.all, states)
+        }
+        let waited = try await install(refusals: 2, unsavedWait: .seconds(5))
+        precondition(waited.steps == ["unpack", "words wait", "words wait", "stop", "move"], "\(waited.steps)")
+        precondition(waited.states.contains(.waitingToInstall(version: update.version)), "\(waited.states)")
+        let stuck = try await install(refusals: .max, unsavedWait: .milliseconds(100))
+        precondition(stuck.steps.first == "unpack" && Set(stuck.steps.dropFirst()) == ["words wait"], "\(stuck.steps)")
+        precondition(stuck.states.last == .failed(.install(CoreCopy.updateDictationUnsaved), releasesUrl: update.notesUrl),
+                     "\(stuck.states)")
+        print("PASS an update moves nothing while words wait, and gives up in plain words when they never land")
     }
 
     private static func checkSettingsCoverage() async throws {
