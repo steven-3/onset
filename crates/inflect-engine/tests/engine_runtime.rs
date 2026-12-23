@@ -917,6 +917,7 @@ struct FakeLlmBehavior {
     unload_count: Arc<AtomicUsize>,
     cancel_count: Arc<AtomicUsize>,
     build_count: Arc<AtomicUsize>,
+    built: Arc<Mutex<Vec<ProviderConfig>>>,
     ready_now: Arc<AtomicBool>,
     seen_user_prompts: Arc<Mutex<Vec<String>>>,
     seen_system_prompts: Arc<Mutex<Vec<String>>>,
@@ -937,6 +938,7 @@ impl FakeLlmBehavior {
             unload_count: Arc::new(AtomicUsize::new(0)),
             cancel_count: Arc::new(AtomicUsize::new(0)),
             build_count: Arc::new(AtomicUsize::new(0)),
+            built: Arc::default(),
             ready_now: Arc::new(AtomicBool::new(true)),
             seen_user_prompts: Arc::new(Mutex::new(Vec::new())),
             seen_system_prompts: Arc::new(Mutex::new(Vec::new())),
@@ -1028,6 +1030,7 @@ impl LlmProviderFactory for FakeLlmBehavior {
         _warm: WarmPolicy,
     ) -> Result<Arc<dyn LlmProvider>> {
         self.build_count.fetch_add(1, Ordering::SeqCst);
+        self.built.lock().unwrap().push(config.clone());
         Ok(Arc::new(FakeLlmProvider {
             id: config.id.clone(),
             behavior: self.clone(),
@@ -4696,6 +4699,47 @@ fn history_tells_a_rewrite_by_a_connected_service_from_one_on_this_computer() {
             outcome: RewriteOutcome::Used,
             service: true,
         })
+    );
+}
+
+#[test]
+fn a_local_model_that_was_deleted_gives_way_to_an_installed_one() {
+    let gone = |rig: &Rig| {
+        rig.engine
+            .create_provider(ProviderConfig {
+                id: ProviderId::local(),
+                name: "Local Model".to_owned(),
+                kind: ProviderKind::LocalLlama {
+                    model: ModelId::new("deleted-model"),
+                },
+            })
+            .unwrap();
+        select_mode(rig, ModeId::professional());
+    };
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_llm("other-model", false);
+    models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
+    let rig = Rig::with_models("deleted-local", "send the report", models, true);
+    gone(&rig);
+    *rig.llm.response.lock().unwrap() = Ok("Send the report.".to_owned());
+    hold_and_release(&rig);
+    assert_eq!(
+        newest_rewrite(&rig),
+        Some(Rewrite::here(RewriteOutcome::Used))
+    );
+    assert_eq!(
+        rig.llm.built.lock().unwrap()[0].kind,
+        ProviderKind::LocalLlama {
+            model: ModelId::new("/fake/qwen2.5-1.5b-instruct-q4_k_m.gguf"),
+        }
+    );
+
+    let rig = Rig::new("deleted-only-local", "send the report");
+    gone(&rig);
+    hold_and_release(&rig);
+    assert_eq!(
+        newest_rewrite(&rig),
+        Some(Rewrite::here(RewriteOutcome::NoModel))
     );
 }
 
