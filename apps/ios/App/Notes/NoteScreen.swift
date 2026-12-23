@@ -24,9 +24,9 @@ struct NoteScreen: View {
             .contentMargins(.horizontal, 12, for: .scrollContent)
             .frame(maxWidth: CardList<EmptyView>.widest)
             .frame(maxWidth: .infinity)
-            .background(Palette.canvas)
+            .background { Palette.canvas.ignoresSafeArea() }
             .accessibilityLabel("Note")
-            .navigationTitle(note.map { $0.created.formatted(date: .abbreviated, time: .shortened) } ?? "")
+            .navigationTitle(note.map { $0.created.formatted(.dateTime.day().month(.wide)) } ?? "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
             .onChange(of: note?.text, initial: true) { if let saved = note?.text, saved != text { text = saved } }
@@ -41,7 +41,8 @@ struct NoteScreen: View {
         ToolbarItemGroup(placement: .topBarTrailing) {
             if let note {
                 CopyTextButton(text: note.text) { isCopied in
-                    Image(systemName: isCopied ? "checkmark" : "doc.on.doc").contentTransition(.symbolEffect(.replace))
+                    Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                        .font(.body).contentTransition(.symbolEffect(.replace))
                 }
                 ShareLink(item: note.text)
                 Button("Delete", systemImage: "trash") { model.delete(note) }
