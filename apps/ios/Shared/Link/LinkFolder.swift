@@ -9,6 +9,8 @@ nonisolated struct LinkFolder: Sendable {
         case keyboardPulse = "keyboard-pulse.json"
         /// Text that could not be copied yet, while the Live Activity offers it.
         case uncopied = "uncopied.json"
+        /// With History off: words that iOS cut short by ending the app, until the user has seen them.
+        case rescued = "rescued.json"
     }
 
     let url: URL

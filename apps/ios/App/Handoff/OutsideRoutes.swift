@@ -6,11 +6,13 @@ import WidgetKit
 /// run an intent.
 @Observable
 final class OutsideRoutes {
-    enum Screen: String, Identifiable {
+    enum Screen: Hashable, Identifiable {
         case handoff
         /// Text that iOS did not let the background copy.
         case text
-        var id: String { rawValue }
+        /// Words that iOS cut short, with History off.
+        case rescued(String)
+        var id: Self { self }
     }
 
     let listener: Listener
@@ -70,6 +72,14 @@ final class OutsideRoutes {
         }
     }
 
+    func cameToFront() {
+        Task {
+            await listener.rescue?.value
+            guard screen == nil, !listener.isActive, !listener.rescued.isEmpty else { return }
+            screen = .rescued(listener.rescued.map(\.result.text).joined(separator: "\n\n"))
+        }
+    }
+
     /// iOS refused the start in the background. The app is on screen now, where it may.
     private func startInApp() async {
         screen = nil
@@ -96,6 +106,7 @@ private struct OutsideScreens: ViewModifier {
     @Bindable var routes: OutsideRoutes
     let open: (URL) -> Void
     let showDictation: () -> Void
+    @Environment(\.scenePhase) private var scenePhase
 
     func body(content: Content) -> some View {
         content
@@ -105,10 +116,19 @@ private struct OutsideScreens: ViewModifier {
             }
             // It may have gone up before there was a window.
             .onChange(of: routes.dictationsToShow, initial: true) { _, count in if count > 0 { showDictation() } }
+            .onChange(of: scenePhase, initial: true) { if scenePhase == .active { routes.cameToFront() } }
             .fullScreenCover(item: $routes.screen) { screen in
                 switch screen {
                 case .handoff: HandoffView(listener: routes.listener) { routes.screen = nil }
-                case .text: CopiedTextView(listener: routes.listener) { routes.screen = nil }
+                case .text:
+                    CopiedTextView(
+                        text: routes.listener.outcome?.result.text ?? "",
+                        isCopied: routes.listener.outcome?.delivered == true) { routes.screen = nil }
+                case .rescued(let text):
+                    CopiedTextView(text: text, title: OutsideWords.stopped, onCopy: routes.listener.dropRescued) {
+                        routes.listener.dropRescued()
+                        routes.screen = nil
+                    }
                 }
             }
     }

@@ -8,6 +8,12 @@ import Observation
 final class Listener {
     private(set) var purpose: DictationPurpose?
     private(set) var outcome: Outcome?
+    /// With History off: words that iOS cut short by ending the app, until the user has seen them.
+    private(set) var rescued: [Outcome] = [] {
+        didSet { keeper.offer(rescued) }
+    }
+    /// While the words of an earlier app process are looked after.
+    @ObservationIgnored private(set) var rescue: Task<Void, Never>?
     /// While the microphone is kept open for the keyboard: until when.
     private(set) var readyUntil: Date?
 
@@ -356,6 +362,7 @@ final class Listener {
     /// Words an earlier app process had when iOS ended it.
     private func rescueWords() {
         dropUncopied()
+        rescued = keeper.rescued.filter { !link.isSettled($0.id) }
         guard let left = link.leftover else { return link.show(nil) }
         if let end = left.end {
             // In History already, and it may still wait for the keyboard.
@@ -369,15 +376,19 @@ final class Listener {
         guard !heard.isEmpty, left.purpose != .note else { return link.show(nil) }
         // Later the user may be in another chat.
         let isForKeyboard = left.purpose.isForKeyboard && link.leftoverAge < parts.timing.resultFresh
-        Task {
+        rescue = Task {
             let result = DictationResult(
                 heard: heard, text: await parts.speech.clean(heard, left.mode), mode: left.mode,
                 seconds: 0, problem: .interrupted)
-            keeper.keep(Outcome(id: left.id, purpose: left.purpose, result: result, delivered: false))
+            let outcome = Outcome(id: left.id, purpose: left.purpose, result: result, delivered: false)
+            if parts.savesHistory() { keeper.keep(outcome) } else { rescued.append(outcome) }
             guard run == nil else { return }
             if isForKeyboard { hand(result, of: Run(shared: left)) } else { link.show(nil) }
         }
     }
+
+    /// The user has read the rescued words, or copied them.
+    func dropRescued() { rescued = [] }
 
     // MARK: The keyboard
 
@@ -395,6 +406,7 @@ final class Listener {
             if isCurrent { cancel() }
             // The keyboard keeps its own copy, and knows whether the text reached the field.
             keeper.forget(request.dictation)
+            rescued.removeAll { $0.id == request.dictation }
             if outcome?.id == request.dictation { outcome?.delivered = true }
             if run == nil { link.show(nil) }
         }

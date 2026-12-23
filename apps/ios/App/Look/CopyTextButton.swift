@@ -3,6 +3,7 @@ import SwiftUI
 /// Copies, and shows for a moment that it did.
 struct CopyTextButton: View {
     let text: String
+    var onCopy: () -> Void = {}
     @State private var copies = 0
     @State private var isCopied = false
 
@@ -10,6 +11,7 @@ struct CopyTextButton: View {
         Button {
             guard Phone.copy(text) else { return }
             copies += 1
+            onCopy()
         } label: {
             // As wide as the longer word, so nothing beside it moves.
             Text(said.copied).hidden()
