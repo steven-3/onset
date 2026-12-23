@@ -94,7 +94,7 @@ id = "record-shortcut"
 group = "dictation"
 title = "Record your own shortcut"
 settings = ["hotkey"]
-mac = { status = "done", note = "", checked = "Walkthrough check (`apps/macos/Checks/Walkthrough.swift`)" }
+mac = { status = "done", note = "with the sheet left open, the shortcut set before still works in every other app", checked = "Walkthrough check (`apps/macos/Checks/Walkthrough.swift`). Behavior check (the shortcut is off only while Onset is in front)" }
 windows = { status = "partial", note = "the tray menu's Settings, \"Hold to talk\", choose among Right Ctrl, Right Alt, Ctrl + Space, F8 and F9. One set another way, with `inflect config`, shows there too and stays chosen. No recording of a key of your own", checked = "Menu tests (`settings_menu.rs`). Wine step 6e: F8 picked in the menu starts the next dictation, and Right Ctrl no longer does. No real keyboard" }
 ios = { status = "not-applicable", note = "", checked = "" }
 
@@ -326,7 +326,7 @@ ios = { status = "not-applicable", note = "an iPhone has no menu bar", checked =
 id = "app-menus"
 group = "ui"
 title = "The window as a normal app: menus, Dock or taskbar icon, focus"
-mac = { status = "done", note = "one process has the Dock icon, the window and the full menu bar: Onset, File, Edit, View, Window and Help. Closing the window gives focus and the caret back to the app before it. The process starts over in place 60 s after its last window closes, which drops what the window loaded and keeps the Dock icon. If it crashes it is started again. The scroll bar has its own space beside the page and covers no control. No \"Copy diagnostics\" item: the app has no such feature yet", checked = "Focus check (`apps/macos/Checks/focus.sh`: Dock icon, menu bar, focus and caret, fresh start, crash, one quit, silent login). Walkthrough (`--verify-demo --demo --keyboard`: every menu, its items, what is enabled, that an open menu stays open, minimize and reopen). Behavior check (scroll bar on every page, floating and always shown). A real click in the Dock and a real Command-Tab: unchecked" }
+mac = { status = "done", note = "one process has the Dock icon, the window and the full menu bar: Onset, File, Edit, View, Window and Help. Closing the window gives focus and the caret back to the app before it. The process starts over in place 60 s after its last window closes, which drops what the window loaded and keeps the Dock icon. If it crashes it is started again. After three crashes in a minute the resident process keeps the Dock icon until the window opens again. The scroll bar has its own space beside the page and covers no control. No \"Copy diagnostics\" item: the app has no such feature yet", checked = "Focus check (`apps/macos/Checks/focus.sh`: Dock icon, menu bar, focus and caret, fresh start, one crash and three, one quit, silent login). Walkthrough (`--verify-demo --demo --keyboard`: every menu, its items, what is enabled, that an open menu stays open, minimize and reopen). Behavior check (scroll bar on every page, floating and always shown). A real click in the Dock and a real Command-Tab: unchecked" }
 windows = { status = "not-started", note = ". There is no window yet, so there is nothing to give a menu to", checked = "" }
 ios = { status = "not-applicable", note = "an iPhone app has no menu bar", checked = "" }
 

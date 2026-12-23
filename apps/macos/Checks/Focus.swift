@@ -217,7 +217,7 @@ final class FocusProbe: NSObject, NSApplicationDelegate {
         guard let url = owner.bundleURL else { throw Failure(detail: "Onset has no bundle") }
         _ = try await NSWorkspace.shared.openApplication(at: url, configuration: config)
         var pid = pid_t()
-        for _ in 0..<100 {
+        for _ in 0..<300 {
             pid = child(of: owner)
             if pid > 0, hasWindow(pid), owner.activationPolicy == .accessory { break }
             try await Task.sleep(for: .milliseconds(50))
