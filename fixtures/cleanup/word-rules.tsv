@@ -366,6 +366,16 @@ sounds-stay02	sounds	Err on the side of caution.	=
 sounds-stay03	sounds	They always err on the safe side.	=
 sounds-go01	sounds	We should, err, on Monday, call them.	We should on Monday, call them.
 sounds-go02	sounds	We should err call them.	We should call them.
+# "I did want the word, um, in it": the sound is the word itself, and "the word" says nothing without it
+sounds-wanted-go01	sounds	Here I really did want the word, um, in my sentence.	Here I really did want the word um in my sentence.
+sounds-wanted-go02	sounds	Keep the word, uh, because I was quoting it.	Keep the word uh because I was quoting it.
+sounds-wanted-go03	sounds	That time I needed the word, um.	That time I needed the word um.
+sounds-wanted-cut01	sounds	The word, um, document is spelled wrong.	The word document is spelled wrong.
+sounds-wanted-cut02	sounds	I want the word, um, banana in bold.	I want the word banana in bold.
+sounds-wanted-cut03	sounds	Change the word, um, in the title to blue.	Change the word in the title to blue.
+sounds-wanted-cut04	sounds	I have a word, um, for that.	I have a word for that.
+sounds-wanted-cut05	sounds	I need the words, um, in the title to stand out.	I need the words in the title to stand out.
+sounds-wanted-cut06	sounds	I had the word, um, on the tip of my tongue.	I had the word on the tip of my tongue.
 doubles-twice-stay01	doubles	I gave her her keys back.	=
 doubles-twice-stay02	doubles	Tell her her order is ready.	=
 doubles-twice-stay03	doubles	Turn it on on Monday.	=

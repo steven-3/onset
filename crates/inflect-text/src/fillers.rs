@@ -392,6 +392,11 @@ fn remove_hesitations(tokens: &mut [Token<'_>], arena: &str) {
         {
             continue;
         }
+        if is_the_wanted_word(tokens, i, arena) {
+            tokens[i - 1].strip_trailing_comma();
+            tokens[i].strip_trailing_comma();
+            continue;
+        }
         let talk = *talk.get_or_insert_with(|| talk_about_words(tokens, arena));
         match named_by_the_talk(tokens, i, talk, arena) {
             Some(true) => {
@@ -489,6 +494,24 @@ fn named_by_the_talk(
         _ => points_back && left_open,
     };
     named.then_some(true)
+}
+
+/// "I did want the word, um, in it": the sound is the word they wanted. Without it nothing says
+/// which word that was, unlike in "change the word, um, in the title".
+fn is_the_wanted_word(tokens: &[Token<'_>], idx: usize, arena: &str) -> bool {
+    let Some([verb, the, word]) = idx.checked_sub(3).and_then(|from| tokens.get(from..idx)) else {
+        return false;
+    };
+    let goes_on = !tokens[idx].ends_sentence()
+        && tokens.get(idx + 1).is_some_and(|next| {
+            !MENTION_AFTER_COMMA_CONTINUATIONS.contains(&next.lower_str(arena))
+                && next.lower_str(arena) != "because"
+        });
+    word.lower_str(arena) == "word"
+        && word.ends_comma()
+        && the.lower_str(arena) == "the"
+        && WANTS_A_WORD.contains(&verb.lower_str(arena))
+        && !goes_on
 }
 
 /// `word` names a word or says one ("the word", "say"), so the one after it is what it names.
@@ -2242,6 +2265,10 @@ const MENTION_FOR_VERBS: &[&str] = &["check", "listen", "look", "match", "search
 
 const MENTION_COMMA_VERBS: &[&str] = &[
     "said", "say", "saying", "says", "spell", "type", "typed", "write", "wrote",
+];
+
+const WANTS_A_WORD: &[&str] = &[
+    "keep", "kept", "leave", "need", "needed", "needs", "want", "wanted", "wants",
 ];
 
 const REPORTED_CLAUSE_OPENERS: &[&str] = &[
