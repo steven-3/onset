@@ -18,6 +18,6 @@ pub use inflect_models::{
     ClassificationConfidence, ClassificationKind, DiskUsage, DownloadCancel, GgufInspection,
     HuggingFaceCandidate, HuggingFaceRepo, HuggingFaceSearchResult,
 };
-pub use log::{LogMode, rotated_log_path};
+pub use log::{LogMode, UpdateStep, rotated_log_path};
 pub use settings_store::SettingsStore;
 pub use vocab_store::VocabStore;

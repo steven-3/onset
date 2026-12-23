@@ -3,11 +3,10 @@ import SwiftUI
 struct MainWindow<Content: View>: View {
     @ViewBuilder let content: () -> Content
     @Environment(Store.self) private var store
-    @State private var sidebar = true
 
     var body: some View {
         GeometryReader { geometry in
-            let compact = geometry.size.width < LayoutSize.window.width || !sidebar
+            let compact = geometry.size.width < LayoutSize.window.width || !store.sidebar
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack {
@@ -15,7 +14,7 @@ struct MainWindow<Content: View>: View {
                         if !compact { sidebarToggle }
                     }.frame(height: Space.block).padding(.trailing, Space.small)
                     HStack(spacing: Space.small) {
-                        if !sidebar && geometry.size.width >= LayoutSize.window.width { sidebarToggle }
+                        if !store.sidebar && geometry.size.width >= LayoutSize.window.width { sidebarToggle }
                         else {
                             Brand(size: Space.section)
                             if !compact { Text("Onset").font(Type.blocker).tracking(-TypeSize.blocker * 0.03) }
@@ -57,14 +56,14 @@ struct MainWindow<Content: View>: View {
                 content().id(store.section).transition(.opacity)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(.horizontal, Space.page)
-            }.motion(store.section).motion(sidebar)
+            }.motion(store.section).motion(store.sidebar)
         }.background(Onset.canvas)
     }
 
     private var sidebarToggle: some View {
-        Button { sidebar.toggle() } label: {
+        Button { store.sidebar.toggle() } label: {
             Image(systemName: "sidebar.left").frame(width: LayoutSize.target, height: LayoutSize.target)
-        }.buttonStyle(QuietButton()).muted().accessibilityLabel(sidebar ? "Hide sidebar" : "Show sidebar")
+        }.buttonStyle(QuietButton()).muted().accessibilityLabel(store.sidebar ? "Hide sidebar" : "Show sidebar")
     }
 
     private func row(_ item: SectionName, compact: Bool) -> some View {

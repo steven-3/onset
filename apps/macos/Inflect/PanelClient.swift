@@ -2,7 +2,12 @@ import Foundation
 import InflectCore
 
 nonisolated enum EngineOperation: Codable {
-    case showMenu, quit, showHint, previousApplication, menuFrame(CGRect?)
+    case showMenu, quit, showHint, menuFrame(CGRect?)
+    /// What the resident process knows and no engine call returns.
+    case session
+    case windowOpen(Bool)
+    /// The window process is about to start over in place, and has.
+    case restarting, ready
     case status
     case settings
     case updateSettings(Settings)
@@ -49,7 +54,7 @@ nonisolated enum EngineOperation: Codable {
     @MainActor func execute(on engine: any EngineClient) async throws -> Data {
         let encoder = JSONEncoder()
         switch self {
-        case .showMenu, .quit, .showHint, .previousApplication, .menuFrame: break
+        case .showMenu, .quit, .showHint, .menuFrame, .session, .windowOpen, .restarting, .ready: break
         case .status: return try encoder.encode(engine.status)
         case .settings: return try encoder.encode(engine.settings)
         case let .updateSettings(settings): try engine.updateSettings(settings)

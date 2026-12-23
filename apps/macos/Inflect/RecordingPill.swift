@@ -15,9 +15,12 @@ enum PillState: Equatable {
     case working(String)
     enum Destination: Equatable {
         case app(String?), clipboard
+        /// The first start of a new version of Onset.
+        case version(String)
         func title(style: Style?) -> String {
             switch self {
             case .app(let name): formatDeliveryConfirmation(pasted: true, appName: name, style: style)
+            case .version(let version): updateLine(line: .done(version: version))
             case .clipboard: formatDeliveryConfirmation(pasted: false, appName: nil, style: style)
             }
         }
@@ -75,6 +78,11 @@ final class RecordingPill {
     func hint() {
         guard state == nil || state?.completed == true else { return }
         show(.hint(engine.settings.hotkey.display, Self.mode(engine)), for: .milliseconds(DesignTokens.DurationMs.hint))
+    }
+
+    func updated(to version: String) {
+        guard state == nil else { return }
+        show(.inserted(.version(version)), for: .milliseconds(DesignTokens.DurationMs.hint))
     }
 
     func forgetSignal() { signal = nil }

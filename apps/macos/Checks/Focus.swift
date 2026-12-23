@@ -23,7 +23,7 @@ final class FocusProbe: NSObject, NSApplicationDelegate {
                 if CommandLine.arguments.contains("--yield-on-exit") {
                     guard let pid = Int32(CommandLine.arguments.last!),
                           let owner = NSRunningApplication(processIdentifier: pid), owner.bundleIdentifier == "app.onset.mac" else {
-                        throw Failure(detail: "Missing Onset owner")
+                        throw Failure(detail: "Missing Onset window process")
                     }
                     try await Task.sleep(for: .milliseconds(500))
                     NSApp.yieldActivation(to: owner)
@@ -36,6 +36,7 @@ final class FocusProbe: NSObject, NSApplicationDelegate {
                 monitoring = false
                 panel.close()
                 try await checkReturn()
+                try await checkCrashAndQuit()
                 try await checkLogin()
                 NSApp.terminate(nil)
             } catch {
@@ -63,21 +64,32 @@ final class FocusProbe: NSObject, NSApplicationDelegate {
         process.arguments = ["--demo", "--check-focus"]
         try process.run()
         defer { if process.isRunning { process.terminate() } }
-        try await Task.sleep(for: .milliseconds(600))
-        guard let owner = NSRunningApplication(processIdentifier: process.processIdentifier), NSApp.isActive else {
-            throw Failure(detail: "Missing Dock owner or inactive probe")
+        let (owner, pid) = try await processes(of: process)
+        guard NSApp.isActive, !hasWindow(pid), let app = NSRunningApplication(processIdentifier: pid) else {
+            throw Failure(detail: "The start opened a window or took focus")
         }
-        NSApp.yieldActivation(to: owner)
-        guard owner.activate() else { throw Failure(detail: "Cannot activate Dock owner") }
-        var pid = pid_t()
+        // Between any two moments exactly one of the two processes has the Dock icon.
+        let dock = Task {
+            while !Task.isCancelled {
+                guard app.activationPolicy == .regular, owner.activationPolicy == .accessory else { return false }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            return true
+        }
+        defer { dock.cancel() }
+        NSApp.yieldActivation(to: app)
+        guard app.activate() else { throw Failure(detail: "Cannot activate Onset") }
         for _ in 0..<60 {
-            pid = child(of: owner)
-            if pid > 0, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid, hasWindow(pid) { break }
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid, hasWindow(pid) { break }
             try await Task.sleep(for: .milliseconds(50))
         }
-        guard pid > 0, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid, hasWindow(pid) else {
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid, hasWindow(pid) else {
             throw Failure(detail: "Onset never took focus with a visible workspace")
         }
+        guard NSWorkspace.shared.menuBarOwningApplication?.processIdentifier == pid else {
+            throw Failure(detail: "The menu bar belongs to another process than the window")
+        }
+        print("PASS the process with the window has the menu bar")
         // The panel posts Command-W to its own key window one second after launch.
         for _ in 0..<50 {
             if !hasWindow(pid) { break }
@@ -90,17 +102,87 @@ final class FocusProbe: NSObject, NSApplicationDelegate {
         }
         print("PASS Command-W returned focus and the caret to the editor")
         monitoring = true
+        // The first image of the window process has the check's own flag, a later one has not.
+        guard arguments(pid).contains("--check-focus") else { throw Failure(detail: "Cannot read the window process") }
         let deadline = ContinuousClock.now + .seconds(75)
-        while child(of: owner) == pid && ContinuousClock.now < deadline {
+        while arguments(pid).contains("--check-focus") && ContinuousClock.now < deadline {
             guard !lostFocus, !hasWindow(pid) else { throw Failure(detail: "Workspace reopened during idle") }
             try await Task.sleep(for: .milliseconds(200))
         }
         try await Task.sleep(for: .seconds(1))
-        guard !lostFocus, NSApp.isActive, !owner.isTerminated, child(of: owner) == 0 else {
-            throw Failure(detail: "The panel did not retire or reopened without a request")
+        guard !lostFocus, NSApp.isActive, !owner.isTerminated, child(of: owner) == pid, !hasWindow(pid),
+              arguments(pid).contains("--panels"), !arguments(pid).contains("--check-focus") else {
+            throw Failure(detail: "The window process did not start over when idle, or reopened without a request")
         }
         monitoring = false
-        print("PASS the panel retired without reopening or taking focus")
+        dock.cancel()
+        guard let after = NSRunningApplication(processIdentifier: pid), after.activationPolicy == .regular,
+              owner.activationPolicy == .accessory else { throw Failure(detail: "The Dock icon did not survive the fresh start") }
+        print("PASS the window process started over without reopening, taking focus or losing the Dock icon")
+        NSApp.yieldActivation(to: after)
+        guard after.activate() else { throw Failure(detail: "Cannot activate Onset after its fresh start") }
+        for _ in 0..<60 {
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid, hasWindow(pid) { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard hasWindow(pid), NSWorkspace.shared.menuBarOwningApplication?.processIdentifier == pid else {
+            throw Failure(detail: "Onset did not open after its fresh start")
+        }
+        print("PASS Command-Tab opens the workspace after the fresh start")
+    }
+
+    private func checkCrashAndQuit() async throws {
+        let process = Process()
+        process.executableURL = URL(filePath: CommandLine.arguments[1])
+        process.arguments = ["--demo"]
+        try process.run()
+        defer { if process.isRunning { process.terminate() } }
+        let (owner, first) = try await processes(of: process)
+        kill(first, SIGKILL)
+        var second = pid_t()
+        for _ in 0..<60 {
+            second = child(of: owner)
+            if second > 0, second != first,
+               NSRunningApplication(processIdentifier: second)?.activationPolicy == .regular { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard second != first, let app = NSRunningApplication(processIdentifier: second), app.activationPolicy == .regular,
+              !owner.isTerminated, !hasWindow(second) else {
+            throw Failure(detail: "The Dock icon did not come back after a crash")
+        }
+        print("PASS the Dock icon came back after the window process crashed")
+        // The same request as Quit in the Dock menu. An app that is still starting refuses it.
+        for _ in 0..<60 {
+            if app.isFinishedLaunching, app.terminate() { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        for _ in 0..<60 {
+            if !process.isRunning && app.isTerminated { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard !process.isRunning, app.isTerminated else { throw Failure(detail: "One quit did not end both processes") }
+        print("PASS one quit ended both processes")
+    }
+
+    /// The resident process and the window process, once both are up.
+    private func processes(of process: Process) async throws -> (NSRunningApplication, pid_t) {
+        for _ in 0..<100 {
+            if let owner = NSRunningApplication(processIdentifier: process.processIdentifier) {
+                let pid = child(of: owner)
+                if pid > 0, NSRunningApplication(processIdentifier: pid)?.activationPolicy == .regular { return (owner, pid) }
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        throw Failure(detail: "Onset did not start with a Dock icon")
+    }
+
+    private func arguments(_ pid: pid_t) -> [String] {
+        var name = [CTL_KERN, KERN_PROCARGS2, pid]
+        var size = 0
+        guard sysctl(&name, 3, nil, &size, nil, 0) == 0 else { return [] }
+        var bytes = [UInt8](repeating: 0, count: size)
+        guard sysctl(&name, 3, &bytes, &size, nil, 0) == 0 else { return [] }
+        return bytes.dropFirst(4).split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
     }
 
     private func child(of owner: NSRunningApplication) -> pid_t {
@@ -134,12 +216,20 @@ final class FocusProbe: NSObject, NSApplicationDelegate {
         config.appleEvent = event
         let owner = try await NSWorkspace.shared.openApplication(at: url, configuration: config)
         defer { owner.terminate() }
+        var pid = pid_t()
+        for _ in 0..<60 {
+            pid = child(of: owner)
+            if pid > 0, NSRunningApplication(processIdentifier: pid)?.activationPolicy == .regular { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
         try await Task.sleep(for: .milliseconds(500))
-        guard child(of: owner) == 0 else { throw Failure(detail: "Login opened a workspace") }
-        NSApp.yieldActivation(to: owner)
-        guard owner.activate() else { throw Failure(detail: "Login activation failed") }
+        guard let app = NSRunningApplication(processIdentifier: pid), !hasWindow(pid), NSApp.isActive else {
+            throw Failure(detail: "Login opened a workspace or took focus")
+        }
+        NSApp.yieldActivation(to: app)
+        guard app.activate() else { throw Failure(detail: "Login activation failed") }
         try await Task.sleep(for: .milliseconds(800))
-        guard owner.isActive, child(of: owner) == 0 else {
+        guard app.isActive, !hasWindow(pid) else {
             throw Failure(detail: "Activation at login opened a workspace")
         }
         print("PASS login stayed silent through activation")
@@ -148,7 +238,7 @@ final class FocusProbe: NSObject, NSApplicationDelegate {
         // Onset before it reports the other process as terminated.
         config.appleEvent = nil
         config.activates = true
-        config.arguments = ["--yield-on-exit", String(owner.processIdentifier)]
+        config.arguments = ["--yield-on-exit", String(pid)]
         let foreground = try await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config)
         defer { if !foreground.isTerminated { foreground.terminate() } }
         for _ in 0..<30 {
@@ -159,13 +249,13 @@ final class FocusProbe: NSObject, NSApplicationDelegate {
         // A busy Mac can take seconds to end the probe. Wait for that, then give a wrong
         // reopen a full second to show itself.
         for _ in 0..<100 {
-            if foreground.isTerminated && owner.isActive { break }
+            if foreground.isTerminated && app.isActive { break }
             try await Task.sleep(for: .milliseconds(100))
         }
         guard foreground.isTerminated else { throw Failure(detail: "Exit probe did not quit") }
-        guard owner.isActive else { throw Failure(detail: "Onset did not become active after the foreground app quit") }
+        guard app.isActive else { throw Failure(detail: "Onset did not become active after the foreground app quit") }
         try await Task.sleep(for: .seconds(1))
-        guard child(of: owner) == 0 else {
+        guard !hasWindow(pid) else {
             throw Failure(detail: "Foreground app exit reopened the workspace")
         }
         print("PASS activation from a quitting app kept the workspace closed")
@@ -210,7 +300,7 @@ final class FocusProbe: NSObject, NSApplicationDelegate {
             }
             var child = pid_t()
             let count = proc_listchildpids(process.processIdentifier, &child, Int32(MemoryLayout<pid_t>.size))
-            if count > 0 { throw Failure(detail: "Demo recording launched a child") }
+            if count > 0, hasWindow(child) { throw Failure(detail: "Demo recording opened a window") }
             let records = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                       kCGNullWindowID) as? [[String: Any]] ?? []
             let frames = records.compactMap { record -> CGRect? in

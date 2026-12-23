@@ -67,7 +67,7 @@ struct VocabularyPage: View {
                             Label("Stored on this Mac", systemImage: "lock")
                         }.muted().frame(height: MenuLayout.shortcut)
                     }
-                }
+                }.scrollerInMargin()
             }
         }
         .motion(words.map(\.id))
@@ -111,7 +111,7 @@ struct WordEditor: View {
                         }
                     }
                 }
-            }.frame(height: CGFloat(max(1, min(word.heardAs.count, 4))) * (LayoutSize.field + Space.gap) - Space.gap).labeled("Heard as", group: true)
+            }.scrollerInMargin().frame(height: CGFloat(max(1, min(word.heardAs.count, 4))) * (LayoutSize.field + Space.gap) - Space.gap).labeled("Heard as", group: true)
             Button("Add another mishearing", systemImage: "plus") { word.heardAs.append("") }.link()
             Text(existing ? "Onset will write \(word.term) whenever it hears \(word.heardAs.count == 2 ? "either phrase" : "a listed phrase")." :
                     "Add a word or phrase that Onset often gets wrong. Use the spelling you want in your final text.")

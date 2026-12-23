@@ -259,7 +259,7 @@ struct Setup: View {
                     Label(failure, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(Onset.danger).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                }.padding(.top, EditorSize.section)
+                }.scrollerInMargin().padding(.top, EditorSize.section)
             } else if installed {
                 Label("Download complete", systemImage: "checkmark.circle").foregroundStyle(Onset.secondary)
             } else {
@@ -306,7 +306,7 @@ struct Setup: View {
                             }
                         }
                     }
-            }
+            }.scrollerInMargin()
         }
     }
     @ViewBuilder private var test: some View {

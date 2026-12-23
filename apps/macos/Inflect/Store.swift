@@ -11,6 +11,10 @@ enum Correction: Equatable {
     var section = SectionName.history
     var tab = SettingsTab.general
     var modelKind = ModelKind.speech
+    var sidebar = true
+    /// Set by the menu and cleared by the view that acts on it.
+    var findInHistory = false
+    var showUpdates = false
     let engine: any EngineClient
     private(set) var settings: Settings
     /// The newest dictations, one page at a time, so a long History costs the same to show as a short one.

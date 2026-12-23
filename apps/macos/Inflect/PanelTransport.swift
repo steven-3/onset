@@ -129,6 +129,11 @@ nonisolated enum PanelMessage: Codable {
     case openWindow, chooseModel
 }
 
+nonisolated struct PanelSession: Codable {
+    let paused: Bool
+    let progress: [DownloadProgress]
+}
+
 nonisolated struct ModelInventory: Codable {
     let catalog: [ModelSpec]
     let installed: [InstalledModel]
@@ -164,9 +169,21 @@ nonisolated final class PipeWriter: Sendable {
 // synchronous store mutation. Network and model work may complete out of order.
 nonisolated final class PanelConnection: @unchecked Sendable {
     private let output: PipeWriter
+    private let packets: Int32
     init() {
         // Preserve stdout for packets and send ordinary app diagnostics to stderr.
-        output = PipeWriter(FileHandle(fileDescriptor: dup(STDOUT_FILENO), closeOnDealloc: true))
+        packets = dup(STDOUT_FILENO)
+        output = PipeWriter(FileHandle(fileDescriptor: packets, closeOnDealloc: true))
+        dup2(STDERR_FILENO, STDOUT_FILENO)
+    }
+
+    /// Replaces this process with a fresh one that keeps its pid and its pipes. Returns only on failure.
+    func startOver(_ executable: URL, _ arguments: [String]) {
+        for descriptor in 3..<getdtablesize() where descriptor != packets { _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC) }
+        dup2(packets, STDOUT_FILENO)
+        var argv = ([executable.path] + arguments).map { strdup($0) } + [nil]
+        execv(executable.path, &argv)
+        for pointer in argv { free(pointer) }
         dup2(STDERR_FILENO, STDOUT_FILENO)
     }
     private let lock = NSCondition()
@@ -209,11 +226,14 @@ nonisolated final class PanelConnection: @unchecked Sendable {
     }
 
     func menuFrame(_ frame: CGRect?) {
-        output.send(PanelRequest(id: UUID(), operation: .menuFrame(frame)))
+        post(.menuFrame(frame))
     }
 
-    func quit() {
-        output.send(PanelRequest(id: UUID(), operation: .quit))
+    func quit() { post(.quit) }
+
+    /// Sends an operation that has no answer.
+    func post(_ operation: EngineOperation) {
+        output.send(PanelRequest(id: UUID(), operation: operation))
     }
 
     func perform(_ operation: EngineOperation) throws {

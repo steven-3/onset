@@ -29,7 +29,6 @@ struct Latency {
             receive?(event)
             if case .audioLevel(let level) = event, level.rms > 0 { levels += 1 }
         }
-        guard panelPID() == nil else { throw Failure("Panels already open") }
         // The first window list call in a process holds the main thread for 20 to 28 ms. Made
         // after the begin call, it kept the recording status waiting and this check timed
         // itself. Make it before the clock starts.
@@ -51,7 +50,8 @@ struct Latency {
     }
 
     private func menu() async throws {
-        var firstPID: pid_t?
+        // The window process is up from the start. The first menu makes it load SwiftUI and the store.
+        let firstPID = panelPID()
         for label in ["cold_ms", "warm_ms"] {
             guard panelPID() == firstPID else { throw Failure("Unexpected panel lifetime") }
             let start = CACurrentMediaTime()
@@ -60,7 +60,6 @@ struct Latency {
             let end = CACurrentMediaTime()
             guard pid == panelPID() else { throw Failure("Unexpected popover owner") }
             print(label, (end - start) * 1000, "pid", pid)
-            firstPID = pid
             try await Task.sleep(for: .milliseconds(450))
             guard let window = button.window, let screen = window.screen, let primary = NSScreen.screens.first,
                   let rect = windows().first(where: { $0.0 == pid && $0.1.height > 300 })?.1 else {
@@ -78,15 +77,6 @@ struct Latency {
             guard !windows().contains(where: { $0.0 == pid && $0.1.height > 300 }) else {
                 throw Failure("Popover stayed open")
             }
-        }
-        if CommandLine.arguments.contains("--linger") {
-            let start = CACurrentMediaTime()
-            while panelPID() != nil && CACurrentMediaTime() - start < 70 {
-                try await Task.sleep(for: .milliseconds(100))
-            }
-            guard panelPID() == nil else { throw Failure("Panels did not exit") }
-            print("panels_exited", CACurrentMediaTime())
-            try await Task.sleep(for: .seconds(2))
         }
     }
 

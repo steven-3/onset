@@ -690,9 +690,43 @@ struct Behavior {
         precondition(applyRequested, "Restart to update did not invoke applyUpdate")
         print("PASS Settings Updates rows and Popover Update ready notice show and trigger restart")
 
+        // Every other step says the same words in Settings and in the popover, and a failure names its step.
+        let releases = releasesPageUrl()
+        let steps: [(UpdateState, String, Bool)] = [
+            (.waitingToCheck, "The check starts when your dictation ends.", false),
+            (.checking, "Checking for updates…", false),
+            (.downloading(version: "0.2.0"), "Downloading 0.2.0…", false),
+            (.waitingToInstall(version: "0.2.0"), "0.2.0 installs when your dictation ends.", false),
+            (.applying(version: "0.2.0"), "Installing 0.2.0…", false),
+            (.failed(.check("offline"), releasesUrl: releases), "Could not check: offline", true),
+            (.failed(.download("offline"), releasesUrl: releases), "Could not download the update: offline", true),
+            (.failed(.install("disk full"), releasesUrl: releases), "Could not install the update: disk full", true),
+            (.failed(.replaceByHand, releasesUrl: releases), updateLine(line: .replaceByHand), true)
+        ]
+        for (state, line, offersReleases) in steps {
+            engine.observer?(.updateStateChanged(state))
+            try await Task.sleep(for: .milliseconds(150))
+            for (place, root) in [("Settings", page as NSObject), ("the popover", popHost)] {
+                let strings = textAndLabels(in: root)
+                guard strings.contains(line), strings.contains("Open Releases ↗") == offersReleases,
+                      !strings.contains(where: { $0.hasPrefix("Could not check") && $0 != line }) else {
+                    throw EngineFailure(message: "\(place) does not say '\(line)': \(strings.suffix(12))")
+                }
+            }
+        }
+        for state in [UpdateState.idle, .upToDate, .updated(version: "0.2.0")] {
+            engine.observer?(.updateStateChanged(state))
+            try await Task.sleep(for: .milliseconds(150))
+            guard textAndLabels(in: page).contains(state.line), !textAndLabels(in: popHost).contains(state.line) else {
+                throw EngineFailure(message: "'\(state.line)' belongs in Settings only")
+            }
+        }
+        print("PASS Settings and the popover name every update step, and a failed install is not a failed check")
+
         // 4. No update check starts during any active dictation phase; dev builds never auto-check.
         var activeStatus: EngineStatus = .recording(.hold)
-        var logs: [String] = []
+        var logs: [FfiUpdateStep] = []
+        var coordinatorStates: [UpdateState] = []
         let coordinator = UpdateCoordinator(
             buildInfo: BuildInfo(version: "0.1.0-nightly.20261221", build: 202612211858, channel: .nightly, isDev: false),
             currentStatus: { activeStatus },
@@ -702,25 +736,29 @@ struct Behavior {
             initialDelay: .milliseconds(10),
             dailyInterval: .seconds(60),
             dictationRetryDelay: .milliseconds(20),
-            onStateChange: { _ in },
-            onLog: { logs.append($0) }
+            onStateChange: { coordinatorStates.append($0) },
+            onLog: { step, _, _ in logs.append(step) }
         )
         for busy in [EngineStatus.recording(.hold), .recording(.handsFree), .transcribing, .polishing, .delivering] {
             activeStatus = busy
             coordinator.checkNow()
+            try await Task.sleep(for: .milliseconds(50))
+            precondition(coordinator.checkCallCount == 0, "Manual check ran while dictation was active")
+            precondition(coordinator.state == .waitingToCheck, "A click during a dictation looked like nothing happened")
         }
-        precondition(coordinator.checkCallCount == 0 && coordinator.deferredCheckCount == 5,
-                     "Manual check ran while dictation was active")
-        precondition(logs.contains { $0.contains("deferred manual update check while dictation is active") })
+        activeStatus = .ready
+        try await Task.sleep(for: .milliseconds(150))
+        precondition(coordinator.checkCallCount == 1 && coordinatorStates == [.waitingToCheck, .checking, .upToDate],
+                     "The waiting check did not run once dictation ended: \(coordinatorStates)")
+        precondition(logs.contains(.waiting) && logs.suffix(2) == [.checking, .upToDate], "Unexpected log \(logs)")
 
         activeStatus = .recording(.hold)
         let autoTask = Task { await coordinator.runAutomaticCheckOnce() }
         try await Task.sleep(for: .milliseconds(70))
-        precondition(coordinator.checkCallCount == 0, "Automatic check started while recording")
-        precondition(logs.contains { $0.contains("deferred automatic update check while dictation is active") })
+        precondition(coordinator.checkCallCount == 1, "Automatic check started while recording")
         activeStatus = .ready
         await autoTask.value
-        precondition(coordinator.checkCallCount == 1, "Automatic check did not run once dictation became idle")
+        precondition(coordinator.checkCallCount == 2, "Automatic check did not run once dictation became idle")
 
         let devCoordinator = UpdateCoordinator(
             buildInfo: BuildInfo(version: "0.1.0", build: 0, channel: .dev, isDev: true),
@@ -729,7 +767,7 @@ struct Behavior {
             checkFn: { _ in .upToDate },
             downloadFn: { _, _ in throw EngineFailure(message: "unexpected download") },
             onStateChange: { _ in },
-            onLog: { _ in }
+            onLog: { _, _, _ in }
         )
         await devCoordinator.runAutomaticCheckOnce()
         precondition(devCoordinator.checkCallCount == 0, "Dev build ran an automatic update check")
@@ -781,7 +819,7 @@ struct Behavior {
                 )
             },
             onStateChange: { observedStates.append($0) },
-            onLog: { _ in }
+            onLog: { _, _, _ in }
         )
         let overlapAuto = Task { await singleFlightCoordinator.runAutomaticCheckOnce() }
         try await Task.sleep(for: .milliseconds(30))
@@ -801,6 +839,61 @@ struct Behavior {
         }
         precondition(observedStates.contains(.checking))
         print("PASS automatic check + concurrent manual Check now runs exactly one check and one download")
+
+        // An install asked for during a dictation says so and starts by itself afterwards. A copy that
+        // refuses the signature says it has to be replaced, and does not offer the same update again.
+        var speaking: EngineStatus = .recording(.hold)
+        var installStates: [UpdateState] = []
+        var installLogs: [(FfiUpdateStep, String?, String?)] = []
+        let refusing = UpdateCoordinator(
+            buildInfo: BuildInfo(version: "0.1.0-nightly.20261221", build: 202612211858, channel: .nightly, isDev: false),
+            currentStatus: { speaking },
+            currentSettings: { FfiUpdateSettings(channel: .nightly, autoCheck: true) },
+            updatesRoot: { overlapRoot },
+            checkFn: { _ in .available(update: fakeAvailable) },
+            downloadFn: { update, _ in
+                _ = downloadCalls.increment()
+                return FfiStagedUpdate(channel: update.channel, version: update.version, build: update.build, commit: update.commit,
+                                       notesUrl: update.notesUrl, assetPath: "", size: 0, sha256: "")
+            },
+            prepareFn: { _, _, _ in throw MacUpdateError.untrustedCodeSignature(-67050) },
+            dictationRetryDelay: .milliseconds(20),
+            onStateChange: { installStates.append($0) },
+            onLog: { installLogs.append(($0, $1, $2)) }
+        )
+        speaking = .ready
+        await refusing.performCheckAndStage(manual: true)
+        guard case .ready = refusing.state else { throw EngineFailure(message: "Not ready: \(refusing.state)") }
+        speaking = .recording(.hold)
+        let install = Task { await refusing.applyReadyUpdate { _ in } }
+        try await Task.sleep(for: .milliseconds(80))
+        precondition(refusing.state == .waitingToInstall(version: fakeAvailable.version), "The install click was dropped")
+        speaking = .ready
+        let installed = await install.value
+        precondition(!installed && refusing.state == .failed(.replaceByHand, releasesUrl: releasesPageUrl()), "\(refusing.state)")
+        precondition(installStates.contains(.applying(version: fakeAvailable.version)), "The install never said it started")
+        precondition(installLogs.map(\.0) == [.checking, .downloading, .ready, .waiting, .installing, .refused], "\(installLogs)")
+        precondition(!installLogs.contains { ($0.2 ?? "").contains(NSHomeDirectory()) })
+        let before = downloadCalls.get()
+        await refusing.performCheckAndStage(manual: true)
+        precondition(refusing.state == .failed(.replaceByHand, releasesUrl: releasesPageUrl()) && downloadCalls.get() == before,
+                     "A copy that must be replaced downloaded the update again")
+        print("PASS an install waits for the dictation, and a refused signature asks for a replacement by hand")
+
+        // The first start of a new version is told apart once, by the copy it replaced.
+        let updatedRoot = home.appending(path: "first-start", directoryHint: .isDirectory)
+        func bundle(_ url: URL, version: String) throws {
+            try FileManager.default.createDirectory(at: url.appending(path: "Contents"), withIntermediateDirectories: true)
+            try PropertyListSerialization.data(fromPropertyList: ["CFBundleVersion": version], format: .xml, options: 0)
+                .write(to: url.appending(path: "Contents/Info.plist"))
+        }
+        let running = updatedRoot.appending(path: "Onset.app", directoryHint: .isDirectory)
+        try bundle(running, version: "2")
+        precondition(!MacBundleApplier.firstStartAfterUpdate(updatesRoot: updatedRoot, runningBundle: running))
+        try bundle(MacBundleApplier.rollbackBundleURL(updatesRoot: updatedRoot), version: "1")
+        precondition(MacBundleApplier.firstStartAfterUpdate(updatesRoot: updatedRoot, runningBundle: running))
+        precondition(!MacBundleApplier.firstStartAfterUpdate(updatesRoot: updatedRoot, runningBundle: running), "Told twice")
+        print("PASS a new version is named once, at its first start")
 
         // 6. Post-move verification catches a swapped unpacked bundle, restores rollback, and reports
         //    failed restores with the rollback path; unpackAndVerify catches tampered staged zips (Items 1, 8, 10).
@@ -968,6 +1061,56 @@ struct Behavior {
         print("PASS every described macOS setting (\(descriptors.count)) has a control in the Mac UI")
     }
 
+    /// No control may lie under the scroll bar, with bars that float and with bars that always show.
+    private static func checkScrollBars() async throws {
+        let engine = MockEngineClient()
+        let store = Store(engine)
+        let size = LayoutSize.compactWindow
+        let window = NSPanel(contentRect: CGRect(origin: .zero, size: size),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        defer { window.orderOut(nil) }
+        func scrollViews(_ view: NSView) -> [NSScrollView] {
+            (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrollViews)
+        }
+        let pages = SectionName.allCases.map { ($0, SettingsTab.general) } + [(.settings, .privacy), (.settings, .about)]
+        let controls: Set<String> = ["AXButton", "AXCheckBox", "AXMenuButton", "AXPopUpButton", "AXRadioButton", "AXTextField", "AXSwitch"]
+        var checked = 0
+        for (section, tab) in pages {
+            store.section = section
+            store.tab = tab
+            let host = NSHostingView(rootView: Workspace().onset(store))
+            host.sizingOptions = []
+            window.contentView = host
+            window.setContentSize(size)
+            window.orderFrontRegardless()
+            await Task.detached {
+                var windows: CFTypeRef?
+                _ = AXUIElementCopyAttributeValue(AXUIElementCreateApplication(getpid()), kAXWindowsAttribute as CFString, &windows)
+            }.value
+            try await Task.sleep(for: .milliseconds(250))
+            guard let scroll = scrollViews(host).first(where: { $0.hasVerticalScroller }), let bar = scroll.verticalScroller else {
+                throw EngineFailure(message: "No scroll view on \(section.rawValue)")
+            }
+            guard bar.scrollerStyle == NSScroller.preferredScrollerStyle else { throw EngineFailure(message: "Unexpected scroll bar style") }
+            let track = window.convertToScreen(bar.convert(bar.bounds, to: nil))
+            let page = window.convertToScreen(host.convert(host.bounds, to: nil))
+            guard track.maxX <= page.maxX else { throw EngineFailure(message: "The scroll bar leaves the window on \(section.rawValue)") }
+            for node in elements(host) {
+                guard let role = node.value(forKey: "accessibilityRole") as? String, controls.contains(role),
+                      let frame = node.value(forKey: "accessibilityFrame") as? CGRect, !frame.isEmpty, frame.midY < track.maxY else { continue }
+                // The bar's own track is made of buttons.
+                if frame.minX >= track.minX && frame.maxX <= track.maxX { continue }
+                checked += 1
+                // Rows scrolled out of sight count too: they pass under the same track.
+                guard frame.maxX <= track.minX || frame.minX >= track.maxX else {
+                    throw EngineFailure(message: "The scroll bar covers '\(node.value(forKey: "accessibilityLabel") as? String ?? role)' on \(section.rawValue)")
+                }
+            }
+        }
+        print("PASS the scroll bar covers none of \(checked) controls on any page,",
+              NSScroller.preferredScrollerStyle == .legacy ? "always shown" : "floating")
+    }
+
     static func main() async throws {
         if CommandLine.arguments.contains("--outside-probe") {
             NSApp.setActivationPolicy(.regular)
@@ -975,6 +1118,8 @@ struct Behavior {
             try await Task.sleep(for: .seconds(5))
             return
         }
+        try await checkScrollBars()
+        if CommandLine.arguments.contains("--scroll-bars") { return }
         try checkRecordingSounds()
         try await checkUpdates()
         try await checkSettingsCoverage()

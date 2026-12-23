@@ -23,4 +23,5 @@ open -n -W --env "INFLECT_PASTEBOARD=$INFLECT_PASTEBOARD" --env "INFLECT_HOME=$I
 cat "$log"
 if grep -q '^FAIL' "$log"; then exit 1; fi
 grep -q '^PASS another app kept its key window' "$log"
+grep -q '^PASS one quit ended both processes' "$log"
 grep -q '^PASS activation from a quitting app' "$log"

@@ -188,7 +188,27 @@ private struct ChangeMotion<Value: Equatable>: ViewModifier {
     }
 }
 
+/// Draws the scroll bar in the empty margin beside the page, not over the controls at its right
+/// edge. The content keeps its place with both kinds of scroll bar.
+private struct ScrollerInMargin: ViewModifier {
+    let margin: CGFloat
+    @State private var style = NSScroller.preferredScrollerStyle
+
+    func body(content: Content) -> some View {
+        // A scroll bar that is always shown takes its own width from the content.
+        let taken = style == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+        content.contentMargins(.trailing, max(0, margin - taken), for: .scrollContent)
+            .padding(.trailing, -margin)
+            .onReceive(NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)) { _ in
+                style = NSScroller.preferredScrollerStyle
+            }
+    }
+}
+
 extension View {
+    /// For every ScrollView. `margin` is empty space the parent leaves at the right.
+    func scrollerInMargin(_ margin: CGFloat = Space.menu) -> some View { modifier(ScrollerInMargin(margin: margin)) }
+
     func motion(_ value: some Equatable, curve: Animation = Motion.change) -> some View {
         modifier(ChangeMotion(value: value, curve: curve))
     }
@@ -292,9 +312,12 @@ extension EnvironmentValues {
 
 struct SearchField: View {
     @Environment(\.previewInteraction) private var interaction
+    @Environment(Store.self) private var store
     @State private var hovered = false
     let title: String
     @Binding var query: String
+    /// Edit > Find in History puts the caret in this field.
+    var history = false
     @FocusState private var focused: Bool
     private var highlighted: Bool { focused || interaction == .focus }
     var width = LayoutSize.search
@@ -304,6 +327,7 @@ struct SearchField: View {
             TextField(title, text: $query, prompt: Text(title).foregroundColor(Onset.muted))
                 .textFieldStyle(.plain).focused($focused).accessibilityLabel(title)
                 .onExitCommand { query = ""; focused = false }
+                .onAppear(perform: find).onChange(of: store.findInHistory, find)
             if !query.isEmpty {
                 Button("Clear search", systemImage: "xmark.circle.fill") { query = "" }
                     .labelStyle(.iconOnly).buttonStyle(QuietButton())
@@ -314,6 +338,12 @@ struct SearchField: View {
                 lineWidth: highlighted ? Space.optical : Space.hairline).allowsHitTesting(false))
             .motion(hovered, curve: Motion.pointer)
             .onHover { hovered = $0 }
+    }
+
+    private func find() {
+        guard history, store.findInHistory else { return }
+        store.findInHistory = false
+        focused = true
     }
 }
 

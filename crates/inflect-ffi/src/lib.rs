@@ -139,6 +139,10 @@ impl InflectHandle {
         self.engine.log_hotkey_arm_state(state.into(), reason);
     }
 
+    pub fn log_update(&self, step: FfiUpdateStep, version: Option<String>, reason: Option<String>) {
+        self.engine.log_update(step.into(), version, reason);
+    }
+
     pub fn speech_capabilities(&self) -> FfiModelCapabilities {
         self.engine.speech_capabilities().into()
     }
@@ -599,6 +603,30 @@ pub fn shared_copy() -> FfiSharedCopy {
         history_off: copy::HISTORY_OFF.to_owned(),
         history_empty_paste: copy::HISTORY_EMPTY_PASTE.to_owned(),
         history_empty_copy: copy::HISTORY_EMPTY_COPY.to_owned(),
+        update_check: copy::UPDATE_CHECK.to_owned(),
+        update_restart: copy::UPDATE_RESTART.to_owned(),
+        update_open_releases: copy::UPDATE_OPEN_RELEASES.to_owned(),
+    }
+}
+
+/// The words for one step of an update.
+#[uniffi::export]
+pub fn update_line(line: FfiUpdateLine) -> String {
+    match line {
+        FfiUpdateLine::CheckWaits => copy::UPDATE_CHECK_WAITS.to_owned(),
+        FfiUpdateLine::Checking => copy::UPDATE_CHECKING.to_owned(),
+        FfiUpdateLine::UpToDate => copy::UPDATE_UP_TO_DATE.to_owned(),
+        FfiUpdateLine::Downloading { version } => copy::update_downloading(&version),
+        FfiUpdateLine::Ready { version } => copy::update_ready(&version),
+        FfiUpdateLine::InstallWaits { version } => copy::update_install_waits(&version),
+        FfiUpdateLine::Installing { version } => copy::update_installing(&version),
+        FfiUpdateLine::NewerFormat => copy::UPDATE_NEWER_FORMAT.to_owned(),
+        FfiUpdateLine::CheckFailed { reason } => copy::update_check_failed(&reason),
+        FfiUpdateLine::DownloadFailed { reason } => copy::update_download_failed(&reason),
+        FfiUpdateLine::InstallFailed { reason } => copy::update_install_failed(&reason),
+        FfiUpdateLine::ReplaceByHand => copy::UPDATE_REPLACE_BY_HAND.to_owned(),
+        FfiUpdateLine::Reopen => copy::UPDATE_REOPEN.to_owned(),
+        FfiUpdateLine::Done { version } => copy::update_done(&version),
     }
 }
 

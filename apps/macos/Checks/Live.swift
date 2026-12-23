@@ -12,7 +12,7 @@ extension Application {
             try check(window?.isVisible == true, "live window visible")
             if CommandLine.arguments.contains("--idle") {
                 window?.close()
-                try check(window == nil && NSApp.activationPolicy() == .accessory, "live window closed")
+                try check(window == nil && NSApp.activationPolicy() == .regular, "live window closed")
                 return
             } else if CommandLine.arguments.contains("--catalog") {
                 try await verifyCatalog()
@@ -23,6 +23,8 @@ extension Application {
             } else if CommandLine.arguments.contains("--download") {
                 try check(ProcessInfo.processInfo.environment["INFLECT_MODELS_DIR"] == home + "/models", "private download folder")
                 try await verifyDownload()
+            } else if CommandLine.arguments.contains("--update-now") {
+                try await verifyUpdate()
             } else {
                 throw Failure(detail: "Unknown live check")
             }
@@ -83,6 +85,23 @@ extension Application {
         let output = try await store.preview("um hello alpine check", mode: "clean")
         try check(output.text.contains("AlpineCheck") && !output.text.lowercased().contains("um "),
                   "clean mode preview: \(output.text)")
+    }
+
+    /// Installs the update that the local feed in `ONSET_UPDATE_FEED_URL` offers. A good one ends this
+    /// process, so the caller checks the new version.
+    private func verifyUpdate() async throws {
+        checkForUpdates()
+        let deadline = ContinuousClock.now + .seconds(20)
+        while ContinuousClock.now < deadline {
+            if case .ready = store.updateState { break }
+            if case .failed = store.updateState { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard case .ready = store.updateState else { throw Failure(detail: store.updateState.line) }
+        print("PASS", store.updateState.line)
+        store.restartToUpdate()
+        try await Task.sleep(for: .seconds(20))
+        throw Failure(detail: "Still running: " + store.updateState.line)
     }
 
     private func verifyDownload() async throws {

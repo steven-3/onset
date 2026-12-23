@@ -38,7 +38,7 @@ struct HistoryPage: View {
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(title: "History") {
-                if !store.history.isEmpty { SearchField(title: "Search history", query: $query) }
+                if !store.history.isEmpty { SearchField(title: "Search history", query: $query, history: true) }
             }
             if store.history.isEmpty {
                 if !store.settings.history.enabled {
@@ -84,7 +84,7 @@ struct HistoryPage: View {
                                 .frame(maxWidth: .infinity, minHeight: LayoutSize.target)
                         }
                     }
-                }
+                }.scrollerInMargin()
             }
         }
         .motion(entries.map(\.id))

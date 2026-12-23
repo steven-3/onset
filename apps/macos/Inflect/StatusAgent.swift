@@ -4,20 +4,21 @@ import CoreGraphics
 import InflectCore
 import ServiceManagement
 
-// The Rust handle, shortcut and downloads live as long as the menu bar item.
-// SwiftUI's process-wide rendering caches live only as long as its panels.
+// The Rust handle, shortcut and downloads live as long as the menu bar item, in this process.
+// The window process has the Dock icon, the menu bar and every window. It lives as long as this
+// one, and starts over in place when idle, which drops SwiftUI's process-wide rendering caches.
 final class StatusAgent: NSObject, NSApplicationDelegate {
     private let engine: any EngineClient
     private let setup: Bool
     private var item: NSStatusItem?
     private var panels: Process?
-    private var previousApp: NSRunningApplication?
-    private var previousExternalApp: NSRunningApplication?
     private var writer: PipeWriter?
-    private lazy var pill = RecordingPill(engine: engine) { [weak self] in
-        self?.startPanels()
-        self?.writer?.send(PanelMessage.chooseModel)
-    }
+    /// What arrived for the window process while it starts over.
+    private var held: [PanelMessage]?
+    private var windowOpen = false
+    private var quitting = false
+    private var failures: [Date] = []
+    private lazy var pill = RecordingPill(engine: engine) { [weak self] in self?.show(.chooseModel) }
     private var sounds: RecordingSounds
     private var paused = false
     private var shortcutSuspended = false
@@ -31,18 +32,23 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
     private var lastArmReason: String?
     private static let hotkeyArmPollInterval: Duration = .seconds(2)
     #if WALKTHROUGH
-    private var reopening = false
-    private var launchedPanels = false
+    private var showedPanels = false
     #endif
     private var progress: [ModelId: DownloadProgress] = [:]
     private let arguments = CommandLine.arguments
-    private lazy var updater = UpdateCoordinator(
-        currentStatus: { [weak self] in self?.lastStatus ?? .noModel },
-        currentSettings: { [weak self] in self?.engine.settings.updates ?? defaultUpdateSettings() },
-        onStateChange: { [weak self] state in
-            self?.writer?.send(PanelMessage.event(.updateStateChanged(state)))
+    private lazy var updater: UpdateCoordinator = {
+        let status = { [weak self] in self?.lastStatus ?? .noModel }
+        let settings = { [weak self] in self?.engine.settings.updates ?? defaultUpdateSettings() }
+        let changed = { [weak self] (state: UpdateState) -> Void in self?.send(.event(.updateStateChanged(state))) }
+        let log = { [weak self] (step: FfiUpdateStep, version: String?, reason: String?) -> Void in
+            self?.engine.logUpdate(step, version: version, reason: reason)
         }
-    )
+        guard !engine.isDemo else {
+            let outcome = arguments.firstIndex(of: "--update").flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
+            return .demo(outcome ?? "current", status: status, settings: settings, onStateChange: changed, onLog: log)
+        }
+        return UpdateCoordinator(currentStatus: status, currentSettings: settings, onStateChange: changed, onLog: log)
+    }()
 
     private var isUpdateCheckInvocation: Bool {
         #if WALKTHROUGH
@@ -63,7 +69,6 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.mainMenu = Application.quitMenu()
         let item = NSStatusBar.system.statusItem(withLength: LayoutSize.statusItem)
         self.item = item
         item.button?.target = self
@@ -78,8 +83,6 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         if arguments.contains("--verify-live") && !(engine is LiveEngineClient) { exit(1) }
         if arguments.contains("--verify-demo") && !engine.isDemo { exit(1) }
         #endif
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(frontAppChanged(_:)),
-            name: NSWorkspace.didActivateApplicationNotification, object: nil)
         openOnLaunch()
         installWakeObservers()
         update(lastStatus)
@@ -98,6 +101,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
             return
         }
         #endif
+        if shouldRunAutoUpdater, let version = updater.noteFirstStartAfterUpdate() { pill.updated(to: version) }
         updater.startScheduling(enabled: shouldRunAutoUpdater)
         if arguments.contains("--record") { engine.playDemo() }
         #if WALKTHROUGH
@@ -108,7 +112,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
                 do {
                     if arguments.contains("--dictate") {
                         try await DictationCheck(engine: engine, button: button,
-                                                 launchedPanels: { self.launchedPanels }, state: { self.pill.state }).run()
+                                                 showedPanels: { self.showedPanels }, state: { self.pill.state }).run()
                     } else if arguments.contains("--diagnostics") {
                         try await runDiagnosticsCheck()
                     } else {
@@ -121,17 +125,6 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         #endif
     }
 
-    @objc private func frontAppChanged(_ notification: Notification) {
-        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-              app != .current else { return }
-        remember(app)
-    }
-
-    private func remember(_ app: NSRunningApplication) {
-        previousApp = app
-        if app.processIdentifier != panels?.processIdentifier { previousExternalApp = app }
-    }
-
     private func openOnLaunch() {
         let event = NSAppleEventManager.shared().currentAppleEvent
         let login = event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem ||
@@ -141,18 +134,14 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         guard !isUpdateCheckInvocation else { return }
         let automatic = !engine.isDemo && !arguments.contains("--show") && !arguments.contains("--setup") &&
             (getppid() != 1 || SMAppService.mainApp.status == .enabled)
-        if let app = NSWorkspace.shared.frontmostApplication, app != .current { previousExternalApp = app }
-        guard !login && !automatic else { return }
-        previousApp = previousExternalApp
+        guard !login && !automatic else { startPanels(["--quiet"]); return }
 
         var options = Array(arguments.dropFirst())
         if setup && !options.contains("--setup") { options.append("--setup") }
         if !setup && !engine.isDemo && !options.contains("--verify-live") && !options.contains("--show") {
             options.append("--show")
         }
-        if setup || options.contains("--show") || options.contains("--verify-demo") || options.contains("--correction") {
-            startPanels(options)
-        }
+        startPanels(options)
     }
 
     private var shouldArmHotkey: Bool {
@@ -342,45 +331,49 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         case .partialText: return
         default: break
         }
-        writer?.send(PanelMessage.event(event))
+        send(.event(event))
     }
 
     @objc private func menu() {
         guard let button = item?.button, let window = button.window else { return }
+        show(.menu(window.convertToScreen(button.convert(button.bounds, to: nil)), pill.signal))
+    }
+
+    private func send(_ message: PanelMessage) {
+        guard held != nil else { writer?.send(message); return }
+        // A window process that starts over reads the current state when it needs it.
+        if case .event = message { return }
+        held?.append(message)
+    }
+
+    private func show(_ message: PanelMessage) {
         #if WALKTHROUGH
-        if reopening { startPanels(["--verify-demo", "--cold-menu"]) }
+        showedPanels = true
         #endif
         startPanels()
-        writer?.send(PanelMessage.menu(window.convertToScreen(button.convert(button.bounds, to: nil)), pill.signal))
+        send(message)
     }
 
-    func applicationDidBecomeActive(_ notification: Notification) {
-        // Command-Tab and automatic activation after another app quits arrive alike.
-        // Give Workspace time to publish the exit. Dock reopen requests bypass this wait.
-        guard let previousApp else { return }
-        Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(200))
-            guard let self, NSApp.isActive, previousApp == self.previousApp,
-                  !previousApp.isTerminated, !previousApp.isHidden else { return }
-            showWorkspace()
-        }
+    /// macOS makes this process the active one when it opens the app. The window process has the
+    /// menu bar, so focus always goes on to it.
+    private func handFocusOver() {
+        guard NSApp.isActive, let panels,
+              let app = NSRunningApplication(processIdentifier: panels.processIdentifier) else { return }
+        NSApp.yieldActivation(to: app)
+        app.activate(from: .current)
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) { handFocusOver() }
+
+    /// macOS sends the request to reopen the app to either process.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        showWorkspace()
+        show(.openWindow)
+        handFocusOver()
         return false
     }
 
-    private func showWorkspace() {
-        startPanels()
-        if let panels, let app = NSRunningApplication(processIdentifier: panels.processIdentifier) {
-            NSApp.yieldActivation(to: app)
-        }
-        writer?.send(PanelMessage.openWindow)
-    }
-
     func applicationWillTerminate(_ notification: Notification) {
-        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        quitting = true
         removeWakeObservers()
         stopHotkeyArmTimer()
         updater.stop()
@@ -397,7 +390,6 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         process.executableURL = Bundle.main.executableURL
         var flags = ["--panels"] + options
         if engine.isDemo && !flags.contains("--demo") { flags.append("--demo") }
-        if paused { flags.append("--paused") }
         #if WALKTHROUGH
         if arguments.contains("--check-focus") { flags.append("--check-focus") }
         #endif
@@ -412,13 +404,8 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         do {
             try process.run()
             panels = process
-            #if WALKTHROUGH
-            launchedPanels = true
-            #endif
             let writer = PipeWriter(input.fileHandleForWriting)
             self.writer = writer
-            for value in progress.values { writer.send(PanelMessage.event(.downloadProgress(value))) }
-            writer.send(PanelMessage.event(.updateStateChanged(updater.state)))
             readRequests(output.fileHandleForReading, writer: writer)
         } catch {
             NSLog("Could not open Onset: %@", error.localizedDescription)
@@ -456,9 +443,26 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
                 case .menuFrame(let frame):
                     pill.menuFrame = frame
                     return
-                case .previousApplication:
-                    let target = previousExternalApp.flatMap { $0.isTerminated ? nil : $0.processIdentifier }
-                    response = try JSONEncoder().encode(target)
+                case .windowOpen(let open):
+                    windowOpen = open
+                    return
+                case .session:
+                    response = try JSONEncoder().encode(PanelSession(paused: paused, progress: Array(progress.values)))
+                case .restarting:
+                    // The answer is the last thing the old process reads.
+                    response = try JSONEncoder().encode(true)
+                    held = []
+                case .ready:
+                    #if WALKTHROUGH
+                    let restarted = held != nil
+                    #endif
+                    let messages = held ?? []
+                    held = nil
+                    messages.forEach(send)
+                    #if WALKTHROUGH
+                    if arguments.contains("--reopen"), restarted { item?.button?.performClick(nil) }
+                    #endif
+                    return
                 case .showHint:
                     pill.hint()
                     response = try JSONEncoder().encode(true)
@@ -554,6 +558,8 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         panels = nil
         pill.menuFrame = nil
         writer = nil
+        held = nil
+        windowOpen = false
         if shortcutSuspended {
             shortcutSuspended = false
             listen()
@@ -563,12 +569,18 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         #if WALKTHROUGH
         if arguments.contains("--verify-demo") || arguments.contains("--verify-live") {
             if child.terminationStatus != 0 { exit(1) }
-            if arguments.contains("--reopen") && !reopening {
-                reopening = true
-                item?.button?.performClick(nil)
-            } else if !arguments.contains("--remain") { NSApp.terminate(nil) }
+            if !arguments.contains("--remain") { NSApp.terminate(nil) }
+            return
         }
         #endif
+        guard !quitting, !isUpdateCheckInvocation else { return }
+        // The Dock icon went with the process. Bring both back, without a window.
+        failures = failures.filter { $0.timeIntervalSinceNow > -60 } + [Date()]
+        if failures.count < 3 { startPanels() }
+        guard panels == nil else { return }
+        // It keeps failing. Hold the Dock icon here, so that Onset can still be opened and quit.
+        NSApp.mainMenu = Application.quitMenu()
+        NSApp.setActivationPolicy(.regular)
     }
 
     private func applyReadyUpdateFromUI() async {
@@ -586,12 +598,13 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
             try MacBundleApplier.spawnRelauncher(
                 bundleURL: bundleURL,
                 ownerPID: getpid(),
-                panelPID: panelPID
+                panelPID: panelPID,
+                showWindow: windowOpen
             )
         } catch let helperError {
             NSLog("Onset relaunch helper failed (%@); launching updated bundle directly", helperError.localizedDescription)
             do {
-                try MacBundleApplier.launchBundleDirectly(bundleURL: bundleURL)
+                try MacBundleApplier.launchBundleDirectly(bundleURL: bundleURL, showWindow: windowOpen)
             } catch let directError {
                 throw MacUpdateError.relaunchFailed(
                     "The update was installed, but Onset could not restart automatically (\(helperError.localizedDescription); \(directError.localizedDescription)). Quit and reopen Onset to use the new version."
@@ -599,8 +612,8 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
             }
         }
 
+        quitting = true
         updater.stop()
-        NSWorkspace.shared.notificationCenter.removeObserver(self)
         removeWakeObservers()
         stopHotkeyArmTimer()
 
@@ -649,8 +662,8 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         case .unsupportedSchema(let schema, let url):
             fputs("UNSUPPORTED_SCHEMA \(schema) \(url)\n", stderr)
             exit(2)
-        case .failed(let message, _):
-            fputs("REFUSED \(message)\n", stderr)
+        case .failed:
+            fputs("REFUSED \(state.line)\n", stderr)
             exit(1)
         case .ready:
             let applied = await updater.applyReadyUpdate(beforeMoveToTarget: beforeMoveHook) { [weak self] bundleURL in
@@ -658,8 +671,8 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
                 try self.terminateAndRelaunch(bundleURL: bundleURL)
             }
             if !applied {
-                if case .failed(let message, _) = updater.state {
-                    fputs("REFUSED \(message)\n", stderr)
+                if case .failed = updater.state {
+                    fputs("REFUSED \(updater.state.line)\n", stderr)
                 } else {
                     fputs("REFUSED apply did not complete (\(updater.state))\n", stderr)
                 }

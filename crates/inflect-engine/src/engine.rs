@@ -1,6 +1,6 @@
 use crate::adapters::EngineAdapters;
 use crate::history_store::HistoryQuery;
-use crate::log::{DEFAULT_LOG_SHUTDOWN_TIMEOUT, LogHandle, LogMode};
+use crate::log::{DEFAULT_LOG_SHUTDOWN_TIMEOUT, LogHandle, LogMode, UpdateStep};
 use crate::runtime::{EngineMsg, spawn_runtime};
 use inflect_core::{
     AudioDevice, DataPaths, DiagnosticsProcess, DiagnosticsSnapshot, DownloadProgress,
@@ -213,6 +213,22 @@ impl Engine {
             .inner
             .tx
             .send(EngineMsg::LogHotkeyArmState { state, reason });
+    }
+
+    /// One line in the app's log for a step of the updater, which each app runs itself.
+    pub fn log_update(&self, step: UpdateStep, version: Option<String>, reason: Option<String>) {
+        let reason = reason.map(|raw| {
+            FailureReason::new_with_homes(
+                FailureKind::Other,
+                &raw,
+                &[self.inner.paths.root(), self.inner.paths.local_root()],
+            )
+        });
+        let _ = self.inner.tx.send(EngineMsg::LogUpdate {
+            step,
+            version,
+            reason,
+        });
     }
 
     /// Whether the speech model the next dictation would use is there and did not load when it was

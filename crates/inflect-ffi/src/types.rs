@@ -12,7 +12,7 @@ use inflect_core::{
 use inflect_engine::{
     ClassificationConfidence, ClassificationKind, ConnectionVerdict, DiskUsage, GgufInspection,
     HistoryQuery, HuggingFaceCandidate, HuggingFaceRepo, HuggingFaceSearchResult, ModelList,
-    PolishRun, TranscriptionRun,
+    PolishRun, TranscriptionRun, UpdateStep,
 };
 use inflect_update::{
     Asset as UpdateAsset, AvailableUpdate, CheckOutcome, StagedUpdate, UpdateError,
@@ -1941,6 +1941,66 @@ pub struct FfiSharedCopy {
     pub history_off: String,
     pub history_empty_paste: String,
     pub history_empty_copy: String,
+    pub update_check: String,
+    pub update_restart: String,
+    pub update_open_releases: String,
+}
+
+/// What the updater is doing, for the one line the app shows about it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiUpdateLine {
+    CheckWaits,
+    Checking,
+    UpToDate,
+    Downloading { version: String },
+    Ready { version: String },
+    InstallWaits { version: String },
+    Installing { version: String },
+    NewerFormat,
+    CheckFailed { reason: String },
+    DownloadFailed { reason: String },
+    InstallFailed { reason: String },
+    ReplaceByHand,
+    Reopen,
+    Done { version: String },
+}
+
+/// One step of the updater, written as one line to the app's log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiUpdateStep {
+    Waiting,
+    Checking,
+    UpToDate,
+    CheckFailed,
+    NewerFormat,
+    Downloading,
+    DownloadFailed,
+    Ready,
+    Installing,
+    Refused,
+    InstallFailed,
+    Installed,
+    Done,
+}
+
+impl From<FfiUpdateStep> for UpdateStep {
+    fn from(value: FfiUpdateStep) -> Self {
+        match value {
+            FfiUpdateStep::Waiting => Self::Waiting,
+            FfiUpdateStep::Checking => Self::Checking,
+            FfiUpdateStep::UpToDate => Self::UpToDate,
+            FfiUpdateStep::CheckFailed => Self::CheckFailed,
+            FfiUpdateStep::NewerFormat => Self::NewerFormat,
+            FfiUpdateStep::Downloading => Self::Downloading,
+            FfiUpdateStep::DownloadFailed => Self::DownloadFailed,
+            FfiUpdateStep::Ready => Self::Ready,
+            FfiUpdateStep::Installing => Self::Installing,
+            FfiUpdateStep::Refused => Self::Refused,
+            FfiUpdateStep::InstallFailed => Self::InstallFailed,
+            FfiUpdateStep::Installed => Self::Installed,
+            FfiUpdateStep::Done => Self::Done,
+        }
+    }
 }
 
 impl From<SettingDescriptor> for FfiSettingDescriptor {
