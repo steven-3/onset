@@ -80,6 +80,32 @@ extension HostTextField: TypingField {
         #expect(field.text == result)
     }
 
+    /// A thumb high on the space bar comes with the letters it could have meant. It is a space all the same.
+    @Test(arguments: [(0.6, "Well. "), (1.3, "Well  ")])
+    func aSpaceCloseToLettersCountsAsOneOfTheTwo(pause: Double, result: String) async {
+        for high in [0, 1] {
+            let field = SearchField("Well")
+            var now = 100.0
+            let typing = KeyTyping(field: field, engine: TypingEngine(vocabulary: [], spelling: nil, data: Desk.data), bar: bench.bar) { now }
+            field.onReport = { typing.fieldChanged() }
+            typing.fieldChanged()
+            for index in 0..<2 {
+                typing.press(index == high ? .character(" ", candidates: ["v": 0.2]) : .space)
+                await turns()
+                now += pause
+            }
+            #expect(field.text == result)
+        }
+    }
+
+    @Test func aSwipeInAnEmptyFieldShowsItsGuesses() {
+        let typing = typing(in: SearchField())
+        typing.press(.swipe(Desk.path("hello"), isFinal: false))
+        #expect(bench.bar.suggestions.first(where: \.isNext)?.text == "Hello")
+        typing.press(.swipe([], isFinal: true))
+        #expect(bench.bar.suggestions.isEmpty)
+    }
+
     @Test(arguments: [("we saw teh", "we saw the"), ("cats", "cats")])
     func returnSearchesAlsoWhenItCorrectsTheLastWord(typed: String, searched: String) async {
         let field = SearchField()

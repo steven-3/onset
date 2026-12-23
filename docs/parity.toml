@@ -533,7 +533,7 @@ title = "Swipe to type"
 settings = ["swipe_to_type"]
 mac = { status = "not-applicable", note = "", checked = "" }
 windows = { status = "not-applicable", note = "", checked = "" }
-ios = { status = "partial", note = "English", checked = "Tests on the Mac: `SwipeDecoderTests.swift`, with a published set of people's swipes" }
+ios = { status = "partial", note = "English. The line behind the finger, the guesses in the bar, the moment a tap becomes a swipe and the space after a swiped word follow Apple's keyboard. A name that is in the text already can be swiped", checked = "Tests on the Mac: `SwipeDecoderTests.swift`, `TrailShapeTests.swift`, and `TypingAccuracyTests.swift` with 1,200 published swipes by people who are in no training: 93 % of the everyday ones right at once, 91 % of those from Wikipedia. Apple's keyboard measured in the iOS 27.2 simulator on 2026-12-23. Not on an iPhone" }
 
 [[features]]
 id = "iphone-words-in-field"

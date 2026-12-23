@@ -31,6 +31,13 @@ enum KeyEvent: Equatable, Sendable {
     case resize(KeyboardSize)
     /// The emoji should take the place of the keys.
     case emoji
+
+    var isSpace: Bool {
+        switch self {
+        case .space, .character(" ", _): true
+        default: false
+        }
+    }
 }
 
 /// One change to the text before the cursor.

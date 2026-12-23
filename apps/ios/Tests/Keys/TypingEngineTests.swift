@@ -309,23 +309,25 @@ import Testing
     @Test func aSwipeWritesTheWordAndASpace() {
         let desk = Desk()
         desk.swipe("hello"); desk.swipe("there")
-        #expect(desk.before == "Hello there ")
-        #expect(desk.offered.count == 2, "the other two stay to swap it")
+        #expect(desk.before == "Hello there")
+        #expect(desk.offered.count == 3, "three others stay to swap it")
     }
 
     @Test func aSwipeAfterALetterStartsAWordOfItsOwn() {
         let desk = Desk()
         desk.type("so"); desk.swipe("what")
-        #expect(desk.before == "So what ")
+        #expect(desk.before == "So what")
         let quoted = Desk("“")
         quoted.swipe("what")
-        #expect(quoted.before == "“What ")
+        #expect(quoted.before == "“What")
     }
 
     @Test func guessesShowWhileTheFingerMoves() {
         let desk = Desk("Come to the ")
         desk.swipe("house", isFinal: false)
-        #expect(desk.before == "Come to the " && desk.offered.first == "house" && desk.offered.count == 3)
+        #expect(desk.before == "Come to the " && desk.offered.count == 3)
+        // Where the word that space puts in stands too.
+        #expect(desk.offered[1] == "house" && desk.engine.suggestions.map(\.isNext) == [false, true, false])
     }
 
     @Test func swappingASwipedWordKeepsTheChoiceOpen() throws {
@@ -333,23 +335,56 @@ import Testing
         desk.swipe("house")
         let other = try #require(desk.offered.first)
         desk.choose(other)
-        #expect(desk.before == "Come to the \(other) ")
+        #expect(desk.before == "Come to the \(other)")
         desk.choose("house")
-        #expect(desk.before == "Come to the house ")
+        #expect(desk.before == "Come to the house")
     }
 
     @Test func deleteTakesASwipedWordAway() {
-        let desk = Desk("Come to the")
-        desk.swipe("house")
-        #expect(desk.before == "Come to the house ")
-        desk.type("⌫")
-        #expect(desk.before == "Come to the")
-        let typed = Desk("Come to the ")
-        typed.type("house ⌫")
-        #expect(typed.before == "Come to the house")
+        for text in ["Come to the", "Come to the "] {
+            let desk = Desk(text)
+            desk.swipe("house")
+            #expect(desk.before == "Come to the house")
+            desk.type("⌫")
+            #expect(desk.before == "Come to the ")
+            desk.type("⌫")
+            #expect(desk.before == "Come to the")
+        }
+        // After a space it is a word like any other.
+        let spaced = Desk("Come to the ")
+        spaced.swipe("house"); spaced.type(" ⌫⌫")
+        #expect(spaced.before == "Come to the hous")
     }
 
-    @Test func aMarkAfterASwipeTakesTheSpaceAwayAndTheNextSwipeBringsOne() {
+    /// The space comes with what needs one, so a message does not end in a space nobody typed.
+    @Test(arguments: [
+        ("a", "I think tomorrow a"), ("3", "I think tomorrow 3"), ("(", "I think tomorrow ("), ("\"", "I think tomorrow “"),
+        ("$", "I think tomorrow $"), ("🙂", "I think tomorrow 🙂"),
+        (" ", "I think tomorrow "), ("  ", "I think tomorrow. "), ("\n", "I think tomorrow\n"),
+        (".", "I think tomorrow."), (",", "I think tomorrow,"), ("?", "I think tomorrow?"), (")", "I think tomorrow)"),
+        ("-", "I think tomorrow-"), ("’s", "I think tomorrow’s"), ("/", "I think tomorrow/"),
+    ])
+    func whatFollowsASwipedWordDecidesTheSpace(typed: String, text: String) {
+        let desk = Desk("I think ")
+        desk.swipe("tomorrow"); desk.type(typed)
+        #expect(desk.before == text)
+    }
+
+    @Test func aQuoteAfterASwipedWordClosesOneThatIsOpen() {
+        let desk = Desk("He said “")
+        desk.swipe("hello"); desk.type("\"")
+        #expect(desk.before == "He said “hello”")
+    }
+
+    @Test func aSwipedWordIsNeverCorrectedAndTheNextLetterStartsAWord() {
+        let desk = Desk("Ask ", vocabulary: ["Kestrelle"], rules: FieldRules(capitals: .words))
+        desk.swipe("kestrelle")
+        #expect(desk.engine.isShifted, "every word of this field has a capital")
+        desk.type("teh ")
+        #expect(desk.before == "Ask Kestrelle The ")
+    }
+
+    @Test func aMarkAfterASwipeStaysAtTheWordAndTheNextSwipeBringsASpace() {
         let desk = Desk()
         desk.swipe("hello"); desk.type(","); desk.swipe("there"); desk.type("!")
         #expect(desk.before == "Hello, there!")
@@ -358,14 +393,27 @@ import Testing
     @Test func wordsTheUserTaughtCanBeSwiped() {
         let desk = Desk("Ask ", vocabulary: ["Kestrelle"])
         desk.swipe("kestrelle")
-        #expect(desk.before == "Ask Kestrelle ")
+        #expect(desk.before == "Ask Kestrelle")
+    }
+
+    @Test func aNameAlreadyInTheTextCanBeSwiped() {
+        let desk = Desk("Nechervan is late. Ask ")
+        desk.swipe("nechervan")
+        #expect(desk.before == "Nechervan is late. Ask Nechervan")
+        let elsewhere = Desk("He is late. Ask ")
+        elsewhere.swipe("nechervan")
+        #expect(!elsewhere.before.contains("Nechervan"), "nothing is remembered from another text")
+        // A word that is still being written is not one yet.
+        let begun = Desk("Ask Necherv")
+        begun.swipe("necherv")
+        #expect(!begun.before.hasSuffix("Necherv Necherv"))
     }
 
     @Test func swipesFollowShift() {
         let desk = Desk("We saw ")
         desk.send(.shift(isOn: true, isLocked: true))
         desk.swipe("house")
-        #expect(desk.before == "We saw HOUSE ")
+        #expect(desk.before == "We saw HOUSE")
     }
 
     // MARK: Deleting and moving

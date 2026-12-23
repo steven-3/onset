@@ -124,7 +124,7 @@ final class KeySurface: UIView {
             drawnLayout = layout
         }
         plates.show(layout, faces: faces, pressed: pressed, style: style)
-        trail.color = Tokens.Colors.muted.uiColor.resolvedColor(with: traitCollection)
+        trail.color = Tokens.Colors.swipeTrail.uiColor.resolvedColor(with: traitCollection)
         let globeKey = layout.index(of: .globe).map { layout.keys[$0] }
         globe.isHidden = globeKey == nil
         globe.frame = globeKey?.touchArea ?? .zero
@@ -135,7 +135,7 @@ final class KeySurface: UIView {
     /// Draws only what a touch changed. `again` when the keys below it did.
     private func drawLook(again: Bool = false) {
         let look = touches.look
-        if touches.look.isSwiping { trail.show(touches.path, in: layout) } else if drawn.isSwiping { trail.vanish() }
+        if look.isSwiping { trail.show(touches.path, in: layout) } else if drawn.isSwiping { trail.lift() }
         guard again || look != drawn else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)

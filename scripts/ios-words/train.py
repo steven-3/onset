@@ -3,7 +3,8 @@
 
     uv run --with mlx --with numpy scripts/ios-words/train.py <folder from swipes.py>
 
-About 70 minutes on an M4. Writes apps/ios/Keyboard/Keys/swipes.bin and
+About 70 minutes on an M4. After it, `train.py <folder> --more` goes on for half an hour from what
+that wrote, with the later rounds of the site too. Both write apps/ios/Keyboard/Keys/swipes.bin and
 apps/ios/Tests/Keys/swipe-model-check.json, which a test uses to hold SwipeFrames.swift and
 SwipeModel.swift to what this file computes. `train.py <folder> --export` only writes those two
 from the weights already there.
@@ -21,6 +22,8 @@ from frames import key_centres, resample
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 WIDTH, GAPS, REACH = 128, (1, 2, 4, 8, 1, 2, 4, 8), 7
 EPOCHS, BATCH, RATE = 8, 256, 3e-3
+MORE_STEPS, MORE_RATE = 6000, 6e-4
+MODEL = ROOT / "apps/ios/Keyboard/Keys/swipes.bin"
 BLANK = 26
 KEYS = mx.array(key_centres())
 
@@ -77,9 +80,10 @@ def ctc(chances, lengths, letters, counts):
     return -mx.logsumexp(mx.take_along_axis(last, mx.stack([2 * counts, 2 * counts - 1], 1), 1), 1)
 
 
-def load(path):
-    data = np.load(path)
-    frames, starts, words = data["f"], data["off"], data["key"]
+def load(*paths):
+    files = [np.load(path) for path in paths]
+    frames, words = (np.concatenate([f[k] for f in files]) for k in ("f", "key"))
+    starts = np.concatenate([[0], *(np.diff(f["off"]) for f in files)]).cumsum()
     letters, counts = np.zeros((len(words), 24), np.int8), np.zeros(len(words), np.int32)
     for i, word in enumerate(words):
         merged = [ord(c) - 97 for j, c in enumerate(word) if j == 0 or word[j - 1] != c]
@@ -116,10 +120,10 @@ def loss(net, frames, lengths, letters, counts):
     return mx.minimum(ctc(net(frames, mask), lengths, letters, counts), 40.0).mean()
 
 
-def train(net, folder):
-    data, dev = load(folder / "train.npz"), load(folder / "dev.npz")
-    steps = EPOCHS * len(data[5]) // BATCH
-    rate = optim.join_schedules([optim.linear_schedule(0, RATE, 500), optim.cosine_decay(RATE, steps - 500, RATE * 0.01)], [500])
+def train(net, folder, more=False):
+    data, dev = load(folder / "train.npz", *([folder / "more.npz"] if more else [])), load(folder / "dev.npz")
+    steps, top, warm = (MORE_STEPS, MORE_RATE, 200) if more else (EPOCHS * len(data[5]) // BATCH, RATE, 500)
+    rate = optim.join_schedules([optim.linear_schedule(0, top, warm), optim.cosine_decay(top, steps - warm, top * 0.01)], [warm])
     optimizer, rng = optim.AdamW(rate, weight_decay=0.01), np.random.default_rng(1)
     state, value = [net.state, optimizer.state], nn.value_and_grad(net, loss)
 
@@ -141,18 +145,34 @@ def train(net, folder):
     net.save_weights(str(folder / "swipes.safetensors"))
 
 
-def export(net):
-    parts = []
-    def dense(layer): parts.extend([np.array(layer.weight).T, np.array(layer.bias)])
-    def norm(layer): parts.extend([np.array(layer.weight), np.array(layer.bias)])
-    dense(net.inp)
+def layers(net):
+    """Every array of the net in the order of the file, and how it is turned to stand there."""
+    same, turned = (lambda v: v), np.transpose
+    def dense(layer): return [(layer, "weight", turned, turned), (layer, "bias", same, same)]
+    def norm(layer): return [(layer, "weight", same, same), (layer, "bias", same, same)]
+    yield from dense(net.inp)
     for block in net.blocks:
-        parts.extend([np.array(block.dw.weight)[:, :, 0].T, np.array(block.dw.bias)])
-        norm(block.norm); dense(block.up); dense(block.down)
-    norm(net.norm); dense(net.out)
+        yield block.dw, "weight", lambda v: v[:, :, 0].T, lambda v: v.T[:, :, None]
+        yield block.dw, "bias", same, same
+        yield from norm(block.norm) + dense(block.up) + dense(block.down)
+    yield from norm(net.norm) + dense(net.out)
+
+
+def read_back(net):
+    numbers, at = np.frombuffer(MODEL.read_bytes(), np.float16, offset=16 + 4 * len(GAPS)).astype(np.float32), 0
+    for layer, name, there, back in layers(net):
+        shape = there(np.array(layer[name])).shape
+        size = math.prod(shape)
+        layer[name] = mx.array(np.ascontiguousarray(back(numbers[at:at + size].reshape(shape))))
+        at += size
+    assert at == len(numbers)
+
+
+def export(net):
+    parts = [there(np.array(layer[name])) for layer, name, there, _ in layers(net)]
     numbers = np.concatenate([p.ravel() for p in parts]).astype(np.float16)
     head = struct.pack(f"<4s{3 + len(GAPS)}I", b"OSWM", 1, WIDTH, len(GAPS), *GAPS)
-    (ROOT / "apps/ios/Keyboard/Keys/swipes.bin").write_bytes(head + numbers.tobytes())
+    MODEL.write_bytes(head + numbers.tobytes())
 
     # A made-up path with a rest in it, and what comes out for it.
     turn = np.linspace(0, 3.0, 40)
@@ -169,6 +189,7 @@ if __name__ == "__main__":
     mx.random.seed(1)
     net = Net()
     print(sum(v.size for _, v in mlx.utils.tree_flatten(net.parameters())), "numbers")
+    if "--more" in sys.argv: read_back(net)
     if "--export" in sys.argv: net.load_weights(str(folder / "swipes.safetensors"))
-    else: train(net, folder)
+    else: train(net, folder, more="--more" in sys.argv)
     export(net)

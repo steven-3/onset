@@ -149,7 +149,6 @@ pointer_c2_x = 0.32
 pointer_c2_y = 1.0
 scrim_opacity = 0.32    # black over the page behind a sheet
 pressed_opacity = 0.82   # in place of the scale, with Reduce Motion
-trail_opacity = 0.15     # of the far end of a swipe
 
 [bar]
 waveform_min = 4.0
@@ -230,6 +229,7 @@ return_off     = { light = 0x565656, dark = 0xF6F6F6, light_alpha = 0.24, dark_a
 symbol_off     = { light = 0x000000, dark = 0xFFFFFF, light_alpha = 0.10, dark_alpha = 0.10 }
 suggestion      = { light = 0x4A4A4C, dark = 0xA2A2A2, light_alpha = 1.00, dark_alpha = 1.00 }
 suggestion_next = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 0.60, dark_alpha = 0.37 } # behind the word space puts in
+swipe_trail     = { light = 0x999EA8, dark = 0x999EA8, light_alpha = 0.40, dark_alpha = 0.50 } # over the letters, Apple's
 # The mode tiles, which stand in the place of the keys.
 tile         = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 0.80, dark_alpha = 0.164 }
 tile_chosen  = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 1.00, dark_alpha = 0.34 }
@@ -301,15 +301,15 @@ emoji_cell = 46.0       # wide, in Apple's panel
 emoji_group = 14.0      # between two groups
 emoji_mark = 29.0       # behind the symbol of the group in sight
 keyboard_width = 620.0  # on an iPad
-trail = 7.0             # the line behind a swiping finger
-trail_tip = 18.0
-trail_length = 420.0    # it fades over this much of the way
+trail = 20.0            # the line behind a swiping finger, at the finger
 glance_mark = 16.0      # the logo in the closed Island
 glance_clock = 40.0
 glance_cancel = 112.0
 glance_line = 22.0      # two lines of words on the Lock Screen
 
 [ios_duration_ms]
+trail = 360             # so long after the finger the line behind it has shrunk to nothing
+trail_leave = 600       # and so long after the lift the rest of it, which goes slower
 grow = 300              # a change of size: the button that becomes the bar, the keyboard
 undo = 8000
 hold_threshold = 250

@@ -171,7 +171,8 @@ final class KeyTouches {
             }
         case .swipe(let lastGuess):
             add(point, time: time)
-            if isLatest, time - lastGuess >= KeyTiming.guessEvery, reach >= tapReach(of: touches[index]) {
+            showSwipe(touches[index])
+            if isLatest, look.isSwiping, time - lastGuess >= KeyTiming.guessEvery {
                 touches[index].role = .swipe(lastGuess: time)
                 hasGuessed = true
                 onEvent?(.swipe(path, isFinal: false))
@@ -367,7 +368,13 @@ final class KeyTouches {
         hasGuessed = false
         touches[index].role = .swipe(lastGuess: time)
         touches[index].deadline = nil
-        look.pressed.remove(touches[index].key)
+        showSwipe(touches[index])
+    }
+
+    /// The letter stays up while the finger may still have tapped, so the keys show what a lift types.
+    private func showSwipe(_ touch: Touch) {
+        guard !look.isSwiping, reach >= tapReach(of: touch) else { return }
+        look.pressed.remove(touch.key)
         look.popover = nil
         look.isSwiping = true
     }

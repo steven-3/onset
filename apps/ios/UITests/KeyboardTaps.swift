@@ -101,16 +101,6 @@ nonisolated final class KeyboardTaps: XCTestCase {
         try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(filePath: folder).appending(path: "\(name).png"))
     }
 
-    @MainActor private func openField() -> XCUIElement {
-        app.launchArguments = ["-stage", "setup-5"]
-        app.launch()
-        let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
-        XCTAssert(field.waitForExistence(timeout: 20))
-        field.tap()
-        showOnsetLetters()
-        return field
-    }
-
     @MainActor func testEmojiAndTheWayBack() throws {
         let field = openField()
         for letter in "hi" { key(String(letter)).tap() }

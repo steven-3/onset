@@ -17,8 +17,7 @@ nonisolated struct OwnWords {
     mutating func add(_ text: String, share: Float) {
         let text = Letters.straightened(text)
         guard let letters = Letters.of(text), letters.count > 1 else { return }
-        let merged = letters.enumerated().filter { $0.offset == 0 || letters[$0.offset - 1] != $0.element }.map(\.element)
-        let word = Word(text: text, letters: letters, merged: merged, logShare: share * 2.302585)
+        let word = Word(text: text, letters: letters, merged: Letters.merged(letters), logShare: share * 2.302585)
         if let place = places[letters] {
             if all[place].logShare < word.logShare { all[place] = word }
         } else {

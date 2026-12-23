@@ -25,6 +25,8 @@ final class TypingEngine: Typing {
     private let swipes: SwipeDecoder?
     private let spelling: Spelling?
     private var own = OwnWords()
+    /// The same with the words in the field that no list has, for swipes. Kept while the text stays.
+    private var ownHere: (text: String, words: OwnWords)?
     private var names: [String] = []
     private let terms: [Term]
 
@@ -48,8 +50,10 @@ final class TypingEngine: Typing {
         case space
         /// Space or a mark replaced `typed` by `written`, and added `tail`.
         case correction(typed: String, written: String, tail: String)
-        /// A word written whole, with a space of ours behind it, and maybe one before.
-        case word(written: String, isSwipe: Bool, others: [String])
+        /// A word chosen in the bar, with a space of ours behind it.
+        case choice
+        /// A swiped word. The space after it comes with what follows.
+        case swipe(written: String, others: [String])
     }
 
     init(vocabulary: [Term], spelling: Spelling?, data: TypingData? = .bundled) {
@@ -113,15 +117,20 @@ final class TypingEngine: Typing {
 
     private func type(_ text: String, candidates: [String: Double], before: String, after: String) -> TextEdit {
         if text == " " { return space(before: before, after: after, letters: candidates) }
-        if let tap = Tap(text, candidates: candidates) {
-            if case .word(_, true, _) = last { taps = [] }
+        let tap = Tap(text, candidates: candidates)
+        if isAfterSwipe(before) {
+            taps = tap.map { [$0] } ?? []
+            last = .nothing
+            return TextEdit(insert: tap == nil ? markAfterSwipe(text, before: before) : " " + text)
+        }
+        if let tap {
             taps = tapsInStep(with: TypingContext(before: before).word) + [tap]
             last = .nothing
             return TextEdit(insert: text)
         }
         taps = []
         // word’s: the space we added is not wanted.
-        if case .word = last, before.last == " ", text == "’" || text == "'" {
+        if last == .choice, before.last == " ", text == "’" || text == "'" {
             last = .nothing
             return TextEdit(delete: 1, insert: rules.curlsQuotes ? "’" : "'")
         }
@@ -139,15 +148,28 @@ final class TypingEngine: Typing {
             last = .nothing
             return TextEdit(insert: mark)
         }
-        if case .word = last, before.last == " " {
+        if last == .choice, before.last == " " {
             last = .nothing
             return TextEdit(delete: 1, insert: mark)
         }
         return finish(with: mark, before: before, after: after)
     }
 
+    private func isAfterSwipe(_ before: String) -> Bool {
+        if case .swipe(let written, _) = last { before.hasSuffix(written) } else { false }
+    }
+
+    /// As on Apple’s keyboard: what belongs to the word stands at it, anything else apart.
+    private func markAfterSwipe(_ text: String, before: String) -> String {
+        if text == "”" || text == "\"" {
+            let isOpen = before.reduce(false) { $1 == "“" || $1 == "\"" && !$0 ? true : $1 == "”" || $1 == "\"" ? false : $0 }
+            return isOpen ? curled(text, before: before) : " " + curled(text, before: " ")
+        }
+        return (".,?!:;)]}…’'-–—/%".contains(text) ? "" : " ") + curled(text, before: before)
+    }
+
     private func space(before: String, after: String, letters: [String: Double] = [:]) -> TextEdit {
-        if case .word = last, before.last == " " {
+        if last == .choice, before.last == " " {
             // Ours is there already.
             last = .space
             return TextEdit()
@@ -159,8 +181,11 @@ final class TypingEngine: Typing {
         }
         let context = TypingContext(before: before, after: after)
         let taps = tapsInStep(with: context.word), previous = previous(in: context), mayChange = mayChange(in: context)
+        let wasSwiped = isAfterSwipe(before)
         let edit = finish(with: " ", before: before, after: after)
         if edit.delete == 0 { last = .space }
+        // Nobody tapped it, so there is nothing to put right later.
+        if wasSwiped { return edit }
         // After two words became one, or one two, the taps are not those of the word that stands there.
         if case .correction(let typed, let written, _) = last, typed.contains(" ") != written.contains(" ") { return edit }
         if !taps.isEmpty {
@@ -175,7 +200,8 @@ final class TypingEngine: Typing {
 
     /// Ends the word being written, corrected if it needs to be.
     private func finish(with tail: String, before: String, after: String) -> TextEdit {
-        let change = change(in: TypingContext(before: before, after: after))
+        // A swiped word is a word already.
+        let change = isAfterSwipe(before) ? nil : change(in: TypingContext(before: before, after: after))
         earlier = nil
         guard let change else {
             last = .nothing
@@ -196,7 +222,8 @@ final class TypingEngine: Typing {
             keep(typed)
             taps = []
             return TextEdit(delete: written.count + tail.count, insert: typed)
-        case .word(let written, true, _) where before.hasSuffix(written):
+        case .swipe(let written, _) where before.hasSuffix(written):
+            taps = []
             return TextEdit(delete: written.count)
         default:
             guard !before.isEmpty else { return TextEdit(delete: 1) }
@@ -229,9 +256,12 @@ final class TypingEngine: Typing {
         let context = TypingContext(before: before)
         let previous = context.word.isEmpty ? self.previous(in: context)
             : words.word(context.word).map { .word($0) } ?? .unknown
-        let guesses = swipes.guesses(for: path, after: previous, own: own, limit: 3).map { shaped($0.text) }
+        let guesses = swipes.guesses(for: path, after: previous, own: ownWords(in: before), limit: 4).map { shaped($0.text) }
         guard isFinal else {
-            suggestions = guesses.map { Suggestion(text: $0) }
+            suggestions = guesses.prefix(3).map { Suggestion(text: $0) }
+            // The likeliest in the middle, where the word that space puts in stands too.
+            if !suggestions.isEmpty { suggestions[0].isNext = true }
+            if suggestions.count > 1 { suggestions.swapAt(0, 1) }
             return TextEdit()
         }
         guard let first = guesses.first else {
@@ -239,10 +269,24 @@ final class TypingEngine: Typing {
             return TextEdit()
         }
         taps = []
+        earlier = nil
         let joins = before.last.map { $0.isWhitespace || "([{“‘\"/-—@#".contains($0) } ?? true
-        let written = (joins ? "" : " ") + first + " "
-        last = .word(written: written, isSwipe: true, others: Array(guesses.dropFirst()))
-        return TextEdit(insert: written)
+        last = .swipe(written: first, others: Array(guesses.dropFirst()))
+        return TextEdit(insert: (joins ? "" : " ") + first)
+    }
+
+    /// A name typed once in this text can be swiped from then on. Nothing outlives the text.
+    private func ownWords(in before: String) -> OwnWords {
+        if let ownHere, ownHere.text == before { return ownHere.words }
+        var found = own
+        // The word at the end may not be finished.
+        let line = before.suffix(1000), end = TypingContext(before: before).word.count
+        for word in line.dropLast(end).split(whereSeparator: { !$0.isLetter && !TypingContext.isApostrophe($0) }) {
+            let word = word.trimmingCharacters(in: CharacterSet(charactersIn: "’'"))
+            if word.count > 2, words?.word(word) == nil { found.add(word, share: -5) }
+        }
+        ownHere = (before, found)
+        return found
     }
 
     /// The capitals shift asks for.
@@ -254,18 +298,16 @@ final class TypingEngine: Typing {
 
     func edit(choosing suggestion: Suggestion, before: String) -> TextEdit {
         let edit: TextEdit
-        if case .word(let written, true, let others) = last, before.hasSuffix(written), others.contains(suggestion.text) {
-            let lead = written.first == " " ? " " : ""
-            let old = String(written.dropFirst(lead.count).dropLast())
-            let new = lead + suggestion.text + " "
-            last = .word(written: new, isSwipe: true, others: others.map { $0 == suggestion.text ? old : $0 })
+        if case .swipe(let written, let others) = last, before.hasSuffix(written), others.contains(suggestion.text) {
+            let new = suggestion.text
+            last = .swipe(written: new, others: others.map { $0 == new ? written : $0 })
             edit = TextEdit(delete: written.count, insert: new)
         } else {
             let context = TypingContext(before: before)
             let typed = suggestion.isNext || suggestion.isVerbatim ? change(in: context, looksBack: false)?.typed ?? context.word : context.word
             if suggestion.isVerbatim { keep(typed) }
             let new = suggestion.text + " "
-            last = .word(written: new, isSwipe: false, others: [])
+            last = .choice
             edit = TextEdit(delete: typed.count, insert: new)
         }
         taps = []
@@ -301,14 +343,17 @@ final class TypingEngine: Typing {
         known = before
         knownAfter = after
         learnOwnWords()
-        let context = TypingContext(before: before, after: after)
+        // What comes after a swiped word starts a new one.
+        let context = TypingContext(before: isAfterSwipe(before) ? before + " " : before, after: after)
         isShifted = isCapsLocked || context.wantsCapital(rules.capitals)
         suggestions = suggested(in: context)
         next = reader?.next(after: tapsInStep(with: context.word), previous: previous(in: context)) ?? .init()
+        // Its space comes by itself, but many a thumb still types one.
+        if isAfterSwipe(before) { next.space = TapReader.Next.unknownEnd }
     }
 
     private func suggested(in context: TypingContext) -> [Suggestion] {
-        if case .word(_, true, let others) = last { return others.map { Suggestion(text: $0) } }
+        if case .swipe(_, let others) = last { return others.map { Suggestion(text: $0) } }
         guard rules.corrects, let words, !context.isSpecial else { return [] }
         if context.word.isEmpty {
             // Nothing to go by in an empty field.
@@ -459,6 +504,7 @@ final class TypingEngine: Typing {
         let latest = spelling?.names ?? []
         guard own.all.isEmpty || latest != names else { return }
         names = latest
+        ownHere = nil
         own = OwnWords()
         for term in terms { term.term.split(separator: " ").forEach { addOwn(String($0), share: -4.3) } }
         for name in latest { name.split(separator: " ").forEach { addOwn(String($0), share: -5) } }

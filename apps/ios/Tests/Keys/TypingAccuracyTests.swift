@@ -11,13 +11,20 @@ import Testing
     /// 600 swipes by hundreds of people on their own phones, from the test part of
     /// swipe.futo.org (MIT, see THIRD_PARTY.md). Sentences from Wikipedia, so harder than chat.
     @Test func swipesByPeople() throws {
-        let result = score(try HumanSwipe.all().map { ($0.word, $0.before, $0.path) })
+        let result = score(try HumanSwipe.all("human-swipes.bin").map { ($0.word, $0.before, $0.path) })
         print("swipes by people: \(result)")
         #expect(result.first > 0.86 && result.three > 0.91)
     }
 
+    /// Ten swipes each by 60 more people, from the everyday sentences of the same site.
+    @Test func everydaySwipesByPeople() throws {
+        let result = score(try HumanSwipe.all("everyday-swipes.bin").map { ($0.word, $0.before, $0.path) })
+        print("everyday swipes by people: \(result)")
+        #expect(result.first > 0.925 && result.three > 0.98)
+    }
+
     /// Paths made up to be bad: they cut corners, shake, overshoot and miss the first and last key.
-    @Test(arguments: [(0.6, 0.85, 0.95), (1.0, 0.78, 0.90), (1.5, 0.53, 0.70)])
+    @Test(arguments: [(0.6, 0.90, 0.97), (1.0, 0.84, 0.94), (1.5, 0.65, 0.80)])
     func sloppySwipes(_ sloppiness: Double, first: Double, three: Double) {
         var finger = SloppyFinger(seed: 11, sloppiness: sloppiness)
         let result = score(Self.everydayWords(400).map { ($0, nil, finger.swipe($0)) })

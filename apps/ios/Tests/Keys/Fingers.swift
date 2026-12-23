@@ -87,8 +87,8 @@ struct HumanSwipe {
     var before: String
     var path: [SwipePoint]
 
-    static func all() throws -> [HumanSwipe] {
-        let data = try Data(contentsOf: URL(filePath: #filePath).deletingLastPathComponent().appending(path: "human-swipes.bin"))
+    static func all(_ file: String) throws -> [HumanSwipe] {
+        let data = try Data(contentsOf: URL(filePath: #filePath).deletingLastPathComponent().appending(path: file))
         var at = 0
         func number<T: FixedWidthInteger>(_ type: T.Type) -> T {
             defer { at += MemoryLayout<T>.size }
