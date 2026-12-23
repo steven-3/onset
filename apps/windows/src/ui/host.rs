@@ -3,7 +3,7 @@
 
 use super::canvas::Ink;
 use crate::first_run::problem_line;
-use crate::model_setup::{ModelRole, ModelState, Problem};
+use crate::model_setup::{ModelRole, ModelState, ModelStates, Problem};
 use crate::settings_menu::SettingChange;
 use crate::tray_model::{
     OPEN_MICROPHONE_SETTINGS, TrayCommand, TrayStatusContext, mic_is_off, microphone_advice,
@@ -11,8 +11,8 @@ use crate::tray_model::{
 };
 use crate::update_model::UpdateState;
 use inflect_core::copy::{
-    MODEL_CANCEL_DOWNLOAD, MODEL_NOT_CHOSEN, STATUS_NO_SPEECH_MODEL, model_speech_download,
-    model_speech_download_again, talk_hint,
+    MODEL_CANCEL_DOWNLOAD, MODEL_NOT_CHOSEN, STATUS_NO_SPEECH_MODEL, TRY_AGAIN,
+    model_speech_download, model_speech_download_again, talk_hint,
 };
 use inflect_core::tokens::colors;
 use inflect_core::{EngineStatus, Settings};
@@ -39,10 +39,10 @@ impl Tone {
 }
 
 /// Something that keeps dictation from working, and what can be done about it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Notice {
     pub words: String,
-    pub action: Option<(String, TrayCommand)>,
+    pub action: Option<(String, WindowCommand)>,
 }
 
 impl Notice {
@@ -53,7 +53,7 @@ impl Notice {
         }
     }
 
-    fn with(words: impl Into<String>, label: impl Into<String>, command: TrayCommand) -> Self {
+    fn with(words: impl Into<String>, label: impl Into<String>, command: WindowCommand) -> Self {
         Self {
             words: words.into(),
             action: Some((label.into(), command)),
@@ -75,6 +75,8 @@ pub struct HostState {
     /// What the registry says about starting at sign-in.
     pub start_at_sign_in: bool,
     pub update: UpdateState,
+    /// How far each model is. What is installed is read from its folder.
+    pub models: ModelStates,
 }
 
 impl HostState {
@@ -96,6 +98,7 @@ impl HostState {
             dictating: ctx.session_in_progress,
             start_at_sign_in,
             update,
+            models: ctx.models.clone(),
         }
     }
 }
@@ -137,21 +140,21 @@ fn notice(ctx: &TrayStatusContext) -> Option<Notice> {
         return Some(Notice::with(
             "Onset is paused. The shortcut does nothing until you resume.",
             "Resume",
-            TrayCommand::Resume,
+            WindowCommand::Run(TrayCommand::Resume),
         ));
     }
     if ctx.hotkey_error.is_some() {
         return Some(Notice::with(
             tray_status_label(ctx),
-            "Try again",
-            TrayCommand::Resume,
+            TRY_AGAIN,
+            WindowCommand::Run(TrayCommand::Resume),
         ));
     }
     if mic_is_off(ctx) {
         return Some(Notice::with(
             format!("{}.", microphone_advice(ctx.mic_switch)),
             OPEN_MICROPHONE_SETTINGS,
-            TrayCommand::OpenMicrophoneSettings,
+            WindowCommand::OpenMicrophoneSettings,
         ));
     }
     let models = &ctx.models;
@@ -159,10 +162,10 @@ fn notice(ctx: &TrayStatusContext) -> Option<Notice> {
         return Some(Notice::with(
             progress,
             MODEL_CANCEL_DOWNLOAD,
-            TrayCommand::CancelDownload(ModelRole::Speech),
+            WindowCommand::CancelDownload(ModelRole::Speech),
         ));
     }
-    let download = TrayCommand::DownloadModel(ModelRole::Speech);
+    let download = WindowCommand::Download(ModelRole::Speech);
     match models.speech {
         ModelState::Missing(Some(problem @ Problem::DoesNotLoad)) => Some(Notice::with(
             problem_line(problem),
@@ -185,5 +188,10 @@ pub enum WindowCommand {
     /// The person came back to the window: read what may have changed outside Onset.
     Refresh,
     Set(SettingChange),
+    /// What the tray menu can do too.
     Run(TrayCommand),
+    Download(ModelRole),
+    CancelDownload(ModelRole),
+    OpenMicrophoneSettings,
+    OpenLogFolder,
 }

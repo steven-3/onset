@@ -1,4 +1,4 @@
-//! The Onset window: History and Settings, and the parts that every page is made of.
+//! The Onset window: its pages, and the parts that every page is made of.
 //!
 //! - `model.rs` holds what the window shows and what each press does. No Win32, no drawing.
 //! - `frame.rs` and one file for each page turn the model into a tree of `kit.rs` parts.
@@ -6,16 +6,21 @@
 //! - `window.rs` is the Win32 window on a thread of its own, so that neither a menu nor a slow
 //!   page can hold up the recording bar.
 //!
+//! What a page changes goes through `edit.rs`, or to the tray's thread as a `WindowCommand`.
+//!
 //! To add a page: a variant of `Page` with its name and symbol, a file with a `view`, and the
 //! `Msg` and `Effect` it needs.
 
 pub mod canvas;
+pub mod edit;
 mod frame;
 mod history;
 pub mod host;
 pub mod icons;
 mod kit;
 pub mod model;
+mod models;
+pub mod modes;
 #[cfg(any(windows, test))]
 mod motion;
 pub mod node;
@@ -24,7 +29,9 @@ pub mod paint;
 pub mod picture;
 #[cfg(any(windows, test))]
 mod place;
+pub mod services;
 mod settings;
+pub mod vocabulary;
 
 #[cfg(windows)]
 mod access;

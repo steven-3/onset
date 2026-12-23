@@ -24,6 +24,7 @@ use crate::process::{append_shell_log, open_page, to_wide};
 use crate::recent_source::copy_to_clipboard;
 use accesskit::{Action, ActionRequest};
 use accesskit_windows::Adapter;
+use inflect_core::copy::WAIT_FOR_DICTATION;
 use inflect_core::tokens::{colors, layout};
 use inflect_engine::Engine;
 use std::cell::{Cell, RefCell};
@@ -686,7 +687,8 @@ struct Page {
     /// What had the focus before a sheet opened.
     before_sheet: Option<String>,
     pointer: Option<(f32, f32)>,
-    hovered: Option<String>,
+    /// The part under the pointer, and the row it is in.
+    hovered: Vec<String>,
     pressed: Option<String>,
     wanted_icons: HashSet<String>,
     after: HashMap<usize, Msg>,
@@ -736,7 +738,7 @@ impl Page {
             focus: None,
             before_sheet: None,
             pointer: None,
-            hovered: None,
+            hovered: Vec::new(),
             pressed: None,
             wanted_icons: HashSet::new(),
             after: HashMap::new(),
@@ -753,6 +755,7 @@ impl Page {
             Event::Open => {
                 let load = self.model.load();
                 self.carry_out(load);
+                self.worker.ask(Job::Words);
                 self.lay_out();
             }
             Event::Mail(Mail::Msg(msg)) | Event::Send(msg) => self.send(msg),
@@ -798,6 +801,8 @@ impl Page {
                 // An audio driver that is asked for its devices could hold up a dictation.
                 if !self.dictating.load(Ordering::Acquire) {
                     self.worker.ask(Job::Lists);
+                    self.worker.ask(Job::Words);
+                    self.worker.ask(Job::Apps);
                 }
             }
             // Windows gives the keyboard back to the window, not to the field it was in.
@@ -909,8 +914,28 @@ impl Page {
             }
             Effect::Delete(id) => self.worker.ask(Job::Delete(id)),
             Effect::Learn { id, edited } => self.worker.ask(Job::Learn { id, edited }),
-            Effect::Set(change) => self.tell(WindowCommand::Set(change)),
-            Effect::Run(command) => self.tell(WindowCommand::Run(command)),
+            Effect::LoadWords => self.worker.ask(Job::Words),
+            Effect::LoadLists => self.worker.ask(Job::Lists),
+            Effect::LoadApps => self.worker.ask(Job::Apps),
+            Effect::Edit(edit) => {
+                // A save on the engine's thread would hold up the words that are being said.
+                if self.dictating.load(Ordering::Acquire) {
+                    self.send(Msg::Edited(Err(WAIT_FOR_DICTATION.to_owned())));
+                } else {
+                    self.worker.ask(Job::Edit(edit));
+                }
+            }
+            Effect::Try {
+                mode,
+                words,
+                number,
+            } => self.worker.ask(Job::Try {
+                mode,
+                words,
+                number,
+            }),
+            Effect::Test { id, number } => self.worker.ask(Job::Test { id, number }),
+            Effect::Ask(command) => self.tell(command),
             Effect::Browse(page) => {
                 if let Err(err) = open_page(page) {
                     self.log(&err.to_string());
@@ -1235,20 +1260,26 @@ impl Page {
     }
 
     fn look_under_pointer(&mut self) {
-        let under = self
-            .pointer
-            .and_then(|(x, y)| self.layout.hit(x, y))
-            .map(|item| item.id.clone())
-            // A part that is held down keeps the pointer.
-            .filter(|id| self.pressed.as_ref().is_none_or(|held| held == id));
+        let under: Vec<String> = self.pointer.map_or_else(Vec::new, |(x, y)| {
+            self.layout
+                .under(x, y)
+                .map(|item| item.id.clone())
+                .filter(|id| !id.is_empty())
+                .collect()
+        });
+        // A part that is held down keeps the pointer.
+        let under = match &self.pressed {
+            Some(held) if under.last() != Some(held) => Vec::new(),
+            _ => under,
+        };
         if under == self.hovered {
             return;
         }
         self.motion.advance(self.origin.elapsed());
-        if let Some(id) = &self.hovered {
+        for id in self.hovered.iter().filter(|id| !under.contains(id)) {
             self.motion.set_hover(id, false);
         }
-        if let Some(id) = &under {
+        for id in under.iter().filter(|id| !self.hovered.contains(id)) {
             self.motion.set_hover(id, true);
         }
         self.hovered = under;

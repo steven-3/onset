@@ -2,11 +2,12 @@
 //! there shows up here by itself, with its own words and the control its type takes.
 
 use super::frame::notices;
+use super::host::WindowCommand;
 use super::kit::{Kind, button, group, menu_button, page, segments, setting_row, switch};
 use super::model::{Model, Msg, PAGE_SCROLL, SettingsTab};
 use super::node::{MenuLine, Node};
 use crate::settings_menu::{LAUNCH_AT_LOGIN_ID, SettingChange, setting_choices};
-use crate::tray_model::{TrayCommand, windows_hotkey_label};
+use crate::tray_model::windows_hotkey_label;
 use crate::update_model::update_line;
 use inflect_core::copy::PAGE_SETTINGS;
 use inflect_core::{
@@ -16,6 +17,9 @@ use inflect_core::{
 
 /// The most letters a choice may have to stand beside the others. Longer ones go into a menu.
 const SHORT_CHOICE: usize = 16;
+
+/// Settings that a page of their own changes: a row of Modes and a row of Models.
+pub(super) const ON_OTHER_PAGES: [&str; 2] = ["mode", "speech_model"];
 
 const SOURCE_PAGE: &str = "https://github.com/steven-3/onset";
 const ISSUES_PAGE: &str = "https://github.com/steven-3/onset/issues";
@@ -55,18 +59,15 @@ const fn tab_of(group: SettingGroup) -> SettingsTab {
 pub(super) fn groups(model: &Model, descriptors: &[SettingDescriptor]) -> Vec<Node> {
     let mut groups: Vec<(SettingGroup, Vec<Node>)> = Vec::new();
     for desc in descriptors {
-        if tab_of(desc.group) != model.tab || !desc.platforms.contains(&SettingPlatform::Windows) {
+        if tab_of(desc.group) != model.tab
+            || !desc.platforms.contains(&SettingPlatform::Windows)
+            || ON_OTHER_PAGES.contains(&desc.id)
+        {
             continue;
         }
-        let Ok(value) = get_setting(&model.host.settings, desc.id) else {
+        let Some(row) = setting(model, desc) else {
             continue;
         };
-        let help = desc.help_on(SettingPlatform::Windows);
-        let row = setting_row(
-            desc.label,
-            (!desc.label_is_enough()).then_some(help),
-            Some(control(model, desc, value, help)),
-        );
         match groups.last_mut() {
             Some((group, rows)) if *group == desc.group => rows.push(row),
             _ => {
@@ -85,9 +86,20 @@ pub(super) fn groups(model: &Model, descriptors: &[SettingDescriptor]) -> Vec<No
         .collect()
 }
 
+/// The row of one setting.
+pub fn setting(model: &Model, desc: &SettingDescriptor) -> Option<Node> {
+    let value = get_setting(&model.host.settings, desc.id).ok()?;
+    let help = desc.help_on(SettingPlatform::Windows);
+    Some(setting_row(
+        desc.label,
+        (!desc.label_is_enough()).then_some(help),
+        Some(control(model, desc, value, help)),
+    ))
+}
+
 fn control(model: &Model, desc: &SettingDescriptor, value: SettingValue, help: &str) -> Node {
     let host = &model.host;
-    let set = |value| Msg::Set(SettingChange { id: desc.id, value });
+    let set = |value| Msg::set(SettingChange { id: desc.id, value });
     if desc.kind == SettingKind::Switch {
         // Windows keeps this one, not the engine, so it can be changed during a dictation too.
         let windows_has_it = desc.id == LAUNCH_AT_LOGIN_ID;
@@ -141,7 +153,14 @@ fn control(model: &Model, desc: &SettingDescriptor, value: SettingValue, help: &
 fn version(model: &Model) -> Node {
     let (line, action) = update_line(&model.host.update);
     let action = action.map(|(command, label)| {
-        button("update", Kind::Other, None, label, Msg::Run(command)).enabled(!model.host.dictating)
+        button(
+            "update",
+            Kind::Other,
+            None,
+            label,
+            Msg::Ask(WindowCommand::Run(command)),
+        )
+        .enabled(!model.host.dictating)
     });
     let label = format!("Version {}", BuildInfo::current().version);
     setting_row(&label, line.as_deref(), action)
@@ -155,7 +174,7 @@ fn about() -> Node {
         format!("{}, build {}", build.channel, build.build)
     };
     let open = |id: &str, label, msg| Some(button(id, Kind::Other, None, label, msg));
-    let log = Msg::Run(TrayCommand::OpenLogFolder);
+    let log = Msg::Ask(WindowCommand::OpenLogFolder);
     group(
         "Onset",
         vec![

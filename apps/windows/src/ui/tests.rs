@@ -1,21 +1,27 @@
 //! The pages, from the model to the places on the window. No screen, no font and no Windows.
 
 use super::canvas::{Measure, Rect, Type};
-use super::host::{HostState, Notice, Tone};
+use super::edit::{Edit, Secret};
+use super::host::{HostState, Notice, Tone, WindowCommand};
 use super::model::{
     Effect, HEARD_FIELD, HISTORY_STEP, MEANT_FIELD, Model, Msg, PAGE_SCROLL, Page, SEARCH_FIELD,
     SettingsTab,
 };
+use super::modes::{INSTRUCTIONS_FIELD, ModeMsg, NAME_FIELD, TRY_FIELD, Tried};
 use super::node::{Act, Content, Item, Layout, Len, Node, Paper, lay_out};
+use super::services::{KEY_FIELD, MODEL_FIELD, ServiceMsg, URL_FIELD, Verdict};
+use super::vocabulary::{HEARD_AS_FIELD, SPELLING_FIELD, WORD_SEARCH_FIELD, WordMsg};
 use super::{Clock, settings, view};
-use crate::model_setup::{ModelRole, ModelState, ModelStates};
-use crate::settings_menu::{MenuSettings, SettingChange};
+use crate::model_setup::{ModelRole, ModelState, ModelStates, Problem};
+use crate::settings_menu::{MenuLists, MenuSettings, SettingChange};
 use crate::tray_model::{TrayCommand, TrayStatusContext};
 use crate::update_model::UpdateState;
 use inflect_core::copy::{COPIED, HISTORY_FIX_NOT_FOUND, HISTORY_HIDDEN};
 use inflect_core::{
-    AppContext, EngineStatus, HistoryEntry, HistoryId, HistoryStatus, ModeId, ModelId,
-    RecordingTrigger, SettingPlatform, SettingValue, Settings, Timings, setting_descriptors,
+    AppContext, AppStyles, EngineStatus, HistoryEntry, HistoryId, HistoryStatus, Mode, ModeId,
+    ModeKind, ModelId, ModelKind, PolishBackend, ProviderConfig, ProviderId, ProviderKind,
+    RecordingTrigger, SettingPlatform, SettingValue, Settings, Style, StyleRule, Timings,
+    VocabEntry, VocabId, VocabSource, find_provider_preset, setting_descriptors,
 };
 use std::collections::HashMap;
 
@@ -31,6 +37,15 @@ use std::collections::HashMap;
 // 7. An answer to an older search replaces the newer one's.
 // 8. "Fix a word" teaches a word the dictation does not have, or closes when it did not work.
 // 9. The sidebar says Ready while dictation cannot work, or a notice offers nothing to do.
+// 10. An edit goes out twice, or its sheet closes though it was not saved, or closes for an edit
+//     that was made on the page.
+// 11. Something is deleted without a question, or a Cancel there loses what was typed before.
+// 12. A mode, a word or a service can be saved with a part missing, or with an empty line.
+// 13. An answer to an older try or test shows under newer words.
+// 14. A model's row offers what cannot be done, or its download changes what the row is about.
+// 15. A press on a row's own button also presses the row, or the row hides its buttons from the
+//     keyboard.
+// 16. A key is drawn or read out.
 
 /// Every letter is 7 wide.
 struct Letters;
@@ -70,7 +85,6 @@ impl Clock for Utc {
 fn ready() -> TrayStatusContext {
     TrayStatusContext {
         engine_available: true,
-        logs_available: true,
         starting: false,
         paused: false,
         hotkey_armed: true,
@@ -268,6 +282,7 @@ fn every_setting_for_windows_has_a_control_with_its_id() {
         .iter()
         .filter(|desc| desc.platforms.contains(&SettingPlatform::Windows))
         .map(|desc| desc.id)
+        .filter(|id| !settings::ON_OTHER_PAGES.contains(id))
         .collect();
     found.sort_unstable();
     let mut sorted = wanted.clone();
@@ -298,10 +313,10 @@ fn a_switch_asks_for_the_other_value_and_rests_during_a_dictation() {
     let asked = press(&mut model, "app_styles.enabled");
     assert_eq!(
         asked,
-        [Effect::Set(SettingChange {
+        [Effect::Ask(WindowCommand::Set(SettingChange {
             id: "app_styles.enabled",
             value: SettingValue::Bool(!on)
-        })]
+        }))]
     );
 
     model.update(Msg::Host(Box::new(host(&dictating()))));
@@ -448,8 +463,9 @@ fn a_correction_replaces_one_word_and_stays_open_until_it_worked() {
     );
     model.update(Msg::Learned(Err("The disk is full.".to_owned())));
     assert!(all_words(&shown(&model)).contains("The disk is full."));
+    press(&mut model, "remember");
     model.update(Msg::Learned(Ok(())));
-    assert!(model.fix.is_none());
+    assert!(model.sheet.is_none());
 }
 
 #[test]
@@ -470,7 +486,7 @@ fn the_sidebar_and_the_notice_say_what_keeps_dictation_from_working() {
     let mut model = Model::new(missing);
     assert_eq!(
         press(&mut model, "notice"),
-        [Effect::Run(TrayCommand::DownloadModel(ModelRole::Speech))]
+        [Effect::Ask(WindowCommand::Download(ModelRole::Speech))]
     );
 
     let paused = host(&TrayStatusContext {
@@ -481,7 +497,7 @@ fn the_sidebar_and_the_notice_say_what_keeps_dictation_from_working() {
     assert_eq!((paused.tone, paused.hint), (Tone::Quiet, None));
     assert_eq!(
         paused.notice.and_then(|it| it.action).map(|it| it.1),
-        Some(TrayCommand::Resume)
+        Some(WindowCommand::Run(TrayCommand::Resume))
     );
 
     let broken = host(&TrayStatusContext {
@@ -495,9 +511,441 @@ fn the_sidebar_and_the_notice_say_what_keeps_dictation_from_working() {
     );
 }
 
+fn word(term: &str, heard: &[&str]) -> VocabEntry {
+    VocabEntry {
+        id: VocabId::new(format!("id-{term}")),
+        term: term.to_owned(),
+        heard_as: heard.iter().map(|it| (*it).to_owned()).collect(),
+        source: VocabSource::Learned,
+        enabled: true,
+        hits: 3,
+    }
+}
+
+fn ollama() -> ProviderConfig {
+    find_provider_preset("ollama")
+        .unwrap()
+        .to_config(None, None)
+}
+
+/// Words, a mode of the person's own, a service, an app with a style, and the two models.
+fn furnished() -> Model {
+    let mut ready = host(&ready());
+    ready.settings.modes.push(Mode {
+        id: ModeId::new("mine"),
+        name: "Mine".to_owned(),
+        kind: ModeKind::Custom {
+            instructions: "Keep it brief.".to_owned(),
+        },
+        polish: PolishBackend::Llm(ProviderId::new("ollama")),
+    });
+    ready.settings.providers.push(ollama());
+    let mut rules = ready.settings.app_styles.rules();
+    rules.push(StyleRule {
+        id: "app-notepad.exe".to_owned(),
+        name: "Notepad".to_owned(),
+        style: Style::Casual,
+        enabled: true,
+        apps: vec!["notepad.exe".to_owned()],
+        sites: Vec::new(),
+        built_in: false,
+    });
+    ready.settings.app_styles = AppStyles::with_rules(true, &rules);
+    let mut model = Model::new(ready);
+    model.update(Msg::Words(Some(vec![
+        word("NoteSector", &["note sector", "note secret"]),
+        word("Dayna", &["Dana"]),
+    ])));
+    let here = model.catalog.iter().filter(|it| it.recommended).cloned();
+    let installed = Some(here.collect());
+    model.update(Msg::Lists(MenuLists::default(), installed));
+    model
+}
+
+fn on(page: Page) -> Model {
+    let mut model = furnished();
+    model.update(Msg::Go(page));
+    model
+}
+
+fn typed(model: &mut Model, field: &'static str, words: &str) {
+    model.update(Msg::Typed(field, words.to_owned()));
+}
+
+fn can_press(model: &Model, id: &str) -> bool {
+    let page = shown(model);
+    let item = page.item(id).unwrap_or_else(|| panic!("no {id}"));
+    item.enabled
+}
+
+#[test]
+fn a_mode_is_chosen_by_its_row_and_not_by_the_buttons_in_it() {
+    let mut model = on(Page::Modes);
+    let chosen = press(&mut model, "mode.casual");
+    assert_eq!(
+        chosen,
+        [Effect::Ask(WindowCommand::Set(SettingChange::mode(
+            ModeId::new("casual")
+        )))]
+    );
+    press(&mut model, "edit-mode.casual");
+    assert!(model.sheet.is_some());
+
+    // The row lights up with its button, and Tab reaches a button that is not shown.
+    let model = on(Page::Modes);
+    let page = shown(&model);
+    let button = page.item("try.casual").unwrap();
+    assert!(button.shy);
+    let (x, y) = (button.rect.x + 2.0, button.rect.y + 2.0);
+    let lit: Vec<&str> = page.under(x, y).map(|item| item.id.as_str()).collect();
+    assert_eq!(lit, ["mode.casual", "try.casual"]);
+    let next = page.next_focus(Some("mode.casual"), false).unwrap();
+    assert_eq!(next.id, "try.casual");
+}
+
+#[test]
+fn a_new_mode_needs_a_name_and_instructions_and_closes_once_it_is_saved() {
+    let mut model = on(Page::Modes);
+    press(&mut model, "new-mode");
+    assert!(!can_press(&model, "save"));
+    typed(&mut model, NAME_FIELD, " Notes ");
+    typed(&mut model, INSTRUCTIONS_FIELD, "  ");
+    assert!(!can_press(&model, "save"));
+    typed(&mut model, INSTRUCTIONS_FIELD, "List the owners.");
+    let effects = press(&mut model, "save");
+    let [Effect::Edit(Edit::SaveMode(mode))] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    assert_eq!((mode.id.as_str(), mode.name.as_str()), ("", "Notes"));
+    assert!(!can_press(&model, "save"), "it is on its way");
+
+    model.update(Msg::Edited(Err("The disk is full.".to_owned())));
+    assert!(all_words(&shown(&model)).contains("The disk is full."));
+    press(&mut model, "save");
+    let after = model.update(Msg::Edited(Ok(())));
+    assert!(model.sheet.is_none());
+    assert!(after.contains(&Effect::Ask(WindowCommand::Refresh)));
+}
+
+#[test]
+fn deleting_asks_first_and_cancel_goes_back_to_what_was_typed() {
+    let mut model = on(Page::Modes);
+    press(&mut model, "edit-mode.mine");
+    typed(&mut model, NAME_FIELD, "Ours");
+    assert_eq!(press(&mut model, "delete"), []);
+    assert!(all_words(&shown(&model)).contains("Delete Mine?"));
+    press(&mut model, "cancel");
+    assert!(can_press(&model, "save"));
+    let page = shown(&model);
+    let field = |item: &&Item| matches!(&item.content, Content::Field(it) if it.value == "Ours");
+    assert!(page.items.iter().any(|item| field(&item)));
+
+    press(&mut model, "delete");
+    assert_eq!(
+        press(&mut model, "confirm"),
+        [Effect::Edit(Edit::DeleteMode(ModeId::new("mine")))]
+    );
+    // A built-in mode has nothing to delete or to name.
+    let mut model = on(Page::Modes);
+    press(&mut model, "edit-mode.prompt");
+    let page = shown(&model);
+    assert!(page.item("delete").is_none() && page.item(NAME_FIELD).is_none());
+}
+
+#[test]
+fn a_try_shows_only_the_answer_to_the_words_that_are_there() {
+    let mut model = on(Page::Modes);
+    press(&mut model, "try.mine");
+    assert!(all_words(&shown(&model)).contains("sends the sample text to Ollama"));
+    let tried = |words: &str| Tried {
+        words: words.to_owned(),
+        rules_only: false,
+    };
+    let answer = |number, words| Msg::Mode(ModeMsg::Tried(number, Ok(tried(words))));
+    let effects = press(&mut model, "try");
+    let [Effect::Try { number: first, .. }] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    assert!(!can_press(&model, "try"));
+    typed(&mut model, TRY_FIELD, "Another sentence");
+    model.update(answer(*first, "An older answer"));
+    assert!(!all_words(&shown(&model)).contains("An older answer"));
+    let effects = press(&mut model, "try");
+    let [Effect::Try { number, words, .. }] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(words, "Another sentence");
+    model.update(answer(*number, "The answer"));
+    assert!(all_words(&shown(&model)).contains("The answer"));
+}
+
+#[test]
+fn an_app_gets_a_style_and_loses_it_again() {
+    let mut model = on(Page::Modes);
+    let app = |id: &str, name: &str| AppContext {
+        bundle_id: Some(id.to_owned()),
+        app_name: name.to_owned(),
+        window_title: None,
+        is_secure_field: false,
+    };
+    model.update(Msg::Apps(vec![
+        app("NOTEPAD.exe", "Notepad"),
+        app("paint.exe", "Paint"),
+    ]));
+    let page = shown(&model);
+    let lines = |id: &str| match &page.item(id).unwrap().act {
+        Some(Act::Menu(lines)) => lines.clone(),
+        other => panic!("{other:?}"),
+    };
+    let apps: Vec<_> = lines("add-app")
+        .into_iter()
+        .map(|line| line.label)
+        .collect();
+    assert_eq!(apps, ["Paint"], "one that has a style is not offered");
+    let styles = lines("style.app-notepad.exe");
+    let chosen: Vec<_> = styles.iter().filter(|it| it.chosen).collect();
+    assert_eq!(chosen.len(), 1);
+    assert_eq!(chosen[0].label, "Casual");
+    let effects = press(&mut model, "remove-app.app-notepad.exe");
+    let removed = Edit::RemoveApp("app-notepad.exe".to_owned());
+    assert_eq!(effects, [Effect::Edit(removed)]);
+
+    // An edit from the page has no part in a sheet that is opened meanwhile.
+    press(&mut model, "new-mode");
+    model.update(Msg::Edited(Ok(())));
+    assert!(model.sheet.is_some());
+
+    model.host.settings.app_styles.enabled = false;
+    model.update(Msg::CloseSheet);
+    assert!(shown(&model).item("add-app").is_none());
+}
+
+#[test]
+fn a_word_keeps_its_id_and_each_line_is_one_way_it_is_heard() {
+    let mut model = on(Page::Vocabulary);
+    press(&mut model, "word.id-NoteSector");
+    typed(
+        &mut model,
+        HEARD_AS_FIELD,
+        "note sector\n\n  note secter \nnote sector",
+    );
+    let effects = press(&mut model, "save");
+    let [Effect::Edit(Edit::SaveWord(saved))] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(saved.heard_as, ["note sector", "note secter"]);
+    assert_eq!((saved.id.as_str(), saved.hits), ("id-NoteSector", 3));
+
+    let mut model = on(Page::Vocabulary);
+    let asked = model.update(Msg::Word(WordMsg::Add));
+    assert_eq!(asked, [Effect::Focus(SPELLING_FIELD)]);
+    typed(&mut model, HEARD_AS_FIELD, "on set");
+    assert!(!can_press(&model, "save"), "it has no spelling");
+
+    let mut model = on(Page::Vocabulary);
+    press(&mut model, "delete-word.id-Dayna");
+    assert!(all_words(&shown(&model)).contains("stop replacing “Dana” with Dayna"));
+}
+
+#[test]
+fn a_word_is_found_by_its_spelling_or_by_how_it_is_heard() {
+    let mut model = on(Page::Vocabulary);
+    for (search, found) in [("SECTOR", "NoteSector"), ("dana", "Dayna")] {
+        typed(&mut model, WORD_SEARCH_FIELD, search);
+        let page = shown(&model);
+        let rows: Vec<&str> = page
+            .items
+            .iter()
+            .filter(|item| item.id.starts_with("word."))
+            .map(|item| item.id.as_str())
+            .collect();
+        assert_eq!(rows, [format!("word.id-{found}")]);
+    }
+}
+
+/// The places of the speech models in the catalog that are not the recommended one, by id.
+fn other_speech_model(model: &Model) -> (ModelRole, String) {
+    let at = model
+        .catalog
+        .iter()
+        .position(|it| it.kind == ModelKind::Speech && !it.recommended)
+        .unwrap();
+    (
+        ModelRole::Other(at as u8),
+        model.catalog[at].id.as_str().to_owned(),
+    )
+}
+
+#[test]
+fn a_model_is_downloaded_followed_cancelled_and_used() {
+    let mut model = on(Page::Models);
+    let (role, id) = other_speech_model(&model);
+    let download = format!("download.{id}");
+    assert_eq!(
+        press(&mut model, &download),
+        [Effect::Ask(WindowCommand::Download(role))]
+    );
+    let told = |model: &mut Model, state| {
+        let mut host = model.host.clone();
+        host.models.others = vec![(3, ModelState::Queued)];
+        let ModelRole::Other(at) = role else {
+            unreachable!()
+        };
+        host.models.others.push((at, state));
+        model.update(Msg::Host(Box::new(host)))
+    };
+    told(&mut model, ModelState::Downloading(Some(38)));
+    let page = shown(&model);
+    assert!(all_words(&page).contains("38%"));
+    let bar = |item: &&Item| item.paper == Paper::Progress(Some(38));
+    assert_eq!(page.items.iter().filter(bar).count(), 1);
+    assert_eq!(
+        press(&mut model, &format!("cancel.{id}")),
+        [Effect::Ask(WindowCommand::CancelDownload(role))]
+    );
+    told(&mut model, ModelState::Missing(Some(Problem::Damaged)));
+    assert!(all_words(&shown(&model)).contains("Download failed"));
+
+    told(&mut model, ModelState::Checking);
+    assert_eq!(
+        told(&mut model, ModelState::Installed),
+        [Effect::LoadLists],
+        "it is one more to choose from"
+    );
+    model.update(Msg::Lists(
+        MenuLists::default(),
+        Some(model.catalog.clone()),
+    ));
+    let effects = press(&mut model, &format!("use.{id}"));
+    assert_eq!(
+        effects,
+        [Effect::Ask(WindowCommand::Set(SettingChange {
+            id: "speech_model",
+            value: SettingValue::ListItem(Some(id.clone())),
+        }))]
+    );
+    press(&mut model, &format!("delete-model.{id}"));
+    assert_eq!(
+        press(&mut model, "confirm"),
+        [Effect::Edit(Edit::DeleteModel(
+            ModelId::new(id),
+            ModelKind::Speech
+        ))]
+    );
+}
+
+#[test]
+fn without_a_speech_model_the_recommended_one_is_the_main_button() {
+    let mut model = on(Page::Models);
+    model.host = host(&TrayStatusContext {
+        engine_status: Some(EngineStatus::NoModel),
+        models: ModelStates {
+            speech: ModelState::Missing(None),
+            rewrite: ModelState::Missing(None),
+            ..ModelStates::default()
+        },
+        ..ready()
+    });
+    model.update(Msg::Lists(MenuLists::default(), Some(Vec::new())));
+    let page = shown(&model);
+    let main: Vec<&Item> = page
+        .items
+        .iter()
+        .filter(|item| item.paper == Paper::Main)
+        .collect();
+    assert_eq!(main.len(), 1);
+    assert_eq!(
+        main[0].act,
+        Some(Act::Do(Msg::Ask(WindowCommand::Download(
+            ModelRole::Speech
+        ))))
+    );
+    assert!(page.item("notice").is_none(), "the row says it");
+    assert!(all_words(&page).contains("cannot dictate yet"));
+}
+
+#[test]
+fn a_service_needs_its_key_and_the_key_is_shown_to_nobody() {
+    let mut model = on(Page::Models);
+    let open = |id: &str| Msg::Service(ServiceMsg::Open(id.to_owned()));
+    assert_eq!(model.update(open("openai")), [Effect::Focus(KEY_FIELD)]);
+    assert_eq!(press(&mut model, "save"), []);
+    assert!(all_words(&shown(&model)).contains("Enter an API key"));
+    typed(&mut model, KEY_FIELD, " sample-key ");
+    assert!(!all_words(&shown(&model)).contains("sample-key"));
+    typed(&mut model, MODEL_FIELD, "");
+    press(&mut model, "save");
+    assert!(all_words(&shown(&model)).contains("Enter a model name"));
+    typed(&mut model, MODEL_FIELD, "small");
+    let effects = press(&mut model, "save");
+    let [Effect::Edit(Edit::SaveService { config, key })] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(key, &Secret("sample-key".to_owned()));
+    assert!(!format!("{effects:?}{:?}", model.sheet).contains("sample-key"));
+    let ProviderKind::OpenAiCompatible { model, key, .. } = &config.kind else {
+        panic!("{config:?}");
+    };
+    assert_eq!(model, "small");
+    assert_eq!(key.as_ref().unwrap().as_str(), "provider.openai");
+}
+
+#[test]
+fn a_connected_service_is_tested_changed_and_disconnected() {
+    let mut model = on(Page::Models);
+    assert!(all_words(&shown(&model)).contains("Rewrites Mine."));
+    press(&mut model, "service.ollama");
+    assert!(!can_press(&model, "save"), "nothing is changed");
+    let effects = press(&mut model, "test");
+    let [Effect::Test { number, .. }] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    let verdict = |detail: &str| Verdict {
+        works: false,
+        name: "Unreachable",
+        detail: detail.to_owned(),
+    };
+    let tested = |number, detail| Msg::Service(ServiceMsg::Tested(number, verdict(detail)));
+    model.update(tested(*number, "Nothing answers."));
+    assert!(all_words(&shown(&model)).contains("Nothing answers."));
+
+    typed(&mut model, URL_FIELD, "localhost");
+    assert!(!all_words(&shown(&model)).contains("Nothing answers."));
+    assert!(!can_press(&model, "test"), "it would test what is saved");
+    model.update(Msg::Service(ServiceMsg::Save));
+    assert!(all_words(&shown(&model)).contains("valid base URL"));
+
+    press(&mut model, "disconnect");
+    assert_eq!(
+        press(&mut model, "confirm"),
+        [Effect::Edit(Edit::Disconnect(ProviderId::new("ollama")))]
+    );
+}
+
+#[test]
+fn nothing_of_the_engine_s_changes_during_a_dictation() {
+    for page in [Page::Modes, Page::Vocabulary, Page::Models] {
+        let mut model = on(page);
+        let settings = model.host.settings.clone();
+        model.host = HostState {
+            settings,
+            ..host(&dictating())
+        };
+        let shown = shown(&model);
+        for item in shown.items.iter().filter(|item| item.act.is_some()) {
+            let goes_somewhere = item.id.starts_with("page.") || item.id.contains("-field");
+            assert_eq!(item.enabled, goes_somewhere, "{}", item.id);
+        }
+    }
+}
+
 #[test]
 fn every_part_that_does_something_has_an_id_and_a_name() {
-    let mut model = with_history(vec![entry(NOW, "one"), entry(NOW - DAY, "two")]);
+    let mut model = furnished();
+    model.update(Msg::History {
+        search: String::new(),
+        entries: Some(vec![entry(NOW, "one"), entry(NOW - DAY, "two")]),
+    });
     let mut pages = vec![shown(&model)];
     model.update(Msg::Fix(model.entries[0].id.clone()));
     pages.push(shown(&model));
@@ -505,6 +953,25 @@ fn every_part_that_does_something_has_an_id_and_a_name() {
     for tab in SettingsTab::ALL {
         model.update(Msg::Tab(tab));
         pages.push(shown(&model));
+    }
+    for (page, sheets) in [
+        (
+            Page::Modes,
+            &["new-mode", "edit-mode.mine", "edit-mode.prompt", "try.mine"][..],
+        ),
+        (
+            Page::Vocabulary,
+            &["add-word", "word.id-Dayna", "delete-word.id-Dayna"],
+        ),
+        (Page::Models, &["service.ollama"]),
+    ] {
+        model.update(Msg::Go(page));
+        pages.push(shown(&model));
+        for id in sheets {
+            press(&mut model, id);
+            pages.push(shown(&model));
+            model.update(Msg::CloseSheet);
+        }
     }
     for page in &pages {
         let mut ids = Vec::new();

@@ -2,7 +2,7 @@
 //! methods and screen readers work as everywhere. The box around it is drawn by the page.
 
 use super::canvas::{Color, Type};
-use super::node::Field;
+use super::node::{Field, FieldKind};
 use super::place::Area;
 use crate::process::to_wide;
 use inflect_core::tokens::colors;
@@ -25,10 +25,10 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, EC_LEFTMARGIN, EC_RIGHTMARGIN,
-    ES_AUTOHSCROLL, GWLP_USERDATA, GWLP_WNDPROC, GetClientRect, GetParent, GetWindowLongPtrW,
-    GetWindowTextLengthW, GetWindowTextW, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
-    SendMessageW, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, WM_APP, WM_CHAR, WM_KEYDOWN,
-    WM_PAINT, WM_SETFONT, WNDPROC, WS_CHILD,
+    ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_PASSWORD, GWLP_USERDATA, GWLP_WNDPROC,
+    GetClientRect, GetParent, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
+    SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SendMessageW, SetWindowLongPtrW, SetWindowPos,
+    SetWindowTextW, WM_APP, WM_CHAR, WM_KEYDOWN, WM_PAINT, WM_SETFONT, WNDPROC, WS_CHILD,
 };
 use windows_sys::core::w;
 
@@ -98,6 +98,8 @@ struct Extra {
     placeholder: Vec<u16>,
     muted: COLORREF,
     font: HFONT,
+    /// It has several lines, and Enter starts a new one.
+    area: bool,
 }
 
 pub struct TextField {
@@ -108,6 +110,12 @@ pub struct TextField {
 
 impl TextField {
     pub fn new(parent: HWND, shown: &Field, look: &FieldLook) -> io::Result<Self> {
+        let area = shown.kind == FieldKind::Area;
+        let style = match shown.kind {
+            FieldKind::Line => ES_AUTOHSCROLL,
+            FieldKind::Secret => ES_AUTOHSCROLL | ES_PASSWORD,
+            FieldKind::Area => ES_MULTILINE | ES_AUTOVSCROLL,
+        };
         // SAFETY: Creates a child of our own window on its thread, and puts `field_proc` before
         // the control's own procedure, which `extra` keeps.
         unsafe {
@@ -115,7 +123,7 @@ impl TextField {
                 0,
                 w!("EDIT"),
                 w!(""),
-                WS_CHILD | ES_AUTOHSCROLL as u32,
+                WS_CHILD | style as u32,
                 0,
                 0,
                 0,
@@ -133,6 +141,7 @@ impl TextField {
                 placeholder: shown.placeholder.encode_utf16().collect(),
                 muted: look.muted,
                 font: look.font,
+                area,
             }));
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, extra as isize);
             SetWindowLongPtrW(hwnd, GWLP_WNDPROC, field_proc as *const () as isize);
@@ -187,7 +196,7 @@ impl TextField {
         unsafe {
             let mut units = vec![0; GetWindowTextLengthW(self.hwnd).max(0) as usize + 1];
             let read = GetWindowTextW(self.hwnd, units.as_mut_ptr(), units.len() as i32);
-            String::from_utf16_lossy(&units[..read.max(0) as usize])
+            String::from_utf16_lossy(&units[..read.max(0) as usize]).replace("\r\n", "\n")
         }
     }
 
@@ -195,7 +204,7 @@ impl TextField {
     pub fn set_text(&self, text: &str) {
         if self.text() != text {
             // SAFETY: NUL-terminated text for our own control.
-            unsafe { SetWindowTextW(self.hwnd, to_wide(text).as_ptr()) };
+            unsafe { SetWindowTextW(self.hwnd, to_wide(&text.replace('\n', "\r\n")).as_ptr()) };
         }
     }
 
@@ -252,6 +261,7 @@ unsafe extern "system" fn field_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
     };
     let key = w as u16;
     match msg {
+        WM_KEYDOWN | WM_CHAR if extra.area && key == VK_RETURN => {}
         WM_KEYDOWN if matches!(key, VK_TAB | VK_RETURN | VK_ESCAPE) => {
             // SAFETY: Asks our own window.
             unsafe { SendMessageW(GetParent(hwnd), WM_FIELD_KEY, w, 0) };

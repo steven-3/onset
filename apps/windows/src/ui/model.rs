@@ -2,17 +2,23 @@
 //! the clipboard and the settings, is an [`Effect`] that `window.rs` carries out.
 
 use super::canvas::Picture;
-use super::host::{HostState, Notice};
+use super::edit::Edit;
+use super::host::{HostState, Notice, WindowCommand};
 use super::icons::Icon;
+use super::modes::{ModeMsg, ModeSheet, TrySheet};
+use super::services::{ServiceMsg, ServiceSheet};
+use super::vocabulary::{WORD_SEARCH_FIELD, WordMsg, WordSheet};
 use crate::recent::kept_from_password_field;
 use crate::settings_menu::{MenuLists, SettingChange};
-use crate::tray_model::TrayCommand;
 use inflect_core::copy::{
-    HISTORY_FIX_NOT_FOUND, PAGE_HISTORY, PAGE_SETTINGS, SETTINGS_ABOUT, SETTINGS_GENERAL,
-    SETTINGS_PRIVACY,
+    HISTORY_FIX_NOT_FOUND, PAGE_HISTORY, PAGE_MODELS, PAGE_MODES, PAGE_SETTINGS, PAGE_VOCABULARY,
+    SETTINGS_ABOUT, SETTINGS_GENERAL, SETTINGS_PRIVACY,
 };
 use inflect_core::tokens::duration_ms;
-use inflect_core::{HistoryEntry, HistoryId};
+use inflect_core::{
+    AppContext, HistoryEntry, HistoryId, ModeId, ModelKind, ModelSpec, ProviderId, VocabEntry,
+};
+use inflect_models::builtin_catalog;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -30,15 +36,27 @@ pub const PAGE_SCROLL: &str = "page";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     History,
+    Modes,
+    Vocabulary,
+    Models,
     Settings,
 }
 
 impl Page {
-    pub const ALL: [Self; 2] = [Self::History, Self::Settings];
+    pub const ALL: [Self; 5] = [
+        Self::History,
+        Self::Modes,
+        Self::Vocabulary,
+        Self::Models,
+        Self::Settings,
+    ];
 
     pub const fn name(self) -> &'static str {
         match self {
             Self::History => PAGE_HISTORY,
+            Self::Modes => PAGE_MODES,
+            Self::Vocabulary => PAGE_VOCABULARY,
+            Self::Models => PAGE_MODELS,
             Self::Settings => PAGE_SETTINGS,
         }
     }
@@ -46,6 +64,9 @@ impl Page {
     pub const fn icon(self) -> Icon {
         match self {
             Self::History => Icon::History,
+            Self::Modes => Icon::Modes,
+            Self::Vocabulary => Icon::Vocabulary,
+            Self::Models => Icon::Models,
             Self::Settings => Icon::Settings,
         }
     }
@@ -76,7 +97,13 @@ pub enum Msg {
     Go(Page),
     Tab(SettingsTab),
     Host(Box<HostState>),
-    Lists(MenuLists),
+    /// What the settings choose from, and every installed model. `None` when the models folder
+    /// could not be read.
+    Lists(MenuLists, Option<Vec<ModelSpec>>),
+    /// The open apps that can get a style of their own.
+    Apps(Vec<AppContext>),
+    /// `None` when Vocabulary could not be read.
+    Words(Option<Vec<VocabEntry>>),
     Typed(&'static str, String),
 
     /// Opens a dictation, or closes the open one.
@@ -105,8 +132,16 @@ pub enum Msg {
     /// What became of a correction: the spelling is in Vocabulary, or why it is not.
     Learned(Result<(), String>),
 
-    Set(SettingChange),
-    Run(TrayCommand),
+    Word(WordMsg),
+    Mode(ModeMsg),
+    Service(ServiceMsg),
+    /// Asks before something is taken away.
+    Confirm(Box<Confirm>),
+    Edit(Edit),
+    /// What became of an edit: it is saved, or why it is not.
+    Edited(Result<(), String>),
+
+    Ask(WindowCommand),
     Browse(&'static str),
     /// Something that was asked for did not work.
     Failed(String),
@@ -130,8 +165,22 @@ pub enum Effect {
         id: HistoryId,
         edited: String,
     },
-    Set(SettingChange),
-    Run(TrayCommand),
+    LoadWords,
+    LoadLists,
+    LoadApps,
+    Edit(Edit),
+    /// Writes a sample in a mode. The answer comes with the same number.
+    Try {
+        mode: ModeId,
+        words: String,
+        number: u64,
+    },
+    /// Tests a connected service. The answer comes with the same number.
+    Test {
+        id: ProviderId,
+        number: u64,
+    },
+    Ask(WindowCommand),
     Browse(&'static str),
     After(Duration, Msg),
     /// Shows this part of the window from its start.
@@ -160,7 +209,29 @@ pub struct Fix {
     pub id: HistoryId,
     pub heard: String,
     pub meant: String,
-    pub problem: Option<String>,
+}
+
+/// The question before something is taken away.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Confirm {
+    pub title: String,
+    pub about: String,
+    /// The word on the button that does it.
+    pub action: &'static str,
+    pub edit: Edit,
+    /// The sheet it was asked from.
+    pub back: Option<Box<Sheet>>,
+}
+
+/// What is open over the page.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Sheet {
+    Fix(Fix),
+    Word(WordSheet),
+    Mode(ModeSheet),
+    Try(TrySheet),
+    Service(ServiceSheet),
+    Confirm(Box<Confirm>),
 }
 
 pub struct Model {
@@ -177,10 +248,24 @@ pub struct Model {
     pub open: Open,
     pub raw: bool,
     pub copied: Option<HistoryId>,
-    pub fix: Option<Fix>,
+    pub sheet: Option<Sheet>,
+    /// Why what the sheet asked for did not work.
+    pub problem: Option<String>,
+    /// The sheet waits for an answer.
+    pub saving: bool,
     /// Something that did not work, until it is closed.
     pub failure: Option<Notice>,
     pub app_icons: HashMap<String, Option<Picture>>,
+    pub words: Vec<VocabEntry>,
+    pub words_read: Past,
+    pub word_search: String,
+    /// The models that can be downloaded.
+    pub catalog: Vec<ModelSpec>,
+    /// `None` until the models folder was read.
+    pub installed: Option<Vec<ModelSpec>>,
+    pub apps: Vec<AppContext>,
+    /// Counts what is answered later, so that an answer to an older question is not shown.
+    pub asked: u64,
 }
 
 impl Model {
@@ -198,9 +283,19 @@ impl Model {
             open: Open::Newest,
             raw: false,
             copied: None,
-            fix: None,
+            sheet: None,
+            problem: None,
+            saving: false,
             failure: None,
             app_icons: HashMap::new(),
+            words: Vec::new(),
+            words_read: Past::Loading,
+            word_search: String::new(),
+            // A catalog that cannot be read is a broken build, which the tests of its crate find.
+            catalog: builtin_catalog().unwrap_or_default(),
+            installed: None,
+            apps: Vec::new(),
+            asked: 0,
         }
     }
 
@@ -229,6 +324,31 @@ impl Model {
         }
     }
 
+    /// Whether a model of this kind is here. A folder that was not read yet says nothing against it.
+    pub fn has_model(&self, kind: ModelKind) -> bool {
+        self.installed
+            .as_ref()
+            .is_none_or(|installed| installed.iter().any(|model| model.kind == kind))
+    }
+
+    pub fn open_sheet(&mut self, sheet: Sheet) {
+        self.sheet = Some(sheet);
+        self.problem = None;
+        self.saving = false;
+    }
+
+    /// Asks for an edit from the open sheet, which stays until it is saved.
+    pub fn save(&mut self, edit: Edit) -> Vec<Effect> {
+        self.problem = None;
+        self.saving = true;
+        vec![Effect::Edit(edit)]
+    }
+
+    pub fn next_number(&mut self) -> u64 {
+        self.asked += 1;
+        self.asked
+    }
+
     fn open(&mut self, open: Open) {
         self.open = open;
         self.raw = false;
@@ -237,11 +357,17 @@ impl Model {
     pub fn update(&mut self, msg: Msg) -> Vec<Effect> {
         match msg {
             Msg::Go(page) => {
+                self.sheet = None;
+                self.problem = None;
                 if self.page == page {
                     return Vec::new();
                 }
                 self.page = page;
-                vec![Effect::ToTop(PAGE_SCROLL)]
+                let mut effects = vec![Effect::ToTop(PAGE_SCROLL)];
+                if page == Page::Modes {
+                    effects.push(Effect::LoadApps);
+                }
+                effects
             }
             Msg::Tab(tab) => {
                 self.page = Page::Settings;
@@ -251,15 +377,35 @@ impl Model {
             Msg::Host(host) => {
                 // How long dictations are kept decides what History has.
                 let same_history = host.settings.history == self.host.settings.history;
+                // A model that has just come is one more to choose from.
+                let model_came = host.models.came_since(&self.host.models);
                 self.host = *host;
-                if same_history {
-                    Vec::new()
-                } else {
-                    vec![self.load()]
+                let mut effects = Vec::new();
+                if !same_history {
+                    effects.push(self.load());
                 }
+                if model_came {
+                    effects.push(Effect::LoadLists);
+                }
+                effects
             }
-            Msg::Lists(lists) => {
+            Msg::Lists(lists, installed) => {
                 self.lists = lists;
+                self.installed = installed;
+                Vec::new()
+            }
+            Msg::Apps(apps) => {
+                self.apps = apps;
+                Vec::new()
+            }
+            Msg::Words(words) => {
+                match words {
+                    Some(words) => {
+                        self.words = words;
+                        self.words_read = Past::Read;
+                    }
+                    None => self.words_read = Past::Unreadable,
+                }
                 Vec::new()
             }
             Msg::Typed(SEARCH_FIELD, words) => {
@@ -268,14 +414,23 @@ impl Model {
                 self.open(Open::Newest);
                 vec![Effect::ToTop(PAGE_SCROLL), self.load()]
             }
+            Msg::Typed(WORD_SEARCH_FIELD, words) => {
+                self.word_search = words;
+                vec![Effect::ToTop(PAGE_SCROLL)]
+            }
             Msg::Typed(field, words) => {
-                if let Some(fix) = &mut self.fix {
-                    match field {
+                match &mut self.sheet {
+                    Some(Sheet::Fix(fix)) => match field {
                         HEARD_FIELD => fix.heard = words,
                         _ => fix.meant = words,
-                    }
-                    fix.problem = None;
+                    },
+                    Some(Sheet::Word(sheet)) => sheet.typed(field, words),
+                    Some(Sheet::Mode(sheet)) => sheet.typed(field, words),
+                    Some(Sheet::Try(sheet)) => sheet.typed(words),
+                    Some(Sheet::Service(sheet)) => sheet.typed(field, words),
+                    Some(Sheet::Confirm(_)) | None => {}
                 }
+                self.problem = None;
                 Vec::new()
             }
 
@@ -337,33 +492,61 @@ impl Model {
             }
 
             Msg::Fix(id) => {
-                self.fix = Some(Fix {
+                self.open_sheet(Sheet::Fix(Fix {
                     id,
                     heard: String::new(),
                     meant: String::new(),
-                    problem: None,
-                });
+                }));
                 vec![Effect::Focus(HEARD_FIELD)]
             }
             Msg::CloseSheet => {
-                self.fix = None;
+                let back = match self.sheet.take() {
+                    Some(Sheet::Confirm(confirm)) => confirm.back,
+                    _ => None,
+                };
+                self.sheet = back.map(|sheet| *sheet);
+                self.problem = None;
+                self.saving = false;
                 Vec::new()
             }
             Msg::Remember => self.remember(),
             Msg::Learned(Ok(())) => {
-                self.fix = None;
-                Vec::new()
+                self.saved();
+                vec![Effect::LoadWords]
             }
             Msg::Learned(Err(why)) => {
-                match &mut self.fix {
-                    Some(fix) => fix.problem = Some(why),
-                    None => self.failure = Some(Notice::new(why)),
-                }
+                self.not_saved(why);
                 Vec::new()
             }
 
-            Msg::Set(change) => vec![Effect::Set(change)],
-            Msg::Run(command) => vec![Effect::Run(command)],
+            Msg::Word(msg) => self.on_word(msg),
+            Msg::Mode(msg) => self.on_mode(msg),
+            Msg::Service(msg) => self.on_service(msg),
+            Msg::Confirm(confirm) => {
+                self.open_sheet(Sheet::Confirm(confirm));
+                Vec::new()
+            }
+            Msg::Edit(edit) => {
+                if self.sheet.is_some() {
+                    self.save(edit)
+                } else {
+                    vec![Effect::Edit(edit)]
+                }
+            }
+            Msg::Edited(Ok(())) => {
+                self.saved();
+                vec![
+                    Effect::Ask(WindowCommand::Refresh),
+                    Effect::LoadWords,
+                    Effect::LoadLists,
+                ]
+            }
+            Msg::Edited(Err(why)) => {
+                self.not_saved(why);
+                Vec::new()
+            }
+
+            Msg::Ask(command) => vec![Effect::Ask(command)],
             Msg::Browse(page) => vec![Effect::Browse(page)],
             Msg::Failed(why) => {
                 self.failure = Some(Notice::new(why));
@@ -376,8 +559,23 @@ impl Model {
         }
     }
 
+    /// Closes the sheet that waited for this. An edit from the page leaves an open one alone.
+    fn saved(&mut self) {
+        if std::mem::take(&mut self.saving) {
+            self.sheet = None;
+        }
+    }
+
+    fn not_saved(&mut self, why: String) {
+        if std::mem::take(&mut self.saving) {
+            self.problem = Some(why);
+        } else {
+            self.failure = Some(Notice::new(why));
+        }
+    }
+
     fn remember(&mut self) -> Vec<Effect> {
-        let Some(fix) = &self.fix else {
+        let Some(Sheet::Fix(fix)) = &self.sheet else {
             return Vec::new();
         };
         if !fix.is_complete() {
@@ -388,18 +586,23 @@ impl Model {
             .entry(&fix.id)
             .filter(|entry| entry.final_text.contains(heard))
             .map(|entry| entry.final_text.replacen(heard, meant, 1));
+        let id = fix.id.clone();
         match edited {
-            Some(edited) => vec![Effect::Learn {
-                id: fix.id.clone(),
-                edited,
-            }],
+            Some(edited) => {
+                self.saving = true;
+                vec![Effect::Learn { id, edited }]
+            }
             None => {
-                if let Some(fix) = &mut self.fix {
-                    fix.problem = Some(HISTORY_FIX_NOT_FOUND.to_owned());
-                }
+                self.problem = Some(HISTORY_FIX_NOT_FOUND.to_owned());
                 Vec::new()
             }
         }
+    }
+}
+
+impl Msg {
+    pub fn set(change: SettingChange) -> Self {
+        Self::Ask(WindowCommand::Set(change))
     }
 }
 

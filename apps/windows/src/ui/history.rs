@@ -1,11 +1,11 @@
 //! History: the dictations by day, and the sheet of "Fix a word".
 
 use super::canvas::Type;
-use super::frame::{Clock, notices};
+use super::frame::{Clock, SHEET_SCROLL, notices, problem};
 use super::icons::Icon;
 use super::kit::{
-    self, Kind, button, empty_page, field, group, icon, more_button, page, paragraph, picture,
-    text, words,
+    self, Kind, button, empty_page, field, group, icon, labelled, more_button, page, paragraph,
+    picture, sheet_buttons, text, words,
 };
 use super::model::{
     Fix, HEARD_FIELD, MEANT_FIELD, Model, Msg, PAGE_SCROLL, Past, SEARCH_FIELD, SettingsTab,
@@ -45,13 +45,8 @@ pub fn view(model: &Model, clock: &dyn Clock) -> Node {
         );
     }
     let search = has_field.then(|| {
-        let search = Field {
-            id: SEARCH_FIELD,
-            name: HISTORY_SEARCH,
-            value: model.search.clone(),
-            placeholder: SEARCH,
-        };
-        field(Some(Icon::Search), search).width(Len::Px(layout::SEARCH))
+        let search = Field::new(SEARCH_FIELD, HISTORY_SEARCH, &model.search).placeholder(SEARCH);
+        field(Some(Icon::Search), search).width(Len::UpTo(layout::SEARCH))
     });
     page(PAGE_HISTORY, search, PAGE_SCROLL, body)
 }
@@ -293,42 +288,25 @@ fn menu(model: &Model, entry: &HistoryEntry) -> Vec<MenuLine> {
 }
 
 /// "Fix a word", over the page.
-pub fn sheet(model: &Model) -> Option<Node> {
-    let fix = model.fix.as_ref()?;
-    let Fix { heard, meant, .. } = fix;
-    let labelled = |id, name, value: &String| {
-        let shown = Field {
-            id,
-            name,
-            value: value.clone(),
-            placeholder: "",
-        };
-        Node::column(vec![
-            words(name, Type::Control, colors::SECONDARY),
-            field(None, shown),
-        ])
+pub fn fix_sheet(model: &Model, fix: &Fix) -> Node {
+    let about = paragraph(HISTORY_FIX_ABOUT, Type::Help, colors::MUTED)
         .fill()
-        .gap(space::TIGHT)
-    };
-    let (about, ink) = match &fix.problem {
-        Some(problem) => (problem.as_str(), colors::WARNING),
-        None => (HISTORY_FIX_ABOUT, colors::MUTED),
-    };
-    Some(kit::sheet(
+        .says(Says::new(Role::Words, HISTORY_FIX_ABOUT));
+    kit::sheet(
         HISTORY_FIX,
-        "sheet",
+        SHEET_SCROLL,
         vec![
-            labelled(HEARD_FIELD, HISTORY_FIX_HEARD, heard),
-            labelled(MEANT_FIELD, HISTORY_FIX_MEANT, meant),
-            paragraph(about, Type::Help, ink).says(Says::new(Role::Words, about)),
-            Node::row(vec![
-                Node::space(Len::Fill, Len::Fit),
-                button("cancel", Kind::Other, None, CANCEL, Msg::CloseSheet),
-                button("remember", Kind::Main, None, REMEMBER, Msg::Remember)
-                    .enabled(fix.is_complete()),
-            ])
-            .fill()
-            .gap(space::SMALL),
+            labelled(Field::new(HEARD_FIELD, HISTORY_FIX_HEARD, &fix.heard)),
+            labelled(Field::new(MEANT_FIELD, HISTORY_FIX_MEANT, &fix.meant)),
+            problem(model).unwrap_or(about),
+            sheet_buttons(
+                None,
+                vec![
+                    button("cancel", Kind::Other, None, CANCEL, Msg::CloseSheet),
+                    button("remember", Kind::Main, None, REMEMBER, Msg::Remember)
+                        .enabled(fix.is_complete() && !model.saving),
+                ],
+            ),
         ],
-    ))
+    )
 }

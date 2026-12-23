@@ -1,13 +1,11 @@
 use crate::Theme;
-use crate::first_run::problem_line;
 use crate::model_setup::{ModelRole, ModelState, ModelStates, Problem};
-use crate::recent::{RECENT_COUNT, escape_mnemonics};
-use crate::settings_menu::{MAX_MENU_MODES, MAX_SETTING_CHANGES, MODE_SUBMENU_LABEL, MenuSettings};
+use crate::recent::RECENT_COUNT;
+use crate::settings_menu::{MAX_MENU_MODES, MODE_SUBMENU_LABEL, MenuSettings};
 use inflect_core::copy::{
-    MODEL_CANCEL_DOWNLOAD, MODEL_NOT_CHOSEN, MODEL_REWRITE_CHECKING, MODEL_REWRITE_CONNECTING,
-    MODEL_REWRITE_QUEUED, MODEL_SPEECH_CHECKING, MODEL_SPEECH_CONNECTING, MODEL_SPEECH_QUEUED,
-    STATUS_NO_SPEECH_MODEL, STATUS_READY, model_rewrite_download, model_rewrite_downloading,
-    model_speech_download, model_speech_download_again, model_speech_downloading,
+    MODEL_NOT_CHOSEN, MODEL_REWRITE_CHECKING, MODEL_REWRITE_CONNECTING, MODEL_REWRITE_QUEUED,
+    MODEL_SPEECH_CHECKING, MODEL_SPEECH_CONNECTING, MODEL_SPEECH_QUEUED, STATUS_NO_SPEECH_MODEL,
+    STATUS_READY, model_rewrite_downloading, model_speech_downloading,
 };
 use inflect_core::{EngineStatus, HotkeyBinding, Modifier, PermissionKind};
 use inflect_platform::windows::permissions_logic::MicrophoneSwitch;
@@ -255,17 +253,7 @@ pub const fn decide_post_menu_focus(
     if !host_still_foreground {
         return PostMenuFocusAction::None;
     }
-    if matches!(
-        chosen,
-        Some(
-            TrayCommand::Quit
-                | TrayCommand::OpenLogFolder
-                | TrayCommand::OpenReleases
-                // This one is followed by a dialog.
-                | TrayCommand::DownloadModel(ModelRole::Rewrite)
-                | TrayCommand::OpenMicrophoneSettings
-        )
-    ) {
+    if matches!(chosen, Some(TrayCommand::Quit | TrayCommand::OpenReleases)) {
         return PostMenuFocusAction::None;
     }
     if matches!(source, TrayTriggerSource::Keyboard) && chosen.is_none() {
@@ -413,16 +401,9 @@ pub enum TrayCommand {
     Resume,
     /// Select the mode at this place in the mode list the menu was built from.
     SelectMode(usize),
-    /// Make the change at this place in the changes the Settings submenu was built with.
-    ChangeSetting(usize),
     CheckForUpdates,
     RestartToUpdate,
     OpenReleases,
-    OpenLogFolder,
-    /// Start the download of this model.
-    DownloadModel(ModelRole),
-    CancelDownload(ModelRole),
-    OpenMicrophoneSettings,
     OpenWindow,
     Quit,
     /// Copy the words of the recent dictation at this place in the list the menu was built from.
@@ -433,25 +414,17 @@ pub enum TrayCommand {
 /// No command has it, so choosing one does nothing.
 pub const IDM_STATUS: usize = 1001;
 const IDM_PAUSE: usize = 1002;
-const IDM_OPEN_LOG_FOLDER: usize = 1003;
 const IDM_QUIT: usize = 1004;
 const IDM_STOP_DICTATION: usize = 1005;
 const IDM_RESUME: usize = 1006;
 const IDM_CHECK_FOR_UPDATES: usize = 1007;
 const IDM_RESTART_TO_UPDATE: usize = 1008;
 const IDM_OPEN_RELEASES: usize = 1009;
-const IDM_DOWNLOAD_SPEECH: usize = 1010;
-const IDM_DOWNLOAD_REWRITE: usize = 1011;
-const IDM_CANCEL_SPEECH: usize = 1012;
-const IDM_CANCEL_REWRITE: usize = 1013;
-const IDM_MICROPHONE_SETTINGS: usize = 1014;
 const IDM_OPEN_WINDOW: usize = 1015;
 /// The newest recent dictation's id. The next places in the list take the ids after it.
 const IDM_COPY_DICTATION_FIRST: usize = 1101;
 /// The first mode item's id. Subsequent modes take the ids after it, up to `MAX_MENU_MODES`.
 const IDM_SELECT_MODE_FIRST: usize = 1201;
-/// The first choice in the Settings submenu, up to `MAX_SETTING_CHANGES`.
-const IDM_CHANGE_SETTING_FIRST: usize = 2001;
 
 /// The Win32 menu item id that stands for `command`.
 pub fn tray_menu_id(command: TrayCommand) -> usize {
@@ -460,16 +433,9 @@ pub fn tray_menu_id(command: TrayCommand) -> usize {
         TrayCommand::Pause => IDM_PAUSE,
         TrayCommand::Resume => IDM_RESUME,
         TrayCommand::SelectMode(slot) => IDM_SELECT_MODE_FIRST + slot,
-        TrayCommand::ChangeSetting(slot) => IDM_CHANGE_SETTING_FIRST + slot,
         TrayCommand::CheckForUpdates => IDM_CHECK_FOR_UPDATES,
         TrayCommand::RestartToUpdate => IDM_RESTART_TO_UPDATE,
         TrayCommand::OpenReleases => IDM_OPEN_RELEASES,
-        TrayCommand::OpenLogFolder => IDM_OPEN_LOG_FOLDER,
-        TrayCommand::DownloadModel(ModelRole::Speech) => IDM_DOWNLOAD_SPEECH,
-        TrayCommand::DownloadModel(ModelRole::Rewrite) => IDM_DOWNLOAD_REWRITE,
-        TrayCommand::CancelDownload(ModelRole::Speech) => IDM_CANCEL_SPEECH,
-        TrayCommand::CancelDownload(ModelRole::Rewrite) => IDM_CANCEL_REWRITE,
-        TrayCommand::OpenMicrophoneSettings => IDM_MICROPHONE_SETTINGS,
         TrayCommand::OpenWindow => IDM_OPEN_WINDOW,
         TrayCommand::Quit => IDM_QUIT,
         TrayCommand::CopyDictation(slot) => IDM_COPY_DICTATION_FIRST + slot,
@@ -486,12 +452,6 @@ pub fn tray_menu_command(id: usize) -> Option<TrayCommand> {
         IDM_CHECK_FOR_UPDATES => Some(TrayCommand::CheckForUpdates),
         IDM_RESTART_TO_UPDATE => Some(TrayCommand::RestartToUpdate),
         IDM_OPEN_RELEASES => Some(TrayCommand::OpenReleases),
-        IDM_OPEN_LOG_FOLDER => Some(TrayCommand::OpenLogFolder),
-        IDM_DOWNLOAD_SPEECH => Some(TrayCommand::DownloadModel(ModelRole::Speech)),
-        IDM_DOWNLOAD_REWRITE => Some(TrayCommand::DownloadModel(ModelRole::Rewrite)),
-        IDM_CANCEL_SPEECH => Some(TrayCommand::CancelDownload(ModelRole::Speech)),
-        IDM_CANCEL_REWRITE => Some(TrayCommand::CancelDownload(ModelRole::Rewrite)),
-        IDM_MICROPHONE_SETTINGS => Some(TrayCommand::OpenMicrophoneSettings),
         IDM_OPEN_WINDOW => Some(TrayCommand::OpenWindow),
         IDM_QUIT => Some(TrayCommand::Quit),
         _ => id
@@ -502,11 +462,6 @@ pub fn tray_menu_command(id: usize) -> Option<TrayCommand> {
                 id.checked_sub(IDM_SELECT_MODE_FIRST)
                     .filter(|&slot| slot < MAX_MENU_MODES)
                     .map(TrayCommand::SelectMode)
-            })
-            .or_else(|| {
-                id.checked_sub(IDM_CHANGE_SETTING_FIRST)
-                    .filter(|&slot| slot < MAX_SETTING_CHANGES)
-                    .map(TrayCommand::ChangeSetting)
             }),
     }
 }
@@ -531,21 +486,14 @@ pub enum TrayMenuItem {
         label: &'static str,
         enabled: bool,
     },
-    /// A submenu. Its label, like that of `Check`, is escaped for Win32.
+    /// A submenu. Its label is escaped for Win32.
     Submenu {
         label: String,
         enabled: bool,
         items: Vec<TrayMenuItem>,
     },
     Radio(TrayRadioItem),
-    /// An item with a check mark. Choosing it runs `command`.
-    Check {
-        command: TrayCommand,
-        label: String,
-        checked: bool,
-        enabled: bool,
-    },
-    /// A disabled line inside the menu or a submenu.
+    /// A disabled line inside the menu.
     Note(String),
     /// An item whose text is made as the menu opens, such as a recent dictation. `text` is as
     /// Win32 takes it: every `&` doubled, and a tab before what the menu aligns right.
@@ -565,7 +513,6 @@ pub enum TrayConfirmation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrayStatusContext {
     pub engine_available: bool,
-    pub logs_available: bool,
     pub starting: bool,
     pub paused: bool,
     pub hotkey_armed: bool,
@@ -709,73 +656,30 @@ pub fn mic_is_off(ctx: &TrayStatusContext) -> bool {
     }
 }
 
-/// How far the download of a model is. `None` when none runs or waits.
+/// How far the download of a model that Onset looks after is. `None` when none runs or waits.
 pub fn model_progress(role: ModelRole, state: ModelState) -> Option<String> {
-    let speech = role == ModelRole::Speech;
-    match state {
-        ModelState::Downloading(Some(percent)) if speech => Some(model_speech_downloading(percent)),
-        ModelState::Downloading(Some(percent)) => Some(model_rewrite_downloading(percent)),
-        ModelState::Downloading(None) if speech => Some(MODEL_SPEECH_CONNECTING.to_owned()),
-        ModelState::Downloading(None) => Some(MODEL_REWRITE_CONNECTING.to_owned()),
-        ModelState::Checking if speech => Some(MODEL_SPEECH_CHECKING.to_owned()),
-        ModelState::Checking => Some(MODEL_REWRITE_CHECKING.to_owned()),
-        ModelState::Queued if speech => Some(MODEL_SPEECH_QUEUED.to_owned()),
-        ModelState::Queued => Some(MODEL_REWRITE_QUEUED.to_owned()),
-        _ => None,
-    }
-}
-
-/// The items that get a model, or stop getting it. `enabled` is `false` during a dictation. The
-/// caller says how far a running download is.
-pub fn model_items(role: ModelRole, models: &ModelStates, enabled: bool) -> Vec<TrayMenuItem> {
-    let (state, label) = match (role, models.speech) {
-        (ModelRole::Speech, state @ ModelState::Missing(Some(Problem::DoesNotLoad))) => {
-            (state, model_speech_download_again(models.speech_bytes))
-        }
-        (ModelRole::Speech, state) => (state, model_speech_download(models.speech_bytes)),
-        (ModelRole::Rewrite, _) => (models.rewrite, model_rewrite_download(models.rewrite_bytes)),
+    let (connecting, checking, queued, downloading): (_, _, _, fn(u8) -> String) = match role {
+        ModelRole::Speech => (
+            MODEL_SPEECH_CONNECTING,
+            MODEL_SPEECH_CHECKING,
+            MODEL_SPEECH_QUEUED,
+            model_speech_downloading,
+        ),
+        ModelRole::Rewrite => (
+            MODEL_REWRITE_CONNECTING,
+            MODEL_REWRITE_CHECKING,
+            MODEL_REWRITE_QUEUED,
+            model_rewrite_downloading,
+        ),
+        ModelRole::Other(_) => return None,
     };
     match state {
-        ModelState::Missing(problem) => problem
-            .map(|problem| TrayMenuItem::Note(escape_mnemonics(&problem_line(problem))))
-            .into_iter()
-            .chain([TrayMenuItem::Entry {
-                command: TrayCommand::DownloadModel(role),
-                text: escape_mnemonics(&label),
-                // One asked for while the other one comes waits for it.
-                enabled,
-            }])
-            .collect(),
-        ModelState::Downloading(_) | ModelState::Checking | ModelState::Queued => {
-            vec![TrayMenuItem::Entry {
-                command: TrayCommand::CancelDownload(role),
-                text: MODEL_CANCEL_DOWNLOAD.to_owned(),
-                enabled: true,
-            }]
-        }
-        ModelState::Unknown | ModelState::Installed | ModelState::NotChosen => Vec::new(),
+        ModelState::Downloading(Some(percent)) => Some(downloading(percent)),
+        ModelState::Downloading(None) => Some(connecting.to_owned()),
+        ModelState::Checking => Some(checking.to_owned()),
+        ModelState::Queued => Some(queued.to_owned()),
+        _ => None,
     }
-}
-
-/// What to do about a first dictation that cannot work yet, right under the status line.
-fn attention_items(ctx: &TrayStatusContext) -> Vec<TrayMenuItem> {
-    if !ctx.engine_available {
-        return Vec::new();
-    }
-    let mut items = Vec::new();
-    if mic_is_off(ctx) {
-        items.push(TrayMenuItem::Note(
-            microphone_advice(ctx.mic_switch).to_owned(),
-        ));
-        items.push(TrayMenuItem::Entry {
-            command: TrayCommand::OpenMicrophoneSettings,
-            text: OPEN_MICROPHONE_SETTINGS.to_owned(),
-            enabled: true,
-        });
-    }
-    let enabled = !ctx.session_in_progress && !ctx.installing;
-    items.extend(model_items(ModelRole::Speech, &ctx.models, enabled));
-    items
 }
 
 pub fn tray_tooltip(status_label: &str) -> String {
@@ -817,9 +721,8 @@ pub fn build_tray_menu(ctx: &TrayStatusContext) -> Vec<TrayMenuItem> {
             })
         })
         .collect();
-    let mut items = Vec::with_capacity(if recording_live { 9 } else { 8 });
+    let mut items = Vec::with_capacity(8);
     items.push(TrayMenuItem::Status(status));
-    items.extend(attention_items(ctx));
     items.push(TrayMenuItem::Separator);
     if recording_live {
         items.push(TrayMenuItem::Action {
@@ -838,11 +741,6 @@ pub fn build_tray_menu(ctx: &TrayStatusContext) -> Vec<TrayMenuItem> {
         enabled: settings_editable && !mode_items.is_empty(),
         items: mode_items,
     });
-    items.push(TrayMenuItem::Action {
-        command: TrayCommand::OpenLogFolder,
-        label: "Open log folder",
-        enabled: ctx.logs_available,
-    });
     items.push(TrayMenuItem::Separator);
     items.push(TrayMenuItem::Action {
         command: TrayCommand::OpenWindow,
@@ -857,39 +755,27 @@ pub fn build_tray_menu(ctx: &TrayStatusContext) -> Vec<TrayMenuItem> {
     items
 }
 
-/// `menu` with the parts read as it opens: the recent dictations under the status line, set off
-/// from the actions below, and `settings`, the Settings submenu and what there is to say about
-/// updates, under Mode, above "Open log folder".
+/// `menu` with the parts read as it opens: the recent dictations under the status line, and
+/// `updates` above "Open Onset", each set off by a line.
 pub fn tray_menu_as_it_opens(
     menu: &[TrayMenuItem],
     recent: Vec<TrayMenuItem>,
-    settings: Vec<TrayMenuItem>,
+    updates: Vec<TrayMenuItem>,
 ) -> Vec<TrayMenuItem> {
-    let under_status = menu
-        .iter()
-        .position(|item| matches!(item, TrayMenuItem::Separator))
-        .map_or(menu.len(), |separator| separator + 1);
-    let log_folder = menu
-        .iter()
-        .position(|item| {
-            matches!(
-                item,
-                TrayMenuItem::Action {
-                    command: TrayCommand::OpenLogFolder,
-                    ..
-                }
-            )
-        })
-        .unwrap_or(menu.len());
-    let mut items = Vec::with_capacity(menu.len() + recent.len() + settings.len() + 1);
-    items.extend_from_slice(&menu[..under_status]);
+    let is_line = |item: &TrayMenuItem| *item == TrayMenuItem::Separator;
+    let under_status = menu.iter().position(is_line).unwrap_or(menu.len());
+    let above_open = menu.iter().rposition(is_line).unwrap_or(menu.len());
+    let mut items = menu[..under_status].to_vec();
     if !recent.is_empty() {
-        items.extend(recent);
         items.push(TrayMenuItem::Separator);
+        items.extend(recent);
     }
-    items.extend_from_slice(&menu[under_status..log_folder]);
-    items.extend(settings);
-    items.extend_from_slice(&menu[log_folder..]);
+    items.extend_from_slice(&menu[under_status..above_open]);
+    if !updates.is_empty() {
+        items.push(TrayMenuItem::Separator);
+        items.extend(updates);
+    }
+    items.extend_from_slice(&menu[above_open..]);
     items
 }
 
@@ -1102,7 +988,6 @@ mod tests {
     fn base_ctx() -> TrayStatusContext {
         TrayStatusContext {
             engine_available: true,
-            logs_available: true,
             starting: false,
             paused: false,
             hotkey_armed: true,
@@ -1154,8 +1039,8 @@ mod tests {
     // 17. Choosing the item writes anything but REG_SZ "<full path>" with the quotes, writes when
     //     it should delete, reports a value that was already gone as a failure, or stays silent
     //     when the write or delete fails or when Windows will still not start Onset.
-    // 18. The Settings submenu is missing from an opened menu, or is not between Mode and
-    //     "Open log folder".
+    // 18. What there is to say about updates is missing from an opened menu, or is not above
+    //     "Open Onset".
     // 19. A recent dictation's menu id is another item's, the status line's, or zero (which
     //     means nothing was chosen); an id maps back to another command; or an id past the
     //     listed dictations copies one.
@@ -1171,18 +1056,11 @@ mod tests {
             TrayCommand::CheckForUpdates,
             TrayCommand::RestartToUpdate,
             TrayCommand::OpenReleases,
-            TrayCommand::OpenLogFolder,
-            TrayCommand::DownloadModel(ModelRole::Speech),
-            TrayCommand::DownloadModel(ModelRole::Rewrite),
-            TrayCommand::CancelDownload(ModelRole::Speech),
-            TrayCommand::CancelDownload(ModelRole::Rewrite),
-            TrayCommand::OpenMicrophoneSettings,
             TrayCommand::OpenWindow,
             TrayCommand::Quit,
         ];
         commands.extend((0..RECENT_COUNT).map(TrayCommand::CopyDictation));
         commands.extend((0..MAX_MENU_MODES).map(TrayCommand::SelectMode));
-        commands.extend((0..MAX_SETTING_CHANGES).map(TrayCommand::ChangeSetting));
         let ids: Vec<usize> = commands
             .iter()
             .map(|&command| tray_menu_id(command))
@@ -1205,8 +1083,6 @@ mod tests {
         assert_eq!(tray_menu_command(last_recent + 1), None);
         let last_mode = tray_menu_id(TrayCommand::SelectMode(MAX_MENU_MODES - 1));
         assert_eq!(tray_menu_command(last_mode + 1), None);
-        let last_change = tray_menu_id(TrayCommand::ChangeSetting(MAX_SETTING_CHANGES - 1));
-        assert_eq!(tray_menu_command(last_change + 1), None);
     }
 
     fn mode_item(slot: usize, text: &str, selected: bool, enabled: bool) -> TrayMenuItem {
@@ -1269,16 +1145,19 @@ mod tests {
             assert!(!settings_editable(&ctx));
         }
 
-        for cmd in [TrayCommand::SelectMode(0), TrayCommand::ChangeSetting(0)] {
-            assert_eq!(
-                decide_post_menu_focus(TrayTriggerSource::Pointer, Some(cmd), true, true),
-                PostMenuFocusAction::RestorePrevious
-            );
-        }
+        assert_eq!(
+            decide_post_menu_focus(
+                TrayTriggerSource::Pointer,
+                Some(TrayCommand::SelectMode(0)),
+                true,
+                true
+            ),
+            PostMenuFocusAction::RestorePrevious
+        );
     }
 
     #[test]
-    fn an_opened_menu_has_the_recent_part_under_the_status_line_and_settings_under_mode() {
+    fn an_opened_menu_has_the_recent_part_under_the_status_line_and_updates_above_open_onset() {
         let recent = vec![
             TrayMenuItem::Entry {
                 command: TrayCommand::CopyDictation(0),
@@ -1287,10 +1166,10 @@ mod tests {
             },
             TrayMenuItem::Note("Your first dictation will appear here.".to_owned()),
         ];
-        let settings = vec![TrayMenuItem::Submenu {
-            label: "Settings".to_owned(),
+        let updates = vec![TrayMenuItem::Action {
+            command: TrayCommand::CheckForUpdates,
+            label: "Check for updates",
             enabled: true,
-            items: Vec::new(),
         }];
         let recording = TrayStatusContext {
             engine_status: Some(EngineStatus::Recording {
@@ -1300,34 +1179,32 @@ mod tests {
         };
         let broken = TrayStatusContext {
             engine_available: false,
-            logs_available: false,
             startup_error: Some("settings.json is corrupt".to_owned()),
             ..base_ctx()
         };
         for ctx in [base_ctx(), recording, broken] {
             let menu = build_tray_menu(&ctx);
-            let items = tray_menu_as_it_opens(&menu, recent.clone(), settings.clone());
-            assert_eq!(items[..2], menu[..2], "status line, then a separator");
-            assert_eq!(items[2..4], recent[..]);
-            assert_eq!(items[4], TrayMenuItem::Separator);
-            let at = items
-                .iter()
-                .position(|item| *item == settings[0])
-                .expect("Settings is in every opened menu");
+            let items = tray_menu_as_it_opens(&menu, recent.clone(), updates.clone());
+            let line = [TrayMenuItem::Separator];
+            let above_open = menu.len() - 3;
+            let expected = [
+                &menu[..1],
+                &line,
+                &recent[..],
+                &menu[1..above_open],
+                &line,
+                &updates[..],
+                &menu[above_open..],
+            ]
+            .concat();
+            assert_eq!(items, expected);
             assert!(matches!(
-                &items[at - 1],
-                TrayMenuItem::Submenu { label, .. } if label == "Mode"
-            ));
-            assert!(matches!(
-                items[at + 1],
+                items[items.len() - 2],
                 TrayMenuItem::Action {
-                    command: TrayCommand::OpenLogFolder,
+                    command: TrayCommand::OpenWindow,
                     ..
                 }
             ));
-            let mut rest = items[5..].to_vec();
-            rest.remove(at - 5);
-            assert_eq!(rest, menu[2..], "every other item keeps its place");
             assert_eq!(tray_menu_as_it_opens(&menu, Vec::new(), Vec::new()), menu);
         }
     }
@@ -1522,11 +1399,11 @@ mod tests {
             decide_post_menu_focus(TrayTriggerSource::Keyboard, None, false, true),
             PostMenuFocusAction::None
         );
-        // Quit and OpenLogFolder do not restore previous foreground.
+        // Quit and a browser that opens do not restore previous foreground.
         assert_eq!(
             decide_post_menu_focus(
                 TrayTriggerSource::Pointer,
-                Some(TrayCommand::OpenLogFolder),
+                Some(TrayCommand::OpenReleases),
                 true,
                 true,
             ),
@@ -1622,11 +1499,6 @@ mod tests {
                     enabled: true,
                 },
                 mode_submenu(1, true),
-                TrayMenuItem::Action {
-                    command: TrayCommand::OpenLogFolder,
-                    label: "Open log folder",
-                    enabled: true,
-                },
                 TrayMenuItem::Separator,
                 TrayMenuItem::Action {
                     command: TrayCommand::OpenWindow,
@@ -1677,7 +1549,6 @@ mod tests {
         // When engine itself failed to initialize, Pause is disabled, Quit stays enabled.
         let broken = build_tray_snapshot(&TrayStatusContext {
             engine_available: false,
-            logs_available: false,
             hotkey_armed: false,
             startup_error: Some("settings.json is corrupt.\nCheck disk.".to_owned()),
             ..base_ctx()
@@ -1686,11 +1557,6 @@ mod tests {
         assert!(broken.menu.contains(&TrayMenuItem::Action {
             command: TrayCommand::Pause,
             label: "Pause Onset",
-            enabled: false,
-        }));
-        assert!(broken.menu.contains(&TrayMenuItem::Action {
-            command: TrayCommand::OpenLogFolder,
-            label: "Open log folder",
             enabled: false,
         }));
         assert!(broken.menu.contains(&TrayMenuItem::Action {

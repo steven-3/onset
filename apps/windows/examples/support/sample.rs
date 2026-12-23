@@ -1,9 +1,11 @@
 //! A window with invented words in it, for pictures.
 
 use inflect_core::{
-    AppContext, HistoryEntry, HistoryId, HistoryStatus, HotkeyBinding, ModeId, ModelId, Modifier,
-    NotPastedReason, Rewrite, RewriteOutcome, Settings, Timings,
+    AppContext, HistoryEntry, HistoryId, HistoryStatus, HotkeyBinding, Mode, ModeId, ModeKind,
+    ModelId, Modifier, NotPastedReason, PolishBackend, Rewrite, RewriteOutcome, Settings, Timings,
+    VocabEntry, VocabId, VocabSource,
 };
+use inflect_windows::model_setup::{ModelState, ModelStates};
 use inflect_windows::settings_menu::{ListChoice, MenuLists};
 use inflect_windows::ui::Clock;
 use inflect_windows::ui::canvas::Picture;
@@ -63,11 +65,19 @@ fn entry(at: u64, app: (&str, &str), mode: ModeId, words: &str) -> HistoryEntry 
 }
 
 pub fn sample_model() -> Model {
-    let settings = Settings {
+    let mut settings = Settings {
         // The one Windows starts with. The default is that of the system these are drawn on.
         hotkey: HotkeyBinding::modifier_only(Modifier::RightControl),
         ..Settings::default()
     };
+    settings.modes.push(Mode {
+        id: ModeId::new("meeting"),
+        name: "Meeting notes".to_owned(),
+        kind: ModeKind::Custom {
+            instructions: "List the decisions and owners.".to_owned(),
+        },
+        polish: PolishBackend::Rules,
+    });
     let host = HostState {
         status: "Ready".to_owned(),
         tone: Tone::Ready,
@@ -78,6 +88,11 @@ pub fn sample_model() -> Model {
         dictating: false,
         start_at_sign_in: true,
         update: UpdateState::UpToDate,
+        models: ModelStates {
+            speech: ModelState::Installed,
+            rewrite: ModelState::Installed,
+            ..ModelStates::default()
+        },
     };
     let mut model = Model::new(host);
     let at = |days_ago: u64, hour: u64, minute: u64| {
@@ -149,6 +164,35 @@ pub fn sample_model() -> Model {
             .app_icons
             .insert(app.0.to_owned(), Some(plain_icon(color)));
     }
+    model.words = [
+        ("NoteSector", &["note secret", "note sektor"][..], true),
+        ("Hugging Face", &["hugging phase"], false),
+        ("Dayna", &["Dana", "Donna"], true),
+        ("Kubernetes", &[], false),
+    ]
+    .into_iter()
+    .map(|(term, heard, learned)| VocabEntry {
+        id: VocabId::new(term),
+        term: term.to_owned(),
+        heard_as: heard.iter().map(|it| (*it).to_owned()).collect(),
+        source: if learned {
+            VocabSource::Learned
+        } else {
+            VocabSource::Manual
+        },
+        enabled: true,
+        hits: 0,
+    })
+    .collect();
+    model.words_read = Past::Read;
+    model.installed = Some(
+        model
+            .catalog
+            .iter()
+            .filter(|it| it.recommended)
+            .cloned()
+            .collect(),
+    );
     model
 }
 

@@ -279,8 +279,8 @@ impl Canvas for PictureCanvas {
         self.transform = Transform::from_scale(self.scale, self.scale);
     }
 
-    fn field(&mut self, rect: Rect, words: &str, color: Color) {
-        self.write(rect, words, Type::Help, Some(1), color);
+    fn field(&mut self, rect: Rect, words: &str, lines: Option<u32>, color: Color) {
+        self.write(rect, words, Type::Help, lines, color);
     }
 }
 

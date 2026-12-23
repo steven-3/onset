@@ -3,7 +3,9 @@
 use super::canvas::{Ink, Picture, Type};
 use super::icons::Icon;
 use super::model::Msg;
-use super::node::{Act, Align, Content, Field, Len, MenuLine, Node, Pad, Paper, Role, Says};
+use super::node::{
+    Act, Align, Content, Field, FieldKind, Len, MenuLine, Node, Pad, Paper, Role, Says,
+};
 use inflect_core::tokens::{colors, layout, space};
 
 pub fn words(words: impl Into<String>, role: Type, ink: Ink) -> Node {
@@ -43,6 +45,8 @@ pub enum Kind {
     Main,
     Other,
     Quiet,
+    /// Quiet, for something that cannot be undone.
+    Danger,
 }
 
 /// A button with a word, and a symbol before it when there is one.
@@ -57,6 +61,7 @@ pub fn button(
         Kind::Main => (Paper::Main, colors::ON_ACTION),
         Kind::Other => (Paper::Other, colors::TEXT),
         Kind::Quiet => (Paper::Quiet, colors::SECONDARY),
+        Kind::Danger => (Paper::Quiet, colors::DANGER),
     };
     let mut inside: Vec<Node> = symbol.map(|it| icon(it, ink)).into_iter().collect();
     inside.push(words(label, Type::Control, ink));
@@ -75,16 +80,72 @@ fn pressable(id: impl Into<String>, paper: Paper, inside: Vec<Node>) -> Node {
         .min_height(layout::CONTROL)
 }
 
-/// A quiet button that is only a symbol and opens a menu. `name` is read out.
-pub fn more_button(id: impl Into<String>, name: &str, menu: Vec<MenuLine>) -> Node {
+/// The box of a quiet button that is only a symbol.
+fn symbol_button(id: impl Into<String>, symbol: Icon) -> Node {
     let side = Len::Px(layout::CONTROL);
-    Node::over(vec![icon(Icon::More, colors::SECONDARY)])
+    Node::over(vec![icon(symbol, colors::SECONDARY)])
         .id(id)
         .width(side)
         .height(side)
         .paper(Paper::Quiet)
+}
+
+/// A quiet button that opens a menu. `name` is read out.
+pub fn more_button(id: impl Into<String>, name: &str, menu: Vec<MenuLine>) -> Node {
+    symbol_button(id, Icon::More)
         .act(Act::Menu(menu))
         .says(Says::new(Role::MenuButton, name))
+}
+
+/// A symbol that shows while the pointer is at its row. `name` is read out.
+pub fn row_button(id: impl Into<String>, symbol: Icon, name: &str, msg: Msg) -> Node {
+    symbol_button(id, symbol)
+        .act(Act::Do(msg))
+        .says(Says::new(Role::Button, name))
+        .shy()
+}
+
+/// Words that go somewhere.
+pub fn link(id: impl Into<String>, label: &str, msg: Msg) -> Node {
+    words(label, Type::Control, colors::LINK)
+        .id(id)
+        .act(Act::Do(msg))
+        .says(Says::new(Role::Button, label))
+}
+
+/// One word beside a name.
+pub fn badge(word: &str) -> Node {
+    Node::row(vec![words(word, Type::Control, colors::SECONDARY)])
+        .paper(Paper::Badge)
+        .pad(space::SMALL, 0.0)
+        .min_height(layout::BADGE)
+        .says(Says::new(Role::Words, word))
+}
+
+/// How much of something is here. `None` while nobody knows.
+pub fn progress(name: &str, percent: Option<u8>) -> Node {
+    let mut says = Says::new(Role::Progress, name);
+    if let Some(percent) = percent {
+        says = says.value(percent.to_string());
+    }
+    Node::space(Len::Fill, Len::Px(layout::PROGRESS))
+        .paper(Paper::Progress(percent))
+        .says(says)
+}
+
+/// A row that says what something is and what can be done with it.
+pub fn named_row(name: Vec<Node>, about: Node, controls: Vec<Node>) -> Node {
+    let said = Node::column(vec![Node::row(name).fill().gap(space::SMALL), about.fill()])
+        .fill()
+        .gap(space::OPTICAL);
+    let mut inside = vec![said];
+    if !controls.is_empty() {
+        inside.push(Node::row(controls).gap(space::SMALL));
+    }
+    Node::row(inside)
+        .fill()
+        .gap(space::ROW)
+        .pad(space::ROW, space::CARD)
 }
 
 /// A button that shows what is chosen and opens the menu to choose from.
@@ -147,6 +208,17 @@ pub fn segments(id: &str, name: &str, parts: Vec<(&str, Msg)>, chosen: Option<us
 /// A text field. `symbol` stands before the words. `Msg::Typed` says what was typed.
 pub fn field(symbol: Option<Icon>, field: Field) -> Node {
     let id = field.id;
+    if field.kind == FieldKind::Area {
+        let text = Node::space(Len::Fill, Len::Fit)
+            .id(id)
+            .content(Content::Field(field))
+            .min_height(layout::TEXT_AREA - 2.0 * space::SMALL);
+        return Node::column(vec![text])
+            .id(id)
+            .paper(Paper::Field)
+            .pad(space::GAP, space::SMALL)
+            .fill();
+    }
     let mut inside: Vec<Node> = symbol
         .map(|it| icon(it, colors::MUTED))
         .into_iter()
@@ -165,6 +237,16 @@ pub fn field(symbol: Option<Icon>, field: Field) -> Node {
         .fill()
 }
 
+/// A text field with its name above it.
+pub fn labelled(shown: Field) -> Node {
+    Node::column(vec![
+        words(shown.name, Type::Control, colors::SECONDARY),
+        field(None, shown),
+    ])
+    .fill()
+    .gap(space::TIGHT)
+}
+
 /// Rows of one kind, with a line between them.
 pub fn card(rows: Vec<Node>) -> Node {
     let mut inside = Vec::with_capacity(rows.len() * 2);
@@ -180,12 +262,25 @@ pub fn card(rows: Vec<Node>) -> Node {
 
 /// A card with its name above it.
 pub fn group(name: &str, rows: Vec<Node>) -> Node {
-    Node::column(vec![
+    let name = words(name, Type::Control, colors::SECONDARY).says(Says::new(Role::Heading, name));
+    under(name, rows)
+}
+
+/// A card with its name above it, and a line that explains it.
+pub fn explained_group(name: &str, about: &str, rows: Vec<Node>) -> Node {
+    let name = Node::column(vec![
         words(name, Type::Control, colors::SECONDARY).says(Says::new(Role::Heading, name)),
-        card(rows),
+        paragraph(about, Type::Help, colors::MUTED).says(Says::new(Role::Words, about)),
     ])
     .fill()
-    .gap(space::INSET)
+    .gap(space::OPTICAL);
+    under(name, rows)
+}
+
+fn under(name: Node, rows: Vec<Node>) -> Node {
+    Node::column(vec![name, card(rows)])
+        .fill()
+        .gap(space::INSET)
 }
 
 /// Label left, one control right. `help` is a line under the label.
@@ -243,14 +338,18 @@ pub fn empty_page(symbol: Icon, what: &str, how: &str, control: Option<Node>) ->
         .height(Len::Px(layout::EMPTY))
 }
 
-/// A page: its title, one control beside it, and what scrolls under them.
-pub fn page(title: &str, control: Option<Node>, scroll: &str, body: Vec<Node>) -> Node {
+/// A page: its title, the controls beside it, and what scrolls under them.
+pub fn page(
+    title: &str,
+    controls: impl IntoIterator<Item = Node>,
+    scroll: &str,
+    body: Vec<Node>,
+) -> Node {
     let mut head = vec![
-        words(title, Type::PageTitle, colors::TEXT)
-            .fill()
-            .says(Says::new(Role::Title, title)),
+        words(title, Type::PageTitle, colors::TEXT).says(Says::new(Role::Title, title)),
+        Node::space(Len::Fill, Len::Fit),
     ];
-    head.extend(control);
+    head.extend(controls);
     let column = |inside: Node, pad: Pad| {
         Node::column(vec![inside.fill().max_width(layout::PAGE_WIDTH)])
             .align(Align::Middle)
@@ -265,7 +364,7 @@ pub fn page(title: &str, control: Option<Node>, scroll: &str, body: Vec<Node>) -
     };
     Node::column(vec![
         column(
-            Node::row(head).gap(space::ROW).min_height(layout::FIELD),
+            Node::row(head).gap(space::GAP).min_height(layout::FIELD),
             side(space::SECTION, space::ROW),
         ),
         column(
@@ -283,7 +382,10 @@ pub fn page(title: &str, control: Option<Node>, scroll: &str, body: Vec<Node>) -
 
 /// A card over the page that has to be answered or closed first.
 pub fn sheet(title: &str, scroll: &str, inside: Vec<Node>) -> Node {
-    let mut all = vec![words(title, Type::Brand, colors::TEXT).says(Says::new(Role::Title, title))];
+    let title = paragraph(title, Type::SheetTitle, colors::TEXT)
+        .fill()
+        .says(Says::new(Role::Title, title));
+    let mut all = vec![title];
     all.extend(inside);
     Node::column(all)
         .id(scroll)
@@ -292,5 +394,20 @@ pub fn sheet(title: &str, scroll: &str, inside: Vec<Node>) -> Node {
         .paper(Paper::Sheet)
         .gap(space::ROW)
         .pad(space::SECTION, space::SECTION)
-        .width(Len::Px(layout::CORRECTION))
+        .width(Len::Px(layout::SHEET))
+}
+
+/// The buttons at the end of a sheet: what takes something away at the left, the rest at the right
+/// with the main one last.
+pub fn sheet_buttons(left: Option<Node>, right: Vec<Node>) -> Node {
+    // A button without a box of its own starts at the edge the words above it start at.
+    let edge = if left.is_some() { -space::GAP } else { 0.0 };
+    let mut all: Vec<Node> = left.into_iter().collect();
+    all.push(Node::space(Len::Fill, Len::Fit));
+    all.extend(right);
+    Node::row(all).fill().gap(space::SMALL).pads(Pad {
+        left: edge,
+        top: space::SMALL,
+        ..Pad::default()
+    })
 }

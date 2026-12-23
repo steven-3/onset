@@ -1,7 +1,7 @@
 """Step 6e: a person with a fresh Windows PC installs Onset and dictates.
 
 The setup program runs on an empty profile with its pages, and everything after it goes through
-Onset's own dialogs, its tray menu and the keyboard. No `inflect` command runs. Onset.exe is
+Onset's own dialogs, its window, its tray menu and the keyboard. No `inflect` command runs. Onset.exe is
 `apps/windows/examples/first-run-check.rs`: the whole app, with its models from the server below
 instead of the real address. The server sends the real model file, and Onset checks its hash.
 
@@ -247,6 +247,15 @@ def step_6e_fresh_pc(
                 time.sleep(0.1)
         probe_cmd(f"WAIT_HIDDEN #32768 {pid} 5000")
 
+    def window(page: int, name: str, what: str, press: Any) -> None:
+        """Opens Onset's window on a page, takes a screenshot, does `press` in it and closes it."""
+        window = tools.OnsetWindow(probe_cmd, onset_pid())
+        window.open(page)
+        time.sleep(1.0)
+        shot(name, what)
+        press(window)
+        window.close()
+
     def tap_and_shot(name: str, what: str) -> None:
         """Presses the shortcut for a moment, for what the bar says when no dictation can start."""
         send_key("ESC", "KEY_ESC")
@@ -368,10 +377,11 @@ def step_6e_fresh_pc(
         checks.check(dialog("the start after a No", 4.0) == "", "2: a No is not asked again at the next start")
         checks.check(server.requests == [], "2: the next start downloads nothing")
 
-        # === 3. The tray item, a quit in the middle, a lost connection, and the model ===
+        # === 3. The button on the first page, a quit in the middle, a lost connection, and the model ===
         server.plan = [(0.31, "wait"), (0.62, "close"), (1.0, "end")]
-        menu("the menu without a model", ["DOWN", "DOWN", "ENTER"], "4-menu-no-model")
-        checks.check(server.stopped_at.wait(120), "3: the tray item starts the download", f"{len(server.requests)} requests")
+        # 6 is the button of the only notice on an empty History page.
+        window(1, "4-window-no-model", "the window without a model", lambda w: w.press(6))
+        checks.check(server.stopped_at.wait(120), "3: the button in the window starts the download", f"{len(server.requests)} requests")
         time.sleep(1.5)
         menu("the menu while it downloads", [], "5-menu-downloading")
         tap_and_shot("6-key-while-downloading", "the shortcut while it downloads")
@@ -409,9 +419,9 @@ def step_6e_fresh_pc(
         checks.check(words(text) == words(expected), "4: holding the key and speaking pastes the right words", repr(text))
         checks.check(onset_pid() == first_pid, "4: in the process that asked for the model")
 
-        # === 5. Another shortcut, from the menu ===
-        # 1 Status, 2 the dictation, 3 Pause, 4 Mode, 5 Settings; Hold to talk is its first item.
-        menu("the shortcuts", ["DOWN"] * 5 + ["RIGHT", "RIGHT", "DOWN", "DOWN", "DOWN", "ENTER"], "10-menu-shortcuts")
+        # === 5. Another shortcut, from the Settings page ===
+        # 9 is "Hold to talk", under the three tabs. F8 is the fourth of its keys.
+        window(5, "10-window-settings", "the Settings page", lambda w: w.choose(9, 4))
         checks.check(wait_until(lambda: (settings().get("hotkey") or {}).get("key") == "F8", 5.0), "5: F8 is saved as the shortcut", str(settings().get("hotkey")))
         time.sleep(0.4)
         shot("11-new-shortcut", "the bar names the new shortcut")
@@ -489,16 +499,14 @@ def step_6e_fresh_pc(
         polish = re.search(r"dictation\.polished .*polish_ms=(\d+)", after)
         checks.check(polish is not None and int(polish[1]) < 200, "6: and does not wait for it", polish[0] if polish else after[-300:])
         checks.check("event=error" not in after and "dictation.failed" not in after, "6: and logs no error")
-        # The menu lists the last two dictations: 6 is Settings, and Up from its first item goes to
-        # the last.
-        menu("the rewriting model", ["DOWN"] * 6 + ["RIGHT", "UP", "ENTER"], "13-menu-rewriting-model")
-        text = dialog("the rewriting model", 10.0)
-        checks.check("1.1 GB" in text and "Professional" in text, "6: the rewriting model is offered in Settings with its size and what it adds", text[:60])
-        shot("14-rewriting-question", "the rewriting model's question")
+        # 6 removes the speech model, 7-9 download the others, 10 downloads the rewriting model.
         before = len(server.requests)
-        press(NO)
-        time.sleep(1.0)
-        checks.check(len(server.requests) == before, "6: and is not downloaded without a Yes")
+        window(4, "13-window-models", "the Models page", lambda w: time.sleep(1.0))
+        checks.check(len(server.requests) == before, "6: looking at the models downloads none")
+        window(4, "14-window-models-again", "the Models page once more", lambda w: w.press(10))
+        asked = wait_until(lambda: len(server.requests) > before, 20.0)
+        path = server.requests[-1]["path"]
+        checks.check(asked and "qwen2.5-1.5b" in path.lower(), "6: its button asks for the rewriting model", path)
 
         # === 7. Microphones ===
         quit_onset()
@@ -520,12 +528,12 @@ def step_6e_fresh_pc(
         )
         checks.check(rc == 0, "7: Windows' microphone switch is off", err)
         tap_and_shot("16-microphone-off", "the shortcut with the microphone switched off")
-        # 1 Status, 2 which switch, 3 "Open microphone settings".
-        menu("the menu with the microphone switched off", ["DOWN"] * 3 + ["ENTER"], "17-menu-microphone-off")
+        # Above the dictations are 6, the search, and 7, the button of the notice.
+        window(1, "17-window-microphone-off", "the window with the microphone switched off", lambda w: w.press(7))
         wait_until(opened.is_file, 15.0)
         checks.check(
             opened.is_file() and "ms-settings:privacy-microphone" in opened.read_text(errors="replace"),
-            "7: the tray item opens Windows' microphone page",
+            "7: the button in the window opens Windows' microphone page",
         )
         tools.run_cmd(["wine", "reg", "delete", tools.MIC_NONPACKAGED_REG_KEY, "/v", "Value", "/f"], env=env, timeout=30.0)
         menu("the menu after the switch is on again", [], "18-menu-microphone-on")

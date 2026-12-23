@@ -9,11 +9,19 @@ pub enum Icon {
     /// The state in the sidebar.
     Dot,
     History,
+    Modes,
+    Vocabulary,
+    Models,
     Settings,
     Search,
     Copy,
     Check,
     Pencil,
+    Plus,
+    /// Tries a mode.
+    Play,
+    Download,
+    Trash,
     Lines,
     More,
     /// A button that opens a menu.
@@ -56,6 +64,22 @@ impl Icon {
                 p.line(&[(2.2, 2.6), (2.6, 5.6), (5.6, 5.3)]);
                 p.line(&[(8.4, 4.8), (8.4, 8.2), (10.8, 9.6)]);
             }
+            Self::Modes => {
+                p.line(&[(1.9, 4.7), (8.3, 4.7)]);
+                p.circle(10.2, 4.7, 1.8);
+                p.line(&[(12.1, 4.7), (14.1, 4.7)]);
+                p.line(&[(1.9, 11.3), (3.9, 11.3)]);
+                p.circle(5.8, 11.3, 1.8);
+                p.line(&[(7.7, 11.3), (14.1, 11.3)]);
+            }
+            Self::Vocabulary => {
+                p.rounded(3.1, 2.0, 9.8, 12.0, 1.6);
+                p.line(&[(3.2, 11.2), (12.8, 11.2)]);
+            }
+            Self::Models => {
+                p.closed(&[(8.0, 2.2), (14.0, 5.4), (8.0, 8.6), (2.0, 5.4)]);
+                p.line(&[(2.0, 8.6), (8.0, 11.8), (14.0, 8.6)]);
+            }
             Self::Settings => {
                 p.circle(8.0, 8.0, 2.6);
                 for eighth in 0..8 {
@@ -89,6 +113,21 @@ impl Icon {
                     (13.2, 5.1),
                     (5.6, 12.7),
                 ]);
+            }
+            Self::Plus => {
+                p.line(&[(8.0, 3.2), (8.0, 12.8)]);
+                p.line(&[(3.2, 8.0), (12.8, 8.0)]);
+            }
+            Self::Play => p.closed(&[(4.6, 3.0), (12.8, 8.0), (4.6, 13.0)]),
+            Self::Download => {
+                p.line(&[(8.0, 2.4), (8.0, 10.4)]);
+                p.line(&[(4.8, 7.3), (8.0, 10.5), (11.2, 7.3)]);
+                p.line(&[(3.4, 13.4), (12.6, 13.4)]);
+            }
+            Self::Trash => {
+                p.line(&[(2.8, 4.4), (13.2, 4.4)]);
+                p.line(&[(6.0, 4.2), (6.4, 2.4), (9.6, 2.4), (10.0, 4.2)]);
+                p.line(&[(4.0, 4.6), (4.6, 13.6), (11.4, 13.6), (12.0, 4.6)]);
             }
             Self::Lines => {
                 p.line(&[(2.2, 4.0), (13.8, 4.0)]);

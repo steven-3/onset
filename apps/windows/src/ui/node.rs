@@ -13,6 +13,8 @@ use std::collections::HashMap;
 pub enum Len {
     /// As much as its content takes.
     Fit,
+    /// This much, or what the others leave of it.
+    UpTo(f32),
     /// What the others leave.
     Fill,
     Px(f32),
@@ -48,6 +50,10 @@ pub enum Paper {
     Page,
     Card,
     Sheet,
+    /// Behind one word beside a name.
+    Badge,
+    /// How much of something is here, in percent. `None` while nobody knows.
+    Progress(Option<u8>),
     /// Over the page behind a sheet.
     Scrim,
     Divider,
@@ -55,7 +61,7 @@ pub enum Paper {
     Main,
     Other,
     Quiet,
-    /// A row of a card that can be pressed.
+    /// A row of a card that can be pressed, or that shows its buttons under the pointer.
     Row,
     /// A row of the sidebar.
     Nav {
@@ -85,7 +91,26 @@ pub enum Content {
     Field(Field),
 }
 
-/// One line of text that can be edited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldKind {
+    Line,
+    /// Several lines, where Enter starts a new one.
+    Area,
+    /// A line whose letters are not shown.
+    Secret,
+}
+
+impl FieldKind {
+    /// How many lines show at most. An area scrolls after that.
+    pub const fn lines(self) -> u32 {
+        match self {
+            Self::Line | Self::Secret => 1,
+            Self::Area => 12,
+        }
+    }
+}
+
+/// Text that can be edited.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Field {
     pub id: &'static str,
@@ -93,6 +118,29 @@ pub struct Field {
     pub name: &'static str,
     pub value: String,
     pub placeholder: &'static str,
+    pub kind: FieldKind,
+}
+
+impl Field {
+    pub fn new(id: &'static str, name: &'static str, value: &str) -> Self {
+        Self {
+            id,
+            name,
+            value: value.to_owned(),
+            placeholder: "",
+            kind: FieldKind::Line,
+        }
+    }
+
+    pub fn placeholder(mut self, placeholder: &'static str) -> Self {
+        self.placeholder = placeholder;
+        self
+    }
+
+    pub fn kind(mut self, kind: FieldKind) -> Self {
+        self.kind = kind;
+        self
+    }
 }
 
 /// One line of a menu that a button opens.
@@ -122,6 +170,7 @@ pub enum Role {
     Switch,
     Choice,
     MenuButton,
+    Progress,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,6 +235,8 @@ pub struct Node {
     pub scrolls: bool,
     /// Nothing outside it can be reached.
     pub modal: bool,
+    /// Shows only while the pointer or the keyboard is at the row it is in.
+    pub shy: bool,
     pub children: Vec<Node>,
     memo: Cell<Option<(f32, f32, f32)>>,
 }
@@ -210,6 +261,7 @@ impl Node {
             says: None,
             scrolls: false,
             modal: false,
+            shy: false,
             children: Vec::new(),
             memo: Cell::new(None),
         }
@@ -332,6 +384,11 @@ impl Node {
         self
     }
 
+    pub fn shy(mut self) -> Self {
+        self.shy = true;
+        self
+    }
+
     fn measure(&self, room: f32, by: &mut dyn Measure) -> (f32, f32) {
         if let Some((asked, w, h)) = self.memo.get()
             && asked == room
@@ -346,12 +403,20 @@ impl Node {
                 words, role, lines, ..
             } => by.words(words, *role, inside, *lines),
             Content::Nothing => self.measure_children(inside, by),
-            Content::Field(_) => by.words("", Type::Help, inside, Some(1)),
+            Content::Field(field) => {
+                let sizes_it = if field.kind == FieldKind::Area {
+                    field.value.as_str()
+                } else {
+                    ""
+                };
+                by.words(sizes_it, Type::Help, inside, Some(field.kind.lines()))
+            }
             Content::Icon(..) | Content::Picture(_) => (0.0, 0.0),
         };
         let w = match self.width {
             Len::Px(w) => w,
             Len::Fill => most,
+            Len::UpTo(w) => w.min(most),
             Len::Fit => (w + self.pad.left + self.pad.right).min(most),
         };
         let h = match self.height {
@@ -389,10 +454,13 @@ impl Node {
         let mut left = (inside - self.gaps()).max(0.0);
         let mut sizes = vec![(0.0, 0.0); self.children.len()];
         let fills = |child: &Node| child.width == Len::Fill;
-        for (child, size) in self.children.iter().zip(&mut sizes) {
-            if !fills(child) {
-                *size = child.measure(left, by);
-                left = (left - size.0).max(0.0);
+        let gives_way = |child: &Node| matches!(child.width, Len::UpTo(_));
+        for later in [false, true] {
+            for (child, size) in self.children.iter().zip(&mut sizes) {
+                if !fills(child) && gives_way(child) == later {
+                    *size = child.measure(left, by);
+                    left = (left - size.0).max(0.0);
+                }
             }
         }
         let share = left / self.children.iter().filter(|child| fills(child)).count() as f32;
@@ -422,6 +490,7 @@ pub struct Item {
     pub context: Vec<MenuLine>,
     pub says: Option<Says>,
     pub modal: bool,
+    pub shy: bool,
     /// Whether this part is what clips the ones in it.
     pub clips: bool,
     /// Where the parts in it end in the list. They follow it.
@@ -483,6 +552,7 @@ impl Layout {
             context: std::mem::take(&mut node.context),
             says: node.says.take(),
             modal: node.modal,
+            shy: node.shy,
             clips: node.scrolls,
             end: 0,
         });
@@ -584,6 +654,17 @@ impl Layout {
     pub fn hit(&self, x: f32, y: f32) -> Option<&Item> {
         self.reachable().rev().find(|item| {
             item.act.is_some() && item.enabled && item.rect.has(x, y) && item.clip.has(x, y)
+        })
+    }
+
+    /// What lights up at a point: the part that `hit` finds, and the row it is in. A row need
+    /// not do anything itself.
+    pub fn under(&self, x: f32, y: f32) -> impl Iterator<Item = &Item> {
+        self.reachable().filter(move |item| {
+            (item.act.is_some() || item.paper == Paper::Row)
+                && item.enabled
+                && item.rect.has(x, y)
+                && item.clip.has(x, y)
         })
     }
 

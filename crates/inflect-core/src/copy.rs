@@ -43,6 +43,9 @@ pub const HISTORY_RAW: &str = "What you said";
 pub const HISTORY_HIDDEN: &str = "Kept from a password field";
 
 pub const PAGE_HISTORY: &str = "History";
+pub const PAGE_MODES: &str = "Modes";
+pub const PAGE_VOCABULARY: &str = "Vocabulary";
+pub const PAGE_MODELS: &str = "Models";
 pub const PAGE_SETTINGS: &str = "Settings";
 pub const SETTINGS_GENERAL: &str = "General";
 pub const SETTINGS_PRIVACY: &str = "Privacy";
@@ -58,6 +61,208 @@ pub const DELETE: &str = "Delete";
 pub const CANCEL: &str = "Cancel";
 pub const REMEMBER: &str = "Remember";
 pub const MORE: &str = "More";
+pub const SAVE: &str = "Save";
+pub const DONE: &str = "Done";
+pub const EDIT: &str = "Edit";
+pub const TRY_AGAIN: &str = "Try again";
+/// A change that was asked for in the middle of a dictation.
+pub const WAIT_FOR_DICTATION: &str = "Wait until your dictation ends, then try again.";
+
+// The page Modes.
+pub const MODE_NEW: &str = "New mode";
+pub const MODE_EDIT: &str = "Edit mode";
+pub const MODE_CREATE: &str = "Create mode";
+pub const MODE_DELETE: &str = "Delete mode";
+pub const MODE_DELETE_ABOUT: &str = "Past dictations will stay as they are.";
+pub const MODE_NAME: &str = "Name";
+pub const MODE_INSTRUCTIONS: &str = "Instructions";
+pub const MODE_REWRITE_WITH: &str = "Rewrite with";
+pub const MODE_WORD_RULES: &str = "Word rules";
+pub const MODE_BUILT_IN_MODEL: &str = "Built-in model";
+pub const MODE_TRY: &str = "Try this mode";
+pub const MODE_TRYING: &str = "Checking…";
+pub const MODE_TRY_FIELD: &str = "Sample transcript";
+pub const MODE_TRY_SAMPLE: &str = "Um, can we move the meeting to two PM?";
+pub const MODE_TRY_RULES_ONLY: &str = "The model was not used. Word rules did the work.";
+
+pub fn mode_try_title(mode: &str) -> String {
+    format!("Try {mode}")
+}
+
+/// Under a mode that a connected service writes.
+pub fn mode_sends_text(service: &str) -> String {
+    format!("This mode sends text to {service}. Audio stays on {THIS_COMPUTER}.")
+}
+
+pub fn mode_try_sends_text(service: &str) -> String {
+    format!("This sends the sample text to {service}.")
+}
+
+/// In place of a style: the app is written to in the selected mode.
+pub const STYLE_SELECTED_MODE: &str = "Selected mode";
+pub const STYLE_ADD_APP: &str = "Add an app";
+pub const STYLE_ADD_APP_ABOUT: &str = "Choose an open app to give it its own style.";
+pub const STYLE_CHOOSE_APP: &str = "Choose app";
+pub const STYLE_NO_APPS: &str = "No other open apps";
+
+/// The name of the control that sets the style of `app`.
+pub fn style_rule_name(app: &str) -> String {
+    format!("Style for {app}")
+}
+
+pub fn style_remove_app(app: &str) -> String {
+    format!("Remove {app}")
+}
+
+/// Apps on Windows that the built-in rule `id` names, for the line under it.
+pub fn style_examples_on_windows(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "mail" => "Outlook, Gmail, Thunderbird",
+        "messages" => "WhatsApp, Telegram, Signal",
+        "chat" => "Slack, Discord, Microsoft Teams",
+        "terminals" => "Windows Terminal, PowerShell, Command Prompt",
+        "code" => "VS Code, Cursor, Visual Studio",
+        "assistants" => "ChatGPT, Claude, Perplexity",
+        _ => return None,
+    })
+}
+
+// The page Vocabulary.
+pub const WORD_ADD: &str = "Add a word";
+pub const WORD_EDIT: &str = "Edit word";
+pub const WORD_DELETE: &str = "Delete word";
+pub const WORD_FIND: &str = "Find a word";
+pub const WORD_NONE_FOUND: &str = "No word has these letters.";
+pub const WORD_UNREADABLE: &str = "Could not read your vocabulary";
+pub const WORD_FIRST: &str = "Add your first word";
+pub const WORD_FIRST_ABOUT: &str = "Add a name or phrase, then enter the ways Onset hears it. You \
+     can also fix a word in History.";
+pub const WORD_SPELLING: &str = "Preferred spelling";
+pub const WORD_HEARD_AS: &str = "Heard as";
+pub const WORD_HEARD_AS_ABOUT: &str = "Write each way Onset hears it on its own line.";
+pub const WORD_LEARNED: &str = "Learned";
+
+pub fn word_heard_as(heard: &[String]) -> String {
+    format!("{WORD_HEARD_AS} {}", heard.join(", "))
+}
+
+pub fn delete_question(name: &str) -> String {
+    format!("Delete {name}?")
+}
+
+pub fn word_delete_about(term: &str, heard: &[String]) -> String {
+    if heard.is_empty() {
+        return MODE_DELETE_ABOUT.to_owned();
+    }
+    let heard: Vec<String> = heard.iter().map(|it| format!("“{it}”")).collect();
+    format!(
+        "Onset will stop replacing {} with {term}. {MODE_DELETE_ABOUT}",
+        and_list(&heard)
+    )
+}
+
+/// `a`, `a and b`, `a, b and c`.
+fn and_list(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [most @ .., last] => format!("{} and {last}", most.join(", ")),
+    }
+}
+
+// The page Models.
+pub const MODELS_SPEECH: &str = "Speech";
+pub const MODELS_REWRITING: &str = "Rewriting on this device";
+pub const MODELS_SERVICES: &str = "Connected services";
+pub const MODEL_DOWNLOAD: &str = "Download";
+pub const MODEL_USE: &str = "Use";
+pub const MODEL_IN_USE: &str = "In use";
+pub const MODEL_RECOMMENDED: &str = "Recommended";
+pub const MODEL_NEXT: &str = "Waiting for the other download";
+pub const MODEL_CONNECTING: &str = "Preparing…";
+pub const MODEL_CHECKING: &str = "Checking…";
+pub const MODEL_DELETE: &str = "Delete model";
+pub const MODEL_DELETE_ABOUT: &str = "You can download it again.";
+
+// The line under each group says what it does, whether it is there, and what happens without it.
+pub fn models_speech_about(installed: bool, in_use: bool) -> &'static str {
+    match (installed, in_use) {
+        (_, true) => "Turns your voice into text. Installed. Onset cannot dictate without it.",
+        (true, false) => {
+            "Turns your voice into text. Installed, but none is in use, so Onset cannot dictate yet."
+        }
+        (false, false) => "Turns your voice into text. Not installed, so Onset cannot dictate yet.",
+    }
+}
+
+pub fn models_rewriting_about(installed: bool) -> &'static str {
+    if installed {
+        "Rewrites your words in Prompt and Professional. Installed. Without it, word rules only \
+         take out fillers and false starts."
+    } else {
+        "Rewrites your words in Prompt and Professional. Not installed, so word rules only take \
+         out fillers and false starts."
+    }
+}
+
+pub fn models_services_about(connected: bool) -> &'static str {
+    if connected {
+        "Rewrite with a service you have, in the modes you choose. Connected. Without one, \
+         word rules do the work."
+    } else {
+        "Rewrite with a service you have, in the modes you choose. None is connected, and Onset \
+         works without one."
+    }
+}
+
+/// `14 languages, 528 MB`, after what the model is good at.
+pub fn model_about(description: &str, languages: usize, bytes: u64) -> String {
+    let languages = match languages {
+        0 => String::new(),
+        1 => "English, ".to_owned(),
+        many => format!("{many} languages, "),
+    };
+    let space = if description.is_empty() { "" } else { " " };
+    format!("{description}{space}{languages}{}", size_label(bytes))
+}
+
+// The sheet of a connected service.
+pub const SERVICE_CONNECT_ONE: &str = "Connect a service";
+pub const SERVICE_CONNECT_ANOTHER: &str = "Connect another service";
+pub const SERVICE_CHOOSE: &str = "Choose service";
+pub const SERVICE_CONNECT: &str = "Connect";
+pub const SERVICE_DISCONNECT: &str = "Disconnect";
+pub const SERVICE_DISCONNECT_ABOUT: &str = "Modes that use it go back to word rules.";
+pub const SERVICE_NOT_USED: &str = "Not in use yet. Choose it for a mode in Modes.";
+pub const SERVICE_URL: &str = "Base URL";
+pub const SERVICE_KEY: &str = "API key";
+pub const SERVICE_KEEP_KEY: &str = "Leave blank to keep existing key";
+pub const SERVICE_MODEL: &str = "Model";
+pub const SERVICE_NEEDS_URL: &str = "Enter a valid base URL.";
+pub const SERVICE_NEEDS_KEY: &str = "Enter an API key to connect.";
+pub const SERVICE_NEEDS_MODEL: &str = "Enter a model name.";
+pub const SERVICE_TEST: &str = "Test";
+pub const SERVICE_TESTING: &str = "Testing…";
+pub const SERVICE_TEST_NAME: &str = "Test connection";
+pub const SERVICE_TEST_ABOUT: &str = "Checks the address, the key and the model.";
+pub const SERVICE_TEST_SAVE_FIRST: &str = "Save your changes before testing.";
+pub const SERVICE_TEST_PASSED: &str = "Test passed";
+pub const SERVICE_BAD_KEY: &str = "Bad API key";
+pub const SERVICE_WRONG_MODEL: &str = "Wrong model";
+pub const SERVICE_UNREACHABLE: &str = "Unreachable";
+
+pub fn service_disconnect_question(name: &str) -> String {
+    format!("Disconnect {name}?")
+}
+
+/// Which modes a connected service writes.
+pub fn service_rewrites(modes: &[String]) -> String {
+    if modes.is_empty() {
+        SERVICE_NOT_USED.to_owned()
+    } else {
+        format!("Rewrites {}.", and_list(modes))
+    }
+}
 
 /// Under the state in the sidebar.
 pub fn talk_hint(shortcut: &str, activation: Activation) -> String {
@@ -98,10 +303,6 @@ pub fn model_speech_download_again(bytes: u64) -> String {
     format!("Download speech model again ({})", size_label(bytes))
 }
 
-pub fn model_rewrite_download(bytes: u64) -> String {
-    format!("Download rewriting model ({})…", size_label(bytes))
-}
-
 pub fn model_speech_downloading(percent: u8) -> String {
     format!("Downloading speech model: {percent}%")
 }
@@ -117,17 +318,6 @@ pub fn model_speech_question(bytes: u64) -> String {
          To do that it needs a speech model: a file that turns speech into text. The download \
          is {} and happens once. After that, your speech is turned into text on this PC, \
          without the internet.\n\n\
-         Download it now?",
-        size_label(bytes)
-    )
-}
-
-pub fn model_rewrite_question(bytes: u64) -> String {
-    format!(
-        "The rewriting model improves two modes. Professional then corrects your grammar, and \
-         Prompt turns your words into a clear request for an AI assistant. Without it, both \
-         only remove fillers and false starts.\n\n\
-         The download is {}. You can dictate while it runs.\n\n\
          Download it now?",
         size_label(bytes)
     )
@@ -158,13 +348,13 @@ pub fn language_model_about() -> String {
 /// Under a connected service: when Onset uses it.
 pub fn service_used_for(name: &str) -> String {
     format!(
-        "Onset uses {name} only in the modes you pick it for. Styles chosen by app use only the \
-         built-in model."
+        "Onset sends your words to {name} only in the modes you pick it for, and never your audio. \
+         Styles chosen by app use only the built-in model."
     )
 }
 
 pub fn language_model_keeps_text() -> String {
-    format!("Text stays on {THIS_COMPUTER} with the built-in model.")
+    format!("Text stays on {THIS_COMPUTER}.")
 }
 
 /// How a dictation's rewrite went, in a few words for History.
@@ -351,6 +541,13 @@ mod tests {
         };
         assert_eq!(mode_summary(&custom), "Be concise.");
         assert_eq!(mode_example(&custom), None);
+    }
+
+    #[test]
+    fn every_built_in_app_style_names_apps_on_windows() {
+        for rule in crate::AppStyles::default().rules() {
+            assert!(style_examples_on_windows(&rule.id).is_some(), "{}", rule.id);
+        }
     }
 
     #[test]

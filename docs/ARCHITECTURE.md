@@ -282,20 +282,22 @@ A cancelled dictation is never pasted and never touches the clipboard. One witho
 
 `scripts/build-apple.sh` builds `libinflect_ffi.a` for `aarch64-apple-darwin`, runs UniFFI's Swift bindgen (`uniffi-bindgen-swift`) to emit `InflectCore.swift`, headers, and `module.modulemap`, and packages `InflectCoreFFI.xcframework` into the local Swift package at `apps/macos/InflectCore/`. Generated binaries and bindings stay gitignored.
 
-## Shared settings schema and Windows tray rendering
+## Shared settings schema and the Windows window
 
 `crates/inflect-core/src/settings_schema.rs` is the single catalog of user-facing settings (`setting_descriptors()`), their groups, labels, help lines, kinds, defaults, and target platforms, together with typed by-id accessors (`get_setting`, `set_setting`). A unit test serializes `Settings::default()` and fails whenever any leaf field is neither described nor listed in `NON_USER_FACING_SETTINGS` with an explicit reason. `inflect-ffi` exports the catalog and accessors to Swift, `inflect config list/get/set` routes described keys through the same accessors, and `apps/macos/Checks/Behavior.swift` verifies that every macOS-applicable descriptor has a control in the Mac UI.
 
-The Windows app draws the `Settings` submenu of its tray menu from the same catalog (`apps/windows/src/settings_menu.rs`), so a setting added there shows up with no Windows code. It lists the descriptors whose `platforms` name Windows, with a separator between two `SettingGroup`s, reads each value with `get_setting`, and makes a choice with `set_setting` and `Engine::update_settings`. A setting that would do nothing in the Windows app does not name Windows (today `live_words`: the bar shows no words). `mode` has its own submenu beside `Settings`. The items are disabled during a dictation and then keep their marks. Help lines are not shown.
+The window of the Windows app (`apps/windows/src/ui`) runs on a thread of its own. `Model::update` turns what the person does into effects, `view` turns the model into a tree of the parts in `kit.rs`, `node.rs` lays it out and `paint.rs` draws it on a `Canvas`: Direct2D on Windows, a picture on other systems. A page or a sheet is a file: `history.rs`, `modes.rs`, `vocabulary.rs`, `models.rs`, `services.rs` and `settings.rs`.
 
-The window of the Windows app (`apps/windows/src/ui`) runs on a thread of its own. `Model::update` turns what the person does into effects, `view` turns the model into a tree of the parts in `kit.rs`, `node.rs` lays it out and `paint.rs` draws it on a `Canvas`: Direct2D on Windows, a picture on other systems. Its Settings page is drawn from the same catalog, with the help lines. A change goes to the thread of the tray as a `WindowCommand`, which applies it as the tray menu does and sends the new state back.
+A change has one of two ways out of the window. What the thread of the tray keeps, which is one setting and the downloads, goes there as a `WindowCommand`, and the new state comes back. Everything else a person writes is an `Edit` (`ui/edit.rs`): a mode, an app style, a word, a service, a model to delete. A worker thread applies it to the engine, and an error comes back to the sheet, which stays open. A key goes to the engine, which puts it in Windows Credential Manager. It is never part of the settings or of a log line. An edit is refused during a dictation.
 
-- **`SettingKind::Switch`**: a check item. Choosing it sets the opposite of its mark.
-- **`SettingKind::Choice`**: a submenu titled `desc.label` with one radio item per `SettingChoice`.
-- **`SettingKind::PlatformList`**: a submenu with the live list (microphones, installed speech models), under "Default" when `nullable`. What is set stays listed and marked when the list no longer has it. Two threads of their own read the lists as the menu opens (`menu_reader.rs`, `menu_lists.rs`), not the engine, whose thread takes the key press. The menu waits at most 200 ms for them, and during a dictation shows the last ones read.
-- **`SettingKind::Number`**: a submenu of steps chosen by the `unit` (1, 7, 30 and 90 days; 1, 5, 10 and 30 minutes for seconds), the value set now, and `none_label` when `nullable`.
-- **`SettingKind::Shortcut`**: a disabled line with the shortcut in Windows key names. Windows has no way to record one yet.
-- **`launch_at_login`**: the item shows and changes the `HKCU\...\Run` value, which setup writes too, and reads Windows' own switch for it (`sign_in.rs`). `Settings::launch_at_login` is not used on Windows.
+The Settings page is drawn from the catalog (`settings_menu.rs`), so a setting added there shows up with no Windows code. It lists the descriptors whose `platforms` name Windows, in their `SettingGroup`s, with their help lines, reads each value with `get_setting`, and makes a choice with `set_setting` and `Engine::update_settings`. A setting that would do nothing in the Windows app does not name Windows (today `live_words`: the bar shows no words). `mode` and `speech_model` are not on it: a row of Modes and a row of Models choose them. The controls are disabled during a dictation and keep what they show. The tray menu has no settings but the mode.
+
+- **`SettingKind::Switch`**: a switch.
+- **`SettingKind::Choice`**: a segmented control for two short choices, a menu button for more.
+- **`SettingKind::PlatformList`**: a menu button with the live list (microphones, installed speech models), under "Default" when `nullable`. What is set stays listed and marked when the list no longer has it. The worker thread of the window reads the lists (`menu_lists.rs`) when the window opens or gets the focus, not the engine, whose thread takes the key press.
+- **`SettingKind::Number`**: a menu button with steps chosen by the `unit` (1, 7, 30 and 90 days; 1, 5, 10 and 30 minutes for seconds), the value set now, and `none_label` when `nullable`.
+- **`SettingKind::Shortcut`**: a menu button with a few keys. Windows has no way to record one yet.
+- **`launch_at_login`**: the switch shows and changes the `HKCU\...\Run` value, which setup writes too, and reads Windows' own switch for it (`sign_in.rs`). `Settings::launch_at_login` is not used on Windows.
 
 ### Updates in the Windows app
 

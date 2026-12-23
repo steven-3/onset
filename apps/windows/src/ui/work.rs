@@ -2,20 +2,26 @@
 //! audio driver and the shell can each take their time.
 
 use super::app_icon::app_icon;
+use super::edit::{Edit, apply};
 use super::model::Msg;
-use crate::menu_lists::{Microphones, SpeechModels};
-use crate::menu_reader::MenuSource;
+use super::modes::{ModeMsg, Tried};
+use super::services::{ServiceMsg, Verdict};
+use crate::menu_lists::read_lists;
 use crate::presenter::user_error_message;
-use crate::settings_menu::MenuLists;
-use inflect_core::HistoryId;
-use inflect_core::copy::HISTORY_FIX_TOO_LONG;
-use inflect_engine::{Engine, HistoryQuery};
+use inflect_core::copy::{
+    HISTORY_FIX_TOO_LONG, SERVICE_BAD_KEY, SERVICE_TEST_PASSED, SERVICE_UNREACHABLE,
+    SERVICE_WRONG_MODEL,
+};
+use inflect_core::{HistoryId, ModeId, ProviderId};
+use inflect_engine::{ConnectionVerdict, Engine, HistoryQuery};
+use inflect_platform::windows::open_apps;
 use std::collections::VecDeque;
 use std::io;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Job {
     History {
         search: String,
@@ -26,8 +32,21 @@ pub enum Job {
         id: HistoryId,
         edited: String,
     },
-    /// The microphones and speech models that Settings choose from.
+    /// The microphones that Settings choose from, and the installed models.
     Lists,
+    Words,
+    /// The open apps that can get a style.
+    Apps,
+    Edit(Edit),
+    Try {
+        mode: ModeId,
+        words: String,
+        number: u64,
+    },
+    Test {
+        id: ProviderId,
+        number: u64,
+    },
     AppIcon {
         app: String,
         side: u32,
@@ -37,13 +56,16 @@ pub enum Job {
 /// The thread ends when this is dropped, after the job it is at.
 pub struct Worker(Sender<Job>);
 
+type Answer = Arc<dyn Fn(Msg) + Send + Sync>;
+
 impl Worker {
     /// `answer` is called on the new thread.
     pub fn spawn(
         engine: Option<Engine>,
-        answer: impl Fn(Msg) + Send + 'static,
+        answer: impl Fn(Msg) + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let (jobs, asked) = channel();
+        let answer: Answer = Arc::new(answer);
         thread::Builder::new()
             .name("inflect-window-work".to_owned())
             .spawn(move || run(engine.as_ref(), &asked, &answer))?;
@@ -56,7 +78,7 @@ impl Worker {
     }
 }
 
-fn run(engine: Option<&Engine>, asked: &Receiver<Job>, answer: &dyn Fn(Msg)) {
+fn run(engine: Option<&Engine>, asked: &Receiver<Job>, answer: &Answer) {
     let mut waiting = VecDeque::new();
     loop {
         if waiting.is_empty() {
@@ -74,13 +96,13 @@ fn run(engine: Option<&Engine>, asked: &Receiver<Job>, answer: &dyn Fn(Msg)) {
         if is_history(&job) && waiting.iter().any(is_history) {
             continue;
         }
-        if let Some(msg) = work(engine, job) {
+        if let Some(msg) = work(engine, job, answer) {
             answer(msg);
         }
     }
 }
 
-fn work(engine: Option<&Engine>, job: Job) -> Option<Msg> {
+fn work(engine: Option<&Engine>, job: Job, answer: &Answer) -> Option<Msg> {
     match job {
         Job::History { search, limit } => {
             let query = HistoryQuery {
@@ -105,15 +127,82 @@ fn work(engine: Option<&Engine>, job: Job) -> Option<Msg> {
                 Err(err) => Err(user_error_message(&err)),
             },
         )),
-        Job::Lists => Some(Msg::Lists(MenuLists {
-            microphones: Some(Microphones.read()),
-            speech_models: Some(
-                engine.and_then(|engine| SpeechModels::new(engine.paths().clone()).read()),
-            ),
-        })),
+        Job::Lists => {
+            let (lists, installed) = read_lists(engine.map(|engine| engine.paths().clone()));
+            Some(Msg::Lists(lists, installed))
+        }
+        Job::Words => Some(Msg::Words(engine?.list_vocab().ok())),
+        Job::Apps => Some(Msg::Apps(open_apps())),
+        Job::Edit(edit) => Some(Msg::Edited(
+            apply(engine?, edit).map_err(|err| user_error_message(&err)),
+        )),
+        Job::Try {
+            mode,
+            words,
+            number,
+        } => {
+            let engine = engine?.clone();
+            let failed = answer_later(answer, move || {
+                let written = engine.polish_text(&words, Some(&mode), None);
+                Msg::Mode(ModeMsg::Tried(
+                    number,
+                    written
+                        .map(|run| Tried {
+                            words: run.final_text,
+                            rules_only: run.fallback_reason.is_some() && !run.used_llm,
+                        })
+                        .map_err(|err| user_error_message(&err)),
+                ))
+            });
+            failed.map(|why| Msg::Mode(ModeMsg::Tried(number, Err(why))))
+        }
+        Job::Test { id, number } => {
+            let engine = engine?.clone();
+            let failed = answer_later(answer, move || {
+                let verdict = match engine.test_provider(&id) {
+                    Ok(found) => verdict(found),
+                    Err(err) => unreachable(user_error_message(&err)),
+                };
+                Msg::Service(ServiceMsg::Tested(number, verdict))
+            });
+            failed.map(|why| Msg::Service(ServiceMsg::Tested(number, unreachable(why))))
+        }
         Job::AppIcon { app, side } => {
             let icon = app_icon(&app, side);
             Some(Msg::AppIcon(app, icon))
         }
+    }
+}
+
+/// Answers from a thread of its own, so that a model or a server that takes its time holds up no
+/// other page. Returns why the thread could not start.
+fn answer_later(answer: &Answer, work: impl FnOnce() -> Msg + Send + 'static) -> Option<String> {
+    let answer = Arc::clone(answer);
+    thread::Builder::new()
+        .name("inflect-window-ask".to_owned())
+        .spawn(move || answer(work()))
+        .err()
+        .map(|err| err.to_string())
+}
+
+fn verdict(found: ConnectionVerdict) -> Verdict {
+    let (works, name, detail) = match found {
+        ConnectionVerdict::Works => (true, SERVICE_TEST_PASSED, String::new()),
+        ConnectionVerdict::BadKey { detail } => (false, SERVICE_BAD_KEY, detail),
+        ConnectionVerdict::WrongModel { detail } => (false, SERVICE_WRONG_MODEL, detail),
+        ConnectionVerdict::Unreachable { detail } => return unreachable(detail),
+    };
+    Verdict {
+        works,
+        name,
+        detail,
+    }
+}
+
+fn unreachable(detail: String) -> Verdict {
+    Verdict {
+        works: false,
+        name: SERVICE_UNREACHABLE,
+        detail,
     }
 }

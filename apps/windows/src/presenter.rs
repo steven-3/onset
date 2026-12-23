@@ -4,7 +4,6 @@ use crate::model_setup::{ModelRole, ModelState, ModelStates, Msg, News, Problem}
 use crate::settings_menu::MenuSettings;
 use crate::tray_model::{
     TrayConfirmation, TraySnapshot, TrayStatusContext, build_tray_snapshot, mic_is_off,
-    settings_editable,
 };
 use crate::ui::host::{HostState, WindowCommand};
 use crate::update_model::UpdateState;
@@ -136,13 +135,13 @@ pub enum AppEvent {
     ActionError(String),
     BarFailed(String),
     BarRecovered,
-    /// The engine's settings at start-up, as the menu opens, or after a change made there.
+    /// The engine's settings at start-up, as the menu or the window opens, or after a change.
     MenuSettingsRead {
         menu: MenuSettings,
         paste_at_cursor: bool,
         hotkey_label: String,
     },
-    /// Another shortcut was chosen in the menu and works now.
+    /// Another shortcut was chosen and works now.
     ShortcutChanged,
     /// The engine's status as the menu opens. It answers no key press, so the bar stays as it is.
     StatusRead {
@@ -154,7 +153,7 @@ pub enum AppEvent {
         /// For `News::Welcome`: this PC has none.
         no_microphone: bool,
     },
-    /// A model's download was chosen in the menu.
+    /// A model's download was chosen in the window.
     ModelChosen(ModelRole),
     /// This PC cannot run Onset. The engine was not started.
     ProcessorTooOld,
@@ -182,9 +181,8 @@ pub enum AppEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Waiting {
     Speech,
-    Rewrite,
     Welcome { no_microphone: bool },
-    Failed(ModelRole, Problem),
+    Failed(Problem),
     Processor,
 }
 
@@ -236,7 +234,6 @@ pub fn destination_name(entry: &HistoryEntry) -> Option<String> {
 /// into recording-bar commands, timer schedules, and tray snapshots.
 pub struct AppPresenter {
     engine_available: bool,
-    logs_available: bool,
     starting: bool,
     paused: bool,
     hotkey_armed: bool,
@@ -283,11 +280,10 @@ pub struct AppPresenter {
     tray_rebuilds: usize,
 }
 
-impl AppPresenter {
-    pub fn new(logs_available: bool) -> Self {
+impl Default for AppPresenter {
+    fn default() -> Self {
         let initial_ctx = TrayStatusContext {
             engine_available: false,
-            logs_available,
             starting: true,
             paused: false,
             hotkey_armed: false,
@@ -308,7 +304,6 @@ impl AppPresenter {
         let last_tray = build_tray_snapshot(&initial_ctx);
         Self {
             engine_available: false,
-            logs_available,
             starting: true,
             paused: false,
             hotkey_armed: false,
@@ -346,7 +341,9 @@ impl AppPresenter {
             tray_rebuilds: 0,
         }
     }
+}
 
+impl AppPresenter {
     pub fn visible_bar(&self) -> Option<&BarState> {
         self.visible_bar.as_ref()
     }
@@ -357,20 +354,6 @@ impl AppPresenter {
 
     pub fn menu_settings(&self) -> &MenuSettings {
         &self.menu_settings
-    }
-
-    /// Whether the menu may change the engine's settings now.
-    pub fn settings_editable(&self) -> bool {
-        settings_editable(&self.tray_context())
-    }
-
-    /// Whether setup is being started.
-    pub fn is_installing(&self) -> bool {
-        self.installing
-    }
-
-    pub fn models(&self) -> &ModelStates {
-        &self.models
     }
 
     /// Whether what stops dictation may have been put right outside Onset since it was said.
@@ -560,7 +543,8 @@ impl AppPresenter {
             AppEvent::ModelChosen(ModelRole::Speech) => {
                 self.get_speech_model(Msg::Get(ModelRole::Speech), &mut effects);
             }
-            AppEvent::ModelChosen(ModelRole::Rewrite) => self.waiting.push_back(Waiting::Rewrite),
+            // The window shows how far it is.
+            AppEvent::ModelChosen(role) => effects.models = Some(Msg::Get(role)),
             AppEvent::ProcessorTooOld => {
                 self.engine_available = false;
                 self.starting = false;
@@ -578,9 +562,6 @@ impl AppPresenter {
                         } else {
                             effects.models = Some(answer);
                         }
-                    }
-                    (Dialog::RewriteQuestion { .. }, Some(yes)) => {
-                        effects.models = Some(Msg::Answered(ModelRole::Rewrite, yes));
                     }
                     (Dialog::Welcome { .. }, Some(_)) => effects.models = Some(Msg::Welcomed),
                     (Dialog::DownloadFailed { .. } | Dialog::ProcessorTooOld, Some(_)) => {}
@@ -629,11 +610,11 @@ impl AppPresenter {
             News::SpeechReady => self.show_hint(effects),
             News::Welcome => self.waiting.push_back(Waiting::Welcome { no_microphone }),
             News::Failed {
-                role,
                 problem,
                 answer: true,
+                ..
             } => {
-                self.waiting.push_back(Waiting::Failed(role, problem));
+                self.waiting.push_back(Waiting::Failed(problem));
                 if matches!(self.visible_bar, Some(BarState::Notice(_))) {
                     self.hide_bar(effects);
                 }
@@ -681,9 +662,6 @@ impl AppPresenter {
             Waiting::Speech => Dialog::SpeechQuestion {
                 bytes: self.models.speech_bytes,
             },
-            Waiting::Rewrite => Dialog::RewriteQuestion {
-                bytes: self.models.rewrite_bytes,
-            },
             Waiting::Welcome { no_microphone } => Dialog::Welcome {
                 shortcut: self.hotkey_label.clone(),
                 microphone: if mic_is_off(&self.tray_context()) {
@@ -694,7 +672,7 @@ impl AppPresenter {
                     Microphone::Ready
                 },
             },
-            Waiting::Failed(role, problem) => Dialog::DownloadFailed { role, problem },
+            Waiting::Failed(problem) => Dialog::DownloadFailed { problem },
             Waiting::Processor => Dialog::ProcessorTooOld,
         })
     }
@@ -741,7 +719,6 @@ impl AppPresenter {
         };
         TrayStatusContext {
             engine_available: self.engine_available,
-            logs_available: self.logs_available,
             starting: self.starting,
             paused: self.paused,
             hotkey_armed: self.hotkey_armed,
@@ -755,7 +732,7 @@ impl AppPresenter {
             session_in_progress: self.is_session_in_progress(),
             installing: self.installing,
             menu_settings: self.menu_settings.clone(),
-            models: self.models,
+            models: self.models.clone(),
             mic_blocked: self.mic_blocked,
             mic_switch: self.mic_switch,
         }

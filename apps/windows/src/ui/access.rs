@@ -45,6 +45,7 @@ pub fn tree(page: &Layout, focus: Option<&str>, scale: f32) -> TreeUpdate {
             Role::Tab => accesskit::Role::Tab,
             Role::Switch => accesskit::Role::Switch,
             Role::Choice => accesskit::Role::RadioButton,
+            Role::Progress => accesskit::Role::ProgressIndicator,
         });
         match says.role {
             // The words of a label are its value.
@@ -60,6 +61,14 @@ pub fn tree(page: &Layout, focus: Option<&str>, scale: f32) -> TreeUpdate {
             // A button has no value to a screen reader, so what is chosen goes into its name.
             Role::MenuButton if !says.value.is_empty() => {
                 node.set_label(format!("{}, {}", says.name, says.value));
+            }
+            Role::Progress => {
+                node.set_label(says.name.as_str());
+                if let Ok(percent) = says.value.parse() {
+                    node.set_numeric_value(percent);
+                    node.set_min_numeric_value(0.0);
+                    node.set_max_numeric_value(100.0);
+                }
             }
             _ => node.set_label(says.name.as_str()),
         }

@@ -99,7 +99,8 @@ impl Color {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Type {
     PageTitle,
-    /// The name beside the logo, and the title of a sheet.
+    SheetTitle,
+    /// The name beside the logo.
     Brand,
     /// Words the person said.
     Words,
@@ -115,6 +116,7 @@ impl Type {
     pub const fn size(self) -> f32 {
         match self {
             Self::PageTitle => type_size::PAGE,
+            Self::SheetTitle => type_size::SECTION,
             Self::Brand => type_size::INTRO,
             Self::Words => type_size::ENTRY,
             Self::Label | Self::LabelChosen => type_size::LABEL,
@@ -125,6 +127,7 @@ impl Type {
     pub const fn line(self) -> f32 {
         match self {
             Self::PageTitle => type_size::LINE_PAGE,
+            Self::SheetTitle => type_size::LINE_SECTION,
             Self::Brand | Self::Words => type_size::LINE_ENTRY,
             Self::Label | Self::LabelChosen => type_size::LINE_LABEL,
             Self::Control | Self::Help => type_size::LINE_CONTROL,
@@ -133,7 +136,7 @@ impl Type {
 
     pub const fn weight(self) -> u16 {
         match self {
-            Self::PageTitle | Self::Brand => type_weight::SEMIBOLD,
+            Self::PageTitle | Self::SheetTitle | Self::Brand => type_weight::SEMIBOLD,
             Self::LabelChosen | Self::Control => type_weight::MEDIUM,
             Self::Words | Self::Label | Self::Help => type_weight::REGULAR,
         }
@@ -181,5 +184,5 @@ pub trait Canvas: Measure {
     fn shrink(&mut self, rect: Rect, factor: f32);
     fn unshrink(&mut self);
     /// The words inside a text field. Windows' own text field draws them itself.
-    fn field(&mut self, rect: Rect, words: &str, color: Color);
+    fn field(&mut self, rect: Rect, words: &str, lines: Option<u32>, color: Color);
 }

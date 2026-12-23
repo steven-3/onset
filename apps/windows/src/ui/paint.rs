@@ -1,7 +1,7 @@
 //! Draws a page. Every colour a part has, in every state, is here.
 
 use super::canvas::{Canvas, Color, Ink, Rect};
-use super::node::{Content, Item, Layout, Paper};
+use super::node::{Content, FieldKind, Item, Layout, Paper};
 use inflect_core::tokens::{colors, layout, motion, radius, space};
 
 /// What moves or lights up. Each is between 0 and 1.
@@ -39,7 +39,7 @@ pub fn paint(page: &Layout, dark: bool, live: &dyn Live, on: &mut dyn Canvas) {
     let mut painter = Painter { dark, live, on };
     let mut at = 0;
     while at < page.items.len() {
-        at = painter.item(&page.items, at, 1.0);
+        at = painter.item(&page.items, at, 1.0, 1.0);
     }
 }
 
@@ -54,17 +54,33 @@ impl Painter<'_> {
         Color::of(ink, self.dark, alpha)
     }
 
-    /// Draws the part at `at` and those in it, and returns where the next one is.
-    fn item(&mut self, items: &[Item], at: usize, alpha: f32) -> usize {
+    /// How much the pointer or the keyboard is at a row or something in it.
+    fn lit(&self, row: &[Item]) -> f32 {
+        if row.iter().any(|item| self.live.focus(&item.id)) {
+            return 1.0;
+        }
+        self.live.hover(&row[0].id)
+    }
+
+    /// Draws the part at `at` and those in it, and returns where the next one is. `lit` is how much
+    /// the pointer is at the row it is in.
+    fn item(&mut self, items: &[Item], at: usize, alpha: f32, lit: f32) -> usize {
         let item = &items[at];
         if item.rect.within(item.clip).is_empty() && !item.rect.is_empty() {
             return item.end;
         }
-        let alpha = if item.faded {
-            alpha * motion::DISABLED_OPACITY as f32
+        let lit = if item.paper == Paper::Row {
+            self.lit(&items[at..item.end])
         } else {
-            alpha
+            lit
         };
+        if item.shy && lit == 0.0 {
+            return item.end;
+        }
+        let mut alpha = if item.shy { alpha * lit } else { alpha };
+        if item.faded {
+            alpha *= motion::DISABLED_OPACITY as f32;
+        }
         let rect = item.rect.snapped(self.on.scale());
         let pressed = match item.paper {
             Paper::Main | Paper::Other if item.act.is_some() => self.live.press(&item.id),
@@ -81,7 +97,7 @@ impl Painter<'_> {
         }
         let mut next = at + 1;
         while next < item.end {
-            next = self.item(items, next, alpha);
+            next = self.item(items, next, alpha, lit);
         }
         if item.clips {
             self.on.unclip();
@@ -114,9 +130,28 @@ impl Painter<'_> {
             Paper::Divider => self.on.fill(rect, 0.0, self.ink(colors::DIVIDER, alpha)),
             Paper::Card | Paper::Sheet => {
                 corner = radius::CARD;
-                self.on.fill(rect, corner, self.ink(colors::PANEL, alpha));
+                let fill = if item.paper == Paper::Card {
+                    colors::PANEL
+                } else {
+                    colors::CANVAS
+                };
+                self.on.fill(rect, corner, self.ink(fill, alpha));
                 self.on
                     .edge(rect, corner, line, self.ink(colors::EDGE, alpha));
+            }
+            Paper::Badge => {
+                let fill = self.ink(colors::HOVER, alpha);
+                self.on.fill(rect, radius::BADGE, fill);
+            }
+            Paper::Progress(percent) => {
+                corner = rect.h / 2.0;
+                self.on.fill(rect, corner, self.ink(colors::TRACK, alpha));
+                let here = rect.w * f32::from(percent.unwrap_or_default().min(100)) / 100.0;
+                if here > 0.0 {
+                    // Never narrower than its round ends.
+                    let here = Rect::new(rect.x, rect.y, here.max(rect.h), rect.h);
+                    self.on.fill(here, corner, self.ink(colors::ACCENT, alpha));
+                }
             }
             Paper::Main => {
                 let fill = state(
@@ -133,6 +168,7 @@ impl Painter<'_> {
                 self.on
                     .edge(rect, corner, line, self.ink(colors::EDGE, alpha));
             }
+            Paper::Row if item.act.is_none() => {}
             Paper::Quiet | Paper::Row => {
                 let rect = if item.paper == Paper::Row {
                     rect.inset(space::UNIT)
@@ -238,13 +274,17 @@ impl Painter<'_> {
             }
             Content::Picture(picture) => self.on.picture(rect, picture, alpha),
             Content::Field(field) => {
+                let dots;
                 let (words, ink) = if field.value.is_empty() {
                     (field.placeholder, colors::MUTED)
+                } else if field.kind == FieldKind::Secret {
+                    dots = "•".repeat(field.value.chars().count());
+                    (dots.as_str(), colors::TEXT)
                 } else {
                     (field.value.as_str(), colors::TEXT)
                 };
                 let color = self.ink(ink, alpha);
-                self.on.field(rect, words, color);
+                self.on.field(rect, words, Some(field.kind.lines()), color);
             }
         }
     }

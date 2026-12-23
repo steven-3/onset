@@ -28,9 +28,9 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CheckMenuRadioItem, CreateIconIndirect, CreatePopupMenu, DestroyIcon, DestroyMenu,
     GetCursorPos, GetForegroundWindow, GetMenuItemCount, GetSystemMetrics, HICON, HMENU, ICONINFO,
-    IsWindow, MF_BYPOSITION, MF_CHECKED, MF_DISABLED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
-    MF_UNCHECKED, PostMessageW, SM_CXSMICON, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_APP, WM_NULL,
+    IsWindow, MF_BYPOSITION, MF_DISABLED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
+    PostMessageW, SM_CXSMICON, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    TrackPopupMenuEx, WM_APP, WM_NULL,
 };
 
 pub const TRAY_ICON_ID: u32 = 1;
@@ -373,15 +373,6 @@ fn popup_menu(items: &[TrayMenuItem]) -> Option<OwnedMenu> {
                 enabled,
             } => {
                 append(choosable(*enabled), tray_menu_id(*command), text);
-            }
-            TrayMenuItem::Check {
-                command,
-                label,
-                checked,
-                enabled,
-            } => {
-                let mark = if *checked { MF_CHECKED } else { MF_UNCHECKED };
-                append(choosable(*enabled) | mark, tray_menu_id(*command), label);
             }
             TrayMenuItem::Radio(radio) => {
                 let id = tray_menu_id(radio.command);
