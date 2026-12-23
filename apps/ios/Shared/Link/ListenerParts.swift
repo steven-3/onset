@@ -28,7 +28,7 @@ extension Listener {
         var silence = 30.0
         var opening = 5.0
         var done = Duration.seconds(4)
-        /// The piece of sound that is on its way when Stop is pressed, with a microphone that stays open.
+        /// The longest wait for the sound that is on its way when Stop is pressed.
         var tail = Duration.milliseconds(200)
     }
 

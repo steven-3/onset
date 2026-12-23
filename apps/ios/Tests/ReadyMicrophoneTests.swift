@@ -135,8 +135,10 @@ struct ReadyMicrophoneTests {
         #expect(!world.microphone.isOpen && app.readyUntil == nil)
     }
 
-    @Test func theLastPieceOfSoundBeforeStopIsHeard() async throws {
-        world.limits.tail = .seconds(2)
+    /// "Stay ready" on, and off.
+    @Test(arguments: [.seconds(30), nil] as [Duration?])
+    func theLastPieceOfSoundBeforeStopIsHeard(_ stay: Duration?) async throws {
+        (world.limits.tail, world.stay) = (.seconds(2), stay)
         let app = world.launchApp()
         app.start(.app, mode: "casual")
         await world.says("almost", in: app)
@@ -146,9 +148,11 @@ struct ReadyMicrophoneTests {
         app.stop()
         try? await Task.sleep(for: .milliseconds(20))
         // What was said as the finger came down, delivered a moment later.
+        // iOS brings it in one go, and AppMicrophone hands it on in halves.
         world.microphone.say(0.3, count: 777)
+        world.microphone.say(0.3, count: 333)
         await until("done") { !app.isActive }
-        #expect(world.recognizer.fed == fed + 777)
+        #expect(world.recognizer.fed == fed + 1110)
     }
 
     @Test func theActionButtonLeavesTheReadyTimeAsItWas() async throws {
