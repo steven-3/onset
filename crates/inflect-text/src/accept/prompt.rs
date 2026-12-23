@@ -3,6 +3,7 @@
 //! claim stays in doubt, everyone keeps their part, and a dictation that corrects itself is not
 //! rewritten at all.
 
+use super::cuts::{leaves_out_a_sentence, loses_a_word};
 use super::tidy::cut;
 use super::{
     AcceptanceDecision, RejectReason, added_content, dropped_content, dropped_name, expanded_words,
@@ -94,6 +95,8 @@ pub(super) fn check_prompt_edit(
         || dropped_qualifier(&request, cand)
         || dropped_question_word(&request, cand)
         || drops_a_named_word(raw, cand)
+        || leaves_out_a_sentence(&request, cand)
+        || loses_a_word(&request, cand)
     {
         return reject(RejectReason::DroppedContent);
     }
@@ -125,7 +128,7 @@ const QUALIFIERS: &[&str] = &[
     "within", "between", "same",
 ];
 
-fn dropped_qualifier(request: &str, cand: &str) -> bool {
+pub(super) fn dropped_qualifier(request: &str, cand: &str) -> bool {
     let kept = expanded_words(cand);
     expanded_words(request)
         .iter()
@@ -190,7 +193,7 @@ pub(super) fn without_fluff(raw: &str, listed: bool) -> String {
 /// may become "Tell me if it ran."; "I was wondering if it ran?" and "Maybe it ran?" stay
 /// questions. A sentence that opens with a verb before its subject ("would the skill copy it")
 /// asks even without its question mark, as a recognizer or a typist may leave it out.
-fn lost_a_question(raw: &str, cand: &str) -> bool {
+pub(super) fn lost_a_question(raw: &str, cand: &str) -> bool {
     let questions = sentences(raw)
         .filter(|sentence| {
             let words = lower_words(sentence);
@@ -759,7 +762,7 @@ pub(super) fn sentence_len(text: &str) -> usize {
     text.len()
 }
 
-fn without_opener(sentence: &str) -> String {
+pub(super) fn without_opener(sentence: &str) -> String {
     let mut rest = sentence;
     let mut was_framed_as_question = false;
     while let Some((len, frame)) = leading_opener(rest) {

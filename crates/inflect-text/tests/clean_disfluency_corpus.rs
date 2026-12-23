@@ -1,6 +1,7 @@
 use inflect_core::Mode;
 use inflect_text::{
-    Formatting, accept_clean_false_start_output, has_false_start_candidate, polish_with_rules,
+    Formatting, ModelRewrite, accept_clean_false_start_output, cuts_from_model,
+    has_false_start_candidate, polish_with_rules,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -591,14 +592,14 @@ const CORPUS: &[Case] = &[
     case(
         "F01",
         Kind::FalseStart,
-        "remove those bash those rules that we set as well",
-        "Remove those rules that we set as well",
+        "deploy those temp those workers that we named on Monday",
+        "Deploy those workers that we named on Monday",
     ),
     case(
         "F02",
         Kind::FalseStart,
-        "Remove those bash, those rules that we set as well.",
-        "Remove those rules that we set as well.",
+        "Deploy those temp, those workers that we named on Monday.",
+        "Deploy those workers that we named on Monday.",
     ),
     case(
         "F03",
@@ -1051,4 +1052,27 @@ fn clean_disfluency_corpus_stutters_and_must_keep() {
         stutter_fixed * 100 >= stutter_total * 95,
         "only {stutter_fixed}/{stutter_total} ({pct:.1}%) stutter lines fixed (need >= 95%)"
     );
+}
+
+/// Whatever run of words a model leaves out of a sentence that must stay, it stays.
+#[test]
+fn no_cut_a_model_asks_for_changes_a_must_keep_line() {
+    let mut broken = Vec::new();
+    for c in CORPUS.iter().filter(|c| c.kind == Kind::MustKeep) {
+        let words: Vec<&str> = c.input.split_whitespace().collect();
+        for from in 0..words.len() {
+            for to in from + 1..=words.len() {
+                let model = [&words[..from], &words[to..]].concat().join(" ");
+                let out = match cuts_from_model(c.input, &model) {
+                    ModelRewrite::Whole(text) | ModelRewrite::Part { text, .. } => text,
+                    ModelRewrite::Refused(_) => continue,
+                };
+                if out != c.input {
+                    broken.push(format!("{}: {} -> {out}", c.id, c.input));
+                }
+            }
+        }
+    }
+    broken.dedup();
+    assert!(broken.is_empty(), "{}", broken.join("\n"));
 }

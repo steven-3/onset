@@ -5,10 +5,10 @@
 //!    "wait, never mind") bounded by pauses on both sides when what follows can stand as a full
 //!    clause. Fragment replacements ("Book a table for Friday, scratch that, for Saturday.") and
 //!    doubtful retraction cues ("no, actually", "I mean") stay untouched in rules.
-//! 2. For unresolved mid-phrase restarts ("remove those bash those rules"), unanchored correction
+//! 2. For unresolved mid-phrase restarts ("deploy those temp those workers"), unanchored correction
 //!    cues ("Let's meet Tuesday, I mean Wednesday."), and ambiguous comma-joined stutters
 //!    ("The build, build failed on Linux."), [`detect_false_start_candidates`] flags only those
-//!    dictations so the engine can consult a warm, primed local model on demand.
+//!    dictations, which then count as messy, so the engine asks a local model.
 //!    [`accept_clean_false_start_output`] accepts the model's response only when it deletes a
 //!    single contiguous abandoned fragment anchored to a detected candidate, rejects comma splices,
 //!    fragment-only whole-sentence cuts, and epistemic verb splices, and reconstructs the output
@@ -483,7 +483,7 @@ fn detect_in_tokens(tokens: &[FsToken<'_>]) -> Vec<FalseStartCandidate> {
     // 2. Tight mid-phrase restarts and ambiguous comma-joined content-word repeats left untouched
     //    by rules:
     //    - [prep det word, prep det word] ("in the first, in the second folder")
-    //    - [det word [,] det word] ("those bash those rules", "the staging, the production config")
+    //    - [det word [,] det word] ("those temp those workers", "the staging, the production config")
     //    - [word, word] where rules kept the repeat ("The build, build failed.", "Open, open...")
     for i in 0..n {
         if tokens[i].protected {
@@ -1348,19 +1348,19 @@ mod tests {
 
     #[test]
     fn accept_guard_accepts_anchored_cuts_and_rejects_bad_edits() {
-        // Valid restart cut: exact [those bash] removed.
+        // Valid restart cut: exact [those temp] removed.
         assert_eq!(
             accept_clean_false_start_output(
-                "Remove those bash those rules that we set as well",
-                "Remove those rules that we set as well"
+                "Deploy those temp those workers that we named on Monday",
+                "Deploy those workers that we named on Monday"
             ),
-            Some("Remove those rules that we set as well".to_owned())
+            Some("Deploy those workers that we named on Monday".to_owned())
         );
         // Rejects wrong-side deletion ("bash rules" kept "bash", dropped second "those").
         assert_eq!(
             accept_clean_false_start_output(
-                "Remove those bash those rules that we set as well",
-                "Remove those bash rules that we set as well"
+                "Deploy those temp those workers that we named on Monday",
+                "Deploy those temp workers that we named on Monday"
             ),
             None
         );
@@ -1407,10 +1407,10 @@ mod tests {
         // Preserves exact original casing/punctuation from rules_text even if model alters it.
         assert_eq!(
             accept_clean_false_start_output(
-                "Remove those bash those T3 rules that we set",
-                "remove those t3 rules that we set."
+                "Deploy those temp those T3 workers that we named",
+                "deploy those t3 workers that we named."
             ),
-            Some("Remove those T3 rules that we set".to_owned())
+            Some("Deploy those T3 workers that we named".to_owned())
         );
         // Accepts guarded single-copy deletion for ambiguous comma-joined stutters.
         assert_eq!(

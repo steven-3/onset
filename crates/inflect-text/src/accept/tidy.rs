@@ -55,7 +55,7 @@ pub(super) fn cut(text: &str) -> String {
 /// One sentence of a text and what stands around it. The pieces of a text, put back together,
 /// are the text.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Sentence<'a> {
+pub(crate) struct Sentence<'a> {
     /// The marker of a list line ("- ", "2. ") the sentence opens.
     pub marker: &'a str,
     pub text: &'a str,
@@ -63,7 +63,7 @@ pub(super) struct Sentence<'a> {
     pub gap: &'a str,
 }
 
-pub(super) fn split_sentences(text: &str) -> Vec<Sentence<'_>> {
+pub(crate) fn split_sentences(text: &str) -> Vec<Sentence<'_>> {
     let mut out = Vec::new();
     for line in text.split_inclusive('\n') {
         let marker = list_marker_len(line);
@@ -83,7 +83,7 @@ pub(super) fn split_sentences(text: &str) -> Vec<Sentence<'_>> {
     out
 }
 
-fn join(sentences: &[Sentence<'_>], cuts: &[Option<String>]) -> String {
+pub(super) fn join(sentences: &[Sentence<'_>], cuts: &[Option<String>]) -> String {
     let mut out = String::new();
     for (sentence, cut) in sentences.iter().zip(cuts) {
         let text = cut.as_deref().unwrap_or(sentence.text);

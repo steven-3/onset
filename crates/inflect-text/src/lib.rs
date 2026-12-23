@@ -6,6 +6,7 @@ pub mod fillers;
 pub mod format;
 pub mod learn;
 mod phonetic;
+mod pieces;
 pub mod pipeline;
 pub mod prompts;
 mod smart;
@@ -14,7 +15,7 @@ mod vocab_support;
 
 pub use accept::{
     AcceptanceDecision, ModelRewrite, RejectReason, accept_model_output, check_model_output,
-    rewrite_from_model,
+    cuts_from_model, is_messy, rewrite_from_model,
 };
 pub use false_starts::{
     FalseStartCandidate, FalseStartKind, accept_clean_false_start_output,
@@ -24,11 +25,12 @@ pub use false_starts::{
 pub use fillers::remove_fillers;
 pub use format::apply_formatting;
 pub use learn::{CorrectionCandidate, MergeOutcome, extract_correction, merge_correction};
+pub use pieces::{Piece, fit_between, pieces};
 pub use pipeline::{
     polish_with_matcher, polish_with_matcher_with_hits, polish_with_rules, prepare_for_model,
     smart_rules_fired,
 };
-pub use prompts::{PromptPair, build_mode_prompt};
+pub use prompts::{PromptPair, build_mode_prompt, build_piece_prompt};
 pub use smart::Formatting;
 pub use vocab::{
     FuzzyStrictness, VocabMatchResult, VocabMatcher, apply_vocabulary, vocabulary_hints,
