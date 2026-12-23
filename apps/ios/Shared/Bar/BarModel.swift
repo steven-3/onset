@@ -20,6 +20,9 @@ final class BarModel {
         /// The final text by the rules alone, at once.
         var rules: (_ heard: String, _ mode: String) -> String
         var history = Dictations()
+        var drafts = Drafts()
+        /// What the app heard for a keyboard that is gone.
+        var unclaimed: () -> LeftWords? = { nil }
         var preferences = Preferences()
         var clock: any BarClock = SystemClock()
         var leftovers = Leftovers.shared
@@ -65,7 +68,12 @@ final class BarModel {
     /// What still has to be written, while the field is slow to answer.
     @ObservationIgnored var writing: Goal?
     /// The words of an earlier dictation that never reached a field.
-    @ObservationIgnored var unplaced: Take?
+    var unplaced: Take? {
+        get { parts.leftovers.unplaced }
+        set { parts.leftovers.unplaced = newValue }
+    }
+    /// What Insert last offers of a keyboard that iOS ended.
+    @ObservationIgnored private var left: LeftWords?
     @ObservationIgnored var isVoiceOverRunning = false
     @ObservationIgnored var isPressed = false
     /// An earlier dictation still giving its last words. The next one waits for it.
@@ -113,6 +121,7 @@ final class BarModel {
     private func appear(_ hasFullAccess: Bool) {
         guard state.talk == nil, !state.isFinishing else { return }
         self.hasFullAccess = hasFullAccess
+        parts.drafts.dropOld()
         mode = parts.preferences.mode
         guard hasFullAccess else { return show(.needsFullAccess) }
         // One that this keyboard has let go of was meant for the field it was spoken into.
@@ -165,7 +174,15 @@ final class BarModel {
         isChoosingMode.toggle()
         guard isChoosingMode else { return }
         isTyping = false
-        lastText = state.talk == nil ? textToOffer : nil
+        left = isBusy ? nil : newestLeft
+        lastText = state.talk == nil ? left?.text ?? textToOffer : nil
+    }
+
+    /// With History off. With History on they are in there.
+    private var newestLeft: LeftWords? {
+        guard hasFullAccess, !parts.preferences.saveHistory else { return nil }
+        return [parts.unclaimed(), parts.drafts.newest].compactMap { $0 }.filter { $0.id != unplaced?.id }
+            .max { $0.at < $1.at }
     }
 
     private var textToOffer: String? {
@@ -188,6 +205,12 @@ final class BarModel {
         if let unplaced, unplaced.text == lastText {
             unplaced.markDelivered()
             self.unplaced = nil
+        }
+        if let left, left.text == lastText {
+            left.settle()
+            // When the app had all the words, the keyboard's draft has some of the same.
+            if let draft = parts.drafts.newest, draft.at < left.at { draft.settle() }
+            self.left = nil
         }
         parts.feel(.inserted)
     }
@@ -242,6 +265,7 @@ final class BarModel {
         case .giveUpStarting: giveUpStarting()
         case .noWords, .silence, .longest: stop()
         case .pulse: checkMicrophone()
+        case .draft: if let take, take.heard == nil { saveDraft(take) }
         case .rewriting: if state.isFinishing { state = .finishing(isSlow: true) }
         case .rewriterBudget: if let take, take.text != nil { place(take) }
         case .result: giveUpWaiting()

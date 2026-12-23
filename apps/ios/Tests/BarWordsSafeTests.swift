@@ -573,6 +573,130 @@ struct BarWordsSafeTests {
         #expect(field.text == "see you" && bench.state == .inserted())
     }
 
+    // MARK: History is off
+
+    private var offered: String? {
+        bar.handle(.modeTapped)
+        defer { bar.handle(.modeTapped) }
+        return bar.lastText
+    }
+
+    @Test(arguments: [false, true]) func anotherFieldHasTheWordsUnderInsertLast(newKeyboard: Bool) async {
+        bench.preferences.saveHistory = false
+        talk("um see you")
+        bar.handle(.hidden)
+        if newKeyboard { bench.replaceBar() }
+        (field.fieldID, field.before) = (UUID(), "")
+        bar.handle(.appeared(hasFullAccess: true))
+        #expect(bench.state == .rest && offered == "See you.")
+        bench.voice.finish("um see you soon")
+        await bench.settle()
+        #expect(offered == "See you soon.")
+        bar.handle(.insertLastTapped)
+        #expect(field.text == "See you soon." && offered == nil)
+        bar.handle(.hidden)
+        bar.handle(.appeared(hasFullAccess: true))
+        #expect(bench.state == .rest && offered == nil)
+    }
+
+    @Test func aKilledKeyboardLeavesTheWordsToTheNext() {
+        bench.preferences.saveHistory = false
+        field.takesLiveWords = false
+        talk("one")
+        bench.clock.pass(1)
+        bench.say("one two")
+        bench.say("one two three")
+        bench.clock.pass(1.1)
+        bench.killKeyboard()
+        #expect(bench.state == .rest && field.text == "")
+        #expect(offered == "one two three" && bench.saved == nil)
+        bar.handle(.modeTapped)
+        bar.handle(.insertLastTapped)
+        #expect(field.text == "one two three" && offered == nil)
+        bench.killKeyboard()
+        #expect(offered == nil)
+    }
+
+    @Test func aKeyboardKilledBeforeTheTextIsInTheFieldLeavesTheText() async {
+        bench.preferences.saveHistory = false
+        field.takesLiveWords = false
+        bench.holdRewrite()
+        await bench.dictate("um see you")
+        bench.killKeyboard()
+        #expect(offered == "See you." && field.text == "")
+    }
+
+    @Test func wordsThatAreInTheFieldLeaveNoFile() async {
+        bench.preferences.saveHistory = false
+        talk("um see you")
+        #expect(bench.draft?.contains("um see you") == true && bench.saved == nil)
+        bench.voice.last = "um see you"
+        stop()
+        await bench.settle()
+        #expect(field.text == "See you." && bench.draft == nil)
+        // Undo that stops half way takes some of them out again.
+        await bench.dictate("um one. um two")
+        #expect(bench.draft == nil)
+        field.shows = \.currentSentence
+        bar.handle(.sideTapped)
+        #expect(bench.draft != nil)
+    }
+
+    @Test(arguments: [true, false]) func nothingWaitsInAFileThatHistoryHasOrNobodyMayKeep(isPrivate: Bool) {
+        (bench.preferences.saveHistory, field.isPrivate) = (!isPrivate, isPrivate)
+        talk("um see you")
+        #expect(bench.draft == nil)
+        bar.handle(.cancelTapped)
+        #expect(bench.draft == nil)
+    }
+
+    @Test func wordsNobodyCameForAreDeleted() async {
+        bench.drafts.kept = 0.1
+        let timeIsUp = bench.drafts.save("see you", id: UUID())
+        #expect(bench.draft != nil)
+        await timeIsUp.value
+        #expect(bench.draft == nil)
+    }
+
+    @Test func aKeyboardDeletesWhatAStoppedOneCouldNot() async throws {
+        let old = #"{"id":"\#(UUID().uuidString)","text":"see you","at":\#(LinkClock.now - 61)}"#
+        try FileManager.default.createDirectory(at: bench.drafts.folder.url, withIntermediateDirectories: true)
+        try old.write(
+            to: bench.drafts.folder.url.appending(path: LinkFolder.File.draft.rawValue), atomically: true, encoding: .utf8)
+        bench.preferences.saveHistory = false
+        #expect(offered == nil && bench.draft != nil)
+        bar.handle(.hidden)
+        bar.handle(.appeared(hasFullAccess: true))
+        #expect(bench.draft == nil)
+    }
+
+    @Test func allTheWordsOfTheAppComeBeforeTheDraftOfTheSameDictation() {
+        bench.preferences.saveHistory = false
+        (field.takesLiveWords, bench.isAppReady) = (false, true)
+        talk()
+        bench.app.say("um see")
+        bench.killKeyboard()
+        #expect(offered == "um see")
+        var isSettled = false
+        bench.unclaimed = LeftWords(id: UUID(), text: "See you soon.", at: LinkClock.now) { [bench] in
+            isSettled = true
+            bench.unclaimed = nil
+        }
+        bar.handle(.modeTapped)
+        #expect(bar.lastText == "See you soon." && field.text == "")
+        bar.handle(.insertLastTapped)
+        #expect(field.text == "See you soon." && isSettled)
+        #expect(offered == nil && bench.draft == nil)
+    }
+
+    @Test func theLastWordsBeforeAKillAreInHistoryToo() {
+        talk("one")
+        bench.clock.pass(1)
+        bench.say("one two three")
+        bench.clock.pass(1.1)
+        #expect(bench.saved?.heard == "one two three")
+    }
+
     // MARK: The dictation ends by itself
 
     @Test func aCallKeepsTheWordsSoFar() async {

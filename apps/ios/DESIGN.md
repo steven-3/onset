@@ -96,7 +96,7 @@ Touch areas (never drawn): the bar owns the whole strip from the top of our view
 
 Replaces the keys, same keyboard height. Grid of 3 x 2, 8 between the bar and the cells, across and down, each cell 124 wide, 46 high in Compact and 100 in Full. Not in a scroll view: iOS blurs its top edge under the bar. Order: Clean, Casual, Professional, Prompt, Raw, Insert last. The chosen mode has `key_pressed` fill and a check, at the right end in Full. Compact shows names only, 17 medium. Full adds `mode_example` in 13, `secondary` (`text` in the chosen one), four lines at most.
 Pick a mode, tap the mode button again, or start dictating to close. Choosing a mode while listening is allowed and applies to the whole dictation when it ends.
-**Insert last** inserts the newest History text at the cursor. Hidden when History is off or empty, or without Full Access.
+**Insert last** inserts the newest History text at the cursor. With History off, words that are in no field yet: those this keyboard still has, or for a minute those of a keyboard that iOS ended. Hidden when there are none, or without Full Access.
 
 ## 5. State machine of the bar
 
@@ -124,7 +124,8 @@ Rules:
 - Shift, `123`, `ABC`, the Compact key and the mode button are not typing keys. They never end a dictation. The size can change while listening.
 - A key pressed during a dictation inserts at once. The words stay as spoken. The cleaned text goes to History.
 - If the host field is emptied while our words are in it, treat it as sent: stop, save, insert nothing.
-- The keyboard being hidden or the app switching ends the recording, saves to History, and removes nothing. If the same document returns, show `notice(wordsSafe)`.
+- The keyboard being hidden or the app switching ends the recording, saves to History, and removes nothing. If the same document returns, show `notice(wordsSafe)`. In any other field the words are under Insert last, also with History off.
+- iOS may end the keyboard at any moment. The words are saved while the user talks, two seconds behind at most: in History, or with History off in a file (`Drafts`) that goes when they are in the field, or after a minute.
 - If the page or process stops answering for 1 s, close the microphone, finish with the words we have.
 - The text is rewritten once, by whoever listened. The keyboard inserts what the app wrote, and rewrites the words itself only when the mode was changed meanwhile or the app ended before it wrote.
 
@@ -244,7 +245,7 @@ Five steps, progress as five 24 x 4 segments. Back is a glass circle. The title,
 ### 9.8 Handoff (`16-handoff`)
 Opened by "Open Onset". Recording starts before the first frame finishes. "Listening." and "Swipe back to your app." in `pageTitle`, "Keep talking. Your words will be there." in `muted`. Live words in `liveWords`, the bar as in 9.2, and under it "Swipe right along the bottom edge." in `help`, `muted`. Ready: Copy as the main button in place of the bar.
 Back in the host app the keyboard opens in `listening(handsFree)` with the words so far. If iOS ends the session on the way, use `wordsSafe`.
-Only the first keyboard that shows a handoff gets its words. Those of a dictation that a keyboard started, showed or stopped are never typed by another one, or into another field: they are in History. While the keyboard is behind the app the dictation goes on without it.
+Only the first keyboard that shows a handoff gets its words. Those of a dictation that a keyboard started, showed or stopped are never typed by another one, or into another field: they are in History, and with History off under Insert last for a minute. While the keyboard is behind the app the dictation goes on without it.
 
 ## 10. Beside Apple's keyboard (`11-island`, `11b-island-states`)
 

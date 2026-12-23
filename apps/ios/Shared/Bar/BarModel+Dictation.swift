@@ -93,7 +93,8 @@ extension BarModel {
     func makeTake(_ session: any Dictating) -> Take {
         Take(
             session: session, field: parts.field, allowsLive: parts.preferences.liveWordsInField,
-            history: parts.preferences.saveHistory ? parts.history : nil)
+            history: parts.preferences.saveHistory ? parts.history : nil,
+            drafts: parts.preferences.saveHistory ? nil : parts.drafts)
     }
 
     func begin(_ take: Take) {
@@ -159,7 +160,7 @@ extension BarModel {
         isChoosingMode = false
         slide = 0
         state = .finishing()
-        alarms.clear(allBut: .write)
+        alarms.clear(allBut: .write, .draft)
         if mode != "raw", ending == .stopped {
             alarms[.rewriting] = now + 0.15
         }
@@ -250,10 +251,12 @@ extension BarModel {
             alarms.clear(.noWords)
             alarms[.silence] = now + Limit.silence
         }
-        take.saveDraft(mode: mode, at: now)
+        saveDraft(take)
         guard take.ending == nil || take.ending == .stopped, state.talk?.wordsInBar != true else { return }
         write(.live)
     }
+
+    func saveDraft(_ take: Take) { alarms[.draft] = take.saveDraft(mode: mode, at: now) }
 
     /// The dictation is over, whoever ended it.
     func finish(_ result: DictationResult, _ take: Take) {

@@ -31,6 +31,8 @@ struct Alarms {
         case noWords, silence, longest
         /// Once in a while during a dictation: is the microphone still there, how long is it.
         case pulse
+        /// The newest words are not saved yet.
+        case draft
         case rewriting, rewriterBudget
         /// The last words did not come. The ones already shown are used.
         case result

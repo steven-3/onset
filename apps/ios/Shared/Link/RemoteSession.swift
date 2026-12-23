@@ -178,6 +178,19 @@ final class RemoteSession: Dictating {
         }
     }
 
+    /// The words of a dictation whose keyboard iOS ended before it had them. Never for a field on
+    /// their own: only that keyboard knew which one.
+    var unclaimed: LeftWords? {
+        guard run == nil, waiting == nil, let dictation = note?.dictation, dictation.purpose.isForKeyboard,
+              let end = dictation.end, !end.heard.isEmpty, LinkClock.age(of: end.at) < parts.timing.resultFresh,
+              !asked.contains(where: { $0.settles(dictation.id) }) else { return nil }
+        return LeftWords(id: dictation.id, text: end.text.isEmpty ? end.heard : end.text, at: end.at) { [weak self] in
+            self?.ask(.took, dictation.id)
+            // An app that is gone cannot delete them itself.
+            self?.look()
+        }
+    }
+
     private func begin(_ id: UUID, mode: String) {
         run = Run(id: id)
         self.mode = mode
