@@ -1,7 +1,7 @@
 import InflectCore
 import SwiftUI
 
-private enum SettingMeta {
+enum SettingMeta {
     static let all: [FfiSettingDescriptor] = settingDescriptors()
     static let byId: [String: FfiSettingDescriptor] = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
 
@@ -61,9 +61,65 @@ private enum ModelMemory: String, CaseIterable {
     case keep = "Keep loaded", unload = "Unload when idle"
 }
 
-struct SettingsPage: View {
+/// A row with the words of a setting from the Rust schema. `plain` when its label says enough.
+struct SettingItem<Control: View>: View {
+    let id: String
+    let plain: Bool
+    let help: String?
+    @ViewBuilder let control: () -> Control
+
+    init(_ id: String, plain: Bool = false, help: String? = nil, @ViewBuilder control: @escaping () -> Control) {
+        self.id = id
+        self.plain = plain
+        self.help = help
+        self.control = control
+    }
+
+    var body: some View {
+        SettingRow(SettingMeta.label(id), help: plain ? nil : help ?? SettingMeta.help(id), control: control)
+    }
+}
+
+struct SettingToggle: View {
+    let id: String
+    let plain: Bool
+    let help: String?
+    @Binding var value: Bool
+
+    init(_ id: String, plain: Bool = false, help: String? = nil, _ value: Binding<Bool>) {
+        self.id = id
+        self.plain = plain
+        self.help = help
+        _value = value
+    }
+
+    var body: some View {
+        SettingItem(id, plain: plain, help: help) {
+            Toggle(SettingMeta.label(id), isOn: $value).accessibilityIdentifier(id)
+        }
+    }
+}
+
+/// The shortcut, on the button that records another one.
+struct ShortcutRow: View {
     @Environment(Store.self) private var store
     @State private var recording = false
+
+    var body: some View {
+        SettingItem("hotkey", help: store.settings.paste.pasteAtCursor ? nil : "Release to copy text. Esc cancels.") {
+            Button { recording = true } label: {
+                HStack(spacing: Space.small) {
+                    Text(store.settings.hotkey.display)
+                    Image(systemName: "pencil").imageScale(.small).muted()
+                }
+            }.accessibilityLabel("Record shortcut").accessibilityValue(store.settings.hotkey.display)
+                .accessibilityIdentifier("hotkey").help("Record shortcut")
+        }.sheet(isPresented: $recording) { ShortcutRecorder() }
+    }
+}
+
+struct SettingsPage: View {
+    @Environment(Store.self) private var store
     @State private var license = false
     private var repository: URL? { Links.repository }
     var body: some View {
@@ -93,38 +149,18 @@ struct SettingsPage: View {
                     }
             }.id(store.tab).transition(.opacity)
         }.motion(store.tab)
-        .sheet(isPresented: $recording) { ShortcutRecorder() }
-        .sheet(isPresented: $license) {
-            LicenseView { license = false }
-        }
+        .sheet(isPresented: $license) { LicenseView { license = false } }
     }
 
     private static let page = "page"
 
-    /// A row with the words of a setting from the Rust schema. `plain` when its label says enough.
-    private func setting(_ id: String, plain: Bool = false, help: String? = nil,
-                         @ViewBuilder control: @escaping () -> some View) -> some View {
-        SettingRow(SettingMeta.label(id), help: plain ? nil : help ?? SettingMeta.help(id), control: control)
-    }
-
-    private func toggle(_ id: String, plain: Bool = false, help: String? = nil, _ value: Binding<Bool>) -> some View {
-        setting(id, plain: plain, help: help) { Toggle(SettingMeta.label(id), isOn: value).accessibilityIdentifier(id) }
-    }
-
     @ViewBuilder private var general: some View {
         CardGroup(SettingMeta.groupLabel("hotkey")) {
-            setting("hotkey", help: store.settings.paste.pasteAtCursor ? nil : "Release to copy text. Esc cancels.") {
-                Keycap(text: store.settings.hotkey.display)
-                Button("Record shortcut") { recording = true }.accessibilityIdentifier("hotkey")
-            }
+            ShortcutRow()
             Rule()
-            toggle("activation", store.handsFree)
+            SettingToggle("activation", store.handsFree)
             Rule()
-            toggle("smart_formatting", store.binding(\.smartFormatting))
-            Rule()
-            toggle("live_words", store.binding(\.liveWords))
-            Rule()
-            setting("mic_device", plain: true) {
+            SettingItem("mic_device", plain: true) {
                 if store.microphones.isEmpty {
                     Text("No microphone available").muted().accessibilityIdentifier("mic_device")
                 } else {
@@ -137,76 +173,66 @@ struct SettingsPage: View {
                     }.accessibilityIdentifier("mic_device")
                 }
             }
+            Rule()
+            AppStyleSwitch()
+            Rule()
+            SettingToggle("smart_formatting", store.binding(\.smartFormatting))
+            Rule()
+            SettingToggle("live_words", store.binding(\.liveWords))
         }
-        appStyles
         CardGroup(SettingMeta.groupLabel("paste.paste_at_cursor")) {
-            setting("paste.paste_at_cursor", plain: true) {
+            SettingItem("paste.paste_at_cursor", plain: true) {
                 Segments(items: DeliveryChoice.allCases, selection: store.deliveryChoice, label: SettingMeta.label("paste.paste_at_cursor"))
                     .accessibilityIdentifier("paste.paste_at_cursor")
             }
             Rule()
-            toggle("paste.restore_clipboard", plain: true, store.binding(\.paste.restoreClipboard))
+            SettingToggle("paste.restore_clipboard", plain: true, store.binding(\.paste.restoreClipboard))
                 .disabled(!store.settings.paste.pasteAtCursor)
         }
         CardGroup(SettingMeta.groupLabel("launch_at_login")) {
-            toggle("launch_at_login", plain: true, Binding(get: { store.settings.launchAtLogin },
-                                                           set: { value in Task { await store.login(value) } }))
+            SettingToggle("launch_at_login", plain: true, Binding(get: { store.settings.launchAtLogin },
+                                                                  set: { value in Task { await store.login(value) } }))
             Rule()
-            toggle("sounds", plain: true, store.binding(\.sounds))
+            SettingToggle("sounds", plain: true, store.binding(\.sounds))
         }
+        memory
         updates
+    }
+
+    private var memory: some View {
+        CardGroup(SettingMeta.groupLabel("warm.unload_after_idle_secs")) {
+            SettingRow("Speech model") {
+                Segments(items: ModelMemory.allCases, selection: Binding(
+                    get: { store.settings.warm.unloadAfterIdleSecs == nil ? .keep : .unload },
+                    set: { value in store.update { $0.warm.unloadAfterIdleSecs = value == .unload ? 300 : nil } }
+                ), label: "Speech model memory")
+            }
+            if let seconds = store.settings.warm.unloadAfterIdleSecs {
+                Rule()
+                SettingItem("warm.unload_after_idle_secs") {
+                    MenuButton(SettingMeta.label("warm.unload_after_idle_secs"), value: Self.minutes(seconds / 60)) {
+                        Picker(SettingMeta.label("warm.unload_after_idle_secs"), selection: store.binding(\.warm.unloadAfterIdleSecs)) {
+                            ForEach([UInt32(1), 5, 10, 30], id: \.self) { Text(Self.minutes($0)).tag(Optional($0 * 60)) }
+                        }.pickerStyle(.inline)
+                    }.accessibilityIdentifier("warm.unload_after_idle_secs")
+                }
+            }
+        }
     }
 
     private var updates: some View {
         CardGroup(SettingMeta.groupLabel("updates.channel")) {
-            SettingRow("Version", help: store.buildInfo.summary) {
-                Text(store.buildInfo.channelLabel).pill()
-            }
+            SettingRow("Version \(store.buildInfo.summary)", help: store.updateState.line) { UpdateActions(offersCheck: true) }
             Rule()
-            setting("updates.channel") {
+            SettingItem("updates.channel") {
                 Segments(items: UpdateChannelChoice.allCases, selection: store.updateChannelChoice,
                          label: SettingMeta.label("updates.channel"))
                     .accessibilityIdentifier("updates.channel")
             }
             Rule()
-            toggle("updates.auto_check",
-                   help: store.buildInfo.isDev ? "Development builds only check when you choose Check now." : nil,
-                   store.binding(\.updates.autoCheck))
-            Rule()
-            SettingRow(CoreCopy.updateCheck, help: store.updateState.line) { UpdateActions(offersCheck: true) }
-        }
-    }
-
-    private var appStyles: some View {
-        CardGroup(SettingMeta.groupLabel("app_styles.enabled")) {
-            toggle("app_styles.enabled", store.binding(\.appStyles.enabled))
-            if store.settings.appStyles.enabled {
-                let rules = store.settings.appStyles.rules
-                ForEach(rules.filter { !$0.builtIn } + rules.filter(\.builtIn), id: \.id) { rule in
-                    Rule()
-                    SettingRow(rule.name, help: rule.examples) {
-                        if !rule.builtIn {
-                            Button("Remove \(rule.name)", systemImage: "minus.circle") { store.removeRule(rule.id) }
-                                .buttonStyle(.icon)
-                        }
-                        MenuButton("Style for \(rule.name)", value: store.ruleStyle(rule).wrappedValue.name) {
-                            Picker("Style for \(rule.name)", selection: store.ruleStyle(rule)) {
-                                ForEach(Style.allCases, id: \.self) { Text($0.name).tag($0) }
-                            }.pickerStyle(.inline)
-                        }.fixedSize().disabled(!rule.enabled)
-                        Toggle("Use a style for \(rule.name)", isOn: store.ruleEnabled(rule))
-                            .help(rule.enabled ? "Turn off this rule" : "Turn on this rule")
-                    }
-                }
-                Rule()
-                SettingRow("Add an app", help: "Choose an open app to give it its own style.") {
-                    MenuButton("Add an app", value: "Choose app") {
-                        let candidates = StyleCandidate.running(excluding: rules)
-                        if candidates.isEmpty { Text("No other open apps") }
-                        ForEach(candidates) { app in Button(app.name) { store.addRule(for: app) } }
-                    }
-                }
-            }
+            SettingToggle("updates.auto_check",
+                          help: store.buildInfo.isDev ? "Development builds only check when you choose Check now." : nil,
+                          store.binding(\.updates.autoCheck))
         }
     }
 
@@ -226,7 +252,7 @@ struct SettingsPage: View {
             }
         }
         CardGroup(SettingMeta.groupLabel("history.retention_days")) {
-            setting("history.retention_days") {
+            SettingItem("history.retention_days") {
                 MenuButton("History retention", value: Self.retention(kept)) {
                     Picker("History retention", selection: Binding(
                         get: { kept },
@@ -239,24 +265,6 @@ struct SettingsPage: View {
                     }.pickerStyle(.inline)
                 }.accessibilityIdentifier("history.retention_days")
             }.accessibilityElement(children: .contain).accessibilityIdentifier("history.enabled")
-        }
-        CardGroup(SettingMeta.groupLabel("warm.unload_after_idle_secs")) {
-            SettingRow("Speech model") {
-                Segments(items: ModelMemory.allCases, selection: Binding(
-                    get: { store.settings.warm.unloadAfterIdleSecs == nil ? .keep : .unload },
-                    set: { value in store.update { $0.warm.unloadAfterIdleSecs = value == .unload ? 300 : nil } }
-                ), label: "Speech model memory")
-            }
-            if let seconds = store.settings.warm.unloadAfterIdleSecs {
-                Rule()
-                setting("warm.unload_after_idle_secs") {
-                    MenuButton(SettingMeta.label("warm.unload_after_idle_secs"), value: Self.minutes(seconds / 60)) {
-                        Picker(SettingMeta.label("warm.unload_after_idle_secs"), selection: store.binding(\.warm.unloadAfterIdleSecs)) {
-                            ForEach([UInt32(1), 5, 10, 30], id: \.self) { Text(Self.minutes($0)).tag(Optional($0 * 60)) }
-                        }.pickerStyle(.inline)
-                    }.accessibilityIdentifier("warm.unload_after_idle_secs")
-                }
-            }
         }
         HStack {
             Label("Audio never leaves this Mac.", systemImage: "lock").muted()
@@ -345,7 +353,7 @@ struct UpdateActions: View {
 struct LicenseView: View {
     var close: () -> Void
     var body: some View {
-        SheetPage("Open-source licenses", width: EditorSize.sheet) {
+        SheetPage("Open-source licenses") {
             ScrollView {
                 if let file = Bundle.main.url(forResource: "LICENSE", withExtension: nil),
                    let text = try? String(contentsOf: file, encoding: .utf8) {
@@ -354,7 +362,7 @@ struct LicenseView: View {
                 } else {
                     Text("The license file is unavailable in this build.").muted()
                 }
-            }.scrollerInMargin(Space.menu).frame(height: EditorSize.licenseHeight)
+            }.scrollerInMargin(Space.menu).frame(height: LayoutSize.sheetList)
         } buttons: {
             Spacer()
             Button("Done") { close() }.keyboardShortcut(.defaultAction)
@@ -377,12 +385,12 @@ struct ShortcutRecorder: View {
     @State private var invalid = false
     @State private var monitor: Any?
     var body: some View {
-        SheetPage("Record a shortcut", width: EditorSize.shortcut) {
+        SheetPage("Record a shortcut") {
             Text("Press the keys you want to hold while dictating. You’ll use the same shortcut twice for hands-free recording.")
                 .muted().fixedSize(horizontal: false, vertical: true)
             Label(shortcut?.display ?? (invalid ? "Try Right Option or Control and Space" : "Press a shortcut…"),
                   systemImage: "keyboard").font(Type.label)
-                .frame(maxWidth: .infinity, minHeight: EditorSize.shortcutBox)
+                .frame(maxWidth: .infinity, minHeight: LayoutSize.settingRowHelp)
                 .modifier(FieldOutline()).environment(\.previewInteraction, .focus)
             HStack {
                 Text("Current shortcut")

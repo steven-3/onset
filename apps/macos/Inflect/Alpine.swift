@@ -145,6 +145,9 @@ enum LayoutSize {
     static let search: CGFloat = DesignTokens.Layout.search
     static let header: CGFloat = DesignTokens.Layout.header
     static let empty: CGFloat = DesignTokens.Layout.empty
+    static let sheet: CGFloat = DesignTokens.Layout.sheet
+    static let sheetList: CGFloat = DesignTokens.Layout.sheetList
+    static let textArea: CGFloat = DesignTokens.Layout.textArea
     static let toggle = CGSize(width: DesignTokens.Layout.toggleWidth, height: DesignTokens.Layout.toggleHeight)
     static let thumb: CGFloat = DesignTokens.Layout.thumb
     static let progress: CGFloat = DesignTokens.Layout.progress
@@ -304,24 +307,4 @@ enum MenuLayout {
         case .prompt: 66
         }
     }
-}
-
-enum WorkspaceSize {
-    static let row: CGFloat = 100
-    static let wordHeight: CGFloat = 58
-}
-
-enum SetupSize {
-    static let mark: CGFloat = 90, intro: CGFloat = 122, heading: CGFloat = 84, permission: CGFloat = 82
-    static let model: CGFloat = 204, bytes: CGFloat = 82, option: CGFloat = 548, trial: CGFloat = 70
-}
-
-enum EditorSize {
-    static let section: CGFloat = 22
-    static let action: CGFloat = 46, preview: CGFloat = 144
-    static let speechLanguage: CGFloat = 106
-    static let instructions: CGFloat = 112
-    static let storageList: CGFloat = 400, shortcutBox: CGFloat = 68
-    static let addModel: CGFloat = 512, storage: CGFloat = 468, shortcut: CGFloat = 456, sheet: CGFloat = 480
-    static let word: CGFloat = 476, deletion: CGFloat = 416, licenseHeight: CGFloat = 440
 }

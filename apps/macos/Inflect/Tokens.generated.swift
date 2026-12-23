@@ -216,5 +216,8 @@ enum DesignTokens {
         static let thumb: CGFloat = 18
         static let progress: CGFloat = 5
         static let compactRailMac: CGFloat = 96
+        static let sheet: CGFloat = 480
+        static let sheetList: CGFloat = 400
+        static let textArea: CGFloat = 112
     }
 }

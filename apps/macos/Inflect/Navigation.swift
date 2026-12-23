@@ -20,7 +20,7 @@ enum SettingsTab: String, CaseIterable {
 }
 
 extension Store {
-    /// Where the language model and the connected services are set up.
+    /// Where the model that rewrites and the connected services are set up.
     func openLanguageModels() {
         modelKind = .llm
         section = .models

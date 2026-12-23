@@ -106,16 +106,43 @@ const THIS_COMPUTER: &str = if cfg!(target_os = "windows") {
 pub const LANGUAGE_MODEL_OFFER: &str =
     "Prompt and Professional need the language model to rewrite your words.";
 pub const LANGUAGE_MODEL_NEEDED: &str = "Needs the language model";
-pub const LANGUAGE_MODEL_NOT_INSTALLED: &str = "Not installed";
-pub const LANGUAGE_MODEL_INSTALLED: &str = "Installed";
 pub const LANGUAGE_MODEL_WITHOUT: &str = "Until you download it, simple word rules do the work. \
      They take out fillers and false starts, and reword nothing.";
 
-pub fn language_model_about() -> String {
-    format!(
-        "Rewrites what you say in Prompt and Professional, right on {THIS_COMPUTER}. You need no \
-         account, and your text stays here."
-    )
+// The groups of Models. The line under each says what it does, whether it is there, and what
+// happens without it.
+pub const MODELS_SPEECH: &str = "Speech";
+pub const MODELS_REWRITING: &str = "Rewriting on this device";
+pub const MODELS_SERVICES: &str = "Connected services";
+
+pub fn models_speech_about(installed: bool, in_use: bool) -> &'static str {
+    match (installed, in_use) {
+        (_, true) => "Turns your voice into text. Installed. Onset cannot dictate without it.",
+        (true, false) => {
+            "Turns your voice into text. Installed, but none is in use, so Onset cannot dictate yet."
+        }
+        (false, false) => "Turns your voice into text. Not installed, so Onset cannot dictate yet.",
+    }
+}
+
+pub fn models_rewriting_about(installed: bool) -> &'static str {
+    if installed {
+        "Rewrites your words in Prompt and Professional. Installed. Without it, word rules only \
+         take out fillers and false starts."
+    } else {
+        "Rewrites your words in Prompt and Professional. Not installed, so word rules only take \
+         out fillers and false starts."
+    }
+}
+
+pub fn models_services_about(connected: bool) -> &'static str {
+    if connected {
+        "Rewrite with a service you have, in the modes you choose. Connected. Without it, word \
+         rules do the work there."
+    } else {
+        "Rewrite with a service you have, in the modes you choose. None is connected, and Onset \
+         works without one."
+    }
 }
 
 /// Under a connected service: when Onset uses it.

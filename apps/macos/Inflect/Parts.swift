@@ -30,19 +30,25 @@ struct Card<Rows: View>: View {
     var body: some View { VStack(alignment: .leading, spacing: 0, content: rows).card() }
 }
 
-/// A card with its name above. Groups on a page stand `Space.section` apart.
+/// A card with its name above, and a line about the group when the name alone is not enough. Groups on
+/// a page stand `Space.section` apart.
 struct CardGroup<Rows: View>: View {
     let name: String
+    let about: String?
     @ViewBuilder let rows: () -> Rows
 
-    init(_ name: String, @ViewBuilder rows: @escaping () -> Rows) {
+    init(_ name: String, about: String? = nil, @ViewBuilder rows: @escaping () -> Rows) {
         self.name = name
+        self.about = about
         self.rows = rows
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.inset) {
-            Text(name).groupName()
+            VStack(alignment: .leading, spacing: Space.unit) {
+                Text(name).groupName()
+                if let about { Text(about).font(Type.body).muted().fixedSize(horizontal: false, vertical: true) }
+            }
             Card(rows: rows)
         }
     }
@@ -155,14 +161,12 @@ struct EmptyPage<Footer: View>: View {
 /// A title, the content, and a row of buttons with the main one last.
 struct SheetPage<Content: View, Buttons: View>: View {
     let title: String
-    let width: CGFloat
     @ViewBuilder let content: () -> Content
     @ViewBuilder let buttons: () -> Buttons
 
-    init(_ title: String, width: CGFloat, @ViewBuilder content: @escaping () -> Content,
+    init(_ title: String, @ViewBuilder content: @escaping () -> Content,
          @ViewBuilder buttons: @escaping () -> Buttons) {
         self.title = title
-        self.width = width
         self.content = content
         self.buttons = buttons
     }
@@ -172,7 +176,7 @@ struct SheetPage<Content: View, Buttons: View>: View {
             Text(title).font(Type.section).lineLimit(2).help(title).accessibilityAddTraits(.isHeader)
             content()
             HStack(spacing: Space.small, content: buttons).padding(.top, Space.small)
-        }.padding(Space.section).frame(width: width, alignment: .leading).background(Onset.canvas)
+        }.padding(Space.section).frame(width: LayoutSize.sheet, alignment: .leading).background(Onset.canvas)
     }
 }
 

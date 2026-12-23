@@ -56,11 +56,14 @@ extension Store {
             change(&settings.appStyles.rules[index])
         }
     }
-    func ruleStyle(_ rule: StyleRule) -> Binding<Style> {
-        Binding(get: { rule.style }, set: { style in self.updateRule(rule.id) { $0.style = style } })
-    }
-    func ruleEnabled(_ rule: StyleRule) -> Binding<Bool> {
-        Binding(get: { rule.enabled }, set: { enabled in self.updateRule(rule.id) { $0.enabled = enabled } })
+    /// The style of a rule, or none while it is off and its apps get the selected mode.
+    func ruleStyle(_ rule: StyleRule) -> Binding<Style?> {
+        Binding(get: { rule.enabled ? rule.style : nil }, set: { style in
+            self.updateRule(rule.id) {
+                $0.enabled = style != nil
+                if let style { $0.style = style }
+            }
+        })
     }
     /// A rule of its own for `app`, checked before the built-in ones, in the Professional style
     /// until the user picks another.
@@ -81,5 +84,57 @@ extension Store {
     }
     func removeRule(_ id: String) {
         update { $0.appStyles.rules.removeAll { $0.id == id && !$0.builtIn } }
+    }
+}
+
+/// The switch in Settings and in Modes.
+struct AppStyleSwitch: View {
+    @Environment(Store.self) private var store
+    var body: some View { SettingToggle("app_styles.enabled", store.binding(\.appStyles.enabled)) }
+}
+
+/// Which apps get a mode of their own, and which one.
+struct AppStyleRules: View {
+    @Environment(Store.self) private var store
+    @State private var hover: String?
+
+    var body: some View {
+        CardGroup(SettingMeta.groupLabel("app_styles.enabled")) {
+            AppStyleSwitch()
+            if store.settings.appStyles.enabled {
+                let rules = store.settings.appStyles.rules
+                ForEach(rules.filter { !$0.builtIn } + rules.filter(\.builtIn), id: \.id) { rule in
+                    Rule()
+                    row(rule)
+                }
+                Rule()
+                SettingRow("Add an app", help: "Choose an open app to give it its own style.") {
+                    MenuButton("Add an app", value: "Choose app") {
+                        let candidates = StyleCandidate.running(excluding: rules)
+                        if candidates.isEmpty { Text("No other open apps") }
+                        ForEach(candidates) { app in Button(app.name) { store.addRule(for: app) } }
+                    }
+                }
+            }
+        }
+    }
+
+    private func row(_ rule: StyleRule) -> some View {
+        let style = store.ruleStyle(rule)
+        return SettingRow(rule.name, help: rule.examples) {
+            if !rule.builtIn {
+                Button("Remove \(rule.name)", systemImage: "trash") { store.removeRule(rule.id) }
+                    .buttonStyle(.icon).help("Remove \(rule.name)").revealed(hover == rule.id)
+            }
+            MenuButton("Style for \(rule.name)", value: style.wrappedValue?.name ?? "Selected mode") {
+                Picker("Style for \(rule.name)", selection: style) {
+                    ForEach(Style.allCases, id: \.self) { Text($0.name).tag(Optional($0)) }
+                    Text("Selected mode").tag(Style?.none)
+                }.pickerStyle(.inline)
+            }
+        }.contentShape(Rectangle())
+            .onHover { inside in
+                if inside { hover = rule.id } else if hover == rule.id { hover = nil }
+            }
     }
 }
