@@ -496,11 +496,8 @@ pub struct Settings {
     /// always false. It has another name so that they load with it on.
     pub learn_from_edits: bool,
     /// Writes spoken lists, numbers, formatting commands and spelled-out words the way the
-    /// speaker meant them. Every mode but Raw, which the list no longer shows. Off unless the
-    /// user turns it on: an independent set of ordinary dictations still came out changed
-    /// (.audit/review/smart-formatting-recheck).
-    /// A file written before the setting existed loads with it off, through the struct's
-    /// `serde(default)`.
+    /// speaker meant them. Every mode but Raw, which the list no longer shows. On by default, and
+    /// a file from before settings version 7, when it was off by default, loads with it on.
     pub smart_formatting: bool,
     /// The app a dictation goes to picks its style: the mode Auto. A file written before this
     /// existed loads with the built-in rules enabled. An explicit opt-out stays off.
@@ -533,7 +530,7 @@ impl Default for Settings {
             sounds: true,
             launch_at_login: false,
             learn_from_edits: true,
-            smart_formatting: false,
+            smart_formatting: true,
             app_styles: AppStyles::default(),
             live_words: false,
             updates: UpdateSettings::default(),

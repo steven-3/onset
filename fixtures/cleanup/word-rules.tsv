@@ -1,5 +1,6 @@
 # Word rules: what the cleanup without a model cuts, and what it must leave. Every sentence is invented.
-# Columns: id, rule, input as a recognizer writes it, expected in Clean ('=' means the input).
+# Columns: id, rule, input as a recognizer writes it, expected in Clean ('=' means the input). Smart
+# formatting is on, so counts come out as figures.
 id	rule	input	expected
 like-go01	like	Move the like main panel to the left.	Move the main panel to the left.
 like-go02	like	I want this like odd color gone.	I want this odd color gone.
@@ -11,10 +12,10 @@ like-go07	like	I then like opened the drawer again.	I then opened the drawer aga
 like-go08	like	We can like move it to the footer.	We can move it to the footer.
 like-go09	like	Can you like rename my folder?	Can you rename my folder?
 like-go10	like	So they like tap on it twice.	So they tap on it twice.
-like-go11	like	The card opens, but it like has two tabs.	The card opens, but it has two tabs.
+like-go11	like	The card opens, but it like has two tabs.	The card opens, but it has 2 tabs.
 like-go12	like	The new menu like keeps closing.	The new menu keeps closing.
 like-go13	like	Even like rename the old chart.	Even rename the old chart.
-like-go14	like	Please like bring two chairs.	Please bring two chairs.
+like-go14	like	Please like bring two chairs.	Please bring 2 chairs.
 like-go15	like	But like please check it first.	But please check it first.
 like-go16	like	It's slow because like the server is far away.	It's slow because the server is far away.
 like-go17	like	If like we ship on Monday we can rest.	If we ship on Monday we can rest.
@@ -119,7 +120,7 @@ like-stay55	like	Anything like the old one works.	=
 like-stay56	like	It takes like 20 minutes.	=
 like-stay57	like	We waited for like an hour.	=
 like-stay58	like	I have like three left.	=
-like-stay59	like	There are like a hundred files.	=
+like-stay59	like	There are like a hundred files.	There are like 100 files.
 like-stay60	like	Come by at like noon.	=
 like-stay61	like	I've said it like a thousand times.	=
 like-stay62	like	She was like, hold on, that's wrong.	=
@@ -255,10 +256,10 @@ prices-go09	prices	We used $50 K dollars.	We used $50K dollars.
 prices-stay01	prices	It was 50 cents.	=
 prices-stay02	prices	The small one is $14 50 cents less than that.	=
 prices-stay03	prices	Solve two x plus three.	=
-prices-stay04	prices	Print two x values.	=
-prices-stay05	prices	Sit in row two K.	=
+prices-stay04	prices	Print two x values.	Print 2 x values.
+prices-stay05	prices	Sit in row two K.	Sit in row 2 K.
 prices-stay06	prices	The $14 one is fine.	=
-prices-stay07	prices	We made two passes.	=
+prices-stay07	prices	We made two passes.	We made 2 passes.
 names-go01	names	I opened it in clawed code.	I opened it in Claude Code.
 names-go02	names	Start a session in cloud code and wait.	Start a session in Claude Code and wait.
 names-go03	names	Send the event to post hog.	Send the event to PostHog.
@@ -367,7 +368,7 @@ like-verb-go03	like	We like move them every day.	We move them every day.
 like-verb-go04	like	You should like change the lock.	You should change the lock.
 like-verb-go05	like	You must like really press it.	You must really press it.
 like-verb-go06	like	We need some like glue.	We need some glue.
-like-verb-go07	like	The page has three buttons and like a menu.	The page has three buttons and a menu.
+like-verb-go07	like	The page has three buttons and like a menu.	The page has 3 buttons and a menu.
 like-verb-go08	like	I said, like, save it for later.	I said save it for later.
 sounds-stay01	sounds	We should err on the side of caution.	=
 sounds-stay02	sounds	Err on the side of caution.	=
@@ -542,12 +543,12 @@ hundreds-go01	numbers	I said two fifty five and three oh two.	I said 255 and 302
 hundreds-go02	numbers	Two fifty-five and three-oh-two passed.	255 and 302 passed.
 hundreds-go03	numbers	It shows a four oh four page.	It shows a 404 page.
 hundreds-go04	numbers	The answer is, um, one twenty seven.	The answer is 127.
-hundreds-stay01	numbers	Let's meet at two fifty five.	=
+hundreds-stay01	numbers	Let's meet at two fifty five.	Let's meet at 2:55.
 hundreds-stay02	numbers	It runs from two fifty five to three oh two.	=
 hundreds-go05	numbers	It starts two fifty five PM.	It starts 2:55 PM.
 hundreds-stay04	numbers	Bring two twenty five pound plates.	=
 hundreds-stay05	numbers	The flight is three thirty from Seattle.	=
-hundreds-stay06	numbers	Call five five five oh one two three.	=
+hundreds-stay06	numbers	Call five five five oh one two three.	Call 555-0123.
 hundreds-stay07	numbers	I took two, oh, five of them.	I took two, oh, five of them.
 know-stay01	commas	If you know, you know.	=
 know-stay02	commas	Well, when you know, you know.	=
@@ -597,7 +598,7 @@ alike-stay19	alike	When I right click on the file, nothing happens.	=
 alike-stay20	alike	We cached the results so it's faster now.	=
 alike-stay21	alike	We painted the whole inside white.	=
 alike-stay22	alike	We have had patients as young as two in the clinic.	=
-alike-stay23	alike	They have had one the last two years.	=
+alike-stay23	alike	They have had one the last two years.	They have had one the last 2 years.
 alike-stay24	alike	She pulls the role off with charm.	=
 alike-stay25	alike	Boat sale this weekend.	=
 alike-stay26	alike	Chord changes are hard for beginners.	=

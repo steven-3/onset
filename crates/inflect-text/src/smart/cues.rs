@@ -4,7 +4,7 @@
 
 /// A set of rules, one bit each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Cues(u8);
+pub(super) struct Cues(u16);
 
 impl Cues {
     pub const SPELLING: Cues = Cues(1);
@@ -15,6 +15,7 @@ impl Cues {
     pub const LISTS: Cues = Cues(1 << 5);
     pub const NAMES: Cues = Cues(1 << 6);
     pub const UNITS: Cues = Cues(1 << 7);
+    pub const RUNS: Cues = Cues(1 << 8);
 
     const fn with(self, other: Cues) -> Cues {
         Cues(self.0 | other.0)
@@ -25,7 +26,10 @@ impl Cues {
     }
 }
 
-const COUNT: Cues = Cues::NUMBERS.with(Cues::YEARS).with(Cues::LISTS);
+const COUNT: Cues = Cues::NUMBERS
+    .with(Cues::YEARS)
+    .with(Cues::LISTS)
+    .with(Cues::RUNS);
 /// The second word of "two fifty five" and "three oh two".
 const TENS: Cues = COUNT.with(Cues::UNITS);
 const ORDINAL: Cues = Cues::NUMBERS.with(Cues::LISTS);
@@ -41,6 +45,7 @@ const WORDS: &[(&str, Cues)] = &[
     ("august", DATE),
     ("ay", Cues::SPELLING),
     ("billion", Cues::NUMBERS),
+    ("bullet", Cues::LISTS),
     ("cee", Cues::SPELLING),
     ("cent", MONEY),
     ("cents", MONEY),
@@ -59,6 +64,7 @@ const WORDS: &[(&str, Cues)] = &[
     ("eighteenth", Cues::NUMBERS),
     ("eighth", ORDINAL),
     ("eighthly", Cues::LISTS),
+    ("eightieth", Cues::NUMBERS),
     ("eighty", TENS),
     ("el", Cues::SPELLING),
     ("eleven", COUNT),
@@ -72,11 +78,13 @@ const WORDS: &[(&str, Cues)] = &[
     ("fifteenth", Cues::NUMBERS),
     ("fifth", ORDINAL),
     ("fifthly", Cues::LISTS),
+    ("fiftieth", Cues::NUMBERS),
     ("fifty", TENS),
     ("finally", Cues::LISTS),
     ("first", ORDINAL),
     ("firstly", Cues::LISTS),
     ("five", COUNT),
+    ("fortieth", Cues::NUMBERS),
     ("forty", TENS),
     ("four", COUNT),
     ("fourteen", COUNT),
@@ -99,6 +107,7 @@ const WORDS: &[(&str, Cues)] = &[
     ("nine", COUNT),
     ("nineteen", COUNT),
     ("nineteenth", Cues::NUMBERS),
+    ("ninetieth", Cues::NUMBERS),
     ("ninety", TENS),
     ("ninth", ORDINAL),
     ("ninthly", Cues::LISTS),
@@ -114,6 +123,7 @@ const WORDS: &[(&str, Cues)] = &[
     ("parenthesis", Cues::QUOTES),
     ("percent", Cues::NUMBERS),
     ("pm", Cues::NUMBERS),
+    ("point", Cues::NUMBERS),
     ("quotation", Cues::QUOTES),
     ("quotations", Cues::QUOTES),
     ("quote", Cues::QUOTES),
@@ -127,12 +137,14 @@ const WORDS: &[(&str, Cues)] = &[
     ("seventeenth", Cues::NUMBERS),
     ("seventh", ORDINAL),
     ("seventhly", Cues::LISTS),
+    ("seventieth", Cues::NUMBERS),
     ("seventy", TENS),
     ("six", COUNT),
     ("sixteen", COUNT),
     ("sixteenth", Cues::NUMBERS),
     ("sixth", ORDINAL),
     ("sixthly", Cues::LISTS),
+    ("sixtieth", Cues::NUMBERS),
     ("sixty", TENS),
     ("ten", COUNT),
     ("tenth", ORDINAL),
@@ -167,13 +179,17 @@ pub(super) fn cues(text: &str) -> Cues {
     for chunk in text.split_whitespace() {
         let word = chunk.trim_matches(|c: char| !c.is_alphanumeric());
         let single_letter = word.len() == 1 && word.as_bytes()[0].is_ascii_alphabetic();
+        // "A, fix the header."
+        if single_letter && chunk.len() > 1 {
+            found = found.with(Cues::LISTS);
+        }
         // Two letters in a row may start a spelling.
         if single_letter && single_letter_before {
             found = found.with(Cues::SPELLING);
         }
         single_letter_before = single_letter;
         if word.bytes().any(|b| b.is_ascii_digit()) {
-            found = found.with(ORDINAL);
+            found = found.with(ORDINAL).with(Cues::RUNS);
             continue;
         }
         // "C-O-M-A"

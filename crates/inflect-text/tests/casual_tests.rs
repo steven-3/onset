@@ -458,6 +458,23 @@ fn casual_writes_the_way_people_text() {
 
 /// No word is lost: Casual changes nothing in the Clean text but what it may, and is empty only
 /// when Clean is, on the table and on every input of the fixture sets.
+/// `text` with its small number words as figures.
+fn with_figures(text: &str) -> String {
+    const NUMBERS: [&str; 10] = [
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+    ];
+    text.split_inclusive(char::is_whitespace)
+        .map(|word| {
+            let end = word.find(|c: char| !c.is_alphabetic());
+            let (core, rest) = word.split_at(end.unwrap_or(word.len()));
+            match NUMBERS.iter().position(|n| core.eq_ignore_ascii_case(n)) {
+                Some(value) => format!("{value}{rest}"),
+                None => word.to_owned(),
+            }
+        })
+        .collect()
+}
+
 #[test]
 fn casual_keeps_every_word_clean_keeps() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
@@ -486,8 +503,9 @@ fn casual_keeps_every_word_clean_keeps() {
     assert!(inputs.len() > 400, "{} inputs", inputs.len());
     for input in &inputs {
         for formatting in [Formatting::Plain, Formatting::Smart] {
-            let clean = clean(input, formatting);
-            let casual = casual(input, formatting);
+            // Casual writes more figures than Clean: "3 changes" for "three changes".
+            let clean = with_figures(&clean(input, formatting));
+            let casual = with_figures(&casual(input, formatting));
             if let Err(change) = changes_only_what_casual_may(&clean, &casual) {
                 panic!("{input:?}\n{clean:?}\n{casual:?}\n{change}");
             }

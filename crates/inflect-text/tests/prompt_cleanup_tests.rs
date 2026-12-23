@@ -196,7 +196,9 @@ fn every_prompt_rules_text_passes_the_check_a_rewrite_must_pass() {
     for set in ["prompt", "review/prompt", "rambling"] {
         for (said, _) in cases(set) {
             let wrote = prompt(&said);
-            if wrote == rules(&said, &Mode::clean()) {
+            // Prompt and Clean also differ in their figures, which are no cut.
+            let plain = |mode| polish_with_rules(&said, &mode, &[], Formatting::Plain).unwrap();
+            if plain(Mode::prompt()) == plain(Mode::clean()) {
                 continue;
             }
             // The text a model would edit, which holds the lists and digits the rules write.

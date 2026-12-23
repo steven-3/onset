@@ -128,7 +128,7 @@ fn settings_store_atomic_write_roundtrip_and_schema_version() {
     let raw = fs::read_to_string(&path).expect("read raw settings json");
     assert!(raw.contains('\n'), "settings json must be human-readable");
     let parsed: Value = serde_json::from_str(&raw).expect("valid json");
-    assert_eq!(parsed["schema_version"], 6);
+    assert_eq!(parsed["schema_version"], 7);
 
     // Ensure no leftover temp files remain in the parent directory.
     let entries: Vec<_> = fs::read_dir(path.parent().unwrap())
@@ -390,6 +390,31 @@ fn version_four_adds_prompt_once_without_replacing_a_selected_custom_mode_or_opt
 }
 
 #[test]
+fn version_seven_turns_smart_formatting_on_once_and_keeps_it_off_after_that() {
+    let dir = temp_dir("settings-smart-formatting");
+    let path = dir.join("settings.json");
+    let store = SettingsStore::new(&path);
+    assert!(store.load().unwrap().smart_formatting);
+
+    for older in [
+        r#"{ "schema_version": 6, "smart_formatting": false }"#,
+        r#"{ "schema_version": 6, "mode": "clean" }"#,
+        r#"{ "smart_formatting": false }"#,
+    ] {
+        fs::write(&path, older).unwrap();
+        assert!(store.load().unwrap().smart_formatting, "{older}");
+    }
+
+    let off = Settings {
+        smart_formatting: false,
+        ..store.load().unwrap()
+    };
+    store.save(&off).unwrap();
+    assert!(!store.load().unwrap().smart_formatting);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn version_five_loads_default_updates_and_version_six_preserves_chosen_updates() {
     let dir = temp_dir("settings-updates");
     let path = dir.join("settings.json");
@@ -422,7 +447,7 @@ fn version_five_loads_default_updates_and_version_six_preserves_chosen_updates()
     store.save(&chosen).unwrap();
     let raw = fs::read_to_string(&path).unwrap();
     let parsed: Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(parsed["schema_version"], 6);
+    assert_eq!(parsed["schema_version"], 7);
     assert_eq!(parsed["updates"]["channel"], "nightly");
     assert_eq!(parsed["updates"]["auto_check"], false);
     assert_eq!(store.load().unwrap(), chosen);

@@ -34,13 +34,13 @@ L28	list	cohere	I have three questions. First, when do we launch? Second, who ow
 L29	list	cohere	So, two things for tomorrow. One, call the bank. Two, pick up the dry cleaning.	So, two things for tomorrow:\n1. Call the bank\n2. Pick up the dry cleaning
 L30	list	typed	So the plan is first we book the room second we send the invite and third we order lunch.	So the plan is:\n1. We book the room\n2. We send the invite\n3. We order lunch
 LN01	negative	cohere	One of those things you just have to accept.	=
-LN02	negative	cohere	I have one dog and two cats and three fish.	=
+LN02	number	cohere	I have one dog and two cats and three fish.	I have 1 dog and 2 cats and 3 fish.
 LN03	negative	cohere	One day we'll look back on this and laugh.	=
 LN04	negative	cohere	First, we need to talk about the budget.	=
 LN05	negative	cohere	The first thing I did was call her, and the second thing was send an email.	=
 LN06	negative	cohere	Count with me, one, two, three, go.	=
 LN07	negative	parakeet	We have two options and one of them is bad.	=
-LN08	negative	cohere	It was number one on the charts for two weeks.	=
+LN08	number	cohere	It was number one on the charts for two weeks.	It was number one on the charts for 2 weeks.
 LN09	negative	cohere	First come, first served.	=
 LN10	negative	cohere	Version 2 is better than version 1.	=
 LN11	negative	cohere	Firstly, I want to thank everyone for coming tonight.	=
@@ -89,8 +89,8 @@ NT25	number	typed	The call is at two fifty five pm.	The call is at 2:55 PM.
 NN01	negative	cohere	One of us has to read them.	=
 NN02	negative	cohere	I need a couple of minutes to think.	=
 NN03	negative	cohere	That's the one thing I forgot.	=
-NN04	negative	cohere	We talked for two hours about it.	=
-NN05	negative	parakeet	Give me five minutes	=
+NN04	number	cohere	We talked for two hours about it.	We talked for 2 hours about it.
+NN05	number	parakeet	Give me five minutes	Give me 5 minutes
 NN06	negative	cohere	It's a one-on-one meeting.	=
 NN07	negative	cohere	No one showed up to the party.	=
 NN08	negative	cohere	It costs $25.50.	=
@@ -102,14 +102,14 @@ NTN02	negative	typed	she's in her twenties	=
 NTN03	negative	typed	we need a dozen eggs and one of the big pans	=
 NTN04	negative	typed	I'll be there in a second.	=
 NTN05	negative	typed	They won the first round and lost the second.	=
-NTN06	negative	typed	Let's meet at two fifty five.	=
+NTN06	number	typed	Let's meet at two fifty five.	Let's meet at 2:55.
 NTN07	negative	typed	It runs from two fifty five to three oh two.	=
 NTN08	negative	typed	Bring two twenty five pound plates.	=
 NTN09	negative	typed	I counted three thirty packs in the garage.	=
 NTN10	negative	typed	The flight is three thirty from Seattle.	=
 NTN11	negative	typed	It takes two twenty five minute sessions.	=
 NTN12	negative	typed	I have two, oh, five of them.	=
-NTN13	negative	typed	Call five five five oh one two three.	=
+NTN13	number	typed	Call five five five oh one two three.	Call 555-0123.
 NTN14	negative	typed	The store is a seven eleven.	=
 NTN15	negative	typed	We need two oh one more thing.	=
 C01	command	cohere	He said in quotations ship it, and then left.	He said "ship it", and then left.
@@ -188,7 +188,7 @@ G03	negative	typed	我们有三个选项。一，开会。二，写代码。三�
 G04	negative	typed	一つ目は会議、二つ目はコードです。	=
 G05	negative	typed	Erstens kaufen wir Brot. Zweitens waschen wir ab.	=
 G06	negative	typed	Se llama Ana, A N A.	=
-W01	negative	invented	when I say like, alright, here are four jobs for the week, one, and I go on and on and on, then it should, maybe type like one dot on and on not like in one line.	=
+W01	number	invented	when I say like, alright, here are four jobs for the week, one, and I go on and on and on, then it should, maybe type like one dot on and on not like in one line.	When I say like, alright, here are 4 jobs for the week, one, and I go on and on and on, then it should, maybe type like one dot on and on not like in one line.
 W02	negative	invented	So when I say like an amount, of course you should make it an amount unless the setting is different, of course be sensible.	=
 W03	negative	invented	When I say like I might say like in brackets perhaps and it puts brackets around a word	=
 W04	negative	invented	now and then a thing I try with typing by voice is I'll say like a name, and then I'll guess the app has no idea what I mean or the typing has no idea, so I'll like slowly spell it out	=

@@ -1,0 +1,278 @@
+# Ordinary dictations: most hold a word the rules read and must stay as they are.
+# Columns: id, kind, input, expected (Clean), professional, terse (Prompt; Casual writes the same figures).
+# expected '=' means nothing may change: the output equals the output with smart formatting off.
+# An empty professional or terse means the same as expected. \n is a line break. Every sentence is invented.
+id	kind	input	expected	professional	terse
+OR001	ordinary	Hey Priya, thanks for getting back to me so quickly. I'll have a look at it tonight and let you know.	=		
+OR002	ordinary	I think the first version was better, the second one feels cluttered.	=		
+OR003	ordinary	Can you check whether the export still works after the last change?	=		
+OR004	ordinary	One of the things I like about this place is how quiet it is.	=		
+OR005	ordinary	We could do it in one step but then nobody will understand it.	=		
+OR006	ordinary	First of all, thank you for your patience, and second, I'm sorry it took so long.	=		
+OR007	ordinary	I'm not the only one who thinks that.	=		
+OR008	ordinary	Let me know if one of those times works for you.	=		
+OR009	ordinary	It's the second time this week that the build is broken.	=		
+OR010	ordinary	Sam called twice and Owen called once.	=		
+OR011	ordinary	Please don't touch the pricing page, I'm still working on it.	=		
+OR012	ordinary	The kids are with their grandparents, so we have one evening for ourselves.	=		
+OR013	ordinary	At first I didn't get it, but the second paragraph made it clear.	=		
+OR014	ordinary	No one in the team has access to that folder.	=		
+OR015	ordinary	If one fails, the other takes over.	=		
+OR016	ordinary	I'd rather have one good photo than ten bad ones.	I'd rather have one good photo than 10 bad ones.		
+OR017	ordinary	You go first, I'll be right behind you.	=		
+OR018	ordinary	Could you give me a second to find my notes?	=		
+OR019	ordinary	There's one more bug, the menu closes when you scroll.	=		
+OR020	ordinary	We should wait a minute before we retry.	=		
+OR021	ordinary	He asked me one question and I didn't know the answer.	=		
+OR022	ordinary	Turn left at the second light, then go straight on until you see the church.	=		
+OR023	ordinary	That's a good point, and I have one to add.	=		
+OR024	ordinary	It was the best of both worlds.	=		
+OR025	ordinary	I may be late, so start without me.	=		
+OR026	ordinary	We march on Saturday, bring a sign.	=		
+OR027	ordinary	May I ask you something about the contract?	=		
+OR028	ordinary	The new line of shoes looks great.	=		
+OR029	ordinary	Add a new line at the end of the file.	=		
+OR030	ordinary	The quote from the plumber came in, it's higher than I expected.	=		
+OR031	ordinary	She said it's fine, so let's go with it.	=		
+OR032	ordinary	I'd put that in quotes because nobody really says it.	=		
+OR033	ordinary	In the first place I never agreed to that.	=		
+OR034	ordinary	For one, it's too expensive, and I don't like the color.	=		
+OR035	ordinary	My first idea was to skip it, my second was to ask you.	=		
+OR036	ordinary	Let's do a quick one on one tomorrow.	=		
+OR037	ordinary	Two heads are better than one.	=		
+OR038	ordinary	I'll take the first one, you take the second one, and Lena takes the third.	=		
+OR039	ordinary	The number one reason people leave is the noise.	=		
+OR040	ordinary	We're number two in the store right now.	=		
+OR041	ordinary	What was the name of the one with the blue door?	=		
+OR042	ordinary	You can say one thing and mean another.	=		
+OR043	ordinary	We went from zero to launch in a month.	=		
+OR044	ordinary	Everyone gets one vote.	=		
+OR045	ordinary	It's one thing to plan it and another to do it.	=		
+OR046	ordinary	The first half was boring but the second half was great.	=		
+OR047	ordinary	I've got one eye on the clock.	=		
+OR048	ordinary	Please pass this on to the people in finance.	=		
+OR049	ordinary	At one point we even thought about closing the shop.	=		
+OR050	ordinary	Once the migration is done we can delete the table.	=		
+OR051	ordinary	Put the kettle on, I'm five minutes away.	Put the kettle on, I'm 5 minutes away.		
+OR052	ordinary	We've been friends for twenty years.	We've been friends for 20 years.		
+OR053	ordinary	The meeting ran over, so I'm about ten minutes behind.	The meeting ran over, so I'm about 10 minutes behind.		
+OR054	ordinary	My flight lands at six thirty and I need an hour to get home.	My flight lands at 6:30 and I need an hour to get home.		
+OR055	ordinary	Dinner for four at seven, please.	Dinner for four at 7, please.		
+OR056	ordinary	The recipe needs two eggs and a pinch of salt.	The recipe needs 2 eggs and a pinch of salt.	=	
+OR057	ordinary	He turned eighteen last month.	He turned 18 last month.		
+OR058	ordinary	We were four at the table.	=		
+OR059	ordinary	The two of them never agreed on anything.	=		
+OR060	ordinary	It rained for three days straight.	It rained for 3 days straight.		
+OR061	ordinary	I read about a hundred pages on the train.	I read about 100 pages on the train.		
+OR062	ordinary	She lives in the third house on the left.	=		
+OR063	ordinary	All three were great.	=		
+OR064	ordinary	I asked all four of them.	=		
+OR065	ordinary	One minute it works, the next minute it doesn't.	=		
+OR066	ordinary	Every second counts.	=		
+OR067	ordinary	We have to split it three ways.	=		
+OR068	ordinary	There are two sides to this.	=		
+OR069	ordinary	I have mixed feelings about the two designs.	=		
+OR070	ordinary	Both of us tried, neither one managed.	=		
+OR071	ordinary	The first draft is done. Can you read it before Friday?	=		
+OR072	ordinary	First we eat, then we talk.	=		
+OR073	ordinary	Second, I never said that.	=		
+OR074	ordinary	Third time lucky.	=		
+OR075	ordinary	A, that's not true, and it doesn't matter anyway.	=		
+OR076	ordinary	I got an A on the test and a B on the essay.	=		
+OR077	ordinary	Give me the A version of the page.	=		
+OR078	ordinary	The bullet went through the wall in that movie.	=		
+OR079	ordinary	Use bullet points if it gets long.	=		
+OR080	ordinary	The next step is to talk to legal.	=		
+OR081	ordinary	The first step is always the hardest.	=		
+OR082	ordinary	One step at a time.	=		
+OR083	ordinary	Step back and look at the whole picture.	=		
+OR084	ordinary	Next, we should look at the numbers.	=		
+OR085	ordinary	Finally, some good news.	=		
+OR086	ordinary	Last thing, did you lock the door?	=		
+OR087	ordinary	First thing tomorrow I'll call them.	=		
+OR088	ordinary	First thing in the morning, check the logs.	=		
+OR089	ordinary	The last thing I want is another meeting.	=		
+OR090	ordinary	Next thing you know, it's Friday.	=		
+OR091	ordinary	He put two and two together.	=		
+OR092	ordinary	I'd say it's fifty fifty.	I'd say it's 50/50.		
+OR093	ordinary	We should catch up over coffee, maybe one day next week.	=		
+OR094	ordinary	It's one or the other.	=		
+OR095	ordinary	One or two people complained about the font.	=		
+OR096	ordinary	I need one or two more days.	I need 1 or 2 more days.		
+OR097	ordinary	Two or three of us are going.	2 or 3 of us are going.	Two or three of us are going.	
+OR098	ordinary	We talked about the first of May.	=		
+OR099	ordinary	It's on the second page.	=		
+OR100	ordinary	The three of us share one car.	=		
+OR101	ordinary	Which of the two do you prefer?	=		
+OR102	ordinary	They have a two bedroom flat.	They have a 2 bedroom flat.		
+OR103	ordinary	The second one is broken too, but the first one still works.	=		
+OR104	ordinary	Seven is my lucky number.	=		
+OR105	ordinary	I'm at sixes and sevens today.	=		
+OR106	ordinary	He's one in a million.	=		
+OR107	ordinary	She's got a million things to do.	=		
+OR108	ordinary	The meeting is in ten.	The meeting is in 10.		
+OR109	ordinary	One last question about the invoice.	=		
+OR110	ordinary	There is only one of me.	=		
+OR111	ordinary	I was one of the first to try it.	=		
+OR112	ordinary	One size fits all.	=		
+OR113	ordinary	Tell them we need one week, maybe less.	=		
+OR114	ordinary	We need one person at the door and everyone else inside.	=		
+OR115	ordinary	It took one try.	=		
+OR116	ordinary	The first one is free, after that you pay.	=		
+OR117	ordinary	Then one of the servers went down and it took us an hour to notice.	=		
+OR118	ordinary	I like the one you sent on Monday, the one with the map.	=		
+OR119	ordinary	He sold one and kept the other.	=		
+OR120	ordinary	At five people we stop, more won't fit.	=		At 5 people we stop, more won't fit.
+OR121	ordinary	We did it for one simple reason, it was cheaper.	=		
+OR122	ordinary	The answer is one, not two.	=		
+OR123	ordinary	You had one job.	=		
+OR124	ordinary	I'll be there in two.	=		
+OR125	ordinary	It's a win for everyone, one way or the other.	=		
+OR126	ordinary	They gave us one hour to clear the room.	=		
+OR127	ordinary	We'll cross that bridge when we get to it, one problem at a time.	=		
+OR128	ordinary	I changed one line in the config and now everything works.	=		
+OR129	ordinary	Let's keep one copy here and send one to Mara.	=		
+OR130	ordinary	Okay so I was looking at the page and I think the first section is too long, maybe we cut one paragraph and move the image up.	=		
+OR131	ordinary	Tell Lena that the second shipment arrived but one box is missing.	=		
+OR132	ordinary	We should ask at least one lawyer before we sign.	=		
+OR133	ordinary	Make sure the button is one color, not a gradient.	=		
+OR134	ordinary	I think one of us should drive and the other one takes the train.	=		
+OR135	ordinary	Once you're done with that one, could you look at the other one?	=		
+OR136	ordinary	The room is big enough for one bed and a desk.	=		
+OR137	ordinary	It says one thing in the email and another on the site.	=		
+OR138	ordinary	If you need one, there's a spare in the drawer.	=		
+OR139	ordinary	The first person to answer gets the ticket.	=		
+OR140	ordinary	Please send the form to them first and copy me.	=		
+OR141	ordinary	I'd like a table for two at eight.	I'd like a table for two at 8.		
+OR142	ordinary	First, I'm tired, and second, I have no money.	=		
+OR143	ordinary	Two plus two equals four.	=		
+OR144	ordinary	Hi Nora, I wanted to follow up on the proposal from last week. We're happy with the first part, but the second part needs another look. Could you send a new version by Thursday?	=		
+OR145	ordinary	Okay so I tried it on my phone and it kind of works, but the first time you open the menu it takes forever.	=		
+OR146	ordinary	Can you move the logo a bit to the left and make the second row smaller?	=		
+OR147	ordinary	I'm going to be about fifteen minutes late, start without me.	I'm going to be about 15 minutes late, start without me.		
+OR148	ordinary	One of my colleagues told me that you offer a trial, is that still the case?	=		
+OR149	ordinary	No, I meant the other one, the one with the green cover.	=		
+OR150	ordinary	Let's do it at four instead, five is too late for me.	Let's do it at 4 instead, five is too late for me.		
+OR151	ordinary	The doctor said I should rest for two or three days.	The doctor said I should rest for 2 or 3 days.		
+OR152	ordinary	She asked for a second opinion, and then a third.	=		
+OR153	ordinary	We had one job and we messed it up.	=		
+OR154	ordinary	There were two people in front of me and one of them was asleep.	=		There were 2 people in front of me and one of them was asleep.
+OR155	ordinary	Thanks, that's perfect. One small thing, the date on the invoice is wrong.	=		
+OR156	ordinary	I think we should split this into two tickets, one for the design and one for the code.	I think we should split this into 2 tickets, one for the design and one for the code.	=	
+OR157	ordinary	First off, great work everyone.	=		
+OR158	ordinary	For the second time today, please close the door.	=		
+OR159	ordinary	I'd give it a seven out of ten.	I'd give it a 7 out of 10.		
+OR160	ordinary	My daughter is three and she already knows all the colors.	=		
+OR161	ordinary	He's been here since day one and he still can't find the printer.	=		
+OR162	ordinary	That's one way to look at it.	=		
+OR163	ordinary	If I had to pick one, I'd pick the blue one.	=		
+OR164	ordinary	It's a two minute walk from the station.	It's a 2 minute walk from the station.		
+OR165	ordinary	We only have one car, so one of us has to take the bus.	=		
+OR166	ordinary	The thing is, nobody asked for a second button.	=		
+OR167	ordinary	Please print two copies and leave one on my desk.	Please print 2 copies and leave one on my desk.	=	
+OR168	ordinary	Next week is fine, or the week after that.	=		
+OR169	ordinary	I'd like to add one point to what Omar said.	=		
+OR170	ordinary	The movie starts at eight and it's three hours long.	The movie starts at 8 and it's 3 hours long.		
+OR171	ordinary	I'm the one who broke it, sorry.	=		
+OR172	ordinary	It took us six months to get the permit.	It took us 6 months to get the permit.		
+OR173	ordinary	We're one step closer.	=		
+OR174	ordinary	I left two messages and nobody called back.	I left 2 messages and nobody called back.	=	
+OR175	ordinary	Could we get a table for six on the terrace?	=		
+OR176	ordinary	Then on the third day it finally stopped raining.	=		
+OR177	ordinary	A few of us went out, maybe five or six people.	A few of us went out, maybe 5 or 6 people.		
+OR178	ordinary	The bakery sells out by nine most days.	The bakery sells out by 9 most days.		
+OR179	ordinary	I'll have two coffees and one croissant, please.	I'll have 2 coffees and 1 croissant, please.		
+OR180	ordinary	Try turning it off and on again, that fixed it for one of our customers.	=		
+OR181	ordinary	The first two weeks were hard, after that it got better.	The first 2 weeks were hard, after that it got better.		
+OR182	ordinary	You're one of a kind.	=		
+OR183	ordinary	I'd rather not do that a second time.	=		
+OR184	ordinary	What about the second half of the budget?	=		
+OR185	ordinary	The password is the same one as before.	=		
+OR186	ordinary	It has three bedrooms and two bathrooms.	It has 3 bedrooms and 2 bathrooms.		
+OR187	ordinary	He won, but only by one point.	=		
+OR188	ordinary	There's one in the kitchen and one in the garage.	=		
+OR189	ordinary	Three of the five lights are broken.	=		3 of the five lights are broken.
+OR190	ordinary	Just one coffee for me, thanks.	=		
+OR191	ordinary	Give me two seconds.	Give me 2 seconds.		
+OR192	ordinary	The train at nine fifteen was cancelled, so I took the next one.	The train at 9:15 was cancelled, so I took the next one.		
+OR193	ordinary	In two thousand nineteen we moved to the new office.	In 2019 we moved to the new office.		
+OR194	ordinary	It's not one or two complaints, it's dozens.	=		
+OR195	ordinary	At two in the morning the alarm went off.	At 2 in the morning the alarm went off.		
+OR196	ordinary	Section two of the contract is unclear.	Section 2 of the contract is unclear.		
+OR197	ordinary	Is one enough or do you need more?	=		
+OR198	ordinary	The one on the right is mine.	=		
+OR199	ordinary	I can only do one thing at a time.	=		
+OR200	ordinary	We've got four kids between us.	=		We've got 4 kids between us.
+OR201	ordinary	Nobody wants to be the first to leave.	=		
+OR202	ordinary	We both know there's only one answer to that.	=		
+OR203	ordinary	He said he'd call at one point, but he didn't.	=		
+OR204	ordinary	I'd say two thirds of the work is done.	=		
+OR205	ordinary	Second floor, first door on the right.	=		
+OR206	ordinary	Two weeks ago we didn't even have a name.	Two weeks ago we didn't even have a name.		2 weeks ago we didn't even have a name.
+OR207	ordinary	She's in the top ten percent.	She's in the top 10%.		
+OR208	ordinary	There's a ninety day guarantee on everything.	There's a 90 day guarantee on everything.		
+OR209	ordinary	Half of them left before the second act.	=		
+OR210	ordinary	Can one of you take notes?	=		
+OR211	ordinary	We walked for an hour and saw one bird.	=		
+OR212	ordinary	Turn to page one hundred and twelve.	Turn to page 112.		
+OR213	ordinary	I drink a cup or two in the morning.	=		
+OR214	ordinary	Let me think about it for a day or two.	=		
+OR215	ordinary	Between the two of us, I think he's wrong.	=		
+OR216	ordinary	Number one, that's not my job.	=		
+OR217	ordinary	One question, do you ship to Canada?	=		
+OR218	ordinary	The other two are still in the box.	=		
+OR219	ordinary	All seven of them passed.	=		
+OR220	ordinary	There were like twenty people waiting.	There were like 20 people waiting.		
+OR221	ordinary	It costs four fifty at the corner shop.	=		
+OR222	ordinary	I'm on my second coffee already.	=		
+OR223	ordinary	Bring your own lunch, one drink is included.	=		
+OR224	ordinary	Okay, quick update from my side. The first draft of the page is done, the second one is on hold until Mira gets back, and I'll send you both on Monday.	=		
+OR225	ordinary	I had a look at the numbers and one of them can't be right, the total is lower than last year.	=		
+OR226	ordinary	So the way it works is you press the button once, it opens, you press it a second time, it closes.	=		
+OR227	ordinary	We need to get at least one more person on this or it won't be done in time.	=		
+OR228	ordinary	Hi, I ordered a lamp two weeks ago and it still hasn't arrived. Could you check where it is?	Hi, I ordered a lamp 2 weeks ago and it still hasn't arrived. Could you check where it is?		
+OR229	ordinary	Honestly I'd go with option two, it's the only one that makes sense.	Honestly I'd go with option 2, it's the only one that makes sense.		
+OR230	ordinary	Can you open two tabs, one with the old page and one with the new page, and compare them?	Can you open 2 tabs, one with the old page and one with the new page, and compare them?	=	
+OR231	ordinary	The first time around nobody noticed, the second time everybody did.	=		
+OR232	ordinary	We have to be out by noon, so let's pack tonight.	=		
+OR233	ordinary	He called me at six in the morning, can you believe that?	He called me at 6 in the morning, can you believe that?		
+OR234	ordinary	She has one of those old cameras with real film.	=		
+OR235	ordinary	Let's take the seven thirty train, the later one is always full.	Let's take the 7:30 train, the later one is always full.		
+OR236	ordinary	I read the first three chapters and then I gave up.	I read the first 3 chapters and then I gave up.	=	
+OR237	ordinary	It's a three to four hour drive depending on traffic.	It's a 3 to 4 hour drive depending on traffic.		
+OR238	ordinary	It rained the whole day, not one minute of sun.	=		
+OR239	ordinary	There were at least fifty people and only one toilet.	There were at least 50 people and only one toilet.		
+OR240	ordinary	Nobody knows which one of the two is the original.	=		
+OR241	ordinary	My brother and I share one phone, so call after eight.	My brother and I share one phone, so call after eight.		
+OR242	ordinary	Could you make it one shade darker?	=		
+OR243	ordinary	Next to the door there's one switch, that's for the hall.	=		
+OR244	ordinary	It's a win win for both of us.	=		
+OR245	ordinary	You had me at hello.	=		
+OR246	ordinary	I'm down to one cup of coffee a day.	=		
+OR247	ordinary	Do you want one or two sugars?	=		
+OR248	ordinary	After the second glass I went home.	=		
+OR249	ordinary	That was a long one, sorry about that.	=		
+OR250	ordinary	We've been at it since nine and we're only at step two.	We've been at it since nine and we're only at step 2.		
+OR251	ordinary	The two teams never talk to each other.	=		
+OR252	ordinary	Two of the lamps are broken, one works.	=		2 of the lamps are broken, one works.
+OR253	ordinary	Everyone brings one dish and we share.	=		
+OR254	ordinary	I'd rather pay once than every month.	=		
+OR255	ordinary	Then she said, and I quote, never again.	=		
+OR256	ordinary	What time is it there, six or seven hours ahead?	What time is it there, 6 or 7 hours ahead?		
+OR257	ordinary	The kid is four and a half and very proud of the half.	=		
+OR258	ordinary	My flight is at ten past six.	My flight is at 10 past six.		
+OR259	ordinary	Take the third exit at the roundabout.	=		
+OR260	ordinary	We split it in half, one for you, one for me.	=		
+OR261	ordinary	It was a five star hotel but the shower was cold.	It was a 5 star hotel but the shower was cold.		
+OR262	ordinary	If it's not one thing it's another.	=		
+OR263	ordinary	Please move the point about pricing up, it should come first.	=		
+OR264	ordinary	Bullet points look better than one long paragraph.	=		
+OR265	ordinary	A few points on the draft. The intro is great. The second page is too long.	=		
+OR266	ordinary	I may take the first week of August off.	=		
+OR267	ordinary	Your room is number four on the left.	Your room is number four on the left.		
+OR268	ordinary	You're the first person I've told.	=		
+OR269	ordinary	I've been to Rome twice and to Paris once.	=		
+OR270	ordinary	In one hundred meters turn right.	In 100 meters turn right.		
+OR271	ordinary	Seventeen is a prime number.	17 is a prime number.	=	
+OR272	ordinary	The dog is one year old.	=		
+OR273	ordinary	It's one of three options we have.	It's one of three options we have.		It's one of 3 options we have.

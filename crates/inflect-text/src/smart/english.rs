@@ -89,6 +89,12 @@ const FOREIGN_WORDS: &[&str] = &[
     "\u{e8}",
 ];
 
+/// Function words that no other language in [`FOREIGN_WORDS`] has. One of them, and no word of
+/// another language, is enough for a short sentence of rarer words: "The box weighs six pounds."
+const ONLY_ENGLISH: &[&str] = &[
+    "are", "from", "have", "it's", "that", "the", "they", "this", "with", "you", "your",
+];
+
 /// English words the rules read that the common word list leaves out: numbers, units and
 /// months, sorted for a binary search.
 const SPOKEN_ENGLISH: &[&str] = &[
@@ -96,6 +102,7 @@ const SPOKEN_ENGLISH: &[&str] = &[
     "april",
     "august",
     "billion",
+    "bullet",
     "cents",
     "december",
     "dollar",
@@ -210,6 +217,7 @@ pub(crate) fn is_spoken_english_word(word: &str) -> bool {
 pub(crate) fn looks_english(text: &str) -> bool {
     let mut english = 0;
     let mut other = 0;
+    let (mut only_english, mut foreign) = (false, false);
     let mut sentence_start = true;
     let mut lower = String::new();
     for chunk in text.split_whitespace() {
@@ -237,7 +245,10 @@ pub(crate) fn looks_english(text: &str) -> bool {
         } else {
             word
         };
-        if FOREIGN_WORDS.binary_search(&base).is_err()
+        let known_foreign = FOREIGN_WORDS.binary_search(&base).is_ok() || !base.is_ascii();
+        foreign |= known_foreign;
+        only_english |= ONLY_ENGLISH.contains(&base);
+        if !known_foreign
             && (is_common_english_word(base) || SPOKEN_ENGLISH.binary_search(&base).is_ok())
         {
             english += 1;
@@ -245,7 +256,7 @@ pub(crate) fn looks_english(text: &str) -> bool {
             other += 1;
         }
     }
-    english > 0 && english >= other
+    english > 0 && english >= other || only_english && !foreign
 }
 
 /// Whether a dictation shows another language: it does not read as English, and it holds a

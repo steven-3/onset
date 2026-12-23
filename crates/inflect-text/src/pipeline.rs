@@ -2,7 +2,7 @@ use crate::accept::cut_spoken_fluff;
 use crate::false_starts::remove_safe_false_starts;
 use crate::fillers::remove_fillers;
 use crate::format::format_for;
-use crate::smart::{self, Formatting};
+use crate::smart::{self, Figures, Formatting};
 use crate::vocab::{VocabMatchResult, VocabMatcher};
 use inflect_core::{Mode, ModeKind, Result, VocabEntry};
 
@@ -105,7 +105,7 @@ fn polish_traced(
         cleaned
     };
     let matched = matcher.apply_with_hits_keeping(&cleaned, &spelled.spelled);
-    let shaped = smart::shape(&matched.text, formatting, fired);
+    let shaped = smart::shape(&matched.text, formatting, figures_for(&mode.kind), fired);
     let mut formatted = format_for(&shaped, &mode.kind, formatting, matcher)?;
     if matches!(mode.kind, ModeKind::Prompt)
         && let Some(cut) = cut_spoken_fluff(&formatted, formatting, || {
@@ -118,6 +118,15 @@ fn polish_traced(
         text: formatted,
         matched_ids: matched.matched_ids,
     })
+}
+
+/// How far a mode goes towards figures.
+fn figures_for(kind: &ModeKind) -> Figures {
+    match kind {
+        ModeKind::Professional => Figures::Formal,
+        ModeKind::Raw | ModeKind::Clean | ModeKind::Custom { .. } => Figures::Plain,
+        ModeKind::Prompt | ModeKind::Casual => Figures::Terse,
+    }
 }
 
 /// The text a language model rewrites: the transcript with the vocabulary applied and, unless
@@ -146,7 +155,12 @@ pub fn prepare_for_model(
     // local model copies them in one pass. The Clean prompt asks for basic punctuation only, and
     // given ended items the 1.5B model dropped the numbers and wrote one paragraph.
     let end_items = matches!(mode.kind, ModeKind::Professional);
-    match smart::shape_for_model(&matched.text, formatting, end_items) {
+    match smart::shape_for_model(
+        &matched.text,
+        formatting,
+        figures_for(&mode.kind),
+        end_items,
+    ) {
         std::borrow::Cow::Borrowed(_) => matched,
         std::borrow::Cow::Owned(text) => VocabMatchResult {
             text,

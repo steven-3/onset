@@ -1,0 +1,199 @@
+# Spoken numbers, and number words that are no number.
+# Columns: id, kind, input, expected (Clean), professional, terse (Prompt; Casual writes the same figures).
+# expected '=' means nothing may change: the output equals the output with smart formatting off.
+# An empty professional or terse means the same as expected. \n is a line break. Every sentence is invented.
+id	kind	input	expected	professional	terse
+DI001	count	We tested two browsers and three phones.	We tested 2 browsers and 3 phones.		
+DI002	count	I made two changes and three tests.	I made 2 changes and 3 tests.		
+DI003	count	She wrote five tests yesterday.	She wrote 5 tests yesterday.	=	
+DI004	count	There are three open tickets.	There are 3 open tickets.	=	
+DI005	count	Two tests failed.	=	=	2 tests failed.
+DI006	count	Add two buttons to the header.	Add 2 buttons to the header.	=	
+DI007	count	We hired three people this spring.	=		We hired 3 people this spring.
+DI008	count	I have two questions for you.	=		I have 2 questions for you.
+DI009	count	Eleven people signed up.	11 people signed up.	=	
+DI010	count	There were twenty five chairs and four tables.	There were 25 chairs and 4 tables.		
+DI011	count	We need one designer and two engineers.	We need 1 designer and 2 engineers.		
+DI012	count	Show the last three commits.	Show the last 3 commits.	=	
+DI013	count	It failed three times.	It failed 3 times.	=	
+DI014	count	Two of them were late.	=		2 of them were late.
+DI015	count	We have zero errors now.	=		We have 0 errors now.
+DI016	count	Nine out of ten users liked it.	9 out of 10 users liked it.	=	
+DI017	count	I asked fifteen people and got six answers.	I asked 15 people and got 6 answers.		
+DI018	hundreds	It took a hundred and twenty requests.	It took 120 requests.		
+DI019	hundreds	We sold about a hundred tickets.	We sold about 100 tickets.		
+DI020	hundreds	There are two hundred users on the list.	There are 200 users on the list.		
+DI021	hundreds	They ordered one hundred and five boxes.	They ordered 105 boxes.		
+DI022	hundreds	The file has two thousand three hundred lines.	The file has 2,300 lines.		
+DI023	hundreds	About three million people use it.	About 3 million people use it.		
+DI024	hundreds	We raised one point five million dollars.	We raised $1.5 million.		
+DI025	hundreds	The totals are two fifty five and three oh two.	The totals are 255 and 302.		
+DI026	measured	It takes five minutes.	It takes 5 minutes.		
+DI027	measured	We waited two hours at the gate.	We waited 2 hours at the gate.		
+DI028	measured	The trial lasts three weeks.	The trial lasts 3 weeks.		
+DI029	measured	Move it eight pixels to the left.	Move it 8 pixels to the left.		
+DI030	measured	The box weighs six pounds.	The box weighs 6 pounds.		
+DI031	measured	It's only two degrees outside.	It's only 2 degrees outside.		
+DI032	measured	The model needs four gigabytes of memory.	The model needs 4 gigabytes of memory.		
+DI033	measured	Let's take a five minute break.	Let's take a 5 minute break.		
+DI034	measured	It's a three hour drive.	It's a 3 hour drive.		
+DI035	measured	She has a six year old daughter.	She has a 6 year old daughter.		
+DI036	measured	It ran for two and a half hours.	It ran for 2.5 hours.		
+DI037	measured	The call took one and a half hours.	The call took 1.5 hours.		
+DI038	measured	The board is three feet wide.	The board is 3 feet wide.		
+DI039	measured	The timeout is ninety seconds.	The timeout is 90 seconds.		
+DI040	percent	Conversion went up five percent.	Conversion went up 5%.		
+DI041	percent	It dropped by point five percent.	It dropped by 0.5%.		
+DI042	percent	We are ninety nine point nine percent sure.	We are 99.9% sure.		
+DI043	percent	I'm a hundred percent sure.	I'm 100% sure.		
+DI044	decimal	Set the opacity to point five.	Set the opacity to 0.5.		
+DI045	decimal	Set the opacity to zero point eight.	Set the opacity to 0.8.		
+DI046	decimal	The rating is four point seven.	The rating is 4.7.		
+DI047	decimal	The line height is one point five.	The line height is 1.5.		
+DI048	money	It costs five dollars.	It costs $5.		
+DI049	money	The plan is nine ninety nine a month.	The plan is $9.99 a month.		
+DI050	money	I paid twelve dollars and fifty cents.	I paid $12.50.		
+DI051	money	We spent two thousand dollars on ads.	We spent $2,000 on ads.		
+DI052	version	Upgrade to version two.	Upgrade to version 2.		
+DI053	version	It broke in version three point two point one.	It broke in version 3.2.1.		
+DI054	version	This is v two of the design.	This is v2 of the design.		
+DI055	version	We're on phase two now.	We're on phase 2 now.		
+DI056	label	See page four for the chart.	See page 4 for the chart.		
+DI057	label	Look at issue seven before lunch.	Look at issue 7 before lunch.		
+DI058	label	We are stuck on step three.	We are stuck on step 3.		
+DI059	label	The bug is on line forty two.	The bug is on line 42.		
+DI060	label	It runs on port three thousand.	It runs on port 3000.		
+DI061	label	It listens on port eight zero eight zero.	It listens on port 8080.		
+DI062	label	The database is on port fifty four thirty two.	The database is on port 5432.		
+DI063	label	Meet me in room two oh four.	Meet me in room 204.		
+DI064	label	The page returns a five hundred error.	The page returns a 500 error.		
+DI065	label	I'm on chapter six and it's great.	I'm on chapter 6 and it's great.		
+DI066	range	Write three or four tests.	Write 3 or 4 tests.		
+DI067	range	It takes two to three weeks.	It takes 2 to 3 weeks.		
+DI068	range	It should take one or two days.	It should take 1 or 2 days.		
+DI069	range	We need five to ten volunteers.	We need 5 to 10 volunteers.		
+DI070	range	Rate it from one to five.	Rate it from 1 to 5.		
+DI071	range	On a scale of one to ten how loud is it?	On a scale of 1 to 10 how loud is it?		
+DI072	range	Between ten and twenty people came.	Between 10 and 20 people came.		
+DI073	range	I work nine to five.	I work 9 to 5.		
+DI074	score	We won three to two.	We won 3 to 2.		
+DI075	score	They beat us four to one.	They beat us 4 to 1.		
+DI076	time	Let's meet at ten thirty.	Let's meet at 10:30.		
+DI077	time	The call is at two fifteen tomorrow.	The call is at 2:15 tomorrow.		
+DI078	time	Lunch is at noon and the review is at three.	Lunch is at noon and the review is at 3.		
+DI079	time	Can you be there at three o'clock?	Can you be there at 3 o'clock?		
+DI080	time	The shop is open from nine thirty to six.	The shop is open from 9:30 to 6.		
+DI081	time	See you at seven tonight.	See you at 7 tonight.		
+DI082	time	The standup is at nine am.	The standup is at 9 AM.		
+DI083	time	I'll be free by four thirty on Friday.	I'll be free by 4:30 on Friday.		
+DI084	time	Support is open twenty four seven.	Support is open 24/7.		
+DI085	date	The launch is on May third.	The launch is on May 3.		
+DI086	date	It happened in twenty twenty six.	It happened in 2026.		
+DI087	date	The twenty twenty six budget is done.	The 2026 budget is done.		
+DI088	date	We met in January twenty twenty four.	We met in January 2024.		
+DI089	date	Twenty twenty five was a good year.	2025 was a good year.		
+DI090	date	The house was built in nineteen eighty four.	The house was built in 1984.		
+DI091	date	The rent is due on the first.	=		
+DI092	date	The meeting moved to the twenty second.	The meeting moved to the 22nd.		
+DI093	ordinal	She finished in second place.	She finished in 2nd place.	=	
+DI094	ordinal	Our office is on the fifth floor.	Our office is on the 5th floor.	=	
+DI095	ordinal	They came in first and second place.	They came in 1st and 2nd place.	=	
+DI096	ordinal	It's her twelfth marathon.	It's her 12th marathon.		
+DI097	times	The new build is three x faster.	The new build is 3x faster.		
+DI098	times	It's one point five x faster.	It's 1.5x faster.		
+DI099	times	The page loads three x as fast.	The page loads 3x as fast.		
+DI100	digits	My number is five five five zero one two three.	My number is 555-0123.		
+DI101	digits	The code is four seven two nine.	The code is 4729.		
+DI102	digits	Call five five five oh one two three four five six.	Call 555-012-3456.		
+DI103	digits	It was a fifty fifty decision.	It was a 50/50 decision.		
+DI104	mixed	We have 2 hundred users.	We have 200 users.		
+DI105	mixed	There are twenty 5 tests.	There are 25 tests.		
+DI106	mixed	It took 1 hundred and 20 tries.	It took 120 tries.		
+DI107	mixed	Set it to 3 point 5.	Set it to 3.5.		
+DI108	mixed	We need 3 or four tests.	We need 3 or 4 tests.		
+DI109	mixed	It has 2 thousand rows.	It has 2,000 rows.		
+DI110	mixed	I found 2 bugs and three typos.	I found 2 bugs and 3 typos.		
+DI111	word	One of them is broken.	=		
+DI112	word	No one told me about it.	=		
+DI113	word	One more thing before you go.	=		
+DI114	word	At one point I gave up.	=		
+DI115	word	This is the one I want.	=		
+DI116	word	On the one hand it's cheap, on the other hand it's slow.	=		
+DI117	word	One day we'll fix it properly.	=		
+DI118	word	Give me one second.	=		
+DI119	word	One thing I noticed is that it feels slow.	=		
+DI120	word	We should talk to them one on one.	=		
+DI121	word	They left one by one.	=		
+DI122	word	You two should meet.	=		
+DI123	word	The two of us can handle it.	=		
+DI124	word	Two thirds of the team is out.	=		
+DI125	word	That's my two cents.	=		
+DI126	word	Give me a high five.	=		
+DI127	word	We're back to square one.	=		
+DI128	word	It's a one time thing.	=		
+DI129	word	I'd like that one, not this one.	=		
+DI130	word	They fixed it in one go.	=		
+DI131	word	She was there from day one.	=		
+DI132	word	Either one works for me.	=		
+DI133	word	One way or another we'll finish it.	=		
+DI134	word	He is in his forties.	=		
+DI135	word	It's a two way street.	=		
+DI136	word	At that point three people left.	=		
+DI137	word	I waited for a second and tried again.	=		
+DI138	word	He came to me first.	=		
+DI139	word	There's a hundred reasons to do it.	=		
+DI140	word	He did it at the eleventh hour.	=		
+DI141	word	One could argue that it's fine.	=		
+DI142	word	We kill two birds with one stone here.	=		
+DI143	word	I've told you a thousand times.	=		
+DI144	word	Which one do you want?	=		
+DI145	word	It's one of the best tools we have.	=		
+DI146	word	There's only one way to find out.	=		
+DI147	count	Now we are at fifty five. Fifteen more came later.	Now we are at 55. Fifteen more came later.		
+DI148	word	Enter the room one at a time.	=		
+DI149	hundreds	It has a capacity of two thousand boxes.	It has a capacity of 2,000 boxes.		
+DI150	ordinal	He was the two hundred and seventieth visitor.	He was the 270th visitor.		
+DI151	label	The Q three numbers look good.	The Q3 numbers look good.		
+DI152	label	It runs on the M four chip.	It runs on the M4 chip.		
+DI153	word	Plan B one of us can explain.	=		
+DI154	word	He has two cats, one white and one black.	He has 2 cats, one white and one black.	=	
+DI155	more-digits	The build takes four minutes and the tests take two.	The build takes 4 minutes and the tests take two.		
+DI156	more-digits	We need a hundred and fifty invitations by the twelfth.	We need 150 invitations by the 12th.		
+DI157	more-digits	Set the padding to twelve pixels and the radius to eight.	Set the padding to 12 pixels and the radius to eight.		
+DI158	more-digits	The new phone has a six point one inch screen.	The new phone has a 6.1 inch screen.		
+DI159	more-digits	Our revenue grew from two million to three million dollars.	Our revenue grew from 2 million to $3 million.		
+DI160	more-digits	Send it to extension four one two.	Send it to extension 412.		
+DI161	more-digits	Change the retry count from three to five.	Change the retry count from 3 to 5.		
+DI162	more-digits	It's thirty two degrees and sunny.	It's 32 degrees and sunny.		
+DI163	more-digits	He was born in nineteen seventy eight.	He was born in 1978.		
+DI164	more-digits	I bought it for nineteen ninety nine.	I bought it for $19.99.		
+DI165	more-digits	The class runs from ten to eleven thirty.	The class runs from 10 to 11:30.		
+DI166	more-digits	Let's meet Tuesday at quarter past three.	=		
+DI167	more-digits	We scored five goals and they scored one.	=		We scored 5 goals and they scored one.
+DI168	more-digits	Add a two second delay before the retry.	Add a 2 second delay before the retry.		
+DI169	more-digits	The video is one hour and twenty minutes long.	The video is 1 hour and 20 minutes long.		
+DI170	more-digits	The server has thirty two gigs of memory and eight cores.	The server has 32 gigs of memory and 8 cores.	The server has 32 gigs of memory and eight cores.	
+DI171	more-digits	It's about two point five times bigger.	It's about 2.5 times bigger.		
+DI172	more-digits	About one in five users sees the error.	About 1 in 5 users sees the error.		
+DI173	more-digits	Set the volume to seventy percent.	Set the volume to 70%.		
+DI174	more-digits	Flight two eighty one leaves from gate nine.	Flight 281 leaves from gate 9.		
+DI175	more-digits	The deadline is June thirtieth.	The deadline is June 30.		
+DI176	more-digits	We have forty to fifty guests.	We have 40 to 50 guests.		
+DI177	more-digits	Our team grew from six to nine people.	Our team grew from 6 to 9 people.		
+DI178	more-digits	They sold four hundred thousand copies.	They sold 400,000 copies.		
+DI179	more-digits	The limit is five hundred and twelve megabytes.	The limit is 512 megabytes.		
+DI180	more-digits	It takes about three to five business days.	It takes about 3 to 5 business days.		
+DI181	more-digits	We're running version one point twelve point three.	We're running version 1.12.3.		
+DI182	more-digits	Lower the threshold from point eight to point six.	Lower the threshold from 0.8 to 0.6.		
+DI183	more-digits	We went from twenty five users to three hundred in a month.	We went from 25 users to 300 in a month.		
+DI184	more-digits	The invoice is two thousand four hundred and fifty dollars.	The invoice is $2,450.		
+DI185	more-digits	Call me at two or two thirty.	Call me at 2 or 2:30.		
+DI186	more-digits	The apartment has four rooms and costs nine hundred a month.	The apartment has 4 rooms and costs 900 a month.	The apartment has four rooms and costs 900 a month.	
+DI187	more-digits	In the first quarter of twenty twenty five we lost two clients.	In the first quarter of 2025 we lost 2 clients.	In the first quarter of 2025 we lost two clients.	
+DI188	more-digits	The score was three two at half time.	=		
+DI189	more-digits	I need it by the first or second of March.	=		
+DI190	more-digits	Resize it to nineteen twenty by ten eighty.	Resize it to 1920 by 1080.		
+DI191	more-digits	The ticket number is one one seven four.	The ticket number is 1174.		
+DI192	more-digits	She ran it in three hours and twelve minutes.	She ran it in 3 hours and 12 minutes.		
+DI193	more-digits	We need five nines of uptime.	=		
+DI194	more-digits	It is about eight by ten feet.	It is about 8 by 10 feet.		
