@@ -5,6 +5,7 @@
 //! count for little.
 
 use crate::learn::said_as;
+use std::sync::LazyLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[rustfmt::skip]
@@ -13,6 +14,17 @@ pub(crate) enum Phone {
     P, B, T, D, K, G, F, V, Th, S, Z, Sh, Ch, Jh, M, N, Ng, L, R, W, Y, H,
 }
 use Phone::*;
+
+#[rustfmt::skip]
+const ALL: [Phone; 37] = [
+    Iy, Ih, Ey, Eh, Ae, Aa, Ao, Ow, Uh, Uw, Ah, Ay, Aw, Oy, Er,
+    P, B, T, D, K, G, F, V, Th, S, Z, Sh, Ch, Jh, M, N, Ng, L, R, W, Y, H,
+];
+
+/// How far every sound is from every other one.
+pub(crate) type Distances = [[f32; ALL.len()]; ALL.len()];
+pub(crate) static DISTANCES: LazyLock<Distances> =
+    LazyLock::new(|| ALL.map(|a| ALL.map(|b| a.away_from(b))));
 
 impl Phone {
     /// Where a vowel is said: how open the mouth is, and how far back.
@@ -50,7 +62,23 @@ impl Phone {
         }
     }
 
-    pub(crate) fn away_from(self, other: Self) -> f32 {
+    /// The kind of consonant it is, one bit for each kind. Those that are taken for each other
+    /// share a bit.
+    fn kind(self) -> u8 {
+        match self {
+            P | B | F | V => 1,
+            T | D => 2,
+            K | G => 4,
+            S | Z | Sh | Ch => 8,
+            M | N | Ng => 16,
+            L | R | W | Y | Er => 32,
+            Th => 1 | 2 | 8,
+            Jh => 4 | 8,
+            _ => 0,
+        }
+    }
+
+    fn away_from(self, other: Self) -> f32 {
         if self == other {
             return 0.0;
         }
@@ -97,6 +125,16 @@ impl Phone {
         }
         1.0
     }
+}
+
+/// The kinds of the first two consonants. Runs that share none with a word do not sound like it,
+/// and need no closer look.
+pub(crate) fn opening(phones: impl Iterator<Item = Phone>) -> u8 {
+    phones
+        .map(Phone::kind)
+        .filter(|kind| *kind != 0)
+        .take(2)
+        .fold(0, |all, kind| all | kind)
 }
 
 pub(crate) const ONES: [&str; 20] = [

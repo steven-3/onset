@@ -14,6 +14,8 @@ pub struct FrontAppInfo {
     pub pid: libc::pid_t,
     pub bundle_id: Option<String>,
     pub app_name: String,
+    /// Where the app is, unless the Mac does not say.
+    pub path: Option<String>,
     pub is_electron: bool,
 }
 
@@ -26,18 +28,20 @@ pub fn frontmost_app_info() -> Option<FrontAppInfo> {
             .localizedName()
             .map(|s| s.to_string())
             .unwrap_or_default();
-        let is_electron = app
+        let path = app
             .bundleURL()
             .and_then(|url| url.path())
-            .is_some_and(|bundle_path| {
-                Path::new(&bundle_path.to_string())
-                    .join("Contents/Frameworks/Electron Framework.framework")
-                    .exists()
-            });
+            .map(|path| path.to_string());
+        let is_electron = path.as_ref().is_some_and(|path| {
+            Path::new(path)
+                .join("Contents/Frameworks/Electron Framework.framework")
+                .exists()
+        });
         Some(FrontAppInfo {
             pid,
             bundle_id,
             app_name,
+            path,
             is_electron,
         })
     })

@@ -7,8 +7,11 @@
 //! alone when it was on before, for VoiceOver.
 
 use crate::macos::ax;
+use objc2::rc::autoreleasepool;
+use objc2_app_kit::NSWorkspace;
 use objc2_application_services::{AXError, AXUIElement};
 use objc2_core_foundation::{CFBoolean, CFString};
+use objc2_foundation::{NSURL, ns_string};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -59,6 +62,13 @@ impl Browser {
             .iter()
             .find(|(id, _)| id.eq_ignore_ascii_case(bundle))
             .map(|(_, browser)| *browser)
+    }
+
+    /// The browser an app is. One that is not in the list is known by its offer to the Mac to open
+    /// web pages. An Electron app that makes the same offer has no private windows.
+    pub fn of_app(bundle: &str, path: Option<&str>, is_electron: bool) -> Option<Self> {
+        Self::of(bundle)
+            .or_else(|| (!is_electron && path.is_none_or(opens_web_pages)).then_some(Self::Unknown))
     }
 
     /// Whether the window with this title is certainly not a private one.
@@ -112,6 +122,21 @@ impl Browser {
                 .spawn(give_back_unused);
         }
     }
+}
+
+/// Whether the app at `path` is one the Mac would let the user pick for web pages.
+fn opens_web_pages(path: &str) -> bool {
+    autoreleasepool(|_| {
+        let Some(page) = NSURL::URLWithString(ns_string!("https://example.com")) else {
+            return true;
+        };
+        NSWorkspace::sharedWorkspace()
+            .URLsForApplicationsToOpenURL(&page)
+            .to_vec()
+            .iter()
+            .filter_map(|app| app.path())
+            .any(|app| app.to_string().trim_end_matches('/') == path.trim_end_matches('/'))
+    })
 }
 
 struct Kept {
@@ -186,5 +211,22 @@ mod tests {
         let firefox = Browser::of("org.mozilla.firefox").unwrap();
         assert!(!firefox.is_public(Some("Mail")));
         assert_eq!(Browser::of("com.apple.mail"), None);
+    }
+
+    #[test]
+    fn a_browser_nobody_listed_is_known_by_what_it_opens() {
+        let safari = "/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app";
+        let started = Instant::now();
+        assert_eq!(
+            Browser::of_app("a.new.browser", Some(safari), false),
+            Some(Browser::Unknown)
+        );
+        println!("asked in {:?}", started.elapsed());
+        assert_eq!(Browser::of_app("an.electron.app", Some(safari), true), None);
+        let editor = "/System/Applications/TextEdit.app";
+        assert_eq!(
+            Browser::of_app("com.apple.TextEdit", Some(editor), false),
+            None
+        );
     }
 }

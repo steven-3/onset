@@ -1,7 +1,7 @@
 //! Puts a likely word where the text has something that sounds like it and is not right as it is.
 
 use super::pick::Kind;
-use super::sound::{ONES, Phone};
+use super::sound::{DISTANCES, Distances, ONES, Phone};
 use super::{Likely, Part, Way, parts, phones, sound, word_phones};
 use crate::learn::{is_function_word, is_ordinary, plain_letters};
 
@@ -14,6 +14,8 @@ struct Token<'a> {
     start: usize,
     end: usize,
     phones: Vec<Phone>,
+    /// The kinds of the first two consonants from here on.
+    opening: u8,
     digits: String,
     ends_sentence: bool,
     starts_sentence: bool,
@@ -47,7 +49,7 @@ pub(super) fn put_right(
     for (at, likely) in words.iter().enumerate() {
         let mut best: Vec<Swap> = Vec::new();
         for way in &likely.ways {
-            for (from, to, away) in runs_like(way, &tokens) {
+            for (from, to, away) in runs_like(way, &tokens, &DISTANCES) {
                 let run = &tokens[from..to];
                 if reads(run, likely.text()) {
                     if !is_written(text, run, likely.text()) && restyles(likely, way, run) {
@@ -102,43 +104,38 @@ pub(super) fn put_right(
 
 /// The runs of tokens whose sound is near to `way`: where they start and end, and how far they are.
 /// One for each start at most.
-fn runs_like(way: &Way, tokens: &[Token]) -> Vec<(usize, usize, f32)> {
+fn runs_like(way: &Way, tokens: &[Token], away: &Distances) -> Vec<(usize, usize, f32)> {
     let goal = &way.phones;
     let weight: f32 = goal.iter().map(|p| p.weight()).sum();
-    let limit = weight * FARTHEST;
-    let mut found = Vec::new();
-    // The cost of having heard the first n sounds of the goal and nothing else.
-    let mut first_row = Vec::with_capacity(goal.len() + 1);
-    first_row.push(0.0f32);
-    for phone in goal {
-        first_row.push(first_row.last().unwrap() + phone.weight());
+    let limit = weight * farthest(weight);
+    let opening = sound::opening(goal.iter().copied());
+    // The cost of having heard the first n sounds of the goal and nothing else. What is over the
+    // limit stays over it, so only the cells up to the last one within it are worked out.
+    let mut first_row = vec![f32::MAX; goal.len() + 1];
+    first_row[0] = 0.0;
+    let mut first_near = 0;
+    for (n, phone) in goal.iter().enumerate() {
+        let cost = first_row[n] + phone.weight();
+        if cost > limit {
+            break;
+        }
+        first_row[n + 1] = cost;
+        first_near = n + 1;
     }
     let mut row = first_row.clone();
+    let mut found = Vec::new();
     for from in 0..tokens.len() {
-        // A start that sounds quite different is no start.
-        if tokens[from].phones.is_empty() {
+        if tokens[from].phones.is_empty() || tokens[from].opening & opening == 0 {
             continue;
         }
         row.copy_from_slice(&first_row);
+        let mut near = Some(first_near);
         let mut best: Option<(usize, f32)> = None;
         for (to, token) in tokens.iter().enumerate().skip(from).take(MAX_RUN) {
             for heard in &token.phones {
-                let mut corner = row[0];
-                row[0] += heard.weight();
-                let mut least = row[0];
-                for (n, phone) in goal.iter().enumerate() {
-                    let cost = (corner + heard.away_from(*phone))
-                        .min(row[n] + phone.weight())
-                        .min(row[n + 1] + heard.weight());
-                    corner = row[n + 1];
-                    row[n + 1] = cost;
-                    least = least.min(cost);
-                }
-                if least > limit {
-                    break;
-                }
+                near = near.and_then(|last| hear(*heard, goal, &mut row, last, limit, away));
             }
-            if row.iter().copied().fold(f32::MAX, f32::min) > limit {
+            if near.is_none() {
                 break;
             }
             let cost = row[goal.len()];
@@ -156,8 +153,47 @@ fn runs_like(way: &Way, tokens: &[Token]) -> Vec<(usize, usize, f32)> {
     found
 }
 
-/// Nothing farther than this is looked at.
-const FARTHEST: f32 = 0.42;
+/// Works one more sound into `row`, whose cells after `last` are over the limit. Gives the last cell
+/// that is still within it.
+fn hear(
+    heard: Phone,
+    goal: &[Phone],
+    row: &mut [f32],
+    last: usize,
+    limit: f32,
+    away: &Distances,
+) -> Option<usize> {
+    let away = &away[heard as usize];
+    let more = heard.weight();
+    let mut corner = row[0];
+    row[0] += more;
+    let mut near = (row[0] <= limit).then_some(0);
+    for (n, phone) in goal.iter().enumerate() {
+        if n > last && row[n] > limit {
+            break;
+        }
+        let cost = (corner + away[*phone as usize])
+            .min(row[n] + phone.weight())
+            .min(row[n + 1] + more);
+        corner = row[n + 1];
+        row[n + 1] = cost;
+        if cost <= limit {
+            near = Some(n + 1);
+        }
+    }
+    near
+}
+
+/// Nothing farther than this is looked at: the widest limit in `sounds_meant` for a word of that
+/// weight.
+fn farthest(weight: f32) -> f32 {
+    match weight {
+        w if w >= 7.0 => 0.42,
+        w if w >= 5.0 => 0.36,
+        w if w >= 4.0 => 0.3,
+        _ => 0.25,
+    }
+}
 
 /// Whether `run` is what the recognizer made of `likely`.
 fn sounds_meant(likely: &Likely, way: &Way, run: &[Token], away: f32) -> bool {
@@ -284,6 +320,7 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
             start: word_start,
             end: word_start + base.len(),
             phones: heard_phones(base),
+            opening: 0,
             unusual: digits.is_empty()
                 && !contraction
                 && lower.len() >= 3
@@ -295,6 +332,9 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
             starts_sentence,
         });
         starts_sentence = ends_sentence;
+    }
+    for at in 0..out.len() {
+        out[at].opening = sound::opening(out[at..].iter().flat_map(|t| t.phones.iter().copied()));
     }
     out
 }

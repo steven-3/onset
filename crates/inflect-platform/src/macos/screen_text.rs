@@ -25,8 +25,8 @@ const MAX_CHARS: usize = 12_000;
 const MAX_PIECE: usize = 2_000;
 /// The most elements asked. A page of mail has a few hundred.
 const MAX_ELEMENTS: usize = 1_500;
-/// Of a long list only the children nearest to where the walk came from.
-const MAX_CHILDREN: usize = 150;
+/// So many hidden children in a row after a visible one, and the rest is out of view as well.
+const HIDDEN_IN_A_ROW: usize = 6;
 const MAX_DEPTH: usize = 60;
 /// The most one question may take. An app that is busy gets none after a few of those.
 const QUESTION_SECS: f32 = 0.05;
@@ -80,7 +80,7 @@ pub fn read(budget: Duration) -> Option<ScreenText> {
         .or_else(|| ax::copy_element_attribute(&app, "AXFocusedWindow"))?;
     ax::set_messaging_timeout(&window, QUESTION_SECS);
     let title = ax::copy_string_attribute(&window, "AXTitle").filter(|t| !t.is_empty());
-    match browser_tree::Browser::of(bundle) {
+    match browser_tree::Browser::of_app(bundle, info.path.as_deref(), info.is_electron) {
         Some(browser) if !browser.is_public(title.as_deref()) => return None,
         Some(browser) => browser.ask_for_tree(&app, info.pid),
         None => {}
@@ -118,11 +118,11 @@ pub fn read_window(
     let mut walk = Walk::new(deadline);
     let clip = frame_of(window);
     let Some(focused) = focused else {
-        walk.visit(window, clip, 0);
+        walk.visit(window, clip, Order::Down, 0);
         text.pieces = walk.pieces;
         return text;
     };
-    walk.visit(focused, clip, 0);
+    walk.visit(focused, clip, Order::Down, 0);
     let mut inner = focused.retain();
     for _ in 0..MAX_DEPTH {
         if walk.is_over() || *inner == *window {
@@ -138,8 +138,8 @@ pub fn read_window(
         }
         let children = visible_children(&outer, &role);
         let from = children.iter().position(|c| **c == *inner);
-        for child in nearest_first(&children, from) {
-            walk.visit(child, clip, 0);
+        for (child, order) in nearest_first(&children, from) {
+            walk.visit(child, clip, order, 0);
         }
         inner = outer;
     }
@@ -147,22 +147,27 @@ pub fn read_window(
     text
 }
 
+/// Which end of an element is nearest to the cursor.
+#[derive(Clone, Copy)]
+enum Order {
+    Down,
+    /// It stands before the field, so its last child is the nearest: the newest message of a chat.
+    Up,
+}
+
 /// The children without the one at `from`, by how near they are to it: the one before it, the one
-/// after it, and so on outwards. A chat has the last message right before its input field.
+/// after it, and so on outwards.
 fn nearest_first(
     children: &[CFRetained<AXUIElement>],
     from: Option<usize>,
-) -> impl Iterator<Item = &CFRetained<AXUIElement>> {
-    let middle = from.unwrap_or(0) as isize;
+) -> impl Iterator<Item = (&CFRetained<AXUIElement>, Order)> {
+    let middle = from.unwrap_or(0);
     let mut order: Vec<usize> = (0..children.len()).filter(|&i| Some(i) != from).collect();
-    order.sort_by_key(|&i| {
-        let away = i as isize - middle;
-        (away.unsigned_abs(), away > 0)
-    });
-    order
-        .into_iter()
-        .take(MAX_CHILDREN)
-        .map(move |i| &children[i])
+    order.sort_by_key(|&i| (i.abs_diff(middle), i > middle));
+    order.into_iter().map(move |i| {
+        let order = if i < middle { Order::Up } else { Order::Down };
+        (&children[i], order)
+    })
 }
 
 struct Walk {
@@ -202,24 +207,34 @@ impl Walk {
         self.pieces.push(text);
     }
 
-    fn visit(&mut self, element: &AXUIElement, clip: Option<CGRect>, depth: usize) {
+    /// Reads `element` and what is in it. `false` when it is out of view.
+    fn visit(
+        &mut self,
+        element: &AXUIElement,
+        clip: Option<CGRect>,
+        order: Order,
+        depth: usize,
+    ) -> bool {
         if depth > MAX_DEPTH || self.is_over() {
-            return;
+            return true;
         }
         self.asked += 1;
         ax::set_messaging_timeout(element, QUESTION_SECS);
         let Some(about) = About::of(element) else {
-            return;
+            return true;
         };
         if about.is_secret() || is_never_text(&about.role) {
-            return;
+            return true;
         }
         let mut clip = clip;
         if let (Some(frame), Some(shown)) = (about.frame, clip) {
-            // Containers without a size of their own still have visible children.
-            if frame.size.width > 1.0 && frame.size.height > 1.0 {
-                let Some(both) = overlap(frame, shown) else {
-                    return;
+            let (width, height) = (frame.size.width, frame.size.height);
+            // Containers without a size of their own still have visible children. Chromium leaves
+            // what is scrolled out of view one point high, at the edge of what is visible.
+            if width > 1.0 || height > 1.0 {
+                let both = overlap(frame, shown).filter(|_| width > 1.0 && height > 1.0);
+                let Some(both) = both else {
+                    return false;
                 };
                 if matches!(about.role.as_str(), "AXScrollArea" | "AXWebArea") {
                     clip = Some(both);
@@ -231,25 +246,31 @@ impl Walk {
                 if let Some(text) = visible_text(element) {
                     self.take(&text);
                 }
-                return;
+                return true;
             }
             "AXStaticText" => {
                 let value = ax::copy_string_attribute(element, "AXValue");
                 if let Some(text) = value.or(about.title) {
                     self.take(&text);
                 }
-                return;
+                return true;
             }
             _ => {}
         }
         let before = self.pieces.len();
-        for child in visible_children(element, &about.role)
-            .iter()
-            .take(MAX_CHILDREN)
-        {
-            self.visit(child, clip, depth + 1);
-            if self.is_over() {
-                return;
+        let mut children = visible_children(element, &about.role);
+        if matches!(order, Order::Up) {
+            children.reverse();
+        }
+        let (mut seen, mut hidden) = (false, 0);
+        for child in &children {
+            if self.visit(child, clip, order, depth + 1) {
+                (seen, hidden) = (true, 0);
+            } else {
+                hidden += 1;
+            }
+            if self.is_over() || (seen && hidden >= HIDDEN_IN_A_ROW) {
+                break;
             }
         }
         // Buttons and tabs without text in them have it as their name.
@@ -258,6 +279,7 @@ impl Walk {
         {
             self.take(&title);
         }
+        true
     }
 }
 
