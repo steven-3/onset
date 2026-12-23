@@ -1,5 +1,5 @@
 use inflect_core::SAMPLE_RATE;
-use inflect_core::voice::{VoiceTracker, speech_range};
+use inflect_core::voice::{VoiceTracker, sound_range};
 
 /// Analysis frame duration in milliseconds (20 ms = 320 samples at 16 kHz).
 pub const FRAME_MS: u32 = 20;
@@ -40,10 +40,11 @@ impl TrimmedAudio<'_> {
 
 /// Trim leading and trailing silence while retaining `cfg.pad_ms` around active speech.
 ///
-/// Returns `None` when nobody speaks in the buffer.
+/// The buffer is a piece of sound with a voice in it, so whatever stands out from the room counts.
+/// Returns `None` when nothing does.
 /// Leaves the buffer untouched when fewer than `cfg.min_trim_ms` of outer silence would be removed.
 pub fn trim_silence<'a>(samples: &'a [f32], cfg: &TrimConfig) -> Option<TrimmedAudio<'a>> {
-    let speech = speech_range(samples)?;
+    let speech = sound_range(samples)?;
     let pad_samples = ms_to_samples(cfg.pad_ms);
     let raw_start = speech.start.saturating_sub(pad_samples);
     let start = (raw_start / TRIM_ALIGN_SAMPLES) * TRIM_ALIGN_SAMPLES;

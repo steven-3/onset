@@ -14,7 +14,9 @@ use std::path::{Path, PathBuf};
 /// Version 5 adds Prompt to the end of the list, including lists saved by version 4 builds.
 /// Version 6 adds `updates` (`channel` and `auto_check`). Older files load with the installed
 /// build's channel and `auto_check` on through `#[serde(default)]`.
-pub const SETTINGS_SCHEMA_VERSION: u32 = 6;
+/// Version 7 turned `live_words` on by default. Every file since the setting exists carries the old
+/// default, chosen or not, so it is turned on once. Turned off after that, it stays off.
+pub const SETTINGS_SCHEMA_VERSION: u32 = 7;
 const OLD_HISTORY_CAP: u32 = 1_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -56,6 +58,9 @@ impl SettingsStore {
         if doc.schema_version < 5 {
             let end = settings.modes.len();
             insert_missing_mode(&mut settings.modes, Mode::prompt(), end);
+        }
+        if doc.schema_version < 7 {
+            settings.live_words = true;
         }
         Ok(settings)
     }

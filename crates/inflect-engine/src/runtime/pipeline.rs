@@ -515,7 +515,7 @@ fn run_audio_pump(
             audio,
             samples: Vec::new(),
             stream: None,
-            had_speech: false,
+            speech: None,
             stream_lost: false,
         };
     }
@@ -592,7 +592,7 @@ fn run_audio_pump(
                     audio,
                     samples,
                     stream: None,
-                    had_speech: gate.had_speech(),
+                    speech: gate.speech(),
                     stream_lost: false,
                 };
             }
@@ -671,7 +671,7 @@ fn run_audio_pump(
             audio,
             samples: Vec::new(),
             stream: None,
-            had_speech: false,
+            speech: None,
             stream_lost: false,
         };
     }
@@ -681,7 +681,7 @@ fn run_audio_pump(
         audio,
         samples,
         stream,
-        had_speech: gate.had_speech(),
+        speech: gate.speech(),
         stream_lost,
     }
 }
@@ -727,7 +727,7 @@ fn run_transcribe_job(
     let CaptureOutput {
         samples,
         stream,
-        had_speech,
+        speech,
         ..
     } = captured;
     if cancel_flag.load(Ordering::SeqCst) {
@@ -735,10 +735,10 @@ fn run_transcribe_job(
         return (Ok(empty_transcript()), Some(samples));
     }
 
+    let Some(speech) = speech else {
+        return (Ok(empty_transcript()), None);
+    };
     if let Some(stream) = stream {
-        if !had_speech {
-            return (Ok(empty_transcript()), None);
-        }
         // Holding the recognizer while the stream finishes makes a key press that comes
         // meanwhile open its stream on a helper thread, instead of waiting on the engine thread.
         let _held = stt.lock();
@@ -746,10 +746,7 @@ fn run_transcribe_job(
     }
 
     let heard = {
-        let trimmed = trim_to_speech(&samples);
-        if trimmed.is_empty() {
-            return (Ok(empty_transcript()), None);
-        }
+        let trimmed = &samples[speech];
         let Ok(mut engine) = stt.lock() else {
             let poisoned = InflectError::Stt("stt lock poisoned".to_owned());
             return (Err(poisoned), Some(samples));

@@ -32,6 +32,7 @@ use inflect_core::{
 use inflect_models::DownloadCancel;
 use inflect_text::VocabMatcher;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -55,7 +56,8 @@ struct CaptureOutput {
     audio: Box<dyn AudioSource>,
     samples: Vec<f32>,
     stream: Option<Box<dyn SttStream>>,
-    had_speech: bool,
+    /// Where somebody spoke in `samples`. `None` when nobody did.
+    speech: Option<Range<usize>>,
     /// The recognizer stream broke before the end. `samples` has everything all the same.
     stream_lost: bool,
 }

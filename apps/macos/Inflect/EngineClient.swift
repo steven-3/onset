@@ -136,7 +136,7 @@ nonisolated struct Settings: Codable {
     var learnFromEdits = true
     var smartFormatting = false
     /// The bar's words keep up while the user talks, instead of arriving at pauses.
-    var liveWords = false
+    var liveWords = true
     /// The engine supplies both the default switch setting and the app rules.
     var appStyles = defaultAppStyles()
     /// Update channel and background check policy.

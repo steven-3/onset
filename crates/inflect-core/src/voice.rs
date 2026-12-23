@@ -3,8 +3,12 @@
 //! Every place that leaves sound out before recognition asks here: what the recognizer never
 //! hears can never be written. A fixed loudness limit used to decide, and words spoken softly
 //! were below it while the recognizer still read them without a mistake. So speech is whatever
-//! stands out from the quietest moments around it, and in doubt sound counts as speech. The
-//! recognizer writes nothing for a noise more reliably than loudness can tell the two apart.
+//! stands out from the quietest moments around it.
+//!
+//! A room does that too: a fan, a chair, the air itself is never quite even. And a recognizer
+//! that hears a little of it, raised to the loudness of a voice, writes "Yeah" and "Thank you".
+//! So nothing is speech before a voice was heard: vocal cords, or whispering that comes and goes
+//! like syllables. In doubt sound beside a voice counts, so that no soft word next to it is lost.
 
 use crate::audio::SAMPLE_RATE;
 use std::collections::VecDeque;
@@ -42,8 +46,25 @@ const CLEARLY: f32 = 0.031_6;
 /// Doubtful sound this long after somebody clearly talked still belongs to the last word.
 /// More than 50 ms saved no word, and a decode waits for it.
 const DOUBTFUL_FRAMES: usize = 5;
-/// Doubtful sound that goes on this long can be whispered words. All of it counts.
+/// Doubtful sound that goes on this long can be whispered words. All of it counts, unless it
+/// hardly stands out from the room.
 const WHISPERED_FRAMES: usize = 40;
+/// Vocal cords heard for this many frames in a row are a voice when their pitch changes by no more
+/// than a fifth from one to the next. A fan or a creaking chair sounds like them for a moment.
+const VOICE_FRAMES: usize = 6;
+/// The same whatever the pitch does. In a room as loud as the voice it seems to jump.
+const UNSTEADY_VOICE_FRAMES: usize = 9;
+/// Somebody whose voice was heard this recently needs only half of that to be heard again.
+const STILL_THERE_FRAMES: usize = 300;
+/// The same for whispering. A creaking chair rises and falls twice in three seconds too.
+const STILL_WHISPERS_FRAMES: usize = 100;
+/// Sound this long before a voice can be the soft beginning of its first word.
+const BEFORE_VOICE_FRAMES: usize = 100;
+/// Sound this long after a voice can be the soft end of its last word. What goes on longer is the
+/// room.
+const AFTER_VOICE_FRAMES: usize = 70;
+/// The consonants after the last vowel of a word take no longer than this.
+const CONSONANTS_FRAMES: usize = 25;
 /// Rumble below the voice says nothing about speech and hides soft consonants.
 const HIGH_PASS_HZ: f64 = 150.0;
 
@@ -56,60 +77,198 @@ pub struct VoiceTracker {
     in_frame: usize,
     /// Whole frames heard.
     frames: usize,
-    /// RMS of the newest frames.
-    recent: VecDeque<f32>,
+    /// The newest frames.
+    recent: VecDeque<Frame>,
     /// Frames since the microphone began to send sound.
     awake: usize,
     /// The quietest 60 ms of each block, the newest block last.
     floors: VecDeque<f32>,
+    /// The end of the newest sound that stands out from the room, in frames, and where the
+    /// stretch began that it belongs to.
+    sound_end: Option<usize>,
+    stretch: usize,
     /// The end of the newest speech, in frames.
     end: Option<usize>,
-    /// Not followed where only `end` is asked for, because it takes time.
+    /// Not followed where every sound that stands out is to count, because it takes time.
     talk: Option<Talk>,
 }
 
-/// Follows where somebody clearly talks. `end` counts every sound that may be speech, a breath
-/// and the echo of the last word too, so that no word is left out. Whoever waits for the
-/// speaker to stop would wait for those as well.
+#[derive(Debug, Clone, Copy)]
+struct Frame {
+    rms: f32,
+    /// The `period` of the vocal cords that sound in it.
+    voiced: Option<usize>,
+}
+
+/// Follows where somebody talks. A sound beside a voice counts as speech, a breath and the echo
+/// of the last word too, so that no word is left out. Whoever waits for the speaker to stop would
+/// wait for those as well, so where somebody *clearly* talks is followed apart.
 #[derive(Debug, Clone, Default)]
 struct Talk {
-    /// The filtered sound of the frames that can still be judged, and the first sample in it.
+    /// The newest filtered sound at half the rate, for `period`.
     sound: Vec<f32>,
-    first: usize,
+    /// The first of two samples that become one.
+    half: Option<f32>,
+    /// The newest frame with vocal cords in it and their `period`, how many there were in a row,
+    /// and how many of those kept their pitch.
+    voiced: Option<(usize, usize)>,
+    in_a_row: usize,
+    steady: usize,
+    whisper: Whisper,
+    /// Where the newest voice was heard, in frames.
+    voice: Option<Range<usize>>,
     /// The newest frame that was clear. One alone can be a click.
     clear: Option<usize>,
     /// The end of the newest clear speech, in frames.
     end: Option<usize>,
+    /// Frames since then that stand well out from the room.
+    distinct: usize,
 }
 
 impl Talk {
-    const MOST: usize = RECENT_FRAMES * VOICE_FRAME_SAMPLES + REPEAT_SAMPLES;
-
     fn hear(&mut self, sample: f32) {
-        if self.sound.len() == 2 * Self::MOST {
-            self.sound.drain(..Self::MOST);
-            self.first += Self::MOST;
+        if self.sound.len() == 4 * REPEAT_SAMPLES {
+            self.sound.drain(..3 * REPEAT_SAMPLES);
         }
-        self.sound.push(sample);
+        match self.half.take() {
+            Some(half) => self.sound.push(half + sample),
+            None => self.half = Some(sample),
+        }
     }
 
-    /// `frame` is speech. `loudest` is the loudest frame of the second up to it.
-    fn judge(&mut self, frame: usize, rms: f32, loudest: f32) {
-        let until = (frame + 1) * VOICE_FRAME_SAMPLES - self.first;
-        let clear = rms >= loudest * CLEARLY
-            || until.checked_sub(REPEAT_SAMPLES).is_some_and(|from| {
-                let heard = &self.sound[from..until];
-                // A breath right after a word is not the voice of that word.
-                let before = (energy(heard) / heard.len() as f32).sqrt();
-                rms * 4.0 >= before && repeats(heard)
-            });
-        if !clear {
+    /// The `period` of the vocal cords that sound in the frame just heard.
+    fn voiced(&self, rms: f32) -> Option<usize> {
+        if rms < LEAST_SPEECH {
+            return None;
+        }
+        let heard = &self.sound[self.sound.len().checked_sub(REPEAT_SAMPLES)?..];
+        // A breath right after a word is not the voice of that word.
+        let before = (energy(heard) / heard.len() as f32).sqrt() / 2.0;
+        (rms * 4.0 >= before).then(|| period(heard)).flatten()
+    }
+
+    /// Somebody spoke in the last `within` frames before `frame`.
+    fn spoke(&self, within: usize, frame: usize) -> bool {
+        self.voice
+            .as_ref()
+            .is_some_and(|voice| frame <= voice.end + within)
+    }
+
+    /// `frame` stands out from the room. `loudest` is the loudest frame of the second up to it.
+    /// `least` is the RMS from which on a frame stands out.
+    fn judge(&mut self, frame: usize, heard: Frame, loudest: f32, least: f32) {
+        self.distinct += usize::from(heard.rms >= least * OVER_FLOOR);
+        if let Some(period) = heard.voiced {
+            let before = self.voiced.filter(|(before, _)| before + 1 == frame);
+            let steady = before.is_some_and(|(_, was)| period.abs_diff(was) * 5 <= was);
+            self.in_a_row = before.map_or(1, |_| self.in_a_row + 1);
+            self.steady = if steady { self.steady + 1 } else { 1 };
+            self.voiced = Some((frame, period));
+            let is_voice = self.steady >= VOICE_FRAMES
+                || self.in_a_row >= UNSTEADY_VOICE_FRAMES
+                || self.in_a_row >= VOICE_FRAMES / 2 && self.spoke(STILL_THERE_FRAMES, frame);
+            if is_voice {
+                self.voice = Some(frame + 1 - self.in_a_row..frame + 1);
+            }
+        }
+        let beside = self
+            .voice
+            .as_ref()
+            .is_some_and(|voice| frame < voice.end + CONSONANTS_FRAMES);
+        if !(heard.voiced.is_some() || beside && heard.rms >= loudest * CLEARLY) {
             return;
         }
-        if self.clear.is_some_and(|before| before + 1 == frame) {
+        if self.clear.is_some_and(|before| before + 1 == frame) && beside {
             self.end = Some(frame + 1);
+            self.distinct = 0;
         }
         self.clear = Some(frame);
+    }
+
+    /// A frame passed, with the RMS that whispering would have to reach.
+    fn listen_for_whisper(&mut self, frame: usize, rms: f32, least: f32) {
+        let syllables = if self.spoke(STILL_WHISPERS_FRAMES, frame) {
+            WHISPERED_SYLLABLES / 2
+        } else {
+            WHISPERED_SYLLABLES
+        };
+        if let Some(start) = self.whisper.hear(frame, rms, least, syllables)
+            && self
+                .voice
+                .as_ref()
+                .is_none_or(|voice| voice.end < frame + 1)
+        {
+            self.voice = Some(start..frame + 1);
+            self.end = Some(frame + 1);
+            self.distinct = 0;
+        }
+    }
+}
+
+/// Whispering has no vocal cords in it, but it rises and falls with every syllable, and each of
+/// them lasts. A breath rises once, a key is over at once, and a fan stays as loud as it is.
+#[derive(Debug, Clone, Default)]
+struct Whisper {
+    /// The last three frames, evened out.
+    newest: VecDeque<f32>,
+    /// The loudest since it rose, or the quietest since it fell.
+    turn: f32,
+    rising: bool,
+    loud_frames: usize,
+    risen_at: usize,
+    /// Where the newest syllables began.
+    syllables: VecDeque<usize>,
+}
+
+/// Syllables within `WHISPERED_WITHIN` frames that are whispering.
+const WHISPERED_SYLLABLES: usize = 5;
+const WHISPERED_WITHIN: usize = 200;
+/// A syllable is loud for this many frames.
+const SYLLABLE_FRAMES: Range<usize> = 8..60;
+/// How far it rises and falls, as a ratio of RMS (6 dB).
+const RISES: f32 = 2.0;
+/// Whispering is at least this loud (-54 dBFS), and stands this far out of the room (12 dB).
+const LEAST_WHISPER: f32 = 0.002;
+const WHISPER_OVER_FLOOR: f32 = 4.0;
+
+impl Whisper {
+    /// Returns where the whispering began once `syllables` of them ended with this frame.
+    fn hear(&mut self, frame: usize, rms: f32, least: f32, syllables: usize) -> Option<usize> {
+        if self.newest.len() == 3 {
+            self.newest.pop_front();
+        }
+        self.newest.push_back(rms);
+        let mean = self.newest.iter().map(|rms| rms * rms).sum::<f32>() / 3.0;
+        let rms = mean.sqrt();
+        if !self.rising {
+            self.turn = self.turn.min(rms);
+            if rms >= least && rms >= self.turn * RISES {
+                self.rising = true;
+                self.turn = rms;
+                self.loud_frames = 1;
+                self.risen_at = frame;
+            }
+            return None;
+        }
+        self.turn = self.turn.max(rms);
+        self.loud_frames += usize::from(rms >= least);
+        if rms * RISES > self.turn {
+            return None;
+        }
+        self.rising = false;
+        self.turn = rms;
+        if !SYLLABLE_FRAMES.contains(&self.loud_frames) {
+            return None;
+        }
+        self.syllables.push_back(self.risen_at);
+        while self
+            .syllables
+            .front()
+            .is_some_and(|&at| at + WHISPERED_WITHIN < frame)
+        {
+            self.syllables.pop_front();
+        }
+        (self.syllables.len() >= syllables).then(|| self.syllables[0])
     }
 }
 
@@ -129,6 +288,8 @@ impl VoiceTracker {
             recent: VecDeque::with_capacity(RECENT_FRAMES),
             awake: 0,
             floors: VecDeque::with_capacity(FLOOR_BLOCKS + 1),
+            sound_end: None,
+            stretch: 0,
             end: None,
             talk: Some(Talk::default()),
         }
@@ -164,12 +325,19 @@ impl VoiceTracker {
     /// word. When in doubt for long, all of it counts.
     pub fn words_end(&self) -> Option<usize> {
         let end = self.end?;
-        let clear = self.talk.as_ref().and_then(|talk| talk.end).unwrap_or(end);
-        let doubtful = end - clear;
-        let frames = if (DOUBTFUL_FRAMES..WHISPERED_FRAMES).contains(&doubtful) {
-            clear + DOUBTFUL_FRAMES
-        } else {
+        let Some((clear, distinct)) = self
+            .talk
+            .as_ref()
+            .and_then(|talk| Some((talk.end?, talk.distinct)))
+        else {
+            return self.end();
+        };
+        let doubtful = end.saturating_sub(clear);
+        let whispered = doubtful >= WHISPERED_FRAMES && distinct * 4 >= doubtful * 3;
+        let frames = if whispered {
             end
+        } else {
+            end.min(clear + DOUBTFUL_FRAMES)
         };
         Some(frames * VOICE_FRAME_SAMPLES)
     }
@@ -204,34 +372,69 @@ impl VoiceTracker {
         if self.recent.len() == RECENT_FRAMES {
             self.recent.pop_front();
         }
-        self.recent.push_back(rms);
+        let voiced = self.talk.as_ref().and_then(|talk| talk.voiced(rms));
+        self.recent.push_back(Frame { rms, voiced });
         self.follow_floor();
         self.frames += 1;
 
         let least = self.least_speech();
         let first = self.frames - self.recent.len();
-        let from = self.end.unwrap_or(0).max(first);
+        let from = self.sound_end.unwrap_or(0).max(first);
         let mut run = 0;
-        let mut found: Option<Range<usize>> = None;
         for frame in from..self.frames {
-            if self.recent[frame - first] < least {
+            if self.recent[frame - first].rms < least {
                 run = 0;
                 continue;
             }
             run += 1;
-            let continues = self.end.is_some_and(|end| frame - end <= CONTINUES);
+            let continues = self.sound_end.is_some_and(|end| frame - end <= CONTINUES);
             if run >= LEAST_RUN || continues {
-                let start = found.map_or(frame + 1 - run, |f| f.start);
-                found = Some(start..frame + 1);
-                self.end = Some(frame + 1);
-                if let Some(talk) = &mut self.talk {
+                let new = (frame + 1 - run).max(self.sound_end.unwrap_or(0));
+                if !continues {
+                    self.stretch = new;
+                }
+                self.sound_end = Some(frame + 1);
+                let Some(talk) = &mut self.talk else {
+                    continue;
+                };
+                for frame in new..=frame {
                     let at = frame - first;
                     let second = self.recent.iter().take(at + 1);
-                    talk.judge(frame, self.recent[at], second.copied().fold(0.0, f32::max));
+                    let loudest = second.map(|frame| frame.rms).fold(0.0, f32::max);
+                    talk.judge(frame, self.recent[at], loudest, least);
                 }
             }
         }
-        found
+        let whisper = (self.floor() * WHISPER_OVER_FLOOR).clamp(LEAST_WHISPER, ALWAYS_SPEECH);
+        if let Some(talk) = &mut self.talk {
+            talk.listen_for_whisper(self.frames - 1, rms, whisper);
+        }
+        self.new_speech()
+    }
+
+    /// The sound beside a voice that was not counted yet.
+    fn new_speech(&mut self) -> Option<Range<usize>> {
+        let sound_end = self.sound_end?;
+        let (start, end) = match &self.talk {
+            Some(talk) => {
+                let voice = talk.voice.as_ref()?;
+                let until = voice.end + AFTER_VOICE_FRAMES;
+                let start = if self.stretch > voice.end {
+                    self.stretch
+                } else {
+                    let soft = voice.start.saturating_sub(BEFORE_VOICE_FRAMES);
+                    voice.start.min(self.stretch.max(soft))
+                };
+                (start, sound_end.min(until))
+            }
+            None => (self.stretch, sound_end),
+        };
+        let start = start.max(self.end.unwrap_or(0));
+        if start >= end {
+            return None;
+        }
+        self.end = Some(end);
+        Some(start..end)
     }
 
     fn follow_floor(&mut self) {
@@ -241,39 +444,48 @@ impl VoiceTracker {
                 self.floors.pop_front();
             }
         }
-        if self.awake > 0 || self.recent.back().is_some_and(|rms| *rms > DIGITAL_SILENCE) {
+        if self.awake > 0 || self.recent.back().is_some_and(|f| f.rms > DIGITAL_SILENCE) {
             self.awake += 1;
         }
         if self.awake < FLOOR_FRAMES {
             return;
         }
         let newest = self.recent.iter().rev().take(FLOOR_FRAMES);
-        let mean = newest.map(|rms| rms * rms).sum::<f32>() / FLOOR_FRAMES as f32;
+        let mean = newest.map(|f| f.rms * f.rms).sum::<f32>() / FLOOR_FRAMES as f32;
         if let Some(floor) = self.floors.back_mut() {
             *floor = floor.min(mean.sqrt());
         }
     }
 
-    /// The RMS from which on a frame is speech.
+    /// The RMS of the quietest moments of the last seconds.
+    fn floor(&self) -> f32 {
+        self.floors.iter().copied().fold(f32::INFINITY, f32::min)
+    }
+
+    /// The RMS from which on a frame stands out.
     fn least_speech(&self) -> f32 {
-        let floor = self.floors.iter().copied().fold(f32::INFINITY, f32::min);
         let most = if self.frames <= SETTLING_FRAMES {
             ALWAYS_SPEECH_AT_FIRST
         } else {
             ALWAYS_SPEECH
         };
-        (floor * OVER_FLOOR).clamp(LEAST_SPEECH, most)
+        (self.floor() * OVER_FLOOR).clamp(LEAST_SPEECH, most)
     }
 }
 
 /// The part of a whole recording from the first speech to the last. `None` when nobody speaks.
 pub fn speech_range(samples: &[f32]) -> Option<Range<usize>> {
+    VoiceTracker::new().push(samples)
+}
+
+/// Like [`speech_range`] for sound that holds a voice already, such as a piece of a dictation:
+/// from the first sound that stands out from the room to the last.
+pub fn sound_range(samples: &[f32]) -> Option<Range<usize>> {
     let mut voice = VoiceTracker {
         talk: None,
         ..VoiceTracker::new()
     };
-    let found = voice.push(samples)?;
-    Some(found.start..found.end)
+    voice.push(samples)
 }
 
 /// Whether a voice sounds anywhere in the recording: 60 ms in which the sound repeats itself as
@@ -291,6 +503,7 @@ pub fn holds_voice(samples: &[f32]) -> bool {
         .iter()
         .map(|&s| filter.pass(f64::from(if s.is_finite() { s } else { 0.0 })) as f32)
         .collect();
+    let halved: Vec<f32> = sound.as_chunks().0.iter().map(|[a, b]| a + b).collect();
     let mut quietest: Vec<f32> = sound.chunks(VOICE_FRAME_SAMPLES).map(energy).collect();
     quietest.sort_by(f32::total_cmp);
     let floor = quietest.get(quietest.len() / 10).copied().unwrap_or(0.0);
@@ -309,9 +522,9 @@ pub fn holds_voice(samples: &[f32]) -> bool {
         if loud_run >= LOUD_RUN {
             return true;
         }
-        if sound
-            .get(start..start + REPEAT_SAMPLES)
-            .is_some_and(repeats)
+        if halved
+            .get(start / 2..start / 2 + REPEAT_SAMPLES)
+            .is_some_and(|here| period(here).is_some())
         {
             repeating += 1;
             if repeating >= LEAST_FRAMES {
@@ -322,36 +535,54 @@ pub fn holds_voice(samples: &[f32]) -> bool {
     false
 }
 
-/// How often vocal cords open, 70 to 400 Hz, as samples between two times.
-const PERIODS: Range<usize> = SAMPLE_RATE as usize / 400..SAMPLE_RATE as usize / 70;
-const REPEAT_WINDOW: usize = 4 * VOICE_FRAME_SAMPLES;
-/// What `repeats` listens to.
+/// How often vocal cords open, 70 to 400 Hz, as samples between two times. At half the rate this
+/// is as easy to tell, and takes a quarter of the time.
+const PERIODS: Range<usize> = SAMPLE_RATE as usize / 2 / 400..SAMPLE_RATE as usize / 2 / 70;
+const REPEAT_WINDOW: usize = 4 * VOICE_FRAME_SAMPLES / 2;
+/// What `period` listens to, each sample the sum of two.
 const REPEAT_SAMPLES: usize = REPEAT_WINDOW + PERIODS.end;
 
 fn energy(part: &[f32]) -> f32 {
-    part.iter().map(|s| s * s).sum()
+    dot(part, part)
 }
 
-/// Whether these `REPEAT_SAMPLES` repeat themselves as often as vocal cords open.
-fn repeats(here: &[f32]) -> bool {
+/// In eight sums side by side, which the processor adds up at once.
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    let mut sums = [0.0f32; 8];
+    let ((a, a_rest), (b, b_rest)) = (a.as_chunks::<8>(), b.as_chunks::<8>());
+    let rest: f32 = a_rest.iter().zip(b_rest).map(|(a, b)| a * b).sum();
+    for (a, b) in a.iter().zip(b) {
+        for i in 0..8 {
+            sums[i] += a[i] * b[i];
+        }
+    }
+    sums.iter().sum::<f32>() + rest
+}
+
+/// The time after which these `REPEAT_SAMPLES` repeat themselves, in samples, when that is as
+/// often as vocal cords open.
+fn period(here: &[f32]) -> Option<usize> {
     const ALIKE: f32 = 0.6;
     let window = &here[..REPEAT_WINDOW];
     let own = energy(window);
-    if own < LEAST_SPEECH * LEAST_SPEECH * REPEAT_WINDOW as f32 {
-        return false;
+    if own < 4.0 * LEAST_SPEECH * LEAST_SPEECH * REPEAT_WINDOW as f32 {
+        return None;
     }
-    let alike = |period: usize| {
+    let mut energy_later = energy(&here[PERIODS.start..PERIODS.start + REPEAT_WINDOW]);
+    let mut alike = |period: usize| {
         let later = &here[period..period + REPEAT_WINDOW];
-        let product: f32 = window.iter().zip(later).map(|(a, b)| a * b).sum();
-        product / (own * energy(later)).sqrt().max(f32::MIN_POSITIVE)
+        let product = dot(window, later);
+        let alike = product / (own * energy_later).sqrt().max(f32::MIN_POSITIVE);
+        if let Some(next) = here.get(period + REPEAT_WINDOW) {
+            energy_later = (energy_later + next * next - later[0] * later[0]).max(0.0);
+        }
+        alike
     };
-    let best = PERIODS
+    let (alike, period) = PERIODS
         .map(|period| (alike(period), period))
-        .max_by(|a, b| a.0.total_cmp(&b.0));
+        .max_by(|a, b| a.0.total_cmp(&b.0))?;
     // At either end the sound is only slow, not repeating.
-    best.is_some_and(|(alike, period)| {
-        alike > ALIKE && period > PERIODS.start && period + 1 < PERIODS.end
-    })
+    (alike > ALIKE && period > PERIODS.start && period + 1 < PERIODS.end).then_some(period)
 }
 
 /// A second-order Butterworth high-pass filter.
@@ -557,12 +788,12 @@ mod tests {
     }
 
     #[test]
-    fn loud_sound_is_speech_even_without_a_quiet_moment_beside_it() {
-        assert_eq!(
-            speech_range(&room(1_000, db(-20.0))),
-            Some(0..1_000 * MS),
-            "in doubt sound counts"
-        );
+    fn a_loud_voice_is_speech_even_without_a_quiet_moment_beside_it() {
+        let steady: Vec<f32> = (0..1_000 * MS)
+            .map(|i| 0.1 * (std::f32::consts::TAU * 220.0 * i as f32 / 16_000.0).sin())
+            .collect();
+        assert_eq!(speech_range(&steady), Some(0..1_000 * MS));
+        assert_eq!(speech_range(&room(1_000, db(-20.0))), None);
     }
 
     #[test]
@@ -585,6 +816,117 @@ mod tests {
             assert_eq!(voice.words_end(), at_once.words_end());
             assert_eq!(voice.since_talk(), at_once.since_talk());
         }
+    }
+
+    /// A room whose sound comes from `hz` and below, never quite even.
+    fn low_room(ms: usize, rms: f32, hz: f32) -> Vec<f32> {
+        let keep = (-std::f32::consts::TAU * hz / 16_000.0).exp();
+        let mut low = 0.0;
+        let sound: Vec<f32> = room(ms, 1.0)
+            .into_iter()
+            .map(|s| {
+                low = low * keep + s * (1.0 - keep);
+                low
+            })
+            .collect();
+        let own = (energy(&sound) / sound.len() as f32).sqrt();
+        sound.iter().map(|s| s * rms / own).collect()
+    }
+
+    /// `sound` heard as it comes. Whether anybody spoke, and for how much of it, in percent,
+    /// somebody seemed to talk.
+    fn heard(sound: &[f32]) -> (bool, usize) {
+        let mut voice = VoiceTracker::new();
+        let mut talking = 0;
+        for part in sound.chunks(240) {
+            voice.push(part);
+            talking += usize::from(voice.since_talk().is_some_and(|quiet| quiet < 100 * MS));
+        }
+        (voice.end().is_some(), talking * 24_000 / sound.len())
+    }
+
+    #[test]
+    fn a_room_in_which_nobody_speaks_holds_no_speech() {
+        const LONG: usize = 9_000;
+        let swell = |every_ms: usize| {
+            move |i: usize| {
+                let turn = std::f32::consts::PI * i as f32 / (every_ms * MS) as f32;
+                turn.sin().powi(2)
+            }
+        };
+        let shaped = |sound: Vec<f32>, how: &dyn Fn(usize) -> f32| -> Vec<f32> {
+            sound.iter().enumerate().map(|(i, s)| s * how(i)).collect()
+        };
+        let tone = |hz: f32, i: usize| (std::f32::consts::TAU * hz * i as f32 / 16_000.0).sin();
+        for level in [-68.0, -52.0, -36.0] {
+            let rms = db(level);
+            let mut keys = vec![0.0; LONG * MS];
+            for key in 0..52 {
+                let at = (100 + key * 163 + (key * key * 37) % 90) * MS;
+                let fades = |i: usize| (-(i as f32) / (8 * MS) as f32).exp();
+                let press = shaped(low_room(45, 3.0 * rms, 1_500.0), &fades);
+                for (s, press) in keys[at..].iter_mut().zip(press) {
+                    *s += press;
+                }
+            }
+            let hum = (0..LONG * MS).map(|i| rms * (tone(50.0, i) + 0.6 * tone(150.0, i)));
+            let noises = [
+                ("air", low_room(LONG, rms, 200.0)),
+                ("hiss", room(LONG, rms)),
+                (
+                    "fan",
+                    over(
+                        &low_room(LONG, rms, 300.0),
+                        &(0..LONG * MS)
+                            .map(|i| 0.4 * rms * tone(118.0, i))
+                            .collect::<Vec<_>>(),
+                    ),
+                ),
+                ("hum", hum.collect()),
+                (
+                    "breath",
+                    shaped(low_room(LONG, rms, 1_200.0), &swell(1_600)),
+                ),
+                ("cars", shaped(low_room(LONG, rms, 500.0), &swell(7_000))),
+                ("keys", keys),
+            ];
+            for (name, noise) in noises {
+                let sound = over(&low_room(LONG, db(-80.0), 400.0), &noise);
+                assert_eq!(heard(&sound), (false, 0), "{name} at {level} dBFS");
+            }
+        }
+    }
+
+    #[test]
+    fn the_room_after_the_last_word_is_not_speech() {
+        let said = [silence(500), talk(2_200, db(-30.0)), silence(12_000)].concat();
+        let sound = over(&low_room(14_700, db(-52.0), 300.0), &said);
+        let found = speech_range(&sound).expect("speech");
+        assert!(found.end <= 3_500 * MS, "speech until {}", found.end / MS);
+        let (_, talking) = heard(&sound);
+        assert!(talking <= 100 * 2_600 / 14_700, "{talking} percent");
+        let mut voice = VoiceTracker::new();
+        voice.push(&sound);
+        assert!(
+            near(voice.words_end().unwrap(), 2_700),
+            "{:?}",
+            voice.words_end()
+        );
+    }
+
+    #[test]
+    fn a_whisper_that_comes_in_syllables_is_speech_from_its_first_word_on() {
+        let whisper: Vec<f32> = room(2_200, db(-42.0))
+            .iter()
+            .enumerate()
+            .map(|(i, s)| if i % (220 * MS) < 150 * MS { *s } else { 0.0 })
+            .collect();
+        let said = [silence(800), whisper, silence(900)].concat();
+        let found = speech_range(&over(&room(3_900, db(-68.0)), &said)).expect("speech");
+        assert!(
+            near(found.start, 800) && near(found.end, 2_940),
+            "{found:?}"
+        );
     }
 
     #[test]

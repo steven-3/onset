@@ -1,4 +1,5 @@
 use inflect_core::voice::{VoiceTracker, speech_range};
+use std::ops::Range;
 
 /// Sound kept before speech that follows a pause, for its soft beginning.
 const LEAD_SAMPLES: usize = 400 * 16;
@@ -8,14 +9,16 @@ const PAUSE_SAMPLES: usize = 800 * 16;
 const PAD_SAMPLES: usize = 300 * 16;
 
 /// Leaves the silence before the first word and the rest of long pauses out of a recording
-/// while it is made. In doubt sound stays in. What it leaves out does not depend on how the
-/// recording arrives.
+/// while it is made. Nothing passes before somebody spoke, and beside a voice sound stays in when
+/// in doubt. What it leaves out does not depend on how the recording arrives.
 #[derive(Debug, Default)]
 pub struct SpeechGate {
     voice: VoiceTracker,
     heard: usize,
     passed: usize,
     open: bool,
+    /// Where the first word began.
+    start: Option<usize>,
 }
 
 impl SpeechGate {
@@ -25,7 +28,13 @@ impl SpeechGate {
 
     /// Whether anybody spoke so far.
     pub fn had_speech(&self) -> bool {
-        self.voice.end().is_some()
+        self.start.is_some()
+    }
+
+    /// The part of the recording with speech in it, and the sound kept around it. `None` when
+    /// nobody spoke.
+    pub fn speech(&self) -> Option<Range<usize>> {
+        Some(padded(self.start?..self.voice.end()?, self.heard))
     }
 
     /// Samples since somebody last clearly talked. `None` before the first word.
@@ -44,6 +53,7 @@ impl SpeechGate {
                 && !self.open
             {
                 self.open = true;
+                self.start.get_or_insert(speech.start);
                 self.passed = self.passed.max(speech.start.saturating_sub(LEAD_SAMPLES));
             }
             if self.open {
@@ -57,11 +67,11 @@ impl SpeechGate {
 
 /// A whole recording without the silence around its speech, empty when nobody speaks.
 pub fn trim_to_speech(recording: &[f32]) -> &[f32] {
-    let Some(speech) = speech_range(recording) else {
-        return &[];
-    };
-    let end = (speech.end + PAD_SAMPLES).min(recording.len());
-    &recording[speech.start.saturating_sub(PAD_SAMPLES)..end]
+    speech_range(recording).map_or(&[], |speech| &recording[padded(speech, recording.len())])
+}
+
+fn padded(speech: Range<usize>, recorded: usize) -> Range<usize> {
+    speech.start.saturating_sub(PAD_SAMPLES)..(speech.end + PAD_SAMPLES).min(recorded)
 }
 
 #[cfg(test)]
@@ -114,6 +124,10 @@ mod tests {
         assert_eq!(loud_samples(&out), loud_samples(&recording));
         assert!(out.len() < 5_000 * MS, "{} ms", out.len() / MS);
         assert!(gate.had_speech());
+        assert_eq!(
+            &recording[gate.speech().unwrap()],
+            trim_to_speech(&recording)
+        );
         assert!(gate.since_talk().unwrap() >= 3_000 * MS);
         for chunk in [1, 160, 777, 100_000] {
             assert_eq!(passed(&recording, chunk).0, out, "in chunks of {chunk}");

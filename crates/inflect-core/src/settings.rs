@@ -501,9 +501,9 @@ pub struct Settings {
     /// with the built-in rules enabled. An explicit opt-out stays off.
     pub app_styles: AppStyles,
     /// Words in the recording bar keep up while the user talks: the speech helper decodes
-    /// short previews between pauses. Off unless the user turns it on, because a release in
-    /// the middle of a sentence can wait for a preview's last few milliseconds. Off, the bar
-    /// gets its words at pauses. A file written before this existed loads with it off.
+    /// short previews between pauses. On unless the user turns it off: words that wait for a
+    /// pause look as if Onset had stopped listening. Off, the bar gets its words at pauses, and
+    /// a release in the middle of a sentence never waits for a preview's last few milliseconds.
     pub live_words: bool,
     /// Release channel and background update check switch. Defaults to the channel the
     /// installed build came from and `auto_check` on.
@@ -529,7 +529,7 @@ impl Default for Settings {
             learn_from_edits: true,
             smart_formatting: false,
             app_styles: AppStyles::default(),
-            live_words: false,
+            live_words: true,
             updates: UpdateSettings::default(),
         }
     }
