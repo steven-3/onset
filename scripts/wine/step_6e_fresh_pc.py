@@ -438,21 +438,34 @@ def step_6e_fresh_pc(
         checks.check(words(text) == words(expected), "5: F8 starts the next dictation", repr(text))
 
         # === 5b. The speech helper ends while it finishes a dictation ===
+        # A fast PC has the words before the key is up, and then there is nothing left to end in.
+        # Here the helper hears the words only once Onset asks for them, and at 5% of one processor.
+        quit_onset()
+        start_onset(INFLECT_STT_NO_DECODE_AHEAD="1", INFLECT_STT_NO_LIVE_PREVIEW="1")
         target.send("CLEAR")
         target.read_until(lambda ln: ln.startswith("CLEARED"), 10.0)
         target.send("SEED_CLIP " + "before the failure".encode().hex())
         target.read_until(lambda ln: ln.startswith("CLIP_SET"), 10.0)
         target.send("FOCUS")
         target.read_until(lambda ln: ln.startswith("FOCUSED"), 10.0)
-        helper_before = {pid for pid, _ in tools.find_wine_procs("inflect-stt-worker.exe")}
         offset = len(tools.read_log_text(app_log))
         send_key("ESC", "KEY_ESC")
         send_key("DOWN", "KEY_DOWN")
         tools.wait_for_log_pattern(app_log, r"event=dictation\.first_audio\b", 15.0, start_offset=offset)
-        time.sleep(speech_secs + 0.7)
+        time.sleep(speech_secs)
+        helper_before = {pid for pid, _ in tools.find_wine_procs("inflect-stt-worker.exe")}
+        group = "/sys/fs/cgroup/onset-slow"
+        slow = [f"mkdir -p {group}", f"echo '5000 100000' > {group}/cpu.max"]
+        slow += [f"echo {pid} > {group}/cgroup.procs" for pid in helper_before]
+        rc, _, err, _ = tools.run_cmd(["sudo", "-n", "sh", "-c", " && ".join(slow)], timeout=20.0)
+        checks.check(bool(helper_before) and rc == 0, "5b: the helper is slowed down", err)
+        time.sleep(0.7)
         target.drain_nowait()
         send_key("UP", "KEY_UP")
         released, _ = tools.wait_for_log_pattern(app_log, r"event=dictation\.released\b", 5.0, start_offset=offset)
+        # By now Onset has sent the last sound and asked for the words. A helper that ends before
+        # that costs nothing: a new one hears the recording again, and the words are pasted.
+        time.sleep(1.5)
         tools.kill_wine_procs("inflect-stt-worker.exe")
         failed, _ = tools.wait_for_log_pattern(app_log, r"event=dictation\.failed .*stage=transcribing", 10.0, start_offset=offset)
         checks.check(released is not None and failed is not None, "5b: the helper ended while it finished a dictation", str(failed))
@@ -486,6 +499,8 @@ def step_6e_fresh_pc(
         checks.check(words(text) == words(expected), "5b: the next dictation pastes", repr(text))
         text = tools.read_log_text(app_log)[offset:]
         checks.check("kept_audio_dropped" not in text and not any(w in text for w in ("final_text", expected[:20])), "5b: the log has none of the words")
+        quit_onset()
+        start_onset()
 
         # === 5c. A dictation while the window is open ===
         open_window = tools.OnsetWindow(probe_cmd, onset_pid())
