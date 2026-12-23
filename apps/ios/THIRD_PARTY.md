@@ -40,9 +40,9 @@ Built by `scripts/ios-words/build.py`. The file holds words, how common they are
 
 Changes: words that need keys other than letters are left out, counts from the sources are mixed, words are marked hidden, and some newer words were added by hand (`scripts/ios-words/modern.txt`).
 
-## The swipe model, `Keyboard/Keys/swipes.bin`, and `Tests/Keys/human-swipes.bin`
+## The swipe model, `Keyboard/Keys/swipes.bin`, and the swipes in `Tests/Keys`
 
-The model is our own, trained from nothing by `scripts/ios-words/train.py` on swipes from https://huggingface.co/datasets/futo-org/swipe.futo.org. No FUTO model or library is used. The test file holds 600 of those swipes.
+The model is our own, trained from nothing by `scripts/ios-words/train.py` on swipes from https://huggingface.co/datasets/futo-org/swipe.futo.org. No FUTO model or library is used. `human-swipes.bin` and `everyday-swipes.bin` hold 600 of those swipes each, for the tests.
 
 > MIT License
 >
