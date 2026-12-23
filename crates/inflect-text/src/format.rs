@@ -24,6 +24,16 @@ pub(crate) fn format_for(
 
     match kind {
         ModeKind::Raw => unreachable!(),
+        // "Im", "ive" and "i" are words in other languages.
+        _ if formatting == Formatting::Foreign => {
+            let text = capitalize_sentences(&normalize_spacing(text));
+            Ok(match kind {
+                ModeKind::Professional | ModeKind::Custom { .. } => {
+                    ensure_end_punctuation(&text, formatting)
+                }
+                _ => text,
+            })
+        }
         // A Prompt rewrite that is not used falls back to the Clean text, less its spoken fluff
         // (`cut_spoken_fluff`).
         ModeKind::Clean | ModeKind::Prompt => Ok(format_clean(text)),

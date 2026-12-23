@@ -395,4 +395,61 @@ mod tests {
         let text = clean(&german, "wir treffen uns um acht", "clean");
         assert!(text.contains("um acht"), "{text}");
     }
+
+    /// "Um" and "er" are words in these languages, and so are "im", "ive" and "i".
+    #[test]
+    fn a_dictation_in_another_language_keeps_every_word_in_every_mode() {
+        let said = [
+            ("de-DE", "Meeting um zehn"),
+            ("de-DE", "was will er"),
+            ("de-DE", "er war so nett"),
+            ("de-DE", "im Park um drei"),
+            ("de-DE", "Also um acht am Park, also am Tor"),
+            ("nl-NL", "was er een meeting"),
+            ("nl-NL", "er was water in de kelder"),
+            ("nl-NL", "is er nog, is er nog soep"),
+            ("da-DK", "det er for sent"),
+            ("da-DK", "her er i dag en bus"),
+            ("nb-NO", "det er for kaldt i park"),
+            ("pt-BR", "um problema com o motor"),
+            ("pt-BR", "so um cafe"),
+            ("sv-SE", "i park i dag"),
+            ("fr-FR", "il est dans le hall"),
+            ("es-ES", "no no, son dos"),
+        ];
+        for smart_formatting in [true, false] {
+            for (language, said) in said {
+                let engine = TextEngine::new(Vec::new(), smart_formatting, Some(language.into()));
+                let mut first = said[..1].to_uppercase();
+                first.push_str(&said[1..]);
+                for mode in modes() {
+                    let text = clean(&engine, said, &mode.id);
+                    let expected = if mode.id == "raw" { said } else { &first };
+                    assert_eq!(
+                        text.trim_end_matches(['.', '?']),
+                        expected,
+                        "{} {language}",
+                        mode.id
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_taught_word_is_written_in_any_language() {
+        let german = TextEngine::new(
+            vec![Term {
+                id: "id".into(),
+                term: "Kubernetes".into(),
+                heard_as: vec!["cooper netties".into()],
+            }],
+            true,
+            Some("de-DE".into()),
+        );
+        assert_eq!(
+            clean(&german, "um zehn in cooper netties", "clean"),
+            "Um zehn in Kubernetes"
+        );
+    }
 }
