@@ -10,6 +10,9 @@ WEIGHTS = {"words": 30, "names": 20, "meaning": 20, "filler": 10, "layout": 10, 
 FILLERS = [f.split() for f in (
     "um", "uh", "er", "erm", "hmm", "you know", "i mean", "like", "basically", "kind of", "sort of",
     "honestly", "literally", "actually", "i guess")]
+SPOKEN_MARKS = set("slash dot dash point underscore hash quote unquote end new line paragraph at".split())
+# Cases whose speaker changes his mind on the way.
+TAKEN_BACK = {"correction", "scratch", "restart", "abandon"}
 # Words that join sentences: an editor may add them.
 JOINING = set("also then this that these those there they them their when where which while with from into and but "
               "because would could should will have been were what does make take please just some need here".split())
@@ -167,6 +170,7 @@ def judge_one(case, want, heard, final):
     said_stems, heard_stems = {stem(w) for w in said}, {stem(w) for w in heard_norms}
     want_stems = {stem(w) for text in case["wants"] for w in norms(re.sub(r"[\[\]{}|]", " ", text))}
     loss = Loss()
+    loss.wrote, loss.silent = bool(final_norms), "clean-up" if heard.strip() else "speech"
 
     def stage(missing=None, extra=None):
         """Who lost it: the speech model when it was said and not heard, or heard and not said."""
@@ -182,9 +186,18 @@ def judge_one(case, want, heard, final):
         if r and h and r.norm == h.norm:
             continue
         by = stage(r.norm if r else None, h.norm if h else None)
-        kind = "wrong word" if r and h else "missing word" if r else "extra word"
         detail = f"{r.norm if r else '-'} > {h.norm if h else '-'}"
-        wrong.append((f"{kind} ({by})", 1, detail, by))
+        if by == "speech":
+            kind = "misheard word"
+        elif h and stem(h.norm) not in said_stems and stem(h.norm) not in heard_stems:
+            kind = "word put in that nobody said"
+        elif h and h.norm in SPOKEN_MARKS:
+            kind = "spoken mark or command written out"
+        elif h and not r:
+            kind = "taken back or started over, left in" if TAKEN_BACK & set(case["tags"]) else "talk left in that nobody would write"
+        else:
+            kind = "word lost" if not h else "word changed"
+        wrong.append((kind, 1, detail, by))
     words = max(len(ref), 1)
     loss.set("words", 1 - 3 * len(wrong) / words, wrong)
 
@@ -206,10 +219,10 @@ def judge_one(case, want, heard, final):
                     score += 1
                 else:
                     score += 0.5
-                    bad.append((f"{what} not written as {what}s are", 0.5, item, "clean-up"))
+                    bad.append((f"{what} not written the way {what}s are", 0.5, item, "clean-up"))
             else:
                 by = "clean-up" if has(heard_norms, plain) or not has(said, plain) else "speech"
-                bad.append((f"{what} wrong ({by})", 1, item, by))
+                bad.append((f"{what} lost or changed" if by == "clean-up" else f"{what} misheard", 1, item, by))
         loss.set("names", score / len(items), bad)
 
     # Meaning.
@@ -220,21 +233,19 @@ def judge_one(case, want, heard, final):
         if not any(has(stems, o) for o in options):
             by = "speech" if not any(has([stem(w) for w in heard_norms], o) for o in options) and any(
                 has([stem(w) for w in said], o) for o in options) else "clean-up"
-            failed.append((f"something needed is gone ({by})", 1, need, by))
+            failed.append(("something needed is gone" if by == "clean-up" else "something needed was misheard", 1, need, by))
     for banned in case["never"]:
         if has(final_norms, norms(banned)):
-            failed.append(("taken back by the speaker, still there", 1, banned, "clean-up"))
-    if len(final_norms) == 0 and ref:
-        failed += [("nothing came out", 2, "", "speech" if not heard.strip() else "clean-up")]
+            failed.append(("taken back or started over, left in", 1, banned, "clean-up"))
     for word in dict.fromkeys(final_norms):
         s = stem(word)
         if len(word) >= 4 and word.isalpha() and word not in JOINING and not any(
                 s in known for known in (said_stems, want_stems, heard_stems)):
-            failed.append(("a word nobody said", 1, word, "clean-up"))
+            failed.append(("word put in that nobody said", 1, word, "clean-up"))
     for word in dict.fromkeys(w.norm for w in ref):
         s = stem(word)
         if len(word) >= 5 and word.isalpha() and word not in JOINING and s in said_stems and s in heard_stems and s not in stems:
-            failed.append(("a word of weight dropped", 0.5, word, "clean-up"))
+            failed.append(("word lost", 0.5, word, "clean-up"))
     loss.set("meaning", 1 - 0.5 * sum(f[1] for f in failed), failed)
 
     # Filler.
@@ -278,6 +289,10 @@ def small_or_round(item):
 
 def add_up(loss, want, wrong, words, items):
     whole = sum(WEIGHTS[p] for p in loss.parts)
+    if not loss.wrote:
+        # Nothing came out. No part of nothing is right.
+        loss.parts = dict.fromkeys(loss.parts, 0.0)
+        loss.items = [{"part": p, "kind": "nothing came out", "share": 1, "detail": "", "stage": loss.silent} for p in loss.parts]
     points = 100 * sum(WEIGHTS[p] * s for p, s in loss.parts.items()) / whole
     for part, score in loss.parts.items():
         mine = [i for i in loss.items if i["part"] == part]

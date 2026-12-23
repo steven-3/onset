@@ -12,6 +12,7 @@ ORDINALS = {w: i + 1 for i, w in enumerate(
     "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth "
     "fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth".split())}
 ORDINALS["thirtieth"] = 30
+MONTHS = set("january february march april may june july august september october november december".split())
 # One word for what people write in several ways.
 SAME = {
     "ok": "okay", "p.m": "pm", "a.m": "am", "alright": "allright", "percent": "%", "gonna": "going to",
@@ -141,13 +142,17 @@ def numbers(words):
             used += 1 + more
         # A day of the month: twenty second.
         after = words[i + used] if i + used < len(words) else None
-        if after and value in range(20, 100, 10) and ORDINALS.get(after.norm, 99) < 10 and not words[i + used - 1].mark:
+        if after and value in TENS.values() and ORDINALS.get(after.norm, 99) < 10 and not words[i + used - 1].mark:
             text = ordinal(value + ORDINALS[after.norm])
             used += 1
         first, last = words[i], words[i + used - 1]
         out.append(Word(text, first.text if used == 1 else " ".join(w.text for w in words[i:i + used] if w.text),
                         last.mark, first.line, first.first, first.listed))
         i += used
+    for before, word in zip(out, out[1:]):
+        # March 14 is said March fourteenth.
+        if before.norm in MONTHS and re.fullmatch(r"\d{1,2}", word.norm) and int(word.norm) < 32:
+            word.norm = ordinal(int(word.norm))
     return joined_digits(money_cents(out))
 
 
@@ -163,6 +168,8 @@ def whole(words, i):
         return int(first) * SCALES[words[i + 1].norm], 2
     if first == "a" and i + 1 < len(words) and words[i + 1].norm in ("hundred", "thousand", "million"):
         return SCALES[words[i + 1].norm], 2
+    if re.fullmatch(r"0\d+|\d+(\.\d+)+", first):
+        return first, 1
     if first not in UNITS and first not in TENS:
         return (int(first), 1) if re.fullmatch(r"\d+", first) else (None, 0)
     total, group, used, last = 0, 0, 0, None
