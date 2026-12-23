@@ -1,6 +1,7 @@
 """Words as the scoreboard compares them: numbers as digits, marks and capitals kept beside them."""
 
 import re
+import unicodedata
 
 UNITS = {w: i for i, w in enumerate(
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
@@ -17,9 +18,13 @@ MONTHS = set("january february march april may june july august september octobe
 SAME = {
     "ok": "okay", "p.m": "pm", "a.m": "am", "alright": "allright", "percent": "%", "gonna": "going to",
     "wanna": "want to", "gotta": "got to", "cuz": "because", "cause": "because", "till": "until",
-    "mb": "megabytes", "km": "kilometers", "cm": "centimeters", "ml": "milliliters", "px": "pixels",
-    "grey": "gray", "it's": "its", "mr": "mr", "whoever's": "whoevers", "etc": "etc",
+    "kinda": "kind of", "sorta": "sort of", "cannot": "can not", "can't": "can not", "won't": "will not",
+    "cancelling": "canceling", "cancelled": "canceled", "travelling": "traveling", "colour": "color", "mb": "megabytes", "km": "kilometers", "cm": "centimeters", "ml": "milliliters", "px": "pixels",
+    "grey": "gray",
 }
+CONTRACTIONS = [(re.compile(p), w) for p, w in (
+    (r"n't$", " not"), (r"'re$", " are"), (r"'ll$", " will"), (r"'ve$", " have"), (r"^i'm$", "i am"),
+    (r"^(it|that|what|there|he|she|here|who|whoever|how|where)'s$", r"\1 is"))]
 ENDS = ".!?"
 SOFT = ",;:—–"
 OPEN = "\"'“‘([{*`"
@@ -69,7 +74,7 @@ def pieces(raw):
     if not text:
         # A lone dash or mark belongs to nothing here.
         return []
-    lower = text.lower().replace("’", "'")
+    lower = plain_letters(text.lower().replace("’", "'"))
     money = MONEY.match(lower)
     if money:
         value = scaled(money[2].replace(",", ""), money[3])
@@ -95,8 +100,13 @@ def pieces(raw):
         if unit[2] == "k":
             return [Word(scaled(unit[1], "k"), text, mark)]
         return [Word(unit[1], text), Word(SAME.get(unit[2], unit[2]), "", mark)]
+    whole_word = lower
+    for pattern, full in CONTRACTIONS:
+        lower = pattern.sub(full, lower) if lower not in SAME else lower
     if lower in SAME:
         parts = SAME[lower].split()
+    elif lower != whole_word:
+        parts = lower.split()
     else:
         parts = [p for p in re.split(r"[^\w']+|_", lower.replace("'", "")) if p]
         # "6B" is said "six B" and "S3" "S three".
@@ -109,6 +119,18 @@ def pieces(raw):
     out[0].text = text
     out[-1].mark = mark
     return out
+
+
+def plain_letters(text):
+    """Without accents: Tromsø and Tromso are one word here, and how it is written counts elsewhere."""
+    text = text.replace("ø", "o").replace("ß", "ss").replace("æ", "ae").replace("ł", "l")
+    return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+
+
+def clocks(text, right):
+    """`text` with 8.15 read as the time 8:15, where the words of `right` have that time."""
+    times = {f"{a}.{b}" for a, b in zip(right, right[1:]) if re.fullmatch(r"\d{1,2}", a) and re.fullmatch(r"[0-5]\d", b)}
+    return re.sub(r"\b\d{1,2}\.\d\d\b(?!\.\d)", lambda m: m[0].replace(".", ":") if m[0] in times - set(right) else m[0], text)
 
 
 def scaled(value, suffix):
