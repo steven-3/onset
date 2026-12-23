@@ -246,6 +246,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.onClose = { [weak self] in
             guard let self else { return }
             popover = nil
+            // It was shown here. A window opened later must not greet the user with it.
+            if window == nil { store.error = nil }
             client.connection.menuFrame(nil)
             returnFocus()
             startOverWhenIdle()
@@ -380,5 +382,22 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         popover?.performClose(nil)
         guard store.engine.isDemo, let entry = store.history.first else { return }
         store.engine.observer?(.correction(entry.id, heard: "note secret", replacement: "NoteSector"))
+    }
+}
+
+/// A failed action in the menu bar popover, where no alert can show it.
+struct ErrorNotice: View {
+    @Environment(Store.self) private var store
+    let message: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Space.small) {
+            Label(message, systemImage: "exclamationmark.triangle").font(Type.small).foregroundStyle(Onset.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: Space.small)
+            Button("Dismiss") { store.error = nil }.link()
+        }.padding(.horizontal, Space.inset).padding(.vertical, Space.small)
+            .card(Radius.row)
+            .padding(.bottom, Space.small)
     }
 }

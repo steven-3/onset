@@ -772,6 +772,18 @@ struct Behavior {
         precondition(applyRequested, "Restart to update did not invoke applyUpdate")
         print("PASS Settings Updates rows and Popover Update ready notice show and trigger restart")
 
+        // With no window open, a failed action in the popover has nowhere else to say so.
+        store.error = "The disk is full."
+        try await Task.sleep(for: .milliseconds(150))
+        let failed = textAndLabels(in: popHost)
+        guard failed.contains("The disk is full."), failed.contains("Dismiss") else {
+            throw EngineFailure(message: "The popover hides a failed action: \(failed)")
+        }
+        store.error = nil
+        try await Task.sleep(for: .milliseconds(150))
+        precondition(!textAndLabels(in: popHost).contains("The disk is full."))
+        print("PASS the popover says why an action failed")
+
         // Every other step says the same words in Settings and in the popover, and a failure names its step.
         let releases = releasesPageUrl()
         let steps: [(UpdateState, String, Bool)] = [
