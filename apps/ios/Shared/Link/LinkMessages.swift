@@ -47,6 +47,8 @@ enum DictationPurpose: String, Codable, Sendable {
     case shortcut
     /// The app's own Dictate button: to the clipboard.
     case app
+    /// Into a note, which saves the words itself while they come.
+    case note
 
     var isForKeyboard: Bool { self == .keyboard || self == .handoff }
 }

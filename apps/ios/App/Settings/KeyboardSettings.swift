@@ -8,19 +8,16 @@ struct KeyboardSettings: View {
         CardList {
             Section {
                 Button { model.openSetup(at: .keyboard) } label: {
-                    LabeledContent {
-                        HStack(spacing: 8) {
-                            Text(settings.keyboardSeen == nil ? "Off" : "On")
-                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).opacity(0.6)
-                        }.foregroundStyle(Palette.muted)
-                    } label: {
-                        Text(settings.keyboardSeen == nil ? "Turn on the keyboard" : "Keyboard").foregroundStyle(Palette.text)
+                    LabeledContent(settings.keyboardSeen == nil ? "Turn on the keyboard" : "Onset keyboard") {
+                        HStack(spacing: Tokens.Space.small) {
+                            Text(settings.keyboardSeen == nil ? "Off" : "On").foregroundStyle(Palette.muted)
+                            Image(systemName: "chevron.right").font(.help.weight(.semibold)).foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
+                        }
                     }
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-            }
-            Section {
                 Picker(SettingWords.label("keyboard_opens_as"), selection: $settings.openingSize) {
                     Text("Last used").tag(AppSettings.OpeningSize.last)
                     Text("Compact").tag(AppSettings.OpeningSize.compact)
@@ -31,24 +28,14 @@ struct KeyboardSettings: View {
                 Footnote(SettingWords.help("keyboard_opens_as"))
             }
             Section {
-                Toggle(SettingWords.label("live_words_in_field"), isOn: $settings.liveWordsInField)
-            } footer: {
-                Footnote(SettingWords.help("live_words_in_field"))
+                SettingSwitch("live_words_in_field", isOn: $settings.liveWordsInField)
+                SettingSwitch("auto_capitalization", isOn: $settings.autoCapitalization)
+                SettingSwitch("key_clicks", isOn: $settings.keyClicks)
+                SettingSwitch("haptics", isOn: $settings.haptics)
+                SettingSwitch("swipe_to_type", isOn: $settings.swipeToType)
             }
-            switchWithHelp("auto_capitalization", $settings.autoCapitalization)
-            switchWithHelp("key_clicks", $settings.keyClicks)
-            switchWithHelp("haptics", $settings.haptics)
-            switchWithHelp("swipe_to_type", $settings.swipeToType)
         }
         .navigationTitle("Keyboard")
-    }
-
-    private func switchWithHelp(_ id: String, _ isOn: Binding<Bool>) -> some View {
-        Section {
-            Toggle(SettingWords.label(id), isOn: isOn)
-        } footer: {
-            Footnote(SettingWords.help(id))
-        }
     }
 }
 

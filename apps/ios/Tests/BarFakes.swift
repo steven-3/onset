@@ -37,10 +37,11 @@ final class SpokenDictation: Dictating {
         (phase, words) = (.listening, HeardWords(open: text))
         onWords?(text)
     }
-    func finish(_ heard: String, problem: ListeningProblem? = nil) {
+    /// `text` and `mode`: what the app made of the words, and for which mode.
+    func finish(_ heard: String, text: String? = nil, mode: String = "", problem: ListeningProblem? = nil) {
         isActive = false
         phase = problem.map(DictationSession.Phase.failed) ?? .idle
-        onFinish?(DictationResult(heard: heard, text: heard, mode: "", seconds: seconds, problem: problem))
+        onFinish?(DictationResult(heard: heard, text: text ?? heard, mode: mode, seconds: seconds, problem: problem))
     }
 }
 
@@ -117,7 +118,10 @@ final class BarBench {
     let clock = HandClock()
     let history: Dictations
     let preferences: Preferences
-    let leftovers = Leftovers()
+    var drafts: Drafts
+    /// What the app heard for a keyboard that iOS ended.
+    var unclaimed: LeftWords?
+    private var leftovers = Leftovers()
     let app = SpokenDictation()
     var isAppReady = false
     var feels: [BarFeel] = []
@@ -133,6 +137,7 @@ final class BarBench {
         let name = "bar-\(UUID().uuidString)"
         folder = FileManager.default.temporaryDirectory.appending(path: name)
         history = Dictations(folder: folder.appending(path: "History"))
+        drafts = Drafts(folder: LinkFolder(url: folder.appending(path: "Link")))
         preferences = Preferences(UserDefaults(suiteName: name)!)
         preferences.mode = "clean"
         bar = newBar()
@@ -143,12 +148,21 @@ final class BarBench {
         BarModel(.init(
             field: field, inPlace: { [voice] in voice }, app: app, isAppReady: { [weak self] in self?.isAppReady == true },
             clean: { [weak self] heard, mode in await self?.rewrite?(heard) ?? Self.tidy(heard, mode) },
-            rules: Self.tidy, history: history, preferences: preferences, clock: clock,
-            leftovers: leftovers,
+            rules: Self.tidy, history: history, drafts: drafts, unclaimed: { [weak self] in self?.unclaimed },
+            preferences: preferences, clock: clock, leftovers: leftovers,
             open: { [weak self] in self?.opened.append($0) }, feel: { [weak self] in self?.feels.append($0) },
             announce: { [weak self] in self?.announced.append($0) }))
     }
+    /// iOS makes a new keyboard in the same process.
     func replaceBar() { bar = newBar() }
+    /// iOS ends the process, and the next keyboard knows only what is in files.
+    func killKeyboard() {
+        clock.wake(at: nil) {}
+        leftovers = Leftovers()
+        (voice.isActive, app.isActive) = (false, false)
+        replaceBar()
+        bar.handle(.appeared(hasFullAccess: true))
+    }
 
     /// “see you” becomes “See you.” in Clean and “see you” in Raw.
     nonisolated static func tidy(_ heard: String, _ mode: String) -> String {
@@ -163,6 +177,11 @@ final class BarBench {
         answer?.resume(returning: text)
         answer = nil
         await settle()
+    }
+
+    /// The words that wait in a file because History is off, however old.
+    var draft: String? {
+        try? String(contentsOf: drafts.folder.url.appending(path: LinkFolder.File.draft.rawValue), encoding: .utf8)
     }
 
     var state: BarState { bar.state }

@@ -4,8 +4,8 @@
 
 use inflect_core::copy::{self, mode_example, mode_summary};
 use inflect_core::{
-    IOS_SETTINGS, Mode, ModeId, ModeKind, PolishBackend, SettingPlatform, Transcript, VocabEntry,
-    VocabId, VocabSource, setting_descriptors,
+    IOS_SETTINGS, Mode, ModeId, ModeKind, PolishBackend, SettingGroup, SettingPlatform, Transcript,
+    VocabEntry, VocabId, VocabSource, setting_descriptors,
 };
 use inflect_text::{
     Formatting, VocabMatcher, accept_model_output, build_mode_prompt, extract_correction,
@@ -73,6 +73,17 @@ pub struct SharedWords {
     pub cancelled: String,
     pub history_off: String,
     pub history_empty: String,
+    pub search_history: String,
+    pub today: String,
+    pub yesterday: String,
+    pub copy: String,
+    pub copied: String,
+    pub delete: String,
+    pub fix_word: String,
+    pub what_you_said: String,
+    /// The names of two groups of settings.
+    pub dictation: String,
+    pub history: String,
 }
 
 /// The settings the iPhone has: first those it shares with the desktop, then its own.
@@ -104,6 +115,16 @@ pub fn words() -> SharedWords {
         cancelled: copy::HISTORY_STATUS_CANCELLED.to_owned(),
         history_off: copy::HISTORY_OFF.to_owned(),
         history_empty: copy::HISTORY_EMPTY_PASTE.to_owned(),
+        search_history: copy::HISTORY_SEARCH.to_owned(),
+        today: copy::DAY_TODAY.to_owned(),
+        yesterday: copy::DAY_YESTERDAY.to_owned(),
+        copy: copy::COPY.to_owned(),
+        copied: copy::COPIED.to_owned(),
+        delete: copy::DELETE.to_owned(),
+        fix_word: copy::HISTORY_FIX.to_owned(),
+        what_you_said: copy::HISTORY_RAW.to_owned(),
+        dictation: SettingGroup::Dictation.label().to_owned(),
+        history: SettingGroup::History.label().to_owned(),
     }
 }
 
@@ -364,6 +385,8 @@ mod tests {
             words.history_empty,
             "Your first dictation will appear here."
         );
+        assert_eq!(words.what_you_said, "What you said");
+        assert_eq!(words.dictation, "Dictation");
     }
 
     #[test]

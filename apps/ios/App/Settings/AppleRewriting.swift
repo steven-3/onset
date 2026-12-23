@@ -10,9 +10,7 @@ struct AppleRewriting: View {
         switch SystemLanguageModel.default.availability {
         case .available:
             Section {
-                Toggle(SettingWords.label("rewrite_with_apple_intelligence"), isOn: $settings.rewritesWithApple)
-            } footer: {
-                Footnote(SettingWords.help("rewrite_with_apple_intelligence"))
+                SettingSwitch("rewrite_with_apple_intelligence", isOn: $settings.rewritesWithApple)
             }
         case .unavailable(.appleIntelligenceNotEnabled):
             Section {
@@ -24,10 +22,4 @@ struct AppleRewriting: View {
             EmptyView()
         }
     }
-}
-
-struct Footnote: View {
-    let text: String
-    init(_ text: String) { self.text = text }
-    var body: some View { Text(text).font(.footnote).foregroundStyle(Palette.muted) }
 }

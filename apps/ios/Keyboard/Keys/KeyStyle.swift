@@ -26,7 +26,7 @@ struct KeyStyle {
         label = resolved(.label)
         quiet = resolved(traits.accessibilityContrast == .high ? .label : .secondaryLabel)
         inverse = resolved(.systemBackground)
-        radius = isLandscape ? 6 : Tokens.Size.keyRadius
+        radius = isLandscape ? Tokens.Size.keyRadiusLandscape : Tokens.Size.keyRadius
         look = Look(isDark: isDark, isBold: traits.legibilityWeight == .bold,
                     isHighContrast: traits.accessibilityContrast == .high, scale: max(1, traits.displayScale))
     }

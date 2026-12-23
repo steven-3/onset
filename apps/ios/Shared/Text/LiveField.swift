@@ -55,11 +55,17 @@ struct LiveField {
         fieldID = field.fieldID
         after = field.textAfterCursor ?? ""
         writesLive = allowsLive && !isSelecting
-        if !isSelecting, let last = field.textBeforeCursor?.last,
-           !last.isWhitespace, !last.needsNoSpaces, !"([{\"'“‘/@#".contains(last) {
-            spaceBefore = " "
-        }
-        if let next = after.first, next.isLetter || next.isNumber, !next.needsNoSpaces { spaceAfter = " " }
+        (spaceBefore, spaceAfter) = Self.spaces(
+            before: isSelecting ? nil : field.textBeforeCursor?.last, after: after.first)
+    }
+
+    /// What keeps words apart from the text they are put into.
+    static func spaces(before last: Character?, after next: Character?) -> (before: String, after: String) {
+        let needsBefore = last.map {
+            !$0.isWhitespace && !$0.needsNoSpaces && !"([{\"'“‘/@#".contains($0)
+        } ?? false
+        let needsAfter = next.map { ($0.isLetter || $0.isNumber) && !$0.needsNoSpaces } ?? false
+        return (needsBefore ? " " : "", needsAfter ? " " : "")
     }
 
     /// Makes the dictation read `text`, changing only what differs. `isLast`: these are not the

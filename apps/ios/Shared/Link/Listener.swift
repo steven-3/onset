@@ -8,11 +8,17 @@ import Observation
 final class Listener {
     private(set) var purpose: DictationPurpose?
     private(set) var outcome: Outcome?
+    /// With History off: words that iOS cut short by ending the app, until the user has seen them.
+    private(set) var rescued: [Outcome] = [] {
+        didSet { keeper.offer(rescued) }
+    }
+    /// While the words of an earlier app process are looked after.
+    @ObservationIgnored private(set) var rescue: Task<Void, Never>?
     /// While the microphone is kept open for the keyboard: until when.
     private(set) var readyUntil: Date?
 
     @ObservationIgnored var onWords: ((String) -> Void)?
-    /// After the text is kept and copied.
+    /// After the text is kept and copied. A note does both itself.
     @ObservationIgnored var onFinish: ((DictationResult) -> Void)?
     /// A dictation from outside the app began or ended.
     @ObservationIgnored var onRunningChange: (() -> Void)?
@@ -132,7 +138,7 @@ final class Listener {
         readyAfterwards = purpose == .shortcut ? .until(microphone.readyUntil) : .asChosen
         self.purpose = purpose
         outcome = nil
-        if purpose == .app || purpose.isForKeyboard { dropGlance() }
+        if purpose != .shortcut { dropGlance() }
         session.start(mode: mode)
         link.show(shared)
         link.be(.busy)
@@ -223,7 +229,11 @@ final class Listener {
             hand(result, of: run)
         } else {
             link.show(nil)
-            if hasText { outcome = keeper.copy(outcome) }
+            if run.shared.purpose == .note {
+                outcome.delivered = true
+            } else if hasText {
+                outcome = keeper.copy(outcome)
+            }
         }
         self.outcome = outcome
         presence()
@@ -352,6 +362,7 @@ final class Listener {
     /// Words an earlier app process had when iOS ended it.
     private func rescueWords() {
         dropUncopied()
+        rescued = keeper.rescued.filter { !link.isSettled($0.id) }
         guard let left = link.leftover else { return link.show(nil) }
         if let end = left.end {
             // In History already, and it may still wait for the keyboard.
@@ -361,16 +372,23 @@ final class Listener {
             return letGo(of: left.id, in: rest)
         }
         let heard = left.words.text
-        guard !heard.isEmpty else { return link.show(nil) }
-        Task {
+        // A note was saved as it was spoken.
+        guard !heard.isEmpty, left.purpose != .note else { return link.show(nil) }
+        // Later the user may be in another chat.
+        let isForKeyboard = left.purpose.isForKeyboard && link.leftoverAge < parts.timing.resultFresh
+        rescue = Task {
             let result = DictationResult(
                 heard: heard, text: await parts.speech.clean(heard, left.mode), mode: left.mode,
                 seconds: 0, problem: .interrupted)
-            keeper.keep(Outcome(id: left.id, purpose: left.purpose, result: result, delivered: false))
+            let outcome = Outcome(id: left.id, purpose: left.purpose, result: result, delivered: false)
+            if parts.savesHistory() { keeper.keep(outcome) } else { rescued.append(outcome) }
             guard run == nil else { return }
-            if left.purpose.isForKeyboard { hand(result, of: Run(shared: left)) } else { link.show(nil) }
+            if isForKeyboard { hand(result, of: Run(shared: left)) } else { link.show(nil) }
         }
     }
+
+    /// The user has read the rescued words, or copied them.
+    func dropRescued() { rescued = [] }
 
     // MARK: The keyboard
 
@@ -388,6 +406,7 @@ final class Listener {
             if isCurrent { cancel() }
             // The keyboard keeps its own copy, and knows whether the text reached the field.
             keeper.forget(request.dictation)
+            rescued.removeAll { $0.id == request.dictation }
             if outcome?.id == request.dictation { outcome?.delivered = true }
             if run == nil { link.show(nil) }
         }
@@ -423,6 +442,7 @@ extension Listener: Dictating {
     var isActive: Bool { session.isActive }
 
     func start(mode: String) { start(.app, mode: mode) }
+    func startNote(mode: String) { start(.note, mode: mode) }
     func change(mode: String) {
         run?.shared.mode = mode
         session.change(mode: mode)

@@ -4,6 +4,7 @@
 
 use crate::history::{HistoryStatus, Rewrite, RewriteOutcome};
 use crate::mode::ModeKind;
+use crate::settings::Activation;
 use crate::style::Style;
 
 pub const STATUS_READY: &str = "Ready";
@@ -30,6 +31,47 @@ pub const HISTORY_STATUS_CANCELLED: &str = "Cancelled";
 pub const HISTORY_OFF: &str = "History is off";
 pub const HISTORY_EMPTY_PASTE: &str = "Your first dictation will appear here.";
 pub const HISTORY_EMPTY_COPY: &str = "Dictations will be copied to the clipboard.";
+
+pub const HISTORY_UNREADABLE: &str = "Could not read recent dictations";
+pub const HISTORY_NO_MATCH: &str = "No dictation has these words.";
+pub const HISTORY_SEARCH: &str = "Search history";
+pub const HISTORY_OLDER: &str = "Show older dictations";
+pub const HISTORY_FIX: &str = "Fix a word";
+pub const HISTORY_FIX_HEARD: &str = "Replace";
+pub const HISTORY_FIX_MEANT: &str = "With";
+pub const HISTORY_FIX_ABOUT: &str =
+    "Onset remembers this spelling in Vocabulary. This dictation stays as it is.";
+pub const HISTORY_FIX_NOT_FOUND: &str = "These words are not in this dictation.";
+pub const HISTORY_FIX_TOO_LONG: &str = "Choose a shorter correction, up to three words.";
+pub const HISTORY_RAW: &str = "What you said";
+/// In place of the words of a dictation that a password field was part of.
+pub const HISTORY_HIDDEN: &str = "Kept from a password field";
+
+pub const PAGE_HISTORY: &str = "History";
+pub const PAGE_SETTINGS: &str = "Settings";
+pub const SETTINGS_GENERAL: &str = "General";
+pub const SETTINGS_PRIVACY: &str = "Privacy";
+pub const SETTINGS_ABOUT: &str = "About";
+
+pub const DAY_TODAY: &str = "Today";
+pub const DAY_YESTERDAY: &str = "Yesterday";
+
+pub const SEARCH: &str = "Search";
+pub const COPY: &str = "Copy";
+pub const COPIED: &str = "Copied";
+pub const DELETE: &str = "Delete";
+pub const CANCEL: &str = "Cancel";
+pub const REMEMBER: &str = "Remember";
+pub const MORE: &str = "More";
+
+/// Under the state in the sidebar.
+pub fn talk_hint(shortcut: &str, activation: Activation) -> String {
+    let press = match activation {
+        Activation::Hold | Activation::HoldAndDoubleTap => "Hold",
+        Activation::Toggle => "Press",
+    };
+    format!("{press} {shortcut} to talk")
+}
 
 // Getting the two models: the speech model Onset cannot work without, and the optional one that
 // rewrites. Sizes come from `size_label`.

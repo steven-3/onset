@@ -322,7 +322,7 @@ The iPhone app is a second composition of the same rules, not a shell over `infl
 
 | Part | Where | What it does |
 | --- | --- | --- |
-| App `Onset` | `apps/ios/App` | History, Modes, Vocabulary, Settings, setup, and dictating in the app |
+| App `Onset` | `apps/ios/App` | Notes, History, Modes, Vocabulary, Settings, setup, and dictating in the app |
 | Keyboard `OnsetKeyboard` | `apps/ios/Keyboard` | The keys and the talk bar, in a process of its own that iOS starts and ends |
 | Widgets `OnsetWidgets` | `apps/ios/Widgets` | The Live Activity and the control that starts a dictation |
 | Shared Swift | `apps/ios/Shared` | Compiled into all three, and into a Mac test package (`apps/ios/Package.swift`) |
@@ -337,6 +337,8 @@ The iPhone app is a second composition of the same rules, not a shell over `infl
 **Words in the field.** `LiveField` writes the words while the user talks and swaps them for the clean text at the end. It deletes a character only when the character is visible before the cursor and this dictation wrote it. Otherwise it stops and deletes nothing.
 
 **Shared files.** The app and the keyboard share the App Group folder and its `UserDefaults`. They are two processes that iOS may suspend while they hold a lock, so there is none: History is one file per dictation, written complete or not at all, and only the app writes the vocabulary. This is not the desktop's `history.jsonl`. Without Full Access the keyboard can read the folder and cannot write to it.
+
+**Notes.** Dictate in the app writes a note: `NotePiece` puts the words into it and `Notes` saves it, one versioned JSON file per note in the app's own container, several times a second while the user talks. It uses the same `Listener` as every other dictation, with the purpose `note`, which copies nothing and keeps nothing in History. A dictation is kept in one place: in Notes when Dictate in the app started it, in History when the keyboard, the Action Button or "Try it" did.
 
 **Settings.** The descriptors in `settings_schema.rs` that name `Ios` are the desktop settings that do something on an iPhone. `SettingDescriptor::help_on` gives the line that says "this iPhone" where the desktop's says "this Mac". `IOS_SETTINGS` has the words of the settings only the iPhone has. Their values are not fields of `Settings`, which is the desktop's settings file, so `inflect config` and the desktop apps do not show them. `setting_labels` gives Swift both lists. `scripts/parity.py` fails when one of them is missing from `docs/parity.toml`.
 

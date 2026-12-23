@@ -8,29 +8,54 @@ struct TalkBar: View {
     var onPull: (CGFloat, CGFloat) -> Bool = { _, _ in false }
     var onChoose: (Suggestion) -> Void = { _ in }
 
-    @Namespace private var glass
     @Environment(\.accessibilityReduceMotion) private var reducesMotion
 
     var body: some View {
-        let motion = BarMotion(isReduced: reducesMotion)
         let side = model.state.side
+        HStack(alignment: .bottom, spacing: Tokens.Size.undoGap) {
+            if let side {
+                SideButton(side: side, metrics: metrics, onRead: model.readText) { model.handle(.sideTapped) }
+                    .transition(.opacity)
+            }
+            BarBody(model: model, metrics: metrics, onPull: onPull, onChoose: onChoose)
+        }
+        .background { BarGlass(side: side, isTall: model.state.isTall, metrics: metrics) }
+        .animation(Moves.grow(reducesMotion), value: side)
+        .animation(Moves.grow(reducesMotion), value: metrics)
+        .animation(Moves.grow(reducesMotion), value: model.state.isTall)
+        .accessibilityElement(children: .contain)
+        .onMagicTap { model.handle(.toggled) }
+    }
+}
+
+/// What the bar at rest and the piece beside it are made of. Behind them, because glass keeps what
+/// lies in it as it was while that fades, and draws its rim over it.
+private struct BarGlass: View {
+    let side: SidePiece?
+    let isTall: Bool
+    let metrics: BarMetrics
+
+    @Namespace private var glass
+
+    var body: some View {
+        let radius = metrics.radius(isTall: isTall)
         GlassEffectContainer(spacing: Tokens.Size.undoGap) {
             HStack(alignment: .bottom, spacing: Tokens.Size.undoGap) {
                 if let side {
-                    SideButton(side: side, metrics: metrics, onRead: model.readText) { model.handle(.sideTapped) }
+                    Color.clear.frame(width: metrics.sideWidth(side), height: metrics.barHeight)
+                        .glassEffect(.regular, in: Capsule(style: .circular))
                         .glassEffectID("side", in: glass)
                         .glassEffectTransition(.matchedGeometry)
-                        .transition(.opacity)
                 }
-                BarBody(model: model, metrics: metrics, motion: motion, onPull: onPull, onChoose: onChoose)
+                Color.clear
+                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: radius, style: .circular))
                     .glassEffectID("bar", in: glass)
             }
         }
-        .animation(motion.split, value: side)
-        .animation(motion.size, value: metrics)
-        .animation(motion.size, value: model.state.isTall)
-        .accessibilityElement(children: .contain)
-        .onMagicTap { model.handle(.toggled) }
+        // Its shadow would end in a line where iOS ends our view.
+        .clipShape(BarPieces(
+            side: side.map(metrics.sideWidth) ?? 0, gap: side == nil ? 0 : Tokens.Size.undoGap,
+            sideHeight: metrics.barHeight, radius: radius))
     }
 }
 
@@ -44,17 +69,16 @@ struct SideButton: View {
     var body: some View {
         let title = side == .undo ? BarCopy.undo : BarCopy.restore
         Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: "arrow.uturn.backward").font(.system(size: metrics.text - 1, weight: .medium))
+            HStack(spacing: Tokens.Space.tight) {
+                Image(systemName: "arrow.uturn.backward").font(.system(size: metrics.quietText, weight: .medium))
                 Text(title).font(.system(size: metrics.text, weight: .medium)).lineLimit(1)
             }
             .minimumScaleFactor(0.8)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, Tokens.Space.small)
             .frame(width: metrics.sideWidth(side), height: metrics.barHeight)
             .touchArea(0, metrics.top)
         }
         .buttonStyle(PressStyle())
-        .modifier(BarSurface(radius: metrics.barHeight / 2))
         .largeContent(title, symbol: "arrow.uturn.backward")
         .accessibilityLabel(side == .undo ? BarCopy.Spoken.undo : BarCopy.Spoken.restore)
         .accessibilityHint(side == .undo ? BarCopy.Spoken.undoHint : "")
@@ -80,17 +104,20 @@ enum BarFace: Equatable {
         }
     }
 
-    var isViolet: Bool { self == .live || self == .held || self == .tall }
+    /// The microphone is open or opening.
+    var isOpen: Bool { self == .live || self == .held || self == .tall }
+    /// The dark capsule stands from the first touch until the dictation is dealt with.
+    var isRecordingBar: Bool { self != .rest }
     var hasDictate: Bool { self == .rest || self == .message }
 }
 
 struct BarBody: View {
     let model: BarModel
     let metrics: BarMetrics
-    let motion: BarMotion
     var onPull: (CGFloat, CGFloat) -> Bool
     var onChoose: (Suggestion) -> Void
     @State private var isPullSpent = false
+    @Environment(\.accessibilityReduceMotion) private var reducesMotion
 
     private var face: BarFace { BarFace(model.state) }
     private var showsSuggestions: Bool {
@@ -106,73 +133,51 @@ struct BarBody: View {
 
     var body: some View {
         let isTall = model.state.isTall
+        let shape = RoundedRectangle(cornerRadius: metrics.radius(isTall: isTall), style: .circular)
         ZStack(alignment: .leading) {
             Color.clear.contentShape(Rectangle()).onTapGesture { model.handle(.toggled) }
                 .accessibilityHidden(true)
-            content(isTall: isTall)
-            BarMark(model: model, metrics: metrics, motion: motion, isShown: showsMark)
+            content
         }
         .overlay(alignment: .trailing) {
-            if face.hasDictate || face.isViolet {
+            if face.hasDictate || face.isOpen {
                 TalkControl(model: model, metrics: metrics, face: face, isNarrow: isNarrow)
                     .transition(.opacity)
             }
         }
-        .animation(motion.content, value: face)
-        .animation(motion.content, value: showsSuggestions)
-        .animation(motion.content, value: model.state)
+        .animation(Moves.change(reducesMotion), value: face)
+        .animation(Moves.change(reducesMotion), value: showsSuggestions)
+        .animation(Moves.change(reducesMotion), value: model.state)
         .frame(maxWidth: .infinity)
         .frame(height: metrics.height(isTall: isTall))
-        .background { flood(isTall: isTall) }
-        .modifier(BarSurface(radius: metrics.radius(isTall: isTall)))
-        .simultaneousGesture(pull)
-    }
-
-    private var showsMark: Bool {
-        switch face {
-        case .rest: !showsSuggestions && !(isNarrow && hasLongMode && metrics.textStep > 0)
-        case .finishing: true
-        case .live: !model.state.isListening
-        default: false
+        // Apart from the height, which moves with the keyboard.
+        .animation(Moves.change(reducesMotion)) {
+            $0.recordingBar(isOn: face.isRecordingBar, in: GrowingBar(
+                growth: face.isRecordingBar || reducesMotion ? 1 : 0, radius: metrics.radius(isTall: isTall),
+                button: CGSize(width: dictateWidth, height: metrics.control), inset: metrics.inset))
         }
+        .clipShape(shape)
+        .simultaneousGesture(pull)
     }
 
     private var dictateWidth: CGFloat { isNarrow ? metrics.microphoneWidth : metrics.dictateWidth }
 
-    @ViewBuilder private func content(isTall: Bool) -> some View {
+    @ViewBuilder private var content: some View {
         switch face {
         case .rest: BarRest(
-            model: model, metrics: metrics, suggestions: showsSuggestions ? model.shownSuggestions : [], hasMark: showsMark, onChoose: onChoose)
+            model: model, metrics: metrics, suggestions: showsSuggestions ? model.shownSuggestions : [], onChoose: onChoose)
             .transition(.opacity)
-        case .live: BarLive(model: model, metrics: metrics).transition(.opacity)
+        case .live, .finishing: BarLive(model: model, metrics: metrics).transition(.opacity)
         case .held: BarHeld(model: model, metrics: metrics).transition(.opacity)
         case .tall: BarTall(model: model, metrics: metrics).transition(.opacity)
-        case .finishing: BarFinishing(model: model, metrics: metrics).transition(.opacity)
         case .message: BarMessage(state: model.state, metrics: metrics, dictateWidth: dictateWidth).transition(.opacity)
         case .notice, .steps: BarNotice(model: model, metrics: metrics).transition(.opacity)
         }
     }
 
-    private func flood(isTall: Bool) -> some View {
-        let isOpen = face.isViolet
-        let width = face.hasDictate ? dictateWidth : metrics.control
-        return FloodShape(
-            opening: isOpen && !motion.isReduced ? 1 : 0, buttonWidth: width, inset: metrics.inset,
-            radius: metrics.radius(isTall: isTall))
-            .fill(model.hasFullAccess ? Palette.accent : Palette.restControl)
-            .opacity(face.hasDictate || (isOpen && !motion.isReduced) ? 1 : 0)
-            .overlay {
-                // Reduce Motion: the violet does not travel, it fades in over the whole bar.
-                Rectangle().fill(Palette.accent).opacity(isOpen && motion.isReduced ? 1 : 0)
-            }
-            .animation(motion.flood(isOpening: isOpen), value: isOpen)
-            .animation(motion.content, value: width)
-            .allowsHitTesting(false)
-    }
-
     /// Up for every key, down for the compact keyboard.
     private var pull: some Gesture {
-        DragGesture(minimumDistance: 12)
+        DragGesture(minimumDistance: Tokens.Space.gap)
             .onChanged { value in
                 guard !isPullSpent, isVertical(value) else { return }
                 isPullSpent = onPull(-value.translation.height, 0)
@@ -185,31 +190,5 @@ struct BarBody: View {
     /// A finger that began on Dictate holds or cancels.
     private func isVertical(_ value: DragGesture.Value) -> Bool {
         abs(value.translation.height) > abs(value.translation.width) && !model.isPressed
-    }
-}
-
-/// The mark at the left end, on its way into the waveform and back.
-struct BarMark: View {
-    let model: BarModel
-    let metrics: BarMetrics
-    let motion: BarMotion
-    let isShown: Bool
-
-    var body: some View {
-        let isOpen = model.state.talk != nil
-        TimelineView(.animation(paused: !model.state.isFinishing || motion.isReduced)) { time in
-            MarkShape(
-                opening: isOpen ? 1 : 0, height: metrics.markHeight,
-                breath: model.state.isFinishing && !motion.isReduced
-                    ? MarkShape.breath(at: time.date.timeIntervalSinceReferenceDate) : [1, 1, 1])
-        }
-        .environment(\.layoutDirection, .leftToRight)
-        .frame(width: metrics.markHeight * MarkShape.aspect, height: metrics.waveHeight)
-        .padding(.leading, isOpen ? metrics.waveLead : metrics.markLead)
-        .foregroundStyle(isOpen ? Palette.onAccent : Color.primary)
-        .opacity(isShown ? 1 : 0)
-        .animation(motion.mark(isOpening: isOpen), value: isOpen)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }

@@ -6,6 +6,8 @@ final class AppLink {
     /// A dictation an earlier app process was in the middle of, or had finished for a keyboard that
     /// did not take it yet.
     private(set) var leftover: SharedDictation?
+    /// Seconds since that process last showed that it lives.
+    let leftoverAge: Double
     var onRequest: ((KeyboardRequest) -> Void)?
 
     private let folder: LinkFolder
@@ -23,13 +25,13 @@ final class AppLink {
         let launch = UUID()
         pulse = Pulse(folder: folder, file: .appPulse, launch: launch)
         note = AppNote(launch: launch)
+        leftoverAge = folder.read(Beat.self, from: .appPulse).map { LinkClock.age(of: $0.at) } ?? .infinity
 
         // Whatever was asked before this process began was meant for another one.
-        let earlier = folder.read(KeyboardNote.self, from: .keyboard)?.requests ?? []
-        answered = earlier.last?.number ?? 0
+        answered = folder.read(KeyboardNote.self, from: .keyboard)?.requests.last?.number ?? 0
         if let last = folder.read(AppNote.self, from: .app) {
             note.revision = last.revision
-            if let dictation = last.dictation, !earlier.contains(where: { $0.settles(dictation.id) }) {
+            if let dictation = last.dictation, !isSettled(dictation.id) {
                 leftover = dictation
                 note.dictation = dictation
             }
@@ -39,13 +41,17 @@ final class AppLink {
 
     /// Acts on everything the keyboard asked for since the last look.
     func look() {
-        let requests = folder.read(KeyboardNote.self, from: .keyboard)?.requests ?? []
         for request in requests where request.number > answered {
             answered = request.number
             if case .start = request.ask, LinkClock.age(of: request.at) > timing.answerWithin { continue }
             onRequest?(request)
         }
     }
+
+    private var requests: [KeyboardRequest] { folder.read(KeyboardNote.self, from: .keyboard)?.requests ?? [] }
+
+    /// Whether the keyboard has the words, or does not want them.
+    func isSettled(_ id: UUID) -> Bool { requests.contains { $0.settles(id) } }
 
     var shown: SharedDictation? { note.dictation }
 

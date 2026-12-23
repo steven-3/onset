@@ -55,7 +55,7 @@ final class IslandDisplay: GlanceDisplay {
     private static func alert(_ glance: Glance) -> AlertConfiguration {
         let isCopied = glance.stage == .copied
         return AlertConfiguration(
-            title: "\(isCopied ? OutsideWords.copiedToClipboard : OutsideWords.textReady)",
+            title: "\(isCopied ? said.copiedToClipboard : OutsideWords.textReady)",
             body: "\(isCopied ? OutsideWords.howToPaste : OutsideWords.tapToCopy)",
             sound: .named("quiet.caf"))
     }

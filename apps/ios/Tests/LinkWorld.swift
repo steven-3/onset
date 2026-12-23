@@ -111,8 +111,7 @@ final class LinkWorld {
     func killApp() { app = nil }
 
     func keyboard() -> RemoteSession {
-        RemoteSession(.init(
-            folder: folder, signals: signals, timing: timing, clean: { heard, mode in "\(mode):\(heard)" }))
+        RemoteSession(.init(folder: folder, signals: signals, timing: timing))
     }
 
     /// Everything the two processes left in their shared folder.

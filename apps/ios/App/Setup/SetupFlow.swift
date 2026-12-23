@@ -12,9 +12,7 @@ struct SetupFlow: View {
                 .transition(move)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            header.padding(.bottom, 10).background { Fade(edge: .bottom).ignoresSafeArea() }
-        }
+        .safeAreaBar(edge: .top) { header.padding(.bottom, Tokens.Space.small) }
         .background(Palette.canvas.ignoresSafeArea())
         .animation(Moves.grow(reduceMotion), value: setup.step)
     }
@@ -31,7 +29,8 @@ struct SetupFlow: View {
 
     private var move: AnyTransition {
         guard !reduceMotion else { return .opacity }
-        let (from, to): (CGFloat, CGFloat) = setup.isForward ? (60, -60) : (-60, 60)
+        let (from, to): (CGFloat, CGFloat) = setup.isForward
+            ? (Tokens.Space.group, -Tokens.Space.group) : (-Tokens.Space.group, Tokens.Space.group)
         return .asymmetric(
             insertion: .offset(x: from).combined(with: .opacity),
             removal: .offset(x: to).combined(with: .opacity))
@@ -43,44 +42,27 @@ struct SetupFlow: View {
             HStack {
                 if setup.canGoBack {
                     Button(setup.isSingle ? "Close" : "Back", systemImage: setup.isSingle ? "xmark" : "chevron.left") { setup.back() }
-                        .labelStyle(.iconOnly)
-                        .font(.system(size: 19, weight: .medium))
-                        .foregroundStyle(Palette.text)
-                        .frame(width: 44, height: 44)
-                        .contentShape(.circle)
-                        .buttonStyle(ShrinkStyle())
-                        .onsetGlass(in: .circle)
+                        .buttonStyle(.floating)
                         .transition(.opacity)
                 }
                 Spacer()
             }
         }
-        .frame(minHeight: 44)
-        .padding(.horizontal, 16)
+        .frame(minHeight: Tokens.Size.touch)
+        .padding(.horizontal, Tokens.Space.row)
+        .clearsTopEdge()
     }
 
     private var segments: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Tokens.Space.tight) {
             ForEach(SetupStep.allCases, id: \.self) { step in
                 Capsule()
-                    .fill(step.rawValue <= setup.step.rawValue ? Palette.text : Palette.cardButton)
-                    .frame(width: 24, height: 5)
+                    .fill(step.rawValue <= setup.step.rawValue ? Palette.text : Palette.edge)
+                    .frame(width: Tokens.Space.section, height: Tokens.Space.unit)
             }
         }
         .accessibilityElement()
         .accessibilityLabel("Step \(setup.step.rawValue + 1) of \(SetupStep.allCases.count)")
-    }
-}
-
-/// The page fades out under the header and the buttons instead of being cut by them.
-private struct Fade: View {
-    let edge: VerticalEdge
-
-    var body: some View {
-        let isTop = edge == .top
-        LinearGradient(
-            stops: [.init(color: Palette.canvas.opacity(0), location: 0), .init(color: Palette.canvas, location: 0.2)],
-            startPoint: isTop ? .top : .bottom, endPoint: isTop ? .bottom : .top)
     }
 }
 
@@ -89,7 +71,7 @@ struct SetupChoice {
     let action: () -> Void
 }
 
-/// The page of one step: what it says in the middle, one violet button at the bottom.
+/// The page of one step: what it says in the middle, one main button at the bottom.
 struct SetupPage<Content: View>: View {
     let title: String
     let message: String
@@ -97,6 +79,7 @@ struct SetupPage<Content: View>: View {
     let action: () -> Void
     /// The quieter way on, under the button.
     var second: SetupChoice?
+    var showsLogo = false
     @ViewBuilder var content: Content
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var height
@@ -105,83 +88,81 @@ struct SetupPage<Content: View>: View {
         // With large text or on a low screen the buttons would cover the page, so they end it.
         let isPinned = !typeSize.isAccessibilitySize && height != .compact
         ScrollView {
-            VStack(spacing: 20) {
-                VStack(spacing: 8) {
-                    Image("Logo").resizable().scaledToFit().frame(width: 64, height: 64)
-                        .padding(.bottom, 6)
+            VStack(spacing: Tokens.Space.section) {
+                if showsLogo {
+                    Image("Logo").resizable().scaledToFit()
+                        .frame(width: Tokens.Size.appBar, height: Tokens.Size.appBar)
                         .accessibilityHidden(true)
-                    Text(title)
-                        .scaledFont(30, line: 37, weight: .bold)
-                        .foregroundStyle(Palette.text)
-                        .accessibilityAddTraits(.isHeader)
-                    Text(message).font(.body).foregroundStyle(Palette.muted)
                 }
-                .multilineTextAlignment(.center)
+                SetupTitle(title: title, message: message)
                 content
-                if !isPinned { buttons.padding(.horizontal, -24) }
+                if !isPinned { buttons }
             }
-            .frame(maxWidth: 520)
-            .padding(.horizontal, 24)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity)
+            .setupMargins()
         }
+        .defaultScrollAnchor(.center, for: .alignment)
         .scrollBounceBehavior(.basedOnSize)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if isPinned { buttons.padding(.top, 14).background { Fade(edge: .top).ignoresSafeArea() } }
-        }
+        .safeAreaBar(edge: .bottom) { if isPinned { buttons.setupMargins() } }
     }
 
     private var buttons: some View {
-        VStack(spacing: 4) {
-            Button(action: action) {
-                Text(button)
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(Palette.onAccent)
-                    .contentTransition(.opacity)
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .contentShape(.capsule)
+        VStack(spacing: Tokens.Space.unit) {
+            Button(action: action) { Text(button).contentTransition(.opacity) }
+                .buttonStyle(.main)
+            if let second {
+                Button(second.title, action: second.action).buttonStyle(.quiet).transition(.opacity)
+            } else {
+                // The main button stands in the same place on every step.
+                Color.clear.frame(height: Tokens.Size.touch)
             }
-            .buttonStyle(ShrinkStyle())
-            .onsetGlass(violet: true)
-            Button(second?.title ?? "") { second?.action() }
-                .font(.body)
-                .foregroundStyle(Palette.text)
-                .frame(minHeight: 44)
-                .buttonStyle(ShrinkStyle())
-                .opacity(second == nil ? 0 : 1)
-                .disabled(second == nil)
-                .accessibilityHidden(second == nil)
         }
-        .frame(maxWidth: 472)
-        .padding(.horizontal, 24)
-        .padding(.bottom, 2)
     }
 }
 
 extension SetupPage where Content == EmptyView {
-    init(title: String, message: String, button: String, action: @escaping () -> Void, second: SetupChoice? = nil) {
-        self.init(title: title, message: message, button: button, action: action, second: second) { EmptyView() }
+    init(
+        title: String, message: String, button: String, action: @escaping () -> Void, second: SetupChoice? = nil,
+        showsLogo: Bool = false
+    ) {
+        self.init(
+            title: title, message: message, button: button, action: action, second: second, showsLogo: showsLogo
+        ) { EmptyView() }
     }
 }
 
-/// A line with a symbol that explains why.
-struct SetupReason: View {
-    let symbol: String
+struct SetupTitle: View {
     let title: String
-    let text: String
-    @ScaledMetric(relativeTo: .subheadline) private var column = 28
+    let message: String
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            Image(systemName: symbol).font(.title3).foregroundStyle(Palette.text).frame(width: column)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text)
-                Text(text).font(.subheadline).foregroundStyle(Palette.muted)
-            }
+        VStack(spacing: Tokens.Space.small) {
+            Text(title)
+                .font(.pageTitle)
+                .foregroundStyle(Palette.text)
+                .contentTransition(.opacity)
+                .accessibilityAddTraits(.isHeader)
+            Text(message).font(.words).foregroundStyle(Palette.secondary)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 6)
-        .accessibilityElement(children: .combine)
+        .multilineTextAlignment(.center)
     }
+}
+
+/// The line between two rows of a card that is not a list.
+struct CardDivider: View {
+    var body: some View {
+        Palette.divider.frame(height: Tokens.Space.hairline).padding(.horizontal, Tokens.Space.row)
+    }
+}
+
+extension View {
+    /// The width and the margins of a setup page.
+    func setupMargins() -> some View {
+        frame(maxWidth: Tokens.Size.readableWidth)
+            .padding(.horizontal, Tokens.Space.section)
+            .padding(.vertical, Tokens.Space.gap)
+            .frame(maxWidth: .infinity)
+    }
+
+    /// A card on a page that is not a list.
+    func setupCard() -> some View { background(Palette.panel, in: .rect(cornerRadius: Tokens.Size.cardRadius)) }
 }

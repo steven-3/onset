@@ -57,6 +57,7 @@ iPhone text follows Dynamic Type. No text below 13, except key labels that iOS s
 ## Pages
 
 - **History.** Days as groups. A row is the icon of the app the words went to (32), the words, then `App · Mode` in `muted`, and the time at the right. The open row shows Copy (main), Fix a word, What you said. With a pointer, a closed row shows a copy symbol in place of the time. A dictation that did not reach its app says so in `warning` in place of the mode line.
+- **Notes** (iPhone). Days as in History. A row is the first line, how the note goes on in `muted`, and the time at the right. An open note is the system's text editor on `canvas`. Dictate is the main button: it makes a note, or goes on with the open one.
 - **Modes.** One card of modes: name, one line on what it does, a check on the chosen one. A click chooses. Try and edit show on hover. A second group sets the mode per app. The editor is a sheet.
 - **Vocabulary.** One card of words: the word, what it is heard as, edit and delete on hover. Add a word is the main button.
 - **Models.** Three groups: Speech, Rewriting on this device, Connected services. The line under each name says what the group does, whether it is there, and what happens without it. A row is the name, one line on what it is good at and its size, and one control: Download, progress with Cancel, or a check when in use. Only services that are connected have a row, and a menu button connects another one. A connected service opens a sheet for its key.
@@ -87,4 +88,4 @@ A dark capsule, 48 high, the same in light and dark, wherever it shows.
 
 - **Mac:** a normal window with the standard title bar buttons and menus. Real app icons from the system.
 - **Windows:** the window has Windows' own caption buttons, scroll bars and focus behaviour, Segoe UI, and follows the light or dark setting and the text size of the system.
-- **iPhone:** native SwiftUI and UIKit only. System tab bar, navigation bar, lists, sheets, menus, switches and Liquid Glass do their own thing. The tokens colour them: `canvas` behind grouped lists, `panel` for rows, `accent` for switches, `action` for the main button. Where a rule here and the system disagree on size or spacing, the system wins. Keyboard keys follow iOS.
+- **iPhone:** native SwiftUI and UIKit only. System tab bar, navigation bar, lists, sheets, menus, switches and Liquid Glass do their own thing. The tokens colour them: `canvas` behind grouped lists, `panel` for rows, `accent` for switches, `action` for the main button. Where a rule here and the system disagree on size or spacing, the system wins. Keyboard keys follow iOS. Dictate in the tab bar is the main button of History, Modes and Vocabulary, so the buttons in those pages, Copy too, are not.

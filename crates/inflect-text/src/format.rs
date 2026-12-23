@@ -800,7 +800,8 @@ fn ensure_end_punctuation(text: &str, formatting: Formatting) -> String {
         return trimmed.to_owned();
     }
 
-    let mut out = trimmed.to_owned();
+    // A dictation stopped in the middle of a sentence may end with a comma.
+    let mut out = trimmed.trim_end_matches([',', ';']).to_owned();
     if looks_like_question(last_sentence) {
         out.push('?');
     } else {

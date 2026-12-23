@@ -1,14 +1,12 @@
 # Third-party code and data in Onset for iPhone
 
-Onset is MIT, see [LICENSE](../../LICENSE). This page names what is in the iPhone app and was made by others, with its licence.
-
-Rules for adding to it: MIT, Apache-2.0, BSD, CC-BY or public domain only, never GPL or AGPL. Say what it is, where it came from, which version, which licence, and what we changed. Copy the notice the licence asks for.
+Onset itself is under the [MIT license](../../LICENSE). This page names what is in the iPhone app and was made by others, with its license.
 
 ## Rust code in the text engine
 
 Linked into `libinflect_mobile.a`, and from there into the app, the keyboard and the widgets. Unchanged.
 
-| Package | Version | Licence | Notice |
+| Package | Version | License | Notice |
 | --- | --- | --- | --- |
 | [uniffi, uniffi_core](https://github.com/mozilla/uniffi-rs) | 0.33.0 | MPL-2.0 | Source at the link, under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/) |
 | [bytes](https://github.com/tokio-rs/bytes) | 1.12.2 | MIT | Copyright (c) 2018 Carl Lerche |
@@ -19,7 +17,7 @@ Linked into `libinflect_mobile.a`, and from there into the app, the keyboard and
 | [serde, serde_core](https://github.com/serde-rs/serde) | 1.0.230 | MIT or Apache-2.0 | Erick Tryzelaar and David Tolnay |
 | [Rust standard library](https://github.com/rust-lang/rust) | 1.99.1 | MIT or Apache-2.0 | The Rust Project Developers |
 
-The MIT licence, for the packages above that are under it:
+The MIT license, for the packages above that are under it:
 
 > Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 >
@@ -31,7 +29,7 @@ The MIT licence, for the packages above that are under it:
 
 Built by `scripts/ios-words/build.py`. The file holds words, how common they are and which word follows which. It holds no sentences.
 
-| Source | Used for | Licence |
+| Source | Used for | License |
 |---|---|---|
 | Android Open Source Project, LatinIME dictionaries `en` and `en_US` | words, how common they are, which are offensive | Apache License 2.0. Copyright 2008 The Android Open Source Project |
 | ENABLE word list | words the list above lacks | Public domain |

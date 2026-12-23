@@ -112,7 +112,7 @@ group = "dictation"
 title = "Microphone closes when the dictation ends"
 mac = { status = "done", note = "(`ba8a4c5`)", checked = "Test in the audio crate (`inflect-audio`, `mic.rs`)" }
 windows = { status = "shared", note = "", checked = "The same audio crate test, run under Wine" }
-ios = { status = "partial", note = "the dictation closes it at the end, on a cancel and when it is stopped while opening", checked = "Tests on the Mac: `DictationSessionTests.swift`, with a fake microphone" }
+ios = { status = "partial", note = "the dictation closes it at the end, on a cancel and when it is stopped while opening. The app first waits for the sound that is on its way when you tap Stop, a fifth of a second at most", checked = "Tests on the Mac: `DictationSessionTests.swift`, `ReadyMicrophoneTests.swift`, with a fake microphone" }
 
 [[features]]
 id = "choose-mic"
@@ -137,12 +137,12 @@ group = "dictation"
 title = "Rewrite modes with the built-in language model. It edits a dictation in pieces, most of them while the key is held. An edit that is wrong in places still gives the cuts that are safe, and the pieces that are done go out when the time is up"
 mac = { status = "done", note = "never downloaded by itself. While none is installed and the selected mode or an app style that is on wants it, History and the menu offer it in one line with its size, progress, cancel and retry, which can be dismissed for good. Models says what the model does, that it is not installed and what happens meanwhile. Modes marks the modes that need it. A model the settings name and the user has since deleted gives way to another installed one", checked = "Benchmarks (`scripts/hillclimb`), Rewrite tests (`prompt_cleanup_tests.rs`, `model_pieces_tests.rs`, `engine_runtime.rs`), the wait after release (`release_wait.rs`) and the style sets through the real model. Behavior check (`apps/macos/Checks/Behavior.swift`): the offer, both pages and the mode editor without a model, during a download and with one, against a faked engine. Pictures of both states. The download itself from these places: unchecked" }
 windows = { status = "partial", note = "the helper loads and answers under Wine. Not run through the app. The pieces and the part-used rewrite are shared code, not run on Windows", checked = "Wine step 5" }
-ios = { status = "partial", note = "Professional and Prompt use the shared rules, then Apple's on-device model where the iPhone has it. Its answer has two seconds and has to pass the shared checks, or the rules' text stays", checked = "Rust tests (`inflect-mobile`) and tests on the Mac (`CleanerTests.swift`), with a made-up model" }
+ios = { status = "partial", note = "Professional and Prompt use the shared rules, then Apple's on-device model where the iPhone has it. Its answer has two seconds and has to pass the shared checks, or the rules' text stays. When the app listens for the keyboard, the app rewrites and the keyboard only inserts, unless another mode was chosen meanwhile", checked = "Rust tests (`inflect-mobile`) and tests on the Mac (`CleanerTests.swift`, `BarWordsSafeTests.swift`), with a made-up model" }
 
 [[features]]
 id = "mode-clean"
 group = "dictation"
-title = "Clean mode (filler, stutter and false-start removal). The words on both sides decide whether a \"like\" is filler; one that may be the verb or the noun (\"I tried it and like the colors\", \"add like buttons\") stays. A comma stays where a cut filler stood between two clauses or where the words around it would not read on (\"it's, is that wrong?\"), and goes where it only marked the pause, a phrase said twice is written once, and an \"um\" the speaker talks about stays. A start given up for another subject or before a condition goes (\"it, uh, you can hear\"), and so does half a word before the whole one and an order or a question begun again, and a filler stays where the words around it would not read on without it. Every mode but Raw also writes known product names the speech models split (\"post hog\") and joins a number to its unit (\"$14 50 cents\", \"ten x faster\"). With a language model installed, more filler and dropped starts go, within 400 ms of release"
+title = "Clean mode (filler, stutter and false-start removal). The words on both sides decide whether a \"like\" is filler; one that may be the verb or the noun (\"I tried it and like the colors\", \"add like buttons\") stays. A comma stays where a cut filler stood between two clauses or where the words around it would not read on (\"it's, is that wrong?\"), and goes where it only marked the pause, a phrase said twice is written once, and an \"um\" the speaker talks about stays. A start given up for another subject or before a condition goes (\"it, uh, you can hear\"), and so does half a word before the whole one and an order or a question begun again, and a filler stays where the words around it would not read on without it. Every mode but Raw also writes known product names the speech models split (\"post hog\") and joins a number to its unit (\"$14 50 cents\", \"ten x faster\"). With a language model installed, more filler and dropped starts go, within 400 ms of release. Professional ends every text with a full stop or a question mark, also one that stopped at a comma"
 modes = ["clean"]
 mac = { status = "done", note = "default mode, rules, and the built-in language model when it is installed, which may only leave words out. Shown in menu bar and Modes", checked = "Text rules tests (`inflect-text`, `model_pieces_tests.rs`, with the invented cases in `fixtures/cleanup/word-rules.tsv`), engine tests (`engine_runtime.rs`), Behavior check (`apps/macos/Checks/Behavior.swift`), live dictation check" }
 windows = { status = "partial", note = "the shared text code and engine, the default mode, chosen in the tray's Mode submenu. No dictation in Clean has run through the Windows app", checked = "Text rules and engine tests as Windows programs under Wine (step 7), the model pass with a fake local model included. Step 1 to 6 dictations use Raw and Professional" }
@@ -225,7 +225,7 @@ group = "delivery"
 title = "Paste at the cursor"
 mac = { status = "done", note = "", checked = "unchecked. The focus check keeps focus in another app; it does not paste" }
 windows = { status = "partial", note = "pastes into test windows under Wine", checked = "Wine steps 6a and 6c. No real app yet" }
-ios = { status = "partial", note = "the keyboard writes into the text field, without the clipboard. It deletes only what it wrote. When the text around it changed, it says \"Your words are safe\" and waits for a tap on Insert", checked = "Tests on the Mac: `LiveFieldTests.swift`, `BarWordsSafeTests.swift`, with a string in place of a field" }
+ios = { status = "partial", note = "the keyboard writes into the text field, without the clipboard. It deletes only what it wrote. When the text around it changed, it says \"Your words are safe\" and waits for a tap on Insert. Words from the Onset app that are more than a minute old, also those of an app iOS ended, are never inserted", checked = "Tests on the Mac: `LiveFieldTests.swift`, `BarWordsSafeTests.swift`, `RemoteSessionTests.swift`, with a string in place of a field" }
 
 [[features]]
 id = "space-between-dictations"
@@ -251,7 +251,7 @@ title = "Copy only, when pasting is off or fails"
 settings = ["paste.paste_at_cursor"]
 mac = { status = "done", note = "", checked = "Live dictation check (copy only) and engine tests (`engine_runtime.rs`)" }
 windows = { status = "done", note = "under Wine. \"After dictation\" in the tray menu's Settings", checked = "Unit tests. The copy retries for one second if another program holds the clipboard" }
-ios = { status = "partial", note = "dictations in the app and from the Action Button go to the clipboard", checked = "Tests on the Mac: `TalkTests.swift`, `ListenerTests.swift`, with a fake clipboard" }
+ios = { status = "partial", note = "new notes, modes that are tried out and dictations from the Action Button go to the clipboard. What you dictate with the keyboard does not, and leaves a text that is still on Onset's screen alone", checked = "Tests on the Mac: `TalkTests.swift`, `ListenerTests.swift`, with a fake clipboard" }
 
 [[features]]
 id = "refuse-password-field"
@@ -259,7 +259,7 @@ group = "delivery"
 title = "Refuse to paste into a password field"
 mac = { status = "done", note = "", checked = "Engine tests with a faked secure field (`engine_runtime.rs`). The macOS detection: unchecked" }
 windows = { status = "partial", note = "classic password boxes only. Browsers and modern apps need UI Automation", checked = "Unit tests" }
-ios = { status = "not-applicable", note = "iOS shows its own keyboard there", checked = "" }
+ios = { status = "not-applicable", note = "iOS shows its own keyboard there. In a password that is shown, a one-time code or a card number the keyboard does insert, and keeps nothing of it", checked = "Tests on the Mac: `BarWordsSafeTests.swift`. Which fields count (`ProxyField.swift`): tried once in the iOS 26.5 simulator with made-up fields" }
 
 [[features]]
 id = "refuse-non-text-target"
@@ -276,7 +276,7 @@ title = "Keep every dictation in History, delivered or not"
 settings = ["history.enabled"]
 mac = { status = "done", note = "delivered, not pasted, refused for a password field, and cancelled (a cancelled dictation is transcribed afterwards). A dictation that fails is transcribed afterwards too and shows as not pasted: the speech helper times out or dies, the model does not load, or the microphone goes away. A recording that makes the helper fail three times is given up. No limit by default. Every Onset process on the machine shares one History. Each entry keeps how its language model rewrite went, shown under What you said", checked = "Engine tests (`inflect-engine/tests/stores.rs`, `engine_runtime.rs`), two-process tests (`history_processes.rs`), the live dictation check (History data) and the behavior check. Failed dictations: engine tests with a fake helper and microphone only, not the Mac app" }
 windows = { status = "partial", note = "the shared engine keeps History in `%LOCALAPPDATA%\\Onset\\history.jsonl`, failed dictations included. The tray menu shows the two newest entries. How a rewrite went is kept and not shown. \"Save history\" in its Settings. No History window", checked = "Under Wine, step 6c reads the two newest back through the tray menu after Onset.exe saves them, and one another process appended. Step 6e ends the speech helper while it finishes a dictation: nothing is pasted, the words show in the tray menu as \"Not pasted\", and the next dictation pastes. The engine's own History tests pass as Windows programs under Wine (step 7)" }
-ios = { status = "partial", note = "one file per dictation in the folder the app and the keyboard share, with or without delivery (`Dictations.swift`)", checked = "Tests on the Mac: `LibraryTests.swift`, `BarWordsSafeTests.swift`" }
+ios = { status = "partial", note = "one file per dictation in the folder the app and the keyboard share, with or without delivery (`Dictations.swift`). A note is not in History too. If iOS ends the app while you talk, the words so far go to History at the next start. With History off, Onset shows them until you copy them or tap Done, and words from the keyboard that are in no text field yet wait under Insert last, and for a minute in a file, so that the next keyboard has them when iOS ends this one (`LeftWords.swift`)", checked = "Tests on the Mac: `LibraryTests.swift`, `BarWordsSafeTests.swift`, `ListenerTests.swift`, `RemoteSessionTests.swift`. The words shown with History off: also in the iOS 26.5 simulator, with a scripted dictation. No keyboard that iOS really ended" }
 
 [[features]]
 id = "history-retention"
@@ -295,7 +295,7 @@ group = "ui"
 title = "Recording bar"
 mac = { status = "done", note = "a dark capsule below the menu bar, the same in light and dark: red dot, waveform, time and mode name. Hands-free adds Cancel and Stop. Holding the shortcut, Cancel shows under the pointer. Trouble leaves by itself after 4 s", checked = "Behavior check (`apps/macos/Checks/Behavior.swift`). Every state drawn with `--render-motion`" }
 windows = { status = "partial", note = "waveform, timer, Stop. No Cancel button. The user approved its look on 2026-12-21", checked = "Rendered on the Mac. Shown and hidden under Wine (step 6c)" }
-ios = { status = "partial", note = "the bar is the keyboard's top row, and the same bar is in the app", checked = "Tests on the Mac: `BarModelTests.swift`, and drawings made on the Mac" }
+ios = { status = "partial", note = "a dark capsule with a red dot, the waveform, the time, the mode, Cancel and Stop, in the keyboard's top row. In the app the mode stands above it", checked = "Tests on the Mac: `BarModelTests.swift`, `WaveformTests.swift`, `WaveformDrawingTests.swift` (drawn off the main thread). Looked at in the iOS 26.5 simulator with made-up sound: the real keyboard in both sizes, dark and light, upright and on its side, and a gallery of every state of its bar" }
 
 [[features]]
 id = "live-words"
@@ -344,7 +344,15 @@ group = "ui"
 title = "History window"
 mac = { status = "done", note = "a card for each day. A row has the icon of the app the words went to, the words, the app and mode, and the time. The open row has Copy, Fix a word and What you said", checked = "Live dictation check (History data). Behavior check: paging, a dictation saved while a row is open, deleting a search hit, pictures of the page. The open window: unchecked" }
 windows = { status = "not-started", note = "", checked = "" }
-ios = { status = "partial", note = "the History tab, with search, Copy, Original and Fix a word", checked = "Tests on the Mac: `LibraryTests.swift`, and drawings made on the Mac" }
+ios = { status = "partial", note = "the History tab, a card for each day, with search, Copy, Fix a word and What you said. A row shows the mode and the time, and no app, which iOS does not tell a keyboard", checked = "Tests on the Mac: `LibraryTests.swift`. Looked at in the iOS 26.5 simulator with invented dictations, dark, light and with large text" }
+
+[[features]]
+id = "notes"
+group = "ui"
+title = "Notes: talk, and the words stay as a note you can edit"
+mac = { status = "not-started", note = "", checked = "" }
+windows = { status = "not-started", note = "", checked = "" }
+ios = { status = "partial", note = "the Notes tab. Dictate in the app makes a note, saved while you talk, or adds to the open one and scrolls to the new words. Notes stay until you delete them, also with History off. Text only, on this iPhone only", checked = "Tests on the Mac: `NotesTests.swift`, `ListenerTests.swift`, with a made-up dictation. Looked at in the simulator with made-up words. No real microphone" }
 
 [[features]]
 id = "settings-window"
@@ -352,7 +360,7 @@ group = "ui"
 title = "Settings window"
 mac = { status = "done", note = "General, Privacy and About, in groups", checked = "Settings coverage check (`apps/macos/Checks/Behavior.swift`)" }
 windows = { status = "partial", note = "no window. A Settings submenu in the tray menu, built from the shared setting list (`settings_schema.rs`), so a new setting shows up in it by itself: check items, and submenus for choices, microphones, speech models, days and minutes. The shortcut is shown and cannot be changed there. App style rules, vocabulary and cloud providers: `inflect` or the settings file. Settings cannot be changed during a dictation. Help lines are not shown", checked = "Settings menu tests (`settings_menu.rs`), and Wine step 6c changes three settings in it and reads each back from `settings.json`. Wine step 2 for `inflect config`" }
-ios = { status = "partial", note = "the names and help lines come from the shared list (`setting_labels` in `inflect-mobile`), worded for an iPhone", checked = "Rust tests (`inflect-core`, `inflect-mobile`), and drawings made on the Mac" }
+ios = { status = "partial", note = "the names and help lines come from the shared list (`setting_labels` in `inflect-mobile`), worded for an iPhone. Groups: Dictation, History, About", checked = "Rust tests (`inflect-core`, `inflect-mobile`). Looked at in the iOS 26.5 simulator" }
 
 [[features]]
 id = "first-run-setup"
@@ -360,7 +368,7 @@ group = "ui"
 title = "First-run setup and permissions"
 mac = { status = "done", note = "one step at a time: where the words go, each permission, the speech model, a try", checked = "Walkthrough check" }
 windows = { status = "partial", note = "no window of its own: a standard dialog asks before the speech model is downloaded, and one says how to dictate when it is ready, each once. The menu has what is still to do: the download, its progress, a cancel item, why it stopped, and the microphone switch that is off, by its name in Windows 11. A PC without AVX2, FMA or F16C is told so and downloads nothing", checked = "Decision and text tests (`model_setup.rs`, `presenter_setup_tests.rs`, `first_run.rs`). Wine step 6e, on an empty profile with a local server in place of the real address: setup, a No, the menu item, a quit and a lost connection midway, the first dictation, no internet, a full disk, a simulated old processor. Nothing on real Windows" }
-ios = { status = "partial", note = "microphone, language, keyboard and a page to practise on", checked = "Tests on the Mac: `SetupTests.swift`" }
+ios = { status = "partial", note = "microphone, language, keyboard and a page to practise on", checked = "Tests on the Mac: `SetupTests.swift`. The steps looked at in the iOS 26.5 simulator, the language row also with the longest name and with large text" }
 
 [[features]]
 id = "manage-models"
@@ -378,7 +386,7 @@ title = "Manage modes"
 settings = ["mode"]
 mac = { status = "done", note = "a click on a mode uses it. Pointing at one shows Try and Edit. A mode of your own has a name and instructions and starts on the built-in model, because word rules cannot follow instructions. Every mode but Raw has a choice of what rewrites it", checked = "Behavior check (a click uses a mode, both buttons, the app style menu). Live check (custom mode)" }
 windows = { status = "partial", note = "`inflect modes` only", checked = "" }
-ios = { status = "partial", note = "the built-in modes, their examples and a way to try them. No modes of your own yet", checked = "Rust tests (`inflect-mobile`)" }
+ios = { status = "partial", note = "the built-in modes with a line on each, an example of the chosen one and a way to try them. No modes of your own yet", checked = "Rust tests (`inflect-mobile`). Looked at in the iOS 26.5 simulator" }
 
 [[features]]
 id = "sounds"
@@ -395,7 +403,7 @@ group = "ui"
 title = "Error and notice messages"
 mac = { status = "done", note = "", checked = "unchecked" }
 windows = { status = "partial", note = "shown in the bar. Shortcut failure and second-launch hint covered", checked = "Presenter tests" }
-ios = { status = "partial", note = "in the bar and in the app, each with what to do next", checked = "Tests on the Mac: `BarModelTests.swift`, `TalkTests.swift`" }
+ios = { status = "partial", note = "in the bar and in the app, each with what to do next. After 8 seconds without a word Onset stops, and says \"Nothing heard\" only when the last sound has no words either", checked = "Tests on the Mac: `BarModelTests.swift`, `TalkTests.swift`" }
 
 # --- Running the app ---
 
@@ -542,7 +550,7 @@ title = "The Onset app listens for the keyboard, and stays ready for a while"
 settings = ["stay_ready_minutes"]
 mac = { status = "not-applicable", note = "", checked = "" }
 windows = { status = "not-applicable", note = "", checked = "" }
-ios = { status = "partial", note = "the app keeps its microphone open for the time you choose, and the keyboard shows its words", checked = "Tests on the Mac: `ListenerTests.swift`, `ReadyMicrophoneTests.swift`, `RemoteSessionTests.swift`, with a fake microphone" }
+ios = { status = "partial", note = "the app keeps its microphone open for the time you choose, and the keyboard shows its words. When the app does not answer, the keyboard listens itself, and a finger that holds Dictate still holds", checked = "Tests on the Mac: `ListenerTests.swift`, `ReadyMicrophoneTests.swift`, `RemoteSessionTests.swift`, `BarWordsSafeTests.swift`, with a fake microphone" }
 
 [[features]]
 id = "iphone-language"

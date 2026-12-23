@@ -12,48 +12,48 @@ struct BarMetrics: Equatable {
     private var isFull: Bool { size == .full }
 
     /// Small, because iOS mostly adds 17 of its own above, and does not say when.
-    var top: CGFloat { isFull && !isLandscape ? 3 : 4 }
+    var top: CGFloat { isFull && !isLandscape ? Tokens.Space.bar : Tokens.Space.unit }
     var barHeight: CGFloat {
-        isLandscape ? 36 : (isFull ? Tokens.Size.barFull : Tokens.Size.barCompact) + 4 * step
+        isLandscape ? Tokens.Size.barLandscape : (isFull ? Tokens.Size.barFull : Tokens.Size.barCompact) + 4 * step
     }
-    var tallHeight: CGFloat { isLandscape ? 60 : Tokens.Size.barTall + 8 * step }
+    var tallHeight: CGFloat { isLandscape ? Tokens.Size.barTallLandscape : Tokens.Size.barTall + 8 * step }
     /// Dictate, X and Stop.
     var control: CGFloat {
-        isLandscape ? 30 : (isFull ? Tokens.Size.barControlFull : Tokens.Size.barControlCompact) + 4 * step
+        isLandscape ? Tokens.Size.barControlLandscape : (isFull ? Tokens.Size.barControlFull : Tokens.Size.barControlCompact) + 4 * step
     }
-    var tallControl: CGFloat { isLandscape ? 36 : Tokens.Size.barControlCompact + 4 * step }
+    var tallControl: CGFloat { isLandscape ? Tokens.Size.barLandscape : Tokens.Size.barControlCompact + 4 * step }
     var inset: CGFloat { (barHeight - control) / 2 }
-    var tallInset: CGFloat { 8 }
+    var tallInset: CGFloat { Tokens.Space.small }
 
     func height(isTall: Bool) -> CGFloat { isTall ? tallHeight : barHeight }
     func radius(isTall: Bool) -> CGFloat { isTall ? Tokens.Size.cardRadius : barHeight / 2 }
 
-    var dictateWidth: CGFloat { isLandscape ? 104 : (isFull ? 112 : 124) + 14 * step }
-    let microphoneWidth: CGFloat = 56
-    /// From the left end of the bar to the mark at rest.
-    var markLead: CGFloat { isFull || isLandscape ? 14 : 16 }
-    var markHeight: CGFloat { 18 * growth }
-    /// The X in its circle.
-    var cross: CGFloat { control * 0.375 }
-    var waveHeight: CGFloat { isLandscape ? 22 : (isFull ? 28 : 32) + 4 * step }
-    var waveLead: CGFloat { inset + control + 12 }
+    var dictateWidth: CGFloat {
+        isLandscape ? Tokens.Size.dictateLandscape : (isFull ? Tokens.Size.dictateFull : Tokens.Size.dictateCompact) + 14 * step
+    }
+    let microphoneWidth = Tokens.Size.dictateNarrow
+    /// From the left end of the bar to what stands there without a button around it.
+    var lead: CGFloat { isFull || isLandscape ? Tokens.Size.barLeadFull : Tokens.Size.barLead }
+    var waveHeight: CGFloat { isLandscape ? Tokens.Size.waveLandscape : isFull ? Tokens.Size.waveFull : Tokens.Wave.waveformMax }
 
     private var growth: CGFloat { 1 + step * 2 / 17 }
     /// Text of the buttons in the bar.
-    var text: CGFloat { isLandscape ? 15 : (isFull ? 16 : 17) * growth }
-    var quietText: CGFloat { isLandscape ? 14 : 15 * growth }
-    var smallText: CGFloat { 13 * growth }
-    var liveText: CGFloat { isLandscape ? 15 : 17 * growth }
+    var text: CGFloat { isLandscape ? Tokens.Size.barTextLandscape : (isFull ? Tokens.Size.barTextFull : Tokens.Size.barText) * growth }
+    var quietText: CGFloat { isLandscape ? Tokens.Size.barQuietTextLandscape : Tokens.Size.barQuietText * growth }
+    var smallText: CGFloat { Tokens.Size.barSmallText * growth }
+    var liveText: CGFloat { isLandscape ? Tokens.Size.barTextLandscape : Tokens.Size.barText * growth }
+    /// The line above the live words.
+    var smallLine: CGFloat { Tokens.Size.barSmallText + (isLandscape ? 1 : 2) }
     /// The system font’s own line, so that two lines fill their room exactly.
     var liveLine: CGFloat { liveText * 1.193 }
     /// A notice has more to say in the same room, so it stops growing earlier.
-    var noticeText: CGFloat { min(17, quietText) }
-    var noticeLine: CGFloat { min(14, smallText) }
+    var noticeText: CGFloat { min(Tokens.Size.barText, quietText) }
+    var noticeLine: CGFloat { min(Tokens.Size.barQuietTextLandscape, smallText) }
 
     func sideWidth(_ side: SidePiece) -> CGFloat {
         let width: CGFloat = switch side {
-        case .undo: isFull || isLandscape ? 90 : 98
-        case .restore: isFull || isLandscape ? 102 : 112
+        case .undo: isFull || isLandscape ? Tokens.Size.undoFull : Tokens.Size.undoCompact
+        case .restore: isFull || isLandscape ? Tokens.Size.restoreFull : Tokens.Size.restoreCompact
         }
         return width * growth
     }
@@ -65,7 +65,7 @@ struct BarMetrics: Equatable {
         return isFull ? 214.5 : 106.5
     }
     /// Around the mode tiles: from the bar, across and down.
-    var tileGap: CGFloat { isLandscape ? 6 : 8 }
+    var tileGap: CGFloat { isLandscape ? Tokens.Space.tight : Tokens.Space.small }
     func keyboardHeight(isTall: Bool) -> CGFloat { stripHeight(isTall: isTall) + keysHeight }
 }
 

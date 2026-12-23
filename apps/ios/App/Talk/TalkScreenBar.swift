@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The bar at the bottom of the talk screen. It starts as the round Dictate button of the tab bar,
-/// stretches over the width while the microphone is open, and goes back when the text is ready.
+/// is the recording bar while the microphone is open, and goes back when the text is ready.
 struct TalkScreenBar: View {
     /// False while the screen comes and goes: then the bar is the button it grew from.
     let isGrown: Bool
@@ -9,17 +9,15 @@ struct TalkScreenBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
     @State private var width: CGFloat = 0
-    @Namespace private var glass
 
-    private enum Content: Equatable { case button, listening, finishing, problem(ListeningProblem) }
+    private enum Content: Equatable { case button, recording, problem(ListeningProblem) }
 
     private var talk: AppTalk { model.talk }
     private var content: Content {
         // Until the width is known there is nothing to grow to.
         if !isGrown || width == 0 { return .button }
         if let problem = talk.problem { return .problem(problem) }
-        if talk.outcome != nil { return .button }
-        return talk.session.phase == .finishing ? .finishing : .listening
+        return talk.outcome == nil ? .recording : .button
     }
     private var full: CGFloat { max(Tokens.Size.appBar, width) }
     private var isResult: Bool { isGrown && talk.outcome != nil }
@@ -27,11 +25,12 @@ struct TalkScreenBar: View {
     var body: some View {
         let content = content
         let isButton = content == .button
-        GlassEffectContainer(spacing: 8) {
+        let shape = RoundedRectangle(cornerRadius: Tokens.Size.appBar / 2)
+        GlassEffectContainer(spacing: Tokens.Space.small) {
             ZStack(alignment: .bottomTrailing) {
                 if isResult {
                     ResultButtons()
-                        .padding(.trailing, Tokens.Size.appBar + 8)
+                        .padding(.trailing, Tokens.Size.appBar + Tokens.Space.small)
                         .transition(.opacity)
                 }
                 // One piece that changes its width: without the stack around it each content would
@@ -40,16 +39,15 @@ struct TalkScreenBar: View {
                 ZStack(alignment: .trailing) { piece(content) }
                     .frame(minHeight: Tokens.Size.appBar)
                     .frame(width: isButton ? Tokens.Size.appBar : full, alignment: .trailing)
-                    .clipShape(.rect(cornerRadius: Tokens.Size.appBar / 2))
-                    .onsetGlass(violet: content == .listening || isButton, in: .rect(cornerRadius: Tokens.Size.appBar / 2))
-                    .glassEffectID("talk", in: glass)
+                    .recordingBar(isOn: !isButton, in: shape)
+                    .background(Palette.action, in: shape)
+                    .clipShape(shape)
             }
             // Without a minimum the bar would hold the width it is measured by, and never shrink.
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .bottomTrailing)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        // As wide as the waveform has sound to show.
-        .frame(maxWidth: 440)
+        .frame(maxWidth: Tokens.Size.appBarWidth)
         .animation(Moves.grow(reduceMotion), value: isGrown)
         .animation(Moves.change(reduceMotion), value: content)
     }
@@ -59,18 +57,16 @@ struct TalkScreenBar: View {
         case .button:
             Button { model.dictate() } label: {
                 Image(systemName: "mic.fill")
-                    .font(.system(size: 28))
-                    .foregroundStyle(Palette.onAccent)
+                    .font(.system(size: Tokens.Size.appBarSymbol))
+                    .foregroundStyle(Palette.onAction)
                     .frame(width: Tokens.Size.appBar, height: Tokens.Size.appBar)
                     .contentShape(.circle)
             }
-            .buttonStyle(ShrinkStyle())
+            .buttonStyle(PressStyle())
             .accessibilityLabel("Dictate")
             .transition(.opacity)
-        case .listening:
-            ListeningControls().frame(width: full).transition(.opacity)
-        case .finishing:
-            Finishing().frame(width: full).transition(.opacity)
+        case .recording:
+            RecordingControls().frame(width: full).transition(.opacity)
         case .problem(let problem):
             let notice = TalkNotice(problem, language: SpeechLanguage.name(model.speech.chosen))
             NoticeContent(notice: notice) { act(on: notice.action) }
@@ -89,79 +85,67 @@ struct TalkScreenBar: View {
     }
 }
 
-private struct ListeningControls: View {
+/// Listening, and the same bar while the words are rewritten: the waveform settles in its place.
+private struct RecordingControls: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isSlow = false
+    /// Opening, or finishing, has taken long enough to be named.
+    @State private var slowWhileFinishing: Bool?
 
     var body: some View {
         let session = model.talk.session
-        HStack(spacing: 0) {
-            Button { model.cancelDictation() } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(Palette.onAccent)
-                    .frame(width: 50, height: 50)
-                    .background(Palette.liveControl, in: .circle)
-                    .contentShape(Circle().inset(by: -6))
+        let isFinishing = session.phase == .finishing
+        let isSlow = slowWhileFinishing == isFinishing
+        HStack(spacing: Tokens.Space.gap) {
+            if !isFinishing {
+                Button { model.cancelDictation() } label: {
+                    RecordingButtonLabel(kind: .cancel, size: Tokens.Size.appBarControl)
+                        .contentShape(Circle().inset(by: -Tokens.Space.tight))
+                }
+                .accessibilityLabel("Cancel")
+                .accessibilityHint("Removes these words. You can restore them")
+                .accessibilitySortPriority(1)
+                .transition(.opacity)
             }
-            .accessibilityLabel("Cancel")
-            .accessibilityHint("Removes these words. You can restore them")
-            .accessibilitySortPriority(1)
-
             ZStack {
-                if session.phase != .starting {
-                    WaveformView(
-                        session: session, style: reduceMotion ? .still(count: 12) : .moving,
-                        isRunning: session.phase == .listening)
-                        .foregroundStyle(Palette.onAccent)
-                        .frame(height: 40)
-                        .transition(.opacity)
-                } else if isSlow {
-                    Text("Starting…").font(.body.weight(.medium)).foregroundStyle(Palette.onAccent)
+                if session.phase == .starting, isSlow {
+                    Text("Starting…").font(.name).foregroundStyle(Palette.barText)
                         .minimumScaleFactor(0.6).lineLimit(1)
+                        .transition(.opacity)
+                } else {
+                    RecordingWave(
+                        session: session,
+                        microphone: isFinishing ? .closed : session.phase == .listening ? .open : .opening)
+                        .frame(height: Tokens.Wave.waveformMax)
                         .transition(.opacity)
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 50)
-            .padding(.horizontal, 16)
-
-            Button { model.talk.stop() } label: {
-                RoundedRectangle(cornerRadius: 5)
-                    .fill(Palette.accent)
-                    .frame(width: 17, height: 17)
-                    .frame(width: 50, height: 50)
-                    .background(Palette.onAccent, in: .circle)
-                    .contentShape(Circle().inset(by: -6))
+            .frame(maxWidth: isFinishing && isSlow ? Tokens.Size.settledWave : .infinity, minHeight: Tokens.Size.appBarControl)
+            .padding(.leading, isFinishing ? Tokens.Space.row : 0)
+            if isFinishing {
+                if isSlow {
+                    Text(said.rewriting).font(.name).foregroundStyle(Palette.barText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .transition(.opacity)
+                }
+            } else {
+                RecordingTime(session: session).transition(.opacity)
+                Button { model.talk.stop() } label: {
+                    RecordingButtonLabel(kind: .stop, size: Tokens.Size.appBarControl)
+                        .contentShape(Circle().inset(by: -Tokens.Space.tight))
+                }
+                .accessibilityLabel("Stop")
+                .accessibilityValue(Duration.seconds(session.seconds.rounded(.down)).formatted(.units(allowed: [.minutes, .seconds], width: .wide)))
+                .accessibilitySortPriority(2)
+                .transition(.opacity)
             }
-            .accessibilityLabel("Stop")
-            .accessibilityValue(Duration.seconds(session.seconds.rounded(.down)).formatted(.units(allowed: [.minutes, .seconds], width: .wide)))
-            .accessibilitySortPriority(2)
         }
-        .buttonStyle(ShrinkStyle())
-        .padding(6)
-        .animation(Moves.text, value: session.phase)
-        .animation(Moves.text, value: isSlow)
-        .task {
-            try? await Task.sleep(for: .seconds(Tokens.Seconds.slowStart))
-            if !Task.isCancelled { isSlow = true }
-        }
-    }
-}
-
-private struct Finishing: View {
-    @State private var isSlow = false
-
-    var body: some View {
-        HStack(spacing: 10) {
-            MarkShape(opening: 0).fill(Palette.text).frame(width: 17.4, height: 18).accessibilityHidden(true)
-            if isSlow { Text(said.rewriting).font(.body.weight(.medium)).foregroundStyle(Palette.text) }
-        }
-        .frame(maxWidth: .infinity)
-        .animation(Moves.text, value: isSlow)
-        .task {
-            try? await Task.sleep(for: .milliseconds(150))
-            if !Task.isCancelled { isSlow = true }
+        .buttonStyle(PressStyle())
+        .padding(Tokens.Space.tight)
+        .animation(Moves.change, value: session.phase)
+        .animation(Moves.change, value: isSlow)
+        .task(id: isFinishing) {
+            try? await Task.sleep(for: .seconds(isFinishing ? Tokens.Seconds.processingDelay : Tokens.Seconds.slowStart))
+            if !Task.isCancelled { slowWhileFinishing = isFinishing }
         }
     }
 }
@@ -173,32 +157,25 @@ private struct NoticeContent: View {
 
     var body: some View {
         let isLarge = typeSize.isAccessibilitySize
-        let layout = isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+        let layout = isLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Tokens.Space.gap))
+            : AnyLayout(HStackLayout(spacing: Tokens.Space.gap))
         layout {
-            HStack(spacing: 12) {
-                Image(systemName: notice.symbol).font(.system(size: 22)).foregroundStyle(Palette.muted)
+            HStack(spacing: Tokens.Space.gap) {
+                Image(systemName: notice.symbol).font(.title3).foregroundStyle(Palette.barWarning)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(notice.title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text)
-                    Text(notice.line).font(.footnote).foregroundStyle(Palette.muted)
+                VStack(alignment: .leading, spacing: Tokens.Space.optical) {
+                    Text(notice.title).font(.button).foregroundStyle(Palette.barText)
+                    Text(notice.line).font(.help).foregroundStyle(Palette.barMuted)
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
-            Button(action: act) {
-                Text(notice.button).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.onAccent)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 4)
-                    .frame(maxWidth: isLarge ? .infinity : nil, minHeight: 40)
-                    .background(Palette.accent, in: .rect(cornerRadius: 20))
-            }
-            .buttonStyle(ShrinkStyle())
+            Button(notice.button, action: act).buttonStyle(.mainInRow)
         }
-        .padding(.leading, 16)
-        .padding(.trailing, isLarge ? 16 : 11)
-        .padding(.vertical, isLarge ? 16 : 11)
+        .padding(.leading, Tokens.Space.row)
+        .padding([.trailing, .vertical], isLarge ? Tokens.Space.row : Tokens.Space.gap)
         .onAppear { AccessibilityNotification.Announcement("\(notice.title). \(notice.line)").post() }
     }
 }
@@ -208,31 +185,31 @@ private struct ResultButtons: View {
 
     var body: some View {
         if let outcome = model.talk.outcome {
-            HStack(spacing: 8) {
-                Button { withAnimation(Moves.text) { model.talk.toggleOriginal() } } label: {
-                    label(outcome.showsOriginal ? "Cleaned" : "Original", "arrow.left.arrow.right")
-                }
-                .buttonStyle(ShrinkStyle())
-                .accessibilityHint(outcome.showsOriginal ? "Shows the text Onset wrote" : "Shows your exact words")
-                ShareLink(item: outcome.shown) { label("Share", "square.and.arrow.up") }
-                    .buttonStyle(ShrinkStyle())
+            HStack(spacing: Tokens.Space.small) {
+                SpokenButton(isOn: Binding { outcome.showsOriginal } set: { _ in model.talk.toggleOriginal() })
+                ShareLink(item: outcome.shown) { Text("Share") }
             }
+            .buttonStyle(ResultButtonStyle())
         }
     }
+}
 
-    private func label(_ title: String, _ symbol: String) -> some View {
-        ViewThatFits(in: .horizontal) {
-            Label(title, systemImage: symbol).labelStyle(TightLabel(spacing: 8)).fixedSize()
-            Image(systemName: symbol).accessibilityLabel(title)
-        }
-        .font(.body.weight(.semibold))
-        .foregroundStyle(Palette.text)
-        .frame(maxWidth: .infinity)
-        .frame(height: Tokens.Size.appBar)
-        .contentShape(.capsule)
-        .onsetGlass()
-        // The bar keeps its height. A long press shows the word large.
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .accessibilityShowsLargeContentViewer { Label(title, systemImage: symbol) }
+/// A piece of glass as high as the bar beside it.
+private struct ResultButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        PressStyle().makeBody(configuration: configuration)
+            .font(.button)
+            .foregroundStyle(Palette.text)
+            .multilineTextAlignment(.center)
+            // On its side iOS rounds the width down and would cut the last word.
+            .minimumScaleFactor(0.9)
+            .padding(.horizontal, Tokens.Space.small)
+            .frame(maxWidth: .infinity)
+            .frame(height: Tokens.Size.appBar)
+            .contentShape(.capsule)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            // The bar keeps its height. A long press shows the word large.
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .accessibilityShowsLargeContentViewer { configuration.label }
     }
 }

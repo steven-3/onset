@@ -106,7 +106,7 @@ final class KeySurface: UIView {
                     isLandscape: touches.place.isLandscape)
         }
         plates.show(layout, faces: faces, pressed: touches.look.pressed, style: style)
-        trail.color = Tokens.Colors.accent.uiColor.resolvedColor(with: traitCollection)
+        trail.color = Tokens.Colors.muted.uiColor.resolvedColor(with: traitCollection)
         let globeKey = layout.index(of: .globe).map { layout.keys[$0] }
         globe.isHidden = globeKey == nil
         globe.frame = globeKey?.touchArea ?? .zero
@@ -173,12 +173,18 @@ final class KeySurface: UIView {
                 touches.ended(id(touch), at: touch.location(in: self), time: touch.timestamp)
             }
         }
-        latestEvent = nil
+        keep(event)
     }
 
     override func touchesCancelled(_ cancelled: Set<UITouch>, with event: UIEvent?) {
         for touch in cancelled { handle { touches.cancelled(id(touch)) } }
-        latestEvent = nil
+        keep(event)
+    }
+
+    /// The list of keyboards opens from the event of a finger that is still down.
+    private func keep(_ event: UIEvent?) {
+        let isDown = event?.allTouches?.contains { $0.phase != .ended && $0.phase != .cancelled } == true
+        latestEvent = isDown ? event : nil
     }
 
     private func id(_ touch: UITouch) -> Int { ObjectIdentifier(touch).hashValue }
