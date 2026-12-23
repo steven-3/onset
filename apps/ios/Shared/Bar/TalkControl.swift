@@ -41,12 +41,14 @@ struct TalkControl: View {
             }
         }
         .frame(width: width, height: height)
-        .background(face.isOpen ? Palette.barText : model.hasFullAccess ? Palette.action : Palette.restControl, in: .capsule)
+        .background(
+            face.isOpen ? Palette.barText : model.hasFullAccess ? Palette.action : Palette.restControl,
+            in: Capsule(style: .circular))
         .scaleEffect(isDown ? Tokens.Motion.pressedScale : 1)
         .animation(Moves.press, value: isDown)
         // Up to the edge of the screen and down to halfway to the keys.
         .padding(.trailing, inset + Tokens.Size.keyMargin)
-        .padding(.leading, isStop ? 8 : 0)
+        .padding(.leading, isStop ? Tokens.Space.small : 0)
         .frame(maxHeight: .infinity)
         .padding(.vertical, metrics.top)
         .contentShape(Rectangle())
@@ -94,12 +96,12 @@ private struct DictateLabel: View {
     let hasFullAccess: Bool
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Tokens.Space.small) {
             Image(systemName: hasFullAccess ? "mic.fill" : "mic.slash")
                 .font(.system(size: metrics.text + 1, weight: .medium))
                 .frame(width: metrics.text + 2)
             if !isNarrow {
-                Text(BarCopy.dictate).font(.system(size: metrics.text, weight: .semibold)).lineLimit(1).fixedSize()
+                Text(BarCopy.dictate).font(.system(size: metrics.text, weight: .medium)).lineLimit(1).fixedSize()
             }
         }
         .foregroundStyle(hasFullAccess ? AnyShapeStyle(Palette.onAction) : AnyShapeStyle(.primary))

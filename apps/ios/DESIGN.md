@@ -81,7 +81,7 @@ Left to right, inside one glass capsule:
 
 - **Mode button.** 4 from the left, height 40 (34 in Full). Mode name 17 medium, 16 from the left (16 in Full), chevrons 12 in `secondaryLabel`. Opens the mode panel.
 - **Empty space.** Tapping it starts a hands-free dictation.
-- **Dictate.** 4 from the right. 124 x 40, radius 20, fill `action`, `on_action` content: `mic.fill` 19 at 16 from its left, "Dictate" 17 semibold at 43. In Full 112 x 34, 16 pt.
+- **Dictate.** 4 from the right. 124 x 40, radius 20, fill `action`, `on_action` content: `mic.fill` 19 at 16 from its left, "Dictate" 17 medium at 43. In Full 112 x 34, 16 pt.
 
 Full while there is text to suggest from (`04-full-rest`):
 
@@ -94,7 +94,7 @@ Touch areas (never drawn): the bar owns the whole strip from the top of our view
 
 ### Mode panel (`st-modes-compact`, `st-modes-full`)
 
-Replaces the keys, same keyboard height. Grid of 3 x 2, 8 between the bar and the cells, across and down, each cell 124 wide, 46 high in Compact and 100 in Full. Not in a scroll view: iOS blurs its top edge under the bar. Order: Clean, Casual, Professional, Prompt, Raw, Insert last. The chosen mode has `key_pressed` fill and a check. Compact shows names only, 17 medium. Full adds `mode_example` in 13 on 15, `secondaryLabel`, four lines at most.
+Replaces the keys, same keyboard height. Grid of 3 x 2, 8 between the bar and the cells, across and down, each cell 124 wide, 46 high in Compact and 100 in Full. Not in a scroll view: iOS blurs its top edge under the bar. Order: Clean, Casual, Professional, Prompt, Raw, Insert last. The chosen mode has `key_pressed` fill and a check, at the right end in Full. Compact shows names only, 17 medium. Full shows them in 16 and adds `mode_example` in 13, `secondary` (`text` in the chosen one), four lines at most.
 Pick a mode, tap the mode button again, or start dictating to close. Choosing a mode while listening is allowed and applies to the whole dictation when it ends.
 **Insert last** inserts the newest History text at the cursor. Hidden when History is off or empty, or without Full Access.
 
@@ -106,9 +106,9 @@ One enum, one owner (`BarModel`), one `transition(event)`. The microphone, the t
 |---|---|---|
 | `rest` | Mode, (suggestions), Dictate | Touch down on Dictate, or tap on empty bar: `opening`. Mode: `choosingMode` |
 | `opening` | Recording bar. X, still dots, mode name, Stop. No red dot yet | First real audio buffer: `listening`. After 500 ms "Starting…" in place of the dots. After 3 s or an error: `notice(cannotRecord)` or the matching notice |
-| `listening(handsFree)` | Recording bar. X 40, red dot, waveform, mode name 15 medium, Stop 40 | Stop or tap on the waveform: `finishing`. X: `cancelled`. Any typing key: words kept, `rest`, then the key types. No word for 8 s: `notice(nothingHeard)`. 30 s of silence after words, or 5 minutes in all: `finishing`. Interruption: `finishing(interrupted)` |
-| `listening(holding)` | Recording bar. "Slide to cancel" with chevron, red dot, waveform, light circle with microphone under the finger | Lift: `finishing`. Finger 80 pt left: `cancelled`. From 20 pt the label follows at 0.6 of the finger's distance |
-| `listening(inBar)` | Recording bar 76 high. X, red dot and a 7-bar meter with mode name, two lines of live words, Stop | As `handsFree` |
+| `listening(handsFree)` | Recording bar. X 40, red dot, waveform, time, mode name 15 medium, Stop 40 | Stop or tap on the waveform: `finishing`. X: `cancelled`. Any typing key: words kept, `rest`, then the key types. No word for 8 s: `notice(nothingHeard)`. 30 s of silence after words, or 5 minutes in all: `finishing`. Interruption: `finishing(interrupted)` |
+| `listening(holding)` | Recording bar. "Slide to cancel" with chevron, red dot, waveform, time, light circle with microphone under the finger | Lift: `finishing`. Finger 80 pt left: `cancelled`. From 20 pt the label follows at 0.6 of the finger's distance |
+| `listening(inBar)` | Recording bar 76 high. X, red dot and a 7-bar meter with time and mode name, two lines of live words, Stop | As `handsFree` |
 | `finishing` | Recording bar. The bars settle to dots. After 150 ms also "Rewriting…" and **Keep as spoken** | Clean text ready: `inserted`. Keep as spoken: words stay, `rest`. Field changed: `notice(wordsSafe)`. Rewriter over 2 s or failing: use the rules-only text |
 | `inserted` | **Undo** piece, 8 gap, recording bar with check in `bar_success`, "Text inserted", Dictate | After 0.9 s: `undoable`. Touch on Dictate: `opening` |
 | `undoable` | **Undo** piece, 8 gap, bar with mode and Dictate | Undo: exact spoken words return, `rest`. Any key, cursor move, field change or 8 s: `rest`. With VoiceOver 20 s |
@@ -129,13 +129,13 @@ Rules:
 
 ### Sizes in the recording bar
 
-X and Stop: 40 circles, 4 from the ends (34 in Full). X fill `bar_control`, glyph 15. Stop fill `bar_text`, glyph a 14 square, radius 4, in `bar_surface`. Red dot 8, 12 after X, waveform from 12 after the dot to 12 before the mode name. The mode name is 16 before Stop, `bar_muted`, 15 medium.
+X and Stop: 40 circles, 4 from the ends (34 in Full). X fill `bar_control`, glyph 15. Stop fill `bar_text`, glyph a 14 square, radius 4, in `bar_surface`. Red dot 8, 12 after X, waveform from 12 after the dot to 12 before the time, 15 medium in `bar_text` with tabular digits, and 12 later the mode name. It is 16 before Stop, `bar_muted`, 15 medium.
 
 Tall bar: keyboard grows by 28 in Compact and 34 in Full. Bar 76 high, radius 26. X and Stop 40, 8 from the ends, centred. Text column from 60 to 60. Dot, meter 13 high and mode name 13 medium on top; live words 17 medium on 21, two lines, newest at the bottom.
 
 Undo piece: 98 x 48 (90 x 42 in Full), Restore 112 (102). `arrow.uturn.backward` 17, 6 gap, 17 medium.
 
-If "Text inserted" does not fit (narrow phones, long translations), show the check alone (`ViewThatFits`).
+If "Text inserted" does not fit (narrow phones, long translations), show the check alone (`ViewThatFits`). No `ForEach` inside a `ViewThatFits`: SwiftUI may fill it on another thread while something moves, and iOS then ends the keyboard.
 
 ## 6. Waveform
 
@@ -147,7 +147,7 @@ If "Text inserted" does not fit (narrow phones, long translations), show the che
 
 ## 7. Notices
 
-One layout: icon in `bar_muted`, title 15 semibold in `bar_text`, line 13 `bar_muted`, button a capsule, 15 semibold, `action` fill. One button at most.
+One layout: icon in `bar_warning` (`bar_muted` for `wordsSafe`), title 15 medium in `bar_text`, line 13 `bar_muted`, button a capsule, 15 medium, `action` fill. One button at most.
 
 | Kind | Cause | Title / line / button | Then |
 |---|---|---|---|
@@ -239,17 +239,17 @@ Only the first keyboard that shows a handoff gets its words. Those of a dictatio
 ## 10. Beside Apple's keyboard (`11-island`, `11b-island-states`)
 
 Start: Action Button, Control Center control or Shortcut, through one `AudioRecordingIntent` and `LiveActivityIntent`. If a cold start is refused, the app opens on section 9.2.
-- **Collapsed:** logo 16 leading, timer trailing (`Text(timerInterval:)`, 15 semibold). About 30 and 44 pt beside the camera, so time and status icons stay clear. Minimal: the logo. Finishing: `ProgressView`. No waveform: updates are too slow to be true.
-- **Expanded and Lock Screen:** logo, "Listening…", timer; last two lines of words 17 medium; Cancel 112 x 44, Stop 44 high as the main button, in the dark colours. Update the words once a second at most.
-- Done: check, "Copied to clipboard", "Hold the text field, then tap Paste." for 4 s. If the background copy fails: "Tap to copy", which opens the result.
+- **Collapsed:** logo 16 leading, timer trailing (`Text(timerInterval:)`, `button`, tabular digits). About 30 and 44 pt beside the camera, so time and status icons stay clear. Minimal: the logo. Finishing: `ProgressView`. No waveform: updates are too slow to be true.
+- **Expanded and Lock Screen:** `bar_surface` on the Lock Screen, the colours of the recording bar on both. Logo, "Listening…", red dot, timer; last two lines of words 17 medium; Cancel 112 x 44, Stop 44 high in `bar_text`. iOS cuts the open Island at 160 high, so while it runs the title stays beside the camera. Update the words once a second at most.
+- Done: check in `bar_success`, "Copied to clipboard", "Hold the text field, then tap Paste." for 4 s. If the background copy fails: "Tap to copy", which opens the result.
 
 ## 11. Glass
 
 | Element | API |
 |---|---|
-| Keyboard bar at rest | SwiftUI in one `UIHostingController`: `.glassEffect(.regular.interactive(), in: .capsule)`. `glassEffectID("bar", in: ns)` |
-| Undo, Restore | Same glass, `glassEffectID("undo", in: ns)`, `glassEffectTransition(.matchedGeometry)` |
-| Both | `GlassEffectContainer(spacing: 8)`. Do not pin the container's height; hide scroll edge effects |
+| Keyboard bar at rest | SwiftUI in one `UIHostingController`: `.glassEffect(.regular)` on a clear view behind what the bar shows, not around it: glass keeps its content as it was while that fades, and draws a light rim over it |
+| Undo, Restore | Same glass beside it, `glassEffectTransition(.matchedGeometry)` |
+| Both | `GlassEffectContainer(spacing: 8)`. Cut along the two pieces: the shadow of glass would end in a line where iOS ends our view |
 | Recording bar | Not glass. `recordingBar()`: `bar_surface` with a 1 pt `bar_edge`, over the glass in the keyboard |
 | Dictate, X, Stop, Keep as spoken | Plain fills, custom `ButtonStyle` with press scale |
 | Keys, mode panel, steps | None. UIKit layers |
@@ -265,7 +265,7 @@ Reduce Transparency and Increase Contrast: the system changes its glass and its 
 
 | Move | Spec |
 |---|---|
-| Dictate becomes the recording bar | The dark capsule fades in, Dictate shrinks to Stop where it is, the contents fade. 180 ms |
+| Dictate becomes the recording bar | The dark capsule grows out of Dictate to the width of the bar and fades in, Dictate shrinks to Stop where it is, the contents fade. 180 ms. Back the same way |
 | Stop | The bars settle to dots in 180 ms. "Rewriting…" after 150 ms |
 | Undo splits off | 300 ms. The bar's left edge moves 106 (98 in Full) |
 | Size change | 300 ms on height. If the host does not follow in step, set the height at once and only fade the rows |

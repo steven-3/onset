@@ -45,6 +45,7 @@ pub mod colors {
     pub const BAR_RECORDING: ColorPair = ColorPair::new(0xFF5A52, 0xFF5A52);
     pub const BAR_SUCCESS: ColorPair = ColorPair::new(0x6CC892, 0x6CC892);
     pub const BAR_SHADOW: ColorPair = ColorPair::new(0x000000, 0x000000);
+    pub const BAR_WARNING: ColorPair = ColorPair::new(0xF0B95A, 0xF0B95A);
     pub const CLOSE: ColorPair = ColorPair::new(0xFF5F57, 0xFF5F57);
     pub const MINIMIZE: ColorPair = ColorPair::new(0xFEBC2E, 0xFEBC2E);
     pub const ZOOM: ColorPair = ColorPair::new(0x28C840, 0x28C840);
@@ -131,6 +132,7 @@ pub mod motion {
     pub const POINTER_C2_X: f64 = 0.32;
     pub const POINTER_C2_Y: f64 = 1.0;
     pub const PRESSED_OPACITY: f64 = 0.82;
+    pub const TRAIL_OPACITY: f64 = 0.15;
 }
 
 pub mod bar {

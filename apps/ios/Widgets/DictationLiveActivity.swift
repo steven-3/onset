@@ -14,23 +14,24 @@ struct DictationLiveActivity: Widget {
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     GlanceTitle(glance: glance, isStale: isStale)
-                        .padding(.leading, 8)
-                        .dynamicIsland(verticalPlacement: .belowIfTooWide)
+                        .padding(.leading, Tokens.Space.small)
+                        // While it runs there are words and buttons below, and no height to spare.
+                        .dynamicIsland(verticalPlacement: glance.isOver || isStale ? .belowIfTooWide : .default)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    GlanceClock(glance: glance, isStale: isStale).padding(.trailing, 8)
+                    GlanceClock(glance: glance, isStale: isStale).padding(.trailing, Tokens.Space.small)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     GlanceDetail(glance: glance, isStale: isStale)
                 }
             } compactLeading: {
-                GlanceMark(glance: glance, size: 16).padding(.leading, 2)
+                GlanceMark(glance: glance, size: Tokens.Size.glanceMark).padding(.leading, Tokens.Space.optical)
             } compactTrailing: {
                 GlanceStatus(glance: glance, isStale: isStale)
             } minimal: {
-                GlanceMark(glance: glance, size: 16)
+                GlanceMark(glance: glance, size: Tokens.Size.glanceMark)
             }
-            .keylineTint(Tokens.Colors.barEdge.darkColor)
+            .keylineTint(Palette.barEdge)
             .widgetURL(link(glance, isStale: isStale))
         }
     }

@@ -56,6 +56,7 @@ bar_control = { light = 0x323438, dark = 0x323438 }
 bar_recording = { light = 0xFF5A52, dark = 0xFF5A52 }
 bar_success = { light = 0x6CC892, dark = 0x6CC892 }
 bar_shadow = { light = 0x000000, dark = 0x000000 }
+bar_warning = { light = 0xF0B95A, dark = 0xF0B95A } # the symbol of trouble
 
 # Window traffic-light controls (macOS proof chrome)
 close = { light = 0xFF5F57, dark = 0xFF5F57 }
@@ -139,6 +140,7 @@ pointer_c1_y = 1.0
 pointer_c2_x = 0.32
 pointer_c2_y = 1.0
 pressed_opacity = 0.82   # in place of the scale, with Reduce Motion
+trail_opacity = 0.15     # of the far end of a swipe
 
 [bar]
 waveform_radius = 2.0
@@ -230,6 +232,39 @@ readable_width = 600.0  # cards and text on a wide screen
 app_bar_width = 440.0   # as wide as the waveform has sound to show
 app_bar_symbol = 28.0   # the microphone in the round Dictate button
 setup_row = 52.0        # a row of a card that is not in a list
+bar_landscape = 36.0    # high, and X and Stop beside two lines of words there
+bar_control_landscape = 30.0
+bar_tall_landscape = 60.0
+bar_text = 17.0         # the text of the keyboard bar, which grows by steps of its own
+bar_text_full = 16.0
+bar_text_landscape = 15.0
+bar_quiet_text = 15.0
+bar_quiet_text_landscape = 14.0
+bar_small_text = 13.0
+bar_chevron = 11.0
+bar_lead = 16.0         # from the round end to text
+bar_lead_full = 14.0
+wave_full = 28.0        # the tallest bar where the keyboard bar is lower than 48
+wave_landscape = 22.0
+dictate_compact = 124.0
+dictate_full = 112.0
+dictate_landscape = 104.0
+dictate_narrow = 56.0   # the microphone alone
+undo_compact = 98.0
+undo_full = 90.0
+restore_compact = 112.0
+restore_full = 102.0
+suggestion = 68.0       # the least a suggested word gets
+suggestion_mode = 110.0 # the most a mode name gets beside them
+keyboard_width = 620.0  # on an iPad
+key_radius_landscape = 6.0
+trail = 7.0             # the line behind a swiping finger
+trail_tip = 18.0
+trail_length = 420.0    # it fades over this much of the way
+glance_mark = 16.0      # the logo in the closed Island
+glance_clock = 40.0
+glance_cancel = 112.0
+glance_line = 22.0      # two lines of words on the Lock Screen
 
 [ios_duration_ms]
 grow = 300              # a change of size: the button that becomes the bar, the keyboard

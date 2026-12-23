@@ -14,18 +14,21 @@ struct ModePanel: View {
     var body: some View {
         let cells = ModeList.all.map(Cell.mode) + (model.lastText.map { [.insertLast($0)] } ?? [])
         // Compact in landscape has room for one row.
-        let rows = metrics.isLandscape && metrics.size == .compact ? 1 : 2
+        let isOneRow = metrics.isLandscape && metrics.size == .compact
+        let across = isOneRow ? 6 : 3
         let gap = metrics.tileGap
-        let above = gap - (metrics.stripHeight(isTall: false) - metrics.top - metrics.barHeight)
-        let height = (metrics.keysHeight - above - 4 - gap * CGFloat(rows - 1)) / CGFloat(rows)
 
-        // Not in a scroll view: iOS blurs the edge of one that lies next to glass.
-        LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(), spacing: gap), count: rows == 1 ? 6 : 3), spacing: gap
-        ) {
-            ForEach(cells) { cell in button(cell).frame(height: height) }
+        VStack(spacing: gap) {
+            ForEach(0..<(isOneRow ? 1 : 2), id: \.self) { row in
+                HStack(spacing: gap) {
+                    ForEach(cells.dropFirst(row * across).prefix(across)) { button($0) }
+                    // The next cells keep their width when the row is not full.
+                    ForEach(0..<max(0, min(across, across * (row + 1) - cells.count)), id: \.self) { _ in Color.clear }
+                }
+            }
         }
-        .padding(.top, above)
+        .padding(.top, gap - (metrics.stripHeight(isTall: false) - metrics.top - metrics.barHeight))
+        .padding(.bottom, Tokens.Space.unit)
     }
 
     @ViewBuilder private func button(_ cell: Cell) -> some View {
@@ -54,24 +57,34 @@ private struct ModeCell: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    if let symbol { Image(systemName: symbol).font(.system(size: 14, weight: .semibold)) }
-                    Text(title).font(.system(size: 17, weight: example == nil ? .medium : .semibold))
+            VStack(alignment: .leading, spacing: Tokens.Space.unit) {
+                HStack(spacing: example == nil ? Tokens.Space.tight : 0) {
+                    if example == nil { sign }
+                    Text(title)
+                        .font(.system(size: example == nil ? Tokens.Size.barText : Tokens.Size.barTextFull, weight: .medium))
                         .lineLimit(1).minimumScaleFactor(0.8)
+                    if example != nil {
+                        Spacer(minLength: 0)
+                        sign
+                    }
                 }
                 if let example {
-                    Text(example).font(.system(size: 13)).foregroundStyle(.secondary)
+                    Text(example).font(.system(size: Tokens.Size.barSmallText))
+                        .foregroundStyle(isChosen ? Palette.text : Palette.secondary)
                         .lineLimit(4).multilineTextAlignment(.leading)
                 }
             }
-            .padding(.horizontal, 9).padding(.vertical, example == nil ? 0 : 8)
+            .padding(.horizontal, Tokens.Space.small).padding(.vertical, example == nil ? 0 : Tokens.Space.small)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: example == nil ? .center : .topLeading)
             .background(isChosen ? Palette.keyPressed : Palette.key, in: .rect(cornerRadius: Tokens.Size.keyRadius))
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
         .accessibilityAddTraits(isChosen ? .isSelected : [])
+    }
+
+    @ViewBuilder private var sign: some View {
+        if let symbol { Image(systemName: symbol).font(.system(size: Tokens.Size.barSmallText, weight: .semibold)) }
     }
 }
 
@@ -81,22 +94,33 @@ struct FullAccessSteps: View {
 
     var body: some View {
         ViewThatFits(in: .vertical) {
-            VStack(alignment: .leading, spacing: 11) { steps }
-            HStack(spacing: 14) { steps }
+            VStack(alignment: .leading, spacing: Tokens.Space.gap) { steps }
+            HStack(spacing: Tokens.Space.row) { steps }
         }
-        .padding(.leading, 10)
+        .padding(.leading, Tokens.Space.inset)
         .frame(maxWidth: .infinity, maxHeight: metrics.size == .full ? nil : .infinity, alignment: .leading)
-        .padding(.top, metrics.size == .full && !metrics.isLandscape ? 16 : 0)
+        .padding(.top, metrics.size == .full ? Tokens.Space.gap : 0)
     }
 
-    private var steps: some View {
-        ForEach(Array(BarCopy.fullAccessSteps.enumerated()), id: \.offset) { index, step in
-            HStack(spacing: 11) {
-                Text("\(index + 1)").font(.system(size: 13, weight: .semibold))
-                    .frame(width: 22, height: 22).background(Palette.key, in: .circle)
-                Text(step).font(.system(size: 16)).lineLimit(1).minimumScaleFactor(0.7)
-            }
-            .accessibilityElement(children: .combine)
+    /// Without `ForEach`, for the same reason as in `SuggestionRow`.
+    @ViewBuilder private var steps: some View {
+        FullAccessStep(index: 0)
+        FullAccessStep(index: 1)
+        FullAccessStep(index: 2)
+    }
+}
+
+private struct FullAccessStep: View {
+    let index: Int
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.gap) {
+            Text("\(index + 1)").font(.system(size: Tokens.Size.barSmallText, weight: .medium)).monospacedDigit()
+                .frame(width: Tokens.Space.section, height: Tokens.Space.section)
+                .background(Palette.key, in: .circle)
+            Text(BarCopy.fullAccessSteps[index]).font(.system(size: Tokens.Size.barTextFull))
+                .lineLimit(1).minimumScaleFactor(0.7)
         }
+        .accessibilityElement(children: .combine)
     }
 }
