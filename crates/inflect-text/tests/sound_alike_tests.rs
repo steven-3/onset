@@ -15,6 +15,7 @@ fn entry(term: &str, heard_as: &[&str]) -> VocabEntry {
         source: VocabSource::Manual,
         enabled: true,
         hits: 0,
+        in_names: Vec::new(),
     }
 }
 
@@ -56,6 +57,12 @@ fn the_users_own_words_win() {
         HEARD.replace("cell", "CellCo")
     );
     assert_eq!(clean(&[entry("Kubernetes", &[])]), MEANT);
+
+    let learned = VocabEntry {
+        source: VocabSource::Learned,
+        ..entry("CellCo", &["cell"])
+    };
+    assert_eq!(clean(&[learned]), HEARD.replace("cell", "CellCo"));
 }
 
 #[test]
