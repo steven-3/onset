@@ -8,6 +8,8 @@ struct BarGallery: View {
         Array(BarSample.all.drop { $0.name != first })
     } ?? BarSample.all
 
+    @Environment(\.verticalSizeClass) private var height
+
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
@@ -15,7 +17,8 @@ struct BarGallery: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(sample.name).font(.footnote.weight(.semibold)).padding(.leading, 12)
                         ForEach(KeyboardSize.allCases, id: \.self) { size in
-                            SampleKeyboard(sample: sample, size: size)
+                            SampleKeyboard(sample: sample, size: size, isLandscape: height == .compact)
+                                .id(height == .compact)
                         }
                     }
                 }
@@ -131,6 +134,7 @@ private extension BarModel {
         state = sample.state
         isChoosingMode = sample.isChoosingMode
         slide = sample.slide
+        secondsSpoken = 7
         isTyping = !sample.suggestions.isEmpty
         suggestions = sample.suggestions.map {
             $0.hasPrefix("=") ? Suggestion(text: String($0.dropFirst()), isVerbatim: true) : Suggestion(text: $0)

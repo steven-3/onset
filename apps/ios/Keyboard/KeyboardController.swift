@@ -178,7 +178,7 @@ final class KeyboardController: UIInputViewController {
         if keys.isUserInteractionEnabled == isCovered {
             keys.isUserInteractionEnabled = !isCovered
             keys.accessibilityElementsHidden = isCovered
-            UIView.animate(withDuration: 0.15) { self.keys.alpha = isCovered ? 0 : 1 }
+            UIView.animate(withDuration: Tokens.Seconds.change) { self.keys.alpha = isCovered ? 0 : 1 }
         }
         // Not from in here: animating lays out, and this is the step before layout.
         if wantedHeight != height.constant { DispatchQueue.main.async { [weak self] in self?.changeHeight() } }
@@ -206,7 +206,7 @@ final class KeyboardController: UIInputViewController {
         if keys.showsGlobe != needsInputModeSwitchKey { keys.showsGlobe = needsInputModeSwitchKey }
         let metrics = shape.metrics
         let room = view.bounds.inset(by: view.safeAreaInsets)
-        let width = min(room.width, 620)
+        let width = min(room.width, Tokens.Size.keyboardWidth)
         let left = room.midX - width / 2
         // From the bottom up: iOS sometimes adds a strip above, and the bar stays with its keys.
         let whole = metrics.keyboardHeight(isTall: bar.state.isTall)
@@ -260,7 +260,7 @@ final class KeyboardController: UIInputViewController {
 
     private func show(_ layer: KeyLayer) {
         guard layer != keys.shown else { return }
-        UIView.transition(with: keys, duration: 0.15, options: [.transitionCrossDissolve, .allowUserInteraction]) {
+        UIView.transition(with: keys, duration: Tokens.Seconds.change, options: [.transitionCrossDissolve, .allowUserInteraction]) {
             self.keys.shown = layer
         }
     }

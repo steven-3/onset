@@ -50,6 +50,7 @@ enum DesignTokens {
         static let barRecording = ColorPair(light: 0xFF5A52, dark: 0xFF5A52)
         static let barSuccess = ColorPair(light: 0x6CC892, dark: 0x6CC892)
         static let barShadow = ColorPair(light: 0x000000, dark: 0x000000)
+        static let barWarning = ColorPair(light: 0xF0B95A, dark: 0xF0B95A)
         static let close = ColorPair(light: 0xFF5F57, dark: 0xFF5F57)
         static let minimize = ColorPair(light: 0xFEBC2E, dark: 0xFEBC2E)
         static let zoom = ColorPair(light: 0x28C840, dark: 0x28C840)
@@ -158,6 +159,7 @@ enum DesignTokens {
         static let pointerC2X: Double = 0.32
         static let pointerC2Y: Double = 1
         static let pressedOpacity: Double = 0.82
+        static let trailOpacity: Double = 0.15
     }
 
     enum Bar {

@@ -126,6 +126,7 @@ private struct WaveBars: View, Animatable {
         Canvas { context, size in
             let (width, least) = (Tokens.Wave.waveformStrokeMac, Tokens.Wave.waveformMin)
             let most = min(size.height, Tokens.Wave.waveformMax)
+            context.translateBy(x: Tokens.Wave.waveformStep, y: 0)
             for bar in bars {
                 let height = least + (most - least) * bar.level * strength
                 let shape = Path(
@@ -137,5 +138,7 @@ private struct WaveBars: View, Animatable {
                 context.fill(shape, with: .color(Palette.barText))
             }
         }
+        // Room for the bar that leaves, which would be cut in half.
+        .padding(.leading, -Tokens.Wave.waveformStep)
     }
 }

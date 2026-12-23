@@ -12,11 +12,11 @@ final class KeyPopover {
         layer.isHidden = true
         layer.addSublayer(balloon)
         layer.addSublayer(chosen)
-        balloon.shadowColor = UIColor.black.cgColor
+        balloon.shadowColor = Tokens.Colors.barShadow.uiColor.cgColor
         balloon.shadowOpacity = 0.22
         balloon.shadowRadius = 5
         balloon.shadowOffset = CGSize(width: 0, height: 1)
-        chosen.cornerRadius = 8
+        chosen.cornerRadius = Tokens.Radius.control
         chosen.cornerCurve = .continuous
     }
 
@@ -36,7 +36,7 @@ final class KeyPopover {
     }
 
     func show(_ options: KeyOptions, style: KeyStyle) {
-        balloon.path = CGPath(roundedRect: options.frame, cornerWidth: 12, cornerHeight: 12, transform: nil)
+        balloon.path = CGPath(roundedRect: options.frame, cornerWidth: Tokens.Radius.menu, cornerHeight: Tokens.Radius.menu, transform: nil)
         balloon.shadowPath = balloon.path
         balloon.fillColor = style.popover
         func cell(_ index: Int) -> CGRect {
@@ -74,7 +74,7 @@ final class KeyPopover {
     /// A head that narrows into the key it belongs to.
     static func balloon(head: CGRect, key: CGRect, radius: CGFloat) -> CGPath {
         let path = CGMutablePath()
-        let round = min(12, head.height / 2), neck = key.minY + 9
+        let round = min(Tokens.Radius.menu, head.height / 2), neck = key.minY + 9
         path.move(to: CGPoint(x: head.minX, y: head.maxY - round))
         path.addArc(tangent1End: CGPoint(x: head.minX, y: head.minY), tangent2End: CGPoint(x: head.midX, y: head.minY), radius: round)
         path.addArc(tangent1End: CGPoint(x: head.maxX, y: head.minY), tangent2End: CGPoint(x: head.maxX, y: head.midY), radius: round)

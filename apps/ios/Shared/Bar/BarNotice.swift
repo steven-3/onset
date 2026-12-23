@@ -9,11 +9,12 @@ struct BarNotice: View {
     var body: some View {
         if case .notice(let notice, let didNotOpen) = model.state {
             let text = BarCopy.text(for: notice, didNotOpen: didNotOpen)
-            HStack(spacing: 11) {
-                HStack(spacing: 11) {
-                    Image(systemName: text.symbol).font(.system(size: 19)).foregroundStyle(Palette.barMuted).frame(width: 24)
+            HStack(spacing: Tokens.Space.gap) {
+                HStack(spacing: Tokens.Space.gap) {
+                    Image(systemName: text.symbol).font(.system(size: metrics.text)).foregroundStyle(Self.color(of: notice))
+                        .frame(width: Tokens.Space.section)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(metrics.isLandscape && didNotOpen ? text.line : text.title).font(.system(size: metrics.noticeText, weight: .semibold))
+                        Text(metrics.isLandscape && didNotOpen ? text.line : text.title).font(.system(size: metrics.noticeText, weight: .medium))
                         if !metrics.isLandscape {
                             Text(text.line).font(.system(size: metrics.noticeLine)).foregroundStyle(Palette.barMuted)
                         }
@@ -29,22 +30,26 @@ struct BarNotice: View {
                     NoticeButton(title: title, metrics: metrics) { model.handle(.noticeTapped) }
                 }
             }
-            .padding(.leading, 14).padding(.trailing, metrics.inset)
+            .padding(.leading, metrics.lead).padding(.trailing, metrics.inset)
             .frame(maxHeight: .infinity)
             .onAppear { isFocused = true }
         } else {
-            HStack(spacing: 10) {
+            HStack(spacing: Tokens.Space.gap) {
                 Button { model.handle(.stepsClosed) } label: {
-                    RecordingButtonLabel(kind: .cancel, size: metrics.control).touchArea(8, 8)
+                    RecordingButtonLabel(kind: .cancel, size: metrics.control).touchArea(Tokens.Space.small, Tokens.Space.small)
                 }
                 .buttonStyle(PressStyle()).accessibilityLabel(BarCopy.cancel)
-                Text(BarCopy.fullAccessTitle).font(.system(size: metrics.noticeText, weight: .semibold))
+                Text(BarCopy.fullAccessTitle).font(.system(size: metrics.noticeText, weight: .medium))
                     .lineLimit(1).minimumScaleFactor(0.75).layoutPriority(1)
                 Spacer(minLength: 0)
                 NoticeButton(title: BarCopy.openSettings, metrics: metrics) { model.handle(.noticeTapped) }
             }
             .padding(.horizontal, metrics.inset)
         }
+    }
+
+    private static func color(of notice: Notice) -> Color {
+        if case .wordsSafe = notice { Palette.barMuted } else { Palette.barWarning }
     }
 }
 
@@ -55,11 +60,11 @@ struct NoticeButton: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title).font(.system(size: metrics.noticeText, weight: .semibold)).lineLimit(1).fixedSize()
+            Text(title).font(.system(size: metrics.noticeText, weight: .medium)).lineLimit(1).fixedSize()
                 .foregroundStyle(Palette.onAction)
-                .padding(.horizontal, 16).frame(height: metrics.control)
-                .background(Palette.action, in: .capsule)
-                .touchArea(6, metrics.top)
+                .padding(.horizontal, Tokens.Space.row).frame(height: metrics.control)
+                .background(Palette.action, in: Capsule(style: .circular))
+                .touchArea(Tokens.Space.tight, metrics.top)
         }
         .buttonStyle(PressStyle())
         .largeContent(title, symbol: "arrow.up.forward")
