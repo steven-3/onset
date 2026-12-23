@@ -452,6 +452,9 @@ impl ClauseDecoder<'_> {
         let (pcm, lead_samples, lead_ms) = match &self.trim {
             Some(cfg) => match trim_silence(samples, cfg) {
                 Some(trimmed) => (trimmed.samples, trimmed.lead_samples, trimmed.lead_ms()),
+                // Only sound that seemed to hold speech reaches a stream, so in doubt the
+                // recognizer decides.
+                None if !samples.is_empty() => (samples, 0, 0),
                 None => return Ok(Decoded::Silent),
             },
             None if samples.is_empty() => return Ok(Decoded::Silent),
@@ -464,14 +467,11 @@ impl ClauseDecoder<'_> {
             None
         };
         let run_opts = build_run_options(self.opts, self.profile, prompt, force_word_timings);
-        let filled;
-        let pcm = if silence_fill == 0 {
-            pcm
-        } else {
-            filled = [pcm, &vec![0.0; silence_fill]].concat();
-            &filled
-        };
-        let raw = match self.session.run(pcm, &run_opts) {
+        let mut pcm = raise_soft_speech(pcm);
+        if silence_fill > 0 {
+            pcm.to_mut().extend(std::iter::repeat_n(0.0, silence_fill));
+        }
+        let raw = match self.session.run(&pcm, &run_opts) {
             Ok(raw) => raw,
             Err(_) if self.session.was_aborted() => return Ok(Decoded::Cancelled),
             Err(err) => {
@@ -660,8 +660,7 @@ impl PreviewSchedule {
             .get(start - base..)
             .filter(|window| !window.is_empty())?;
         // The quiet before the speaker went on is never decoded again.
-        let trimmed = trim_silence(window, trim)?;
-        self.from = start + trimmed.lead_samples;
+        self.from = start + trim_silence(window, trim).map_or(0, |trimmed| trimmed.lead_samples);
         if let Some(wait) = self.next_at.checked_duration_since(Instant::now())
             && !wait.is_zero()
         {

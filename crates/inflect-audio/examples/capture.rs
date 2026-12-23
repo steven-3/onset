@@ -1,4 +1,4 @@
-use inflect_audio::{MicAudioSource, VoiceActivityDetector, WavAudioSource, write_wav_16k_mono};
+use inflect_audio::{MicAudioSource, WavAudioSource, trim_to_speech, write_wav_16k_mono};
 use inflect_core::{AudioSource, InflectError, PermissionKind, SAMPLE_RATE, WarmPolicy};
 use std::env;
 use std::path::{Path, PathBuf};
@@ -198,9 +198,7 @@ fn run_capture(
 
     write_wav_16k_mono(out_path, &captured)?;
 
-    let vad = VoiceActivityDetector::new();
-    let trimmed = vad.trim_silence(&captured);
-    let pauses = vad.find_pause_boundaries(&captured);
+    let trimmed = trim_to_speech(&captured);
     let duration_s = captured.len() as f64 / f64::from(SAMPLE_RATE);
     let speech_s = trimmed.len() as f64 / f64::from(SAMPLE_RATE);
 
@@ -214,10 +212,7 @@ fn run_capture(
         captured.len()
     );
     println!("levels: max_rms={max_rms:.4} max_peak={max_peak:.4}");
-    println!(
-        "vad: speech_duration={speech_s:.3} s pauses={}",
-        pauses.len()
-    );
+    println!("speech_duration: {speech_s:.3} s");
     println!("wrote: {}", out_path.display());
     Ok(())
 }

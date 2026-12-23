@@ -1,9 +1,11 @@
+use crate::loudness::raise_soft_speech;
 use crate::protocol::LoadedInfo;
 use crate::vad::{
     PauseChunkConfig, PauseChunker, SentenceCommitConfig, SpeechEndTracker, TailCut, TailPolicy,
     TimedWord, TrimConfig, context_prompt_tail, find_confirmed_sentence_commit, join_chunk_text,
     ms_to_samples, samples_to_ms, trim_silence,
 };
+use inflect_core::voice::holds_voice;
 use inflect_core::{
     InflectError, LiveText, ModelCapabilities, Result, Segment, SttEngine, SttOptions, SttStream,
     Transcript,
@@ -244,7 +246,11 @@ impl NativeSttEngine {
 
         let total_audio_ms = samples_to_ms(audio.len());
         let (pcm, lead_ms) = if self.config.trim_silence {
-            match trim_silence(audio, &self.config.trim_config) {
+            // Whisper writes "Thank you." for a noise. The other models write nothing.
+            let heard = (!loaded.profile.is_whisper || holds_voice(audio))
+                .then(|| trim_silence(audio, &self.config.trim_config))
+                .flatten();
+            match heard {
                 // Whisper zero-pads < 30 s audio to a fixed 30 s encoder window, so outer
                 // trimming saves no compute there; still skip pure silence above.
                 Some(_) if loaded.profile.is_whisper && total_audio_ms <= 30_000 => (audio, 0),
@@ -271,11 +277,13 @@ impl NativeSttEngine {
             (audio, 0)
         };
 
+        let pcm = raise_soft_speech(pcm);
+
         let run_opts = build_run_options(opts, loaded.profile, None, false);
         session.set_cancel_token(cancel);
         self.cancel_handle.set(Some(cancel.clone()));
         let t0 = Instant::now();
-        let raw = session.run(pcm, &run_opts);
+        let raw = session.run(&pcm, &run_opts);
         session.clear_cancel_token();
         self.cancel_handle.set(None);
         let raw = raw.map_err(|err| InflectError::Stt(format!("transcription failed: {err}")))?;
@@ -512,9 +520,9 @@ impl SttEngine for NativeSttEngine {
             })
         };
         let speech_end = match &strategy {
-            StreamStrategy::PauseChunked(ClausePlan {
-                trim: Some(trim), ..
-            }) => Some(SpeechEndTracker::new(trim.rms_threshold)),
+            StreamStrategy::PauseChunked(ClausePlan { trim: Some(_), .. }) => {
+                Some(SpeechEndTracker::new())
+            }
             _ => None,
         };
 

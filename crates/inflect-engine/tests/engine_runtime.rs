@@ -1836,6 +1836,142 @@ fn audio_sent_to_the_recognizer_does_not_depend_on_how_capture_was_chunked() {
 }
 
 #[test]
+fn words_spoken_softly_reach_the_recognizer() {
+    let rig = Rig::new("soft-voice", "bring the ladder back");
+    // An ordinary voice that drops by 30 dB, and after a pause goes on as softly.
+    for (count, amplitude) in [(8_000, 0.1), (4_800, 0.003), (24_000, 0.0), (4_800, 0.003)] {
+        rig.audio.push_chunk(voice(count, amplitude));
+    }
+    rig.audio.push_chunk(silence_samples(8_000));
+    rig.hotkey.emit(HotkeyEventKind::Down, 100);
+    wait_until("all sound read", || {
+        rig.audio.chunks.lock().unwrap().is_empty()
+    });
+    rig.hotkey.emit(HotkeyEventKind::Up, 2_100);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
+    }));
+    let fed = *rig.stt.fed_sample_counts.lock().unwrap().last().unwrap();
+    assert!(
+        fed >= 8_000 + 4_800 + 4_800,
+        "only {fed} samples were heard"
+    );
+}
+
+#[test]
+fn the_bar_shows_a_soft_voice_and_not_the_room() {
+    let soft = AudioLevel {
+        rms: 0.002,
+        peak: 0.004,
+    };
+    let shown = |label: &str, sound: Vec<f32>| {
+        let rig = Rig::new(label, "soft");
+        *rig.audio.level.lock().unwrap() = soft;
+        rig.audio.push_chunk(sound);
+        rig.hotkey.emit(HotkeyEventKind::Down, 100);
+        assert!(wait_count(&rig, 1, is_level));
+        let events = rig.observer.events.lock().unwrap();
+        events.iter().find_map(|e| match e {
+            ObservedEvent::Level(level) => Some(level.rms),
+            _ => None,
+        })
+    };
+    let talking = [
+        voice(3_200, 0.003),
+        silence_samples(1_600),
+        voice(1_600, 0.003),
+    ]
+    .concat();
+    assert_eq!(
+        shown("level-soft", talking),
+        Some(soft.shown_while_talking().rms)
+    );
+    assert_eq!(shown("level-room", silence_samples(6_400)), Some(soft.rms));
+}
+
+/// Holds the key through `before`, lets go, and goes on sending `after` in pieces of 10 ms at
+/// speaking pace, `late` after the release. Returns how many samples the recognizer heard, and how long after the release
+/// the microphone closed.
+fn release_into(
+    label: &str,
+    before: Vec<f32>,
+    after: Vec<f32>,
+    late: Duration,
+) -> (usize, Duration) {
+    let rig = Rig::new(label, "the whole sentence");
+    rig.audio.push_chunk(before);
+    rig.hotkey.emit(HotkeyEventKind::Down, 100);
+    wait_until("all sound read", || {
+        rig.audio.chunks.lock().unwrap().is_empty()
+    });
+    let released = Instant::now();
+    rig.hotkey.emit(HotkeyEventKind::Up, 2_100);
+    std::thread::sleep(late);
+    for (n, piece) in after.chunks(160).enumerate() {
+        rig.audio.push_chunk(piece.to_vec());
+        while released.elapsed() < late + Duration::from_millis(10 * (n as u64 + 1)) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        if rig.audio.stop_count.load(Ordering::SeqCst) > 0 {
+            break;
+        }
+    }
+    wait_until("the microphone closed", || {
+        rig.audio.stop_count.load(Ordering::SeqCst) > 0
+    });
+    let open = released.elapsed();
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
+    }));
+    let fed = *rig.stt.fed_sample_counts.lock().unwrap().last().unwrap();
+    (fed, open)
+}
+
+#[test]
+fn a_word_under_way_at_the_release_is_heard_to_its_end() {
+    let before = [silence_samples(3_200), voice(8_000, 0.1)].concat();
+    let after = [voice(2_400, 0.1), silence_samples(16_000)].concat();
+    let (fed, _) = release_into("tail-word", before, after, Duration::ZERO);
+    assert!(fed >= 8_000 + 2_400, "only {fed} samples were heard");
+}
+
+#[test]
+fn the_microphone_closes_soon_after_the_release_even_when_the_talking_goes_on() {
+    let before = [silence_samples(3_200), voice(8_000, 0.1)].concat();
+    let on = voice(32_000, 0.1);
+    let (_, open) = release_into("tail-limit", before, on, Duration::ZERO);
+    assert!(open < Duration::from_millis(900), "open for {open:?}");
+}
+
+#[test]
+fn the_microphone_closes_at_the_release_when_the_talking_was_over() {
+    let before = [voice(8_000, 0.1), silence_samples(3_200)].concat();
+    let after = voice(16_000, 0.1);
+    let (fed, _) = release_into("no-tail", before, after, Duration::from_millis(40));
+    assert!(fed <= 8_000 + 3_200, "{fed} samples: it stayed open");
+}
+
+#[test]
+fn a_breath_at_the_release_does_not_keep_the_microphone_open() {
+    let mut noise = 1u32;
+    let mut hiss = |count: usize, peak: f32| -> Vec<f32> {
+        (0..count)
+            .map(|_| {
+                noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (noise as f32 / u32::MAX as f32 - 0.5) * 2.0 * peak
+            })
+            .collect()
+    };
+    let before = [hiss(3_200, 0.000_1), voice(8_000, 0.1), hiss(3_200, 0.001)].concat();
+    let later = hiss(16_000, 0.001);
+    let heard_before = before.len();
+    let late = Duration::from_millis(40);
+    let (fed, _) = release_into("breath", before, later, late);
+    // A busy machine can let a few pieces in before it handles the release. The tail is 4,800.
+    assert!(fed < heard_before + 2_400, "{fed} samples: it stayed open");
+}
+
+#[test]
 fn release_before_any_audio_discards_without_transcribing() {
     let rig = Rig::new("no-audio", "should not transcribe");
     rig.hotkey.emit(HotkeyEventKind::Down, 100);

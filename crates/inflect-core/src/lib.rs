@@ -21,6 +21,7 @@ pub mod style;
 pub mod tokens;
 pub mod transcript;
 pub mod vocab;
+pub mod voice;
 
 pub use audio::{AudioDevice, AudioLevel, CHANNELS, SAMPLE_RATE};
 pub use build_info::{BuildChannel, BuildInfo, UpdateChannel, format_cf_bundle_version};

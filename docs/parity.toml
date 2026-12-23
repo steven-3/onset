@@ -107,11 +107,19 @@ windows = { status = "partial", note = "capture code builds for Windows and has 
 ios = { status = "partial", note = "in the keyboard through a hidden web view (`WebMicrophone.swift`), in the app with Apple's audio engine (`AppMicrophone.swift`). A microphone that is refused, silent or taken away is said", checked = "Tests on the Mac: `WebMicrophoneTests.swift` with a real web view and made-up sound, `DictationSessionTests.swift`. No real microphone" }
 
 [[features]]
+id = "soft-speech"
+group = "dictation"
+title = "Words spoken softly are written"
+mac = { status = "done", note = "a voice that drops at the end of a sentence, a whole soft dictation, a microphone with its input volume turned down. Down to about 30 dB under an ordinary voice in a quiet room. One short word alone, 20 to 30 dB softer than the words before it, is still missed about one time in three", checked = "Tests of what counts as speech (`inflect-core/src/voice.rs`, `inflect-audio/src/vad.rs`) and an engine test. Recordings made with macOS voices and of people reading, at many loudnesses, through the real recognizer. No live microphone" }
+windows = { status = "shared", note = "", checked = "The same tests" }
+ios = { status = "partial", note = "Apple's recognizer hears all sound the microphone sends. Speech much quieter than the rest is made louder first (`Leveler.swift`)", checked = "Tests on the Mac: `LevelerTests.swift`, `RealSpeechTests.swift` with computer voices trailing off. No iPhone's microphone" }
+
+[[features]]
 id = "mic-closes-on-end"
 group = "dictation"
 title = "Microphone closes when the dictation ends"
-mac = { status = "done", note = "(`ba8a4c5`)", checked = "Test in the audio crate (`inflect-audio`, `mic.rs`)" }
-windows = { status = "shared", note = "", checked = "The same audio crate test, run under Wine" }
+mac = { status = "done", note = "at once on a cancel, and at the release when you had stopped talking. When a word is still being spoken, once it ends, 0.3 s after the release at most", checked = "Test in the audio crate (`inflect-audio`, `mic.rs`). Engine tests of the release in the middle of a word, with a fake microphone (`engine_runtime.rs`)" }
+windows = { status = "shared", note = "", checked = "The same tests. The audio crate's also under Wine" }
 ios = { status = "partial", note = "the dictation closes it at the end, on a cancel and when it is stopped while opening. If you are still talking when you tap Stop, it stays open to the end of the word, 0.3 seconds at most. The app also waits for the sound that is on its way, a fifth of a second at most", checked = "Tests on the Mac: `DictationSessionTests.swift`, `ReadyMicrophoneTests.swift`, with a fake microphone" }
 
 [[features]]
@@ -302,8 +310,8 @@ ios = { status = "partial", note = "the app applies it when it opens or comes ba
 id = "recording-bar"
 group = "ui"
 title = "Recording bar"
-mac = { status = "done", note = "a dark capsule below the menu bar, the same in light and dark: red dot, waveform, time and mode name. Hands-free adds Cancel and Stop. Holding the shortcut, Cancel shows under the pointer. Trouble leaves by itself after 4 s", checked = "Behavior check (`apps/macos/Checks/Behavior.swift`). Every state drawn with `--render-motion`" }
-windows = { status = "partial", note = "red dot, waveform, time and mode name, the same dark bar in light and dark. Stop shows while recording hands-free. With the microphone switched off it offers Open Settings, and without a speech model Download. No Cancel button. It does not fade or grow", checked = "Bar tests (`apps/windows/tests/bar.rs`). Rendered on the Mac at 100% and 200%. Shown, hidden and its Open Settings clicked under Wine (steps 6c and 6e)" }
+mac = { status = "done", note = "a dark capsule below the menu bar, the same in light and dark: red dot, waveform, time and mode name. The waveform moves for a soft voice too. Hands-free adds Cancel and Stop. Holding the shortcut, Cancel shows under the pointer. Trouble leaves by itself after 4 s", checked = "Behavior check (`apps/macos/Checks/Behavior.swift`). Every state drawn with `--render-motion`" }
+windows = { status = "partial", note = "red dot, waveform, time and mode name, the same dark bar in light and dark. The waveform moves for a soft voice too. Stop shows while recording hands-free. With the microphone switched off it offers Open Settings, and without a speech model Download. No Cancel button. It does not fade or grow", checked = "Bar tests (`apps/windows/tests/bar.rs`). Rendered on the Mac at 100% and 200%. Shown, hidden and its Open Settings clicked under Wine (steps 6c and 6e)" }
 ios = { status = "partial", note = "a dark capsule with a red dot, the waveform, the time, the mode, Cancel and Stop, in the keyboard's top row. In the app the mode stands above it. The waveform swells from the middle to both ends with the voice, and its scale follows it, so a quiet one moves it as much as a loud one", checked = "Tests on the Mac: `BarModelTests.swift`, `WaveformTests.swift`, `LoudnessMeterTests.swift`, `WaveformDrawingTests.swift` (drawn off the main thread). Looked at in the iOS 26.5 simulator with made-up sound: the real keyboard in both sizes, dark and light, upright and on its side, and a gallery of every state of its bar" }
 
 [[features]]

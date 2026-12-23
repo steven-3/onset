@@ -29,7 +29,23 @@ fn trim_silence_returns_none_for_empty_and_all_silent_audio() {
     let cfg = TrimConfig::default();
     assert!(trim_silence(&[], &cfg).is_none());
     assert!(trim_silence(&silence(2_000), &cfg).is_none());
-    assert!(trim_silence(&tone(1_000, 0.001), &cfg).is_none());
+    assert!(trim_silence(&tone(1_000, 0.000_1), &cfg).is_none());
+}
+
+#[test]
+fn trim_silence_keeps_an_ending_spoken_far_more_softly() {
+    let pcm = [
+        silence(1_000),
+        tone(1_500, 0.1),
+        silence(120),
+        tone(700, 0.003),
+        silence(1_500),
+    ]
+    .concat();
+    let trimmed = trim_silence(&pcm, &TrimConfig::default()).expect("speech must remain");
+    let end = trimmed.lead_samples + trimmed.samples.len();
+    assert!(end >= ms_to_samples(3_320), "cut at {end}");
+    assert!(end <= ms_to_samples(3_700), "cut at {end}");
 }
 
 #[test]
@@ -200,8 +216,6 @@ fn context_prompt_tail_truncates_on_word_boundary_and_strips_control_tokens() {
     assert!(!tail.starts_with(' '));
 }
 
-const SPEECH_RMS: f32 = 0.008;
-
 /// Decode once the speaker has been quiet 160 ms. The recognizer hears 300 ms after the last
 /// speech, the part that was not recorded yet as digital silence.
 fn tail_policy() -> TailPolicy {
@@ -213,14 +227,14 @@ fn tail_policy() -> TailPolicy {
 
 fn tracked(parts: &[Vec<f32>], push_len: usize) -> (SpeechEndTracker, Vec<bool>) {
     let all: Vec<f32> = parts.concat();
-    let mut tracker = SpeechEndTracker::new(SPEECH_RMS);
+    let mut tracker = SpeechEndTracker::new();
     let signals = all.chunks(push_len).map(|c| tracker.push(c)).collect();
     (tracker, signals)
 }
 
 #[test]
-fn speech_end_tracker_reports_no_speech_for_silence_and_quiet_noise() {
-    let (tracker, signals) = tracked(&[silence(700), tone(700, 0.001)], 240);
+fn speech_end_tracker_reports_no_speech_for_silence_and_faint_hum() {
+    let (tracker, signals) = tracked(&[silence(700), tone(700, 0.000_1)], 240);
     assert_eq!(tracker.speech_end(), None);
     assert!(signals.iter().all(|s| !s));
 }
@@ -228,30 +242,56 @@ fn speech_end_tracker_reports_no_speech_for_silence_and_quiet_noise() {
 #[test]
 fn speech_end_tracker_finds_the_same_end_however_the_audio_is_split() {
     let parts = [silence(300), tone(1_000, 0.1), silence(400)];
-    let expected = ms_to_samples(1_300);
-    for push_len in [1, 240, 333, 4_096, 100_000] {
+    let whole = tracked(&parts, 100_000).0.speech_end();
+    assert!(whole.is_some_and(|end| end.abs_diff(ms_to_samples(1_300)) <= ms_to_samples(20)));
+    for push_len in [1, 240, 333, 4_096] {
         let (tracker, _) = tracked(&parts, push_len);
-        assert_eq!(
-            tracker.speech_end(),
-            Some(expected),
-            "push length {push_len}"
-        );
+        assert_eq!(tracker.speech_end(), whole, "push length {push_len}");
     }
 }
 
 #[test]
-fn speech_end_tracker_signals_only_pushes_that_complete_a_speech_frame() {
-    let mut tracker = SpeechEndTracker::new(SPEECH_RMS);
+fn speech_end_tracker_does_not_wait_for_a_breath_after_the_last_word() {
+    let mut noise = 1u32;
+    let mut hiss = |ms: u32, peak: f32| -> Vec<f32> {
+        (0..ms_to_samples(ms))
+            .map(|_| {
+                noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (noise as f32 / u32::MAX as f32 - 0.5) * 2.0 * peak
+            })
+            .collect()
+    };
+    let mut tracker = SpeechEndTracker::new();
+    tracker.push(&hiss(300, 0.000_1));
+    tracker.push(&tone(1_000, 0.1));
+    assert!(tracker.push(&hiss(70, 0.001)));
+    let end = tracker.speech_end().unwrap();
+    assert!(end.abs_diff(ms_to_samples(1_350)) <= ms_to_samples(10));
+    assert!(
+        !tracker.push(&hiss(200, 0.001)),
+        "a decode would start again"
+    );
+    assert_eq!(tracker.quiet_samples(), Some(ms_to_samples(1_570) - end));
+    // So long can be whispered words.
+    assert!(tracker.push(&hiss(180, 0.001)));
+    assert_eq!(tracker.speech_end(), Some(ms_to_samples(1_750)));
+}
+
+#[test]
+fn speech_end_tracker_signals_the_pushes_that_reveal_speech() {
+    let mut tracker = SpeechEndTracker::new();
     assert!(!tracker.push(&silence(200)));
-    // Half a frame of speech is not yet a finished frame.
-    assert!(!tracker.push(&tone(10, 0.1)));
+    // A moment of sound is not speech yet.
+    assert!(!tracker.push(&tone(20, 0.1)));
     assert_eq!(tracker.speech_end(), None);
-    assert!(tracker.push(&tone(10, 0.1)));
-    assert_eq!(tracker.speech_end(), Some(ms_to_samples(220)));
+    assert!(tracker.push(&tone(20, 0.1)));
+    assert_eq!(tracker.speech_end(), Some(ms_to_samples(240)));
+    tracker.push(&silence(150));
+    let end = tracker.speech_end();
     assert!(!tracker.push(&silence(300)));
-    assert_eq!(tracker.speech_end(), Some(ms_to_samples(220)));
-    assert!(tracker.push(&tone(100, 0.1)));
-    assert_eq!(tracker.speech_end(), Some(ms_to_samples(620)));
+    assert_eq!(tracker.speech_end(), end);
+    assert!(tracker.push(&tone(100, 0.002)), "a soft word counts");
+    assert!(tracker.speech_end() > end);
 }
 
 #[test]
