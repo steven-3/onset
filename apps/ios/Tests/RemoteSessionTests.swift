@@ -109,7 +109,8 @@ struct RemoteSessionTests {
         world.killApp()
         await until("the words arrive") { !results.all.isEmpty }
         #expect(Date().timeIntervalSince(killed) < world.timing.deadAfter + 1)
-        #expect(results.all.map(\.text) == ["casual:see you at eight"])
+        #expect(results.all.map(\.heard) == ["see you at eight"])
+        #expect(results.all.first?.text == "", "the app did not get to write it, so the keyboard does")
         #expect(results.all.first?.problem == .interrupted && keyboard.phase == .idle)
         #expect(!keyboard.isAvailable)
 

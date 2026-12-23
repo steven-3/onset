@@ -23,7 +23,7 @@ protocol Dictating: AnyObject {
 }
 
 extension Dictating {
-    /// The keyboard cleans the words of the app's dictation itself, in the mode its own bar shows.
+    /// The keyboard writes the text itself when its bar shows another mode than the app was asked for.
     func change(mode: String) {}
     func startNote(mode: String) { start(mode: mode) }
 }

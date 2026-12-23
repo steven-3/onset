@@ -287,7 +287,12 @@ extension BarModel {
             return endWithoutWords(take, result.problem)
         }
         take.heard = take.words
-        clean(take)
+        // The app has written the text already, for the mode it was asked for.
+        guard take.session === parts.app, !result.text.isEmpty, result.mode == mode, take.ending != .kept
+        else { return clean(take) }
+        take.text = result.text
+        take.save(text: result.text, mode: mode)
+        place(take)
     }
 
     func beginWaiting() {

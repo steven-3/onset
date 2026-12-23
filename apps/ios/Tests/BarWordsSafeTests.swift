@@ -728,4 +728,70 @@ struct BarWordsSafeTests {
         await bench.settle()
         #expect(field.text == "See you.")
     }
+
+    /// Dictates through the app, up to Stop. Counts what the keyboard asks its own language model.
+    private func talkThroughTheApp(_ words: String, rewrites: Rewrites) {
+        bench.isAppReady = true
+        bench.rewrite = {
+            rewrites.count += 1
+            return "keyboard: \($0)"
+        }
+        talk()
+        bench.app.say(words)
+    }
+    private final class Rewrites { var count = 0 }
+
+    @Test func whatTheAppRewroteIsNotRewrittenAgain() async {
+        let rewrites = Rewrites()
+        talkThroughTheApp("um see you", rewrites: rewrites)
+        stop()
+        var seen: [String?] = []
+        field.onChange = { [bench] in seen.append(bench.saved?.text) }
+        bench.app.finish("um see you soon", text: "app: see you soon", mode: "clean")
+        // At once: there is nothing left to wait for.
+        #expect(field.text == "app: see you soon" && bench.state == .inserted())
+        #expect(!seen.isEmpty && seen.allSatisfy { $0 == "app: see you soon" })
+        #expect(bench.saved?.heard == "um see you soon" && bench.saved?.delivered == true)
+        await bench.settle()
+        bar.handle(.sideTapped)
+        #expect(field.text == "um see you soon" && rewrites.count == 0)
+    }
+
+    @Test func aModeChosenMeanwhileIsWrittenByTheKeyboard() async {
+        let rewrites = Rewrites()
+        talkThroughTheApp("um see you", rewrites: rewrites)
+        bar.handle(.modeChosen("casual"))
+        stop()
+        bench.app.finish("um see you", text: "app: see you", mode: "clean")
+        await bench.settle()
+        #expect(field.text == "keyboard: um see you" && rewrites.count == 1)
+        #expect(bench.saved?.mode == "casual")
+    }
+
+    @Test func anAppThatEndedBeforeItWroteLeavesThatToTheKeyboard() async {
+        let rewrites = Rewrites()
+        talkThroughTheApp("um see you", rewrites: rewrites)
+        bench.app.finish("um see you", text: "", mode: "clean", problem: .interrupted)
+        await bench.settle()
+        #expect(field.text == "keyboard: um see you" && rewrites.count == 1)
+    }
+
+    @Test func aCallDoesNotMakeTheKeyboardRewriteWhatTheAppDid() async {
+        let rewrites = Rewrites()
+        talkThroughTheApp("um see you", rewrites: rewrites)
+        bench.app.finish("um see you", text: "app: see you", mode: "clean", problem: .interrupted)
+        await bench.settle()
+        #expect(field.text == "app: see you" && rewrites.count == 0)
+        #expect(bench.state == .inserted(wasInterrupted: true))
+    }
+
+    @Test func keepAsSpokenKeepsTheWordsTheAppRewrote() async {
+        let rewrites = Rewrites()
+        talkThroughTheApp("um see you", rewrites: rewrites)
+        stop()
+        bar.handle(.keepAsSpokenTapped)
+        bench.app.finish("um see you", text: "app: see you", mode: "clean")
+        await bench.settle()
+        #expect(field.text == "um see you" && rewrites.count == 0)
+    }
 }

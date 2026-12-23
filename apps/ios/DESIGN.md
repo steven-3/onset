@@ -126,6 +126,7 @@ Rules:
 - If the host field is emptied while our words are in it, treat it as sent: stop, save, insert nothing.
 - The keyboard being hidden or the app switching ends the recording, saves to History, and removes nothing. If the same document returns, show `notice(wordsSafe)`.
 - If the page or process stops answering for 1 s, close the microphone, finish with the words we have.
+- The text is rewritten once, by whoever listened. The keyboard inserts what the app wrote, and rewrites the words itself only when the mode was changed meanwhile or the app ended before it wrote.
 
 ### Sizes in the recording bar
 
