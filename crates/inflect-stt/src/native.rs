@@ -1,4 +1,4 @@
-use crate::loudness::{raise_soft_recording, raise_soft_stretches};
+use crate::loudness::raise_soft_speech;
 use crate::protocol::LoadedInfo;
 use crate::vad::{
     PauseChunkConfig, PauseChunker, SentenceCommitConfig, SpeechEndTracker, TailCut, TailPolicy,
@@ -277,10 +277,7 @@ impl NativeSttEngine {
             (audio, 0)
         };
 
-        let mut pcm = raise_soft_recording(pcm);
-        if loaded.profile.is_whisper {
-            pcm = raise_soft_stretches(&pcm).into_owned().into();
-        }
+        let pcm = raise_soft_speech(pcm);
 
         let run_opts = build_run_options(opts, loaded.profile, None, false);
         session.set_cancel_token(cancel);

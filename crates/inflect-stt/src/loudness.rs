@@ -1,8 +1,8 @@
 //! Raises soft speech before a decode. A recognizer hears no difference between an ordinary
-//! voice and one 30 dB softer, but far below that it begins to lose words, and Whisper loses
-//! the end of a sentence already when the voice drops 20 dB below its beginning. Everything is
-//! raised together, voice and room, so nothing stands out that did not before. Speech as loud
-//! as most people talk passes unchanged.
+//! voice and one 30 dB softer, but far below that it begins to lose words. Beside loud speech it
+//! loses soft words sooner: Whisper the end of a sentence 20 dB softer than its beginning, Cohere
+//! a single short word. Voice and room are raised together, so nothing stands out that did not
+//! before. Speech as loud as most people talk passes nearly unchanged.
 
 use crate::vad::{FRAME_SAMPLES, frame_rms};
 use std::borrow::Cow;
@@ -16,8 +16,8 @@ const MOST_GAIN: f32 = 100.0;
 /// What a soft stretch beside louder speech is raised to (-30 dBFS), and the most by which.
 const STRETCH: f32 = 0.03;
 const MOST_STRETCH_GAIN: f32 = 32.0;
-/// A stretch is what lies within 300 ms.
-const REACH_FRAMES: usize = 15;
+/// A stretch is what lies within 140 ms, so one soft word right after a loud one is raised too.
+const REACH_FRAMES: usize = 7;
 /// A stretch this much over the quietest moments holds speech.
 const OVER_QUIET: f32 = 2.5;
 /// A pause is raised less than the words beside it.
@@ -97,6 +97,14 @@ fn exceeded_by_a_twentieth(frames: &mut [f32]) -> f32 {
     frames.get(index).copied().unwrap_or(0.0)
 }
 
+/// `samples` as the recognizer should hear them.
+pub fn raise_soft_speech(samples: &[f32]) -> Cow<'_, [f32]> {
+    match raise_soft_recording(samples) {
+        Cow::Borrowed(samples) => raise_soft_stretches(samples),
+        Cow::Owned(raised) => Cow::Owned(raise_soft_stretches(&raised).into_owned()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,6 +151,19 @@ mod tests {
         assert_eq!(raised[..16_000], said[..16_000]);
         let ending = frame_rms(&raised[32_000..38_000]);
         assert!((0.02..0.04).contains(&ending), "{ending}");
+    }
+
+    #[test]
+    fn a_short_soft_word_right_after_loud_speech_is_raised() {
+        let said = [
+            tone(1_000, 0.05),
+            vec![0.0; 1_600],
+            tone(300, 0.002),
+            vec![0.0; 6_400],
+        ]
+        .concat();
+        let word = frame_rms(&raise_soft_speech(&said)[20_000..22_000]);
+        assert!(word > 0.015, "{word}");
     }
 
     #[test]

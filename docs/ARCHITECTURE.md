@@ -156,7 +156,7 @@ A breath and the echo of the last word stand out from the room too. They stay in
 
 The level sent to the bar is raised towards an ordinary voice while somebody talks (`AudioLevel::shown_while_talking`), so a soft voice that is heard does not look like silence. Quiet between words and the room are shown as loud as they are.
 
-Before a decode the helper raises a recording under -40 dBFS to an ordinary loudness (`inflect-stt/src/loudness.rs`), voice and room together. Down to there a gain changes nothing. Under -60 dBFS the models begin to lose words without it. Whisper also gets soft stretches beside loud ones raised, since it drops the end of a sentence that falls by 20 dB. Parakeet's own streaming decoder gets the sound as it is.
+Before a decode the helper raises a recording under -40 dBFS to an ordinary loudness (`inflect-stt/src/loudness.rs`), voice and room together. Down to there a gain changes nothing. Under -60 dBFS the models begin to lose words without it. Soft stretches beside loud ones are raised too. Whisper drops the end of a sentence that falls by 20 dB, and Cohere a single short word 20 to 30 dB under the words before it: raised, 68 of 211 such words were still missing, and 125 without it. Parakeet's own streaming decoder gets the sound as it is.
 
 Cohere and Parakeet write nothing for a noise. Whisper writes "Thank you." for nearly every one, so for Whisper alone the helper first looks for a voice in the recording (`voice::holds_voice`): sound that repeats itself as often as vocal cords open, or that is loud and stands out from the room.
 

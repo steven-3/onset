@@ -467,7 +467,7 @@ impl ClauseDecoder<'_> {
             None
         };
         let run_opts = build_run_options(self.opts, self.profile, prompt, force_word_timings);
-        let mut pcm = raise_soft_recording(pcm);
+        let mut pcm = raise_soft_speech(pcm);
         if silence_fill > 0 {
             pcm.to_mut().extend(std::iter::repeat_n(0.0, silence_fill));
         }
