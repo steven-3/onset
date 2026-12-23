@@ -10,6 +10,7 @@ mod watch;
 
 pub(crate) use judge::is_calendar_word;
 pub(crate) use ordinary::{is_function_word, is_ordinary};
+pub(crate) use sound::{plain_letters, said_as};
 pub use teach::{forget, teach};
 pub use watch::{Look, Noticed, Watched};
 

@@ -490,6 +490,7 @@ impl EngineActor {
         else {
             return;
         };
+        let text = self.with_words_nearby(session, &text).into_owned();
         let formatting = self.text_formatting(None);
         let prompt_formatting = self.prompt_formatting();
         let Ok(draft) = Draft::new(
@@ -671,6 +672,9 @@ impl EngineActor {
             self.set_style_aside(session, SetAside::PasswordField);
         }
         let mode = self.dictation_mode(Some(session));
+        let heard = self
+            .with_words_nearby(session, &transcript.text)
+            .into_owned();
         let matcher = self.vocab_matcher.clone();
         let formatting = self.text_formatting(transcript.language.as_deref());
         let prompt_formatting = self.prompt_formatting();
@@ -679,14 +683,10 @@ impl EngineActor {
         if let Some(meta) = self.active_meta.as_mut().filter(|m| m.session == session)
             && meta.style.applied().is_some()
         {
-            meta.selected_text = polish_with_matcher_with_hits(
-                &transcript.text,
-                &meta.selected,
-                &matcher,
-                formatting,
-            )
-            .ok()
-            .map(|selected| selected.text);
+            meta.selected_text =
+                polish_with_matcher_with_hits(&heard, &meta.selected, &matcher, formatting)
+                    .ok()
+                    .map(|selected| selected.text);
         }
 
         // Most Clean dictations have nothing to ask about, and nothing then looks for a model.
@@ -698,7 +698,7 @@ impl EngineActor {
         };
         let local = cuts || matches!(writer, Writer::Model { local: true, .. });
         let draft = match Draft::new(
-            &transcript.text,
+            &heard,
             &mode,
             &matcher,
             formatting,

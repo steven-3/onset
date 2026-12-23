@@ -51,6 +51,12 @@ impl FrontApp for PlatformFrontApp {
         }
     }
 
+    // Windows keeps the default for now: it reads no windows yet.
+    #[cfg(target_os = "macos")]
+    fn screen_text(&self, budget: std::time::Duration) -> Option<inflect_core::ScreenText> {
+        crate::macos::screen_text::read(budget)
+    }
+
     // Windows keeps the default for now: it notices no corrections yet.
     #[cfg(target_os = "macos")]
     fn pasted_field(&self, app: &AppContext) -> Option<Box<dyn PastedField>> {

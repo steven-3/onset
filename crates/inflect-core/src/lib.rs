@@ -54,8 +54,8 @@ pub use paths::{APP_BUNDLE_ID, DataPaths, INFLECT_HOME_ENV, INFLECT_MODELS_DIR_E
 pub use ports::{
     AudioSource, DeliveryOutcome, EngineObserver, FieldNews, FieldRead, FieldText, FrontApp,
     HotkeyEvent, HotkeyEventKind, HotkeyListener, LiveText, LlmCancel, LlmProvider, LlmRequest,
-    LlmResponse, PastedField, PermissionState, Permissions, SecretStore, SttEngine, SttInterrupt,
-    SttOptions, SttStream, TextInjector,
+    LlmResponse, PastedField, PermissionState, Permissions, ScreenText, SecretStore, SttEngine,
+    SttInterrupt, SttOptions, SttStream, TextInjector,
 };
 pub use provider::{
     PROVIDER_PRESETS, ProviderConfig, ProviderKind, ProviderPreset, ProviderProtocol,

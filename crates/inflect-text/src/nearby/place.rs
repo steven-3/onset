@@ -1,0 +1,398 @@
+//! Puts a likely word where the text has something that sounds like it and is not right as it is.
+
+use super::pick::Kind;
+use super::sound::{ONES, Phone};
+use super::{Likely, Part, Way, parts, phones, sound, word_phones};
+use crate::learn::{is_function_word, is_ordinary, plain_letters};
+
+/// The most words a run may have. "Hope it's top and six" has five.
+const MAX_RUN: usize = 9;
+
+struct Token<'a> {
+    /// The word without the punctuation around it, and without "'s".
+    word: &'a str,
+    start: usize,
+    end: usize,
+    phones: Vec<Phone>,
+    digits: String,
+    ends_sentence: bool,
+    starts_sentence: bool,
+    /// No ordinary English word, and no number.
+    unusual: bool,
+}
+
+/// `words[at]` in place of the tokens from `from` to `to`.
+struct Swap {
+    at: usize,
+    from: usize,
+    to: usize,
+    /// How far the sound is from the word's, as a part of what the word weighs.
+    away: f32,
+}
+
+pub(super) fn put_right(
+    text: &str,
+    words: &[Likely],
+    taught: &dyn Fn(&str) -> bool,
+) -> Option<String> {
+    let tokens = tokens(text);
+    if tokens.is_empty() || words.is_empty() {
+        return None;
+    }
+    let mut swaps: Vec<Swap> = Vec::new();
+    let mut taken: Vec<(usize, usize)> = (0..tokens.len())
+        .filter(|&at| tokens[at].unusual && taught(tokens[at].word))
+        .map(|at| (at, at + 1))
+        .collect();
+    for (at, likely) in words.iter().enumerate() {
+        let mut best: Vec<Swap> = Vec::new();
+        for way in &likely.ways {
+            for (from, to, away) in runs_like(way, &tokens) {
+                let run = &tokens[from..to];
+                if reads(run, likely.text()) {
+                    if !is_written(text, run, likely.text()) && restyles(likely, way, run) {
+                        best.push(Swap {
+                            at,
+                            from,
+                            to,
+                            away: 0.0,
+                        });
+                    } else {
+                        // Right as it is. Nothing else may go there.
+                        taken.push((from, to));
+                    }
+                } else if sounds_meant(likely, way, run, away) {
+                    best.push(Swap { at, from, to, away });
+                }
+            }
+        }
+        swaps.extend(best);
+    }
+    // The nearest sound first, and of two that are as near the longer one.
+    swaps.sort_by(|a, b| {
+        a.away
+            .total_cmp(&b.away)
+            .then_with(|| (b.to - b.from).cmp(&(a.to - a.from)))
+            .then_with(|| words[b.at].text().len().cmp(&words[a.at].text().len()))
+            .then_with(|| a.at.cmp(&b.at))
+    });
+    let mut chosen: Vec<Swap> = Vec::new();
+    for swap in swaps {
+        let free = |from: usize, to: usize| swap.to <= from || to <= swap.from;
+        if taken.iter().all(|&(from, to)| free(from, to))
+            && chosen.iter().all(|c| free(c.from, c.to))
+        {
+            chosen.push(swap);
+        }
+    }
+    if chosen.is_empty() {
+        return None;
+    }
+    chosen.sort_by_key(|swap| swap.from);
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut done = 0;
+    for swap in &chosen {
+        out.push_str(&text[done..tokens[swap.from].start]);
+        out.push_str(words[swap.at].text());
+        done = tokens[swap.to - 1].end;
+    }
+    out.push_str(&text[done..]);
+    (out != text).then_some(out)
+}
+
+/// The runs of tokens whose sound is near to `way`: where they start and end, and how far they are.
+/// One for each start at most.
+fn runs_like(way: &Way, tokens: &[Token]) -> Vec<(usize, usize, f32)> {
+    let goal = &way.phones;
+    let weight: f32 = goal.iter().map(|p| p.weight()).sum();
+    let limit = weight * FARTHEST;
+    let mut found = Vec::new();
+    // The cost of having heard the first n sounds of the goal and nothing else.
+    let mut first_row = Vec::with_capacity(goal.len() + 1);
+    first_row.push(0.0f32);
+    for phone in goal {
+        first_row.push(first_row.last().unwrap() + phone.weight());
+    }
+    let mut row = first_row.clone();
+    for from in 0..tokens.len() {
+        // A start that sounds quite different is no start.
+        if tokens[from].phones.is_empty() {
+            continue;
+        }
+        row.copy_from_slice(&first_row);
+        let mut best: Option<(usize, f32)> = None;
+        for (to, token) in tokens.iter().enumerate().skip(from).take(MAX_RUN) {
+            for heard in &token.phones {
+                let mut corner = row[0];
+                row[0] += heard.weight();
+                let mut least = row[0];
+                for (n, phone) in goal.iter().enumerate() {
+                    let cost = (corner + heard.away_from(*phone))
+                        .min(row[n] + phone.weight())
+                        .min(row[n + 1] + heard.weight());
+                    corner = row[n + 1];
+                    row[n + 1] = cost;
+                    least = least.min(cost);
+                }
+                if least > limit {
+                    break;
+                }
+            }
+            if row.iter().copied().fold(f32::MAX, f32::min) > limit {
+                break;
+            }
+            let cost = row[goal.len()];
+            if cost <= limit && best.is_none_or(|(_, least)| cost < least) {
+                best = Some((to + 1, cost));
+            }
+            if token.ends_sentence {
+                break;
+            }
+        }
+        if let Some((to, cost)) = best {
+            found.push((from, to, cost / weight));
+        }
+    }
+    found
+}
+
+/// Nothing farther than this is looked at.
+const FARTHEST: f32 = 0.42;
+
+/// Whether `run` is what the recognizer made of `likely`.
+fn sounds_meant(likely: &Likely, way: &Way, run: &[Token], away: f32) -> bool {
+    let weight: f32 = way.phones.iter().map(|p| p.weight()).sum();
+    let heard_digits: String = run.iter().map(|t| t.digits.as_str()).collect();
+    if !is_part_of(&heard_digits, &way.digits) {
+        return false;
+    }
+    let unusual = run.iter().any(|t| t.unusual);
+    let several = run.len() > 1;
+    // The word itself is in the run, with something beside it that belongs to the sentence.
+    if several
+        && run
+            .iter()
+            .any(|t| t.unusual && t.word.eq_ignore_ascii_case(likely.text()))
+    {
+        return false;
+    }
+    // Measured on 2,620 sentences read from books, each with twelve windows that had nothing to do
+    // with it: with these limits about one sentence in a thousand has something put in.
+    let limit = if unusual {
+        // The recognizer wrote a word that does not exist, so it was guessing.
+        match weight {
+            w if w >= 5.0 => 0.36,
+            w if w >= 4.0 => 0.3,
+            w if w >= 3.0 => 0.25,
+            _ => 0.05,
+        }
+    } else if several {
+        // Only ordinary words. The longer the run, the less likely it is that they sound like a
+        // name by chance, and a number that is right makes it less likely still.
+        match weight {
+            w if w >= 7.0 && !heard_digits.is_empty() => 0.42,
+            w if w >= 7.0 => 0.34,
+            w if w >= 5.0 => 0.25,
+            w if w >= 4.0 => 0.1,
+            _ => return false,
+        }
+    } else {
+        // One ordinary word is right, unless it has the capital of a name inside a sentence.
+        let capital = run[0].word.starts_with(char::is_uppercase) && !run[0].starts_sentence;
+        if !capital || weight < 3.0 {
+            return false;
+        }
+        0.12
+    };
+    away <= limit
+}
+
+/// Whether the words in `run`, which are those of `likely`, are to be written as on the screen.
+fn restyles(likely: &Likely, way: &Way, run: &[Token]) -> bool {
+    match likely.kind() {
+        Kind::Name => true,
+        Kind::Rare => false,
+        // "The refresh token" can be the thing or `refreshToken`. Three words in the order of an
+        // identifier are no accident, and neither is a word that English does not have.
+        Kind::Code => {
+            way.words.len() >= 3
+                || !way.digits.is_empty()
+                || run.iter().any(|t| t.unusual)
+                || way.words.iter().any(|w| !is_ordinary(w))
+        }
+    }
+}
+
+/// Whether `run` has the letters and digits of `term`, whatever stands between them.
+fn reads(run: &[Token], term: &str) -> bool {
+    let plain = |s: &str| -> String {
+        s.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let heard: String = run.iter().map(|t| plain(t.word)).collect();
+    heard == plain(term)
+}
+
+fn is_written(text: &str, run: &[Token], term: &str) -> bool {
+    text[run[0].start..run[run.len() - 1].end] == *term
+}
+
+/// Whether `part` is `whole` with digits left out: a recognizer misses one, but does not hear
+/// another.
+fn is_part_of(part: &str, whole: &str) -> bool {
+    let mut whole = whole.chars();
+    part.chars().all(|c| whole.any(|w| w == c))
+}
+
+fn tokens(text: &str) -> Vec<Token<'_>> {
+    let mut out: Vec<Token> = Vec::new();
+    let mut starts_sentence = true;
+    let mut at = 0;
+    for chunk in text.split_inclusive(char::is_whitespace) {
+        let start = at;
+        at += chunk.len();
+        let new_line = chunk.ends_with('\n');
+        let chunk = chunk.trim_end();
+        let inner = chunk.trim_start_matches(|c: char| !c.is_alphanumeric());
+        let word = inner.trim_end_matches(|c: char| !c.is_alphanumeric());
+        let ends_sentence =
+            new_line || inner[word.len()..].contains(['.', '!', '?', ':', ';', '…']);
+        if word.is_empty() {
+            if ends_sentence && let Some(last) = out.last_mut() {
+                last.ends_sentence = true;
+                starts_sentence = true;
+            }
+            continue;
+        }
+        let word_start = start + (chunk.len() - inner.len());
+        let owner = ["'s", "’s", "'S"].iter().find_map(|s| word.strip_suffix(s));
+        // "it's" is no owner.
+        let base = owner
+            .filter(|base| !is_function_word(&base.to_lowercase()))
+            .unwrap_or(word);
+        let lower = plain_letters(base);
+        let digits: String = if let Some(n) = ONES.iter().position(|w| *w == lower) {
+            n.to_string()
+        } else {
+            base.chars().filter(char::is_ascii_digit).collect()
+        };
+        let contraction = word.contains(['\'', '’']) && owner.is_none();
+        out.push(Token {
+            word: base,
+            start: word_start,
+            end: word_start + base.len(),
+            phones: heard_phones(base),
+            unusual: digits.is_empty()
+                && !contraction
+                && lower.len() >= 3
+                && !is_ordinary(&lower)
+                && !is_function_word(&lower)
+                && !base.contains(['\'', '’']),
+            digits,
+            ends_sentence,
+            starts_sentence,
+        });
+        starts_sentence = ends_sentence;
+    }
+    out
+}
+
+/// The sounds of one word of the text, which can be a number or "VX9".
+fn heard_phones(word: &str) -> Vec<Phone> {
+    if word
+        .chars()
+        .all(|c| c.is_lowercase() || matches!(c, '\'' | '’'))
+    {
+        return word_phones(&word.replace(['\'', '’'], ""));
+    }
+    let mut out = Vec::new();
+    for part in parts(word) {
+        match part {
+            Part::Word(w) => out.extend(word_phones(&w.to_lowercase())),
+            Part::Letters(letters) => out.extend(sound::spelled_out(letters)),
+            Part::Number(number) => {
+                for (at, piece) in number.split('.').enumerate() {
+                    if at > 0 {
+                        out.extend(word_phones("point"));
+                    }
+                    out.extend(phones(sound::number_words(piece)));
+                }
+            }
+            Part::Dot => out.extend(word_phones("dot")),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::nearby::Nearby;
+    use inflect_core::ScreenText;
+
+    fn with(screen: &str) -> Nearby {
+        let screen = ScreenText {
+            pieces: vec![screen.to_owned()],
+            ..ScreenText::default()
+        };
+        Nearby::new(Some(&screen), &[])
+    }
+
+    #[test]
+    fn a_name_and_its_version_come_back() {
+        let near = with("Assistant   Opus 5.6   High effort");
+        for (heard, right) in [
+            ("Hope it's top and six agents.", "Opus 5.6 agents."),
+            ("Use opus 5.6 for that.", "Use Opus 5.6 for that."),
+            ("Use open us 5.6 for that.", "Use Opus 5.6 for that."),
+        ] {
+            assert_eq!(
+                near.put_right(heard, |_| false).as_deref(),
+                Some(right),
+                "{heard}"
+            );
+        }
+        for heard in [
+            "I hope it's not too late.",
+            "Use Opus 5.2 for that.",
+            "Stop and fix the top six items.",
+            "Use Opus 5.6 for that.",
+        ] {
+            assert_eq!(near.put_right(heard, |_| false), None, "{heard}");
+        }
+    }
+
+    #[test]
+    fn names_are_spelled_as_on_the_screen() {
+        let near = with("From: Kaitlyn Meyers\nTo: Siobhan, Priyanka Raghunathan");
+        for (heard, right) in [
+            ("Hi Caitlin, thanks.", "Hi Kaitlyn, thanks."),
+            ("Ask Shivon to call me.", "Ask Siobhan to call me."),
+            ("This is Katelyn's desk.", "This is Kaitlyn's desk."),
+        ] {
+            assert_eq!(
+                near.put_right(heard, |_| false).as_deref(),
+                Some(right),
+                "{heard}"
+            );
+        }
+        assert_eq!(near.put_right("She was a certain age.", |_| false), None);
+    }
+
+    #[test]
+    fn code_is_written_as_code() {
+        let near = with("const useAuthStore = create(); refreshToken(); invoice_0423.pdf");
+        for (heard, right) in [
+            ("Rename use auth store.", "Rename useAuthStore."),
+            ("Send invoice 0423.pdf.", "Send invoice_0423.pdf."),
+        ] {
+            assert_eq!(
+                near.put_right(heard, |_| false).as_deref(),
+                Some(right),
+                "{heard}"
+            );
+        }
+        assert_eq!(near.put_right("The refresh token is old.", |_| false), None);
+    }
+}

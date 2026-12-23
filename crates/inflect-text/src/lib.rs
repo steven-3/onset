@@ -5,6 +5,7 @@ pub mod false_starts;
 pub mod fillers;
 pub mod format;
 pub mod learn;
+mod nearby;
 mod phonetic;
 mod pieces;
 pub mod pipeline;
@@ -27,6 +28,7 @@ pub use learn::{
     CorrectionCandidate, Look, MergeOutcome, Noticed, Watched, extract_correction, forget,
     merge_correction, teach,
 };
+pub use nearby::{Nearby, go_on};
 pub use pieces::{Piece, fit_between, pieces};
 pub use pipeline::{
     polish_with_matcher, polish_with_matcher_with_hits, polish_with_rules, prepare_for_model,

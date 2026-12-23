@@ -179,6 +179,8 @@ struct SettingsPage: View {
             Rule()
             SettingToggle("smart_formatting", store.binding(\.smartFormatting))
             Rule()
+            SettingToggle("read_screen", store.binding(\.readScreen))
+            Rule()
             SettingToggle("live_words", store.binding(\.liveWords))
             Rule()
             SettingToggle("learn_from_edits", help: store.settings.history.enabled ? nil : CoreCopy.learnNeedsHistory,

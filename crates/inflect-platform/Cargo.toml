@@ -13,6 +13,10 @@ harness = false
 name = "macos_pasted_field"
 harness = false
 
+[[test]]
+name = "macos_screen_text"
+harness = false
+
 [dependencies]
 inflect-core.workspace = true
 
@@ -122,6 +126,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSMenu",
     "NSMenuItem",
     "NSResponder",
+    "NSScrollView",
     "NSSecureTextField",
     "NSText",
     "NSTextField",

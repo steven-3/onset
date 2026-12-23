@@ -497,6 +497,9 @@ pub struct Settings {
     /// A file written before the setting existed loads with it off, through the struct's
     /// `serde(default)`.
     pub smart_formatting: bool,
+    /// The names in the window in front help with a dictation into it. What is read lives in
+    /// memory for that dictation and goes nowhere. On unless the user turns it off.
+    pub read_screen: bool,
     /// The app a dictation goes to picks its style. A file written before this existed loads
     /// with the built-in rules enabled. An explicit opt-out stays off.
     pub app_styles: AppStyles,
@@ -528,6 +531,7 @@ impl Default for Settings {
             launch_at_login: false,
             learn_from_edits: true,
             smart_formatting: false,
+            read_screen: true,
             app_styles: AppStyles::default(),
             live_words: false,
             updates: UpdateSettings::default(),

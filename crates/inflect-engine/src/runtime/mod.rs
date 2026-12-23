@@ -7,6 +7,7 @@ mod kept;
 mod learning;
 mod management;
 mod messages;
+mod nearby;
 mod pipeline;
 mod rewrite;
 mod style;
@@ -34,7 +35,7 @@ use inflect_text::VocabMatcher;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -88,6 +89,8 @@ pub(super) struct ActiveSessionMeta {
     pub(super) paste: Arc<PasteClaim>,
     /// Whether the words go to a field that takes secret text.
     pub(super) secure_field: Arc<field::SecureField>,
+    /// The words of the window in front, once they are read. Gone with this session.
+    pub(super) nearby: Arc<OnceLock<nearby::Around>>,
 }
 
 /// Where a dictation's style stands. With app styles off it is decided from the start.
@@ -1153,6 +1156,7 @@ impl EngineActor {
             cancel_flag: Arc::new(AtomicBool::new(false)),
             paste: Arc::new(PasteClaim::default()),
             secure_field: Arc::default(),
+            nearby: Arc::default(),
         });
     }
 
@@ -1217,6 +1221,7 @@ impl EngineActor {
                 self.learning.finish();
                 if let Some(session) = self.session.session_id() {
                     self.look_at_app(session);
+                    self.read_screen(session);
                 }
             }
             self.idle_unload_at = None;
