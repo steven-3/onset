@@ -1768,6 +1768,7 @@ def step_6c_onset_dictation(
        -> Verify the second launch exits promptly with rc==0 while the first PID stays alive, only
           one Onset.exe and one Onset.TrayHost window exist, and inflect.log still has exactly one
           event=readiness trigger=launch line.
+          The first opens its window (06c-window.png), and stays in the tray when that is closed.
     8. Clean quit only "passes" because the runner killed the process in teardown, or leaves
        helpers or the single-instance mutex behind.
        -> Post WM_CLOSE to Onset.TrayHost, wait for Onset.exe and active helper(s) to exit on
@@ -3031,15 +3032,10 @@ def step_6c_onset_dictation(
             dup_env["INFLECT_MODELS_DIR"] = models_win
             dup_env["INFLECT_AUDIO_WAV"] = padded_normal_win
             dup_env["INFLECT_HOTKEY_ACCEPT_INJECTED"] = "1"
-            # A second launch asks the first instance to show itself, and the first shows a hint
-            # in the bar for a few seconds. The wait starts before the launch, so a slow launcher
-            # cannot make the check miss the hint.
+            # A second launch asks the first instance to show itself, and the first opens its window.
             assert probe is not None
-            probe.send(f"WAIT_VISIBLE Onset.RecordingBar {onset_win_pid} 1 100 20 8000")
             dup_rc, dup_out, dup_err, dup_dur = run_cmd(["wine", str(onset_exe)], env=dup_env, timeout=15.0)
-            hint_end, hint_lines = probe.read_until(lambda ln: ln.startswith("END"), 20.0)
-            if hint_end is None:
-                raise RuntimeError(f"win-probe timed out waiting for the second-launch hint; partial={hint_lines!r}")
+            window_lines = probe_cmd(f"WAIT_VISIBLE Onset.Window {onset_win_pid} 1 700 400 8000", timeout=15.0)
             onset_linux_procs_after_dup = find_wine_procs("Onset.exe")
             tray_lines_after_dup = probe_cmd("LIST Onset.TrayHost 0")
             tray_wins_after_dup, _ = parse_probe_windows(tray_lines_after_dup)
@@ -3071,26 +3067,27 @@ def step_6c_onset_dictation(
                     f"second Onset.exe logged a second launch readiness ({launch_count_before}->{launch_count_after})"
                 )
 
-            # 2b. The first instance must have shown its hint without taking the foreground, and
-            # the hint must go away by itself before the first dictation starts.
-            hint_header = next((ln for ln in hint_lines if ln.startswith(("VISIBLE", "TIMEOUT"))), "")
-            _, hint_fg = parse_probe_windows(hint_lines)
-            append_log(logs, "2b. Second launch makes the first instance show itself", "\n".join(hint_lines))
-            if not hint_header.startswith("VISIBLE"):
-                failures.append(f"first Onset.exe did not show itself after a second launch ({hint_lines})")
+            # 2b. The first instance must have opened its window, once, and closing the window must
+            # leave Onset running in the tray.
+            append_log(logs, "2b. Second launch opens the window", "\n".join(window_lines))
+            open_windows, _ = parse_probe_windows(window_lines)
+            if not any(ln.startswith("VISIBLE") for ln in window_lines) or len(open_windows) != 1:
+                failures.append(f"a second launch did not open one window ({window_lines})")
             else:
-                if onset_win_pid != 0 and hint_fg.get("pid") == onset_win_pid:
-                    failures.append(f"the second-launch hint took the foreground: {hint_fg}")
-                hint_shot_path = report_dir / "06c-second-launch-hint.png"
-                hint_shot = capture_display_png(display, fb_file, hint_shot_path, logs, "second-launch hint")
-                screenshots.append(str(hint_shot_path))
-                if hint_shot["sampled_unique_colors"] < 3:
-                    failures.append(f"second-launch hint screenshot looks blank/flat ({hint_shot})")
-                hint_hide_lines = probe_cmd(f"WAIT_HIDDEN Onset.RecordingBar {onset_win_pid} 8000", timeout=15.0)
-                append_log(logs, "2b. Hint hides by itself", "\n".join(hint_hide_lines))
-                hint_hide_header = next((ln for ln in hint_hide_lines if ln.startswith(("HIDDEN", "TIMEOUT"))), "")
-                if not hint_hide_header.startswith("HIDDEN"):
-                    failures.append(f"the second-launch hint did not hide by itself ({hint_hide_lines})")
+                time.sleep(1.0)
+                window_shot_path = report_dir / "06c-window.png"
+                window_shot = capture_display_png(display, fb_file, window_shot_path, logs, "the window")
+                screenshots.append(str(window_shot_path))
+                if window_shot["sampled_unique_colors"] < 3:
+                    failures.append(f"screenshot of the window looks blank/flat ({window_shot})")
+                probe_cmd(f"CLOSE Onset.Window {onset_win_pid}")
+                closed_lines = probe_cmd(f"WAIT_HIDDEN Onset.Window {onset_win_pid} 8000", timeout=15.0)
+                append_log(logs, "2b. The window closes", "\n".join(closed_lines))
+                if not any(ln.startswith("HIDDEN") for ln in closed_lines):
+                    failures.append(f"the window did not close ({closed_lines})")
+                time.sleep(0.5)
+                if onset_proc.poll() is not None:
+                    failures.append(f"Onset.exe ended with its window (rc={onset_proc.returncode})")
 
             # 3 & 4. Dictation 1 (raw, cold speech model load).
             if onset_win_pid != 0 and onset_proc.poll() is None:
