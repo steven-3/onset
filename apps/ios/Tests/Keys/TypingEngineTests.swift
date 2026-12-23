@@ -339,6 +339,19 @@ import Testing
         #expect(desk.before == "Ask Kestrelle ")
     }
 
+    @Test func aNameAlreadyInTheTextCanBeSwiped() {
+        let desk = Desk("Nechervan is late. Ask ")
+        desk.swipe("nechervan")
+        #expect(desk.before == "Nechervan is late. Ask Nechervan ")
+        let elsewhere = Desk("He is late. Ask ")
+        elsewhere.swipe("nechervan")
+        #expect(!elsewhere.before.contains("Nechervan"), "nothing is remembered from another text")
+        // A word that is still being written is not one yet.
+        let begun = Desk("Ask Necherv")
+        begun.swipe("necherv")
+        #expect(!begun.before.hasSuffix("Necherv Necherv "))
+    }
+
     @Test func swipesFollowShift() {
         let desk = Desk("We saw ")
         desk.send(.shift(isOn: true, isLocked: true))

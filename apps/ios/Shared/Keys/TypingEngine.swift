@@ -21,6 +21,8 @@ final class TypingEngine: Typing {
     private let swipes: SwipeDecoder?
     private let spelling: Spelling?
     private var own = OwnWords()
+    /// The same with the words in the field that no list has, for swipes. Kept while the text stays.
+    private var ownHere: (text: String, words: OwnWords)?
     private var names: [String] = []
     private let terms: [Term]
 
@@ -192,7 +194,7 @@ final class TypingEngine: Typing {
         let context = TypingContext(before: before)
         let previous = context.word.isEmpty ? self.previous(in: context)
             : words.word(context.word).map { .word($0) } ?? .unknown
-        let guesses = swipes.guesses(for: path, after: previous, own: own, limit: 3).map { shaped($0.text) }
+        let guesses = swipes.guesses(for: path, after: previous, own: ownWords(in: before), limit: 3).map { shaped($0.text) }
         guard isFinal else {
             suggestions = guesses.map { Suggestion(text: $0) }
             return TextEdit()
@@ -206,6 +208,20 @@ final class TypingEngine: Typing {
         let written = (joins ? "" : " ") + first + " "
         last = .word(written: written, isSwipe: true, others: Array(guesses.dropFirst()))
         return TextEdit(insert: written)
+    }
+
+    /// A name typed once in this text can be swiped from then on. Nothing outlives the text.
+    private func ownWords(in before: String) -> OwnWords {
+        if let ownHere, ownHere.text == before { return ownHere.words }
+        var found = own
+        // The word at the end may not be finished.
+        let line = before.suffix(1000), end = TypingContext(before: before).word.count
+        for word in line.dropLast(end).split(whereSeparator: { !$0.isLetter && !TypingContext.isApostrophe($0) }) {
+            let word = word.trimmingCharacters(in: CharacterSet(charactersIn: "’'"))
+            if word.count > 2, words?.word(word) == nil { found.add(word, share: -5) }
+        }
+        ownHere = (before, found)
+        return found
     }
 
     /// The capitals shift asks for.
@@ -371,6 +387,7 @@ final class TypingEngine: Typing {
         let latest = spelling?.names ?? []
         guard own.all.isEmpty || latest != names else { return }
         names = latest
+        ownHere = nil
         own = OwnWords()
         for term in terms { term.term.split(separator: " ").forEach { addOwn(String($0), share: -4.3) } }
         for name in latest { name.split(separator: " ").forEach { addOwn(String($0), share: -5) } }
