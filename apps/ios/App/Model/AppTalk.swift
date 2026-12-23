@@ -236,11 +236,8 @@ final class AppTalk {
                 saveWords()
                 switch patience.judge(words: session.words.text, at: session.seconds) {
                 case .goOn: continue
-                case .finish: return session.stop()
-                case .nothingHeard:
-                    session.cancel()
-                    problem = .silent
-                    return
+                // Words may still be on their way. `finished` says so when there are none.
+                case .finish, .nothingHeard: return session.stop()
                 }
             }
         }

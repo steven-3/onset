@@ -403,7 +403,7 @@ group = "ui"
 title = "Error and notice messages"
 mac = { status = "done", note = "", checked = "unchecked" }
 windows = { status = "partial", note = "shown in the bar. Shortcut failure and second-launch hint covered", checked = "Presenter tests" }
-ios = { status = "partial", note = "in the bar and in the app, each with what to do next", checked = "Tests on the Mac: `BarModelTests.swift`, `TalkTests.swift`" }
+ios = { status = "partial", note = "in the bar and in the app, each with what to do next. After 8 seconds without a word Onset stops, and says \"Nothing heard\" only when the last sound has no words either", checked = "Tests on the Mac: `BarModelTests.swift`, `TalkTests.swift`" }
 
 # --- Running the app ---
 

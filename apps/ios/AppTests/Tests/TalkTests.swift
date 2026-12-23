@@ -144,10 +144,21 @@ struct TalkTests {
     }
 
     @Test func silenceClosesTheMicrophone() async {
+        session.final = DictationResult(heard: "", text: "", mode: "clean", seconds: 8)
         talk.start()
         session.seconds = 8
         #expect(await until { talk.problem == .silent })
         #expect(!session.isActive)
+    }
+
+    /// They talked at the last moment, or the recognizer was slow to load.
+    @Test func wordsThatShowOnlyAfterEightSecondsAreKept() async {
+        session.final = DictationResult(heard: "see you", text: "clean:see you", mode: "clean", seconds: 8)
+        talk.start()
+        session.seconds = 8
+        #expect(await until { !session.isActive })
+        #expect(talk.outcome?.shown == "clean:see you" && talk.problem == nil)
+        #expect(clipboard.text == "clean:see you")
     }
 
     @Test func aLongPauseAfterWordsFinishesTheDictation() async {
