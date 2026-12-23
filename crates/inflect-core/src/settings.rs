@@ -486,7 +486,10 @@ pub struct Settings {
     pub llm_timeout_ms: u32,
     pub sounds: bool,
     pub launch_at_login: bool,
-    pub learn_from_corrections: bool,
+    /// The user corrects a name in the text field, and Onset writes it that way from then on.
+    /// Files written before it worked have a `learn_from_corrections` that did nothing and was
+    /// always false. It has another name so that they load with it on.
+    pub learn_from_edits: bool,
     /// Writes spoken lists, numbers, formatting commands and spelled-out words the way the
     /// speaker meant them. Every mode but Raw, which the list no longer shows. Off unless the
     /// user turns it on: an independent set of ordinary dictations still came out changed
@@ -523,7 +526,7 @@ impl Default for Settings {
             llm_timeout_ms: DEFAULT_LLM_TIMEOUT_MS,
             sounds: true,
             launch_at_login: false,
-            learn_from_corrections: false,
+            learn_from_edits: true,
             smart_formatting: false,
             app_styles: AppStyles::default(),
             live_words: false,

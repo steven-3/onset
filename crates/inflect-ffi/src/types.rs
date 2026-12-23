@@ -1,13 +1,13 @@
 use inflect_core::{
     Activation, AppContext, AppStyles, AppliedStyle, AudioDevice, AudioLevel, BuildChannel,
     BuildInfo, DownloadPhase, DownloadProgress, EngineStatus, HistoryEntry, HistoryId,
-    HistoryPolicy, HistoryStatus, HotkeyBinding, InflectError, InstalledModel, Mode, ModeId,
-    ModeKind, ModelBenchmarks, ModelCapabilities, ModelId, ModelKind, ModelSource, ModelSpec,
-    Modifier, NotPastedReason, PasteBehavior, PermissionKind, PermissionState, PolishBackend,
-    ProviderConfig, ProviderId, ProviderKind, ProviderPreset, ProviderProtocol, RecordingTrigger,
-    SecretRef, SettingChoice, SettingDescriptor, SettingGroup, SettingKind, SettingListSource,
-    SettingPlatform, SettingValue, Settings, Style, StyleChoice, StyleRule, Timings, UpdateChannel,
-    UpdateSettings, VocabEntry, VocabId, VocabSource, WarmPolicy, copy,
+    HistoryPolicy, HistoryStatus, HotkeyBinding, InflectError, InstalledModel, LearnedWord, Mode,
+    ModeId, ModeKind, ModelBenchmarks, ModelCapabilities, ModelId, ModelKind, ModelSource,
+    ModelSpec, Modifier, NotPastedReason, PasteBehavior, PermissionKind, PermissionState,
+    PolishBackend, ProviderConfig, ProviderId, ProviderKind, ProviderPreset, ProviderProtocol,
+    RecordingTrigger, SecretRef, SettingChoice, SettingDescriptor, SettingGroup, SettingKind,
+    SettingListSource, SettingPlatform, SettingValue, Settings, Style, StyleChoice, StyleRule,
+    Timings, UpdateChannel, UpdateSettings, VocabEntry, VocabId, VocabSource, WarmPolicy, copy,
 };
 use inflect_engine::{
     ClassificationConfidence, ClassificationKind, ConnectionVerdict, DiskUsage, GgufInspection,
@@ -755,6 +755,38 @@ impl From<AppliedStyle> for FfiAppliedStyle {
     }
 }
 
+/// What Onset learned from a correction in the text field, and what Undo takes back.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiLearnedWord {
+    pub entry_id: String,
+    pub term: String,
+    pub heard: String,
+    /// The word is new in Vocabulary. Otherwise only `heard` was added to it.
+    pub created: bool,
+}
+
+impl From<LearnedWord> for FfiLearnedWord {
+    fn from(value: LearnedWord) -> Self {
+        Self {
+            entry_id: value.entry_id.0,
+            term: value.term,
+            heard: value.heard,
+            created: value.created,
+        }
+    }
+}
+
+impl From<FfiLearnedWord> for LearnedWord {
+    fn from(value: FfiLearnedWord) -> Self {
+        Self {
+            entry_id: VocabId::new(value.entry_id),
+            term: value.term,
+            heard: value.heard,
+            created: value.created,
+        }
+    }
+}
+
 /// Sent once per dictation while app styles are on, shortly after the key goes down.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiStyleChoice {
@@ -1004,7 +1036,7 @@ pub struct FfiSettings {
     pub llm_timeout_ms: u32,
     pub sounds: bool,
     pub launch_at_login: bool,
-    pub learn_from_corrections: bool,
+    pub learn_from_edits: bool,
     pub smart_formatting: bool,
     pub app_styles: FfiAppStyles,
     pub live_words: bool,
@@ -1027,7 +1059,7 @@ impl From<Settings> for FfiSettings {
             llm_timeout_ms: value.llm_timeout_ms,
             sounds: value.sounds,
             launch_at_login: value.launch_at_login,
-            learn_from_corrections: value.learn_from_corrections,
+            learn_from_edits: value.learn_from_edits,
             smart_formatting: value.smart_formatting,
             app_styles: value.app_styles.into(),
             live_words: value.live_words,
@@ -1052,7 +1084,7 @@ impl From<FfiSettings> for Settings {
             llm_timeout_ms: value.llm_timeout_ms,
             sounds: value.sounds,
             launch_at_login: value.launch_at_login,
-            learn_from_corrections: value.learn_from_corrections,
+            learn_from_edits: value.learn_from_edits,
             smart_formatting: value.smart_formatting,
             app_styles: value.app_styles.into(),
             live_words: value.live_words,
@@ -1117,6 +1149,7 @@ impl From<FfiVocabEntry> for VocabEntry {
             source: value.source.into(),
             enabled: value.enabled,
             hits: value.hits,
+            // The engine keeps its own (`update_vocab`).
             in_names: Vec::new(),
         }
     }
@@ -1948,6 +1981,8 @@ pub struct FfiSharedCopy {
     pub history_off: String,
     pub history_empty_paste: String,
     pub history_empty_copy: String,
+    pub undo: String,
+    pub learn_needs_history: String,
     pub language_model_offer: String,
     pub language_model_needed: String,
     pub language_model_without: String,

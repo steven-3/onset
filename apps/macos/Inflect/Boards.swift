@@ -15,7 +15,7 @@ extension SnapshotRenderer {
                 try write(to: folder, name: "v3-" + name, size: size, scheme: .dark) { view }
             }
         }
-        func menu() -> some View { MenuPopover(open: { _ in }, setup: {}, demo: {}, correct: {}) }
+        func menu() -> some View { MenuPopover(open: { _ in }, setup: {}, demo: {}) }
         try board("popover", 440, 526, store: normal) { menu() }
         try board("popover-fresh", 440, 394, store: fixtures.store(.noModel)) { menu() }
         try board("popover-permission", 440, 414, store: fixtures.store(.microphone)) { menu() }
@@ -31,14 +31,8 @@ extension SnapshotRenderer {
         try board("recording", 1140, 872, store: normal) {
             StripExamples(store: normal, sample: fixtures.sample, annotated: true)
         }
-        if let entry = normal.history.first, let word = normal.vocabulary.first(where: { $0.term == "SwiftUI" }),
-           let heard = word.heardAs.first {
-            try board("correction", 478, 342, store: normal) {
-                VStack(spacing: Space.section) {
-                    CorrectionView(state: .correction(entry.id, heard: heard, replacement: word.term))
-                    CorrectionView(state: .remembered(word.term))
-                }
-            }
+        if let word = normal.vocabulary.first(where: { $0.term == "SwiftUI" }) {
+            try board("remembered", 478, 160, store: normal) { RememberedView(term: word.term) }
         }
         if let model = normal.catalog.first(where: { $0.kind == .speech && $0.id != normal.activeModel?.id }) {
             normal.engine.observer?(.downloadProgress(DownloadProgress(modelId: model.id,
@@ -112,7 +106,8 @@ struct StripExamples: View {
             }.padding(.horizontal, Space.group).offset(y: -Space.inset)
         } else {
             let states = examples.map(\.1) + [.working(CoreCopy.statusRewriting), .working(CoreCopy.statusInserting), .working(CoreCopy.statusCopying),
-                .permission(.accessibility), .permission(.inputMonitoring), .error(Scenario.engineError), .inserted(.app(nil))]
+                .permission(.accessibility), .permission(.inputMonitoring), .error(Scenario.engineError), .inserted(.app(nil)),
+                .learned(LearnedWord(entryId: "", term: "Kaitlyn", heard: "Katelyn", created: true))]
             HStack(alignment: .top, spacing: Space.page) {
                 ForEach(0..<2, id: \.self) { column in
                     VStack(spacing: Space.menu) {

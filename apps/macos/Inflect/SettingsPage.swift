@@ -180,6 +180,10 @@ struct SettingsPage: View {
             SettingToggle("smart_formatting", store.binding(\.smartFormatting))
             Rule()
             SettingToggle("live_words", store.binding(\.liveWords))
+            Rule()
+            SettingToggle("learn_from_edits", help: store.settings.history.enabled ? nil : CoreCopy.learnNeedsHistory,
+                          store.binding(\.learnFromEdits))
+                .disabled(!store.settings.history.enabled || !store.settings.paste.pasteAtCursor)
         }
         CardGroup(SettingMeta.groupLabel("paste.paste_at_cursor")) {
             SettingItem("paste.paste_at_cursor", plain: true) {
@@ -242,7 +246,7 @@ struct SettingsPage: View {
             ForEach(store.engine.isDemo ? [.microphone, .accessibility] : PermissionKind.allCases, id: \.self) { kind in
                 if kind != .microphone { Rule() }
                 SettingRow(kind.rawValue, help: kind == .microphone ? "Lets Onset hear you while you dictate." :
-                        kind == .accessibility ? "Lets Onset insert text into the active app." : "Allows shortcuts without Accessibility.") {
+                        kind == .accessibility ? "Lets Onset insert text into the active app, and see there how you spell a name." : "Allows shortcuts without Accessibility.") {
                     if store.permissions[kind] == .granted {
                         let open = "Open \(kind.rawValue) in System Settings"
                         Button(open, systemImage: "arrow.up.forward.square") { store.perform { try $0.openSettings(kind) } }

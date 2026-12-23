@@ -553,6 +553,50 @@ fn vocab_store_roundtrip_unknown_fields_and_corrupt_json() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn a_learned_word_that_was_undone_stays_known_when_the_vocabulary_is_saved_again() {
+    let dir = temp_dir("vocab-undone");
+    let store = VocabStore::new(dir.join("vocab.json"));
+    let entry = VocabEntry {
+        id: VocabId::new("v1"),
+        term: "Marc".to_owned(),
+        heard_as: vec!["Mark".to_owned()],
+        source: VocabSource::Learned,
+        enabled: true,
+        hits: 0,
+        in_names: vec!["Mark".to_owned()],
+    };
+    store.save(std::slice::from_ref(&entry)).unwrap();
+    assert_eq!(store.undone("Mark", "Marc"), 0);
+    assert_eq!(store.list().unwrap(), std::slice::from_ref(&entry));
+
+    store.save_undone(&[], "Mark", "Marc").unwrap();
+    store.save(&[entry]).unwrap();
+    store.save_undone(&[], "Mark", "Marc").unwrap();
+    assert_eq!(store.undone("Mark", "Marc"), 2);
+    assert_eq!(store.undone("Katelyn", "Kaitlyn"), 0);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Earlier versions stored `learn_from_corrections`, off for everybody, and did nothing with it.
+#[test]
+fn the_switch_nobody_could_see_does_not_turn_learning_off() {
+    let dir = temp_dir("learn-setting");
+    let path = dir.join("settings.json");
+    let store = SettingsStore::new(&path);
+    fs::write(
+        &path,
+        r#"{"schema_version": 1, "learn_from_corrections": false}"#,
+    )
+    .unwrap();
+    let mut settings = store.load().unwrap();
+    assert!(settings.learn_from_edits);
+    settings.learn_from_edits = false;
+    store.save(&settings).unwrap();
+    assert!(!store.load().unwrap().learn_from_edits);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

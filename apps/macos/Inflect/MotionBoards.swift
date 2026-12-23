@@ -71,6 +71,7 @@ extension SnapshotRenderer {
             ("Rewriting", .init(.working(CoreCopy.statusRewriting))),
             ("Inserted", .init(.inserted(.app("Notes")))),
             ("Clipboard", .init(.inserted(.clipboard))),
+            ("Learned", .init(.learned(LearnedWord(entryId: "", term: "Kaitlyn", heard: "Katelyn", created: true)))),
             ("Error", .init(.error("Microphone disconnected. Select another device."))),
             ("Permission", .init(.permission(.microphone))),
             ("Model", .init(.noModel)),
@@ -115,12 +116,13 @@ extension SnapshotRenderer {
         let full = Frame.settled(.init(state: listening, words: sentence))
         let working = Frame.settled(.init(state: .working(CoreCopy.statusRewriting)))
         let done = Frame.settled(.init(state: .inserted(.app("Notes"))))
+        let learned = Frame.settled(.init(state: .learned(LearnedWord(entryId: "", term: "Kaitlyn", heard: "Katelyn", created: true))))
         for (name, start, end) in [("opening", Frame.opening(.init(state: listening)), listen), ("cancel", listen, cancel),
                                    ("locking", listen, .settled(.init(state: locked))), ("words", listen, phrase),
                                    ("widen", phrase, wide), ("fill", wide, full),
                                    ("locking-words", full, .settled(.init(state: locked, words: sentence))),
                                    ("settling-words", full, .settled(.init(state: .working(CoreCopy.statusRewriting), words: sentence))),
-                                   ("settling", listen, working), ("done", working, done), ("closing", done, done.closed())] {
+                                   ("settling", listen, working), ("done", working, done), ("learned", done, learned), ("closing", done, done.closed())] {
             try write(to: directory, name: "motion-" + name, size: CGSize(width: 720, height: 816), scheme: .light) {
                 VStack(spacing: 0) {
                     ForEach([0, 30, 60, 100, 145, 190], id: \.self) { ms in
@@ -132,7 +134,7 @@ extension SnapshotRenderer {
                 }.font(Type.label).foregroundStyle(Onset.text).background(Onset.canvas)
             }
         }
-        let menu = MenuPopover(open: { _ in }, setup: {}, demo: {}, correct: {})
+        let menu = MenuPopover(open: { _ in }, setup: {}, demo: {})
         let store = Store(MockEngineClient())
         let samples = [0, 30, 60, 100, 145, 180]
         try writePair(to: directory, name: "popover", size: CGSize(width: 1248, height: 1200)) {

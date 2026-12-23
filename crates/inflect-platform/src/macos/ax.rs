@@ -263,7 +263,7 @@ fn copy_parameterized_value(
     Some(unsafe { CFRetained::from_raw(non_null) })
 }
 
-fn copy_parameterized_string(
+pub(super) fn copy_parameterized_string(
     element: &AXUIElement,
     attr: &str,
     parameter: &CFType,

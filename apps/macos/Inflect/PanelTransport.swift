@@ -96,6 +96,11 @@ extension FfiRecordingTrigger: BindingRecord, @retroactive Codable {
     nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiRecordingTrigger.write }
 }
 
+extension FfiLearnedWord: BindingRecord, @retroactive Codable {
+    nonisolated static var readValue: (inout (data: Data, offset: Int)) throws -> Self { FfiConverterTypeFfiLearnedWord.read }
+    nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiLearnedWord.write }
+}
+
 extension FfiStyleChoice: BindingRecord, @retroactive Codable {
     nonisolated static var readValue: (inout (data: Data, offset: Int)) throws -> Self { FfiConverterTypeFfiStyleChoice.read }
     nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiStyleChoice.write }

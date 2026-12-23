@@ -4,6 +4,7 @@ mod failure;
 mod field;
 mod history;
 mod kept;
+mod learning;
 mod management;
 mod messages;
 mod pipeline;
@@ -193,6 +194,7 @@ pub(crate) fn spawn_runtime(
                     }
                     ObserverEvent::DictationSaved(entry) => observer.on_dictation_saved(entry),
                     ObserverEvent::StyleChosen(choice) => observer.on_style_chosen(choice),
+                    ObserverEvent::WordLearned(word) => observer.on_word_learned(word),
                     ObserverEvent::DownloadProgress(progress) => {
                         observer.on_download_progress(progress)
                     }
@@ -268,6 +270,7 @@ pub(crate) fn spawn_runtime(
         active_downloads: HashMap::new(),
         vocab_entries,
         vocab_matcher,
+        learning: learning::Learning::default(),
         settings_store,
         history,
         vocab_store,
@@ -348,6 +351,8 @@ struct EngineActor {
     active_downloads: HashMap<ModelId, DownloadCancel>,
     vocab_entries: Vec<VocabEntry>,
     vocab_matcher: Arc<VocabMatcher>,
+    /// Corrections the user makes in the text field after a paste.
+    learning: learning::Learning,
     settings_store: SettingsStore,
     history: history::HistoryWorker,
     vocab_store: VocabStore,
@@ -475,6 +480,7 @@ impl EngineActor {
                 .emit(LogEvent::HotkeyTapStopped { at_ms: epoch_ms() });
         }
         self.hotkey.set_tap_hooks(HotkeyTapHooks::default());
+        self.learning.stop();
         self.cancel_active_session_internal();
         self.pending_transcribe = None;
         self.cancel_rewriting();
@@ -626,6 +632,10 @@ impl EngineActor {
                 reply,
             } => {
                 let _ = reply.send(self.learn_from_correction(&final_text, &edited_text));
+            }
+            EngineMsg::CorrectionNoticed(correction) => self.correction_noticed(correction),
+            EngineMsg::UndoLearned { word, reply } => {
+                let _ = reply.send(self.undo_learned(&word));
             }
             EngineMsg::QueryHistory { query, reply } => {
                 self.history.send(HistoryCmd::Query { query, reply });
@@ -877,6 +887,7 @@ impl EngineActor {
                 session,
                 result,
                 delivery,
+                pasted,
                 app,
                 set_aside,
                 fallback_error,
@@ -891,6 +902,10 @@ impl EngineActor {
                 {
                     self.apply_session_event(SessionEvent::Restyled { session, text });
                 }
+                let watched = pasted
+                    .filter(|_| self.may_learn_from(session))
+                    .zip(app.clone())
+                    .filter(|(_, app)| !app.is_secure_field);
                 if let Some(meta) = self.active_meta.as_mut()
                     && meta.session == session
                 {
@@ -916,6 +931,9 @@ impl EngineActor {
                             error,
                         });
                     }
+                }
+                if let Some((pasted, app)) = watched {
+                    self.watch_pasted(app, pasted);
                 }
             }
             EngineMsg::DownloadProgressUpdate { progress } => {
@@ -1182,10 +1200,12 @@ impl EngineActor {
             self.kept.dictation_ended();
             self.ensure_model_for_kept();
             self.rearm_idle_unload();
+            self.learn_what_waits();
         } else {
             // After the capture started: the microphone does not wait for this.
             if was_idle {
                 self.kept.dictation_started();
+                self.learning.finish();
                 if let Some(session) = self.session.session_id() {
                     self.look_at_app(session);
                 }

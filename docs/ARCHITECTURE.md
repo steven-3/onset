@@ -284,6 +284,33 @@ A dictation that fails before its words are known goes the same way (`runtime/fa
 
 A cancelled dictation is never pasted and never touches the clipboard. One without words is not saved. With History off nothing is kept and nothing is transcribed.
 
+## Learning from corrections
+
+When a dictation was pasted and the user then corrects a name in it, Onset takes over the spelling (`Settings::learn_from_edits`, on by default). Four parts do it, and only the first knows a platform:
+
+| Part | Where | What it does |
+|---|---|---|
+| Read the field | `FrontApp::pasted_field` and `PastedField` in `inflect-core/src/ports.rs`; on the Mac `inflect-platform/src/macos/pasted_field.rs` | Reads a range of the field, waits for news from it, and says when the user has left it |
+| Follow the insertion | `inflect-text/src/learn/watch.rs` | Finds the pasted words again by themselves and the words around them, and says which change is finished |
+| Judge the change | `learn/judge.rs`, `sound.rs`, `ordinary.rs` | Says whether it is another spelling of one name or term |
+| Teach | `learn/teach.rs` and `inflect-engine/src/runtime/learning.rs` | Puts the pair into the vocabulary, tells the observer (`on_word_learned`), and takes it out again (`Engine::undo_learned`) |
+
+**When it looks.** `DeliverDone` starts a thread (`inflect-learn`) for the field that has just taken the paste. On the Mac the thread asks the app to tell about changes (`AXObserver`: text, cursor, focus, the app leaving the front) and sleeps until it does. An app that does not tell is looked at once a second, and one that has told before every three seconds in case it misses one. After 60 seconds, or once the user leaves the app, it is over. An app that tells of every move of the cursor is looked at again no sooner than 30 ms after the last look.
+
+**The dictation path waits for none of it.** The next key press sets one atomic value. The thread sees it within 250 ms, looks one last time, and ends. Each read has 150 ms in total, so an app that hangs holds up that thread and nothing else. A correction that comes in while the next dictation runs changes the matcher in memory at once, so that dictation already has the name; the file is written and the user told when the engine is idle again.
+
+**When a change is finished.** The cursor has left the word, or the word stayed the same for 3 seconds, or the field is lost after the word was seen whole. Each change is judged by itself. When more than half of the insertion changed, or its words cannot be found again, nothing is learned.
+
+**What counts.** The rules say no unless the change can only be a spelling. Never: another number, a function word, a calendar word, a short form ("don't"), a plural or another ending, capitals or punctuation alone on an ordinary word, a rewritten sentence, a German text (every noun has a capital there). A name replaces a name only when the two sound alike: the same consonants, the same first and last vowel, the same length of the vowel ("Jake" is not "Jack"), and not one of the pairs that are two people ("Daniel" and "Danielle", "Kristen" and "Kirsten"). Two people whose names sound alike cannot be told from two spellings of one; Undo is for that. `teach` then applies the changed vocabulary to the very sentence, and learns nothing unless Onset would now write it as the user did.
+
+**Ordinary words.** "Mark" corrected to "Marc" must not turn "mark the date" into "Marc the date". There were three ways: do not learn it, ask, or replace the word only where the text shows a name. Onset does the last. `VocabEntry::in_names` lists what an entry holds that is an ordinary word too (`data/ordinary_words.txt`), and the matcher replaces it only after "ask", "tell", "met" or a greeting, with a capital in the middle of a sentence, or at its start before what a person does ("Mark said", "Mark is coming", "Mark, can you"). When the corrected sentence itself shows none of that, nothing is learned. Asking was the other candidate. It would put a question on the screen for every such name, and an answer of yes would still need these rules. A mistake of the rules leaves the name as the recognizer wrote it, which is what the user had before. Function words ("will", "may") are never learned for a name. A word the user types into Vocabulary by hand is replaced everywhere, as before. `Engine::update_vocab` keeps `in_names`, which the apps do not show.
+
+**Undo.** It takes out what was added and nothing else: the entry when it was new and nobody added to it since, otherwise the one spelling. `vocab.json` keeps how often a pair was undone (`undone`). The same correction made again is learned once more, and after a second Undo never.
+
+**Privacy.** The field is not asked for at all when the setting is off, History saves nothing, the words went to the clipboard, or a password field was part of the dictation. Text that was read is only in the thread's memory. `FieldText` prints its length and never its text, the log has no line about it, and the thread hands over only the pair and the dictated text it stands in. The Mac never reads a field after its app has left the front.
+
+`inflect-text/tests/noticed_corrections.rs` and its table `tests/data/edits.txt` hold the invented edits. `inflect-platform/tests/macos_pasted_field.rs` reads real AppKit fields.
+
 ## Apple Swift package
 
 `scripts/build-apple.sh` builds `libinflect_ffi.a` for `aarch64-apple-darwin`, runs UniFFI's Swift bindgen (`uniffi-bindgen-swift`) to emit `InflectCore.swift`, headers, and `module.modulemap`, and packages `InflectCoreFFI.xcframework` into the local Swift package at `apps/macos/InflectCore/`. Generated binaries and bindings stay gitignored.

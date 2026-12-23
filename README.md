@@ -13,7 +13,7 @@ The core is Rust. The app is a thin SwiftUI and AppKit shell over it. See [docs/
 - Four built-in modes and custom ones. Casual writes the way people text: fillers out, no full stops or commas between words, and lower case at the start of a sentence. Clean removes fillers, stutters and false starts with rules, and catches more of them when a local language model is installed. Professional rewrites with a language model. Prompt turns a spoken request into a direct instruction for an AI assistant.
 - **Write for the app** is on by default. Mail uses Professional, messages and team chat use Casual, and terminals, code editors and AI assistants like T3 Code use Prompt. Change a rule or turn it off in **Modes > App styles**. Other apps use the mode you pick in the menu bar.
 - Smart formatting, off until you turn it on in Settings. It works in every mode. A list you speak becomes a numbered list, spoken numbers, dates and times become digits where that reads better, "quote … unquote" or "in quotes" puts quotation marks around the words, and a word followed by its spelling ("Kaitlyn, K A I T L Y N") is written as spelled. Speech that only talks about these things is left alone. It applies to English.
-- A personal vocabulary that fixes names the recognizer mishears, and learning a spelling from a correction.
+- A personal vocabulary that fixes names the recognizer mishears. Correct the spelling of a name right after Onset types it, and Onset spells it your way from then on. It says "Learned Kaitlyn", with Undo. "Fix a word" in History does the same for an older dictation.
 - History with timings for each dictation.
 - A local language model for Professional, or a remote provider you configure.
 - A headless CLI, `inflect`, for transcription, model management and benchmarks.
@@ -60,6 +60,17 @@ Everything is under `~/Library/Application Support/Onset`: `settings.json`, `voc
 When you test or benchmark with clipboard-only delivery (`--no-paste`), set `INFLECT_PASTEBOARD` to any name and the text goes to a private pasteboard of that name instead of your clipboard. The test suite and the benchmark harness already do this.
 
 History holds the text of your dictations until you delete it or the retention setting removes it.
+
+## What Onset reads in other apps
+
+The name of the app in front and the title of its window, to choose a style for it. Beyond that Onset looks only at the text field you dictate into:
+
+- While you dictate, the character or two before the cursor, to know whether a space is needed, and whether the field is a password field.
+- For about a minute after it types your words, those words and up to about 100 characters on either side, to see whether you correct the spelling of a name. It stops when you leave the app, and takes one last look when you go to another field of the same app or start the next dictation.
+
+What it reads there stays in memory and is gone after that minute. It is never written to a file, to History or to the log, and never sent anywhere. All that is kept is the pair it learned, such as "Katelyn" and "Kaitlyn", in `vocab.json`. After Undo that pair stays in the same file, so that Onset does not learn it over and over.
+
+A password field is never read. After a dictation Onset does not look at the field at all when **Learn from your corrections** is off in **Settings > General**, or when dictations are not saved (**Settings > Privacy**).
 
 ## What leaves your Mac
 
