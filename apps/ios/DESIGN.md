@@ -188,6 +188,13 @@ Secure fields: iOS shows its own keyboard. Not for a password that is shown, a o
 
 **Order when Dictate is touched:** live app session, then in-place capture, then `cannotRecord`. Load the capture page when the keyboard appears; open the microphone only on touch.
 
+**The start is instant.** The user waits for the microphone alone, so nothing else may stand before it:
+- The page is there before the tap. It outlives its keyboard by up to five minutes, because some apps open and close the keyboard with every comment (`KeptMicrophone`). When iOS ends its process, a new one is loaded at once, and when that happens while the microphone opens, the new page is asked without a second tap.
+- A memory warning takes the emoji and the swipe model (2 MB, read again at the next swipe), and never the page on screen: it lives in WebKit's process, and letting go of it gave the keyboard under 1 MB back on a Mac.
+- The microphone and the recognizer start together. The recognizer keeps the sound that comes before it is ready. The language model for rewriting loads after the first sound.
+- From the second dictation on the page asks for the iPhone's own microphone, unless a wired headset is in. WebKit would take the one of a Bluetooth headset, and changing a headset to its call profile takes a second or more. A page may not ask for a certain microphone before it has had one.
+- How each start went is in Settings, About Onset, Dictation starts (`StartNote`): the last 20, with the seconds after the tap for each step.
+
 ## 8. Live words in the field
 
 1. At start keep `documentContextBeforeInput`, `documentContextAfterInput`, `selectedText`, `documentIdentifier`.
@@ -250,7 +257,7 @@ Opened from History, as the app has no place for a fifth tab. No symbols in fron
   - **Speech**: language, its download, "Rewrite with Apple Intelligence" where available, for Professional and Prompt.
   - Smart formatting.
 - **History**: Save history. Keep dictations for. Foot: "Your history is stored on this iPhone."
-- **About Onset**: version, privacy, the page that compares the keyboard with Apple's (12), credits, and the licenses, read from `LICENSE` and `THIRD_PARTY.md`: a card for each heading, a row for each line of a table.
+- **About Onset**: version, privacy, the page that compares the keyboard with Apple's (12), Dictation starts (how fast the last 20 in the keyboard began, with Copy), credits, and the licenses, read from `LICENSE` and `THIRD_PARTY.md`: a card for each heading, a row for each line of a table.
 
 Labels and help come from `settings_schema.rs`; add an `Ios` platform and tag settings one by one. Hide the shortcut, paste, launch and update settings.
 
@@ -405,7 +412,7 @@ SF Symbols: `mic.fill`, `mic.slash`, `xmark`, `checkmark`, `arrow.uturn.backward
 
 ## 16. Settle on a device first
 
-1. Does in-place capture work with the real speech model, inside the memory limit, on iOS 26 and 27? How long from touch to first sound? Over 300 ms, consider keeping the last start warm.
+1. Does in-place capture work with the real speech model, inside the memory limit, on iOS 26 and 27? How long from touch to first sound, also beside an app that plays a video, and with a Bluetooth headset? Dictation starts in About Onset has the answer. Does the page live through a minute in which the keyboard is hidden?
 2. Glass in the extension: does it render, what does it cost, does the dark capsule cover the glass to its edge?
 3. The keys beside Apple’s on the phone itself: rows, letters, popover, and taps between two keys. The 17 pt strip. The numbers of "Compare with Apple's keyboard", and whether the clicks stop with keyboard sounds off in Settings.
 4. Height animation in Messages, Mail, Notes, Safari and WhatsApp. Use the instant change where it jumps.

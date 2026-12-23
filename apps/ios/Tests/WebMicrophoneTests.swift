@@ -222,6 +222,97 @@ struct WebMicrophoneTests {
         await microphone.stop()
     }
 
+    /// iOS ends the page beside a heavy app, for real here.
+    @Test func aPageThatEndsWhileIdleIsThereAgainBeforeTheNextTap() async throws {
+        let microphone = WebMicrophone()
+        microphone.pretendInEveryPage()
+        window.contentView?.addSubview(microphone.view)
+        try await microphone.prepare()
+        try microphone.endPage()
+        await until { microphone.endings == 1 && microphone.isReady }
+        #expect(microphone.isReady)
+        #expect(try await listen(microphone.start()).count == 8)
+        #expect(microphone.opening.page == .ready)
+        await microphone.stop()
+    }
+
+    /// Or the phone would do nothing but load pages.
+    @Test func aPageThatKeepsEndingGetsARest() async throws {
+        let microphone = WebMicrophone()
+        window.contentView?.addSubview(microphone.view)
+        try await microphone.prepare()
+        try microphone.endPage()
+        await until { microphone.endings == 1 && microphone.isReady }
+        try microphone.endPage()
+        await until { microphone.endings == 2 }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!microphone.isReady)
+        await until { microphone.isReady }
+        #expect(microphone.isReady)
+    }
+
+    @Test func aTapWhileThePageLoadsWaitsForIt() async throws {
+        let microphone = WebMicrophone()
+        microphone.pretendInEveryPage()
+        window.contentView?.addSubview(microphone.view)
+        async let loading: Void = microphone.prepare()
+        await Task.yield()
+        #expect(try await listen(microphone.start()).count == 8)
+        #expect(microphone.opening.page == .loading)
+        await microphone.stop()
+        try await loading
+    }
+
+    /// The user tapped once, and that is enough.
+    @Test func aPageThatEndsWhileTheMicrophoneOpensIsAskedAgain() async throws {
+        let microphone = WebMicrophone()
+        microphone.pretendInEveryPage(asking: "await new Promise(done => setTimeout(done, 300))")
+        window.contentView?.addSubview(microphone.view)
+        try await microphone.prepare()
+        async let stream = microphone.start()
+        try await Task.sleep(for: .milliseconds(100))
+        try microphone.endPage()
+        #expect(try await listen(stream).count == 8)
+        #expect(microphone.endings == 1)
+        await microphone.stop()
+    }
+
+    @Test func aStartSaysHowLongEachStepTook() async throws {
+        let microphone = try await microphone(asking: "await new Promise(done => setTimeout(done, 200))")
+        _ = try await microphone.start()
+        await microphone.stop()
+        let opening = microphone.opening
+        let (page, outlet) = try (#require(opening.pageReady), #require(opening.outlet))
+        #expect(opening.page == .ready && page < .milliseconds(100) && outlet >= page)
+        #expect(try #require(opening.microphone) >= .milliseconds(200))
+        #expect(opening.isOwn == false)
+    }
+
+    /// Changing a Bluetooth headset to its call profile takes a second.
+    @Test func fromTheSecondDictationOnTheIPhonesOwnMicrophoneIsAskedFor() async throws {
+        let microphone = try await microphone()
+        try await microphone.run("""
+            navigator.mediaDevices.enumerateDevices = async () => [
+              { kind: "audioinput", label: "Headset", deviceId: "a" },
+              { kind: "audioinput", label: "iPhone Mikrofon", deviceId: "b" }]
+            """)
+        _ = try await microphone.start()
+        try await microphone.run("await findOwn()")
+        await microphone.stop()
+        func wanted() async throws -> String? {
+            _ = try await microphone.start()
+            await microphone.stop()
+            return try await microphone.run("return window.wanted.audio.deviceId ?? ''") as? String
+        }
+        #expect(try await wanted() == "b")
+        microphone.prefersOwn = false
+        #expect(try await wanted() == "")
+    }
+
+    private func until(_ condition: () -> Bool) async {
+        for _ in 0..<500 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
     @Test func leavingTheScreenEndsTheRecording() async throws {
         let microphone = try await microphone()
         let stream = try await microphone.start()
@@ -293,7 +384,23 @@ extension WebMicrophone {
     /// Gives the page a microphone that hears a tone. `asking` runs when it is asked for.
     func pretend(hertz: Double = 440, asking: String = "", values: [String: Any] = [:]) async throws {
         try await prepare()
-        try await run("""
+        try await run(Self.madeUp(asking), values.merging(["hertz": hertz]) { $1 })
+    }
+
+    /// The same in every page from now on.
+    func pretendInEveryPage(asking: String = "") {
+        view.configuration.userContentController.addUserScript(WKUserScript(
+            source: "(() => { const hertz = 440\n\(Self.madeUp(asking)) })()",
+            injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+    }
+
+    /// Ends the process of the page, as iOS does when it needs the memory.
+    func endPage() throws {
+        kill(try #require(view.value(forKey: "_webProcessIdentifier") as? Int32), SIGKILL)
+    }
+
+    private static func madeUp(_ asking: String) -> String {
+        """
             window.opened = []
             const getUserMedia = async wanted => {
               window.wanted = wanted
@@ -311,7 +418,7 @@ extension WebMicrophone {
             }
             // WebKit has no devices for a program without a microphone description, such as this one.
             Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia }, configurable: true })
-            """, values.merging(["hertz": hertz]) { $1 })
+        """
     }
 }
 

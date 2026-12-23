@@ -28,7 +28,8 @@ final class KeyboardController: UIInputViewController {
         open: { [weak self] in self?.opener.open($0) },
         feel: { [weak self] in self?.play($0) },
         practiced: { Preferences().note($0) },
-        announce: { UIAccessibility.post(notification: .announcement, argument: $0) }))
+        announce: { UIAccessibility.post(notification: .announcement, argument: $0) },
+        started: { [speech] in speech.note($0) }))
     private lazy var face = UIHostingController(rootView: KeyboardFace(
         model: bar, shape: shape, desk: desk,
         onPull: { [weak self] in self?.pull(up: $0, speed: $1) ?? false },
@@ -133,7 +134,7 @@ final class KeyboardController: UIInputViewController {
         readField()
         typing.fieldChanged()
         // Known already, and better there from the start than popping up.
-        if !hasFullAccess { arrive() }
+        if hasFullAccess { speech.preparePage(in: view) } else { arrive() }
         height.constant = wantedHeight
     }
 
@@ -156,7 +157,9 @@ final class KeyboardController: UIInputViewController {
 
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
-        if !bar.isBusy { speech.release() }
+        // What can be read again in a moment goes. The page that listens stays: see `KeptMicrophone`.
+        speech.runLow()
+        TypingData.bundled?.letGoOfSwipes()
         if desk.place == .away { dropPanel() }
     }
 

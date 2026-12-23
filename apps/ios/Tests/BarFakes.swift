@@ -127,6 +127,7 @@ final class BarBench {
     var feels: [BarFeel] = []
     var opened: [Destination] = []
     var announced: [String] = []
+    var starts: [BarModel.Start] = []
     /// The language model. Nothing: it answers at once.
     var rewrite: ((String) async -> String)?
     private var answer: CheckedContinuation<String, Never>?
@@ -151,7 +152,8 @@ final class BarBench {
             rules: Self.tidy, history: history, drafts: drafts, unclaimed: { [weak self] in self?.unclaimed },
             preferences: preferences, clock: clock, leftovers: leftovers,
             open: { [weak self] in self?.opened.append($0) }, feel: { [weak self] in self?.feels.append($0) },
-            announce: { [weak self] in self?.announced.append($0) }))
+            announce: { [weak self] in self?.announced.append($0) },
+            started: { [weak self] in self?.starts.append($0) }))
     }
     /// iOS makes a new keyboard in the same process.
     func replaceBar() { bar = newBar() }

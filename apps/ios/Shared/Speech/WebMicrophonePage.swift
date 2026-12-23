@@ -101,9 +101,14 @@ nonisolated enum WebMicrophonePage {
     let live = null
     let lastBeat = 0
 
-    // Returns "", or the name of what went wrong.
-    async function openMicrophone(run) {
-      if (!navigator.mediaDevices || !window.AudioWorkletNode) return "Unsupported"
+    // The iPhone's own microphone goes by the name of the device in every language.
+    const isOwn = label => /^(iPhone|iPad)/.test(label)
+
+    // Returns when each part was ready, in milliseconds, or the name of what went wrong. `own` is what
+    // `findOwn` found.
+    async function openMicrophone(run, own) {
+      const began = performance.now(), since = () => performance.now() - began
+      if (!navigator.mediaDevices || !window.AudioWorkletNode) return { problem: "Unsupported" }
       await closeMicrophone()
       const state = { run, tracks: [], over: false }
       live = state
@@ -113,19 +118,23 @@ nonisolated enum WebMicrophonePage {
         // other apps' sound down, and there is no far end to cancel. Apple's recognizer was made
         // for the plain microphone. WebKit ignores the other two and records without gain control
         // either way. `Leveler` makes up for that.
+        // WebKit lets iOS take the microphone of a Bluetooth headset. That changes the headset to its
+        // call profile, which takes a second or more and spoils the sound of the app underneath. Only
+        // a wish: without that microphone any other will do.
         const [stream] = await Promise.all([
           navigator.mediaDevices.getUserMedia({
             audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false,
-                     autoGainControl: false }
+                     autoGainControl: false, ...(own && { deviceId: own }) }
           }).then(stream => {
+            state.microphone = since()
             state.tracks = stream.getTracks()
             // Stop came while the microphone was opening.
             if (state.over) state.tracks.forEach(track => track.stop())
             return stream
           }),
-          prepare(state)
+          prepare(state).then(() => { state.outlet = since() })
         ])
-        if (state.over) return "AbortError"
+        if (state.over) return { problem: "AbortError" }
         for (const track of state.tracks) {
           track.onended = () => end(state)
           track.onmute = () => setTimeout(() => { if (track.muted) end(state) }, 500)
@@ -135,11 +144,22 @@ nonisolated enum WebMicrophonePage {
         await state.context.resume()
         state.context.onstatechange = () => { if (state.context.state !== "running") end(state) }
         state.watch = setInterval(() => checkBeat(state), 250)
-        return ""
+        // Later: now it would hold up the first words.
+        if (!own) setTimeout(() => { if (!state.over) findOwn() }, 1000)
+        return { problem: "", microphone: state.microphone, outlet: state.outlet,
+                 isOwn: isOwn(state.tracks[0]?.label) }
       } catch (error) {
         if (live === state) await closeMicrophone()
-        return error.name || "Error"
+        return { problem: error.name || "Error" }
       }
+    }
+
+    // WebKit names the microphones only to a page that has had one, so the first dictation cannot ask
+    // for a certain one.
+    async function findOwn() {
+      const devices = await navigator.mediaDevices.enumerateDevices?.() ?? []
+      const found = devices.find(device => device.kind === "audioinput" && isOwn(device.label))
+      if (found?.deviceId) native.postMessage({ own: found.deviceId })
     }
 
     // The audio context is made here and not ahead: an idle one already changes the phone's audio

@@ -25,18 +25,19 @@ nonisolated final class SwipeDecoder {
     static let distanceWeight: Float = 2
 
     private let words: WordList
-    private let model: SwipeModel
+    private let model: () -> SwipeModel?
     private let beam: WordBeam
     private var frames = SwipeFrames()
 
-    init(words: WordList, model: SwipeModel) {
+    /// `model` is asked for at each swipe, and held no longer.
+    init(words: WordList, model: @autoclosure @escaping () -> SwipeModel?) {
         self.words = words
         self.model = model
         beam = WordBeam(words: words)
     }
 
     func guesses(for path: [SwipePoint], after previous: WordList.Previous, own: OwnWords, limit: Int) -> [Guess] {
-        guard path.count > 1 else { return [] }
+        guard path.count > 1, let model = model() else { return [] }
         frames.fill(from: path)
         model.read(frames.frames)
         let count = frames.frames.count

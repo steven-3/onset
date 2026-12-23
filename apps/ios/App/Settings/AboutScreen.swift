@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct AboutScreen: View {
-    private var version: String {
+    static var version: String {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? ""
         let build = info?["CFBundleVersion"] as? String ?? ""
@@ -11,8 +11,9 @@ struct AboutScreen: View {
     var body: some View {
         CardList {
             Section {
-                LabeledContent("Version") { Text(version).foregroundStyle(Palette.muted) }
+                LabeledContent("Version") { Text(Self.version).foregroundStyle(Palette.muted) }
                 NavigationLink("Licenses", value: SettingsPage.licenses)
+                NavigationLink("Dictation starts", value: SettingsPage.starts)
             }
             Section {
                 Text("Your speech becomes text on this iPhone. Onset has no account, no ads and no tracking, and never sends what you say or type.")

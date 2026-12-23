@@ -4,11 +4,10 @@ import Speech
 /// Speech to text with Apple's on-device `SpeechAnalyzer`. The model runs in a system service, so
 /// this costs a keyboard extension only a few megabytes.
 ///
-/// `start` returns before the model is loaded. Sound that arrives in the meantime waits here, so
-/// a cold start costs time and never the first words.
+/// `start` returns before the model is loaded. Sound that arrives in the meantime, or while `start`
+/// still looks for the language, waits here, so a cold start costs time and never the first words.
 final class AppleRecognizer: Recognizer {
-    /// The languages when they were last looked up. Asking iOS takes a fifth of a second on a Mac,
-    /// the microphone opens after it, and what is said in between is lost.
+    /// The languages when they were last looked up. Asking iOS takes a fifth of a second on a Mac.
     private static var known: SpeechCatalog?
 
     private let catalog: (Locale) async -> SpeechCatalog
@@ -49,7 +48,10 @@ final class AppleRecognizer: Recognizer {
     }
 
     func start(language: Locale, hints: [String]) async throws -> AsyncThrowingStream<HeardWords, any Error> {
-        guard let found = await catalog(language).model(for: language), found.isInstalled else {
+        let found = await catalog(language).model(for: language)
+        guard !isCancelled else { throw CancellationError() }
+        guard let found, found.isInstalled else {
+            (problem, early) = (.languageUnavailable, [])
             throw ListeningProblem.languageUnavailable
         }
         let (stream, words) = AsyncThrowingStream<HeardWords, any Error>

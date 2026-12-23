@@ -10,6 +10,7 @@ extension SettingsPage {
         case .about: AboutScreen()
         case .licenses: LicensesScreen()
         case .compare: CompareKeyboards()
+        case .starts: StartsScreen()
         }
     }
 }

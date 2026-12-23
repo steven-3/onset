@@ -20,7 +20,7 @@ import Testing
         for (mine, theirs) in zip(frames.frames, check.frames) {
             #expect(abs(mine.x - theirs[0]) < 0.002 && abs(mine.y - theirs[1]) < 0.002 && abs(mine.movement - theirs[2]) < 0.01)
         }
-        let model = Desk.data.swipes
+        let model = try #require(Desk.data.swipes)
         model.read(frames.frames)
         for (row, theirs) in check.chances.enumerated() {
             for (column, chance) in theirs.enumerated() {
