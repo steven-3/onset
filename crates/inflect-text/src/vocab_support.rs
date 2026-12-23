@@ -427,7 +427,9 @@ fn shows_a_name(tokens: &[TokenSpan], arena: &str, start: usize, end: usize) -> 
         }
         let is_noun = start >= 2
             && left_word(tokens, arena, start - 1).is_some_and(|w| BEFORE_A_NOUN.contains(&w));
-        if BEFORE_A_PERSON.contains(&left) && !is_noun {
+        // In "ask frank questions" a small letter and the next word speak for the word.
+        let may_be_a_name = first.capital || next.is_none_or(crate::learn::is_function_word);
+        if BEFORE_A_PERSON.contains(&left) && !is_noun && may_be_a_name {
             return true;
         }
     }
@@ -504,10 +506,11 @@ const PEOPLE_DO: &[&str] = &[
     "wrote",
 ];
 
+/// Not "still" or "not": "Rice is still cooking."
 const PEOPLE_ARE: &[&str] = &[
-    "also", "asked", "asking", "away", "bringing", "calling", "coming", "getting", "going", "here",
-    "joining", "late", "leaving", "looking", "never", "not", "out", "probably", "running", "sick",
-    "still", "taking", "talking", "trying", "waiting", "working",
+    "asked", "asking", "away", "bringing", "calling", "coming", "getting", "going", "here",
+    "joining", "late", "leaving", "looking", "out", "running", "sick", "taking", "talking",
+    "trying", "waiting", "working",
 ];
 
 const SECRET_FOLLOW_NOUNS: &[&str] = &[

@@ -152,3 +152,38 @@ Please review the draft|Please review the draft, thanks|-
 Ask Hugo.|Ask Hugo and Mila.|-
 Ask Hugo and Mila.|Ask Hugo.|-
 Give it to Hugo tonight.|Give it to her tonight.|-
+
+# Two people whose names only look alike.
+Tell Dennis the door is open.|Tell Denise the door is open.|-
+I met Colin at the gym.|I met Colleen at the gym.|-
+Give the box to Justin.|Give the box to Justine.|-
+Send it to Simon today.|Send it to Simone today.|-
+We asked Helen to cook.|We asked Helene to cook.|-
+Lunch with Ellen was fun.|Lunch with Elaine was fun.|-
+Lunch with Allen was fun.|Lunch with Eileen was fun.|-
+I called Louis at noon.|I called Louise at noon.|-
+I called Louis at noon.|I called Lois at noon.|-
+I called Kelly at noon.|I called Kylie at noon.|-
+I called Judy at noon.|I called Jodie at noon.|-
+I called Robbie at noon.|I called Ruby at noon.|-
+I called Robin at noon.|I called Ruben at noon.|-
+I called Ivan at noon.|I called Evan at noon.|-
+I called Elsa at noon.|I called Elisa at noon.|-
+I called Len at noon.|I called Lynn at noon.|-
+I called Oliver at noon.|I called Olivier at noon.|-
+
+# Another language: only a name inside a sentence, never a word of the language.
+Il parle avec Katelyn.|Il parle avec Kaitlyn.|Katelyn>Kaitlyn
+Hablo con Katelyn esta tarde.|Hablo con Kaitlyn esta tarde.|Katelyn>Kaitlyn
+Je pense que ses livres sont ici.|Je pense que ces livres sont ici.|-
+Nous avons mange avec des amis.|Nous avons mangé avec des amis.|-
+Je ne sais pas ou il est.|Je ne sais pas où il est.|-
+C'est la fete chez nous.|C'est la fête chez nous.|-
+Creo que esta en la casa.|Creo que está en la casa.|-
+Gracias por la informacion.|Gracias por la información.|-
+Esta en la casa.|Está en la casa.|-
+Esta|Está|-
+Non so se il libro e qui, pero vengo.|Non so se il libro e qui, però vengo.|-
+Eu acho que ele esta em casa.|Eu acho que ele está em casa.|-
+Hij vind dat een goed idee.|Hij vindt dat een goed idee.|-
+Wer kommt heute.|Wehr kommt heute.|-

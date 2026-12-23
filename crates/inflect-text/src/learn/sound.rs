@@ -18,6 +18,10 @@ const SAID_AS: &[(&str, &str)] = &[
     ("juan", "wan"),
     ("khloe", "kloey"),
     ("lewis", "louis"),
+    ("mohamad", "muhammad"),
+    ("mohamed", "muhammad"),
+    ("mohammad", "muhammad"),
+    ("mohammed", "muhammad"),
     ("nguyen", "win"),
     ("niamh", "neev"),
     ("reese", "reece"),
@@ -77,10 +81,12 @@ pub(crate) fn plain_letters(word: &str) -> String {
 
 /// `b` is the other form of the name `a`, for another person: "Daniel" and "Danielle".
 fn other_form(a: &str, b: &str) -> bool {
-    ["elle", "ette"]
+    ["elle", "enne", "ette"]
         .iter()
         .any(|end| b.ends_with(end) && !a.ends_with(end))
         || (a.ends_with("ian") && b.ends_with("ine"))
+        // "Louis" and "Louise"
+        || (a.ends_with("is") && b.strip_suffix('e') == Some(a))
 }
 
 /// A vowel and the consonant beside it changed places: "Kristen" and "Kirsten".
@@ -126,6 +132,8 @@ enum Vowel {
     E,
     /// "o", "u", "au", "ou"
     O,
+    /// "oi", "oy"
+    Oi,
 }
 
 struct Sound {
@@ -134,7 +142,13 @@ struct Sound {
     folded: Vec<u8>,
     starts_with_h: bool,
     first_vowel: Option<Vowel>,
-    /// For a name of one syllable that ends in a consonant: "Jake" is long, "Jack" is not.
+    /// The first vowel when it is written as one letter, with y as i: "Kelly" is not "Kylie", and
+    /// "Robbie" is not "Ruby".
+    first_letter: Option<u8>,
+    /// How many vowels between the first and the last are an i: "Elsa" is not "Elisa".
+    inner_i: usize,
+    /// The last vowel of a name that ends in a consonant: "Jake" is long, "Jack" is not, and
+    /// neither is "Dennis" when "Denise" is. `None` when the spelling does not tell.
     long: Option<bool>,
     ending: Option<Vowel>,
 }
@@ -182,13 +196,31 @@ impl Sound {
         });
         let long = match (&groups[..], ending) {
             ([only], None) => Some(magic_e || only.len() > 1 || only == "u"),
+            // "Madeline" and "Catherine" are said both ways.
+            ([.., _], None) if name.ends_with("line") || name.ends_with("rine") => None,
+            ([.., last], None) => match last.as_str() {
+                "ee" | "ea" | "ai" | "ay" | "ei" | "ey" | "ie" | "oo" => Some(true),
+                one if one.len() == 1 => Some(magic_e),
+                _ => None,
+            },
             _ => None,
         };
+        let inner_i = groups[..groups.len().saturating_sub(1)]
+            .iter()
+            .skip(1)
+            .filter(|group| group.starts_with(['i', 'y']))
+            .count();
         Self {
             exact: phonetic_code(core.as_bytes(), false).as_bytes().to_vec(),
             folded: phonetic_code(core.as_bytes(), true).as_bytes().to_vec(),
             starts_with_h: said.starts_with('h'),
             first_vowel: groups.first().map(|group| class(group)),
+            first_letter: groups.first().and_then(|group| match group.as_bytes() {
+                [b'y'] => Some(b'i'),
+                [one] => Some(*one),
+                _ => None,
+            }),
+            inner_i,
             long,
             ending,
         }
@@ -203,11 +235,15 @@ impl Sound {
             && self.starts_with_h == other.starts_with_h
             && self.first_vowel == other.first_vowel
             && self.ending == other.ending
-            && match (self.long, other.long) {
-                (Some(a), Some(b)) => a == b,
-                _ => true,
-            }
+            && self.inner_i == other.inner_i
+            && no_difference(self.first_letter, other.first_letter)
+            && no_difference(self.long, other.long)
     }
+}
+
+/// Whether two things are the same, as far as both are known.
+fn no_difference<T: PartialEq>(a: Option<T>, b: Option<T>) -> bool {
+    a.is_none() || b.is_none() || a == b
 }
 
 fn is_vowel(b: u8) -> bool {
@@ -246,6 +282,7 @@ fn class(group: &str) -> Vowel {
     match group.as_bytes() {
         [b'a', b'u' | b'w', ..] | [b'e', b'a', b'u', ..] | [b'e', b'u' | b'w', ..] => Vowel::O,
         [b'a', ..] | [b'e', b'i' | b'y', ..] => Vowel::A,
+        [b'o', b'i' | b'y', ..] => Vowel::Oi,
         [b'o' | b'u', ..] => Vowel::O,
         _ => Vowel::E,
     }
@@ -286,6 +323,9 @@ mod tests {
             ("Shivon", "Siobhan"),
             ("Dillon", "Dylan"),
             ("Mohamed", "Muhammad"),
+            ("Caroline", "Carolyn"),
+            ("Madeline", "Madelyn"),
+            ("Yousef", "Yusuf"),
             ("cloud", "Claude"),
             ("name", "Naim"),
             ("Zoe", "Zoey"),
@@ -321,6 +361,13 @@ mod tests {
             ("Ross", "Rose"),
             ("Jess", "Jessie"),
             ("Kristen", "Kirsten"),
+            ("Kristin", "Kristine"),
+            ("Dennis", "Denise"),
+            ("Louis", "Louise"),
+            ("Louis", "Lois"),
+            ("Kelly", "Kylie"),
+            ("Robbie", "Ruby"),
+            ("Elsa", "Elisa"),
             ("Ben", "Bob"),
             ("", "Ann"),
             ("李", "Lee"),

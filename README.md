@@ -68,7 +68,7 @@ The name of the app in front and the title of its window, to choose a style for 
 - While you dictate, the character or two before the cursor, to know whether a space is needed, and whether the field is a password field.
 - For about a minute after it types your words, those words and up to about 100 characters on either side, to see whether you correct the spelling of a name. It stops when you leave the app, and takes one last look when you go to another field of the same app or start the next dictation.
 
-What it reads there stays in memory and is gone after that minute. It is never written to a file, to History or to the log, and never sent anywhere. All that is kept is the pair it learned, such as "Katelyn" and "Kaitlyn", in `vocab.json`. After Undo that pair stays in the same file, so that Onset does not learn it over and over.
+What it reads there stays in memory and is gone after that minute. It is never written to a file, to History or to the log, and never sent anywhere. All that is kept is the pair it learned, such as "Katelyn" and "Kaitlyn", in `vocab.json`, as a word in your Vocabulary. After Undo that pair stays in the same file, so that Onset does not learn it over and over.
 
 A password field is never read. After a dictation Onset does not look at the field at all when **Learn from your corrections** is off in **Settings > General**, or when dictations are not saved (**Settings > Privacy**).
 
@@ -79,7 +79,7 @@ Audio is never written to disk and never sent anywhere.
 The network is used in three cases:
 
 - Searching for or downloading a model talks to Hugging Face when you ask.
-- A mode that you point at a remote language-model provider sends the transcript text of each dictation in that mode to that provider.
+- A mode that you point at a remote language-model provider sends the transcript text of each dictation in that mode to that provider, with spellings from your Vocabulary, learned ones included.
 - Release builds check GitHub Releases for updates when **Check automatically** is on (see [Updates](#updates)). Development builds never check automatically.
 
 ## Updates

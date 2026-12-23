@@ -7,6 +7,7 @@ use super::ordinary::{is_function_word, is_ordinary, is_ordinary_phrase, plain_w
 use super::sound::{names_sound_alike, plain_letters};
 use super::{CorrectionCandidate, has_valid_term_chars, is_plausible_mishearing};
 use crate::phonetic::{damerau_levenshtein, phonetic_code};
+use crate::smart::{looks_english, looks_foreign};
 
 /// A word of some text, without the punctuation around it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,6 +90,9 @@ pub(crate) fn judge(heard: &[Word], meant: &[Word], inserted: &str) -> Option<Co
         return None;
     }
     let starts_sentence = heard[0].starts_sentence;
+    if !can_tell_words_from_names(inserted, &heard[0], &meant[0]) {
+        return None;
+    }
     let mut heard = joined(heard);
     let mut meant = joined(meant);
     strip_possessive(&mut heard, &mut meant);
@@ -137,6 +141,23 @@ pub(crate) fn judge(heard: &[Word], meant: &[Word], inserted: &str) -> Option<Co
         heard,
         replacement: meant,
     })
+}
+
+/// Every list of ordinary words here is English. In another language "ses" to "ces" and "esta" to
+/// "está" would look like the spelling of a term, so there only a capital inside a sentence
+/// speaks for a name.
+fn can_tell_words_from_names(inserted: &str, heard: &Word, meant: &Word) -> bool {
+    let capital = |word: &Word| word.text.starts_with(char::is_uppercase);
+    if looks_english(inserted) || (capital(heard) && capital(meant) && !heard.starts_sentence) {
+        return true;
+    }
+    if looks_foreign(inserted) || looks_foreign(&meant.text) {
+        return false;
+    }
+    let all = words(inserted);
+    let ordinary = all.iter().filter(|w| is_ordinary(&plain_letters(&w.text)));
+    // A name on its own shows no language.
+    ordinary.count() * 2 >= all.len() || all.len() == 1 || all.iter().all(capital)
 }
 
 fn joined(words: &[Word]) -> String {
@@ -295,7 +316,7 @@ const CALENDAR: &[&str] = &[
 /// German writes every noun with a capital, so a capital says nothing about names there, and
 /// "Termin" to "Termine" would be learned as one.
 fn is_a_language_with_plain_nouns(text: &str) -> bool {
-    if crate::smart::looks_english(text) || !crate::smart::looks_foreign(text) {
+    if looks_english(text) || !looks_foreign(text) {
         return true;
     }
     !words(text)

@@ -828,6 +828,17 @@ fn an_ordinary_word_becomes_the_name_only_where_a_name_stands() {
         assert_eq!(matcher.apply(said), said);
     }
 
+    let reese = taught("rice", "Reese", "Ask rice for the recipe.");
+    let matcher = VocabMatcher::compile(&reese);
+    assert_eq!(matcher.apply("Did you ask rice?"), "Did you ask Reese?");
+    for said in [
+        "Rice is still cooking.",
+        "Rice was never my favorite.",
+        "We met rice farmers there.",
+    ] {
+        assert_eq!(matcher.apply(said), said);
+    }
+
     let naim = taught("name", "Naim", "Please ask name about the keys.");
     let matcher = VocabMatcher::compile(&naim);
     for said in [
