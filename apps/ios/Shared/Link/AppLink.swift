@@ -53,6 +53,9 @@ final class AppLink {
     /// Whether the keyboard has the words, or does not want them.
     func isSettled(_ id: UUID) -> Bool { requests.contains { $0.settles(id) } }
 
+    /// The dictations whose words the keyboard has, also those it took while no app was there to hear it.
+    var taken: [UUID] { requests.filter { $0.ask == .took }.map(\.dictation) }
+
     var shown: SharedDictation? { note.dictation }
 
     /// What the keyboard sees from now on. Writes only what changed.

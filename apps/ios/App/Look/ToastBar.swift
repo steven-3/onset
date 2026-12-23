@@ -20,6 +20,9 @@ private struct ToastBar: ViewModifier {
 
     private func bar(_ toast: Toast) -> some View {
         let (title, button) = switch toast.kind {
+        case .noteCopied: (said.copiedToClipboard, said.whatYouSaid)
+        case .noteInterrupted: ("Interrupted", said.whatYouSaid)
+        case .noteAsSpoken: ("As you said it", "Undo")
         case .cancelled: (said.cancelled, "Restore")
         case .dictationDeleted: ("Dictation deleted", "Undo")
         case .wordDeleted: ("Word deleted", "Undo")
@@ -29,21 +32,25 @@ private struct ToastBar: ViewModifier {
             Text(title)
                 .font(.button)
                 .foregroundStyle(Palette.text)
-            Spacer(minLength: 0)
-            Button(button) {
-                model.dismissToast()
-                withAnimation { toast.takeBack() }
+            if let takeBack = toast.takeBack {
+                Spacer(minLength: 0)
+                Button(button) {
+                    model.dismissToast()
+                    withAnimation { takeBack() }
+                }
+                .buttonStyle(.inRow)
             }
-            .buttonStyle(.inRow)
         }
         .padding(.leading, Tokens.Space.menu)
-        .padding(.trailing, Tokens.Space.small)
+        // Without a button it is only as wide as its words.
+        .padding(.trailing, toast.takeBack == nil ? Tokens.Space.menu : Tokens.Space.small)
         .padding(.vertical, Tokens.Space.small)
+        .frame(minHeight: Tokens.Size.touch)
         .glassEffect(.regular.interactive(), in: .capsule)
         .frame(maxWidth: Tokens.Size.readableWidth)
         .padding(.horizontal, Tokens.Size.appMargin)
         .padding(.bottom, Tokens.Space.gap)
-        .onAppear { AccessibilityNotification.Announcement("\(title). \(button)").post() }
+        .onAppear { AccessibilityNotification.Announcement(toast.takeBack == nil ? title : "\(title). \(button)").post() }
     }
 }
 

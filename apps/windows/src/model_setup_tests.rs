@@ -15,6 +15,8 @@ use inflect_core::copy;
 // 11. A model that is there and does not load leaves the person with nothing to do, or is
 //     downloaded, asked about or announced without them.
 // 12. A Yes while the other model comes does nothing, says nothing, or stops the retries of it.
+// 13. Another model of the catalog changes what Onset says about dictation, is taken up by the
+//     next start, or is lost when two wait.
 
 const NANO: &str = "nano";
 const ZERO: Duration = Duration::ZERO;
@@ -24,7 +26,7 @@ const SHORT: SpaceShort = SpaceShort {
 };
 
 fn setup(memory: Memory) -> Setup {
-    Setup::new(NANO.to_owned(), memory, 528, 1117)
+    Setup::new(NANO.to_owned(), memory, 528)
 }
 
 fn found(chosen: Option<&str>, speech: &[(&str, bool)], rewrite: bool) -> Msg {
@@ -559,4 +561,43 @@ fn what_is_remembered_survives_a_start_and_a_damaged_file_does_not_stop_one() {
     fs::write(&path, "{").unwrap();
     assert_eq!(load_memory(&path), Memory::default());
     fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn another_model_comes_beside_the_ones_onset_looks_after() {
+    let (whisper, large) = (ModelRole::Other(3), ModelRole::Other(5));
+    let mut s = setup(Memory {
+        welcomed: true,
+        ..asked()
+    });
+    let here = || found(Some(NANO), &[(NANO, true)], false);
+    s.handle(here(), ZERO);
+    let todo = s.handle(Msg::Get(whisper), ZERO);
+    assert_eq!(downloads(&todo), [(whisper, 1)]);
+    s.handle(Msg::Get(large), ZERO);
+    s.handle(Msg::Get(large), ZERO);
+    s.handle(Msg::Get(ModelRole::Rewrite), ZERO);
+    assert_eq!(s.states.state(large), ModelState::Queued);
+    assert_eq!(s.states.speech, ModelState::Installed);
+    assert!(!s.memory.speech_wanted);
+
+    s.handle(here(), ZERO);
+    let before = s.states.clone();
+    let todo = s.handle(Msg::Ended(1, Ok(())), ZERO);
+    assert_eq!(downloads(&todo), [(large, 2)]);
+    assert!(!todo.iter().any(|act| matches!(act, Do::Select(_))));
+    assert!(s.states.came_since(&before));
+    assert!(!s.states.came_since(&s.states.clone()));
+
+    let todo = s.handle(Msg::Ended(2, Err(Problem::Damaged)), ZERO);
+    assert_eq!(
+        s.states.state(large),
+        ModelState::Missing(Some(Problem::Damaged))
+    );
+    assert!(todo.contains(&Do::Tell(News::Failed {
+        role: large,
+        problem: Problem::Damaged,
+        answer: false,
+    })));
+    assert_eq!(downloads(&todo), [(ModelRole::Rewrite, 3)], "none is lost");
 }

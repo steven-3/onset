@@ -35,6 +35,12 @@ struct SharedDictation: Codable, Equatable {
     }
 
     var words: HeardWords { HeardWords(settled: settled, open: open) }
+
+    var withoutWords: SharedDictation {
+        var dictation = self
+        (dictation.settled, dictation.open) = ("", "")
+        return dictation
+    }
 }
 
 /// Where the words of a dictation go.
@@ -43,6 +49,9 @@ enum DictationPurpose: String, Codable, Sendable {
     case keyboard
     /// The keyboard opened the app because it could not listen itself.
     case handoff
+    /// The same for a password, a one-time code or a card number. No file of the app gets these words,
+    /// and they are gone once the keyboard has them, or a minute later.
+    case privateHandoff
     /// The Action Button, Control Center or a shortcut: to the clipboard.
     case shortcut
     /// The app's own Dictate button: to the clipboard.
@@ -50,7 +59,9 @@ enum DictationPurpose: String, Codable, Sendable {
     /// Into a note, which saves the words itself while they come.
     case note
 
-    var isForKeyboard: Bool { self == .keyboard || self == .handoff }
+    var isForKeyboard: Bool { self == .keyboard || isHandoff }
+    var isHandoff: Bool { self == .handoff || isPrivate }
+    var isPrivate: Bool { self == .privateHandoff }
 }
 
 /// `keyboard.json`, written by the keyboard only: the last few things it asked for.

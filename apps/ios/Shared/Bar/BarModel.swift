@@ -61,7 +61,7 @@ final class BarModel {
     var hasFullAccess = true
     var suggestions: [Suggestion] = []
     /// The dictation the bar shows, or the one it can still take back.
-    var take: Take?
+    var take: Take? { didSet { take?.bar = self } }
 
     @ObservationIgnored let parts: Parts
     @ObservationIgnored var alarms = Alarms() { didSet { setAlarm() } }
@@ -203,6 +203,7 @@ final class BarModel {
         var live = LiveField(field: parts.field, allowsLive: true)
         _ = live.write(lastText, to: parts.field, at: now, isLast: true)
         if let unplaced, unplaced.text == lastText {
+            unplaced.wordsInField = unplaced.heard ?? unplaced.words
             unplaced.markDelivered()
             self.unplaced = nil
         }

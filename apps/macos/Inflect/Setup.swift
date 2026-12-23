@@ -142,7 +142,7 @@ struct Setup: View {
 
     private func heading(_ title: String, _ detail: String) -> some View {
         VStack(spacing: Space.small) {
-            Text(title).font(Type.page).tracking(DesignTokens.TypeSize.pageTracking).accessibilityAddTraits(.isHeader)
+            Text(title).font(Type.page).tracking(DesignTokens.TypeSize.trackingPage * TypeSize.page).accessibilityAddTraits(.isHeader)
             Text(detail).font(Type.entry).foregroundStyle(Onset.secondary)
                 .lineSpacing(Type.entryLeading).fixedSize(horizontal: false, vertical: true)
         }.multilineTextAlignment(.center)

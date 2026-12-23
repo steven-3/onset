@@ -17,7 +17,7 @@ struct VocabularyScreen: View {
         @Bindable var model = model
         NavigationStack {
             page
-                .navigationTitle("Vocabulary")
+                .tabTitle("Vocabulary")
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Add a word", systemImage: "plus") { model.editWord() }
@@ -43,6 +43,7 @@ struct VocabularyScreen: View {
                     ForEach(found, id: \.id, content: row)
                 }
             }
+            .contentMargins(.top, Tokens.Space.row, for: .scrollContent)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find a word")
             .overlay { if found.isEmpty { ContentUnavailableView.search(text: query) } }
             .toastBar()

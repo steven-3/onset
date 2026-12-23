@@ -47,6 +47,7 @@ extension BarModel {
     }
 
     private func written(_ goal: Goal, _ take: Take) {
+        take.wordsInField = goal == .remove ? "" : take.heard ?? take.words
         switch goal {
         case .live, .remove: break
         case .final where take.ending == .kept:
@@ -135,9 +136,11 @@ extension BarModel {
         guard !take.isPlaced else { return }
         take.isPlaced = true
         if take === self.take { alarms.clear(.rewriterBudget, .rewriting) }
+        // Some may have been inserted before the last ones came.
+        if !take.isAllInField { take.markDelivered(false) }
         switch take.ending {
         case .stopped, .kept, nil:
-            if take === self.take { write(.final) }
+            if let bar = take.bar, bar.take === take { bar.write(.final) } else { offerTheRest(of: take) }
         case .sent: endAsSent(take)
         case .typedOver:
             if take.live.typed.trimmingCharacters(in: .whitespaces) == take.heard {
@@ -148,8 +151,15 @@ extension BarModel {
                 self.take = take
                 show(.wordsSafe(afterClosing: false))
             }
-        case .hidden: parts.leftovers.take = take
+        case .hidden: if !take.isDelivered { parts.leftovers.take = take }
         }
+    }
+
+    /// The field gets no more of this dictation. If words came too late for it, Insert last has them all.
+    private func offerTheRest(of take: Take) {
+        if take.isAllInField { return take.markDelivered() }
+        take.markDelivered(false)
+        unplaced = take
     }
 
     func keepAsSpoken() {
@@ -221,12 +231,12 @@ extension BarModel {
         endAsSent(take)
     }
 
-    /// The message went out with our words in it. The rest of them goes to History.
+    /// The message went out with our words in it. The rest of them goes to History and Insert last.
     private func endAsSent(_ take: Take) {
         if take === self.take, state.talk != nil { return close(take, .sent) }
         take.ending = .sent
         guard take.heard != nil else { return }
-        take.markDelivered()
+        offerTheRest(of: take)
         if take === self.take { endStepBack() }
     }
 
@@ -256,7 +266,8 @@ extension BarModel {
         case .insert: insertSafeWords()
         case .open(let destination):
             alarms[.appOpens] = now + 1
-            parts.open(destination)
+            // Only the keyboard knows what kind of field the words are for.
+            parts.open(destination == .dictation && parts.field.isPrivate ? .privateDictation : destination)
         }
     }
 

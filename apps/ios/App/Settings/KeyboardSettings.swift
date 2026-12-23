@@ -36,6 +36,7 @@ struct KeyboardSettings: View {
             }
         }
         .navigationTitle("Keyboard")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -66,5 +67,6 @@ struct MicrophoneSettings: View {
             }
         }
         .navigationTitle("Microphone")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

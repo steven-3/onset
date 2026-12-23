@@ -3,9 +3,8 @@
 
 use crate::dialogs;
 use crate::first_run::{PROCESSOR_TOO_OLD, Processor};
-use crate::menu_lists::{Microphones, SpeechModels};
 use crate::menu_reader::{MenuReader, MenuSource};
-use crate::model_setup::{Msg, Setup, load_memory};
+use crate::model_setup::{ModelRole, Msg, Setup, load_memory};
 use crate::model_thread::ModelThread;
 use crate::model_work::WindowsModelWork;
 use crate::observer::{HostSignals, QueuedEvent, UiMailbox, WM_APP_OBSERVER, WindowObserver};
@@ -15,34 +14,34 @@ use crate::presenter::{
 use crate::process::{
     InstanceAcquire, SHOW_EXISTING_ACK, acquire_or_notify_existing, append_shell_log,
     disable_power_throttling, enable_per_monitor_dpi_v2, install_panic_hook,
-    open_folder_in_explorer, open_page, read_windows_themes, suppress_error_dialogs, to_wide,
+    open_folder_in_explorer, open_page, read_tray_theme, suppress_error_dialogs, to_wide,
 };
 use crate::recent::{RecentList, menu_read_wait, recent_menu_items, text_to_copy};
 use crate::recent_source::{EngineRecentSource, copy_to_clipboard};
-use crate::settings_menu::{
-    LAUNCH_AT_LOGIN_ID, ListRead, MenuLists, MenuSettings, SettingChange, SettingsState,
-    SettingsSubmenu, apply_setting_change,
-};
+use crate::settings_menu::{LAUNCH_AT_LOGIN_ID, MenuSettings, SettingChange, apply_setting_change};
 use crate::shutdown::{NORMAL_QUIT_TIMEOUT, ShutdownBeginGuard, ShutdownController};
 use crate::sign_in::{CurrentUserRunValue, this_exe_path};
 use crate::sounds::SoundWorker;
 use crate::tray::{TrayIcon, WM_TRAY_CALLBACK, format_local_time, show_popup_menu};
 use crate::tray_model::{
-    SHOW_EXISTING_MESSAGE_NAME, TRAY_WINDOW_CLASS, TrayCommand, TrayMenuItem, TrayMenuTrigger,
+    SHOW_EXISTING_MESSAGE_NAME, TRAY_WINDOW_CLASS, TrayAsk, TrayCommand, TrayMenuTrigger,
     classify_tray_trigger, set_start_at_sign_in, start_at_sign_in_checked, tray_menu_as_it_opens,
     windows_hotkey_label,
 };
-use crate::update_model::{INITIAL_DELAY, update_menu_items};
+use crate::ui::host::{HostState, WindowCommand};
+use crate::ui::model::Msg as WindowMsg;
+use crate::ui::window::{Outside, WindowHandle};
+use crate::update_model::{INITIAL_DELAY, UpdateState, update_menu_items};
 use crate::update_work::{UpdateSource, WindowsUpdateWork};
 use crate::updater::Updater;
 use crate::win_sounds::spawn_windows_sound_worker;
-use crate::{BarState, RecordingBar, Theme};
+use crate::{BarButton, BarState, RecordingBar, Theme};
 use inflect_core::{
     DataPaths, EngineObserver, HotkeyArmState, PermissionKind, SettingValue, Settings,
 };
 use inflect_engine::{Engine, LogMode};
 use inflect_models::{
-    ModelDownloader, ModelStore, recommended_llm_model, recommended_speech_model,
+    ModelDownloader, ModelStore, builtin_catalog, recommended_llm_model, recommended_speech_model,
 };
 use inflect_update::REPO_RELEASES_URL;
 use std::collections::VecDeque;
@@ -337,6 +336,12 @@ unsafe extern "system" fn tray_wnd_proc(
     }
 }
 
+struct OpenWindow {
+    handle: WindowHandle,
+    /// What it was told last.
+    knows: HostState,
+}
+
 struct AppHost {
     // Field drop order matters: `_shutdown_guard` runs first on unwind so the bar hides,
     // `NIM_DELETE` runs, and the mailbox closes while `tray_window` is still valid.
@@ -351,13 +356,15 @@ struct AppHost {
     _sound_worker: Option<SoundWorker>,
     /// Reads the menu's recent dictations. `None` without an engine.
     recent: Option<MenuReader<RecentList>>,
-    microphones: Option<MenuReader<ListRead>>,
-    speech_models: Option<MenuReader<ListRead>>,
     updater: Option<Updater>,
     /// Asks for the models and downloads them. `None` without an engine.
     models: Option<ModelThread>,
     /// The engine's settings when it was last asked, for the menu during a dictation.
     settings: Settings,
+    start_at_sign_in: bool,
+    window: Option<OpenWindow>,
+    /// What the window asked for, until the events that came before it are handled.
+    asked: VecDeque<WindowCommand>,
     logs_dir: Option<PathBuf>,
     presenter: AppPresenter,
     mailbox: Arc<UiMailbox>,
@@ -365,7 +372,6 @@ struct AppHost {
     shutdown: Arc<ShutdownController>,
     drain_buf: VecDeque<QueuedEvent>,
     origin: Instant,
-    bar_theme: Theme,
     tray_theme: Theme,
     timer_error_logged: bool,
     bar_error_logged: bool,
@@ -446,10 +452,13 @@ impl AppHost {
             dialogs::show(dialog, Arc::clone(&self.mailbox), self.origin);
         }
 
-        if effects.refresh_recent
-            && let Some(recent) = &self.recent
-        {
-            recent.ask();
+        if effects.refresh_recent {
+            if let Some(recent) = &self.recent {
+                recent.ask();
+            }
+            if let Some(window) = &self.window {
+                window.handle.send(WindowMsg::HistoryChanged);
+            }
         }
     }
 
@@ -460,7 +469,7 @@ impl AppHost {
         let Some(bar) = self.bar.as_mut() else {
             return;
         };
-        match bar.show(state, self.bar_theme) {
+        match bar.show(state) {
             Ok(()) => self.note_bar_presented(),
             Err(err) => {
                 bar.hide();
@@ -496,8 +505,8 @@ impl AppHost {
             None => return,
         };
         match outcome {
-            Ok(true) => self.handle_stop_clicked(),
-            Ok(false) => self.note_bar_presented(),
+            Ok(Some(button)) => self.handle_bar_button(button),
+            Ok(None) => self.note_bar_presented(),
             Err(err) => {
                 if let Some(bar) = self.bar.as_mut() {
                     bar.hide();
@@ -511,6 +520,10 @@ impl AppHost {
         let mut events = std::mem::take(&mut self.drain_buf);
         self.mailbox.drain_into(&mut events);
         while let Some(queued) = events.pop_front() {
+            if let AppEvent::Window(command) = queued.event {
+                self.asked.push_back(command);
+                continue;
+            }
             let failed = matches!(queued.event, AppEvent::EngineError(_));
             self.dispatch_event(queued.event, queued.at);
             // The speech model may not have loaded. The menu then offers to get it again.
@@ -519,6 +532,30 @@ impl AppHost {
             }
         }
         self.drain_buf = events;
+        while let Some(command) = self.asked.pop_front() {
+            if self.shutdown.is_started() {
+                return;
+            }
+            match command {
+                WindowCommand::Refresh => self.refresh(),
+                WindowCommand::Set(change) => self.change_setting(&change),
+                WindowCommand::Run(command) => self.run_command(command),
+                WindowCommand::Download(role) => {
+                    let now = self.origin.elapsed();
+                    self.dispatch_event(AppEvent::ModelChosen(role), now);
+                }
+                WindowCommand::CancelDownload(role) => {
+                    if let Some(models) = &self.models {
+                        models.send(Msg::Cancel(role));
+                    }
+                }
+                // Both may pump messages. What they recorded is handled by the loop this is in.
+                WindowCommand::OpenMicrophoneSettings => {
+                    self.open_microphone_settings();
+                }
+                WindowCommand::OpenLogFolder => self.open_log_folder(),
+            }
+        }
     }
 
     fn process_pending_signals(&mut self, include_menu: bool) {
@@ -534,7 +571,7 @@ impl AppHost {
                 self.tray.reinstall();
             }
             if drained.theme_changed {
-                self.refresh_themes();
+                self.refresh_theme();
             } else if drained.dpi_changed {
                 self.tray.refresh_icon(self.tray_theme);
             }
@@ -545,8 +582,7 @@ impl AppHost {
                 self.handle_timer(timer_id);
             }
             if drained.show_existing {
-                let now = self.origin.elapsed();
-                self.dispatch_event(AppEvent::ShowExistingInstance, now);
+                self.show_window();
             }
             if drained.open_menu {
                 pending_menu = Some(drained.menu_trigger.unwrap_or_default());
@@ -571,6 +607,21 @@ impl AppHost {
         self.dispatch_event(AppEvent::TimerFired(TimerId(id)), now);
     }
 
+    fn handle_bar_button(&mut self, button: BarButton) {
+        let now = self.origin.elapsed();
+        match button {
+            BarButton::Stop => self.handle_stop_clicked(),
+            BarButton::OpenMicrophoneSettings => {
+                if self.open_microphone_settings() {
+                    self.dispatch_event(AppEvent::NoticeAnswered, now);
+                }
+            }
+            BarButton::GetSpeechModel => {
+                self.dispatch_event(AppEvent::ModelChosen(ModelRole::Speech), now);
+            }
+        }
+    }
+
     fn handle_stop_clicked(&mut self) {
         let Some(engine) = &self.engine else {
             return;
@@ -587,14 +638,16 @@ impl AppHost {
         }
     }
 
-    fn handle_open_menu(&mut self, trigger: TrayMenuTrigger) {
-        // Read as the menu opens: setup, Settings or the user may have changed it since the last.
-        let start_at_sign_in =
+    /// Reads what may have changed since the menu or the window last showed it.
+    fn refresh(&mut self) {
+        // Setup, Windows' own Settings or the user may have changed it.
+        self.start_at_sign_in =
             start_at_sign_in_checked(&CurrentUserRunValue::onset(), this_exe_path().as_deref());
-        let dictating = self.presenter.is_session_in_progress();
         // The engine's own settings, not the file's. During a dictation it is not asked: the items
         // are disabled and keep their last marks.
-        if !dictating && let Some(settings) = self.engine.as_ref().map(Engine::settings) {
+        if !self.presenter.is_session_in_progress()
+            && let Some(settings) = self.engine.as_ref().map(Engine::settings)
+        {
             self.show_settings(settings);
             if let Some(models) = &self.models {
                 // Another program may have added or removed one. The next menu shows it.
@@ -610,37 +663,90 @@ impl AppHost {
             let mic_switch = inflect_platform::windows::microphone_switch();
             self.dispatch_event(AppEvent::StatusRead { status, mic_switch }, now);
         }
+    }
+
+    /// Opens the window, or brings it to the front. Not during a dictation: its words go to the
+    /// window that is in front.
+    fn show_window(&mut self) {
+        if self.presenter.is_session_in_progress()
+            || self.window.as_ref().is_some_and(|it| it.handle.front())
+        {
+            return;
+        }
+        self.refresh();
+        let knows = self.host_state();
+        let outside = Outside {
+            engine: self.engine.clone(),
+            mailbox: Arc::clone(&self.mailbox),
+            origin: self.origin,
+            dictating: self
+                .observer
+                .as_ref()
+                .map_or_else(Arc::default, |observer| observer.dictating()),
+            logs_dir: self.logs_dir.clone(),
+        };
+        match WindowHandle::open(outside, knows.clone()) {
+            Ok(handle) => self.window = Some(OpenWindow { handle, knows }),
+            Err(err) => append_shell_log(
+                self.logs_dir.as_deref(),
+                "window",
+                &format!("Could not start its thread: {err}"),
+            ),
+        }
+    }
+
+    fn host_state(&self) -> HostState {
+        let update = self
+            .updater
+            .as_ref()
+            .map_or(UpdateState::Idle, Updater::state);
+        self.presenter
+            .host_state(&self.settings, self.start_at_sign_in, update)
+    }
+
+    /// Tells the window what changed since it was last told.
+    fn update_window(&mut self) {
+        let Some(window) = &self.window else {
+            return;
+        };
+        if !window.handle.is_open() {
+            self.window = None;
+            return;
+        }
+        let now = self.host_state();
+        if let Some(window) = &mut self.window
+            && window.knows != now
+        {
+            window.handle.send(WindowMsg::Host(Box::new(now.clone())));
+            window.knows = now;
+        }
+    }
+
+    fn handle_open_menu(&mut self, trigger: TrayMenuTrigger) {
+        let dictating = self.presenter.is_session_in_progress();
+        if trigger.ask == TrayAsk::Window && !dictating {
+            self.tray_window.clear_menu_pending();
+            self.show_window();
+            return;
+        }
+        self.refresh();
         let shown_modes = self.presenter.menu_settings().clone();
         // Read as the menu opens too, so a dictation saved a moment ago, or one another Onset
-        // process added or deleted, shows as it is. The menu keeps its lists while it is open.
-        let (recent, lists) = self.read_lists(dictating);
-        let mut settings_menu = SettingsSubmenu::new(&SettingsState {
-            settings: &self.settings,
-            editable: self.presenter.settings_editable(),
-            start_at_sign_in,
-            lists: &lists,
+        // process added or deleted, shows as it is. The menu keeps its list while it is open.
+        let recent = self.recent.as_ref().map(|reader| {
+            let ask = reader.ask();
+            reader.wait_for(ask, Instant::now() + menu_read_wait(dictating))
         });
-        if self.models.is_some() {
-            settings_menu.add_rewriting_model(self.presenter.models(), !dictating);
-        }
-        let mut middle = vec![settings_menu.item.clone()];
-        // Setup has read whether Onset starts at sign-in, and writes that back.
-        if self.presenter.is_installing()
-            && let [TrayMenuItem::Submenu { enabled, .. }] = middle.as_mut_slice()
-        {
-            *enabled = false;
-        }
-        if let Some(updater) = &self.updater {
-            middle.push(TrayMenuItem::Separator);
-            middle.extend(update_menu_items(&updater.state(), dictating));
-        }
+        let updates = self.updater.as_ref().map_or_else(Vec::new, |updater| {
+            update_menu_items(&updater.state(), dictating)
+        });
         let chosen = {
             let _pending_guard = MenuPendingGuard(&self.tray_window);
             let recent_items = recent.as_ref().map_or_else(Vec::new, |list| {
                 recent_menu_items(list.as_ref(), dictating, &format_local_time)
             });
             let items =
-                tray_menu_as_it_opens(&self.presenter.tray_snapshot().menu, recent_items, middle);
+                tray_menu_as_it_opens(&self.presenter.tray_snapshot().menu, recent_items, updates);
             show_popup_menu(self.tray_window.hwnd(), &items, trigger)
         };
         if chosen == Some(TrayCommand::Quit) {
@@ -663,19 +769,25 @@ impl AppHost {
             return;
         };
         match command {
-            TrayCommand::StopDictation => self.handle_stop_clicked(),
-            TrayCommand::Pause => self.pause(),
-            TrayCommand::Resume => self.resume(),
             TrayCommand::SelectMode(slot) => {
                 if let Some(mode_id) = shown_modes.mode_id_at(slot) {
                     self.change_setting(&SettingChange::mode(mode_id.clone()));
                 }
             }
-            TrayCommand::ChangeSetting(slot) => {
-                if let Some(change) = settings_menu.change_at(slot) {
-                    self.change_setting(change);
-                }
+            TrayCommand::CopyDictation(slot) => {
+                self.copy_dictation(recent.flatten().as_ref(), slot);
             }
+            command => self.run_command(command),
+        }
+    }
+
+    /// Does what the menu or the window asked for, when it needs nothing that only the menu knows.
+    fn run_command(&mut self, command: TrayCommand) {
+        match command {
+            TrayCommand::StopDictation => self.handle_stop_clicked(),
+            TrayCommand::Pause => self.pause(),
+            TrayCommand::Resume => self.resume(),
+            TrayCommand::OpenWindow => self.show_window(),
             TrayCommand::CheckForUpdates => {
                 if let Some(updater) = &self.updater {
                     updater.check_now();
@@ -684,57 +796,12 @@ impl AppHost {
             TrayCommand::RestartToUpdate => self.restart_to_update(),
             TrayCommand::OpenReleases => {
                 self.open_releases();
-                self.process_pending_signals(false);
-            }
-            TrayCommand::OpenLogFolder => {
-                self.open_log_folder();
                 // `ShellExecuteW` may pump messages; act on any signals recorded during it.
                 self.process_pending_signals(false);
             }
-            TrayCommand::CopyDictation(slot) => {
-                self.copy_dictation(recent.flatten().as_ref(), slot)
-            }
-            TrayCommand::DownloadModel(role) => {
-                let now = self.origin.elapsed();
-                self.dispatch_event(AppEvent::ModelChosen(role), now);
-            }
-            TrayCommand::CancelDownload(role) => {
-                if let Some(models) = &self.models {
-                    models.send(Msg::Cancel(role));
-                }
-            }
-            TrayCommand::OpenMicrophoneSettings => {
-                self.open_microphone_settings();
-                self.process_pending_signals(false);
-            }
-            TrayCommand::Quit => unreachable!("Quit returns before the catch-up drain"),
+            // The menu knows what these stand for, and has done them.
+            TrayCommand::SelectMode(_) | TrayCommand::CopyDictation(_) | TrayCommand::Quit => {}
         }
-    }
-
-    /// The recent dictations, when there is a reader of them, and the lists the settings choose
-    /// from. All are asked for at once and share one short wait. During a dictation nothing is
-    /// waited for, and neither the audio devices nor the models folder is read.
-    fn read_lists(&self, dictating: bool) -> (Option<Option<RecentList>>, MenuLists) {
-        let recent = self.recent.as_ref().map(|reader| (reader, reader.ask()));
-        let ask = |reader: &Option<MenuReader<ListRead>>| {
-            reader.as_ref().filter(|_| !dictating).map(MenuReader::ask)
-        };
-        let (microphones, speech_models) = (ask(&self.microphones), ask(&self.speech_models));
-        let deadline = Instant::now() + menu_read_wait(dictating);
-        let list = |reader: &Option<MenuReader<ListRead>>, ask| {
-            let reader = reader.as_ref()?;
-            match ask {
-                Some(ask) => reader.wait_for(ask, deadline),
-                None => reader.last(),
-            }
-        };
-        (
-            recent.map(|(reader, ask)| reader.wait_for(ask, deadline)),
-            MenuLists {
-                microphones: list(&self.microphones, microphones),
-                speech_models: list(&self.speech_models, speech_models),
-            },
-        )
     }
 
     /// Puts what the menu and the confirmation after a dictation take from `settings` in place.
@@ -781,9 +848,9 @@ impl AppHost {
         }
     }
 
-    fn open_microphone_settings(&mut self) {
+    fn open_microphone_settings(&mut self) -> bool {
         let Some(engine) = &self.engine else {
-            return;
+            return false;
         };
         if let Err(err) = engine.open_permission_settings(PermissionKind::Microphone) {
             append_shell_log(self.logs_dir.as_deref(), "action", &err.to_string());
@@ -792,7 +859,9 @@ impl AppHost {
                 AppEvent::ActionError("Could not open Windows Settings".to_owned()),
                 now,
             );
+            return false;
         }
+        true
     }
 
     /// Changes one setting of the running engine, which saves it. Asked after the catch-up above:
@@ -837,7 +906,7 @@ impl AppHost {
         let Some(text) = text_to_copy(shown, slot, self.presenter.is_session_in_progress()) else {
             return;
         };
-        if let Err(err) = copy_to_clipboard(text) {
+        if let Err(err) = copy_to_clipboard(text, false) {
             append_shell_log(
                 self.logs_dir.as_deref(),
                 "recent",
@@ -934,6 +1003,8 @@ impl AppHost {
             let now = self.origin.elapsed();
             self.dispatch_event(AppEvent::ActionError(err.message().to_owned()), now);
         }
+        self.start_at_sign_in =
+            start_at_sign_in_checked(&CurrentUserRunValue::onset(), exe.as_deref());
     }
 
     fn open_log_folder(&mut self) {
@@ -952,15 +1023,9 @@ impl AppHost {
         }
     }
 
-    fn refresh_themes(&mut self) {
-        let (bar_theme, tray_theme) = read_windows_themes();
-        let bar_changed = bar_theme != self.bar_theme;
-        self.bar_theme = bar_theme;
-        self.tray_theme = tray_theme;
-        self.tray.refresh_icon(tray_theme);
-        if bar_changed && let Some(state) = self.presenter.visible_bar().cloned() {
-            self.show_bar_state(state);
-        }
+    fn refresh_theme(&mut self) {
+        self.tray_theme = read_tray_theme();
+        self.tray.refresh_icon(self.tray_theme);
     }
 
     fn cancel_all_timers(&self) {
@@ -1055,7 +1120,7 @@ pub fn run_with(sources: Sources) -> ExitCode {
     }
 }
 
-/// Starts a thread that reads one of the menu's lists. Without it the menu says it has none, and
+/// Starts a thread that reads a list for the menu. Without it the menu says it has none, and
 /// dictation is not touched.
 fn start_reader<L: Clone + Send + 'static>(
     thread_name: &str,
@@ -1087,13 +1152,13 @@ fn start_models(
         speech.id.0.clone(),
         load_memory(&memory_path),
         speech.size_bytes,
-        rewrite.size_bytes,
     );
     let work = WindowsModelWork {
         engine: engine.clone(),
         store,
         speech,
         rewrite,
+        catalog: builtin_catalog()?,
         memory_path,
         mailbox: Arc::clone(mailbox),
         origin,
@@ -1205,8 +1270,8 @@ fn run_inner(
     };
 
     // 5. Create the tray icon and recording bar after the shortcut is armed.
-    let (bar_theme, tray_theme) = read_windows_themes();
-    let presenter = AppPresenter::new(logs_dir.is_some());
+    let tray_theme = read_tray_theme();
+    let presenter = AppPresenter::default();
     let (tray, tray_icon_err) = TrayIcon::new(
         tray_window.hwnd(),
         tray_theme,
@@ -1238,11 +1303,12 @@ fn run_inner(
         observer: None,
         _sound_worker: None,
         recent: None,
-        microphones: None,
-        speech_models: None,
         updater: None,
         models: None,
         settings: Settings::default(),
+        start_at_sign_in: false,
+        window: None,
+        asked: VecDeque::new(),
         logs_dir,
         presenter,
         mailbox: Arc::clone(&mailbox),
@@ -1250,7 +1316,6 @@ fn run_inner(
         shutdown: Arc::clone(&shutdown),
         drain_buf: VecDeque::new(),
         origin,
-        bar_theme,
         tray_theme,
         timer_error_logged: false,
         bar_error_logged: false,
@@ -1275,9 +1340,6 @@ fn run_inner(
                 // So the first menu need not wait for its first read.
                 recent.ask();
             }
-            host.microphones = start_reader("inflect-mics", Microphones, logs_dir);
-            let models = SpeechModels::new(engine.paths().clone());
-            host.speech_models = start_reader("inflect-models", models, logs_dir);
             let build = updates.build;
             let work = WindowsUpdateWork {
                 source: updates,
@@ -1351,7 +1413,7 @@ fn run_inner(
     // 6. Warm the system font into memory once at the end of startup so the first key press
     //    does not pay a cold disk read on the GUI thread.
     if host.bar.is_some()
-        && let Err(err) = crate::text::system_font()
+        && let Err(err) = crate::text::Fonts::system()
     {
         host.record_bar_failure(&format!("System font load failed: {err}"));
     }
@@ -1363,6 +1425,7 @@ fn run_inner(
         if shutdown.is_started() {
             break;
         }
+        host.update_window();
         // SAFETY: Standard Win32 thread message retrieval.
         let ret = unsafe { GetMessageW(&mut msg, ptr::null_mut(), 0, 0) };
         // A session end or a close can be handled inside `GetMessageW`. The message it then

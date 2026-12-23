@@ -116,8 +116,23 @@ pub(super) fn gives_up_a_denial(tokens: &[Token<'_>], at: usize, arena: &str) ->
 }
 
 /// "What fo- I saw": the recognizer writes a word that broke off with a dash, and a clause goes on
-/// after it. "Pre- and post-war" and "pre- combined" are whole.
+/// after it. "Pre- and post-war" and "pre- combined" are whole. "The pro- they protested" loses
+/// its article too, or keeps both.
 fn broken_off_word(tokens: &[Token<'_>], i: usize, arena: &str) -> Option<usize> {
+    let is_article = |at: usize| {
+        matches!(
+            tokens[at].lower_str(arena),
+            "the" | "a" | "an" | "my" | "our" | "your"
+        )
+    };
+    if is_article(i) {
+        return after_half_a_word(tokens, i + 1, arena)
+            .filter(|&end| opens_a_clause(tokens, i, arena) && in_one_go(tokens, i, end));
+    }
+    after_half_a_word(tokens, i, arena).filter(|_| i == 0 || !is_article(i - 1))
+}
+
+fn after_half_a_word(tokens: &[Token<'_>], i: usize, arena: &str) -> Option<usize> {
     let next = tokens.get(i + 1)?.lower_str(arena);
     let half = tokens[i].lower_str(arena).strip_suffix('-')?;
     let is_half = half.len() > 1 && half.bytes().all(|b| b.is_ascii_lowercase());

@@ -63,6 +63,12 @@ struct Behavior {
 
     // Use a separate app instance to take focus without posting clicks to the user's desktop.
     private static func switchAway(from popover: StatusPopover) async throws {
+        // Behind the lock screen macOS gives no app focus, so this step says nothing there.
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        if session?["CGSSessionScreenIsLocked"] as? Bool == true {
+            popover.close()
+            return print("NOT CHECKED switching apps dismisses the popover: the screen is locked")
+        }
         let config = NSWorkspace.OpenConfiguration()
         config.createsNewApplicationInstance = true
         config.arguments = ["--outside-probe"]
@@ -71,7 +77,8 @@ struct Behavior {
         defer { probe.terminate() }
         NSApp.yieldActivation(to: probe)
         probe.activate()
-        for _ in 0..<40 {
+        // A second copy of the app takes seconds to start on a busy Mac.
+        for _ in 0..<200 {
             if probe.isActive && !popover.isShown { break }
             try await Task.sleep(for: .milliseconds(50))
         }

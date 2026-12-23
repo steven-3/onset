@@ -30,6 +30,8 @@ pub trait UpdateWork: Send + 'static {
     /// `install` returned `why`, and the state says so.
     fn install_ended(&self, why: NotInstalled);
     fn is_dictating(&self) -> bool;
+    /// `Updater::state` may say something else now.
+    fn changed(&self) {}
     fn log(&self, message: &str);
 }
 
@@ -224,6 +226,7 @@ impl<W: UpdateWork> Worker<W> {
                 }
                 Job::Install(staged) => self.install(&staged),
             }
+            self.work.changed();
         }
     }
 
@@ -319,6 +322,7 @@ impl<W: UpdateWork> Worker<W> {
         };
         let before = std::mem::replace(&mut inner.state, downloading);
         drop(inner);
+        self.work.changed();
 
         let downloaded = self.work.download(&update);
         let mut inner = self.shared.lock();

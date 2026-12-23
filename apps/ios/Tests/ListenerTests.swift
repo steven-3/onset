@@ -216,7 +216,10 @@ struct ListenerTests {
         await app.finish()
         #expect(app.rescued.count == 2 && world.written.contains("nearly lost"))
 
-        app.dropRescued()
+        // Only what was on screen goes.
+        app.dropRescued([app.rescued[0].id])
+        #expect(app.rescued.map(\.result.text) == ["casual:and this"])
+        app.dropRescued(app.rescued.map(\.id))
         #expect(app.rescued.isEmpty)
         #expect(!world.written.contains("nearly lost") && !world.written.contains("and this"))
         world.killApp()
@@ -234,6 +237,124 @@ struct ListenerTests {
         keyboard.onFinish = { text = $0.text }
         await until("the keyboard has them") { text == "casual:remember this" }
         await until("Onset lets go") { app.rescued.isEmpty && !world.written.contains("remember this") }
+    }
+
+    enum Next: CaseIterable { case actionButton, note, actionButtonAfterARestart }
+
+    @Test(arguments: Next.allCases) func wordsThatWaitForTheKeyboardOutliveTheNextDictation(_ next: Next) async {
+        world.savesHistory = false
+        var app = world.launchApp()
+        app.start(.handoff, mode: "casual")
+        await world.says("remember this", in: app)
+        await app.finish()
+        if next == .actionButtonAfterARestart {
+            world.killApp()
+            app = world.launchApp()
+        }
+        #expect(app.rescued.isEmpty && world.written.contains("remember this"))
+
+        if next == .note {
+            app.startNote(mode: "casual")
+            await world.says("something else", in: app)
+        } else {
+            await speaking("something else", app)
+        }
+        #expect(app.rescued.map(\.result.text) == ["casual:remember this"])
+        #expect(world.files(with: "remember this") == ["rescued.json"])
+        await app.finish()
+        world.killApp()
+        #expect(world.launchApp().rescued.map(\.result.text) == ["casual:remember this"])
+    }
+
+    @Test func wordsTheKeyboardHasAreNotKeptForLater() async {
+        world.savesHistory = false
+        let app = world.launchApp()
+        app.start(.handoff, mode: "casual")
+        await world.says("remember this", in: app)
+        await app.finish()
+        // Onset does not hear that the keyboard has them.
+        world.signals.delivery = .never
+        let keyboard = world.keyboard()
+        var text: String?
+        keyboard.onFinish = { text = $0.text }
+        await until("the keyboard has them") { text != nil }
+        await speaking("something else", app)
+        #expect(app.rescued.isEmpty)
+        await app.finish()
+    }
+
+    // MARK: While the words of a killed app are cleaned
+
+    /// The next cleaning waits for `finishCleaning`.
+    private func launchWhileCleaning() -> (app: Listener, finishCleaning: () -> Void) {
+        var parts = world.parts()
+        let clean = parts.speech.clean
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        var isFirst = true
+        parts.speech.clean = { heard, mode in
+            if isFirst {
+                isFirst = false
+                for await _ in gate {}
+            }
+            return await clean(heard, mode)
+        }
+        let app = Listener(parts)
+        world.app = app
+        return (app, { open.finish() })
+    }
+
+    @Test(arguments: [true, false]) func aSecondKillWhileCleaningCostsNothing(savesHistory: Bool) async {
+        world.savesHistory = savesHistory
+        await cutShort("nearly lost")
+        let (app, finishCleaning) = launchWhileCleaning()
+        await until("it cleans") { app.rescue != nil }
+        await speaking("something else", app)
+        await until("written") { world.written.contains("something else") }
+        #expect(!world.files(with: "nearly lost").isEmpty)
+        await app.finish()
+        finishCleaning()
+        await app.rescue?.value
+        if savesHistory {
+            #expect(world.history.all().map(\.text).sorted() == ["casual:nearly lost", "casual:something else"])
+        } else {
+            #expect(app.rescued.map(\.result.text) == ["casual:nearly lost"])
+        }
+    }
+
+    @Test func aRescueLeavesTheResultOfTheNextDictationAlone() async {
+        world.savesHistory = false
+        await cutShort("nearly lost", .handoff)
+        let (app, finishCleaning) = launchWhileCleaning()
+        app.start(.handoff, mode: "casual")
+        await world.says("something else", in: app)
+        await app.finish()
+        finishCleaning()
+        await app.rescue?.value
+        #expect(world.files(with: "something else") == ["app.json"])
+        let keyboard = world.keyboard()
+        var text: String?
+        keyboard.onFinish = { text = $0.text }
+        await until("the keyboard has them") { text == "casual:something else" }
+        #expect(app.rescued.map(\.result.text) == ["casual:nearly lost"])
+    }
+
+    @Test(arguments: [true, false]) func wordsTheKeyboardTookWhileTheyWereCleanedAreNotKeptAgain(savesHistory: Bool) async {
+        world.savesHistory = savesHistory
+        // The keyboard shows them when iOS ends the app.
+        world.launchApp().start(.handoff, mode: "casual")
+        await world.says("remember this", in: world.app!)
+        let keyboard = world.keyboard()
+        keyboard.onWords = { _ in }
+        await until("the keyboard shows them") { keyboard.words.text == "remember this" }
+        world.killApp()
+        let (app, finishCleaning) = launchWhileCleaning()
+        var heard: String?
+        keyboard.onFinish = { heard = $0.heard }
+        await until("the keyboard has them") { heard == "remember this" }
+        await until("Onset knows") { world.files(with: "remember this").isEmpty }
+        finishCleaning()
+        await app.rescue?.value
+        #expect(world.history.all().isEmpty && app.rescued.isEmpty && world.files(with: "remember this").isEmpty)
     }
 
     @Test func withHistoryOnTheWordsOfAKilledAppAreOfferedThereAlone() async {

@@ -70,6 +70,10 @@ final class LinkWorld {
     /// How often iOS was asked for time to finish and not told that it is over.
     private(set) var awake = 0
     private(set) var wasAwakeWhileCleaning: Bool?
+    /// What iOS calls before it stops the app.
+    private(set) var timeIsUp: () -> Void = {}
+    /// The keyboard is over a password, a one-time code or a card number.
+    var isFieldPrivate = false
     var app: Listener?
 
     var folder: LinkFolder { LinkFolder(url: root.appending(path: "Link")) }
@@ -85,7 +89,7 @@ final class LinkWorld {
                     self.map { $0.wasAwakeWhileCleaning = $0.awake > 0 }
                     return heard == "um" ? "" : "\(mode):\(heard)"
                 },
-                finishBudget: .milliseconds(200), silenceBudget: 0.5, longest: 60),
+                finishBudget: .milliseconds(200), silenceBudget: 0.5, longest: 60, tail: .milliseconds(20)),
             folder: folder, signals: signals, timing: timing, limits: limits, history: history,
             savesHistory: { [weak self] in self?.savesHistory ?? false },
             stayReady: { [weak self] in self?.stay },
@@ -95,8 +99,9 @@ final class LinkWorld {
                 return true
             },
             glance: glance,
-            stayAwake: { [weak self] in
+            stayAwake: { [weak self] timeIsUp in
                 self?.awake += 1
+                self?.timeIsUp = timeIsUp
                 return { [weak self] in self?.awake -= 1 }
             })
     }
@@ -111,13 +116,21 @@ final class LinkWorld {
     func killApp() { app = nil }
 
     func keyboard() -> RemoteSession {
-        RemoteSession(.init(folder: folder, signals: signals, timing: timing))
+        RemoteSession(.init(
+            folder: folder, signals: signals, timing: timing,
+            isFieldPrivate: { [weak self] in self?.isFieldPrivate == true }))
     }
 
     /// Everything the two processes left in their shared folder.
     var written: String {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder.url, includingPropertiesForKeys: nil)) ?? []
         return files.compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined()
+    }
+
+    /// The files that have `words` in them: the shared folder, History, and whatever else is there.
+    func files(with words: String) -> [String] {
+        let all = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
+        return all.filter { (try? String(contentsOf: $0, encoding: .utf8))?.contains(words) == true }.map(\.lastPathComponent)
     }
 
     /// Talks until the dictation listens and shows the words.

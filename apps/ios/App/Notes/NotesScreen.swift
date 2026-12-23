@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The notes by day. Dictate in the tab bar makes a new one.
+/// The notes by day. The button at the top makes a new one to type in, Dictate in the tab bar one to
+/// talk into.
 struct NotesScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
@@ -13,7 +14,12 @@ struct NotesScreen: View {
         @Bindable var model = model
         NavigationStack(path: $model.notesPath) {
             page
-                .navigationTitle("Notes")
+                .tabTitle("Notes")
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("New note", systemImage: "square.and.pencil") { model.writeNote() }
+                    }
+                }
                 .navigationDestination(for: UUID.self) { NoteScreen(id: $0) }
         }
         .onChange(of: notes.all, initial: true) { group(animated: notes.isLoaded) }
@@ -23,9 +29,13 @@ struct NotesScreen: View {
     }
 
     @ViewBuilder private var page: some View {
-        if notes.isLoaded, notes.all.isEmpty {
-            EmptyPage(symbol: "note.text", title: "No notes yet", message: "Tap Dictate and talk. Your words stay here.")
-                .toastBar()
+        if notes.isLoaded, notes.all.allSatisfy(\.isBlank) {
+            EmptyPage(
+                symbol: "note.text", title: "No notes yet", message: "Tap Dictate and talk, or type one yourself."
+            ) {
+                Button("New note", systemImage: "square.and.pencil") { model.writeNote() }.buttonStyle(.inRow)
+            }
+            .toastBar()
         } else {
             // Also while the notes are still read: a list that comes later opens with a small title.
             list

@@ -7,7 +7,11 @@ import Speech
 /// `start` returns before the model is loaded. Sound that arrives in the meantime waits here, so
 /// a cold start costs time and never the first words.
 final class AppleRecognizer: Recognizer {
-    private let catalog: () async -> SpeechCatalog
+    /// The languages when they were last looked up. Asking iOS takes a fifth of a second on a Mac,
+    /// the microphone opens after it, and what is said in between is lost.
+    private static var known: SpeechCatalog?
+
+    private let catalog: (Locale) async -> SpeechCatalog
     private var words: AsyncThrowingStream<HeardWords, any Error>.Continuation?
     private var opening: Task<Void, Never>?
     private var reader: Task<Void, any Error>?
@@ -21,19 +25,31 @@ final class AppleRecognizer: Recognizer {
     private var isCancelled = false
     private var problem: ListeningProblem?
 
-    init(catalog: @escaping () async -> SpeechCatalog = { await .current() }) { self.catalog = catalog }
+    init() { catalog = Self.catalog }
+    init(catalog: SpeechCatalog) { self.catalog = { _ in catalog } }
+
+    private static func catalog(for language: Locale) async -> SpeechCatalog {
+        if let known, known.model(for: language)?.isInstalled == true { return known }
+        return await lookUp()
+    }
+
+    private static func lookUp() async -> SpeechCatalog {
+        let found = await SpeechCatalog.current()
+        known = found
+        return found
+    }
 
     /// Loads the model for `language`, so that the next dictation shows its first words sooner.
     /// Does nothing when the language is not on the device.
     static func prepare(language: Locale) async {
-        guard let found = await SpeechCatalog.current().model(for: language), found.isInstalled,
+        guard let found = await lookUp().model(for: language), found.isInstalled,
               let (analyzer, _) = try? await SpeechListener(found.model)
                 .analyzer(hints: [], for: found.model.kind) else { return }
         await analyzer.cancelAndFinishNow()
     }
 
     func start(language: Locale, hints: [String]) async throws -> AsyncThrowingStream<HeardWords, any Error> {
-        guard let found = await catalog().model(for: language), found.isInstalled else {
+        guard let found = await catalog(language).model(for: language), found.isInstalled else {
             throw ListeningProblem.languageUnavailable
         }
         let (stream, words) = AsyncThrowingStream<HeardWords, any Error>
@@ -114,6 +130,8 @@ final class AppleRecognizer: Recognizer {
     private func fail(_ error: any Error) {
         guard !isCancelled, problem == nil else { return }
         problem = error as? ListeningProblem ?? .speechUnavailable
+        // iOS may have removed the language.
+        Self.known = nil
         early = []
         words?.finish(throwing: problem)
     }

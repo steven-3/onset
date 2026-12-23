@@ -1,4 +1,5 @@
 import Foundation
+import Testing
 @testable import Onset
 
 /// A folder and a settings store nothing else uses.
@@ -48,8 +49,13 @@ final class FakeSession: Dictating {
     var final: DictationResult?
     /// The words of the last start go into a note.
     private(set) var isNote = false
+    /// Another one with every start.
+    private(set) var id = UUID()
 
-    func start(mode: String) { (isActive, phase, words, seconds, isNote) = (true, .listening, HeardWords(), 0, false) }
+    func start(mode: String) {
+        id = UUID()
+        (isActive, phase, words, seconds, isNote) = (true, .listening, HeardWords(), 0, false)
+    }
     func startNote(mode: String) {
         start(mode: mode)
         isNote = true
@@ -69,4 +75,12 @@ final class FakeSession: Dictating {
 func until(_ condition: () -> Bool) async -> Bool {
     for _ in 0..<400 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
     return condition()
+}
+
+extension AppModel {
+    /// The button of the line at the bottom.
+    func tapToast() throws {
+        let takeBack = try #require(toast?.takeBack)
+        takeBack()
+    }
 }

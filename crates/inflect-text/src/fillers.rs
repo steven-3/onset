@@ -523,6 +523,38 @@ pub(crate) fn is_mention_word(word: &str) -> bool {
     MENTION_NOUNS.contains(&word) || MENTION_VERBS.contains(&word)
 }
 
+/// `wrote` has fewer words than `said` that are hesitation sounds in English ("um", "er").
+pub(crate) fn drops_a_hesitation_word(said: &str, wrote: &str) -> bool {
+    let count = |text: &str| {
+        let (tokens, arena) = tokenize(text);
+        tokens
+            .iter()
+            .filter(|tok| is_hesitation_word(tok.lower_str(&arena)))
+            .count()
+    };
+    count(wrote) < count(said)
+}
+
+/// "Not" and "no" in the languages a phone may name. Where one also means something else, an edit
+/// that cuts it is refused once too often, and the text stays as it was said.
+const NOT_IN_OTHER_LANGUAGES: &[&str] = &[
+    "aldri", "aldrig", "geen", "ikke", "inga", "ingen", "inget", "inte", "jamais", "kein", "keine",
+    "keinem", "keinen", "keiner", "keines", "mai", "nada", "nenhum", "nenhuma", "nessun",
+    "nessuna", "nessuno", "ne", "nicht", "nichts", "nie", "niemals", "niemand", "niente", "niet",
+    "niets", "no", "non", "nooit", "nunca", "não", "pas", "rien", "sin", "sans", "senza", "sem",
+    "ohne", "uden", "uten", "utan", "zonder",
+];
+
+/// `wrote` says no less often than `said`, in another language than English.
+pub(crate) fn drops_a_foreign_not(said: &str, wrote: &str) -> bool {
+    let count = |text: &str| {
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|word| NOT_IN_OTHER_LANGUAGES.contains(&word.to_lowercase().as_str()))
+            .count()
+    };
+    count(wrote) < count(said)
+}
+
 /// `wrote`, an edit of `said`, leaves out a word the dictation talks about: a hesitation sound
 /// the rules keep because the speaker names it, or the filler of "the word like" and "don't say
 /// you know", which an edit may cut anywhere else.
@@ -774,6 +806,15 @@ fn is_filler_you_know(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
 
     let prev_comma = prev.is_some_and(|p| tokens[p].pauses());
     let second_comma = second.pauses();
+    // "If you know, you know".
+    let word = |at: Option<usize>| at.map_or("", |at| tokens[at].lower_str(arena));
+    let subject = prev.and_then(|p| prev_active(tokens, p));
+    if word(prev) == "know"
+        && word(subject) == "you"
+        && is_subordinate_opener_word(word(subject.and_then(|s| prev_active(tokens, s))))
+    {
+        return false;
+    }
     if prev_comma && (second_comma || second.ends_sentence() || next.is_none()) {
         return true;
     }

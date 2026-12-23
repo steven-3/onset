@@ -14,6 +14,7 @@ use std::sync::{Mutex, OnceLock};
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, GetLastError, HANDLE, HWND, LPARAM,
 };
+use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows_sys::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
 };
@@ -22,9 +23,9 @@ use windows_sys::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, GUITHREADINFO, GWL_STYLE, GetClassNameW, GetForegroundWindow,
-    GetGUIThreadInfo, GetWindowLongW, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId,
+    EnumChildWindows, EnumWindows, GUITHREADINFO, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetClassNameW,
+    GetForegroundWindow, GetGUIThreadInfo, GetWindow, GetWindowLongW, GetWindowTextLengthW,
+    GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, WS_EX_TOOLWINDOW,
 };
 
 struct OwnedHandle(HANDLE);
@@ -88,30 +89,100 @@ pub fn front_app_current() -> Result<Option<AppContext>> {
         None
     };
 
-    let Some((mut process_handle, mut exe_path)) = open_and_query_exe(fg_pid) else {
-        return Ok(None);
-    };
+    Ok(app_of_window(hwnd, fg_pid).and_then(|app| {
+        build_app_context(
+            &app.exe_path,
+            cached_file_description(&app.exe_path).as_deref(),
+            app.aumid.as_deref(),
+            window_title.as_deref(),
+            is_secure_field,
+        )
+    }))
+}
 
+/// The apps with a window on the taskbar, each once and by name, without this one. Their
+/// window titles are not read.
+pub fn open_apps() -> Vec<AppContext> {
+    let mut windows: Vec<HWND> = Vec::new();
+    // SAFETY: `enum_window_proc` borrows `windows` only while `EnumWindows` runs.
+    unsafe {
+        EnumWindows(Some(enum_window_proc), ptr::addr_of_mut!(windows) as LPARAM);
+    }
+    // SAFETY: Passive query for this process's own ID.
+    let own_pid = unsafe { GetCurrentProcessId() };
+    let mut apps: Vec<AppContext> = Vec::new();
+    for hwnd in windows {
+        let mut pid = 0u32;
+        // SAFETY: `pid` is valid writable storage.
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        if pid == 0 || pid == own_pid || !is_on_taskbar(hwnd) {
+            continue;
+        }
+        let found = app_of_window(hwnd, pid).and_then(|app| {
+            build_app_context(
+                &app.exe_path,
+                cached_file_description(&app.exe_path).as_deref(),
+                app.aumid.as_deref(),
+                None,
+                false,
+            )
+        });
+        if let Some(app) = found
+            && app.bundle_id.is_some()
+            && !apps.iter().any(|known| known.bundle_id == app.bundle_id)
+        {
+            apps.push(app);
+        }
+    }
+    apps.sort_by_key(|app| app.app_name.to_lowercase());
+    apps
+}
+
+unsafe extern "system" fn enum_window_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
+    // SAFETY: `lparam` points to the `Vec<HWND>` owned by `open_apps`.
+    let windows = unsafe { &mut *(lparam as *mut Vec<HWND>) };
+    windows.push(hwnd);
+    1
+}
+
+fn is_on_taskbar(hwnd: HWND) -> bool {
+    let mut cloaked = 0u32;
+    // SAFETY: Passive queries about a window of another process. The length of a title of
+    // another process is read without a message to it.
+    unsafe {
+        // Windows keeps the window of a suspended Store app and does not show it.
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED as u32,
+            ptr::addr_of_mut!(cloaked).cast::<c_void>(),
+            size_of::<u32>() as u32,
+        );
+        IsWindowVisible(hwnd) != 0
+            && cloaked == 0
+            && GetWindow(hwnd, GW_OWNER).is_null()
+            && GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW == 0
+            && GetWindowTextLengthW(hwnd) > 0
+    }
+}
+
+struct WindowApp {
+    exe_path: String,
+    aumid: Option<String>,
+}
+
+fn app_of_window(hwnd: HWND, pid: u32) -> Option<WindowApp> {
+    let (mut process_handle, mut exe_path) = open_and_query_exe(pid)?;
     if is_application_frame_host(&exe_path) {
         let children = enumerate_child_windows(hwnd);
-        if let Some(child_pid) = select_hosted_child_pid(fg_pid, &children)
+        if let Some(child_pid) = select_hosted_child_pid(pid, &children)
             && let Some(resolved) = open_and_query_exe(child_pid)
         {
             process_handle = resolved.0;
             exe_path = resolved.1;
         }
     }
-
     let aumid = query_aumid(process_handle.0);
-    let file_description = cached_file_description(&exe_path);
-
-    Ok(build_app_context(
-        &exe_path,
-        file_description.as_deref(),
-        aumid.as_deref(),
-        window_title.as_deref(),
-        is_secure_field,
-    ))
+    Some(WindowApp { exe_path, aumid })
 }
 
 fn is_focused_control_password(thread_id: u32) -> bool {

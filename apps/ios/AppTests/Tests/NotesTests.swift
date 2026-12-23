@@ -221,26 +221,92 @@ struct NoteTalkTests {
         model.cancelDictation()
         #expect(notes.all.isEmpty)
         #expect(await onDisk().isEmpty)
-        try #require(model.toast).takeBack()
+        try model.tapToast()
         #expect(await until { notes.all.map(\.text) == ["clean:not this"] })
         #expect(talk.outcome?.note != nil)
     }
 
-    @Test func theNoteHoldsWhatIsOnTheScreen() async {
+    @Test func aModeThatIsChosenLaterLeavesTheNoteAlone() async {
         model.place = .dictate
         end("see you")
-        talk.toggleOriginal()
-        #expect(notes.all.map(\.text) == ["see you"])
         talk.choose(mode: "prompt")
-        #expect(await until { notes.all.map(\.text) == ["prompt:see you"] })
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(notes.all.map(\.text) == ["clean:see you"] && clipboard.text == "clean:see you")
     }
 
-    @Test func dictateAgainIsAnotherNote() {
+    @Test func dictateFromTheListIsAnotherNote() {
         model.place = .dictate
         end("one")
-        model.dictate()
+        model.notesPath = []
+        model.place = .dictate
         end("two")
         #expect(Set(notes.all.map(\.text)) == ["clean:one", "clean:two"])
+    }
+
+    @Test func aDictationOpensTheNoteItMade() async throws {
+        model.place = .history
+        model.place = .dictate
+        end("see you")
+        let note = try #require(notes.all.first)
+        #expect(!talk.isOpen && model.place == .notes && model.notesPath == [note.id])
+        #expect(model.toast?.kind == .noteCopied)
+        // Dictate goes on in it.
+        model.place = .dictate
+        end("soon")
+        #expect(notes.all.map(\.text) == ["clean:see you\nclean:soon"] && model.notesPath == [note.id])
+    }
+
+    @Test func theWordsAsSpokenAreOneTapAwayInTheNewNote() throws {
+        model.place = .dictate
+        end("um see you")
+        try model.tapToast()
+        #expect(notes.all.map(\.text) == ["um see you"] && clipboard.text == "um see you")
+        #expect(model.toast?.kind == .noteAsSpoken)
+        try model.tapToast()
+        #expect(notes.all.map(\.text) == ["clean:um see you"] && model.toast?.kind == .noteCopied)
+        // What is typed is not taken back.
+        model.write("see you at nine", in: notes.all[0])
+        #expect(model.toast == nil && notes.all.map(\.text) == ["see you at nine"])
+    }
+
+    @Test func wordsThatNeededNoCleaningOfferNothing() {
+        model.place = .dictate
+        session.end(DictationResult(heard: "see you", text: "see you", mode: "clean", seconds: 1))
+        #expect(model.toast?.kind == .noteCopied && model.toast?.takeBack == nil)
+    }
+
+    @Test func aNewNoteIsOpenAndEmpty() async throws {
+        model.writeNote()
+        let note = try #require(notes.all.first)
+        #expect(model.place == .notes && model.notesPath == [note.id] && note.isBlank)
+        #expect(NoteDay.group(notes.all).isEmpty, "the list has no row for it yet")
+        model.write("Shopping", in: note)
+        #expect(await onDisk() == ["Shopping"])
+        model.place = .dictate
+        end("lemons")
+        #expect(notes.all.map(\.text) == ["Shopping\nclean:lemons"])
+    }
+
+    @Test func dictateFillsAnEmptyNewNote() {
+        model.writeNote()
+        model.place = .dictate
+        end("lemons")
+        #expect(notes.all.map(\.text) == ["clean:lemons"] && model.notesPath == notes.all.map(\.id))
+    }
+
+    @Test func aNewNoteWithoutAWordIsNotKept() async throws {
+        model.writeNote()
+        model.notesPath = []
+        #expect(notes.all.isEmpty)
+
+        model.writeNote()
+        model.delete(try #require(notes.all.first))
+        #expect(notes.all.isEmpty && model.toast == nil, "nothing to bring back")
+
+        // iOS ended the app while one was open.
+        try notes.save(Note(text: ""))
+        await model.activate()
+        #expect(await onDisk().isEmpty)
     }
 
     @Test func dictateInAnOpenNoteAddsToIt() async throws {
@@ -279,14 +345,16 @@ struct NoteTalkTests {
         // The note went on without the words. Restore overwrites nothing.
         let restore = try #require(model.toast)
         try notes.save(Note(id: note.id, created: note.created, text: "A bad day."))
-        restore.takeBack()
+        restore.takeBack?()
         #expect(await until { notes[note.id]?.text == "A bad day.\nclean:very" })
     }
 
     @Test func wordsTheKeyboardTookOverAreCleanInTheNoteToo() async {
+        let session = session
         let talk = AppTalk(.init(
-            session: session, clean: { heard, _ in heard }, copy: { _ in Issue.record("copied"); return false },
-            kept: { .init(id: UUID(), delivered: true, isForKeyboard: true) }, tick: .milliseconds(2)), library: scratch.library, settings: scratch.settings)
+            session: session, running: { session.id },
+            ended: { .init(id: session.id, delivered: true, isForKeyboard: true) }, clean: { heard, _ in heard },
+            copy: { _ in Issue.record("copied"); return false }, tick: .milliseconds(2)), library: scratch.library, settings: scratch.settings)
         talk.start(NotePiece())
         session.words = HeardWords(settled: "see you")
         #expect(await until { notes.all.map(\.text) == ["see you"] })
@@ -307,7 +375,7 @@ struct NoteTalkTests {
         try Data().write(to: notes.folder)
         model.place = .dictate
         end("see you")
-        #expect(talk.outcome?.isNoteLost == true && talk.outcome?.note == nil)
+        #expect(talk.outcome?.isNoteLost == true && talk.outcome?.note == nil && talk.isOpen)
         #expect(scratch.history.all().map(\.text) == ["clean:see you"] && clipboard.text == "clean:see you")
     }
 
@@ -318,7 +386,7 @@ struct NoteTalkTests {
         model.delete(note)
         #expect(model.notesPath.isEmpty)
         #expect(await onDisk().isEmpty)
-        try #require(model.toast).takeBack()
+        try model.tapToast()
         #expect(await onDisk() == ["keep me"])
     }
 
@@ -340,7 +408,6 @@ struct NoteTalkTests {
         #expect(session.isNote && model.editing == nil)
         end("another")
         #expect(notes[note.id] == note && notes.all.count == 2)
-        talk.close()
-        #expect(model.place == .notes && model.notesPath.isEmpty)
+        #expect(model.place == .notes && model.notesPath == [notes.all[0].id] && notes.all[0].text == "clean:another")
     }
 }

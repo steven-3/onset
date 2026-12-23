@@ -248,11 +248,22 @@ static LRESULT CALLBACK target_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPAR
         emit_status("CLEARED");
         return 0;
     case WM_TARGET_FOCUS:
+    {
+        /* A click would do this. A window may only take the front when it shares the input of the
+         * one that has it. */
+        DWORD front = GetWindowThreadProcessId(GetForegroundWindow(), NULL);
+        BOOL shared = front != 0 && front != GetCurrentThreadId()
+            && AttachThreadInput(GetCurrentThreadId(), front, TRUE);
+        BringWindowToTop(hwnd);
         SetForegroundWindow(hwnd);
         if (g_edit_hwnd) {
             SetFocus(g_edit_hwnd);
         }
+        if (shared) {
+            AttachThreadInput(GetCurrentThreadId(), front, FALSE);
+        }
         emit_status("FOCUSED");
+    }
         return 0;
     case WM_TARGET_SEED_CLIP:
         handle_seed_clip((wchar_t *)lparam);

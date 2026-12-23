@@ -194,8 +194,8 @@ enum Type {
     /// The space AppKit leaves beside the text of an editor.
     static let editorInset = NSTextContainer().lineFragmentPadding
     /// What a line of `entry` needs on top of its own height, and one of `body`.
-    static let entryLeading = DesignTokens.TypeSize.entryLine - ownHeight(TypeSize.entry)
-    static let bodyLeading = DesignTokens.TypeSize.bodyLine - ownHeight(TypeSize.control)
+    static let entryLeading = DesignTokens.TypeSize.lineEntry - ownHeight(TypeSize.entry)
+    static let bodyLeading = DesignTokens.TypeSize.lineControl - ownHeight(TypeSize.control)
 
     private static func ownHeight(_ size: CGFloat) -> CGFloat {
         let font = NSFont.systemFont(ofSize: size)

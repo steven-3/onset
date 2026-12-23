@@ -4,8 +4,10 @@ import SwiftUI
 /// appear while they go back, and the keyboard takes them over.
 struct HandoffView: View {
     let listener: Listener
+    let purpose: DictationPurpose
     let close: () -> Void
 
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -52,7 +54,9 @@ struct HandoffView: View {
     }
 
     private var words: HeardWords {
-        listener.outcome.map { HeardWords(settled: $0.result.text) } ?? listener.words
+        // iOS keeps a picture of the screen the user leaves.
+        if purpose.isPrivate, scenePhase != .active { return HeardWords() }
+        return listener.outcome.map { HeardWords(settled: $0.result.text) } ?? listener.words
     }
 
     private var header: some View {
@@ -90,7 +94,7 @@ struct HandoffView: View {
         case .dictate:
             mainButton(OutsideWords.dictate, "mic.fill") {
                 listener.dismiss()
-                listener.start(.handoff, mode: listener.outcome?.result.mode ?? Preferences().mode)
+                listener.start(purpose, mode: listener.outcome?.result.mode ?? Preferences().mode)
             }
         case .openSettings:
             mainButton(OutsideWords.openSettings, "gearshape") {
@@ -132,7 +136,7 @@ struct HandoffBar: View {
                 .accessibilityLabel(OutsideWords.cancel)
                 .accessibilityHint(OutsideWords.cancelHint)
             RecordingWave(session: listener, microphone: listener.phase == .listening ? .open : .opening)
-                .frame(height: Tokens.Wave.waveformMax)
+                .frame(height: Tokens.Size.appWave)
             RecordingTime(session: listener)
             Button(action: stop) { RecordingButtonLabel(kind: .stop, size: Tokens.Size.appBarControl) }
                 .accessibilityLabel(OutsideWords.stop)

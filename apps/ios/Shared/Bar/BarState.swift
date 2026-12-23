@@ -93,6 +93,8 @@ enum Notice: Equatable, Sendable {
 /// Where a button of the keyboard may lead. Everything but Settings is a page of the Onset app.
 enum Destination: String, Equatable, Sendable {
     case settings, microphone, dictation, language
+    /// Dictation for a field whose words nobody may keep.
+    case privateDictation
 
     /// The app’s page, such as onset://language. Settings has an address of its own.
     var url: URL? {
@@ -100,6 +102,7 @@ enum Destination: String, Equatable, Sendable {
         case .settings: nil
         // The mode is in the settings both share.
         case .dictation: OutsideLink.listen(mode: nil).url
+        case .privateDictation: OutsideLink.listen(mode: nil, isPrivate: true).url
         case .microphone, .language: URL(string: "onset://\(rawValue)")
         }
     }

@@ -3,7 +3,7 @@ import UIKit
 /// The microphone, the recognizer and the text rules, made when they are needed and let go when
 /// the keyboard is hidden.
 final class KeyboardSpeech {
-    let app = RemoteSession()
+    let app: RemoteSession
     private let hasFullAccess: () -> Bool
     private let preferences = Preferences()
     private var microphone: WebMicrophone?
@@ -14,7 +14,10 @@ final class KeyboardSpeech {
     /// At once, for words that have to be safe before anything else happens to them.
     private lazy var rules = Cleaner(rewriter: nil)
 
-    init(hasFullAccess: @escaping () -> Bool) { self.hasFullAccess = hasFullAccess }
+    init(hasFullAccess: @escaping () -> Bool, isFieldPrivate: @escaping () -> Bool) {
+        self.hasFullAccess = hasFullAccess
+        app = RemoteSession(.init(isFieldPrivate: isFieldPrivate))
+    }
 
     /// The bar cleans the words itself: the mode may change while the user talks, and the spoken
     /// words have to be saved before anything else happens to them.

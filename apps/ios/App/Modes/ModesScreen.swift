@@ -29,7 +29,8 @@ struct ModesScreen: View {
                 }
                 if AppModes.mode(chosen)?.rewrites == true { AppleRewriting() }
             }
-            .navigationTitle("Modes")
+            .contentMargins(.top, Tokens.Space.row, for: .scrollContent)
+            .tabTitle("Modes")
         }
         .sensoryFeedback(.selection, trigger: chosen)
         .toastBar()

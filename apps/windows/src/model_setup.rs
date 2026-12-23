@@ -1,12 +1,14 @@
 //! Which models Onset still needs, when it asks for them, and what a download that stops means.
 //! No network and no threads: `model_thread.rs` does what this decides.
 //!
-//! There are two: the speech model, without which Onset does nothing, and the optional rewriting
-//! model, which only the person asks for.
+//! There are two that Onset looks after: the speech model, without which it does nothing, and the
+//! optional rewriting model, which only the person asks for. The others of the catalog come when
+//! the person chooses one in the window.
 
 use inflect_core::{DownloadPhase, DownloadProgress, InflectError, WebFault, rename_replacing};
 use inflect_models::SpaceShort;
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::path::Path;
 use std::time::Duration;
 use std::{fs, io};
@@ -23,6 +25,8 @@ pub const RETRY_DELAYS: [Duration; 3] = [
 pub enum ModelRole {
     Speech,
     Rewrite,
+    /// Another one, by its place in the catalog.
+    Other(u8),
 }
 
 /// Why a download ended without the model.
@@ -53,7 +57,7 @@ pub enum ModelState {
     /// The share that is here, once the server has answered.
     Downloading(Option<u8>),
     Checking,
-    /// The person asked for it while the other one came. It is next.
+    /// The person asked for it while another one came. It waits for that.
     Queued,
     /// The speech model that is set is gone, and another one is installed.
     NotChosen,
@@ -65,20 +69,44 @@ impl ModelState {
     }
 }
 
-/// Both models and the size of their downloads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// How far each model is, and the size of the speech model's download.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ModelStates {
     pub speech: ModelState,
     pub rewrite: ModelState,
     pub speech_bytes: u64,
-    pub rewrite_bytes: u64,
+    /// The others that were asked for since Onset started, by their place in the catalog.
+    pub others: Vec<(u8, ModelState)>,
 }
 
 impl ModelStates {
-    fn of(&mut self, role: ModelRole) -> &mut ModelState {
+    pub fn state(&self, role: ModelRole) -> ModelState {
         match role {
-            ModelRole::Speech => &mut self.speech,
-            ModelRole::Rewrite => &mut self.rewrite,
+            ModelRole::Speech => self.speech,
+            ModelRole::Rewrite => self.rewrite,
+            ModelRole::Other(at) => self
+                .others
+                .iter()
+                .find(|(other, _)| *other == at)
+                .map_or(ModelState::Unknown, |(_, state)| *state),
+        }
+    }
+
+    /// Whether a download that ran in `before` has ended.
+    pub fn came_since(&self, before: &Self) -> bool {
+        let others = before.others.iter().map(|(at, _)| ModelRole::Other(*at));
+        let mut roles = others.chain([ModelRole::Speech, ModelRole::Rewrite]);
+        roles.any(|role| before.state(role).is_busy() && !self.state(role).is_busy())
+    }
+
+    fn set(&mut self, role: ModelRole, state: ModelState) {
+        match role {
+            ModelRole::Speech => self.speech = state,
+            ModelRole::Rewrite => self.rewrite = state,
+            ModelRole::Other(at) => {
+                self.others.retain(|(other, _)| *other != at);
+                self.others.push((at, state));
+            }
         }
     }
 }
@@ -123,7 +151,7 @@ pub enum Msg {
     Found(Option<Found>),
     /// The question about this model was answered.
     Answered(ModelRole, bool),
-    /// The download was chosen in the menu.
+    /// The download was chosen in the window.
     Get(ModelRole),
     Cancel(ModelRole),
     Welcomed,
@@ -158,7 +186,7 @@ pub enum News {
     SpeechReady,
     /// Onset can dictate and the person has not read the first words.
     Welcome,
-    /// `answer`: the person just asked for it and nothing came of it.
+    /// `answer`: the person just asked for the speech model and nothing came of it.
     Failed {
         role: ModelRole,
         problem: Problem,
@@ -240,7 +268,7 @@ pub struct Setup {
     run: Option<Run>,
     retry: Option<(ModelRole, Duration)>,
     /// What to get once the download that runs has ended, and whether the person asked for it.
-    queued: Option<(ModelRole, bool)>,
+    queued: VecDeque<(ModelRole, bool)>,
     failures: usize,
     looked: bool,
     asked: bool,
@@ -254,19 +282,18 @@ pub struct Setup {
 }
 
 impl Setup {
-    pub fn new(recommended: String, memory: Memory, speech_bytes: u64, rewrite_bytes: u64) -> Self {
+    pub fn new(recommended: String, memory: Memory, speech_bytes: u64) -> Self {
         Self {
             recommended,
             memory,
             states: ModelStates {
                 speech_bytes,
-                rewrite_bytes,
                 ..ModelStates::default()
             },
             runs: 0,
             run: None,
             retry: None,
-            queued: None,
+            queued: VecDeque::new(),
             failures: 0,
             looked: false,
             asked: false,
@@ -283,7 +310,7 @@ impl Setup {
     }
 
     pub fn handle(&mut self, msg: Msg, now: Duration) -> Vec<Do> {
-        let (memory, states) = (self.memory, self.states);
+        let (memory, states) = (self.memory, self.states.clone());
         let mut todo = Vec::new();
         match msg {
             Msg::Found(None) => {}
@@ -303,9 +330,9 @@ impl Setup {
                     todo.push(Do::Stop);
                 }
                 self.retry = self.retry.filter(|(waiting, _)| *waiting != role);
-                self.queued = self.queued.filter(|(waiting, _)| *waiting != role);
-                *self.wanted(role) = false;
-                *self.states.of(role) = ModelState::Missing(None);
+                self.queued.retain(|(waiting, _)| *waiting != role);
+                self.want(role, false);
+                self.states.set(role, ModelState::Missing(None));
                 self.begin_queued(&mut todo);
             }
             Msg::Welcomed => self.memory.welcomed = true,
@@ -326,7 +353,7 @@ impl Setup {
                 .iter()
                 .position(|act| matches!(act, Do::Tell(_)))
                 .unwrap_or(todo.len());
-            todo.insert(first_news, Do::Tell(News::States(self.states)));
+            todo.insert(first_news, Do::Tell(News::States(self.states.clone())));
         }
         if self.memory != memory {
             let at = usize::from(todo.first() == Some(&Do::Stop));
@@ -335,31 +362,35 @@ impl Setup {
         todo
     }
 
-    fn wanted(&mut self, role: ModelRole) -> &mut bool {
+    /// Remembers what the next start takes up. Another model waits for a new press.
+    fn want(&mut self, role: ModelRole, wanted: bool) {
         match role {
-            ModelRole::Speech => &mut self.memory.speech_wanted,
-            ModelRole::Rewrite => &mut self.memory.rewrite_wanted,
+            ModelRole::Speech => self.memory.speech_wanted = wanted,
+            ModelRole::Rewrite => self.memory.rewrite_wanted = wanted,
+            ModelRole::Other(_) => {}
         }
     }
 
     fn begin(&mut self, role: ModelRole, clicked: bool, todo: &mut Vec<Do>) {
         if let Some(run) = &self.run {
-            if clicked && run.role != role {
-                self.queued = Some((role, true));
-                *self.wanted(role) = true;
-                *self.states.of(role) = ModelState::Queued;
+            let waits = self.queued.iter().any(|(waiting, _)| *waiting == role);
+            if clicked && run.role != role && !waits {
+                self.queued.push_back((role, true));
+                self.want(role, true);
+                self.states.set(role, ModelState::Queued);
             }
             return;
         }
         if let Some((waiting, _)) = self.retry.take()
             && waiting != role
         {
-            self.queued = Some((waiting, false));
+            self.queued.push_front((waiting, false));
         }
         if clicked {
             self.failures = 0;
         }
-        *self.wanted(role) = true;
+        self.queued.retain(|(waiting, _)| *waiting != role);
+        self.want(role, true);
         self.runs += 1;
         self.run = Some(Run {
             role,
@@ -368,7 +399,7 @@ impl Setup {
             first: None,
             moved: false,
         });
-        *self.states.of(role) = ModelState::Downloading(None);
+        self.states.set(role, ModelState::Downloading(None));
         todo.push(Do::Download(role, self.runs));
     }
 
@@ -376,7 +407,7 @@ impl Setup {
     fn begin_queued(&mut self, todo: &mut Vec<Do>) {
         if self.run.is_none()
             && self.retry.is_none()
-            && let Some((role, clicked)) = self.queued.take()
+            && let Some((role, clicked)) = self.queued.pop_front()
         {
             self.begin(role, clicked, todo);
         }
@@ -408,17 +439,17 @@ impl Setup {
         };
         for (role, now) in [(ModelRole::Speech, speech), (ModelRole::Rewrite, rewrite)] {
             let running = self.run.as_ref().is_some_and(|run| run.role == role);
-            let state = self.states.of(role);
+            let state = self.states.state(role);
             // A download that runs or waits, and why the last one ended, say more than "missing".
             let keeps = matches!(
-                (now, *state),
+                (now, state),
                 (
                     ModelState::Missing(None),
                     ModelState::Missing(_) | ModelState::Queued
                 ) | (ModelState::Missing(Some(_)), ModelState::Missing(Some(_)))
             );
             if !running && !keeps {
-                *state = now;
+                self.states.set(role, now);
             }
         }
         let first_look = !std::mem::replace(&mut self.looked, true);
@@ -453,7 +484,7 @@ impl Setup {
         let Some(run) = self.run.as_mut().filter(|run| run.number == number) else {
             return;
         };
-        *self.states.of(run.role) = match progress {
+        let state = match progress {
             Progress::Connecting => ModelState::Downloading(None),
             Progress::Percent(percent) => {
                 run.moved |= *run.first.get_or_insert(percent) != percent;
@@ -461,6 +492,8 @@ impl Setup {
             }
             Progress::Checking => ModelState::Checking,
         };
+        let role = run.role;
+        self.states.set(role, state);
     }
 
     fn ended(
@@ -475,18 +508,24 @@ impl Setup {
         };
         let Err(problem) = result else {
             self.failures = 0;
-            *self.wanted(run.role) = false;
-            if run.role == ModelRole::Speech {
-                self.came = true;
-                if !self.usable {
-                    todo.push(Do::Select(self.recommended.clone()));
+            self.want(run.role, false);
+            match run.role {
+                ModelRole::Speech => {
+                    self.came = true;
+                    if !self.usable {
+                        todo.push(Do::Select(self.recommended.clone()));
+                    }
                 }
+                ModelRole::Rewrite => {}
+                // No look says that one is here.
+                ModelRole::Other(_) => self.states.set(run.role, ModelState::Installed),
             }
             todo.push(Do::Look);
             self.begin_queued(todo);
             return;
         };
-        *self.states.of(run.role) = ModelState::Missing(Some(problem));
+        self.states
+            .set(run.role, ModelState::Missing(Some(problem)));
         if run.moved {
             self.failures = 0;
         }
@@ -498,12 +537,12 @@ impl Setup {
             self.retry = delay.map(|delay| (run.role, now + *delay));
             self.failures += 1;
         }
-        // One that nobody asked for just now, and that got nowhere, only shows in the menu.
+        // One that nobody asked for just now, and that got nowhere, only shows in the window.
         if run.clicked || run.moved {
             todo.push(Do::Tell(News::Failed {
                 role: run.role,
                 problem,
-                answer: run.clicked && !run.moved,
+                answer: run.role == ModelRole::Speech && run.clicked && !run.moved,
             }));
         }
         self.begin_queued(todo);

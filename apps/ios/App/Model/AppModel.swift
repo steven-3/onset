@@ -1,6 +1,5 @@
-import Foundation
-import Observation
 import OnsetText
+import SwiftUI
 
 enum Place: Hashable { case history, notes, modes, vocabulary, dictate }
 
@@ -50,10 +49,11 @@ final class AppModel {
         self.talk = AppTalk(talk, library: library, settings: settings)
         self.speech = SpeechLanguage(speech, settings: settings)
         if !settings.finishedSetup { setup = SetupProgress(settings: settings, microphone: microphone) }
+        self.talk.onNote = { [weak self] in self?.goToNewNote($0) }
     }
 
-    /// The selected tab. Dictate is a tab only for the tab bar: choosing it starts a note, or goes on
-    /// with the open one, and the tab before is still there when it ends.
+    /// The selected tab. Dictate is a tab only for the tab bar: choosing it starts a note, which opens
+    /// when it ends, or goes on with the open one.
     var place: Place {
         get { talk.isOpen ? .dictate : tab }
         set {
@@ -72,6 +72,8 @@ final class AppModel {
         setup?.refresh()
         await library.refresh(keepDays: settings.keepDays)
         await library.notes.load()
+        // An empty note is left when iOS ended the app while it was open.
+        for note in library.notes.all where note.isBlank && !notesPath.contains(note.id) { tidy(note.id) }
     }
 
     /// Tries something out, to the clipboard and History. On the screen of a dictation: the same
@@ -119,13 +121,37 @@ final class AppModel {
         dictate(into: NotePiece())
     }
 
-    /// From the screen of a finished dictation to the note it made.
-    func openNote(_ id: UUID) {
+    /// An empty note, to type or to talk into.
+    func writeNote() {
+        let note = Note(text: "")
+        guard attempt("Couldn’t make a note.", { try library.notes.save(note) }) else { return }
+        dismissToast()
+        (tab, notesPath) = (.notes, [note.id])
+    }
+
+    /// From a dictation right into the note it made.
+    private func goToNewNote(_ id: UUID) {
         talk.close()
-        (tab, notesPath) = (.notes, [id])
+        // It is there when the screen in front has faded out, and does not come in from the side.
+        var atOnce = Transaction()
+        atOnce.disablesAnimations = true
+        withTransaction(atOnce) { (tab, notesPath) = (.notes, [id]) }
+        offerOtherWords()
+    }
+
+    /// Between the clean text of a new note and the words as they were spoken.
+    private func offerOtherWords() {
+        guard let outcome = talk.outcome, outcome.isCopied || outcome.wasInterrupted else { return }
+        let kind: Toast.Kind = outcome.showsOriginal ? .noteAsSpoken : outcome.wasInterrupted ? .noteInterrupted : .noteCopied
+        guard outcome.dictation.heard != outcome.dictation.text else { return show(Toast(kind: kind)) }
+        show(Toast(kind: kind) { [weak self] in
+            self?.talk.toggleOriginal()
+            self?.offerOtherWords()
+        })
     }
 
     func write(_ text: String, in note: Note) {
+        if toast?.isAboutNewNote == true { dismissToast() }
         var note = note
         note.text = text
         attempt("Couldn’t save the note.") { try library.notes.save(note) }
@@ -134,6 +160,7 @@ final class AppModel {
     func delete(_ note: Note) {
         guard attempt("Couldn’t delete the note.", { try library.notes.delete(note.id) }) else { return }
         notesPath.removeAll { $0 == note.id }
+        guard !note.isBlank else { return }
         show(Toast(kind: .noteDeleted) { [weak self] in
             self?.attempt("Couldn’t bring the note back.") { try self?.library.notes.save(note) }
         })
@@ -193,7 +220,7 @@ final class AppModel {
         switch Destination(url) {
         case .microphone: openSetup(at: .microphone)
         case .language: openSetup(at: .speech)
-        case .dictation, .settings, nil: break
+        case .dictation, .privateDictation, .settings, nil: break
         }
     }
 

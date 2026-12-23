@@ -88,34 +88,37 @@ struct TalkTests {
     }
 
     /// A talk whose session says of each result which dictation it was, as the listener does.
-    private func talkBesideAKeyboard(_ kept: @escaping () -> AppTalk.Kept?) -> AppTalk {
-        AppTalk(.init(
-            session: session, clean: { heard, _ in heard }, copy: { _ in true }, kept: kept,
+    private func talkBesideAKeyboard(_ isForKeyboard: @escaping () -> Bool) -> AppTalk {
+        let session = session
+        return AppTalk(.init(
+            session: session, running: { session.id },
+            ended: { .init(id: session.id, delivered: !isForKeyboard(), isForKeyboard: isForKeyboard()) },
+            clean: { heard, _ in heard }, copy: { _ in true },
             tick: .milliseconds(2)), library: scratch.library, settings: scratch.settings)
     }
 
     @Test(arguments: ["", "for the chat"])
     func whatTheKeyboardDictatesLeavesTheScreenAlone(_ heard: String) async throws {
-        var kept = AppTalk.Kept(id: UUID(), delivered: true, isForKeyboard: false)
-        let talk = talkBesideAKeyboard { kept }
+        var isForKeyboard = false
+        let talk = talkBesideAKeyboard { isForKeyboard }
         talk.start()
         session.end(DictationResult(heard: "mine", text: "Mine.", mode: "clean", seconds: 1))
         let mine = try #require(talk.outcome)
 
-        kept = AppTalk.Kept(id: UUID(), delivered: false, isForKeyboard: true)
+        isForKeyboard = true
         session.start(mode: "clean")
         session.end(DictationResult(heard: heard, text: heard, mode: "clean", seconds: 1))
         #expect(talk.outcome == mine && talk.problem == nil)
 
         // The Action Button is the user's next dictation in Onset.
-        kept = AppTalk.Kept(id: UUID(), delivered: true, isForKeyboard: false)
+        isForKeyboard = false
         session.start(mode: "clean")
         session.end(DictationResult(heard: "next", text: "Next.", mode: "clean", seconds: 1))
         #expect(talk.outcome?.shown == "Next.")
     }
 
     @Test func aKeyboardsDictationThatTheAppShowsEndsThereToo() {
-        let talk = talkBesideAKeyboard { AppTalk.Kept(id: UUID(), delivered: false, isForKeyboard: true) }
+        let talk = talkBesideAKeyboard { true }
         session.start(mode: "clean")
         talk.show()
         session.end(DictationResult(heard: "", text: "", mode: "clean", seconds: 1, problem: .interrupted))
@@ -123,11 +126,13 @@ struct TalkTests {
     }
 
     @Test func aSessionThatKeepsTheWordsItselfIsNotDoubled() async throws {
-        let id = UUID()
+        let session = session
         let talk = AppTalk(.init(
-            session: session, clean: { heard, _ in heard }, copy: { _ in Issue.record("copied twice"); return false },
-            kept: { .init(id: id, delivered: true, isForKeyboard: false) }), library: scratch.library, settings: scratch.settings)
+            session: session, running: { session.id },
+            ended: { .init(id: session.id, delivered: true, isForKeyboard: false) }, clean: { heard, _ in heard },
+            copy: { _ in Issue.record("copied twice"); return false }), library: scratch.library, settings: scratch.settings)
         talk.start()
+        let id = session.id
         try scratch.history.save(Dictation(
             id: id, heard: "see you", text: "See you.", mode: "clean", seconds: 1, origin: .app, delivered: true))
         session.end(DictationResult(heard: "see you", text: "See you.", mode: "clean", seconds: 1))

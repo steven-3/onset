@@ -6,7 +6,7 @@ use crate::tray_model::{TrayCommand, TrayMenuItem};
 pub use inflect_core::copy::UPDATE_DICTATION_UNSAVED as DICTATION_WAITS;
 use inflect_core::copy::{
     UPDATE_CHECK, UPDATE_CHECKING, UPDATE_NEWER_FORMAT, UPDATE_OPEN_RELEASES, UPDATE_RESTART,
-    update_check_failed, update_downloading, update_installing, update_ready,
+    UPDATE_UP_TO_DATE, update_check_failed, update_downloading, update_installing, update_ready,
 };
 use inflect_core::{UpdateSettings, WebFault};
 use inflect_update::{UpdateError, retry_delay};
@@ -80,10 +80,7 @@ pub fn update_menu_items(state: &UpdateState, dictating: bool) -> Vec<TrayMenuIt
             items
         }
         UpdateState::Elsewhere { version } => vec![
-            note(&format!(
-                "Onset {} is available.",
-                one_line_preview(version)
-            )),
+            note(&update_available(&one_line_preview(version))),
             releases(),
         ],
         UpdateState::Installing { version } => {
@@ -92,6 +89,31 @@ pub fn update_menu_items(state: &UpdateState, dictating: bool) -> Vec<TrayMenuIt
         UpdateState::NewerFormat => vec![note(UPDATE_NEWER_FORMAT), releases(), check()],
         UpdateState::Failed(line) => vec![note(line), releases(), check()],
     }
+}
+
+/// What the window's Settings say under the version, and the one thing to do about it now.
+pub fn update_line(state: &UpdateState) -> (Option<String>, Option<(TrayCommand, &'static str)>) {
+    let check = Some((TrayCommand::CheckForUpdates, UPDATE_CHECK));
+    let releases = Some((TrayCommand::OpenReleases, UPDATE_OPEN_RELEASES));
+    let (line, action) = match state {
+        UpdateState::Idle => return (None, check),
+        UpdateState::Checking => (UPDATE_CHECKING.to_owned(), None),
+        UpdateState::UpToDate => (UPDATE_UP_TO_DATE.to_owned(), check),
+        UpdateState::Downloading { version } => (update_downloading(version), None),
+        UpdateState::Ready { version, problem } => (
+            problem.map_or_else(|| update_ready(version), str::to_owned),
+            Some((TrayCommand::RestartToUpdate, UPDATE_RESTART)),
+        ),
+        UpdateState::Elsewhere { version } => (update_available(version), releases),
+        UpdateState::Installing { version } => (update_installing(version), None),
+        UpdateState::NewerFormat => (UPDATE_NEWER_FORMAT.to_owned(), releases),
+        UpdateState::Failed(line) => (line.clone(), check),
+    };
+    (Some(line), action)
+}
+
+fn update_available(version: &str) -> String {
+    format!("Onset {version} is available.")
 }
 
 /// Why a check or a download failed, in a few words for the menu. The log has the rest.
@@ -179,7 +201,7 @@ pub fn is_installed_copy(exe: &Path, local_app_data: &Path) -> bool {
 mod tests {
     use super::*;
     use inflect_core::UpdateChannel;
-    use inflect_core::copy::{self, UPDATE_UP_TO_DATE};
+    use inflect_core::copy;
 
     // Failure modes covered:
     // 1. "Restart to update" shows before the download is there, can be chosen during a

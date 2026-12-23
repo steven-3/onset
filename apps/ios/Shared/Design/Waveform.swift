@@ -1,122 +1,141 @@
 import SwiftUI
 
-/// The bars of the waveform, one for every 50 ms of real sound. Not observed: the canvas asks for
-/// it once a frame, and nothing else needs to know.
-final class WaveformTrack {
+/// The voice from frame to frame, and how it was a moment before. Not observed: the canvas asks for it
+/// once a frame, and nothing else needs to know.
+final class WaveSound {
+    /// The time one level of the meter stands for.
     static let step: TimeInterval = 0.05
+    private static let tick = step / 3
+    /// Sound comes in lumps of a tenth of a second. More than this is behind the voice.
+    private static let mostWaiting = 2
+    /// How much of the way to a louder and to a quieter level the wave goes in a tick.
+    private static let rise: Float = 0.5, fall: Float = 0.14
 
-    private(set) var levels: [Float] = []
-    /// How far the newest bar has grown, 0...1.
-    private(set) var growth: CGFloat = 1
+    /// How loud it was, 0...1, one for every tick, the newest first.
+    private(set) var trail: [Float] = []
+    private var ticks = 0
     private var nextAt: TimeInterval?
-    private var heard = (seconds: -1.0, at: 0.0)
-    private let limit = 200
+    /// How many levels the sound had when it was last looked at, and when that was.
+    private var heard = (count: 0, seconds: 0.0, at: -1.0)
+    /// Levels that came at once and count one after the other.
+    private var waiting: [Float] = []
+    private var level: Float = 0
 
-    /// Starts with the sound of a dictation that was running before this view.
-    func begin(with earlier: [Float]) {
-        if nextAt == nil { levels = earlier }
-    }
-
-    func advance(to now: TimeInterval, level: Float, seconds: Double) {
-        if seconds != heard.seconds { heard = (seconds, now) }
-        var next = nextAt ?? now + Self.step
-        // After a pause of the process there is nothing to catch up with.
-        if now - next > 1 { next = now }
-        while next <= now {
-            // A microphone that went quiet mid-word is not still that loud.
-            levels.append(now - heard.at < 0.25 ? level : 0)
-            next += Self.step
+    /// `newest` are the levels up to now, one for every step of the `seconds` heard.
+    func advance(to now: TimeInterval, newest: [Float], seconds: Double) {
+        if seconds != heard.seconds {
+            let count = Int(seconds / Self.step + 0.01)
+            if nextAt != nil { waiting += newest.suffix(max(0, count - heard.count)) }
+            heard = (count, seconds, now)
         }
-        if levels.count > limit { levels.removeFirst(levels.count - limit) }
+        var next = nextAt ?? now + Self.tick
+        // What nobody saw is not caught up with.
+        next = max(next, now - Self.step)
+        while next <= now {
+            if ticks.isMultiple(of: 3) { listen(at: now) }
+            let before = trail.first ?? 0
+            trail.insert(before + (level - before) * (level > before ? Self.rise : Self.fall), at: 0)
+            ticks += 1
+            next += Self.tick
+        }
+        trail.removeLast(max(0, trail.count - WavePicture.memory))
         nextAt = next
-        growth = 1 - CGFloat((next - now) / Self.step)
     }
 
-    var picture: WavePicture { WavePicture(levels: levels, growth: growth) }
+    private func listen(at now: TimeInterval) {
+        if waiting.count > Self.mostWaiting {
+            // The loudest of what is skipped, so that no word goes by unseen.
+            let skipped = waiting.count - Self.mostWaiting + 1
+            waiting.replaceSubrange(..<skipped, with: [waiting[..<skipped].max() ?? 0])
+        }
+        if !waiting.isEmpty {
+            level = min(1, max(0, waiting.removeFirst()))
+        } else if now - heard.at >= 0.25 {
+            // A microphone that went quiet mid-word is not still that loud.
+            level = 0
+        }
+    }
+
+    var picture: WavePicture { WavePicture(trail: trail, time: Double(ticks) * Self.tick) }
 }
 
 /// The waveform at one moment: all that drawing it takes, because SwiftUI may draw on a thread of
-/// its own.
+/// its own. The bars stay where they are. The voice lifts the middle first and spreads to both ends, the
+/// further the louder it is.
 nonisolated struct WavePicture: Equatable, Sendable {
     struct Bar: Equatable {
         var x: CGFloat
-        /// How loud, 0...1.
+        /// How high, 0...1.
         var level: CGFloat
-        var opacity: Double
     }
 
-    var levels: [Float]
-    /// How far the newest bar has grown, 0...1. Nothing: the bars stay where they are, in the middle.
-    var growth: CGFloat?
+    /// How many ticks the voice takes from the middle to the ends.
+    static let memory = 10
+
+    /// How loud it was, the newest first.
+    var trail: [Float] = []
+    /// Moves each bar a little on its own, while there is a voice.
+    var time = 0.0
 
     func bars(width: CGFloat) -> [Bar] {
-        growth.map { moving(in: width, growth: $0) } ?? still(in: width)
-    }
-
-    /// The whole width from the start, silent where nothing was said yet. The newest bar grows at
-    /// the right end while the oldest leaves at the left.
-    private func moving(in width: CGFloat, growth: CGFloat) -> [Bar] {
-        let slots = Int((width - Tokens.Wave.waveformStrokeMac) / Tokens.Wave.waveformStep)
-        guard slots > 0 else { return [] }
-        let recent = levels.suffix(slots + 1)
-        let shown = Array(repeating: 0, count: slots + 1 - recent.count) + recent
-        return shown.enumerated().map { index, level in
-            let isNewest = index == slots
-            return Bar(
-                x: (CGFloat(index) - growth) * Tokens.Wave.waveformStep,
-                level: CGFloat(min(1, max(0, level))) * (isNewest ? growth : 1),
-                opacity: isNewest ? growth : index == 0 ? 1 - growth : 1)
+        let (step, stroke) = (Tokens.Wave.waveformStep, Tokens.Wave.waveformStrokeMac)
+        // One bar in the middle and as many on each side.
+        let side = Int((width - stroke) / 2 / step)
+        guard width >= stroke else { return [] }
+        return (-side...side).map { index in
+            Bar(
+                x: (width - stroke) / 2 + CGFloat(index) * step,
+                level: level(at: Double(abs(index)) / Double(side + 1)) * own(index))
         }
     }
 
-    private func still(in width: CGFloat) -> [Bar] {
-        let start = max(0, (width - CGFloat(levels.count) * Tokens.Wave.waveformStep) / 2)
-        return levels.enumerated().map { index, level in
-            Bar(x: start + CGFloat(index) * Tokens.Wave.waveformStep, level: CGFloat(min(1, max(0, level))), opacity: 1)
-        }
+    /// `distance` is 0 in the middle and 1 at the ends.
+    private func level(at distance: Double) -> CGFloat {
+        let place = distance * Double(Self.memory - 1)
+        let (near, far) = (voice(Int(place)), voice(Int(place) + 1))
+        let loud = near + (far - near) * (place - place.rounded(.down))
+        let reach = 0.3 + 0.8 * loud
+        return loud * max(0, 1 - pow(distance / reach, 2))
+    }
+
+    private func voice(_ tick: Int) -> Double { trail.indices.contains(tick) ? Double(trail[tick]) : 0 }
+
+    /// No two neighbours are equally high.
+    private func own(_ index: Int) -> CGFloat {
+        let place = Double(index) * 2.4
+        return 0.72 + 0.28 * sin(place + time * (5 + 2 * sin(place * 1.7)))
     }
 }
 
-/// Plain upright bars with round ends that move with the voice. The app and the keyboard draw the
+/// Plain upright bars with round ends that swell with the voice. The app and the keyboard draw the
 /// same ones. When the microphone closes they settle to dots.
 struct WaveformView: View {
     let session: any Dictating
     /// The microphone is open. Without it nothing moves.
     let isRunning: Bool
-    /// A few bars that change where they are, ten times a second. Always so with Reduce Motion.
-    var isMeter = false
 
     @Environment(\.accessibilityReduceMotion) private var reducesMotion
-    @State private var track = WaveformTrack()
-
-    private static let meterCount = 7
-    private static let reducedCount = 12
-    static let meterWidth = CGFloat(meterCount) * Tokens.Wave.waveformStep
+    @State private var sound = WaveSound()
 
     var body: some View {
-        let staysInPlace = isMeter || reducesMotion
-        TimelineView(.animation(minimumInterval: staysInPlace ? 0.1 : nil, paused: !isRunning)) { time in
+        TimelineView(.animation(minimumInterval: reducesMotion ? 0.1 : nil, paused: !isRunning)) { time in
             // Read here and nowhere earlier: whoever reads a level is drawn again with each of them.
             WaveBars(
-                picture: staysInPlace ? still : moving(at: time.date.timeIntervalSinceReferenceDate),
+                picture: reducesMotion ? still : moving(at: time.date.timeIntervalSinceReferenceDate),
                 strength: isRunning ? 1 : 0)
         }
         .animation(Moves.change(reducesMotion), value: isRunning)
-        // Sound goes from left to right in every language.
-        .environment(\.layoutDirection, .leftToRight)
         .accessibilityHidden(true)
     }
 
     private func moving(at now: TimeInterval) -> WavePicture {
-        track.begin(with: session.levels)
-        if isRunning { track.advance(to: now, level: session.levels.last ?? 0, seconds: session.seconds) }
-        return track.picture
+        if isRunning { sound.advance(to: now, newest: session.levels, seconds: session.seconds) }
+        return sound.picture
     }
 
+    /// All bars at once, ten times a second.
     private var still: WavePicture {
-        let count = isMeter ? Self.meterCount : Self.reducedCount
-        let levels = session.levels.suffix(count)
-        return WavePicture(levels: Array(repeating: 0, count: count - levels.count) + levels)
+        WavePicture(trail: Array(repeating: session.levels.last ?? 0, count: WavePicture.memory))
     }
 }
 
@@ -135,20 +154,17 @@ struct WaveBars: View, Animatable {
         // draws on another thread.
         Canvas { @Sendable [picture, strength, muted = Palette.barMuted, text = Palette.barText] context, size in
             let (width, least) = (Tokens.Wave.waveformStrokeMac, Tokens.Wave.waveformMin)
-            let most = min(size.height, Tokens.Wave.waveformMax)
-            context.translateBy(x: Tokens.Wave.waveformStep, y: 0)
-            for bar in picture.bars(width: size.width - Tokens.Wave.waveformStep) {
+            let most = max(least, size.height)
+            for bar in picture.bars(width: size.width) {
                 let height = least + (most - least) * bar.level * strength
                 let shape = Path(
                     roundedRect: CGRect(x: bar.x, y: (size.height - height) / 2, width: width, height: height),
                     cornerRadius: width / 2)
-                context.opacity = bar.opacity * (1 - strength)
+                context.opacity = 1 - strength
                 context.fill(shape, with: .color(muted))
-                context.opacity = bar.opacity * strength
+                context.opacity = strength
                 context.fill(shape, with: .color(text))
             }
         }
-        // Room for the bar that leaves, which would be cut in half.
-        .padding(.leading, -Tokens.Wave.waveformStep)
     }
 }

@@ -5,7 +5,9 @@ import UIKit
 /// The keyboard: the talk bar above, the keys below, and the field of whatever app is underneath.
 final class KeyboardController: UIInputViewController {
     private let shape = KeyboardShape()
-    private lazy var speech = KeyboardSpeech { [weak self] in self?.hasFullAccess ?? false }
+    private lazy var speech = KeyboardSpeech(
+        hasFullAccess: { [weak self] in self?.hasFullAccess ?? false },
+        isFieldPrivate: { [weak self] in self?.field.isPrivate ?? false })
     private let spelling = SystemSpelling()
     private let keys = KeySurface()
     private let feel = KeyboardFeel()
@@ -32,6 +34,8 @@ final class KeyboardController: UIInputViewController {
     private lazy var height = view.heightAnchor.constraint(equalToConstant: Tokens.Size.compactHeight)
 
     private var isShown = false
+    /// Whether the field was private when the keyboard last asked the app for its words.
+    private var wasPrivate = false
     private var numbersFor: UUID?
     private var look: Task<Void, Never>?
 
@@ -143,13 +147,18 @@ final class KeyboardController: UIInputViewController {
     private func arrive() {
         guard !isShown else { return }
         isShown = true
-        // The app may have gone on while iOS had this keyboard suspended.
-        speech.app.look()
         bar.isVoiceOverRunning = UIAccessibility.isVoiceOverRunning
-        bar.handle(.appeared(hasFullAccess: hasFullAccess))
+        askApp()
         guard hasFullAccess else { return }
         speech.prepare(in: view)
         Preferences().keyboardSeen = .now
+    }
+
+    /// The app may have gone on while iOS had this keyboard suspended.
+    private func askApp() {
+        wasPrivate = field.isPrivate
+        speech.app.look()
+        bar.handle(.appeared(hasFullAccess: hasFullAccess))
     }
 
     private func leave() {
@@ -290,6 +299,9 @@ final class KeyboardController: UIInputViewController {
         readField()
         typing.fieldChanged()
         bar.handle(.fieldChanged)
+        // Private words wait in the app until the keyboard is back over a private field, and iOS may
+        // name the kind of the field only after the keyboard is there.
+        if isShown, hasFullAccess, bar.state == .rest, field.isPrivate != wasPrivate { askApp() }
     }
 
     override func selectionDidChange(_ textInput: (any UITextInput)?) {

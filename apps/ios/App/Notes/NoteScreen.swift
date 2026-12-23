@@ -36,6 +36,7 @@ struct NoteScreen: View {
             .navigationTitle(note.map { $0.created.formatted(.dateTime.day().month(.wide)) } ?? "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
+            .onAppear { if note?.isBlank == true, !model.talk.isOpen { isWriting = true } }
             .onChange(of: note?.text, initial: true) { if let saved = note?.text, saved != text { text = saved } }
             .onChange(of: text) { if let note, note.text != text { model.write(text, in: note) } }
             .onChange(of: model.talk.added) { if let added = model.talk.added, added.note == id { show(added) } }
@@ -46,8 +47,8 @@ struct NoteScreen: View {
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
             if let note {
-                CopyTextButton(text: note.text)
-                ShareLink(item: note.text)
+                CopyTextButton(text: note.text).disabled(note.isBlank)
+                ShareLink(item: note.text).disabled(note.isBlank)
                 Button(said.delete, systemImage: "trash") { model.delete(note) }
             }
         }

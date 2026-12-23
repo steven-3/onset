@@ -32,6 +32,7 @@ final class FakeRecognizer: Recognizer {
     var final: String? = ""
     var finishHangs = false
     private(set) var fed = 0
+    private(set) var sound = Samples()
     private var words: AsyncThrowingStream<HeardWords, any Error>.Continuation?
 
     func start(language: Locale, hints: [String]) async throws -> AsyncThrowingStream<HeardWords, any Error> {
@@ -41,7 +42,10 @@ final class FakeRecognizer: Recognizer {
     }
     func hears(_ text: String) { words?.yield(HeardWords(open: text)) }
     func breaks() { words?.finish(throwing: ListeningProblem.speechUnavailable) }
-    func feed(_ samples: Samples) async { fed += samples.count }
+    func feed(_ samples: Samples) async {
+        fed += samples.count
+        sound += samples
+    }
     func finish() async throws -> String {
         if finishHangs { await hang() }
         guard let final else { throw ListeningProblem.speechUnavailable }
@@ -69,7 +73,7 @@ struct DictationSessionTests {
         session = DictationSession(.init(
             source: { microphone }, recognizer: { recognizer },
             clean: { heard, mode in "\(mode):\(heard)" },
-            finishBudget: .milliseconds(80), silenceBudget: 0.5, longest: 60))
+            finishBudget: .milliseconds(80), silenceBudget: 0.5, longest: 60, tail: .milliseconds(250)))
         let box = box
         session.onFinish = { box.results.append($0) }
     }
@@ -101,6 +105,70 @@ struct DictationSessionTests {
             heard: "see you soon", text: "casual:see you soon", mode: "casual", seconds: Double(recognizer.fed) / 16_000)])
         #expect(session.phase == .idle && !microphone.isOpen)
         #expect(recognizer.fed >= 1600)
+    }
+
+    /// Apple's recognizer drops what is much quieter than the words before it.
+    @Test func aVoiceThatTrailsOffReachesTheRecognizerLouder() async {
+        await listening("see you")
+        let spoken = recognizer.fed
+        for _ in 0..<10 { microphone.say(0.01) }
+        await until("fed") { recognizer.fed >= spoken + 16_000 }
+        session.stop()
+        await until("done") { !box.results.isEmpty }
+        #expect(recognizer.sound.last ?? 0 > 0.05)
+        // The waveform shows how loud it was.
+        #expect(session.levels.last ?? 1 < 0.2)
+    }
+
+    /// Whoever lets go in the middle of the last word is heard to its end.
+    @Test func aWordThatIsStillSpokenAtStopIsHeard() async {
+        await listening("see you")
+        try? await Task.sleep(for: .milliseconds(30))
+        let fed = recognizer.fed
+        session.stop()
+        microphone.say(count: 800)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(microphone.isOpen && session.phase == .finishing)
+        microphone.say(count: 800)
+        // Two pieces without a voice, and it is over.
+        for _ in 0..<2 { microphone.say(0.0001, count: 800) }
+        let quiet = ContinuousClock.now
+        await until("closed") { !microphone.isOpen }
+        #expect(ContinuousClock.now - quiet < .milliseconds(150))
+        await until("done") { !box.results.isEmpty }
+        #expect(recognizer.fed == fed + 3200)
+    }
+
+    @Test func aStopAfterTheLastWordClosesTheMicrophoneAtOnce() async {
+        await listening("see you")
+        for _ in 0..<2 { microphone.say(0.0001, count: 800) }
+        try? await Task.sleep(for: .milliseconds(30))
+        let stopped = ContinuousClock.now
+        session.stop()
+        await until("closed") { !microphone.isOpen }
+        #expect(ContinuousClock.now - stopped < .milliseconds(100))
+    }
+
+    /// Somebody else in the room keeps talking.
+    @Test func theMicrophoneClosesInTimeHoweverMuchIsSaid() async {
+        await listening("see you")
+        let stopped = ContinuousClock.now
+        session.stop()
+        while microphone.isOpen, ContinuousClock.now - stopped < .seconds(2) {
+            microphone.say(count: 800)
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(ContinuousClock.now - stopped < .milliseconds(450))
+    }
+
+    @Test func cancellingDuringTheLastWordLeavesTheNextDictationAlone() async {
+        await listening("first")
+        session.stop()
+        try? await Task.sleep(for: .milliseconds(20))
+        session.cancel()
+        await listening("second")
+        try? await Task.sleep(for: .milliseconds(350))
+        #expect(microphone.isOpen && session.phase == .listening && box.results.isEmpty)
     }
 
     @Test func wordsSurviveARecognizerThatFailsAtTheEnd() async {

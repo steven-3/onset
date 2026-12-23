@@ -599,6 +599,126 @@ struct BarWordsSafeTests {
         #expect(bench.state == .rest && offered == nil)
     }
 
+    @Test(arguments: [false, true]) func wordsAfterTheMessageWasSentAreUnderInsertLast(isPrivate: Bool) async {
+        (bench.preferences.saveHistory, field.isPrivate) = (false, isPrivate)
+        talk("meet me at the station")
+        field.before = ""
+        bar.handle(.fieldChanged)
+        bench.clock.pass(0.35)
+        bench.voice.finish("meet me at the station at nine")
+        await bench.settle()
+        #expect(field.text == "" && bench.state == .rest)
+        #expect((bench.draft != nil) == !isPrivate)
+        #expect(offered == "Meet me at the station at nine.")
+        bar.handle(.modeTapped)
+        bar.handle(.insertLastTapped)
+        #expect(field.text == "Meet me at the station at nine." && offered == nil && bench.draft == nil)
+    }
+
+    /// The recognizer writes the same words with other capitals and marks at the end.
+    @Test func aMessageThatWentOutWithAllTheWordsLeavesNothingToOffer() async {
+        bench.preferences.saveHistory = false
+        talk("meet me at nine")
+        field.before = ""
+        bar.handle(.fieldChanged)
+        bench.clock.pass(0.35)
+        bench.voice.finish("Meet me at nine.")
+        await bench.settle()
+        #expect(offered == nil && bench.draft == nil)
+    }
+
+    enum Back: CaseIterable { case newKeyboard, newKeyboardAndAKey, sameKeyboard, sameKeyboardAndAKey }
+
+    @Test(arguments: Back.allCases, [false, true])
+    func theLastWordsComeAfterInsertWasTapped(_ back: Back, savesHistory: Bool) async {
+        bench.preferences.saveHistory = savesHistory
+        talk("um meet me")
+        let first = bar
+        bar.handle(.hidden)
+        if back == .newKeyboard || back == .newKeyboardAndAKey { bench.replaceBar() }
+        bar.handle(.appeared(hasFullAccess: true))
+        bar.handle(.noticeTapped)
+        #expect(field.text == "Meet me.")
+        let hasKey = back == .newKeyboardAndAKey || back == .sameKeyboardAndAKey
+        if hasKey {
+            bar.handle(.typed)
+            field.before += "!"
+        }
+        bench.voice.finish("um meet me at nine")
+        await bench.settle()
+        #expect(!first.isBusy)
+        if hasKey {
+            #expect(field.text == "Meet me.!" && bench.state == .rest && offered == "Meet me at nine.")
+            #expect((bench.draft != nil) == !savesHistory)
+        } else {
+            #expect(field.text == "Meet me at nine." && bench.state == .inserted())
+            #expect(offered == (savesHistory ? "Meet me at nine." : nil) && bench.draft == nil)
+        }
+        if savesHistory {
+            #expect(bench.saved?.text == "Meet me at nine." && bench.saved?.delivered == !hasKey)
+        }
+    }
+
+    @Test func theLastWordsComeAfterTheInsertedOnesWereSent() async {
+        bench.preferences.saveHistory = false
+        talk("um meet me")
+        bar.handle(.hidden)
+        bench.replaceBar()
+        bar.handle(.appeared(hasFullAccess: true))
+        bar.handle(.noticeTapped)
+        bar.handle(.fieldChanged)
+        field.before = ""
+        bench.voice.finish("um meet me at nine")
+        await bench.settle()
+        bench.clock.pass(1)
+        #expect(field.text == "" && bench.state == .rest)
+        #expect(offered == "Meet me at nine." && bench.draft != nil)
+    }
+
+    @Test(arguments: [false, true]) func theLastWordsComeAfterInsertLast(savesHistory: Bool) async {
+        bench.preferences.saveHistory = savesHistory
+        talk("um meet me")
+        bar.handle(.hidden)
+        (field.fieldID, field.before) = (UUID(), "")
+        bar.handle(.appeared(hasFullAccess: true))
+        bar.handle(.modeTapped)
+        bar.handle(.insertLastTapped)
+        #expect(field.text == "Meet me.")
+        bench.voice.finish("um meet me at nine")
+        await bench.settle()
+        #expect(field.text == "Meet me." && offered == "Meet me at nine.")
+        #expect((bench.draft != nil) == !savesHistory)
+    }
+
+    @Test func insertLastBeforeTheSameLastWordsLeavesNothingToOffer() async {
+        bench.preferences.saveHistory = false
+        talk("um meet me")
+        bar.handle(.hidden)
+        (field.fieldID, field.before) = (UUID(), "")
+        bar.handle(.appeared(hasFullAccess: true))
+        bar.handle(.modeTapped)
+        bar.handle(.insertLastTapped)
+        bench.voice.finish("um meet me")
+        await bench.settle()
+        #expect(field.text == "Meet me." && offered == nil && bench.draft == nil)
+    }
+
+    @Test func insertedWordsThatWereAllThereAreNotOfferedAgain() async {
+        bench.preferences.saveHistory = false
+        bench.holdRewrite()
+        talk("um meet me")
+        bar.handle(.hidden)
+        bench.replaceBar()
+        bar.handle(.appeared(hasFullAccess: true))
+        bar.handle(.noticeTapped)
+        bar.handle(.typed)
+        field.before += "!"
+        bench.voice.finish("um meet me")
+        await bench.settle()
+        await bench.answerRewrite("Let us meet")
+        #expect(field.text == "Meet me.!" && offered == nil && bench.draft == nil)
+    }
+
     @Test func aKilledKeyboardLeavesTheWordsToTheNext() {
         bench.preferences.saveHistory = false
         field.takesLiveWords = false

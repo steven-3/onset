@@ -111,7 +111,8 @@ nonisolated enum WebMicrophonePage {
       try {
         // Echo cancellation is off because it is the voice processing unit: it starts slower, turns
         // other apps' sound down, and there is no far end to cancel. Apple's recognizer was made
-        // for the plain microphone.
+        // for the plain microphone. WebKit ignores the other two and records without gain control
+        // either way. `Leveler` makes up for that.
         const [stream] = await Promise.all([
           navigator.mediaDevices.getUserMedia({
             audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false,

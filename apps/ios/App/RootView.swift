@@ -29,6 +29,8 @@ struct RootView: View {
             }
         }
         .background(Palette.canvas.ignoresSafeArea())
+        // Here and not on the talk screen, which is gone when the words are a note.
+        .sensoryFeedback(.success, trigger: model.talk.outcome?.dictation.id) { $1 != nil }
         .animation(Moves.grow(reduceMotion), value: model.talk.isOpen)
         .animation(Moves.grow(reduceMotion), value: model.setup == nil)
         .alert(model.failure ?? "", isPresented: $model.hasFailure) {} message: { Text("Try again.") }

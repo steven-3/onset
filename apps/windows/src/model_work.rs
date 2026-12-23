@@ -24,6 +24,7 @@ pub(crate) struct WindowsModelWork {
     pub(crate) store: ModelStore,
     pub(crate) speech: ModelSpec,
     pub(crate) rewrite: ModelSpec,
+    pub(crate) catalog: Vec<ModelSpec>,
     pub(crate) memory_path: PathBuf,
     pub(crate) mailbox: Arc<UiMailbox>,
     pub(crate) origin: Instant,
@@ -88,6 +89,10 @@ impl ModelWork for WindowsModelWork {
             // The person waits for this one, and there is no dictation it could slow down.
             ModelRole::Speech => (&self.speech, None),
             ModelRole::Rewrite => (&self.rewrite, Some(BackgroundPriority::begin())),
+            ModelRole::Other(at) => (
+                self.catalog.get(usize::from(at)).ok_or(Problem::Other)?,
+                Some(BackgroundPriority::begin()),
+            ),
         };
         let space_short = || self.store.space_short(spec).ok().flatten();
         // The store reads the file that is there, and gets another one only if this one is not
