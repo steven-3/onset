@@ -5,16 +5,15 @@
 //!    "wait, never mind") bounded by pauses on both sides when what follows can stand as a full
 //!    clause. Fragment replacements ("Book a table for Friday, scratch that, for Saturday.") and
 //!    doubtful retraction cues ("no, actually", "I mean") stay untouched in rules.
-//! 2. For unresolved mid-phrase restarts ("remove those bash those rules"), unanchored correction
+//! 2. For unresolved mid-phrase restarts ("deploy those temp those workers"), unanchored correction
 //!    cues ("Let's meet Tuesday, I mean Wednesday."), and ambiguous comma-joined stutters
 //!    ("The build, build failed on Linux."), [`detect_false_start_candidates`] flags only those
-//!    dictations so the engine can consult a warm, primed local model on demand.
+//!    dictations, which then count as messy, so the engine asks a local model.
 //!    [`accept_clean_false_start_output`] accepts the model's response only when it deletes a
 //!    single contiguous abandoned fragment anchored to a detected candidate, rejects comma splices,
 //!    fragment-only whole-sentence cuts, and epistemic verb splices, and reconstructs the output
 //!    directly from the rules text's own tokens so nothing outside that fragment can change.
 
-use crate::prompts::PromptPair;
 use std::borrow::Cow;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,14 +190,6 @@ fn may_contain_false_start_candidate(text: &str) -> bool {
     }
 
     false
-}
-
-/// Builds the focused false-start-only prompt for Clean mode's on-demand local model pass.
-pub fn build_clean_false_start_prompt(rules_text: &str) -> PromptPair {
-    PromptPair {
-        system: CLEAN_FALSE_START_PROMPT.to_owned(),
-        user: format!("<transcript>\n{}\n</transcript>", rules_text.trim()),
-    }
 }
 
 /// Accepts `candidate` only when its words equal `rules_text`'s words minus one contiguous
@@ -483,7 +474,7 @@ fn detect_in_tokens(tokens: &[FsToken<'_>]) -> Vec<FalseStartCandidate> {
     // 2. Tight mid-phrase restarts and ambiguous comma-joined content-word repeats left untouched
     //    by rules:
     //    - [prep det word, prep det word] ("in the first, in the second folder")
-    //    - [det word [,] det word] ("those bash those rules", "the staging, the production config")
+    //    - [det word [,] det word] ("those temp those workers", "the staging, the production config")
     //    - [word, word] where rules kept the repeat ("The build, build failed.", "Open, open...")
     for i in 0..n {
         if tokens[i].protected {
@@ -1284,43 +1275,6 @@ const DITRANSITIVE_VERBS: &[&str] = &[
     "wrote",
 ];
 
-const CLEAN_FALSE_START_PROMPT: &str = "You remove ONLY accidental false starts, self-corrections, or single-clause stutters from a speech transcript.\n\
-Edit ONLY when the speaker:\n\
-1. Abandons a partial phrase and immediately restarts with the same determiner or preposition \
-(e.g. 'the staging the production cluster' -> 'the production cluster', 'the alpha, the beta build' -> 'the beta build'), OR\n\
-2. Retracts what they just said using a correction cue (scratch that, never mind, wait no, no wait, \
-oh wait, I mean, I meant, sorry, no actually, or rather) and says the replacement, OR\n\
-3. Accidentally stutters the exact same word twice across a comma inside ONE clause \
-(e.g. 'The server, server restarted.' -> 'The server restarted.', 'Check, check the battery.' -> 'Check the battery.').\n\
-Rules:\n\
-- Delete ONLY the abandoned words (and cue) or accidental repeated word. Keep every other word verbatim.\n\
-- NEVER delete a word that ends one clause and starts the next clause (noun then verb across a comma). Return UNCHANGED.\n\
-- NEVER delete poetic/emphatic repeats, relative clauses, double objects, appositions, lists, or narrative contrasts. Return UNCHANGED.\n\
-- Output ONLY the transcript text.\n\
-Examples:\n\
-<transcript>\nDeploy those temp those prod workers now\n</transcript>\n\
-Deploy those prod workers now\n\
-<transcript>\nCheck the alpha, the beta build.\n</transcript>\n\
-Check the beta build.\n\
-<transcript>\nThe server, server restarted twice.\n</transcript>\n\
-The server restarted twice.\n\
-<transcript>\nCheck, check the battery level.\n</transcript>\n\
-Check the battery level.\n\
-<transcript>\nIf you need a copy, copy the template.\n</transcript>\n\
-If you need a copy, copy the template.\n\
-<transcript>\nPick a lock, lock the door behind you.\n</transcript>\n\
-Pick a lock, lock the door behind you.\n\
-<transcript>\nFire, fire everywhere.\n</transcript>\n\
-Fire, fire everywhere.\n\
-<transcript>\nSet the mode to red, sorry, blue.\n</transcript>\n\
-Set the mode to blue.\n\
-<transcript>\nWait for 5, no wait, 15 minutes.\n</transcript>\n\
-Wait for 15 minutes.\n\
-<transcript>\nThe fee is ten dollars, or rather, twelve dollars.\n</transcript>\n\
-The fee is twelve dollars.\n\
-<transcript>\nI assumed it was closed, no, actually it is open.\n</transcript>\n\
-I assumed it was closed, no, actually it is open.\n";
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1348,19 +1302,19 @@ mod tests {
 
     #[test]
     fn accept_guard_accepts_anchored_cuts_and_rejects_bad_edits() {
-        // Valid restart cut: exact [those bash] removed.
+        // Valid restart cut: exact [those temp] removed.
         assert_eq!(
             accept_clean_false_start_output(
-                "Remove those bash those rules that we set as well",
-                "Remove those rules that we set as well"
+                "Deploy those temp those workers that we named on Monday",
+                "Deploy those workers that we named on Monday"
             ),
-            Some("Remove those rules that we set as well".to_owned())
+            Some("Deploy those workers that we named on Monday".to_owned())
         );
-        // Rejects wrong-side deletion ("bash rules" kept "bash", dropped second "those").
+        // Rejects wrong-side deletion ("grid tiles" kept "grid", dropped second "those").
         assert_eq!(
             accept_clean_false_start_output(
-                "Remove those bash those rules that we set as well",
-                "Remove those bash rules that we set as well"
+                "Deploy those temp those workers that we named on Monday",
+                "Deploy those temp workers that we named on Monday"
             ),
             None
         );
@@ -1407,10 +1361,10 @@ mod tests {
         // Preserves exact original casing/punctuation from rules_text even if model alters it.
         assert_eq!(
             accept_clean_false_start_output(
-                "Remove those bash those T3 rules that we set",
-                "remove those t3 rules that we set."
+                "Deploy those temp those T3 workers that we named",
+                "deploy those t3 workers that we named."
             ),
-            Some("Remove those T3 rules that we set".to_owned())
+            Some("Deploy those T3 workers that we named".to_owned())
         );
         // Accepts guarded single-copy deletion for ambiguous comma-joined stutters.
         assert_eq!(

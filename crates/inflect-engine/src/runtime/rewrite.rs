@@ -1,0 +1,1075 @@
+//! What a language model makes of a dictation, one piece at a time. The rules write the text and
+//! split it at sentence ends; the model edits each piece, and `inflect_text` takes from an edit
+//! only what is safe. While the key is held the pieces already spoken are edited, so that after
+//! release only the last one or two remain. Answers are kept by the text they are for: whatever
+//! the recognizer changes on the way, an answer is used only for the very words it was given.
+//!
+//! The time limit runs from release. When it ends, the pieces that are done go out, and the
+//! rules' own text stands for the rest.
+
+use super::pipeline::empty_transcript;
+use super::style::SetAside;
+use super::{EngineActor, EngineMsg, Reply, StyleState, elapsed_ms, epoch_ms};
+use crate::engine::PolishRun;
+use crate::log::{FallbackLogPayload, LogEvent};
+use inflect_core::{
+    InflectError, LlmCancel, LlmProvider, LlmRequest, LlmResponse, Mode, ModeId, ModeKind,
+    PolishBackend, ProviderConfig, ProviderId, ProviderKind, Result, Rewrite, RewriteOutcome,
+    SessionEvent, SessionId, SessionState, Transcript, VocabEntry, VocabId,
+};
+use inflect_text::{
+    Formatting, ModelRewrite, RejectReason, VocabMatchResult, VocabMatcher, build_mode_prompt,
+    build_piece_prompt, cuts_from_model, fit_between, is_messy, pieces,
+    polish_with_matcher_with_hits, prepare_for_model, rewrite_from_model,
+};
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const MAX_LLM_TOKENS: u32 = 1_024;
+const LOCAL_LLM_WARM_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long Clean waits for the model after release. Clean is the rules' text; the model only
+/// takes more out of it, and one piece of 15 to 40 words takes it 100 to 300 ms.
+const CLEAN_WAIT_MS: u32 = 400;
+/// How long the built-in model may take for one piece. The time after release is shorter and
+/// ends a request by a cancel, which leaves the helper running.
+const LOCAL_ANSWER_LIMIT: Duration = Duration::from_secs(10);
+/// How the log and History name a rewrite that stopped for a field that takes secret text.
+const PASSWORD_FIELD: &str = "password_field";
+
+/// Who edits a dictation in a mode.
+enum Writer {
+    /// The rules alone, which is all the mode asks for.
+    Rules,
+    /// The rules, because the model the mode asks for cannot be had.
+    Missing(RewriteOutcome),
+    Model {
+        provider: Arc<dyn LlmProvider>,
+        /// The model runs on this computer, so it may read the words before release.
+        local: bool,
+    },
+}
+
+/// Why a request brought no text.
+#[derive(Debug, Clone)]
+pub(crate) enum Miss {
+    PasswordField,
+    TooSlow,
+    Failed(String),
+}
+
+pub(crate) type Answer = std::result::Result<String, Miss>;
+
+/// One request to a model and the text it is about.
+struct Ask {
+    /// What the model reads.
+    source: String,
+    /// The rules' own text for it.
+    rules: String,
+    gap: String,
+    /// The rules left nothing here for Clean to ask about.
+    skip: bool,
+}
+
+/// A dictation as the rules wrote it, and what a model is asked about it.
+struct Draft {
+    mode: Mode,
+    rules: VocabMatchResult,
+    asks: Vec<Ask>,
+    /// The text is edited in pieces by the built-in model.
+    split: bool,
+    formatting: Formatting,
+}
+
+/// What goes out once the model has answered, or its time is up.
+struct Finished {
+    text: String,
+    hits: Vec<VocabId>,
+    /// `None` when nothing was asked.
+    outcome: Option<RewriteOutcome>,
+    /// Why part of the rewrite was not used, for the log.
+    partly: Option<&'static str>,
+    /// Why some of it was not used, in words for `PolishRun`.
+    why_not: Option<String>,
+    used: bool,
+}
+
+/// Whether a mode's text may be edited in pieces. What a mode the user wrote asks for ("sum it
+/// up") may need all of the text at once, and Casual's text has no sentence ends.
+fn in_pieces(mode: &Mode, local: bool) -> bool {
+    local
+        && matches!(
+            mode.kind,
+            ModeKind::Clean | ModeKind::Professional | ModeKind::Prompt
+        )
+}
+
+/// Clean asks for no rewrite: the model may only leave out words, and History says nothing
+/// about one that did not.
+fn only_cuts(mode: &Mode) -> bool {
+    matches!(mode.kind, ModeKind::Clean) && matches!(mode.polish, PolishBackend::Rules)
+}
+
+impl Draft {
+    fn new(
+        text: &str,
+        mode: &Mode,
+        matcher: &VocabMatcher,
+        formatting: Formatting,
+        prompt_formatting: Formatting,
+        local: bool,
+    ) -> Result<Self> {
+        let rules = polish_with_matcher_with_hits(text, mode, matcher, formatting)?;
+        let split = in_pieces(mode, local);
+        let asks = if split {
+            pieces(&rules.text)
+                .into_iter()
+                .map(|piece| Ask {
+                    source: piece.text.to_owned(),
+                    rules: piece.text.to_owned(),
+                    gap: piece.gap.to_owned(),
+                    skip: only_cuts(mode) && !is_messy(piece.text),
+                })
+                .collect()
+        } else {
+            vec![Ask {
+                source: prepare_for_model(text, mode, matcher, formatting).text,
+                rules: rules.text.clone(),
+                gap: String::new(),
+                skip: false,
+            }]
+        };
+        Ok(Self {
+            mode: mode.clone(),
+            rules,
+            asks,
+            split,
+            formatting: prompt_formatting,
+        })
+    }
+
+    /// The texts to ask about, in order.
+    fn sources(&self) -> impl Iterator<Item = &String> {
+        self.asks
+            .iter()
+            .filter(|ask| !ask.skip)
+            .map(|ask| &ask.source)
+    }
+
+    fn request(&self, source: &str, vocab: &[VocabEntry], deadline: Instant) -> Result<LlmRequest> {
+        let prompt = if self.split {
+            build_piece_prompt(&self.mode, source, self.formatting)?
+        } else {
+            let transcript = Transcript {
+                text: source.to_owned(),
+                ..empty_transcript()
+            };
+            build_mode_prompt(&self.mode, &transcript, None, vocab, self.formatting)?
+        };
+        // An edit is no longer than its piece. A model that goes on is repeating itself.
+        let words = u32::try_from(source.split_whitespace().count()).unwrap_or(u32::MAX);
+        let most = if self.split {
+            words.saturating_mul(3).saturating_add(32)
+        } else {
+            MAX_LLM_TOKENS
+        };
+        Ok(LlmRequest {
+            system_prompt: prompt.system,
+            user_prompt: prompt.user,
+            max_tokens: most.min(MAX_LLM_TOKENS),
+            temperature: temperature_for(&self.mode),
+            deadline,
+        })
+    }
+
+    fn finish(self, answers: &HashMap<String, Answer>, matcher: &VocabMatcher) -> Finished {
+        let mut text = String::with_capacity(self.rules.text.len());
+        let (mut asked, mut used) = (false, false);
+        let mut rejected: Option<(RejectReason, &'static str)> = None;
+        let mut miss: Option<Miss> = None;
+        for ask in &self.asks {
+            let mut out = None;
+            if !ask.skip {
+                asked = true;
+                match answers.get(&ask.source).unwrap_or(&Err(Miss::TooSlow)) {
+                    Ok(wrote) => {
+                        let edit = if only_cuts(&self.mode) {
+                            cuts_from_model(&ask.rules, wrote)
+                        } else {
+                            let kind = &self.mode.kind;
+                            rewrite_from_model(
+                                &ask.source,
+                                wrote,
+                                &ask.rules,
+                                kind,
+                                self.formatting,
+                            )
+                        };
+                        let (edit, reason) = match edit {
+                            ModelRewrite::Whole(edit) => (Some(edit), None),
+                            ModelRewrite::Part { text, reason } => (Some(text), Some(reason)),
+                            ModelRewrite::Refused(reason) => (None, Some(reason)),
+                        };
+                        used |= edit.is_some();
+                        out = edit;
+                        if let Some(reason) = reason {
+                            rejected.get_or_insert((reason, reason.as_str_for_part()));
+                        }
+                    }
+                    Err(why) => {
+                        miss.get_or_insert(why.clone());
+                    }
+                }
+            }
+            match out {
+                Some(edit) if self.split => text.push_str(&fit_between(&ask.rules, &edit)),
+                Some(edit) => text.push_str(&edit),
+                None => text.push_str(&ask.rules),
+            }
+            text.push_str(&ask.gap);
+        }
+
+        let (partly, why_not) = match (&rejected, &miss) {
+            (Some((reason, part)), _) => (
+                Some(*part),
+                Some(format!("model output rejected ({reason:?})")),
+            ),
+            (None, Some(Miss::TooSlow)) => (
+                Some("partly_too_slow"),
+                Some("deadline exceeded".to_owned()),
+            ),
+            (None, Some(Miss::PasswordField)) => (
+                Some("partly_password_field"),
+                Some(PASSWORD_FIELD.to_owned()),
+            ),
+            (None, Some(Miss::Failed(error))) => (Some("partly_model_error"), Some(error.clone())),
+            (None, None) => (None, None),
+        };
+        let outcome = match (rejected, miss) {
+            _ if !asked => None,
+            (None, None) => Some(RewriteOutcome::Used),
+            _ if used => Some(RewriteOutcome::PartlyUsed),
+            (_, Some(Miss::PasswordField)) => {
+                Some(RewriteOutcome::Refused(PASSWORD_FIELD.to_owned()))
+            }
+            (Some((reason, _)), _) => Some(RewriteOutcome::Refused(reason.as_str().to_owned())),
+            (None, Some(Miss::TooSlow)) => Some(RewriteOutcome::TooSlow),
+            (None, Some(Miss::Failed(_))) => Some(RewriteOutcome::ModelError),
+        };
+        let (text, hits) = if used {
+            let after = matcher.apply_with_hits(&text);
+            let hits = merge_vocab_hits(&self.rules.matched_ids, &after.matched_ids);
+            (after.text, hits)
+        } else {
+            (self.rules.text, self.rules.matched_ids)
+        };
+        Finished {
+            text,
+            hits,
+            outcome,
+            partly: partly.filter(|_| used),
+            why_not,
+            used,
+        }
+    }
+}
+
+/// The rewrite of the dictation under way.
+pub(super) struct Rewriting {
+    session: SessionId,
+    provider: Arc<dyn LlmProvider>,
+    local: bool,
+    /// What the model made of each text it was asked about.
+    answers: HashMap<String, Answer>,
+    /// What is still to be asked, in order.
+    wanted: VecDeque<String>,
+    running: Option<Running>,
+    /// The newest text, whose pieces are being asked about.
+    draft: Draft,
+    /// Once the key is up.
+    release: Option<Release>,
+}
+
+struct Running {
+    id: u64,
+    source: String,
+    cancel: LlmCancel,
+}
+
+#[derive(Clone, Copy)]
+struct Release {
+    started_at: Instant,
+    deadline: Instant,
+}
+
+impl Rewriting {
+    /// Ends the request under way, when there is one, and leaves the helper running.
+    fn stop_running(&mut self) {
+        if let Some(running) = self.running.take() {
+            running.cancel.cancel();
+            self.provider.cancel_in_flight();
+        }
+    }
+
+    /// Lists what of the draft has no answer yet. A request about words that are no longer in it
+    /// ends.
+    fn look_what_is_missing(&mut self) {
+        let asked = self.running.as_ref().map(|running| running.source.clone());
+        if let Some(asked) = &asked
+            && !self.draft.sources().any(|source| source == asked)
+        {
+            self.stop_running();
+        }
+        self.wanted.clear();
+        for source in self.draft.sources() {
+            let known = self.answers.contains_key(source) || asked.as_ref() == Some(source);
+            if !known && !self.wanted.contains(source) {
+                self.wanted.push_back(source.clone());
+            }
+        }
+    }
+
+    pub(super) fn deadline(&self) -> Option<Instant> {
+        self.release.map(|release| release.deadline)
+    }
+}
+
+impl EngineActor {
+    /// Who edits in `mode`. For `session`, a style a rule chose runs only on the built-in local
+    /// kind, whatever the provider's id, so a rule never sends words off this computer; without
+    /// one it is written by rules. A mode the user selected keeps the provider it names. Clean
+    /// has only ever the built-in model.
+    fn writer(&mut self, session: Option<SessionId>, mode: &Mode) -> Writer {
+        let provider_id = match &mode.polish {
+            PolishBackend::Llm(id) => id,
+            PolishBackend::Rules if matches!(mode.kind, ModeKind::Clean) => {
+                return match self.local_llama_provider() {
+                    Some(provider) => Writer::Model {
+                        provider,
+                        local: true,
+                    },
+                    None => Writer::Rules,
+                };
+            }
+            PolishBackend::Rules => return Writer::Rules,
+        };
+        let chosen_by_rule = self.active_meta.as_ref().is_some_and(|m| {
+            session.is_some_and(|s| m.session == s) && m.style.applied().is_some()
+        });
+        let is_local =
+            |config: &ProviderConfig| matches!(config.kind, ProviderKind::LocalLlama { .. });
+        let Some(config) = self
+            .resolve_provider_config(provider_id)
+            .filter(|config| !chosen_by_rule || is_local(config))
+        else {
+            return Writer::Missing(RewriteOutcome::NoModel);
+        };
+        match self.get_or_build_llm(&config) {
+            Ok(provider) => Writer::Model {
+                provider,
+                local: is_local(&config),
+            },
+            Err(_) => Writer::Missing(RewriteOutcome::ModelError),
+        }
+    }
+
+    /// Returns an already-cached local llama provider without evicting another mode's provider,
+    /// or builds the default local llama provider when no local worker is cached yet.
+    fn local_llama_provider(&mut self) -> Option<Arc<dyn LlmProvider>> {
+        if let Some((_, provider)) = &self.cached_local_llm {
+            return Some(Arc::clone(provider));
+        }
+        let config = self.resolve_provider_config(&ProviderId::local())?;
+        if !matches!(config.kind, ProviderKind::LocalLlama { .. }) {
+            return None;
+        }
+        self.get_or_build_llm(&config).ok()
+    }
+
+    /// Whether text decoded ahead may be edited ahead: the mode has the built-in model, or the
+    /// app is still being read and a rule may pick a style that does.
+    pub(super) fn may_rewrite_ahead(&self) -> bool {
+        if self
+            .active_meta
+            .as_ref()
+            .is_some_and(|m| matches!(m.style, StyleState::Looking { .. }))
+        {
+            return true;
+        }
+        let mode = self.dictation_mode(None);
+        match &mode.polish {
+            // Whether a model is installed is looked up later: capture does not wait for it.
+            PolishBackend::Rules => only_cuts(&mode),
+            PolishBackend::Llm(id) => self
+                .resolve_provider_config(id)
+                .is_some_and(|cfg| matches!(cfg.kind, ProviderKind::LocalLlama { .. })),
+        }
+    }
+
+    /// Loads the built-in model while the user is still speaking, when the mode has it.
+    pub(super) fn warm_local_llm_if_active(&mut self) {
+        let mode = self.dictation_mode(None);
+        if matches!(mode.polish, PolishBackend::Rules) && !only_cuts(&mode) {
+            return;
+        }
+        if let Writer::Model {
+            provider,
+            local: true,
+        } = self.writer(None, &mode)
+        {
+            self.warm_writer(provider, mode);
+        }
+    }
+
+    fn warm_writer(&mut self, provider: Arc<dyn LlmProvider>, mode: Mode) {
+        // Clean works without the model. It does not load one that is to leave memory at once.
+        if only_cuts(&mode) && self.settings.warm.unload_after_idle_secs == Some(0) {
+            return;
+        }
+        let formatting = self.prompt_formatting();
+        if let Ok(handle) = thread::Builder::new()
+            .name("inflect-llm-warm".to_owned())
+            .spawn(move || {
+                let deadline = Instant::now() + LOCAL_LLM_WARM_TIMEOUT;
+                if provider.warm(deadline).is_err() {
+                    return;
+                }
+                // Every request for this mode opens with the same instructions, and the helper
+                // keeps what it has read. Have it read them while the user is still speaking,
+                // so the first piece starts at its own words. The prompt is built on this
+                // thread to keep the key-down path free of it.
+                let prompt = if in_pieces(&mode, true) {
+                    build_piece_prompt(&mode, "", formatting)
+                } else {
+                    build_mode_prompt(&mode, &empty_transcript(), None, &[], formatting)
+                };
+                if let Ok(prompt) = prompt {
+                    let _ = provider.prime(&LlmRequest {
+                        system_prompt: prompt.system,
+                        user_prompt: prompt.user,
+                        max_tokens: 1,
+                        temperature: 0.0,
+                        deadline,
+                    });
+                }
+            })
+        {
+            self.track_llm_thread(handle);
+        }
+    }
+
+    /// The speaker paused: `text` is everything heard so far. The model starts on the pieces it
+    /// has not seen, the last one included, in case the key goes up now.
+    pub(super) fn handle_pump_ahead_text(&mut self, session: SessionId, text: Option<String>) {
+        let recording =
+            matches!(self.session, SessionState::Recording { session: s, .. } if s == session);
+        // Speech that goes on changes nothing in the pieces before it.
+        let Some(text) = text.filter(|text| recording && !text.trim().is_empty()) else {
+            return;
+        };
+        // The style decides the rewrite. Keep the text until the app has been read.
+        if let Some(meta) = self.active_meta.as_mut().filter(|m| m.session == session)
+            && let StyleState::Looking { ahead } = &mut meta.style
+        {
+            *ahead = Some(text);
+            return;
+        }
+        let mode = self.dictation_mode(Some(session));
+        // Never sends words to a service while recording.
+        let Writer::Model {
+            provider,
+            local: true,
+        } = self.writer(Some(session), &mode)
+        else {
+            return;
+        };
+        let formatting = self.text_formatting(None);
+        let prompt_formatting = self.prompt_formatting();
+        let Ok(draft) = Draft::new(
+            &text,
+            &mode,
+            &self.vocab_matcher,
+            formatting,
+            prompt_formatting,
+            true,
+        ) else {
+            return;
+        };
+        self.go_on_rewriting(session, draft, provider, true, None);
+    }
+
+    /// Starts the rewrite of `session`, or goes on with the one under way when it is by the same
+    /// model in the same mode.
+    fn go_on_rewriting(
+        &mut self,
+        session: SessionId,
+        draft: Draft,
+        provider: Arc<dyn LlmProvider>,
+        local: bool,
+        release: Option<Release>,
+    ) {
+        let goes_on = self.rewriting.as_ref().is_some_and(|r| {
+            r.session == session
+                && r.draft.mode.id == draft.mode.id
+                && Arc::ptr_eq(&r.provider, &provider)
+        });
+        if !goes_on {
+            self.cancel_rewriting();
+        }
+        // Clean does not wait for a model that is still loading or at work elsewhere.
+        let may_ask = release.is_none()
+            || !only_cuts(&draft.mode)
+            || self.rewriting.as_ref().is_some_and(|r| r.running.is_some())
+            || provider.is_ready_now();
+        let rewriting = match self.rewriting.as_mut() {
+            Some(rewriting) => {
+                rewriting.draft = draft;
+                rewriting
+            }
+            None => self.rewriting.insert(Rewriting {
+                session,
+                provider,
+                local,
+                answers: HashMap::new(),
+                wanted: VecDeque::new(),
+                running: None,
+                draft,
+                release: None,
+            }),
+        };
+        rewriting.release = release;
+        rewriting.look_what_is_missing();
+        if !may_ask {
+            rewriting.wanted.clear();
+        }
+        self.ask_next();
+    }
+
+    /// Asks the model about the next piece, unless it is at work on one. After release the text
+    /// goes out once there is nothing left to ask.
+    fn ask_next(&mut self) {
+        let Some(rewriting) = self.rewriting.as_mut().filter(|r| r.running.is_none()) else {
+            return;
+        };
+        let Some(source) = rewriting.wanted.pop_front() else {
+            if rewriting.release.is_some() {
+                self.finish_rewriting();
+            }
+            return;
+        };
+        let session = rewriting.session;
+        let release = rewriting.release;
+        let deadline = match release {
+            Some(release) if !rewriting.local => release.deadline,
+            _ => Instant::now() + LOCAL_ANSWER_LIMIT,
+        };
+        let request = rewriting
+            .draft
+            .request(&source, &self.vocab_entries, deadline);
+        let provider = Arc::clone(&rewriting.provider);
+        let cancel = LlmCancel::new();
+        let id = self.next_request_id;
+        self.next_request_id = id.wrapping_add(1);
+        rewriting.running = Some(Running {
+            id,
+            source,
+            cancel: cancel.clone(),
+        });
+
+        if release.is_some() {
+            self.look_at_field_on_release(session);
+        }
+        let into_the_field = self.words_go_into_the_field();
+        let field = self.field_of(session);
+        let front_app = self.front_app.clone();
+        let dictation_cancelled = self
+            .active_meta
+            .as_ref()
+            .filter(|m| m.session == session)
+            .map(|m| m.cancel_flag.clone())
+            .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
+        let tx = self.self_tx.clone();
+        let spawned = thread::Builder::new()
+            .name("inflect-llm".to_owned())
+            .spawn(move || {
+                if cancel.is_cancelled() || dictation_cancelled.load(Ordering::SeqCst) {
+                    return;
+                }
+                let secret = into_the_field
+                    && field.as_ref().is_none_or(|field| match release {
+                        Some(release) => field.secret_at_release(release.deadline),
+                        None => field.look(front_app.as_ref()),
+                    });
+                let answer = if secret {
+                    Err(Miss::PasswordField)
+                } else {
+                    answer_of(request.and_then(|request| {
+                        provider.complete_cancellable(&request, &cancel, &mut |_| {})
+                    }))
+                };
+                if !cancel.is_cancelled() {
+                    let _ = tx.send(EngineMsg::RewriteAnswer {
+                        session,
+                        id,
+                        answer,
+                    });
+                }
+            });
+        if let Ok(handle) = spawned {
+            self.track_llm_thread(handle);
+        }
+    }
+
+    pub(super) fn handle_rewrite_answer(&mut self, session: SessionId, id: u64, answer: Answer) {
+        let Some(rewriting) = self
+            .rewriting
+            .as_mut()
+            .filter(|r| r.session == session && r.running.as_ref().is_some_and(|run| run.id == id))
+        else {
+            return;
+        };
+        let Some(running) = rewriting.running.take() else {
+            return;
+        };
+        let released = rewriting.release.is_some();
+        match answer {
+            Ok(text) => {
+                rewriting.answers.insert(running.source, Ok(text));
+            }
+            Err(miss) => {
+                if matches!(miss, Miss::PasswordField) {
+                    rewriting.wanted.clear();
+                }
+                // Before release a request that failed is asked again later.
+                if released {
+                    rewriting.answers.insert(running.source, Err(miss));
+                }
+            }
+        }
+        self.ask_next();
+    }
+
+    pub(super) fn execute_polish(&mut self, session: SessionId, transcript: Transcript) {
+        let started_at = Instant::now();
+        // The look at key down has not answered: the selected mode applies.
+        if self
+            .active_meta
+            .as_ref()
+            .is_some_and(|m| m.session == session && matches!(m.style, StyleState::Looking { .. }))
+        {
+            self.choose_style(session, None);
+        }
+        // A password field seen since key down switches the rule off, as one seen at key down.
+        if self.found_a_password_field(session) {
+            self.set_style_aside(session, SetAside::PasswordField);
+        }
+        let mode = self.dictation_mode(Some(session));
+        let matcher = self.vocab_matcher.clone();
+        let formatting = self.text_formatting(transcript.language.as_deref());
+        let prompt_formatting = self.prompt_formatting();
+        // Beside a rule's style, the selected mode's text, which costs rules only: the paste
+        // sends it instead when the rule no longer holds.
+        if let Some(meta) = self.active_meta.as_mut().filter(|m| m.session == session)
+            && meta.style.applied().is_some()
+        {
+            meta.selected_text = polish_with_matcher_with_hits(
+                &transcript.text,
+                &meta.selected,
+                &matcher,
+                formatting,
+            )
+            .ok()
+            .map(|selected| selected.text);
+        }
+
+        // Most Clean dictations have nothing to ask about, and nothing then looks for a model.
+        let cuts = only_cuts(&mode);
+        let mut writer = if cuts {
+            Writer::Rules
+        } else {
+            self.writer(Some(session), &mode)
+        };
+        let local = cuts || matches!(writer, Writer::Model { local: true, .. });
+        let draft = match Draft::new(
+            &transcript.text,
+            &mode,
+            &matcher,
+            formatting,
+            prompt_formatting,
+            local,
+        ) {
+            Ok(draft) => draft,
+            Err(error) => {
+                self.cancel_rewriting();
+                self.apply_session_event(SessionEvent::Failed { session, error });
+                return;
+            }
+        };
+        if cuts && draft.sources().next().is_some() {
+            writer = self.writer(Some(session), &mode);
+        }
+        let (provider, local) = match writer {
+            Writer::Model { provider, local } => (provider, local),
+            Writer::Rules => {
+                self.cancel_rewriting();
+                self.finish_polish(
+                    session,
+                    draft.rules.text,
+                    draft.rules.matched_ids,
+                    started_at,
+                );
+                return;
+            }
+            Writer::Missing(outcome) => {
+                self.cancel_rewriting();
+                self.rewrite_ended(session, &mode, outcome);
+                self.finish_polish(
+                    session,
+                    draft.rules.text,
+                    draft.rules.matched_ids,
+                    started_at,
+                );
+                return;
+            }
+        };
+
+        let mut wait_ms = self.settings.llm_timeout_ms.max(1);
+        if cuts {
+            wait_ms = wait_ms.min(CLEAN_WAIT_MS);
+        }
+        let release = Release {
+            started_at,
+            deadline: Instant::now() + Duration::from_millis(u64::from(wait_ms)),
+        };
+        self.go_on_rewriting(session, draft, provider, local, Some(release));
+    }
+
+    /// Ends the polish step with what the model has answered so far.
+    pub(super) fn finish_rewriting(&mut self) {
+        let Some(mut rewriting) = self.rewriting.take() else {
+            return;
+        };
+        let Some(release) = rewriting.release else {
+            return;
+        };
+        rewriting.stop_running();
+        let session = rewriting.session;
+        let mode = rewriting.draft.mode.clone();
+        let rules_text = rewriting.draft.rules.text.clone();
+        let finished = rewriting
+            .draft
+            .finish(&rewriting.answers, &self.vocab_matcher);
+        let password_field = matches!(
+            &finished.outcome,
+            Some(RewriteOutcome::Refused(reason)) if reason == PASSWORD_FIELD
+        );
+        match finished.outcome {
+            Some(outcome) if !only_cuts(&mode) => self.rewrite_ended(session, &mode, outcome),
+            Some(outcome) if finished.used && finished.text != rules_text => {
+                self.rewrite_ended(session, &mode, outcome);
+            }
+            Some(outcome) => {
+                if let Some(reason) = outcome.fell_back() {
+                    self.log_fell_back(session, &mode, reason);
+                }
+            }
+            None => {}
+        }
+        if let Some(reason) = finished.partly {
+            self.log_fell_back(session, &mode, reason);
+        }
+        // A password field found while a rule's style was being written: the selected mode's
+        // text goes out instead, as it would with styles off.
+        let selected = if password_field {
+            self.set_style_aside(session, SetAside::PasswordField)
+        } else {
+            None
+        };
+        let (text, hits) = match selected {
+            Some(text) => (text, Vec::new()),
+            None => (finished.text, finished.hits),
+        };
+        self.finish_polish(session, text, hits, release.started_at);
+    }
+
+    fn finish_polish(
+        &mut self,
+        session: SessionId,
+        text: String,
+        hits: Vec<VocabId>,
+        started_at: Instant,
+    ) {
+        self.record_vocab_hits_later(hits);
+        self.apply_session_event(SessionEvent::Polished {
+            session,
+            text,
+            polish_ms: elapsed_ms(started_at),
+        });
+    }
+
+    pub(super) fn cancel_rewriting(&mut self) {
+        if let Some(mut rewriting) = self.rewriting.take() {
+            rewriting.stop_running();
+        }
+    }
+
+    /// Keeps how the rewrite of `session` in `mode` went for History, and logs why its text was
+    /// not used. Reads nothing from the disk: the text has yet to go out.
+    fn rewrite_ended(&mut self, session: SessionId, mode: &Mode, outcome: RewriteOutcome) {
+        if let Some(reason) = outcome.fell_back() {
+            self.log_fell_back(session, mode, reason);
+        }
+        let service = outcome != RewriteOutcome::NoModel
+            && matches!(&mode.polish, PolishBackend::Llm(id) if self.settings.providers.iter()
+                .any(|p| &p.id == id && !matches!(p.kind, ProviderKind::LocalLlama { .. })));
+        if let Some(meta) = self.active_meta.as_mut().filter(|m| m.session == session) {
+            meta.rewrite = Some(Rewrite { outcome, service });
+        }
+    }
+
+    fn log_fell_back(&mut self, session: SessionId, mode: &Mode, reason: &str) {
+        self.log
+            .emit(LogEvent::RewriteFellBack(Box::new(FallbackLogPayload {
+                at_ms: epoch_ms(),
+                session: session.0,
+                mode: mode.id.to_string(),
+                reason: reason.to_owned(),
+            })));
+    }
+
+    /// The model for a text that is not a dictation under way, for `PolishJob::run`.
+    pub(super) fn polish_job(&mut self, mode: Mode, timeout_ms: Option<u32>) -> PolishJob {
+        let mut not_ready = false;
+        let mut provider = match self.writer(None, &mode) {
+            Writer::Model { provider, local } => Some((provider, local)),
+            Writer::Rules | Writer::Missing(_) => None,
+        };
+        let mut wait_ms = timeout_ms.unwrap_or(self.settings.llm_timeout_ms).max(1);
+        if only_cuts(&mode) && timeout_ms.is_none() {
+            wait_ms = wait_ms.min(CLEAN_WAIT_MS);
+            // As after a release: the next text finds the model loaded.
+            if let Some((cold, _)) = provider.take_if(|(provider, _)| !provider.is_ready_now()) {
+                not_ready = true;
+                self.warm_writer(cold, mode.clone());
+            }
+        }
+        if provider.is_some() || not_ready {
+            self.rearm_idle_unload();
+        }
+        PolishJob {
+            mode,
+            provider,
+            not_ready,
+            wait_ms,
+            vocab: self.vocab_entries.clone(),
+            matcher: self.vocab_matcher.clone(),
+            smart_formatting: self.settings.smart_formatting,
+        }
+    }
+
+    pub(super) fn spawn_polish_text(
+        &mut self,
+        text: String,
+        mode_id: Option<ModeId>,
+        timeout_ms: Option<u32>,
+        reply: Reply<Result<PolishRun>>,
+    ) {
+        let target_id = mode_id.unwrap_or_else(|| self.settings.mode.clone());
+        let Some(mode) = self.settings.find_mode(&target_id) else {
+            let _ = reply.send(Err(InflectError::Io(format!("unknown mode: {target_id}"))));
+            return;
+        };
+        let job = self.polish_job(mode, timeout_ms);
+        let self_tx = self.self_tx.clone();
+        if let Ok(handle) = thread::Builder::new()
+            .name("inflect-polish".to_owned())
+            .spawn(move || {
+                let transcript = Transcript {
+                    text,
+                    ..empty_transcript()
+                };
+                let result = job.run(&transcript).map(|(run, ids)| {
+                    if !ids.is_empty() {
+                        let _ = self_tx.send(EngineMsg::RecordVocabHits { ids });
+                    }
+                    run
+                });
+                let _ = reply.send(result);
+            })
+        {
+            self.track_llm_thread(handle);
+        }
+    }
+
+    /// The rules format a dictation when the setting is on and the recognizer did not report
+    /// another language. The rules also check the text itself before they change it.
+    fn text_formatting(&self, language: Option<&str>) -> Formatting {
+        Formatting::for_language(self.settings.smart_formatting, language)
+    }
+
+    /// The prompt depends on the setting alone, so the instructions primed at key down are the
+    /// ones the request after release sends.
+    fn prompt_formatting(&self) -> Formatting {
+        Formatting::for_language(self.settings.smart_formatting, None)
+    }
+}
+
+/// A text polished outside a dictation: from Settings, the command line, or an audio file. It
+/// goes through the same pieces and the same checks, one request after another.
+pub(super) struct PolishJob {
+    mode: Mode,
+    provider: Option<(Arc<dyn LlmProvider>, bool)>,
+    /// Clean's model is still loading, so the rules write this text.
+    not_ready: bool,
+    wait_ms: u32,
+    vocab: Vec<VocabEntry>,
+    matcher: Arc<VocabMatcher>,
+    smart_formatting: bool,
+}
+
+impl PolishJob {
+    pub(super) fn run(self, transcript: &Transcript) -> Result<(PolishRun, Vec<VocabId>)> {
+        let started = Instant::now();
+        let local =
+            only_cuts(&self.mode) || self.provider.as_ref().is_some_and(|(_, local)| *local);
+        let draft = Draft::new(
+            &transcript.text,
+            &self.mode,
+            &self.matcher,
+            Formatting::for_language(self.smart_formatting, transcript.language.as_deref()),
+            Formatting::for_language(self.smart_formatting, None),
+            local,
+        )?;
+        let rules_ms = elapsed_ms(started);
+        let mut run = PolishRun {
+            raw_text: transcript.text.clone(),
+            final_text: String::new(),
+            mode_id: self.mode.id.clone(),
+            used_llm: false,
+            fallback_reason: None,
+            model_text: None,
+            rules_ms,
+            llm_ms: None,
+            total_ms: 0,
+        };
+        let sources: Vec<String> = draft.sources().cloned().collect();
+        let Some((provider, _)) = self.provider.filter(|_| !sources.is_empty()) else {
+            run.fallback_reason = match &self.mode.polish {
+                PolishBackend::Llm(_) => Some("no language model available".to_owned()),
+                PolishBackend::Rules => (self.not_ready && !sources.is_empty())
+                    .then(|| "local model not ready".to_owned()),
+            };
+            run.final_text = draft.rules.text;
+            run.total_ms = elapsed_ms(started);
+            return Ok((run, draft.rules.matched_ids));
+        };
+
+        let asked = Instant::now();
+        let deadline = asked + Duration::from_millis(u64::from(self.wait_ms));
+        let mut answers: HashMap<String, Answer> = HashMap::new();
+        for source in sources {
+            if answers.contains_key(&source) || Instant::now() >= deadline {
+                continue;
+            }
+            let answer = match draft.request(&source, &self.vocab, deadline) {
+                Ok(request) => ask_and_wait(&provider, request, local, deadline),
+                Err(error) => Err(Miss::Failed(error.to_string())),
+            };
+            answers.insert(source, answer);
+        }
+        let wrote: Vec<&str> = draft
+            .sources()
+            .filter_map(|source| answers.get(source)?.as_deref().ok())
+            .collect();
+        run.model_text = (!wrote.is_empty()).then(|| wrote.join("\n"));
+        run.llm_ms = Some(elapsed_ms(asked));
+        let finished = draft.finish(&answers, &self.matcher);
+        run.used_llm = finished.used;
+        run.fallback_reason = finished.why_not;
+        run.final_text = finished.text;
+        run.total_ms = elapsed_ms(started);
+        Ok((run, finished.hits))
+    }
+}
+
+/// One request, given up at `deadline` without ending the helper.
+fn ask_and_wait(
+    provider: &Arc<dyn LlmProvider>,
+    mut request: LlmRequest,
+    local: bool,
+    deadline: Instant,
+) -> Answer {
+    if local {
+        request.deadline = deadline + LOCAL_ANSWER_LIMIT;
+    }
+    let cancel = LlmCancel::new();
+    let (tx, rx) = mpsc::channel();
+    let asked = (Arc::clone(provider), cancel.clone());
+    let spawned = thread::Builder::new()
+        .name("inflect-llm-sync".to_owned())
+        .spawn(move || {
+            let (provider, cancel) = asked;
+            let _ = tx.send(provider.complete_cancellable(&request, &cancel, &mut |_| {}));
+        });
+    if let Err(error) = spawned {
+        return Err(Miss::Failed(format!("spawn rewrite: {error}")));
+    }
+    match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Ok(result) => answer_of(result),
+        Err(_) => {
+            cancel.cancel();
+            provider.cancel_in_flight();
+            Err(Miss::TooSlow)
+        }
+    }
+}
+
+fn answer_of(result: Result<LlmResponse>) -> Answer {
+    match result {
+        Ok(response) => Ok(response.text),
+        // Every provider says so when its time is up.
+        Err(InflectError::Network(message)) if message.contains("deadline expired") => {
+            Err(Miss::TooSlow)
+        }
+        Err(error) => Err(Miss::Failed(error.to_string())),
+    }
+}
+
+/// Clean and Prompt copy the text with cuts; any sampling only invites rewording.
+fn temperature_for(mode: &Mode) -> f32 {
+    if matches!(mode.kind, ModeKind::Prompt | ModeKind::Clean) {
+        0.0
+    } else {
+        0.2
+    }
+}
+
+fn merge_vocab_hits(pre: &[VocabId], post: &[VocabId]) -> Vec<VocabId> {
+    let mut pre_counts: HashMap<&VocabId, usize> = HashMap::new();
+    for id in pre {
+        *pre_counts.entry(id).or_default() += 1;
+    }
+    let mut post_counts: HashMap<&VocabId, usize> = HashMap::new();
+    for id in post {
+        *post_counts.entry(id).or_default() += 1;
+    }
+
+    let mut out = Vec::with_capacity(pre.len().max(post.len()));
+    let mut seen = HashMap::new();
+    for id in pre.iter().chain(post.iter()) {
+        if seen.insert(id, ()).is_some() {
+            continue;
+        }
+        let count = pre_counts
+            .get(id)
+            .copied()
+            .unwrap_or(0)
+            .max(post_counts.get(id).copied().unwrap_or(0));
+        for _ in 0..count {
+            out.push(id.clone());
+        }
+    }
+    out
+}

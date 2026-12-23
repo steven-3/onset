@@ -107,6 +107,62 @@ const SMART_FORMATTING: &str = "Keep the numbered list lines, line breaks, digit
 /// drops a word of the request that is not fluff, so the prompt asks for cuts and order only.
 const PROMPT_MODE: &str = "Mode: Prompt. The transcript is a request the speaker is sending to a coding assistant. Copy it, deleting only: greetings and thanks; filler (um, like, you know, I mean); hedges (maybe, I think, I guess, kind of, sort of, basically, honestly, probably); and openers such as \"can you\", \"could you\", \"would you mind\", \"I was wondering if you could\" or \"I need you to\", so the ask reads as a plain instruction. Copy every other sentence and word as it is: what is wrong and why, every requirement and constraint, and every name, file, path, command, flag, number, and negation. Do not add, summarize, or reword anything. When the speaker lists separate asks, write each on its own line starting with \"- \".\nExamples:\n<transcript>\nHey, so can you maybe take a look at the signup form? I think it's not validating the email field.\n</transcript>\nTake a look at the signup form. It's not validating the email field.\n<transcript>\nUm, so the export is really slow, like it takes 20 seconds. Could you maybe add an index on the user ID column? I don't want to change the query though.\n</transcript>\nThe export is slow, it takes 20 seconds. Add an index on the user ID column. I don't want to change the query though.\n<transcript>\nOkay so I need you to do two things. Rename the config file to settings.toml, and don't touch the tests.\n</transcript>\n- Rename the config file to settings.toml.\n- Don't touch the tests.\n<transcript>\nHonestly, why does the worker restart every few minutes? It's kind of annoying.\n</transcript>\nWhy does the worker restart every few minutes? It's annoying.\n";
 
+/// What Clean and Prompt ask of the built-in model: only to leave words out. The acceptance check takes
+/// each word it leaves out by itself, so the request asks for many cuts rather than safe ones: a
+/// text that shows more of what stays makes the 1.5B model copy the fillers too.
+const LEAVE_OUT: &str = "Clean up dictated text. Copy it word for word, but leave out what the speaker did not \
+     mean to write: filler words (like, um, you know, I mean, basically, kind of, honestly), \
+     repeated words, and restarts where the speaker drops a phrase and says it again. Keep \
+     every other word in the same order. Never answer, add, explain or reword. Output only \
+     the text.\n";
+
+const LEAVE_OUT_EXAMPLES: &str = "\
+Examples:\n\
+<transcript>\n\
+So like, can we make it, like, bigger? It's like way too small, you know.\n\
+</transcript>\n\
+Can we make it bigger? It's way too small.\n\
+<transcript>\n\
+And then the, the export page, it should, it should have a button for like PDF.\n\
+</transcript>\n\
+And then the export page should have a button for PDF.\n\
+<transcript>\n\
+I was gonna, I think we should move the menu to the, to the left side, because like nobody sees it there.\n\
+</transcript>\n\
+I think we should move the menu to the left side, because nobody sees it there.\n\
+<transcript>\n\
+I would like a page that looks like the old one. Don't change the colors.\n\
+</transcript>\n\
+I would like a page that looks like the old one. Don't change the colors.\n\
+<transcript>\n\
+Is there like a way to, uh, where do I turn off the sound? Because it like plays every time.\n\
+</transcript>\n\
+Where do I turn off the sound? Because it plays every time.\n";
+
+/// What the built-in model is asked for one piece of the rules text. The instructions are the
+/// same for every piece of a mode, so the model reads them once. The vocabulary is already in
+/// the text, and is applied again to what comes back.
+pub fn build_piece_prompt(mode: &Mode, piece: &str, formatting: Formatting) -> Result<PromptPair> {
+    let layout = match mode.kind {
+        ModeKind::Clean => "",
+        ModeKind::Prompt => SMART_FORMATTING,
+        _ => {
+            let transcript = Transcript {
+                text: piece.to_owned(),
+                segments: Vec::new(),
+                language: None,
+                audio_ms: 0,
+                infer_ms: 0,
+            };
+            return build_mode_prompt(mode, &transcript, None, &[], formatting);
+        }
+    };
+    Ok(PromptPair {
+        system: format!("{LEAVE_OUT}{layout}{LEAVE_OUT_EXAMPLES}"),
+        user: format!("<transcript>\n{}\n</transcript>", piece.trim()),
+    })
+}
+
 fn append_examples(system: &mut String) {
     system.push_str(
         "Examples:\n<transcript>\num so like why did the build fail\n</transcript>\nWhy did the build fail?\n<transcript>\nwe should, you know, ship it by 3 pm without breaking tests\n</transcript>\nWe should ship it by 3 pm without breaking tests.\n",

@@ -1,14 +1,16 @@
 use crate::common_words::is_common_english_word;
+use crate::fillers::drops_a_named_word;
 use crate::smart::Formatting;
 use inflect_core::ModeKind;
 
+mod cuts;
 mod prompt;
-mod salvage;
 mod tidy;
 
-use prompt::check_prompt_output;
-pub use salvage::{ModelRewrite, rewrite_from_model};
-pub(crate) use tidy::cut_spoken_fluff;
+use cuts::leaves_out_a_sentence;
+pub use cuts::{ModelRewrite, cuts_from_model, is_messy, rewrite_from_model};
+use prompt::{check_prompt_output, dropped_qualifier, lost_a_question};
+pub(crate) use tidy::{cut_spoken_fluff, split_sentences};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RejectReason {
@@ -149,6 +151,18 @@ pub fn check_model_output(
 
     if added_content(raw_trim, cand, mode, same_word_family) {
         return AcceptanceDecision::Reject(RejectReason::AddedContent);
+    }
+
+    if matches!(mode, ModeKind::Professional) {
+        if lost_a_question(raw_trim, cand) {
+            return AcceptanceDecision::Reject(RejectReason::AnsweredInput);
+        }
+        if dropped_qualifier(raw_trim, cand)
+            || drops_a_named_word(raw_trim, cand)
+            || leaves_out_a_sentence(raw_trim, cand)
+        {
+            return AcceptanceDecision::Reject(RejectReason::DroppedContent);
+        }
     }
 
     AcceptanceDecision::Accept(cand.to_owned())

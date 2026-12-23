@@ -13,7 +13,7 @@ use inflect_models::{
     DownloadCancel, GgufInspection, HuggingFaceCandidate, HuggingFaceRepo, HuggingFaceSearchResult,
 };
 use inflect_text::{MergeOutcome, VocabMatcher, extract_correction, merge_correction};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -734,45 +734,40 @@ impl EngineActor {
         self.update_settings(next)
     }
 
+    /// The provider `id` names, with the file of its model when it runs here. `None` when there
+    /// is no such provider, or no model to run it with.
     pub(super) fn resolve_provider_config(&self, id: &ProviderId) -> Option<ProviderConfig> {
-        if let Some(cfg) = self.settings.providers.iter().find(|p| &p.id == id) {
-            return Some(self.resolve_local_model_in_config(cfg));
-        }
-        if id == &ProviderId::local() {
-            let installed = self.models.list_installed().ok()?;
-            let llms: Vec<&InstalledModel> = installed
-                .iter()
-                .filter(|m| m.spec.kind == ModelKind::Llm)
-                .collect();
-            let chosen = llms
-                .iter()
-                .find(|m| m.spec.recommended)
-                .or_else(|| llms.first())?;
-            return Some(ProviderConfig {
+        let mut config = match self.settings.providers.iter().find(|p| &p.id == id) {
+            Some(config) => config.clone(),
+            None if id == &ProviderId::local() => ProviderConfig {
                 id: ProviderId::local(),
                 name: "Local Model".to_owned(),
                 kind: ProviderKind::LocalLlama {
-                    model: ModelId::new(chosen.path.to_string_lossy().into_owned()),
+                    model: ModelId::new(""),
                 },
-            });
+            },
+            None => return None,
+        };
+        if let ProviderKind::LocalLlama { model } = &mut config.kind {
+            *model = self.local_model_file(model)?;
         }
-        None
+        Some(config)
     }
 
-    fn resolve_local_model_in_config(&self, config: &ProviderConfig) -> ProviderConfig {
-        let ProviderKind::LocalLlama { model } = &config.kind else {
-            return config.clone();
-        };
-        if let Ok(Some(installed)) = self.models.find_installed(model) {
-            return ProviderConfig {
-                id: config.id.clone(),
-                name: config.name.clone(),
-                kind: ProviderKind::LocalLlama {
-                    model: ModelId::new(installed.path.to_string_lossy().into_owned()),
-                },
-            };
+    /// The file of the local model `named` in the settings: an installed one, or a file given by
+    /// its path. When it is gone, or none is named, the recommended model or any other installed.
+    fn local_model_file(&self, named: &ModelId) -> Option<ModelId> {
+        if let Ok(Some(installed)) = self.models.find_installed(named) {
+            return Some(ModelId::new(installed.path.to_string_lossy().into_owned()));
         }
-        config.clone()
+        if Path::new(named.as_str()).is_file() {
+            return Some(named.clone());
+        }
+        let installed = self.models.list_installed().ok()?;
+        let mut llms = installed.iter().filter(|m| m.spec.kind == ModelKind::Llm);
+        let first = llms.clone().next()?;
+        let chosen = llms.find(|m| m.spec.recommended).unwrap_or(first);
+        Some(ModelId::new(chosen.path.to_string_lossy().into_owned()))
     }
 
     pub(super) fn get_or_build_llm(

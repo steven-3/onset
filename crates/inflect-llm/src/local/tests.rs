@@ -1276,41 +1276,21 @@ for line in sys.stdin:
             },
         );
         assert!(!provider.is_ready_now(), "unloaded worker is not ready");
-        assert!(!provider.is_primed_now("clean-sys"));
 
         provider
             .warm(Instant::now() + Duration::from_secs(5))
             .expect("warm worker");
         assert!(provider.is_ready_now(), "warm idle worker is ready");
-        assert!(
-            !provider.is_primed_now("clean-sys"),
-            "warmed worker with no prompt is not primed for clean-sys"
-        );
-
-        let prime_req = LlmRequest {
-            system_prompt: "clean-sys".to_owned(),
-            user_prompt: String::new(),
-            max_tokens: 1,
-            temperature: 0.0,
-            deadline: Instant::now() + Duration::from_secs(5),
-        };
-        provider.prime(&prime_req).expect("prime clean-sys");
-        assert!(provider.is_primed_now("clean-sys"));
-        assert!(!provider.is_primed_now("pro-sys"));
-
         {
             let _guard = provider
                 .worker
                 .lock_until(Instant::now() + Duration::from_secs(1), None)
                 .expect("acquire slot");
             assert!(!provider.is_ready_now(), "busy worker is not ready");
-            assert!(!provider.is_primed_now("clean-sys"));
         }
         assert!(provider.is_ready_now(), "idle again after guard drops");
-        assert!(provider.is_primed_now("clean-sys"));
 
         provider.unload();
         assert!(!provider.is_ready_now(), "unloaded worker is not ready");
-        assert!(!provider.is_primed_now("clean-sys"));
     }
 }

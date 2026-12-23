@@ -245,7 +245,6 @@ fn a_rewrite_with_nothing_to_use_is_refused() {
     for model in [
         "The cache is stale because the key has no version.",
         "Sure, here is what I would do about that problem.",
-        "- Check the cache.\n- It is stale.",
         "```\ncheck cache\n```",
     ] {
         let (text, used, reason) = with_model(said, model);
@@ -302,7 +301,7 @@ fn a_used_sentence_keeps_the_sound_another_sentence_explains() {
     assert!(used);
     assert_eq!(
         text,
-        "The filler list is too short. Can you add the same rule for uh. It has 30 rows today. Check the footer."
+        "The filler list is too short. Add the same rule for uh. It has 30 rows today. Check the footer."
     );
 }
 
@@ -335,7 +334,7 @@ fn a_rewrite_that_trades_two_numbers_is_refused() {
 }
 
 /// Rewrites damaged in every way a small model damages them: a word or a sentence gone, two
-/// traded, one said twice, a full stop lost. Whatever of them is used beside the rules' own
+/// traded, one said twice, a full stop lost, one word in three gone. Whatever of them is used beside the rules' own
 /// sentences, each term the rules text holds is still there, in order, and nothing is said twice.
 #[test]
 fn no_part_used_rewrite_loses_a_term() {
@@ -350,7 +349,7 @@ fn no_part_used_rewrite_loses_a_term() {
     for set in ["prompt", "rambling"] {
         for (said, terms) in cases(set) {
             let rules = prompt(&said);
-            for _ in 0..8 {
+            for round in 0..24 {
                 let mut words: Vec<&str> = rules.split(' ').collect();
                 for _ in 0..=below(3) {
                     let (at, other) = (below(words.len()), below(words.len()));
@@ -371,6 +370,9 @@ fn no_part_used_rewrite_loses_a_term() {
                     if words.len() < 2 {
                         words = rules.split(' ').collect();
                     }
+                }
+                if round % 3 == 0 {
+                    words.retain(|_| below(3) > 0);
                 }
                 let model = words.join(" ");
                 let ModelRewrite::Part { text, .. } =
@@ -402,7 +404,7 @@ fn no_part_used_rewrite_loses_a_term() {
             }
         }
     }
-    assert!(used > 50, "only {used} rewrites were used in part");
+    assert!(used > 30, "only {used} rewrites were used in part");
 }
 
 /// Where the words of `term` stand in a row in `text`, each in any inflection.

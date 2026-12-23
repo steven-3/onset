@@ -494,10 +494,6 @@ impl LlmProvider for ObservingLlmProvider {
         self.inner.is_ready_now()
     }
 
-    fn is_primed_now(&self, system_prompt: &str) -> bool {
-        self.inner.is_primed_now(system_prompt)
-    }
-
     fn prime(&self, req: &LlmRequest) -> Result<()> {
         self.inner.prime(req)
     }
@@ -1199,40 +1195,35 @@ fn stale_cancelled_speculation_result_does_not_replace_current_speculation() {
     audio.push(speech_samples(3_200));
     hotkey.emit(HotkeyEventKind::Down, 100);
 
-    // 1. Speculation A starts for "send the report on friday".
-    stt.settle(Some("send the report on friday".to_owned()));
+    // 1. Speculation A starts for "send the report on thursday".
+    stt.settle(Some("send the report on thursday".to_owned()));
     a_started_rx
         .recv_timeout(Duration::from_secs(5))
         .expect("speculation A must start");
 
-    // 2. Speech resumes -> engine cancels A.
-    stt.settle(None);
-    assert!(
-        wait_until(Duration::from_secs(5), || {
-            provider.cancel_at(0).is_some_and(|c| c.is_cancelled())
-        }),
-        "engine must cancel speculation A when ahead text clears"
-    );
-
-    // 3. Transcript returns to the same text -> engine starts speculation B.
+    // 2. The recognizer heard the last word anew: speculation A is about words that are gone.
     stt.settle(Some("send the report on friday".to_owned()));
     b_started_rx
         .recv_timeout(Duration::from_secs(5))
         .expect("speculation B must start");
+    assert!(
+        provider.cancel_at(0).is_some_and(|c| c.is_cancelled()),
+        "engine must cancel speculation A when its words are gone"
+    );
 
-    // 4. Release stale A while B is still in flight; wait until A's thread drops its provider
-    //    ref (after sending AheadPolishDone) and the engine processes its FIFO queue.
+    // 3. Release stale A while B is still in flight; wait until A's thread drops its provider
+    //    ref (after sending its answer) and the engine processes its FIFO queue.
     let refs_with_a = Arc::strong_count(&provider);
     let _ = a_release_tx.send(());
     assert!(
         wait_until(Duration::from_secs(5), || {
             Arc::strong_count(&provider) < refs_with_a
         }),
-        "speculation A thread must finish sending AheadPolishDone"
+        "speculation A thread must finish sending its answer"
     );
     let _ = engine.status();
 
-    // 5. Release key and let B complete. B's text must be delivered, never stale A's text.
+    // 4. Release key and let B complete. B's text must be delivered, never stale A's text.
     hotkey.emit(HotkeyEventKind::Up, 200);
     let _ = b_release_tx.send(());
 
@@ -1280,25 +1271,21 @@ fn stale_cancelled_speculation_error_does_not_replace_current_speculation() {
     audio.push(speech_samples(3_200));
     hotkey.emit(HotkeyEventKind::Down, 100);
 
-    stt.settle(Some("send the report on friday".to_owned()));
+    stt.settle(Some("send the report on thursday".to_owned()));
     a_started_rx
         .recv_timeout(Duration::from_secs(5))
         .expect("speculation A must start");
-
-    stt.settle(None);
-    assert!(
-        wait_until(Duration::from_secs(5), || {
-            provider.cancel_at(0).is_some_and(|c| c.is_cancelled())
-        }),
-        "engine must cancel speculation A when ahead text clears"
-    );
 
     stt.settle(Some("send the report on friday".to_owned()));
     b_started_rx
         .recv_timeout(Duration::from_secs(5))
         .expect("speculation B must start");
+    assert!(
+        provider.cancel_at(0).is_some_and(|c| c.is_cancelled()),
+        "engine must cancel speculation A when its words are gone"
+    );
 
-    // Promote B into PendingPolish before releasing stale A's error.
+    // Release the key while B runs, before releasing stale A's error.
     hotkey.emit(HotkeyEventKind::Up, 200);
     assert!(
         wait_until(Duration::from_secs(5), || {
@@ -1313,7 +1300,7 @@ fn stale_cancelled_speculation_error_does_not_replace_current_speculation() {
         wait_until(Duration::from_secs(5), || {
             Arc::strong_count(&provider) < refs_with_a
         }),
-        "speculation A thread must finish sending AheadPolishDone"
+        "speculation A thread must finish sending its answer"
     );
     let _ = engine.status();
 
@@ -1360,8 +1347,8 @@ for line in sys.stdin:
         print(json.dumps({"type": "token", "text": " "}), flush=True)
         print(json.dumps({"type": "done", "infer_ms": 5}), flush=True)
         continue
-    # Clean candidate request: simulate a slow pass that exceeds the 200 ms cap and honors Cancel.
-    if "remove those bash those rules" in user_prompt.lower():
+    # Clean candidate request: simulate a slow pass that exceeds the 400 ms cap and honors Cancel.
+    if "deploy those temp those workers" in user_prompt.lower():
         clean_calls += 1
         deadline = time.monotonic() + 1.5
         cancelled = False
@@ -1379,7 +1366,7 @@ for line in sys.stdin:
                 if ev.get("cmd") == "shutdown":
                     sys.exit(0)
         if not cancelled:
-            print(json.dumps({"type": "token", "text": "Remove those rules that we set as well"}), flush=True)
+            print(json.dumps({"type": "token", "text": "Deploy those workers that we named on Monday"}), flush=True)
             print(json.dumps({"type": "done", "infer_ms": 50}), flush=True)
         continue
     # Professional request: answer quickly.
@@ -1406,72 +1393,25 @@ for line in sys.stdin:
         .llm_worker
         .expect("helper pid after Professional #1");
 
-    // 2. Clean with a candidate right after Professional: helper is primed with Professional's
-    //    prompt, not Clean's, so Clean returns rules immediately (0 ms wait) and primes Clean in
-    //    the background without killing or reloading the helper.
-    let t_unprimed = Instant::now();
-    let clean1 = harness
-        .engine
-        .polish_text(
-            "remove those bash those rules that we set as well",
-            Some(&ModeId::clean()),
-            Some(2_500),
-        )
-        .unwrap();
-    assert!(!clean1.used_llm);
-    assert_eq!(
-        clean1.final_text,
-        "Remove those bash those rules that we set as well"
-    );
-    assert!(
-        t_unprimed.elapsed() < Duration::from_millis(100),
-        "Clean right after Professional must not wait: {:?}",
-        t_unprimed.elapsed()
-    );
-    let pid2 = harness
-        .engine
-        .helper_pids()
-        .llm_worker
-        .expect("helper pid after Clean #1");
-    assert_eq!(
-        pid2, pid1,
-        "Clean right after Professional must keep helper PID"
-    );
-
-    // Wait for Clean's background prime to complete on the same helper.
-    let clean_sys = inflect_text::build_clean_false_start_prompt("").system;
-    assert!(
-        wait_until(Duration::from_secs(3), || {
-            harness
-                .created_provider
-                .lock()
-                .unwrap()
-                .as_ref()
-                .is_some_and(|p| p.is_primed_now(&clean_sys))
-        }),
-        "background prime should prime Clean instructions on the same helper"
-    );
-    assert_eq!(harness.engine.helper_pids().llm_worker, Some(pid1));
-
-    // 3. Clean candidate while primed hits the 200 ms cap: cooperative cancel returns rules
+    // 2. Clean gives up on a slow answer after 400 ms: cooperative cancel returns rules
     //    promptly and leaves the helper alive with the exact same PID.
     let t_cap = Instant::now();
-    let clean2 = harness
+    let clean = harness
         .engine
         .polish_text(
-            "remove those bash those rules that we set as well",
+            "deploy those temp those workers that we named on Monday",
             Some(&ModeId::clean()),
-            Some(2_500),
+            None,
         )
         .unwrap();
-    assert!(!clean2.used_llm);
+    assert!(!clean.used_llm);
     assert_eq!(
-        clean2.final_text,
-        "Remove those bash those rules that we set as well"
+        clean.final_text,
+        "Deploy those temp those workers that we named on Monday"
     );
     assert!(
-        t_cap.elapsed() < Duration::from_millis(500),
-        "Clean cap exceeded 500 ms: {:?}",
+        t_cap.elapsed() < Duration::from_millis(700),
+        "Clean waited too long: {:?}",
         t_cap.elapsed()
     );
     assert!(
@@ -1484,10 +1424,10 @@ for line in sys.stdin:
         .engine
         .helper_pids()
         .llm_worker
-        .expect("helper pid must survive Clean 200 ms cap");
-    assert_eq!(pid3, pid1, "hitting Clean 200 ms cap must NOT kill helper");
+        .expect("helper pid must survive Clean giving up");
+    assert_eq!(pid3, pid1, "Clean giving up must NOT kill helper");
 
-    // 4. Professional runs again on the exact same helper PID (no model reload).
+    // 3. Professional runs again on the exact same helper PID (no model reload).
     let pro2 = harness
         .engine
         .polish_text(
