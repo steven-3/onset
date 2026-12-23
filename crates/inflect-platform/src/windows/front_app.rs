@@ -1,11 +1,12 @@
+use crate::windows::browsers;
 use crate::windows::cursor;
 use crate::windows::cursor_logic::CURSOR_BUDGET;
 use crate::windows::front_app_logic::{
-    ChildWindowCandidate, FileDescriptionCache, build_app_context, file_description_subblocks,
-    is_application_frame_host, is_win32_password_edit, parse_translation_table,
-    select_hosted_child_pid, should_read_window_title,
+    ChildWindowCandidate, FileDescriptionCache, build_app_context, executable_filename,
+    file_description_subblocks, is_application_frame_host, is_win32_password_edit,
+    parse_translation_table, select_hosted_child_pid, should_read_window_title,
 };
-use inflect_core::{AppContext, Result};
+use inflect_core::{AppContext, Result, WebPage};
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use std::ptr;
@@ -90,13 +91,24 @@ pub fn front_app_current() -> Result<Option<AppContext>> {
     };
 
     Ok(app_of_window(hwnd, fg_pid).and_then(|app| {
-        build_app_context(
+        let context = build_app_context(
             &app.exe_path,
             cached_file_description(&app.exe_path).as_deref(),
             app.aumid.as_deref(),
             window_title.as_deref(),
             is_secure_field,
-        )
+        )?;
+        // The address is not read here, so the title says which page it is.
+        let in_browser = !is_secure_field
+            && executable_filename(&app.exe_path)
+                .is_some_and(|exe| browsers::is_registered(&exe.to_ascii_lowercase()));
+        Some(AppContext {
+            page: in_browser.then_some(WebPage {
+                in_browser,
+                hosts: None,
+            }),
+            ..context
+        })
     }))
 }
 

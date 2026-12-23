@@ -5,6 +5,7 @@ use crate::history::{AppContext, HistoryEntry};
 use crate::ids::ProviderId;
 use crate::ids::SecretRef;
 use crate::model::{DownloadProgress, ModelCapabilities};
+use crate::page::WebPage;
 use crate::session::EngineStatus;
 use crate::settings::{HotkeyBinding, PasteBehavior, WarmPolicy};
 use crate::style::StyleChoice;
@@ -302,6 +303,14 @@ pub trait FrontApp: Send + Sync {
     /// belongs to the user's text: never log it or keep it.
     fn current_and_char_before_cursor(&self) -> Result<(Option<AppContext>, Option<char>)> {
         Ok((self.current()?, None))
+    }
+
+    /// The web page in `app`, asked again for a short while. For a browser that did not tell its
+    /// address to `current`: some build what they tell only once they are asked. `None` when it
+    /// still does not tell, or when another app or a secret field has the focus by then. Called on
+    /// a thread of its own that no dictation waits for.
+    fn web_page(&self, _app: &AppContext) -> Option<WebPage> {
+        None
     }
 
     /// The text field that has just taken a paste in `app`, to see whether the user corrects a

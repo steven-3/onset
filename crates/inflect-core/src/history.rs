@@ -1,4 +1,5 @@
 use crate::ids::{HistoryId, ModeId, ModelId};
+use crate::page::WebPage;
 use crate::style::AppliedStyle;
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -17,12 +18,16 @@ pub fn checked_latency_ms(end_ms: u64, start_ms: u64) -> Option<u32> {
     u32::try_from(delta).ok()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppContext {
     pub bundle_id: Option<String>,
     pub app_name: String,
     pub window_title: Option<String>,
     pub is_secure_field: bool,
+    /// The web page the cursor is in, for the style. `None` in an app that shows none. It is
+    /// never saved.
+    #[serde(skip)]
+    pub page: Option<WebPage>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

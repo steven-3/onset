@@ -658,13 +658,13 @@ impl EngineActor {
 
     pub(super) fn execute_polish(&mut self, session: SessionId, transcript: Transcript) {
         let started_at = Instant::now();
-        // The look at key down has not answered: the selected mode applies.
+        // The look at key down has not answered, or not in full: what is known by now decides.
         if self
             .active_meta
             .as_ref()
             .is_some_and(|m| m.session == session && matches!(m.style, StyleState::Looking { .. }))
         {
-            self.choose_style(session, None);
+            self.choose_style_now(session);
         }
         // A password field seen since key down switches the rule off, as one seen at key down.
         if self.found_a_password_field(session) {

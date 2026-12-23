@@ -9,7 +9,7 @@ use inflect_core::{
     PermissionState, Permissions, PolishBackend, ProviderConfig, ProviderId, ProviderKind,
     RecordingTrigger, Result, Rewrite, RewriteOutcome, SecretRef, SecretStore, SttEngine,
     SttInterrupt, SttOptions, SttStream, Style, StyleChoice, TextInjector, Transcript, VocabEntry,
-    VocabId, VocabSource, WarmPolicy, copy,
+    VocabId, VocabSource, WarmPolicy, WebPage, copy,
 };
 use inflect_engine::{
     ClassificationConfidence, ClassificationKind, ConnectionVerdict, DiskUsage, DownloadCancel,
@@ -806,9 +806,14 @@ impl Permissions for FakePermissions {
     }
 }
 
+type LaterPage = (mpsc::Receiver<()>, Option<WebPage>);
+
 #[derive(Clone)]
 struct FakeFrontApp {
     ctx: Arc<Mutex<Option<AppContext>>>,
+    /// What the browser tells when it is asked for its page again: once the sender is dropped, or
+    /// at once without one.
+    page_told_later: Arc<Mutex<Option<LaterPage>>>,
     lookup_gate: Arc<Mutex<Option<Gate>>>,
     lookup_started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
     /// A lookup found a password field.
@@ -933,7 +938,9 @@ impl FakeFrontApp {
                 app_name: "Notes".to_owned(),
                 window_title: Some("Draft".to_owned()),
                 is_secure_field: false,
+                page: None,
             }))),
+            page_told_later: Arc::default(),
             lookup_gate: Arc::new(Mutex::new(None)),
             lookup_started: Arc::new(Mutex::new(None)),
             saw_secure: Arc::new(AtomicBool::new(false)),
@@ -951,6 +958,18 @@ impl FakeFrontApp {
             app_name: app_name.to_owned(),
             window_title: window_title.map(str::to_owned),
             is_secure_field: false,
+            page: None,
+        });
+    }
+
+    /// Puts a browser in front that no list knows, on the page at `address`.
+    fn set_page(&self, title: &str, address: Option<&str>) {
+        *self.ctx.lock().unwrap() = Some(AppContext {
+            bundle_id: Some("org.unknown.Surf".to_owned()),
+            app_name: "Surf".to_owned(),
+            window_title: Some(title.to_owned()),
+            is_secure_field: false,
+            page: Some(WebPage::from_addresses(true, address)),
         });
     }
 
@@ -1002,6 +1021,12 @@ impl FrontApp for FakeFrontApp {
     fn current_and_char_before_cursor(&self) -> Result<(Option<AppContext>, Option<char>)> {
         self.cursor_reads.fetch_add(1, Ordering::SeqCst);
         Ok((self.current()?, *self.before_cursor.lock().unwrap()))
+    }
+
+    fn web_page(&self, _app: &AppContext) -> Option<WebPage> {
+        let (told, page) = self.page_told_later.lock().unwrap().take()?;
+        let _ = told.recv();
+        page
     }
 
     fn pasted_field(&self, _app: &AppContext) -> Option<Box<dyn PastedField>> {
@@ -6631,6 +6656,123 @@ fn a_rule_s_style_gives_way_when_the_words_go_to_another_app() {
     )));
     assert_eq!(rig.injector.pasted.lock().unwrap().as_slice(), [clean]);
     assert_eq!(rig.engine.history().unwrap()[0].mode, ModeId::clean());
+}
+
+const COMPOSE: &str = "https://mail.google.com/mail/u/0/#inbox?compose=new";
+
+fn rig_in_a_browser(label: &str, title: &str, address: Option<&str>) -> Rig {
+    let rig = rig_in_front_of(label, "um send the report on friday", "-", "-");
+    rig.front_app.set_page(title, address);
+    rig
+}
+
+/// Mail in a browser no list knows, whose title says nothing, is written as mail. The page is used
+/// for that and is in neither History nor the log.
+#[test]
+fn a_mail_page_in_any_browser_is_mail_and_neither_its_title_nor_its_address_is_kept() {
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    let paths = temp_paths("style-page");
+    let rig = Rig::build(
+        paths,
+        "um send the report on friday",
+        models,
+        true,
+        LogMode::File,
+    );
+    turn_app_styles_on(&rig);
+    rig.front_app.set_page("Quarterly numbers", Some(COMPOSE));
+    hold_and_release(&rig);
+
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history[0].style, applied(Style::Professional, "mail"));
+    let app = history[0].app.clone().unwrap();
+    assert_eq!(app.app_name, "Surf");
+    assert_eq!((app.window_title, app.page), (None, None));
+    rig.engine.shutdown().unwrap();
+    let log = rig.log();
+    assert!(log.contains("rule=mail"), "{log}");
+    assert!(
+        !log.contains("google") && !log.contains("Quarterly"),
+        "{log}"
+    );
+}
+
+/// A browser that tells its page only after it was asked: the answer counts when it comes before
+/// the text is written, and no dictation waits for one that does not come.
+#[test]
+fn a_page_told_late_counts_until_the_text_is_written_and_is_never_waited_for() {
+    let rig = rig_in_a_browser("style-page-late", "Quarterly numbers", None);
+    let (tell, told) = mpsc::channel();
+    let page = WebPage::from_addresses(true, [COMPOSE]);
+    // The first look only warms up and asks nothing again.
+    *rig.front_app.page_told_later.lock().unwrap() = Some((told, Some(page)));
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    assert!(style_choices(&rig).is_empty());
+    rig.front_app.set_page("Quarterly numbers", Some(COMPOSE));
+    drop(tell);
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Style(_)
+    )));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+    let style = applied(Style::Professional, "mail");
+    assert_eq!(rig.engine.history().unwrap()[0].style, style);
+
+    let rig = rig_in_a_browser("style-page-never", "Quarterly numbers", None);
+    let (tell, told) = mpsc::channel();
+    *rig.front_app.page_told_later.lock().unwrap() = Some((told, None));
+    hold_and_release(&rig);
+    assert_eq!(rig.engine.history().unwrap()[0].style, None);
+    assert_eq!(rig.engine.history().unwrap()[0].mode, ModeId::clean());
+    let choices = style_choices(&rig);
+    assert_eq!(choices.len(), 1);
+    assert_eq!(choices[0].app_name.as_deref(), Some("Surf"));
+    drop(tell);
+}
+
+/// The paste waits for the address only a moment. Without one, the same window is still the page
+/// the style was chosen for, and a window with another title is not.
+#[test]
+fn a_paste_that_is_not_told_the_address_keeps_the_style_of_the_same_window() {
+    for (label, address, title, keeps) in [
+        ("untold", None, "Quarterly numbers", true),
+        ("other-title", None, "Shopping list", false),
+        (
+            "other-page",
+            Some("https://docs.example.com/"),
+            "Quarterly numbers",
+            false,
+        ),
+        (
+            "same-page",
+            Some("https://mail.google.com/x"),
+            "Shopping list",
+            true,
+        ),
+    ] {
+        let rig = rig_in_a_browser(label, "Quarterly numbers", Some(COMPOSE));
+        rig.audio.push_chunk(speech_samples(3_200));
+        rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+        assert!(wait_count(&rig, 1, is_level));
+        assert!(wait_count(&rig, 1, |e| matches!(
+            e,
+            ObservedEvent::Style(_)
+        )));
+        rig.front_app.set_page(title, address);
+        rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+        assert!(wait_count(&rig, 1, |e| matches!(
+            e,
+            ObservedEvent::Finished(_)
+        )));
+        let style = rig.engine.history().unwrap()[0].style.clone().unwrap();
+        assert_eq!(style.app_changed, !keeps, "{label}");
+    }
 }
 
 /// A Prompt rewrite that is wrong in one sentence gives its other sentences, the same way for a

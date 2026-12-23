@@ -433,6 +433,7 @@ impl FrontApp for FakeFrontApp {
             app_name: "Notes".to_owned(),
             window_title: None,
             is_secure_field: false,
+            page: None,
         }))
     }
 }

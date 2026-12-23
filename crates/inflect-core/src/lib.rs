@@ -9,6 +9,7 @@ pub mod history;
 pub mod ids;
 pub mod mode;
 pub mod model;
+pub mod page;
 pub mod paths;
 pub mod ports;
 pub mod provider;
@@ -50,6 +51,7 @@ pub use model::{
     DownloadPhase, DownloadProgress, InstalledModel, ModelBenchmarks, ModelCapabilities, ModelKind,
     ModelSource, ModelSpec,
 };
+pub use page::WebPage;
 pub use paths::{APP_BUNDLE_ID, DataPaths, INFLECT_HOME_ENV, INFLECT_MODELS_DIR_ENV};
 pub use ports::{
     AudioSource, DeliveryOutcome, EngineObserver, FieldNews, FieldRead, FieldText, FrontApp,

@@ -272,23 +272,32 @@ pub(super) fn copy_parameterized_string(
     Some(value.downcast::<CFString>().ok()?.to_string())
 }
 
-pub fn focused_window_title(pid: libc::pid_t, focused: Option<&AXUIElement>) -> Option<String> {
+/// The window around `focused`, or else the app's focused window, with its title. An app that takes
+/// longer than a moment for a question has none.
+pub fn focused_window(
+    pid: libc::pid_t,
+    focused: Option<&AXUIElement>,
+) -> Option<(CFRetained<AXUIElement>, Option<String>)> {
     if !is_accessibility_trusted() {
         return None;
     }
-    if let Some(el) = focused
-        && let Some(window) = copy_element_attribute(el, "AXWindow")
-        && let Some(title) = copy_string_attribute(&window, "AXTitle")
-        && !title.is_empty()
-    {
-        return Some(title);
+    let titled = |window: CFRetained<AXUIElement>| {
+        set_messaging_timeout(&window, AX_TIMEOUT_SECS);
+        let title = copy_string_attribute(&window, "AXTitle").filter(|title| !title.is_empty());
+        (window, title)
+    };
+    let around = focused
+        .and_then(|element| copy_element_attribute(element, "AXWindow"))
+        .map(titled);
+    if let Some((_, Some(_))) = around {
+        return around;
     }
     // SAFETY: Valid pid.
     let app = unsafe { AXUIElement::new_application(pid) };
     set_messaging_timeout(&app, AX_TIMEOUT_SECS);
-    let window = copy_element_attribute(&app, "AXFocusedWindow")?;
-    let title = copy_string_attribute(&window, "AXTitle")?;
-    (!title.is_empty()).then_some(title)
+    copy_element_attribute(&app, "AXFocusedWindow")
+        .map(titled)
+        .or(around)
 }
 
 pub fn find_paste_menu_item(pid: libc::pid_t) -> Option<CFRetained<AXUIElement>> {

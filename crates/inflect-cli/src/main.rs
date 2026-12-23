@@ -9,7 +9,7 @@ mod metrics;
 use clap::{Parser, Subcommand, ValueEnum};
 use inflect_core::{
     AppContext, DataPaths, FrontApp, InflectError, ModeId, ModelId, ModelKind, Result, VocabEntry,
-    VocabId, VocabSource,
+    VocabId, VocabSource, WebPage,
 };
 use inflect_engine::{AUDIO_WAV_ENV, Engine, EngineAdapters};
 use std::path::PathBuf;
@@ -47,6 +47,14 @@ struct Cli {
         help = "The window title of the --app, for a browser page"
     )]
     app_title: Option<String>,
+
+    #[arg(
+        long,
+        global = true,
+        requires = "app",
+        help = "The web address open in the --app, which counts as a browser then"
+    )]
+    app_address: Option<String>,
 
     #[arg(
         long,
@@ -274,6 +282,10 @@ fn run(cli: Cli) -> Result<()> {
                     bundle_id: Some(bundle_id),
                     window_title: cli.app_title.clone(),
                     is_secure_field: false,
+                    page: cli
+                        .app_address
+                        .as_ref()
+                        .map(|address| WebPage::from_addresses(true, [address])),
                 },
             });
         }

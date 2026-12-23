@@ -75,6 +75,9 @@ pub(super) struct ActiveSessionMeta {
     /// The mode the user selected, which a rule's style gives way to when it is set aside.
     pub(super) selected: Mode,
     pub(super) style: StyleState,
+    /// What the look at key down read of the app, for the style and for the check at the paste.
+    /// Its title and its page go no further: neither is logged nor kept.
+    pub(super) looked_at: Option<AppContext>,
     /// Beside a rule's style, the selected mode's text, made by rules at release, for a paste
     /// the rule no longer holds for.
     pub(super) selected_text: Option<String>,
@@ -920,7 +923,12 @@ impl EngineActor {
                 {
                     meta.last_delivery = Some(delivery);
                     meta.last_deliver_ms = Some(deliver_ms);
-                    meta.app = app;
+                    // History keeps the app. A window title can hold the page and the address.
+                    meta.app = app.map(|app| AppContext {
+                        window_title: None,
+                        page: None,
+                        ..app
+                    });
                 }
                 if let Some(err) = fallback_error {
                     self.emit_observer(ObserverEvent::Error(err));
@@ -975,7 +983,11 @@ impl EngineActor {
                 self.record_vocab_hits(&ids);
             }
             EngineMsg::WarmLocalLlm => self.warm_for_dictation(),
-            EngineMsg::AppLooked { session, app } => self.choose_style(session, app),
+            EngineMsg::AppLooked {
+                session,
+                app,
+                asking_again,
+            } => self.app_looked(session, app, asking_again),
             EngineMsg::AttachStream { session } => {
                 let recording = matches!(self.session, SessionState::Recording { session: s, .. } if s == session);
                 if recording && self.loaded_model.is_some() && self.model_load_in_flight.is_none() {
@@ -1148,6 +1160,7 @@ impl EngineActor {
             rewrite: None,
             model,
             app: None,
+            looked_at: None,
             last_delivery: None,
             last_deliver_ms: None,
             cancel_flag: Arc::new(AtomicBool::new(false)),

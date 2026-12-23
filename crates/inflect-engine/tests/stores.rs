@@ -46,6 +46,7 @@ fn sample_entry(
             app_name: "CodeEditor".to_owned(),
             window_title: Some("README.md".to_owned()),
             is_secure_field: false,
+            page: None,
         }),
         audio_ms: 1_200,
         timings: Timings {

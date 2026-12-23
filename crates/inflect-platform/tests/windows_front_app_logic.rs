@@ -198,6 +198,7 @@ fn builds_complete_app_context_and_normalizes_window_titles() {
             app_name: "Visual Studio Code".to_owned(),
             window_title: Some("main.rs - inflect".to_owned()),
             is_secure_field: false,
+            page: None,
         }
     );
 
@@ -217,6 +218,7 @@ fn builds_complete_app_context_and_normalizes_window_titles() {
             app_name: "Windows Security".to_owned(),
             window_title: None,
             is_secure_field: true,
+            page: None,
         }
     );
 }

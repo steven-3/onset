@@ -1,0 +1,106 @@
+# Which page a dictation goes to, in every family of browser. All made up.
+# app id <TAB> the app's own name <TAB> what the system says of it: browser (it opens web links), web
+# (its field is in a web page) or - <TAB> window title or - <TAB> addresses, innermost frame first,
+# none for one that is no web address, or - for not told <TAB> rule or -
+# A browser no list knows, told by its address.
+org.unknown.Surf	Surf	browser	Inbox (3) - kim@example.com - Gmail	https://mail.google.com/mail/u/0/#inbox	mail
+org.unknown.Surf	Surf	browser	Quarterly numbers	https://mail.google.com/mail/u/0/#inbox?compose=new	mail
+org.unknown.Surf	Surf	browser	Re: Friday - kim@example.com - Gmail	https://mail.google.com/mail/u/1/#inbox/abc	mail
+org.unknown.Surf	Surf	browser	-	https://claude.ai/new	assistants
+# The same browser, told by its title only.
+org.unknown.Surf	Surf	browser	Inbox (3) - kim@example.com - Gmail	-	mail
+org.unknown.Surf	Surf	browser	Inbox (3) - kim@example.com - Gmail - Surf	-	mail
+org.unknown.Surf	Surf	browser	Inbox (3) - kim@example.com - Gmail - Surf - Work	-	mail
+org.unknown.Surf	Surf	browser	Inbox - kim@example.com - Gmail — Surf	-	mail
+org.unknown.Surf	Surf	browser	Inbox - kim@example.com - Gmail - Surf (Incognito)	-	mail
+org.unknown.Surf	Surf	browser	Notes on Gmail - Google Docs - Surf - Work	-	-
+org.unknown.Surf	Surf	browser	Notes - Gmail - Google Docs	-	-
+# An app the system does not list is no browser, whatever its title.
+org.unknown.Editor	Editor	-	Inbox - kim@example.com - Gmail	-	-
+# Aside, Comet, Atlas, Dia, Arc, Orion, Helium, Zen before the system has answered.
+at.studio.AsideBrowser	Aside	-	Inbox - kim@example.com - Gmail	-	mail
+at.studio.AsideBrowser	Aside	-	Inbox - kim@example.com - Gmail - Aside - Kim	-	mail
+ai.perplexity.comet	Comet	-	Inbox - kim@example.com - Gmail - Comet	-	mail
+com.openai.atlas	ChatGPT Atlas	-	Inbox - kim@example.com - Gmail	-	mail
+com.openai.atlas	ChatGPT Atlas	browser	ChatGPT	https://chatgpt.com/	assistants
+company.thebrowser.dia	Dia	-	Inbox - kim@example.com - Gmail	-	mail
+company.thebrowser.Browser	Arc	browser	Quarterly numbers	https://mail.google.com/mail/u/0/	mail
+com.kagi.kagimacOS	Orion	-	Inbox - kim@example.com - Gmail	-	mail
+net.imput.helium	Helium	-	Inbox - kim@example.com - Gmail - Helium	-	mail
+app.zen-browser.zen	Zen	browser	(2) WhatsApp	https://web.whatsapp.com/	messages
+org.mozilla.firefox	Firefox	browser	Inbox | kim@example.org | Proton Mail	https://mail.proton.me/u/0/inbox	mail
+com.apple.Safari	Safari	browser	Work — Inbox	https://app.fastmail.com/mail/Inbox/	mail
+# Chrome on the Mac: the profile comes last, and what the tab is doing before the browser's name.
+com.google.Chrome	Google Chrome	browser	Inbox - kim@example.com - Gmail - Google Chrome - Work	-	mail
+com.google.Chrome	Google Chrome	browser	Inbox - kim@example.com - Gmail - Google Chrome - Kim (example.com)	-	mail
+com.google.Chrome	Google Chrome	browser	Inbox - kim@example.com - Gmail - Pinned - Google Chrome - Work	-	mail
+com.google.Chrome	Google Chrome	browser	Inbox - kim@example.com - Gmail - Part of group Mail - Google Chrome	-	mail
+com.google.Chrome	Google Chrome	browser	Notes on Gmail - Google Docs - Google Chrome - Gmail	-	-
+com.google.Chrome	Google Chrome	browser	Standup - Claude - Google Chrome - Work	-	assistants
+com.google.Chrome.beta	Google Chrome Beta	browser	Inbox - kim@example.com - Gmail - Google Chrome Beta	-	mail
+com.microsoft.edgemac	Microsoft Edge	browser	Mail - Sam Lee - Outlook - Work - Microsoft Edge	-	mail
+# Web apps made from a page.
+com.google.Chrome.app.fmgjjmmmlfnkbppncabfkddbjimcfncm	Gmail	-	Inbox - kim@example.com - Gmail	-	mail
+at.studio.AsideBrowser.app.abcdefghijklmnopabcdefghijklmnop	Gmail	-	Inbox - kim@example.com - Gmail	-	mail
+com.apple.Safari.WebApp.0A1B2C	Gmail	-	Inbox - kim@example.com - Gmail	-	mail
+# The address decides over the title: pages that only mention a mail service, or end in its name.
+com.google.Chrome	Google Chrome	browser	How we left Gmail	https://blog.example.com/gmail	-
+com.google.Chrome	Google Chrome	browser	Seven tricks for Gmail - Gmail	https://blog.example.com/mail.google.com	-
+com.google.Chrome	Google Chrome	browser	Gmail - Wikipedia	https://en.wikipedia.org/wiki/Gmail	-
+com.google.Chrome	Google Chrome	browser	Notes - Gmail	https://docs.google.com/document/d/abc/edit	-
+com.google.Chrome	Google Chrome	browser	Gmail	https://google.com.example.org/mail.google.com/	-
+com.google.Chrome	Google Chrome	browser	Gmail	https://example.org/?next=https://mail.google.com/	-
+com.google.Chrome	Google Chrome	browser	Gmail	none	-
+com.google.Chrome	Google Chrome	browser	gmail - Google Search	https://www.google.com/search?q=gmail	-
+# A chat inside a mail page is a chat. A frame no rule knows is the page around it.
+com.google.Chrome	Google Chrome	browser	Inbox - kim@example.com - Gmail	https://chat.google.com/frame https://mail.google.com/mail/u/0/	chat
+com.google.Chrome	Google Chrome	browser	Inbox - kim@example.com - Gmail	https://editor.example.net/ https://mail.google.com/mail/u/0/	mail
+# Mail.
+com.google.Chrome	Google Chrome	browser	Mail	https://outlook.live.com/mail/0/	mail
+com.google.Chrome	Google Chrome	browser	Mail	https://outlook.office.com/mail/	mail
+com.google.Chrome	Google Chrome	browser	Mail	https://outlook.cloud.microsoft/mail/	mail
+com.google.Chrome	Google Chrome	browser	-	https://owa.example.com/owa/	mail
+com.google.Chrome	Google Chrome	browser	-	https://webmail.example.com/	mail
+com.google.Chrome	Google Chrome	browser	-	https://mail.superhuman.com/kim@example.com	mail
+com.google.Chrome	Google Chrome	browser	-	https://mail.yahoo.com/d/compose	mail
+com.google.Chrome	Google Chrome	browser	-	https://app.hey.com/imbox	mail
+com.google.Chrome	Google Chrome	browser	-	https://app.frontapp.com/open/abc	mail
+com.google.Chrome	Google Chrome	browser	-	https://secure.helpscout.net/conversation/1	mail
+com.google.Chrome	Google Chrome	browser	-	https://acme.zendesk.com/agent/tickets/1	mail
+com.google.Chrome	Google Chrome	browser	-	https://www.linkedin.com/messaging/thread/1/	mail
+com.apple.Safari	Safari	browser	iCloud Mail	https://www.icloud.com/mail/	mail
+com.apple.Safari	Safari	browser	iCloud Notes	https://www.icloud.com/notes/	-
+# Messages and team chat.
+com.google.Chrome	Google Chrome	browser	-	https://www.instagram.com/direct/t/1/	messages
+com.google.Chrome	Google Chrome	browser	-	https://x.com/messages	messages
+com.google.Chrome	Google Chrome	browser	-	https://web.telegram.org/k/	messages
+com.google.Chrome	Google Chrome	browser	-	https://messages.google.com/web/conversations	messages
+com.google.Chrome	Google Chrome	browser	-	https://www.messenger.com/t/1	messages
+com.google.Chrome	Google Chrome	browser	-	https://app.slack.com/client/T1/C1	chat
+com.google.Chrome	Google Chrome	browser	-	https://discord.com/channels/1/2	chat
+com.google.Chrome	Google Chrome	browser	-	https://teams.microsoft.com/v2/	chat
+# Prompts.
+com.google.Chrome	Google Chrome	browser	-	https://chatgpt.com/c/1	assistants
+com.google.Chrome	Google Chrome	browser	-	https://gemini.google.com/app	assistants
+com.google.Chrome	Google Chrome	browser	-	https://www.perplexity.ai/	assistants
+com.google.Chrome	Google Chrome	browser	-	https://lovable.dev/projects/1	assistants
+com.google.Chrome	Google Chrome	browser	-	https://v0.app/chat/1	assistants
+com.google.Chrome	Google Chrome	browser	-	https://replit.com/@kim/app	assistants
+com.google.Chrome	Google Chrome	browser	-	https://vscode.dev/	code
+com.electron.replit	Replit	web	Replit	https://replit.com/@kim/app	assistants
+ai.perplexity.macv3	Perplexity	-	Perplexity	-	assistants
+# Pages that hold every kind of writing keep the selected mode.
+com.google.Chrome	Google Chrome	browser	Plan - Google Docs	https://docs.google.com/document/d/1/edit	-
+com.google.Chrome	Google Chrome	browser	Plan	https://www.notion.so/plan	-
+com.google.Chrome	Google Chrome	browser	ENG-1	https://linear.app/acme/issue/ENG-1	-
+com.google.Chrome	Google Chrome	browser	Fix the gate	https://github.com/acme/gate/pull/1	-
+# Apps the table names stay what they are, though they open web links or show a page.
+com.t3tools.t3code	T3 Code	browser	T3 Code	http://localhost:3773/	assistants
+com.t3tools.t3code	T3 Code	browser	T3 Code	https://mail.google.com/mail/u/0/	assistants
+com.googlecode.iterm2	iTerm2	browser	Gmail	-	terminals
+com.tinyspeck.slackmacgap	Slack	web	general (Channel) - Acme - Slack	https://app.slack.com/client/T1	chat
+com.apple.mail	Mail	web	New Message	none	mail
+# A page inside an app no rule names.
+org.unknown.Workspace	Workspace	web	Workspace	https://mail.google.com/mail/u/0/	mail
+org.unknown.Workspace	Workspace	web	Workspace	https://app.example.com/	-
+org.unknown.Vault	Vault	web	Gmail	none	-

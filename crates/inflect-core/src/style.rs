@@ -6,6 +6,7 @@ use crate::history::AppContext;
 use crate::ids::ModeId;
 use crate::ids::ProviderId;
 use crate::mode::{Mode, ModeKind, PolishBackend};
+use crate::page::{PageTitle, host_matches, is_browser};
 use serde::{Deserialize, Serialize};
 
 /// A way of writing that suits a kind of app.
@@ -96,7 +97,8 @@ pub struct StyleRule {
     /// id that only starts with the same letters is another app.
     pub apps: Vec<String>,
     /// Pages open in a browser, by the name the site puts in its page title: at the end
-    /// ("Inbox - me@x.com - Gmail"), or for a few sites at the start ("Discord | #general").
+    /// ("Inbox - me@x.com - Gmail"), or for a few sites at the start ("Discord | #general"). The
+    /// built-in rules also know each site by its address, which counts first (`BuiltInRule`).
     pub sites: Vec<String>,
     pub built_in: bool,
 }
@@ -232,7 +234,9 @@ impl AppStyles {
 
     /// The style for a dictation into `app`, or `None` when the selected mode applies: no rule
     /// names the app, or the selected mode is Raw, which keeps every word as it was heard.
-    /// A page rule beats an app rule, so Gmail in Chrome is mail even if a rule names Chrome.
+    /// In a browser a page rule beats an app rule, so Gmail in Chrome is mail even if a rule names
+    /// Chrome. The page's address decides where the system tells it, and its title otherwise. In
+    /// any other app the app comes first, and a web page inside it counts when no rule names it.
     /// Among rules of one kind the user's own come first, then the table's, in order.
     pub fn style_for(&self, selected: &ModeKind, app: Option<&AppContext>) -> Option<AppliedStyle> {
         if matches!(selected, ModeKind::Raw) {
@@ -243,9 +247,6 @@ impl AppStyles {
         if id.is_empty() {
             return None;
         }
-        let page = is_browser(id)
-            .then(|| app.window_title.as_deref().map(PageTitle::read))
-            .flatten();
         let rules = self.rules();
         let in_order = || {
             let added = rules.iter().filter(|rule| !rule.built_in);
@@ -253,18 +254,42 @@ impl AppStyles {
                 .chain(rules.iter().filter(|rule| rule.built_in))
                 .filter(|rule| rule.enabled)
         };
-        if let Some(page) = &page
-            && let Some(rule) = in_order().find(|rule| rule.sites.iter().any(|s| page.names(s)))
-        {
-            return Some(rule.applied());
-        }
-        in_order()
-            .find(|rule| rule.apps.iter().any(|pattern| app_matches(pattern, id)))
-            .map(StyleRule::applied)
+        let by_app = || in_order().find(|rule| rule.apps.iter().any(|p| app_matches(p, id)));
+        let by_page = || match app.page.as_ref().and_then(|page| page.deciding_hosts()) {
+            Some(hosts) => hosts
+                .iter()
+                .find_map(|host| in_order().find(|rule| rule.has_host(host))),
+            None => {
+                let title = PageTitle::read(app.window_title.as_deref()?, &app.app_name);
+                in_order().find(|rule| rule.sites.iter().any(|site| title.names(site)))
+            }
+        };
+        // T3 Code says that it opens web links too. What the table names stays what
+        // it is, and so does any other app that shows its own words in a web page (Slack).
+        let page_first = is_browser(id)
+            || (app.page.as_ref().is_some_and(|page| page.in_browser)
+                && !BUILT_IN_RULES
+                    .iter()
+                    .any(|rule| rule.apps.iter().any(|p| app_matches(p, id))));
+        let rule = if page_first {
+            by_page().or_else(by_app)
+        } else {
+            by_app().or_else(|| app.page.as_ref().and_then(|_| by_page()))
+        };
+        rule.map(StyleRule::applied)
     }
 }
 
 impl StyleRule {
+    /// Whether the table lists `host` for this rule. The user's own rules name apps only.
+    fn has_host(&self, host: &str) -> bool {
+        self.built_in
+            && BUILT_IN_RULES
+                .iter()
+                .filter(|rule| rule.id == self.id)
+                .any(|rule| rule.hosts.iter().any(|p| host_matches(p, host)))
+    }
+
     fn applied(&self) -> AppliedStyle {
         AppliedStyle {
             style: self.style,
@@ -277,7 +302,7 @@ impl StyleRule {
 /// Whether `pattern` names the app `id`. Ids are ASCII. A trailing `*` stands for the rest of
 /// an id past a dot or an underscore: `Claude_*` names `Claude_pzs8sxrjxfjjc!Claude`, and a
 /// prefix written without its separator (`com.example.app*`) still needs one there.
-fn app_matches(pattern: &str, id: &str) -> bool {
+pub(crate) fn app_matches(pattern: &str, id: &str) -> bool {
     let Some(prefix) = pattern.strip_suffix('*') else {
         return id.eq_ignore_ascii_case(pattern);
     };
@@ -289,174 +314,15 @@ fn app_matches(pattern: &str, id: &str) -> bool {
             && matches!(id.as_bytes()[base.len()], b'.' | b'_'))
 }
 
-fn is_browser(id: &str) -> bool {
-    BROWSERS.iter().any(|pattern| app_matches(pattern, id))
-}
-
-/// A browser window's title, read for the page it shows. Browsers end it with their own name, and
-/// Edge on Windows puts a profile and a count of other tabs before that ("Inbox - me@x.com -
-/// Gmail and 2 more pages - Personal - Microsoft Edge"); those are cut first. A web app names
-/// itself at the end of its page title, after the page and the account; Discord names itself
-/// first. A site named anywhere else in a title is part of another page's name ("Gmail notes -
-/// Google Docs"), so it does not count.
-struct PageTitle {
-    whole: String,
-    parts: Vec<String>,
-    /// Edge on Windows may end the page title with a profile: the site may be the part before.
-    profile: bool,
-}
-
-impl PageTitle {
-    fn read(title: &str) -> Self {
-        let mut text: String = title
-            .chars()
-            .filter(|c| !matches!(c, '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{feff}'))
-            .flat_map(char::to_lowercase)
-            .collect();
-        // The browser's name, only where it ends the title: "Gmail - Brave New World" is a page.
-        let ending = BROWSER_TITLE_ENDINGS
-            .iter()
-            .find(|ending| text.ends_with(*ending));
-        let mut profile = ending.is_some_and(|ending| *ending == EDGE_TITLE_ENDING);
-        if let Some(ending) = ending {
-            text.truncate(text.len() - ending.len());
-        }
-        // " and 2 more pages" comes before Edge's profile, so the profile goes with it.
-        if let Some(cut) = more_pages_at(&text) {
-            text.truncate(cut);
-            profile = false;
-        }
-        let text = strip_unread_count(text.trim());
-        let mut joined = text.to_owned();
-        for separator in OTHER_TITLE_SEPARATORS {
-            joined = joined.replace(separator, " - ");
-        }
-        let parts = joined
-            .split(" - ")
-            .map(|part| part.trim().to_owned())
-            .filter(|part| !part.is_empty())
-            .collect();
-        Self {
-            whole: text.trim().to_owned(),
-            parts,
-            profile,
-        }
-    }
-
-    /// The page is `site`: its whole title, its last part (or the part before an Edge profile),
-    /// or for a site that names itself first, the part before its first " | ".
-    fn names(&self, site: &str) -> bool {
-        let site = site.to_lowercase();
-        let n = self.parts.len();
-        self.whole == site
-            || self.parts.last().is_some_and(|last| *last == site)
-            || (self.profile && n >= 2 && self.parts[n - 2] == site)
-            || (NAME_FIRST.contains(&site.as_str())
-                && self.whole.starts_with(&format!("{site} | ")))
-    }
-}
-
-/// Sites that put their own name first in their page titles: "Discord | #general | Friends".
-const NAME_FIRST: &[&str] = &["discord"];
-
-/// Page titles separate their parts with " - " or one of these.
-const OTHER_TITLE_SEPARATORS: &[&str] = &[" – ", " — ", " | ", " · "];
-
-/// Where " and 3 more pages" (Edge) or " and 2 more tabs" starts.
-fn more_pages_at(text: &str) -> Option<usize> {
-    text.match_indices(" and ").find_map(|(at, _)| {
-        let rest = &text[at + 5..];
-        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-        let after = &rest[digits..];
-        (digits > 0 && (after.starts_with(" more page") || after.starts_with(" more tab")))
-            .then_some(at)
-    })
-}
-
-/// "(3) WhatsApp" and "(12+) Messenger" show unread messages in front of the page title.
-fn strip_unread_count(text: &str) -> &str {
-    let Some(rest) = text.strip_prefix('(') else {
-        return text.trim_start_matches(['●', '•', '*']).trim_start();
-    };
-    let Some(close) = rest.find(')') else {
-        return text;
-    };
-    let inside = &rest[..close];
-    if !inside.is_empty()
-        && inside
-            .trim_end_matches('+')
-            .bytes()
-            .all(|b| b.is_ascii_digit())
-    {
-        rest[close + 1..].trim_start()
-    } else {
-        text
-    }
-}
-
-const EDGE_TITLE_ENDING: &str = " - microsoft edge";
-
-/// What browsers append to the page title in the window title. Lowercase.
-const BROWSER_TITLE_ENDINGS: &[&str] = &[
-    " - google chrome",
-    " - chromium",
-    " - mozilla firefox",
-    " — mozilla firefox",
-    " - firefox developer edition",
-    " — firefox developer edition",
-    EDGE_TITLE_ENDING,
-    " - brave",
-    " - opera",
-    " - vivaldi",
-    " - zen browser",
-    " — zen browser",
-];
-
-/// Browsers on the Mac (bundle id) and on Windows (exe name or package).
-const BROWSERS: &[&str] = &[
-    "com.google.Chrome",
-    "com.google.Chrome.beta",
-    "com.google.Chrome.dev",
-    "com.google.Chrome.canary",
-    // Web apps installed from Chrome or Edge run as their own apps and keep the page title.
-    "com.google.Chrome.app.*",
-    "com.microsoft.edgemac.app.*",
-    "org.chromium.Chromium",
-    "com.apple.Safari",
-    "com.apple.SafariTechnologyPreview",
-    "com.microsoft.edgemac",
-    "com.microsoft.edgemac.Beta",
-    "com.microsoft.edgemac.Dev",
-    "company.thebrowser.Browser",
-    "company.thebrowser.dia",
-    "org.mozilla.firefox",
-    "org.mozilla.firefoxdeveloperedition",
-    "com.brave.Browser",
-    "com.operasoftware.Opera",
-    "com.vivaldi.Vivaldi",
-    "app.zen-browser.zen",
-    "com.kagi.kagimacOS",
-    "chrome.exe",
-    "chromium.exe",
-    "msedge.exe",
-    "firefox.exe",
-    "Mozilla.Firefox_*",
-    "Mozilla.MozillaFirefox_*",
-    "Mozilla.MozillaFirefoxBeta_*",
-    "Mozilla.MozillaFirefoxDevedition_*",
-    "brave.exe",
-    "opera.exe",
-    "vivaldi.exe",
-    "zen.exe",
-    "arc.exe",
-    "TheBrowserCompany.Arc_*",
-];
-
 struct BuiltInRule {
     id: &'static str,
     name: &'static str,
     style: Style,
     apps: &'static [&'static str],
+    /// Web addresses, by host and without "www.". `*.slack.com` is slack.com and every host
+    /// under it, and `mail.*` every host whose first part is "mail".
+    hosts: &'static [&'static str],
+    /// Page titles, for a browser that does not tell the address.
     sites: &'static [&'static str],
 }
 
@@ -480,6 +346,16 @@ const BUILT_IN_RULES: &[BuiltInRule] = &[
             "com.freron.MailMate",
             "io.canarymail.mac",
             "com.postbox-inc.postbox",
+            "com.superhuman.mail",
+            "ch.protonmail.desktop",
+            "com.fastmail.mac.Fastmail",
+            "com.hey.app.desktop",
+            "com.frontapp.Front",
+            "com.missiveapp.osx",
+            "com.electron.shortwave",
+            "notion.mail.id",
+            "de.tutao.tutanota",
+            "com.mailspring.mailspring",
             "outlook.exe",
             "olk.exe",
             "Microsoft.OutlookForWindows_*",
@@ -499,6 +375,25 @@ const BUILT_IN_RULES: &[BuiltInRule] = &[
             "postbox.exe",
             // The Mail app shares its package with Calendar, so it is named by its whole id.
             "microsoft.windowscommunicationsapps_8wekyb3d8bbwe!microsoft.windowslive.mail",
+        ],
+        hosts: &[
+            "mail.*",
+            "webmail.*",
+            "owa.*",
+            "outlook.*",
+            "app.fastmail.com",
+            "beta.fastmail.com",
+            "app.hey.com",
+            "app.tuta.com",
+            "app.shortwave.com",
+            // Shared inboxes and help desks: every answer goes to a customer by mail.
+            "app.frontapp.com",
+            "secure.helpscout.net",
+            "app.missiveapp.com",
+            "*.zendesk.com",
+            "app.intercom.com",
+            // Messages and posts there are read by people from work.
+            "linkedin.com",
         ],
         sites: &[
             "Gmail",
@@ -520,6 +415,8 @@ const BUILT_IN_RULES: &[BuiltInRule] = &[
             "ru.keepcoder.Telegram",
             "com.tdesktop.Telegram",
             "org.whispersystems.signal-desktop",
+            "org.whispersystems.signal-desktop-beta",
+            "com.automattic.beeper.desktop",
             "com.facebook.archon",
             "jp.naver.line.mac",
             "com.viber.osx",
@@ -540,7 +437,24 @@ const BUILT_IN_RULES: &[BuiltInRule] = &[
             "weixin.exe",
             "TencentWeChatLimited.forWindows10_*",
         ],
-        sites: &["WhatsApp", "Messenger", "Telegram", "Telegram Web"],
+        hosts: &[
+            "web.whatsapp.com",
+            "messenger.com",
+            "messages.google.com",
+            "web.telegram.org",
+            // The address names the whole site: a post is as casual as a message there.
+            "instagram.com",
+            "x.com",
+            "twitter.com",
+            "facebook.com",
+        ],
+        sites: &[
+            "WhatsApp",
+            "Messenger",
+            "Telegram",
+            "Telegram Web",
+            "Google Messages for web",
+        ],
     },
     BuiltInRule {
         id: "chat",
@@ -549,9 +463,13 @@ const BUILT_IN_RULES: &[BuiltInRule] = &[
         apps: &[
             "com.tinyspeck.slackmacgap",
             "com.hnc.Discord",
+            "com.hnc.DiscordPTB",
+            "com.hnc.DiscordCanary",
             "com.microsoft.teams2",
             "com.microsoft.teams",
             "im.riot.app",
+            "Mattermost.Desktop",
+            "org.zulip.zulip-electron",
             "com.skype.skype",
             "slack.exe",
             "91750D7E.Slack_*",
@@ -565,6 +483,17 @@ const BUILT_IN_RULES: &[BuiltInRule] = &[
             "skype.exe",
             "Microsoft.SkypeApp_*",
         ],
+        hosts: &[
+            "*.slack.com",
+            "discord.com",
+            "ptb.discord.com",
+            "canary.discord.com",
+            "chat.google.com",
+            "teams.microsoft.com",
+            "teams.live.com",
+            "teams.cloud.microsoft",
+            "app.element.io",
+        ],
         sites: &["Slack", "Discord", "Google Chat", "Microsoft Teams"],
     },
     BuiltInRule {
@@ -577,7 +506,9 @@ const BUILT_IN_RULES: &[BuiltInRule] = &[
             "com.mitchellh.ghostty",
             "dev.warp.Warp-Stable",
             "dev.warp.Warp",
+            "dev.warp.Warp-Preview",
             "org.alacritty",
+            "com.raphaelamorim.rio",
             "net.kovidgoyal.kitty",
             "com.github.wez.wezterm",
             "co.zeit.hyper",
@@ -600,6 +531,7 @@ const BUILT_IN_RULES: &[BuiltInRule] = &[
             "tabby.exe",
             "hyper.exe",
         ],
+        hosts: &[],
         sites: &[],
     },
     BuiltInRule {
@@ -612,6 +544,10 @@ const BUILT_IN_RULES: &[BuiltInRule] = &[
             "com.vscodium",
             "com.todesktop.230313mzl4w4u92",
             "com.exafunction.windsurf",
+            "com.google.antigravity",
+            "dev.kiro.desktop",
+            "com.trae.app",
+            "com.voideditor.Void",
             "dev.zed.Zed",
             "dev.zed.Zed-Preview",
             "com.apple.dt.Xcode",
@@ -652,6 +588,7 @@ const BUILT_IN_RULES: &[BuiltInRule] = &[
             "devenv.exe",
             "sublime_text.exe",
         ],
+        hosts: &["vscode.dev", "github.dev", "*.github.dev"],
         sites: &[],
     },
     BuiltInRule {
@@ -664,6 +601,11 @@ const BUILT_IN_RULES: &[BuiltInRule] = &[
             "com.openai.codex",
             "com.t3tools.t3code",
             "ai.perplexity.mac",
+            "ai.perplexity.macv3",
+            "ai.opencode.desktop",
+            "com.conductor.app",
+            "com.electron.replit",
+            "ai.elementlabs.lmstudio",
             "claude.exe",
             "Claude_*",
             "AnthropicPBC.Claude_*",
@@ -675,13 +617,50 @@ const BUILT_IN_RULES: &[BuiltInRule] = &[
             "perplexity.exe",
             "PerplexityAI.PerplexityApp_*",
         ],
-        sites: &["Claude", "ChatGPT", "Gemini", "Perplexity"],
+        hosts: &[
+            "claude.ai",
+            "chatgpt.com",
+            "chat.openai.com",
+            "gemini.google.com",
+            "aistudio.google.com",
+            "notebooklm.google.com",
+            "jules.google.com",
+            "perplexity.ai",
+            "copilot.microsoft.com",
+            "m365.cloud.microsoft",
+            "grok.com",
+            "chat.deepseek.com",
+            "chat.mistral.ai",
+            "chat.qwen.ai",
+            "poe.com",
+            "t3.chat",
+            // Places that build an app from a request.
+            "lovable.dev",
+            "v0.app",
+            "v0.dev",
+            "replit.com",
+            "bolt.new",
+            "cursor.com",
+            "app.devin.ai",
+        ],
+        sites: &[
+            "Claude",
+            "ChatGPT",
+            "Gemini",
+            "Google Gemini",
+            "Perplexity",
+            "Google AI Studio",
+            "Lovable",
+            "v0 by Vercel",
+            "Replit",
+        ],
     },
 ];
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::page::WebPage;
 
     fn app(id: &str, title: Option<&str>) -> AppContext {
         AppContext {
@@ -689,6 +668,7 @@ mod tests {
             app_name: id.to_owned(),
             window_title: title.map(str::to_owned),
             is_secure_field: false,
+            page: None,
         }
     }
 
@@ -772,6 +752,64 @@ mod tests {
             wrong.len(),
             wrong.join("\n")
         );
+    }
+
+    /// The web page the words go to, by its address or its title, in browsers a list knows and in
+    /// ones only the system knows. `fixtures/styles/pages.tsv` says what the columns are.
+    #[test]
+    fn every_page_reaches_its_rule_in_every_browser() {
+        let styles = AppStyles::default();
+        let mut rows = 0;
+        let mut wrong = Vec::new();
+        for line in include_str!("../../../fixtures/styles/pages.tsv")
+            .lines()
+            .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+        {
+            let cols: Vec<&str> = line.split('\t').collect();
+            let [id, name, told, title, addresses, want] = cols[..] else {
+                panic!("malformed row: {line}");
+            };
+            let addresses: Vec<&str> = match addresses {
+                "-" => Vec::new(),
+                addresses => addresses.split(' ').collect(),
+            };
+            let app = AppContext {
+                app_name: name.to_owned(),
+                page: (told != "-").then(|| WebPage::from_addresses(told == "browser", addresses)),
+                ..app(id, (title != "-").then_some(title))
+            };
+            let got = styles.style_for(&ModeKind::Clean, Some(&app));
+            let got = got.map_or("-".to_owned(), |applied| applied.rule);
+            if got != want {
+                wrong.push(format!("{line}: got {got}"));
+            }
+            rows += 1;
+        }
+        assert!(rows >= 80, "the set holds {rows} pages");
+        assert!(wrong.is_empty(), "wrong:\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn a_page_in_a_browser_the_user_gave_a_mode_still_comes_first() {
+        let mut styles = AppStyles::default();
+        styles.added.push(AddedRule {
+            id: "app:surf".to_owned(),
+            name: "Surf".to_owned(),
+            style: Style::Prompt,
+            enabled: true,
+            apps: vec!["org.unknown.Surf".to_owned()],
+        });
+        let at = |in_browser, address| {
+            let app = AppContext {
+                page: Some(WebPage::from_addresses(in_browser, [address])),
+                ..app("org.unknown.Surf", None)
+            };
+            styles.style_for(&ModeKind::Clean, Some(&app)).unwrap().rule
+        };
+        assert_eq!(at(true, "https://mail.google.com/"), "mail");
+        assert_eq!(at(true, "https://docs.google.com/"), "app:surf");
+        // An app that only shows a page is what the user says it is.
+        assert_eq!(at(false, "https://mail.google.com/"), "app:surf");
     }
 
     /// The independent review's contexts. A site's name counts only where the site puts it in
@@ -959,7 +997,7 @@ mod tests {
         ));
         assert!(!app_matches("com.t3tools.t3code", "com.t3tools.t3codefake"));
         for rule in BUILT_IN_RULES {
-            for app in rule.apps.iter().chain(BROWSERS) {
+            for app in rule.apps.iter().chain(crate::page::BROWSERS) {
                 if let Some(prefix) = app.strip_suffix('*') {
                     assert!(
                         prefix.ends_with(['.', '_']),

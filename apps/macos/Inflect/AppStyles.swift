@@ -23,7 +23,7 @@ extension Style {
 extension StyleRule {
     var examples: String? {
         switch id {
-        case "mail": "Apple Mail, Gmail, Outlook"
+        case "mail": "Apple Mail, Gmail, LinkedIn"
         case "messages": "Messages, WhatsApp, Signal"
         case "chat": "Slack, Discord, Microsoft Teams"
         case "terminals": "Terminal, iTerm2, Ghostty"

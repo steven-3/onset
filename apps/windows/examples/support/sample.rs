@@ -54,6 +54,7 @@ fn entry(at: u64, app: (&str, &str), mode: ModeId, words: &str) -> HistoryEntry 
             app_name: app.1.to_owned(),
             window_title: None,
             is_secure_field: false,
+            page: None,
         }),
         audio_ms: 4000,
         timings: Timings::default(),
