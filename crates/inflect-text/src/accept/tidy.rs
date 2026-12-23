@@ -1,13 +1,14 @@
 //! The Prompt style's own cuts, for a dictation no model rewrites: greetings, sign-offs, the
 //! words a sentence starts with while the speaker thinks ("okay so", "oh yeah"), and softeners
-//! that say nothing ("honestly", "kind of"). A small part of `FLUFF`: frames such as "can you"
+//! that say nothing ("honestly", "basically"). A small part of `FLUFF`: frames such as "can you"
 //! and hedges such as "maybe" stay, and so does any cut the acceptance check would refuse.
 
 use super::prompt::{
-    check_prompt_edit, corrects_itself, list_marker_len, lower_words, sentence_len, word_spans,
+    check_prompt_edit, corrects_itself, empty_tag, list_marker_len, lower_words, sentence_len,
+    word_spans,
 };
 use super::{AcceptanceDecision, Formatting};
-use crate::fillers::{is_mention_word, opens_with_a_verb};
+use crate::fillers::{is_auxiliary, is_mention_word, joins_with_a_comma, opens_with_a_verb};
 
 /// `rules` without its spoken fluff, or `None` when nothing goes or the edit would not pass the
 /// check a model's edit of the same dictation must pass. `raw` is the dictation the check reads,
@@ -26,12 +27,14 @@ pub(crate) fn cut_spoken_fluff(
     if corrects_itself(&raw) {
         return None;
     }
-    // `check_prompt_output` without its search for a tidier text, which this is.
+    // `check_prompt_output` without its search for a tidier text, which this is. A dictation of
+    // greetings only ("Hello. Hi there.") goes out as it was said.
     let passes = |said: &str, wrote: &str| {
-        matches!(
-            check_prompt_edit(said.trim(), wrote.trim(), formatting),
-            AcceptanceDecision::Accept(_)
-        )
+        wrote.contains(char::is_alphanumeric)
+            && matches!(
+                check_prompt_edit(said.trim(), wrote.trim(), formatting),
+                AcceptanceDecision::Accept(_)
+            )
     };
     let whole = join(&sentences, &cuts);
     if passes(&raw, &whole) {
@@ -55,7 +58,7 @@ pub(super) fn cut(text: &str) -> String {
 /// One sentence of a text and what stands around it. The pieces of a text, put back together,
 /// are the text.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Sentence<'a> {
+pub(crate) struct Sentence<'a> {
     /// The marker of a list line ("- ", "2. ") the sentence opens.
     pub marker: &'a str,
     pub text: &'a str,
@@ -63,7 +66,7 @@ pub(super) struct Sentence<'a> {
     pub gap: &'a str,
 }
 
-pub(super) fn split_sentences(text: &str) -> Vec<Sentence<'_>> {
+pub(crate) fn split_sentences(text: &str) -> Vec<Sentence<'_>> {
     let mut out = Vec::new();
     for line in text.split_inclusive('\n') {
         let marker = list_marker_len(line);
@@ -83,7 +86,7 @@ pub(super) fn split_sentences(text: &str) -> Vec<Sentence<'_>> {
     out
 }
 
-fn join(sentences: &[Sentence<'_>], cuts: &[Option<String>]) -> String {
+pub(super) fn join(sentences: &[Sentence<'_>], cuts: &[Option<String>]) -> String {
     let mut out = String::new();
     for (sentence, cut) in sentences.iter().zip(cuts) {
         let text = cut.as_deref().unwrap_or(sentence.text);
@@ -121,13 +124,19 @@ pub(super) fn cut_each(sentences: &[Sentence<'_>]) -> Vec<Option<String>> {
             if quoted {
                 return None;
             }
-            cut_sentence(sentence.text, at == 0, at == last, about_words)
+            let next = sentences.get(at + 1).map(|next| next.text);
+            cut_sentence(sentence.text, at == 0, next, about_words)
                 .filter(|cut| !cut.is_empty() || last > 0)
         })
         .collect()
 }
 
-fn cut_sentence(sentence: &str, first: bool, last: bool, about_words: bool) -> Option<String> {
+fn cut_sentence(
+    sentence: &str,
+    first: bool,
+    next: Option<&str>,
+    about_words: bool,
+) -> Option<String> {
     let opened = cut_openers(sentence, first, about_words);
     let mut text = opened.unwrap_or_else(|| sentence.to_owned());
     if text.is_empty() {
@@ -135,11 +144,51 @@ fn cut_sentence(sentence: &str, first: bool, last: bool, about_words: bool) -> O
     }
     if !about_words {
         text = cut_softeners(&text);
+        text = cut_tail(&text, next);
+        // "And yeah, you know what I mean?" leaves "And yeah."
+        if text != sentence && only_leads_in(&text) {
+            return Some(String::new());
+        }
     }
-    if last {
+    if next.is_none() {
         text = cut_sign_off(&text);
     }
     (text != sentence).then_some(text)
+}
+
+/// Nothing is left of a sentence but the words that joined it to the one before: "And yeah."
+/// A "yeah" alone may be an answer.
+pub(super) fn only_leads_in(text: &str) -> bool {
+    let words = lower_words(text);
+    words.len() > 1
+        && matches!(words[0].as_str(), "and" | "but" | "so")
+        && words[1..]
+            .iter()
+            .all(|word| matches!(word.as_str(), "yeah" | "okay" | "right" | "so" | "like"))
+}
+
+/// A clause with its own subject starts with these words, so an adverb before it says how the
+/// speaker takes it. Without one ("obviously, bring another chair") the adverb is the only sign
+/// that the words are no order.
+pub(super) fn has_a_subject(words: &[String]) -> bool {
+    let word = |at: usize| words.get(at).map_or("", String::as_str);
+    if opens_with_a_verb(word(0), words.get(1).map(String::as_str)) {
+        return false;
+    }
+    let opens = starts_a_clause(word(0), false)
+        && !matches!(word(0), "for" | "here" | "in" | "on" | "please");
+    opens
+        || words
+            .iter()
+            .take(5)
+            .skip(1)
+            .take_while(|word| {
+                !matches!(
+                    word.as_str(),
+                    "that" | "which" | "who" | "what" | "how" | "where" | "if" | "when"
+                )
+            })
+            .any(|word| is_auxiliary(word))
 }
 
 /// What stands between an opener and the next word.
@@ -272,6 +321,11 @@ fn opener_len(
             };
             ((first || at > 0) && goes).then_some((1, false))
         }
+        ("honestly" | "basically", _)
+            if after(1) != After::End && !has_a_subject(&words[at + 1..]) =>
+        {
+            None
+        }
         ("anyway" | "anyways" | "honestly" | "basically", _) => (after(1) == After::Comma
             || (at > 0 && word(0) == "basically" && after(1) == After::Space && clause_at(1)))
         .then_some((1, false)),
@@ -312,7 +366,7 @@ fn cut_softeners(text: &str) -> String {
         else {
             return text;
         };
-        text = without_words(&text, &spans, &words, at, len);
+        text = without_words(&text, &spans, at, len);
         from = at;
     }
 }
@@ -323,10 +377,6 @@ fn softener_len(
     words: &[String],
     at: usize,
 ) -> Option<usize> {
-    const LINKING: &[&str] = &[
-        "am", "be", "been", "feel", "feels", "felt", "get", "gets", "got", "look", "looked",
-        "looks", "seem", "seems",
-    ];
     let word = |k: usize| words.get(k).map(String::as_str);
     let prev = word(at - 1)?;
     if is_mention_word(prev) {
@@ -355,11 +405,6 @@ fn softener_len(
             let before_a_verb = matches!(prev, "gonna" | "wanna" | "to" | "just" | "should");
             (between || (before_a_verb && verb_after(1))).then_some(1)
         }
-        ("kind" | "sort", Some("of")) => {
-            let describes = word(at + 2).is_some_and(|w| !NOUN_OPENERS.contains(&w));
-            let after_link = LINKING.contains(&prev) || (prev == "to" && verb_after(2));
-            (!comma_before && plain_after(2) && describes && after_link).then_some(2)
-        }
         ("you", Some("know")) => {
             let says_nothing = word(at + 2).is_some_and(|w| {
                 !NOUN_OPENERS.contains(&w)
@@ -378,36 +423,36 @@ const NOUN_OPENERS: &[&str] = &[
     "our", "their", "his", "me", "us", "about",
 ];
 
-/// `text` without the `len` words at `at`. The comma before them stays only when they stood
-/// between an opening clause and the main one ("If it stays, honestly, we should").
-fn without_words(
-    text: &str,
-    spans: &[(usize, usize)],
-    words: &[String],
-    at: usize,
-    len: usize,
-) -> String {
-    let before = spans[at - 1].1;
-    let end = spans[at + len - 1].1;
+/// `text` without the `len` words at `at`, joined as the word rules join two sides of a cut.
+fn without_words(text: &str, spans: &[(usize, usize)], at: usize, len: usize) -> String {
+    let (left, end) = (&text[..spans[at - 1].1], spans[at + len - 1].1);
     let Some(&(next, _)) = spans.get(at + len) else {
-        return format!("{}{}", &text[..before], &text[end..]);
+        return format!("{left}{}", &text[end..]);
     };
-    let had_comma = text[before..].starts_with(',');
-    let opened = matches!(
-        words[0].as_str(),
-        "if" | "when" | "while" | "after" | "before" | "once"
-    );
-    let clause = starts_a_clause(&words[at + len], false);
-    let joined = matches!(
-        words[at - 1].as_str(),
-        "and" | "but" | "so" | "because" | "that"
-    );
-    let gap = if had_comma && opened && clause && !joined {
-        ", "
-    } else {
-        " "
+    let right = &text[next..];
+    let paused = |from: usize| text[from..].starts_with(',');
+    let comma = joins_with_a_comma(left, right, paused(left.len()), paused(end));
+    format!("{left}{}{right}", if comma { ", " } else { " " })
+}
+
+/// `text` without the words at its end that ask or add nothing: "it's big, you know what I
+/// mean?", "paint it blue or whatever".
+fn cut_tail(text: &str, next: Option<&str>) -> String {
+    if let Some(at) = empty_tag(text, next) {
+        return format!("{}.", &text[..at]);
+    }
+    let body = text.trim_end_matches('.');
+    let Some(at) = body.len().checked_sub(" or whatever".len()) else {
+        return text.to_owned();
     };
-    format!("{}{gap}{}", &text[..before], &text[next..])
+    if at > 0 && body.is_char_boundary(at) && body[at..].eq_ignore_ascii_case(" or whatever") {
+        return format!(
+            "{}{}",
+            body[..at].trim_end_matches(','),
+            &text[body.len()..]
+        );
+    }
+    text.to_owned()
 }
 
 /// `text` without the thanks its last words add after a comma ("rename the file, thanks").

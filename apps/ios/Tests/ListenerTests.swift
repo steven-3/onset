@@ -193,6 +193,78 @@ struct ListenerTests {
         await until("cleared") { !world.written.contains("nearly lost") }
     }
 
+    /// A dictation that iOS cut short by ending the app.
+    private func cutShort(_ words: String, _ purpose: DictationPurpose = .shortcut) async {
+        world.launchApp().start(purpose, mode: "casual")
+        await world.says(words, in: world.app!)
+        await until("written") { world.written.contains(words) }
+        world.killApp()
+    }
+
+    @Test func withHistoryOffTheWordsOfAKilledAppWaitUntilTheUserHasSeenThem() async {
+        (world.savesHistory, world.clipboard) = (false, "mine")
+        await cutShort("nearly lost")
+        // The Action Button starts the app where the user does not see it, and iOS ends it again.
+        await cutShort("and this")
+        let app = world.launchApp()
+        await app.rescue?.value
+        #expect(app.rescued.map(\.result.text) == ["casual:nearly lost", "casual:and this"])
+        #expect(world.history.all().isEmpty && world.clipboard == "mine")
+
+        // Another dictation does not cost them.
+        await speaking("something else", app)
+        await app.finish()
+        #expect(app.rescued.count == 2 && world.written.contains("nearly lost"))
+
+        app.dropRescued()
+        #expect(app.rescued.isEmpty)
+        #expect(!world.written.contains("nearly lost") && !world.written.contains("and this"))
+        world.killApp()
+        #expect(world.launchApp().rescued.isEmpty)
+    }
+
+    @Test func wordsAreOfferedInOnsetUntilTheKeyboardHasThem() async {
+        world.savesHistory = false
+        await cutShort("remember this", .handoff)
+        let app = world.launchApp()
+        await app.rescue?.value
+        #expect(app.rescued.count == 1)
+        let keyboard = world.keyboard()
+        var text: String?
+        keyboard.onFinish = { text = $0.text }
+        await until("the keyboard has them") { text == "casual:remember this" }
+        await until("Onset lets go") { app.rescued.isEmpty && !world.written.contains("remember this") }
+    }
+
+    @Test func withHistoryOnTheWordsOfAKilledAppAreOfferedThereAlone() async {
+        await cutShort("nearly lost")
+        let app = world.launchApp()
+        await app.rescue?.value
+        #expect(app.rescued.isEmpty && world.history.all().map(\.heard) == ["nearly lost"])
+    }
+
+    @Test func aNoteKeepsItsWordsItself() async {
+        world.clipboard = "mine"
+        let app = world.launchApp()
+        app.startNote(mode: "casual")
+        await world.says("buy lemons", in: app)
+        await until("written") { world.written.contains("buy lemons") }
+        await app.finish()
+        #expect(app.outcome?.result.text == "casual:buy lemons" && app.isOver)
+        #expect(world.clipboard == "mine" && world.history.all().isEmpty)
+        #expect(!world.written.contains("buy lemons"))
+
+        // iOS ends the app in the middle. The note has the words, so History does not get them too.
+        app.startNote(mode: "casual")
+        await world.says("and bread", in: app)
+        await until("written") { world.written.contains("and bread") }
+        world.killApp()
+        world.launchApp()
+        #expect(!world.written.contains("and bread"))
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(world.history.all().isEmpty)
+    }
+
     @Test func theIslandGetsWordsOnlyAsOftenAsAllowed() async {
         let feed = GlanceFeed(world.glance, wordsEvery: 0.2)
         try? feed.begin(Glance(stage: .listening, since: .now))

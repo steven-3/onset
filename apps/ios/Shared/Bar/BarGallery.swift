@@ -3,14 +3,22 @@ import SwiftUI
 
 /// Every state of the bar in both sizes, for looking at. Nothing here listens or types.
 struct BarGallery: View {
+    /// Launch with `-bar Listening` to begin with that state: a drag on a bar does not scroll.
+    private let samples = UserDefaults.standard.string(forKey: "bar").map { first in
+        Array(BarSample.all.drop { $0.name != first })
+    } ?? BarSample.all
+
+    @Environment(\.verticalSizeClass) private var height
+
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
-                ForEach(BarSample.all) { sample in
+                ForEach(samples) { sample in
                     VStack(alignment: .leading, spacing: 6) {
                         Text(sample.name).font(.footnote.weight(.semibold)).padding(.leading, 12)
                         ForEach(KeyboardSize.allCases, id: \.self) { size in
-                            SampleKeyboard(sample: sample, size: size)
+                            SampleKeyboard(sample: sample, size: size, isLandscape: height == .compact)
+                                .id(height == .compact)
                         }
                     }
                 }
@@ -126,6 +134,7 @@ private extension BarModel {
         state = sample.state
         isChoosingMode = sample.isChoosingMode
         slide = sample.slide
+        secondsSpoken = 7
         isTyping = !sample.suggestions.isEmpty
         suggestions = sample.suggestions.map {
             $0.hasPrefix("=") ? Suggestion(text: String($0.dropFirst()), isVerbatim: true) : Suggestion(text: $0)

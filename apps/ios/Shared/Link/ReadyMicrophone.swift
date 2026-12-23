@@ -4,6 +4,9 @@ import Foundation
 /// background open one, so a microphone that is open already is what makes the app useful to the
 /// keyboard. Sound that arrives between dictations is dropped here and reaches nobody.
 final class ReadyMicrophone {
+    /// The samples in one piece of sound, which is half of what iOS hands over at a time.
+    nonisolated static let piece = 800
+
     /// While merely ready: when the microphone closes by itself.
     private(set) var readyUntil: Date?
     var onChange: (() -> Void)?
@@ -122,7 +125,7 @@ final class ReadyMicrophone {
         private var microphone: ReadyMicrophone?
         private var sound: AsyncThrowingStream<Samples, any Error>.Continuation?
         private var heardSound = false
-        private var tail: AsyncStream<Void>.Continuation?
+        private var tail: AsyncStream<Int>.Continuation?
 
         init(_ microphone: ReadyMicrophone) { self.microphone = microphone }
 
@@ -143,7 +146,7 @@ final class ReadyMicrophone {
         func hear(_ samples: Samples) {
             if !heardSound { heardSound = samples.contains { $0 != 0 } }
             sound?.yield(samples)
-            tail?.yield()
+            tail?.yield(samples.count)
         }
 
         func end(_ error: (any Error)?) {
@@ -155,27 +158,33 @@ final class ReadyMicrophone {
             // Still opening. Whoever started it stops it again once it is open.
             guard let microphone, microphone.turn === self, microphone.open != nil else { return }
             self.microphone = nil
+            if heardSound { await lastWords(microphone.tail) }
+            defer { sound?.finish() }
+            // Another dictation did not wait for this one to end, and has the microphone.
+            guard microphone.turn === self else { return }
             // A microphone that only ever gave zeros is not worth keeping.
-            if heardSound, microphone.stay() ?? .zero > .zero { await lastWords(microphone.tail) }
             if heardSound, microphone.open != nil, let time = microphone.stay(), time > .zero {
                 microphone.turn = nil
                 microphone.wait(time)
             } else {
                 await microphone.close()
-                microphone.turn = nil
+                if microphone.turn === self { microphone.turn = nil }
             }
-            sound?.finish()
         }
 
-        /// What was said just before Stop is still on its way in the next piece of sound.
+        /// What was said just before Stop is still on its way, in both halves of what iOS brings next.
         private func lastWords(_ time: Duration) async {
-            let (next, tail) = AsyncStream<Void>.makeStream()
+            let (next, tail) = AsyncStream<Int>.makeStream()
             self.tail = tail
             let limit = Task {
                 try? await Task.sleep(for: time)
                 tail.finish()
             }
-            for await _ in next { break }
+            var heard = 0
+            for await count in next {
+                heard += count
+                if heard > ReadyMicrophone.piece { break }
+            }
             limit.cancel()
             self.tail = nil
         }

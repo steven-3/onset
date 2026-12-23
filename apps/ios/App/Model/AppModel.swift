@@ -2,9 +2,9 @@ import Foundation
 import Observation
 import OnsetText
 
-enum Place: Hashable { case history, modes, vocabulary, dictate }
+enum Place: Hashable { case history, notes, modes, vocabulary, dictate }
 
-enum SettingsPage: Hashable { case all, keyboard, microphone, speech, about, licences }
+enum SettingsPage: Hashable { case all, keyboard, microphone, speech, about, licenses }
 
 /// What the whole app shares: the data, the dictation, and where the user is.
 @Observable
@@ -18,6 +18,10 @@ final class AppModel {
     private(set) var setup: SetupProgress?
     private(set) var toast: Toast?
     var settingsPath: [SettingsPage] = []
+    /// The note that is open.
+    var notesPath: [UUID] = [] {
+        didSet { for id in oldValue where !notesPath.contains(id) { tidy(id) } }
+    }
     /// What the sheet of History and the one of Vocabulary show.
     var fixing: FixDraft?
     var editing: WordDraft?
@@ -48,11 +52,18 @@ final class AppModel {
         if !settings.finishedSetup { setup = SetupProgress(settings: settings, microphone: microphone) }
     }
 
-    /// The selected tab. Dictate is a tab only for the tab bar: choosing it starts a dictation, and
-    /// the tab before is still there when it ends.
+    /// The selected tab. Dictate is a tab only for the tab bar: choosing it starts a note, or goes on
+    /// with the open one, and the tab before is still there when it ends.
     var place: Place {
         get { talk.isOpen ? .dictate : tab }
-        set { if newValue == .dictate { dictate() } else { tab = newValue } }
+        set {
+            guard newValue == .dictate else { return tab = newValue }
+            if tab == .notes, let open = notesPath.last.flatMap({ library.notes[$0] }) {
+                dictate(in: open)
+            } else {
+                dictate(into: NotePiece())
+            }
+        }
     }
 
     /// The app came to the front.
@@ -60,11 +71,22 @@ final class AppModel {
         settings.refresh()
         setup?.refresh()
         await library.refresh(keepDays: settings.keepDays)
+        await library.notes.load()
     }
 
+    /// Tries something out, to the clipboard and History. On the screen of a dictation: the same
+    /// kind again.
     func dictate() {
         dismissToast()
-        talk.start()
+        if talk.isOpen { talk.again() } else { talk.start() }
+    }
+
+    /// Adds to a note, at the cursor or at its end.
+    func dictate(in note: Note, at cursor: Int? = nil) { dictate(into: NotePiece(in: note, at: cursor)) }
+
+    private func dictate(into piece: NotePiece) {
+        dismissToast()
+        talk.start(piece)
     }
 
     func cancelDictation() {
@@ -86,6 +108,40 @@ final class AppModel {
         show(Toast(kind: .wordDeleted) { [weak self] in
             self?.attempt("Couldn’t bring the word back.") { try self?.library.save(term) }
         })
+    }
+
+    // MARK: Notes
+
+    /// From outside the app. The list is behind it, whatever was open.
+    func newNote() {
+        closeSheets()
+        (tab, notesPath) = (.notes, [])
+        dictate(into: NotePiece())
+    }
+
+    /// From the screen of a finished dictation to the note it made.
+    func openNote(_ id: UUID) {
+        talk.close()
+        (tab, notesPath) = (.notes, [id])
+    }
+
+    func write(_ text: String, in note: Note) {
+        var note = note
+        note.text = text
+        attempt("Couldn’t save the note.") { try library.notes.save(note) }
+    }
+
+    func delete(_ note: Note) {
+        guard attempt("Couldn’t delete the note.", { try library.notes.delete(note.id) }) else { return }
+        notesPath.removeAll { $0 == note.id }
+        show(Toast(kind: .noteDeleted) { [weak self] in
+            self?.attempt("Couldn’t bring the note back.") { try self?.library.notes.save(note) }
+        })
+    }
+
+    /// A note without a word is not kept once the user leaves it.
+    private func tidy(_ id: UUID) {
+        if library.notes[id]?.isBlank == true { try? library.notes.delete(id) }
     }
 
     /// Runs what may fail, and says so when it does.

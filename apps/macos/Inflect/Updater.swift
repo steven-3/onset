@@ -137,6 +137,14 @@ nonisolated enum UpdateState: Equatable, Codable, Sendable {
         }
     }
 
+    /// Onset cannot go on with the update by itself.
+    var stuck: Bool {
+        switch self {
+        case .unsupportedSchema, .failed: true
+        default: false
+        }
+    }
+
     var busy: Bool {
         switch self {
         case .waitingToCheck, .checking, .downloading, .waitingToInstall, .applying: true
@@ -176,6 +184,7 @@ nonisolated enum MacUpdateError: LocalizedError {
     case untrustedCodeSignature(OSStatus)
     case swapFailed(String)
     case relaunchFailed(String)
+    case dictationUnsaved
 
     var errorDescription: String? {
         switch self {
@@ -197,6 +206,8 @@ nonisolated enum MacUpdateError: LocalizedError {
             "Could not replace Onset.app: \(detail)"
         case .relaunchFailed(let detail):
             detail
+        case .dictationUnsaved:
+            CoreCopy.updateDictationUnsaved
         }
     }
 }
@@ -441,8 +452,7 @@ nonisolated enum MacBundleApplier {
         if [ -n "${INFLECT_PASTEBOARD:-}" ]; then set -- "$@" --env "INFLECT_PASTEBOARD=$INFLECT_PASTEBOARD"; fi
         if [ -n "${INFLECT_MODELS_DIR:-}" ]; then set -- "$@" --env "INFLECT_MODELS_DIR=$INFLECT_MODELS_DIR"; fi
         set -- "$@" "$ONSET_RELAUNCH_BUNDLE"
-        if [ "$ONSET_RELAUNCH_SHOW" = 1 ]; then set -- "$@" --args --show; fi
-        exec /usr/bin/open "$@"
+        exec /usr/bin/open "$@" --args "$ONSET_RELAUNCH_WINDOW"
         """
 
         let process = Process()
@@ -452,13 +462,16 @@ nonisolated enum MacBundleApplier {
         env["ONSET_RELAUNCH_BUNDLE"] = bundleURL.path
         env["ONSET_RELAUNCH_OWNER_PID"] = String(ownerPID)
         env["ONSET_RELAUNCH_PANEL_PID"] = String(panelPID ?? 0)
-        env["ONSET_RELAUNCH_SHOW"] = showWindow ? "1" : "0"
+        env["ONSET_RELAUNCH_WINDOW"] = windowArgument(showWindow)
         process.environment = env
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         try process.run()
     }
+
+    /// Always says which, because a start that says nothing looks like one by the user and opens a window.
+    private static func windowArgument(_ show: Bool) -> String { show ? "--show" : "--quiet" }
 
     /// Fallback launch used if the detached shell relauncher cannot start after swapping bundles.
     static func launchBundleDirectly(bundleURL: URL, showWindow: Bool) throws {
@@ -470,7 +483,7 @@ nonisolated enum MacBundleApplier {
             }
         }
         args.append(bundleURL.path)
-        if showWindow { args += ["--args", "--show"] }
+        args += ["--args", windowArgument(showWindow)]
 
         let process = Process()
         process.executableURL = URL(filePath: "/usr/bin/open")
@@ -515,6 +528,9 @@ nonisolated enum MacBundleApplier {
     static let defaultDailyInterval: Duration = .seconds(86_400)
     static let defaultDictationRetryDelay: Duration = .milliseconds(500)
     static let defaultRollbackCleanupDelay: Duration = .seconds(30)
+    /// How long an install waits for words that are not in History yet. A model that does not load or
+    /// a full disk can keep them out for ever.
+    static let defaultUnsavedWait: Duration = .seconds(60)
 
     private(set) var state: UpdateState = .idle
     private(set) var checkCallCount = 0
@@ -530,12 +546,18 @@ nonisolated enum MacBundleApplier {
     private let onLog: Log
     private let initialDelay: Duration
     private let dailyInterval: Duration
+    private let retryDelay: (_ failures: UInt32) -> Duration
     private let dictationRetryDelay: Duration
+    private let unsavedWait: Duration
 
     private var scheduleTask: Task<Void, Never>?
     private var activeTask: Task<UpdateState, Never>?
+    /// The last download begun. It runs to its end also when its check was abandoned.
+    private var download: Task<Result<FfiStagedUpdate, Error>, Never>?
     private var rollbackCleanupTask: Task<Void, Never>?
     private var lastChannel: UpdateChannel?
+    /// Checks in a row that got no answer.
+    private var unansweredChecks: UInt32 = 0
     private var checkPromotedToManual = false
     private var checkGeneration: UInt64 = 0
     /// Set once a new version was refused for its signature. No later one can pass.
@@ -553,7 +575,9 @@ nonisolated enum MacBundleApplier {
         },
         initialDelay: Duration = UpdateCoordinator.defaultInitialDelay,
         dailyInterval: Duration = UpdateCoordinator.defaultDailyInterval,
+        retryDelay: @escaping (_ failures: UInt32) -> Duration = { .seconds(updateRetryDelaySecs(failures: $0)) },
         dictationRetryDelay: Duration = UpdateCoordinator.defaultDictationRetryDelay,
+        unsavedWait: Duration = UpdateCoordinator.defaultUnsavedWait,
         onStateChange: @escaping (UpdateState) -> Void,
         onLog: @escaping Log
     ) {
@@ -566,7 +590,9 @@ nonisolated enum MacBundleApplier {
         self.prepareFn = prepareFn
         self.initialDelay = initialDelay
         self.dailyInterval = dailyInterval
+        self.retryDelay = retryDelay
         self.dictationRetryDelay = dictationRetryDelay
+        self.unsavedWait = unsavedWait
         self.onStateChange = onStateChange
         self.onLog = onLog
         self.lastChannel = currentSettings().channel
@@ -609,7 +635,8 @@ nonisolated enum MacBundleApplier {
             try? await Task.sleep(for: self.initialDelay)
             while !Task.isCancelled {
                 await self.runAutomaticCheckOnce()
-                try? await Task.sleep(for: self.dailyInterval)
+                let failures = self.unansweredChecks
+                try? await Task.sleep(for: failures == 0 ? self.dailyInterval : self.retryDelay(failures))
             }
         }
     }
@@ -641,6 +668,9 @@ nonisolated enum MacBundleApplier {
                 abandonCheck()
                 enter(.idle)
             }
+            // The new channel does not wait for the day of the old one to pass.
+            scheduleTask?.cancel()
+            scheduleTask = nil
         }
         if !allowAutoSchedule || buildInfo.isDev || !updated.autoCheck {
             scheduleTask?.cancel()
@@ -718,9 +748,11 @@ nonisolated enum MacBundleApplier {
             Result { try checkFn(channel) }
         }.value
         guard !Task.isCancelled, checkGeneration == generation else { return state }
+        if case .success = outcome { unansweredChecks = 0 }
 
         switch outcome {
         case .failure(let error):
+            unansweredChecks += 1
             if case .ready = state {
                 onLog(.checkFailed, nil, error.userMessage)
             } else if checkPromotedToManual {
@@ -757,10 +789,17 @@ nonisolated enum MacBundleApplier {
                 enter(.failed(.download(error.userMessage), releasesUrl: available.notesUrl))
                 return state
             }
+            // Downloads share a folder, and each one clears it of all other files when it ends.
+            if let earlier = download {
+                _ = await earlier.value
+                guard !Task.isCancelled, checkGeneration == generation else { return state }
+            }
             let downloadFn = self.downloadFn
-            let downloaded: Result<FfiStagedUpdate, Error> = await Task.detached(priority: .background) {
+            let download = Task.detached(priority: .background) {
                 Result { try downloadFn(available, stagingPath) }
-            }.value
+            }
+            self.download = download
+            let downloaded = await download.value
             guard !Task.isCancelled, checkGeneration == generation else { return state }
             switch downloaded {
             case .success(let staged):
@@ -773,10 +812,13 @@ nonisolated enum MacBundleApplier {
     }
 
     /// Verifies and applies the staged update. Never interrupts an active dictation: it waits for
-    /// the end of one. Returns `true` when the bundle was swapped and the relauncher was started.
+    /// the end of one. The bundle is swapped only after `stopIfNothingWaits` agreed, and from then on
+    /// no dictation can start. Returns `true` when the bundle was swapped and the relauncher was
+    /// started. After `false` the shortcut may be off.
     func applyReadyUpdate(
         targetBundle: URL = Bundle.main.bundleURL,
         beforeMoveToTarget: (@Sendable () -> Void)? = nil,
+        stopIfNothingWaits: () async throws -> Bool,
         terminateAndRelaunch: @escaping (URL) throws -> Void
     ) async -> Bool {
         guard case .ready(let staged) = state else { return false }
@@ -797,25 +839,30 @@ nonisolated enum MacBundleApplier {
         let root: URL
         do {
             root = try updatesRoot()
-            var unpacked: URL?
-            repeat {
-                if dictating {
-                    enter(.waitingToInstall(version: staged.version))
-                    guard await dictationEnded(generation) else { return false }
-                }
-                enter(.applying(version: staged.version))
-                let prepareFn = self.prepareFn
-                let candidate = try await Task.detached(priority: .userInitiated) {
-                    try prepareFn(staged, root, targetBundle)
-                }.value
-                // Dictation wins if one started while unpacking or verifying the signature.
-                if dictating {
-                    try? FileManager.default.removeItem(at: MacBundleApplier.unpackedDirectoryURL(updatesRoot: root))
-                } else {
-                    unpacked = candidate
-                }
-            } while unpacked == nil
-            candidateApp = unpacked!
+            if dictating {
+                enter(.waitingToInstall(version: staged.version))
+                guard await dictationEnded(generation) else { return false }
+            }
+            enter(.applying(version: staged.version))
+            let prepareFn = self.prepareFn
+            candidateApp = try await Task.detached(priority: .userInitiated) {
+                try prepareFn(staged, root, targetBundle)
+            }.value
+            var stopped = false
+            defer { if !stopped { try? FileManager.default.removeItem(at: MacBundleApplier.unpackedDirectoryURL(updatesRoot: root)) } }
+            // The engine knows of words this process does not: a cancelled dictation on its way to History.
+            var giveUpAt = ContinuousClock.now + unsavedWait
+            while true {
+                let nothingWaits = try await stopIfNothingWaits()
+                guard checkGeneration == generation else { return false }
+                if nothingWaits { break }
+                enter(.waitingToInstall(version: staged.version))
+                if dictating { giveUpAt = .now + unsavedWait }
+                guard ContinuousClock.now < giveUpAt else { throw MacUpdateError.dictationUnsaved }
+                try? await Task.sleep(for: dictationRetryDelay)
+            }
+            stopped = true
+            enter(.applying(version: staged.version))
         } catch {
             return fail(error)
         }

@@ -12,8 +12,8 @@ struct WordEditor: View {
         NavigationStack {
             CardList {
                 Section {
-                    TextField("Preferred spelling", text: $draft.term)
-                        .font(.body.weight(.medium))
+                    TextField("Preferred spelling", text: $draft.term, prompt: Text("Word or name"))
+                        .font(.name)
                         .focused($focus, equals: .word)
                         .submitLabel(.next)
                         .onSubmit { focus = draft.mishearings.first.map { .mishearing($0.id) } }
@@ -29,8 +29,10 @@ struct WordEditor: View {
                             .submitLabel(.done)
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
+                            .swipeActions(edge: .trailing) {
+                                SwipeDelete { withAnimation { draft.mishearings.removeAll { $0.id == mishearing.id } } }
+                            }
                     }
-                    .onDelete { draft.mishearings.remove(atOffsets: $0) }
                     Button("Add another mishearing", systemImage: "plus") {
                         let next = WordDraft.Mishearing(text: "")
                         withAnimation { draft.mishearings.append(next) }
@@ -53,15 +55,14 @@ struct WordEditor: View {
                     }
                 }
             }
-            .tint(Palette.text)
-            .navigationTitle(draft.isNew ? "Add word" : "Edit word")
+            .navigationTitle(draft.isNew ? "Add a word" : "Edit word")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", systemImage: "xmark", role: .cancel) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(draft.isNew ? "Add word" : "Save", action: save).disabled(!draft.canSave)
+                    Button(draft.isNew ? "Add" : "Save", action: save).disabled(!draft.canSave)
                 }
             }
         }

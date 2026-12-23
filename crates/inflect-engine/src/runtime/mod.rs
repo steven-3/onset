@@ -7,6 +7,7 @@ mod kept;
 mod management;
 mod messages;
 mod pipeline;
+mod rewrite;
 mod style;
 
 pub(crate) use messages::{EngineMsg, ObserverEvent, Reply};
@@ -21,11 +22,11 @@ use history::HistoryCmd;
 use inflect_core::{
     Activation, AppContext, AppliedStyle, AudioDevice, AudioSource, DataPaths, DiagnosticsProcess,
     Effect, EngineObserver, EngineStatus, FrontApp, HotkeyListener, HotkeyState, HotkeyTapHooks,
-    InflectError, LastDelivery, LastDictation, LlmCancel, LlmProvider, LlmResponse, Mode, ModeId,
-    ModelCapabilities, ModelId, PermissionKind, PermissionState, Permissions, ProviderConfig,
-    ReadinessSnapshot, RecordingTrigger, Result, Rewrite, RewriteOutcome, SecretStore,
-    SessionEvent, SessionId, SessionNotification, SessionState, Settings, SttEngine, SttInterrupt,
-    SttOptions, SttStream, TextInjector, VocabEntry, VocabId, transition,
+    InflectError, LastDelivery, LastDictation, LlmProvider, Mode, ModelCapabilities, ModelId,
+    PermissionKind, PermissionState, Permissions, ProviderConfig, ReadinessSnapshot,
+    RecordingTrigger, Result, Rewrite, SecretStore, SessionEvent, SessionId, SessionNotification,
+    SessionState, Settings, SttEngine, SttInterrupt, SttOptions, SttStream, TextInjector,
+    VocabEntry, transition,
 };
 use inflect_models::DownloadCancel;
 use inflect_text::VocabMatcher;
@@ -141,45 +142,6 @@ struct PendingTranscribe {
     cancel_flag: Arc<AtomicBool>,
 }
 
-enum PolishPass {
-    /// Normal LLM mode rewrite (Professional, Prompt, Custom, or user-configured LLM mode).
-    ModeRewrite,
-    /// Clean mode's on-demand local-model pass for a detected unresolved false start.
-    CleanFalseStart,
-}
-
-struct PendingPolish {
-    session: SessionId,
-    deadline: Instant,
-    started_at: Instant,
-    pre_vocab_text: String,
-    pre_vocab_hits: Vec<VocabId>,
-    rules_text: String,
-    rules_hits: Vec<VocabId>,
-    mode: Mode,
-    pass: PolishPass,
-    cancel: Option<(LlmCancel, Arc<dyn LlmProvider>)>,
-    promoted_ahead_id: Option<u64>,
-}
-
-enum AheadPolishState {
-    InFlight {
-        id: u64,
-        cancel: LlmCancel,
-        provider: Arc<dyn LlmProvider>,
-    },
-    Ready {
-        result: Result<LlmResponse>,
-    },
-}
-
-struct AheadPolish {
-    session: SessionId,
-    mode_id: ModeId,
-    raw_text: String,
-    state: AheadPolishState,
-}
-
 #[derive(PartialEq, Eq)]
 enum LoopControl {
     Continue,
@@ -271,9 +233,8 @@ pub(crate) fn spawn_runtime(
         active_capture: None,
         captured_for_transcribe: None,
         pending_transcribe: None,
-        pending_polish: None,
-        ahead_polish: None,
-        next_ahead_id: 1,
+        rewriting: None,
+        next_request_id: 1,
         kept,
         cancelled_in_flight: HashMap::new(),
         interrupter,
@@ -288,7 +249,6 @@ pub(crate) fn spawn_runtime(
         warm_up_threads: Vec::new(),
         cached_local_llm: None,
         cached_remote_llm: None,
-        clean_llm_warm_in_flight: Arc::new(AtomicBool::new(false)),
         llm_threads: Vec::new(),
         delivery_warmed: false,
         idle_unload_at: None,
@@ -346,9 +306,9 @@ struct EngineActor {
     active_capture: Option<ActiveCapture>,
     captured_for_transcribe: Option<(SessionId, CaptureOutput)>,
     pending_transcribe: Option<PendingTranscribe>,
-    pending_polish: Option<PendingPolish>,
-    ahead_polish: Option<AheadPolish>,
-    next_ahead_id: u64,
+    /// What the language model makes of the dictation under way.
+    rewriting: Option<rewrite::Rewriting>,
+    next_request_id: u64,
     /// Dictations that were cancelled or failed, on their way into History.
     kept: kept::KeptWorker,
     /// Dictations cancelled while their transcription ran, waiting for its end.
@@ -369,7 +329,6 @@ struct EngineActor {
     warm_up_threads: Vec<JoinHandle<()>>,
     cached_local_llm: Option<(ProviderConfig, Arc<dyn LlmProvider>)>,
     cached_remote_llm: Option<(ProviderConfig, Arc<dyn LlmProvider>)>,
-    clean_llm_warm_in_flight: Arc<AtomicBool>,
     llm_threads: Vec<JoinHandle<()>>,
     delivery_warmed: bool,
     idle_unload_at: Option<Instant>,
@@ -428,7 +387,7 @@ impl EngineActor {
             };
 
             if let Some(EngineMsg::Shutdown { reply }) = msg {
-                self.finish_kept_before_quitting(&rx);
+                self.finish_dictations_before_quitting(&rx);
                 self.teardown();
                 let _ = reply.send(Ok(()));
                 break;
@@ -444,7 +403,7 @@ impl EngineActor {
     }
 
     fn next_deadline(&self) -> Option<Instant> {
-        let polish_dl = self.pending_polish.as_ref().map(|p| p.deadline);
+        let polish_dl = self.rewriting.as_ref().and_then(|r| r.deadline());
         let idle_dl = self.idle_unload_at;
         match (polish_dl, idle_dl) {
             (Some(a), Some(b)) => Some(a.min(b)),
@@ -457,24 +416,13 @@ impl EngineActor {
     fn process_deadlines(&mut self) {
         let now = Instant::now();
 
-        if let Some(pending) = self.pending_polish.as_ref()
-            && now >= pending.deadline
-        {
-            let pending = self.pending_polish.take().expect("pending polish");
-            if let Some((cancel, provider)) = pending.cancel {
-                cancel.cancel();
-                provider.cancel_in_flight();
-            }
-            if matches!(pending.pass, PolishPass::ModeRewrite) {
-                self.rewrite_ended(pending.session, &pending.mode, RewriteOutcome::TooSlow);
-            }
-            let polish_ms = elapsed_ms(pending.started_at);
-            self.record_vocab_hits_later(pending.rules_hits);
-            self.apply_session_event(SessionEvent::Polished {
-                session: pending.session,
-                text: pending.rules_text,
-                polish_ms,
-            });
+        let time_is_up = self
+            .rewriting
+            .as_ref()
+            .and_then(|r| r.deadline())
+            .is_some_and(|deadline| now >= deadline);
+        if time_is_up {
+            self.finish_rewriting();
         }
 
         if let Some(unload_at) = self.idle_unload_at
@@ -529,7 +477,7 @@ impl EngineActor {
         self.hotkey.set_tap_hooks(HotkeyTapHooks::default());
         self.cancel_active_session_internal();
         self.pending_transcribe = None;
-        self.pending_polish = None;
+        self.cancel_rewriting();
         self.captured_for_transcribe = None;
         self.cancelled_in_flight.clear();
         self.kept.shut_down();
@@ -858,13 +806,11 @@ impl EngineActor {
             EngineMsg::PumpAheadText { session, text } => {
                 self.handle_pump_ahead_text(session, text);
             }
-            EngineMsg::AheadPolishDone {
+            EngineMsg::RewriteAnswer {
                 session,
-                ahead_id,
-                result,
-            } => {
-                self.handle_ahead_polish_done(session, ahead_id, result);
-            }
+                id,
+                answer,
+            } => self.handle_rewrite_answer(session, id, answer),
             EngineMsg::CaptureFailed { session, error } => {
                 self.fail_dictation(session, Fault::Capture, error, None);
             }
@@ -926,9 +872,6 @@ impl EngineActor {
                         self.fail_dictation(session, Fault::Recognizer, error, unheard);
                     }
                 }
-            }
-            EngineMsg::LlmPolishDone { session, result } => {
-                self.handle_llm_polish_done(session, result);
             }
             EngineMsg::DeliverDone {
                 session,
@@ -1138,7 +1081,7 @@ impl EngineActor {
         Ok(())
     }
 
-    fn end_dictation_at(&mut self, at_ms: u64) {
+    pub(super) fn end_dictation_at(&mut self, at_ms: u64) {
         match self.session {
             SessionState::Recording {
                 trigger: RecordingTrigger::Hold,
@@ -1186,17 +1129,6 @@ impl EngineActor {
         });
     }
 
-    pub(super) fn cancel_ahead_polish(&mut self) {
-        if let Some(ahead) = self.ahead_polish.take()
-            && let AheadPolishState::InFlight {
-                cancel, provider, ..
-            } = ahead.state
-        {
-            cancel.cancel();
-            provider.cancel_in_flight();
-        }
-    }
-
     /// Returns `false` when the text is already being pasted. That session runs to its end.
     /// The `Cancel` event that follows decides what the dictation leaves behind.
     pub(super) fn cancel_active_session_internal(&mut self) -> bool {
@@ -1206,13 +1138,7 @@ impl EngineActor {
             }
             meta.cancel_flag.store(true, Ordering::SeqCst);
         }
-        if let Some(pending) = self.pending_polish.as_ref()
-            && let Some((cancel, provider)) = pending.cancel.as_ref()
-        {
-            cancel.cancel();
-            provider.cancel_in_flight();
-        }
-        self.cancel_ahead_polish();
+        self.cancel_rewriting();
         true
     }
 
@@ -1249,10 +1175,9 @@ impl EngineActor {
         }
 
         if self.session == SessionState::Idle {
-            self.cancel_ahead_polish();
+            self.cancel_rewriting();
             self.active_meta = None;
             self.pending_transcribe = None;
-            self.pending_polish = None;
             self.captured_for_transcribe = None;
             self.kept.dictation_ended();
             self.ensure_model_for_kept();

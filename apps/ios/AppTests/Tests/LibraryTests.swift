@@ -43,6 +43,16 @@ struct LibraryTests {
         #expect(scratch.history.all().map(\.text) == ["fresh"])
     }
 
+    @Test(arguments: [(age: 61.0, stays: false), (age: 5, stays: true)])
+    func theAppDeletesWhatAStoppedKeyboardCouldNot(age: Double, stays: Bool) async throws {
+        let file = scratch.folder.appending(path: "Link/draft.json")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try #"{"id":"\#(UUID().uuidString)","text":"see you","at":\#(LinkClock.now - age)}"#
+            .write(to: file, atomically: true, encoding: .utf8)
+        await library.refresh(keepDays: nil)
+        #expect(FileManager.default.fileExists(atPath: file.path) == stays)
+    }
+
     @Test func whatTheUserDoesWhileTheFolderIsReadCounts() async throws {
         for index in 0..<200 { try scratch.keyboardSaves("row \(index)", daysAgo: 1) }
         // Often enough that the change falls between listing the folder and showing it.

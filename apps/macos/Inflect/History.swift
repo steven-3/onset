@@ -5,6 +5,7 @@ struct HistoryPage: View {
     @State private var query = ""
     @State private var disclosure: Disclosure
     @State private var copied: HistoryId?
+    @State private var hover: HistoryId?
     @State private var raw: Bool
     @State private var clearing = false
     @State var correcting = false
@@ -37,54 +38,53 @@ struct HistoryPage: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "History") {
+            PageHeader("History") {
                 if !store.history.isEmpty { SearchField(title: "Search history", query: $query, history: true) }
             }
-            if let model = store.languageModelOffer { LanguageModelOffer(model: model).padding(.bottom, Space.small) }
+            if let model = store.languageModelOffer { LanguageModelOffer(model: model).padding(.top, Space.inset).padding(.bottom, Space.card) }
             if store.history.isEmpty {
                 if !store.settings.history.enabled {
-                    EmptyPage(symbol: "clock.arrow.circlepath", title: "History is off",
-                              message: "Onset won’t save new dictations. Choose how long to keep them in Privacy & storage.") {
-                        Button("Privacy & storage") { store.tab = .privacy; store.section = .settings }.action()
+                    EmptyPage(symbol: SectionName.history.symbol, title: CoreCopy.historyOff,
+                              message: "Onset won’t save new dictations. Choose how long to keep them in Settings.") {
+                        Button("Privacy settings") { store.tab = .privacy; store.section = .settings }.buttonStyle(.main)
                     }
                 } else {
                     let target = store.settings.paste.pasteAtCursor ? "insert text" : "copy to the clipboard"
-                    EmptyPage(symbol: "clock.arrow.circlepath", title: "No dictations yet",
+                    EmptyPage(symbol: SectionName.history.symbol, title: "No dictations yet",
                               message: store.dictationBlocker ?? "Hold the shortcut, speak, then release to \(target). Your past dictations will appear here.") {
                         if store.paused {
-                            Button("Resume") { store.togglePause() }.action()
+                            Button("Resume") { store.togglePause() }.buttonStyle(.main)
                         } else if case .needsPermission(let kind) = store.status {
-                            Button(store.permissionAction(kind)) { Task { await store.request(kind) } }.action()
+                            Button(store.permissionAction(kind)) { Task { await store.request(kind) } }.buttonStyle(.main)
                         } else if store.status == .noModel {
-                            Button("Choose model") { store.modelKind = .speech; store.section = .models }.action()
-                        } else {
-                            HStack { Keycap(text: store.settings.hotkey.display); Text("Hold to talk") }
+                            Button("Choose model") { store.modelKind = .speech; store.section = .models }.buttonStyle(.main)
                         }
                     }
                 }
             } else if entries.isEmpty {
-                ContentUnavailableView.search(text: query).frame(maxWidth: .infinity, maxHeight: .infinity)
+                EmptyPage(symbol: "magnifyingglass", title: "Nothing found", message: "No dictation has “\(query)” in it.") {}
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 0) {
+                    LazyVStack(alignment: .leading, spacing: Space.section) {
                         let groups = Dictionary(grouping: entries) { Calendar.current.startOfDay(for: $0.date) }
                         ForEach(groups.keys.sorted(by: >), id: \.self) { day in
                             let items = groups[day] ?? []
-                            Text(dayLabel(day)).font(Type.label.weight(.semibold))
-                                .foregroundStyle(Onset.secondary).accessibilityAddTraits(.isHeader)
-                                .frame(maxWidth: .infinity, minHeight: WorkspaceSize.day, alignment: .leading)
-                            ForEach(items) { entry in
-                                row(entry, open: disclosure.shows(entry, newest: entries.first?.id))
+                            VStack(alignment: .leading, spacing: Space.inset) {
+                                Text(dayLabel(day)).groupName()
+                                LazyVStack(alignment: .leading, spacing: 0) {
+                                    ForEach(items) { entry in
+                                        if entry.id != items.first?.id { Rule() }
+                                        row(entry, open: disclosure.shows(entry, newest: entries.first?.id))
+                                    }
+                                }.card()
                             }
                         }
                         if hasOlder {
                             Button("Show older dictations") {
                                 if query.isEmpty { store.showOlderHistory() } else { store.showOlderSearchResults() }
-                            }
-                                .buttonStyle(QuietButton()).font(Type.small.weight(.medium))
-                                .frame(maxWidth: .infinity, minHeight: LayoutSize.target)
+                            }.buttonStyle(.quiet).frame(maxWidth: .infinity)
                         }
-                    }
+                    }.padding(.top, Space.inset).padding(.bottom, Space.section)
                 }.scrollerInMargin()
             }
         }
@@ -102,7 +102,7 @@ struct HistoryPage: View {
         .onChange(of: query) { select(.newest) }
         .task(id: copied) {
             guard copied != nil else { return }
-            try? await Task.sleep(for: .seconds(1.5))
+            try? await Task.sleep(for: .milliseconds(DesignTokens.DurationMs.confirmation))
             if !Task.isCancelled { copied = nil }
         }
     }
@@ -113,53 +113,56 @@ struct HistoryPage: View {
         return day.formatted(date: .abbreviated, time: .omitted)
     }
     private func row(_ entry: HistoryEntry, open: Bool) -> some View {
-        VStack(alignment: .leading, spacing: Space.inset) {
-            HStack(alignment: .top, spacing: Space.tight) {
-                Button { select(open ? .closed : .open(entry.id)) } label: {
-                    VStack(alignment: .leading, spacing: Space.unit) {
-                        metadata(entry)
-                        if !open {
-                            if entry.keptFromPasswordField {
-                                HStack(spacing: Space.unit) {
-                                    Text("Show hidden words")
-                                    Image(systemName: "chevron.right").font(Type.small)
-                                }.font(Type.label.weight(.medium)).frame(minHeight: LayoutSize.badge)
-                            } else {
-                                Text(entry.finalText).font(Type.entry).foregroundStyle(Onset.text)
-                                    .lineLimit(2).lineSpacing(Space.bar).multilineTextAlignment(.leading)
-                                    .frame(minHeight: LayoutSize.badge)
-                            }
-                        }
-                    }.contentShape(Rectangle())
-                }.buttonStyle(QuietButton())
-                    .accessibilityHint(open ? "Collapse dictation" : "Show the full dictation")
-                copyButton(entry)
-                Menu { actions(entry) } label: {
-                    Image(systemName: "ellipsis").frame(width: LayoutSize.target, height: LayoutSize.target)
-                }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(QuietButton()).accessibilityLabel("More actions")
+        HStack(alignment: .top, spacing: Space.card) {
+            AppIcon(bundleId: entry.app?.bundleId)
+            VStack(alignment: .leading, spacing: Space.unit) {
+                if open {
+                    Text(highlight(entry.finalText)).words().textSelection(.enabled)
+                        .accessibilityHidden(entry.keptFromPasswordField)
+                    Button { select(.closed) } label: { source(entry) }.buttonStyle(.bare)
+                        .accessibilityHint("Collapse dictation")
+                    detail(entry).padding(.top, Space.inset)
+                } else {
+                    Button { select(.open(entry.id)) } label: {
+                        VStack(alignment: .leading, spacing: Space.unit) {
+                            Text(entry.keptFromPasswordField ? "Show hidden words" : entry.finalText).words()
+                                .lineLimit(2).multilineTextAlignment(.leading)
+                            source(entry)
+                        }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    }.buttonStyle(.bare).accessibilityHint("Show the full dictation")
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            let copies = !open && (hover == entry.id || copied == entry.id)
+            Text(entry.time).font(Type.body).monospacedDigit().muted().fixedSize()
+                .padding(.top, Type.entryLeading / 2)
+                .opacity(copies ? 0 : 1)
+                .overlay(alignment: .trailing) {
+                    if !open { copyButton(entry).buttonStyle(.icon).revealed(copies).rowEnd() }
+                }
+                .motion(copies, curve: Motion.pointer)
+        }.cardRow().contentShape(Rectangle())
+            .onHover { inside in
+                if inside { hover = entry.id } else if hover == entry.id { hover = nil }
             }
-            if open { detail(entry) }
-        }.padding(.vertical, Space.gap).padding(.horizontal, Space.row)
-            .selectionFill(open)
             .contextMenu { actions(entry) }
     }
 
-    private func metadata(_ entry: HistoryEntry) -> some View {
+    /// Where the words went and what wrote them, or that they went nowhere.
+    private func source(_ entry: HistoryEntry) -> some View {
         let mode = store.modeName(entry.mode)
-        return HStack(spacing: Space.inset) {
-            Text(entry.date, style: .time).fixedSize().muted()
-            if let app = entry.destinationName {
-                Text(app).fontWeight(.medium).oneLine(app)
+        let line = [entry.destinationName, mode].compactMap { $0 }.joined(separator: " · ")
+        return HStack(spacing: Space.small) {
+            if entry.status.label != nil {
+                HistoryMark(status: entry.status)
+            } else {
+                // An app rule that chose the mode is named in the tooltip.
+                Text(line).muted().oneLine(store.styleOrigin(entry) ?? line)
             }
-            // A dictation an app rule wrote shows its style here, and the rule in the tooltip.
-            Text(mode).oneLine(store.styleOrigin(entry) ?? mode).muted()
             if entry.keptFromPasswordField {
                 Label("Password field", systemImage: "lock").fixedSize().muted()
                     .help("A password field was focused during this dictation")
             }
-            Spacer(minLength: Space.small)
-            HistoryMark(status: entry.status).padding(.trailing, Space.gap)
-        }.font(Type.body).lineLimit(1).frame(minHeight: LayoutSize.target)
+        }.font(Type.body)
     }
 
     private func copy(_ entry: HistoryEntry) {
@@ -170,11 +173,7 @@ struct HistoryPage: View {
     private func copyButton(_ entry: HistoryEntry) -> some View {
         let done = copied == entry.id
         let action = entry.keptFromPasswordField ? "Copy sensitive dictation" : "Copy dictation"
-        return Button { copy(entry) } label: {
-            Label(done ? "Copied" : "Copy", systemImage: done ? "checkmark" : "doc.on.doc")
-                .font(Type.body.weight(.medium)).foregroundStyle(done ? Onset.accent : Onset.secondary)
-                .frame(width: LayoutSize.key)
-        }.buttonStyle(QuietButton()).fixedSize()
+        return Button(done ? "Copied" : "Copy", systemImage: done ? "checkmark" : "square.on.square") { copy(entry) }
             .accessibilityLabel("\(done ? "Copied" : action) from \(entry.date.formatted())")
             .help(action)
     }
@@ -188,42 +187,27 @@ struct HistoryPage: View {
         Button("Clear history…", role: .destructive) { clearing = true }
     }
 
-    private func detail(_ entry: HistoryEntry) -> some View {
-        VStack(alignment: .leading, spacing: Space.inset) {
-            Text(highlight(entry.finalText)).font(Type.intro)
-                .lineSpacing(Space.unit).frame(minHeight: Space.section).textSelection(.enabled)
-                .accessibilityHidden(entry.keptFromPasswordField)
-            if correcting {
-                Rule()
-                HStack {
-                    Text("Replace").fontWeight(.semibold)
-                    TextField("Words to replace", text: $heard).accessibilityLabel("Words to replace").field().frame(width: EditorSize.correction)
-                    Text("with").fontWeight(.semibold)
-                    TextField("Preferred spelling", text: $replacement).accessibilityLabel("Preferred spelling").field()
-                }.frame(height: EditorSize.correctionRow)
-                Text("Remember this spelling in Vocabulary").fontWeight(.medium).frame(height: LayoutSize.target)
-                HStack {
-                    Text("Applies to future dictations. History stays unchanged.").muted()
-                    Spacer()
-                    Button("Cancel") { correcting = false }.buttonStyle(ActionButton()).keyboardShortcut(.cancelAction)
+    @ViewBuilder private func detail(_ entry: HistoryEntry) -> some View {
+        if correcting {
+            VStack(alignment: .leading, spacing: Space.gap) {
+                HStack(spacing: Space.gap) {
+                    LineField("Words to replace", text: $heard).labeled("Words to replace")
+                    LineField("Preferred spelling", text: $replacement).labeled("Preferred spelling")
+                }
+                Text("Vocabulary remembers this spelling for your next dictations. This one stays as it is.").font(Type.body).muted()
+                HStack(spacing: Space.small) {
                     Button("Remember") {
                         store.remember(entry.id, heard: heard, replacement: replacement)
                         if store.error == nil { correcting = false }
-                    }.action().keyboardShortcut(.defaultAction)
+                    }.buttonStyle(.main).keyboardShortcut(.defaultAction)
                         .disabled(heard.isEmpty || !entry.finalText.contains(heard) || replacement.isEmpty || heard == replacement)
+                    Button("Cancel") { correcting = false }.keyboardShortcut(.cancelAction)
                 }
-            } else {
-                HStack(spacing: Space.menu) {
-                    if let signal = store.signal, signal.id == entry.id, !signal.levels.isEmpty {
-                        SignalTrace(levels: signal.levels).frame(width: 82, height: Space.row)
-                    }
-                    if entry.audioMs > 0 {
-                        Text(Readout.duration(entry.audioMs)).muted().fixedSize().help("Recording duration")
-                    }
-                    if entry.status == .delivered, let latency = entry.timings.releaseToInsertMs {
-                        Text("Delivered in \(Readout.latency(latency))").muted().fixedSize().help("Time from release to delivery")
-                    }
-                    Spacer()
+            }
+        } else {
+            VStack(alignment: .leading, spacing: Space.gap) {
+                HStack(spacing: Space.small) {
+                    copyButton(entry).buttonStyle(.main)
                     Button("Fix a word", systemImage: "pencil") {
                         disclosure = .open(entry.id)
                         let match = store.vocabulary.first { word in word.heardAs.contains { entry.finalText.contains($0) } }
@@ -232,24 +216,39 @@ struct HistoryPage: View {
                         correcting = true
                     }
                     if !entry.rawText.isEmpty {
-                        Button(raw ? "Hide raw" : "Show raw", systemImage: raw ? "chevron.up" : "chevron.down") {
+                        Button(raw ? "Hide what you said" : "What you said", systemImage: "text.alignleft") {
                             disclosure = .open(entry.id)
                             raw.toggle()
                         }
                     }
-                }.buttonStyle(QuietButton()).font(Type.small.weight(.medium)).frame(minHeight: LayoutSize.target)
-                if raw {
-                    Rule()
-                    Text(entry.rawText).font(Type.label).muted().textSelection(.enabled)
-                        .accessibilityHidden(entry.keptFromPasswordField)
-                    if let rewrite = entry.rewrite { Text(rewrite).font(Type.small).muted() }
+                    Menu { actions(entry) } label: { Label("More actions", systemImage: "ellipsis") }
+                        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.icon).fixedSize().revealed(hover == entry.id)
+                        .accessibilityLabel("More actions")
                 }
+                if raw { said(entry) }
             }
         }
     }
+
+    private func said(_ entry: HistoryEntry) -> some View {
+        VStack(alignment: .leading, spacing: Space.unit) {
+            Text(entry.rawText).words().foregroundStyle(Onset.secondary).textSelection(.enabled)
+                .accessibilityHidden(entry.keptFromPasswordField)
+            HStack(spacing: Space.gap) {
+                if let rewrite = entry.rewrite { Text(rewrite) }
+                if entry.audioMs > 0 {
+                    Text(Readout.clock(Int(entry.audioMs / 1000))).help("Recording duration")
+                }
+                if entry.status == .delivered, let latency = entry.timings.releaseToInsertMs {
+                    Text("Delivered in \(Readout.latency(latency))").help("Time from release to delivery")
+                }
+            }.monospacedDigit().muted()
+        }.font(Type.body)
+    }
+
     private func highlight(_ string: String) -> AttributedString {
         var value = AttributedString(string)
-        if correcting, !heard.isEmpty, let range = value.range(of: heard) { value[range].backgroundColor = Onset.canvas }
+        if correcting, !heard.isEmpty, let range = value.range(of: heard) { value[range].backgroundColor = Onset.pressed }
         return value
     }
 
@@ -269,8 +268,10 @@ struct HistoryMark: View {
 
     var body: some View {
         if let label = status.label {
-            Label(label, systemImage: status == .cancelled ? "arrow.uturn.backward" : "tray.and.arrow.down")
-                .font(Type.caption).foregroundStyle(Onset.accent).fixedSize()
+            Label { Text(label) } icon: {
+                Image(systemName: status == .cancelled ? "arrow.uturn.backward" : "tray.and.arrow.down").frame(width: Space.row)
+            }
+                .font(Type.body).foregroundStyle(Onset.warning).fixedSize()
                 .help(status.reason ?? label)
         }
     }
@@ -278,6 +279,8 @@ struct HistoryMark: View {
 
 extension HistoryEntry {
     var date: Date { Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000) }
+    /// Tabular figures pull the narrow space of the system's format together.
+    var time: String { date.formatted(date: .omitted, time: .shortened).replacingOccurrences(of: "\u{202F}", with: " ") }
     /// A password field was focused at some point of the dictation, wherever its words went.
     /// History shows them only when its row is opened.
     var keptFromPasswordField: Bool { sensitive || status == .notPasted(.secureField) }

@@ -72,6 +72,12 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
 security-framework = "3.7.0"
 
 [target.'cfg(target_os = "windows")'.dependencies]
+# UI Automation is COM, which windows-sys gives only as constants.
+windows = { version = "0.62.2", default-features = false, features = [
+    "std",
+    "Win32_System_Com",
+    "Win32_UI_Accessibility",
+] }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Globalization",

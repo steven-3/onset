@@ -125,7 +125,7 @@ nonisolated enum PanelMessage: Codable {
     case result(UUID, Data)
     case failure(UUID, String)
     case event(EngineEvent)
-    case menu(CGRect, TakeSignal?)
+    case menu(CGRect)
     case openWindow, chooseModel
 }
 
@@ -188,6 +188,8 @@ nonisolated final class PanelConnection: @unchecked Sendable {
     }
     private let lock = NSCondition()
     private var replies: [UUID: Result<Data, EngineFailure>] = [:]
+    /// Clicks and other requests read from the agent that the main thread has not got to.
+    private var unhandled = 0
 
     func listen(_ receive: @escaping @MainActor @Sendable (PanelMessage) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async { [self] in
@@ -196,7 +198,13 @@ nonisolated final class PanelConnection: @unchecked Sendable {
                 switch message {
                 case let .result(id, data): finish(id, .success(data))
                 case let .failure(id, text): finish(id, .failure(EngineFailure(message: text)))
-                default: DispatchQueue.main.async { receive(message) }
+                case .event: DispatchQueue.main.async { receive(message) }
+                case .menu, .openWindow, .chooseModel:
+                    lock.withLock { unhandled += 1 }
+                    DispatchQueue.main.async { [self] in
+                        lock.withLock { unhandled -= 1 }
+                        receive(message)
+                    }
                 }
             }
             exit(0)
@@ -223,6 +231,16 @@ nonisolated final class PanelConnection: @unchecked Sendable {
 
     @concurrent func run<T: Decodable & Sendable>(_ operation: EngineOperation) async throws -> T {
         try call(operation)
+    }
+
+    /// Tells the agent that this process starts over, so that it holds what it has to say. False
+    /// when a click came before that and still waits here: starting over would lose it.
+    func mayStartOver() throws -> Bool {
+        try perform(.restarting)
+        // The answer came last, so every earlier message has been read.
+        if lock.withLock({ unhandled == 0 }) { return true }
+        post(.ready)
+        return false
     }
 
     func menuFrame(_ frame: CGRect?) {

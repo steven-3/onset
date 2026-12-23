@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import InflectCore
 import Observation
 import ServiceManagement
@@ -11,7 +11,8 @@ enum Correction: Equatable {
 @Observable final class Store {
     var section = SectionName.history
     var tab = SettingsTab.general
-    var modelKind = ModelKind.speech
+    /// The group of Models to show, set by whoever opens the page and cleared by it.
+    var modelKind: ModelKind?
     var sidebar = true
     /// Set by the menu and cleared by the view that acts on it.
     var findInHistory = false
@@ -33,6 +34,7 @@ enum Correction: Equatable {
     private(set) var diskBytes: UInt64 = 0
     private(set) var microphones: [AudioDevice] = []
     private var recordingShortcut = false
+    @ObservationIgnored private var recorderWatch: [NSObjectProtocol] = []
     private(set) var status: EngineStatus
     private(set) var paused = false
     private(set) var permissions: [PermissionKind: PermissionState] = [:]
@@ -42,7 +44,6 @@ enum Correction: Equatable {
     private(set) var updateState: UpdateState
     private var languageModelOfferDismissed = false
     private static let offerDismissedKey = "DismissedLanguageModelOffer"
-    var signal: TakeSignal?
     func showHint() {
         do { try (engine as? PanelClient)?.connection.perform(.showHint) }
         catch { self.error = error.userMessage }
@@ -70,6 +71,13 @@ enum Correction: Equatable {
     var currentMode: String { modeName(settings.mode) }
     var activeModel: ModelSpec? { installed.first { $0.spec.id == settings.speechModel }?.spec }
     var languageModels: [ModelSpec] { installed.map(\.spec).filter { $0.kind == .llm } }
+    /// The language model in use. As the engine picks one when none is chosen.
+    var languageModel: ModelSpec? {
+        let models = languageModels
+        if case let .localLlama(id) = settings.providers.first(where: { $0.id == "local" })?.kind,
+           let chosen = models.first(where: { $0.id == id }) { return chosen }
+        return models.first(where: \.recommended) ?? models.first
+    }
     /// The language model to download when there is none.
     var missingLanguageModel: ModelSpec? {
         languageModels.isEmpty ? catalog.first { $0.kind == .llm && $0.recommended } : nil
@@ -148,8 +156,21 @@ enum Correction: Equatable {
             refreshPermissions()
         } catch { self.error = error.userMessage }
     }
+    /// The sheet that records a shortcut opened or closed. It hears keys only while Onset is in
+    /// front, so with the sheet left open the shortcut works again in any other app.
     func setRecordingShortcut(_ value: Bool) {
         guard !engine.isDemo else { return }
+        recorderWatch.forEach(NotificationCenter.default.removeObserver)
+        recorderWatch = !value ? [] : [
+            (NSApplication.didBecomeActiveNotification, true), (NSApplication.didResignActiveNotification, false)
+        ].map { name, active in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.suspendShortcut(active) }
+            }
+        }
+        suspendShortcut(value)
+    }
+    private func suspendShortcut(_ value: Bool) {
         recordingShortcut = value
         if value {
             do { try engine.setShortcutSuspended(true) } catch { self.error = error.userMessage }
@@ -164,7 +185,6 @@ enum Correction: Equatable {
         do {
             vocabulary = try engine.vocabulary
             try loadHistory()
-            if !settings.history.enabled || history.first?.id != signal?.id { signal = nil }
             try reloadModels()
         } catch { self.error = error.userMessage }
     }
@@ -245,15 +265,14 @@ enum Correction: Equatable {
         edit(&value)
         perform { try $0.updateSettings(value) }
     }
-    func chooseLocalModel(_ id: ModelId?) -> Bool {
-        // Deleting a provider also resets every mode using it to rules. Automatic
-        // selection should only remove the override of the built-in provider.
-        var value = settings
-        value.providers.removeAll { $0.id == "local" }
-        if let id {
-            value.providers.append(ProviderConfig(id: "local", name: "Local model", kind: .localLlama(model: id)))
+    /// The recommended model needs no choice of its own: without one the engine uses it.
+    func useLanguageModel(_ model: ModelSpec) {
+        update { settings in
+            // Deleting a provider also resets every mode using it to rules, so only its choice of model goes.
+            settings.providers.removeAll { $0.id == "local" }
+            guard !model.recommended else { return }
+            settings.providers.append(ProviderConfig(id: "local", name: "Local model", kind: .localLlama(model: model.id)))
         }
-        return perform { try $0.updateSettings(value) }
     }
     /// Not in the demo, nor with a home of its own: those leave the login item and the defaults of
     /// the user's Onset alone.

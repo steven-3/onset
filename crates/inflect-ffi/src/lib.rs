@@ -113,6 +113,13 @@ impl InflectHandle {
         Ok(())
     }
 
+    /// Turns the shortcut off, as `stop` does, but only when no dictation is in progress and none
+    /// still waits to be transcribed or saved. Returns whether it did. After `true` the app can be
+    /// closed without losing words.
+    pub fn stop_if_nothing_waits(&self) -> Result<bool, FfiError> {
+        Ok(self.engine.stop_if_nothing_waits()?)
+    }
+
     pub fn ensure_hotkey_active(&self) -> Result<(), FfiError> {
         self.engine.ensure_hotkey_active()?;
         Ok(())
@@ -504,6 +511,12 @@ pub fn check_for_update(channel: FfiUpdateChannel) -> Result<FfiUpdateCheckOutco
     Ok(outcome.into())
 }
 
+/// When the next automatic check starts after `failures` in a row that got no answer.
+#[uniffi::export]
+pub fn update_retry_delay_secs(failures: u32) -> u64 {
+    inflect_update::retry_delay(failures).as_secs()
+}
+
 #[uniffi::export]
 pub fn download_update(
     update: FfiAvailableUpdate,
@@ -611,14 +624,14 @@ pub fn shared_copy() -> FfiSharedCopy {
         history_empty_copy: copy::HISTORY_EMPTY_COPY.to_owned(),
         language_model_offer: copy::LANGUAGE_MODEL_OFFER.to_owned(),
         language_model_needed: copy::LANGUAGE_MODEL_NEEDED.to_owned(),
-        language_model_not_installed: copy::LANGUAGE_MODEL_NOT_INSTALLED.to_owned(),
-        language_model_installed: copy::LANGUAGE_MODEL_INSTALLED.to_owned(),
         language_model_without: copy::LANGUAGE_MODEL_WITHOUT.to_owned(),
-        language_model_about: copy::language_model_about(),
         language_model_keeps_text: copy::language_model_keeps_text(),
-        update_check: copy::UPDATE_CHECK.to_owned(),
+        models_speech: copy::MODELS_SPEECH.to_owned(),
+        models_rewriting: copy::MODELS_REWRITING.to_owned(),
+        models_services: copy::MODELS_SERVICES.to_owned(),
         update_restart: copy::UPDATE_RESTART.to_owned(),
         update_open_releases: copy::UPDATE_OPEN_RELEASES.to_owned(),
+        update_dictation_unsaved: copy::UPDATE_DICTATION_UNSAVED.to_owned(),
     }
 }
 
@@ -647,6 +660,26 @@ pub fn update_line(line: FfiUpdateLine) -> String {
 pub fn mode_summary(kind: FfiModeKind) -> String {
     let core: ModeKind = kind.into();
     copy::mode_summary(&core).to_owned()
+}
+
+#[uniffi::export]
+pub fn shortcut_hint(shortcut: String) -> String {
+    copy::shortcut_hint(&shortcut)
+}
+
+#[uniffi::export]
+pub fn models_speech_about(installed: bool, in_use: bool) -> String {
+    copy::models_speech_about(installed, in_use).to_owned()
+}
+
+#[uniffi::export]
+pub fn models_rewriting_about(installed: bool) -> String {
+    copy::models_rewriting_about(installed).to_owned()
+}
+
+#[uniffi::export]
+pub fn models_services_about(connected: bool) -> String {
+    copy::models_services_about(connected).to_owned()
 }
 
 /// Under a connected service: when Onset uses it.

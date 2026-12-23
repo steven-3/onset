@@ -1,18 +1,21 @@
 import Foundation
+import OnsetText
 
 /// Every word the bar shows or speaks.
 enum BarCopy {
+    private static let shared = words()
+
     static let dictate = "Dictate"
     static let stop = "Stop"
     static let cancel = "Cancel"
     static let undo = "Undo"
     static let restore = "Restore"
     static let starting = "Starting…"
-    static let rewriting = "Rewriting…"
+    static let rewriting = shared.rewriting
     static let keepAsSpoken = "Keep as spoken"
-    static let inserted = "Text inserted"
+    static let inserted = shared.textInserted
     static let interrupted = "Interrupted"
-    static let cancelled = "Cancelled"
+    static let cancelled = shared.cancelled
     static let slideToCancel = "Slide to cancel"
     static let insertLast = "Insert last"
     static let fullAccessTitle = "Turn on Full Access"

@@ -35,14 +35,17 @@ final class ProxyField: TypingField {
 
     var takesLiveWords: Bool {
         guard let proxy, !isPrivate else { return false }
-        if let type = proxy.textContentType ?? nil, Self.exactContent.contains(type) { return false }
         // A field with text that shows none of it cannot be checked, and so not corrected.
         let showsNothing = (textBeforeCursor ?? "").isEmpty && (textAfterCursor ?? "").isEmpty
             && (selectedText ?? "").isEmpty
         return !(proxy.hasText && showsNothing)
     }
 
-    var isPrivate: Bool { proxy?.isSecureTextEntry == true }
+    /// Also a password that is shown, which iOS leaves to Onset’s keyboard. Only the app that made
+    /// the field can say that it is one.
+    var isPrivate: Bool {
+        proxy?.isSecureTextEntry == true || (proxy?.textContentType ?? nil).map(Self.privateContent.contains) == true
+    }
 
     /// What the field asks of typing. Passwords are typed as they are.
     var rules: FieldRules? {
@@ -73,7 +76,7 @@ final class ProxyField: TypingField {
         }
     }
 
-    private static let exactContent: Set<UITextContentType> = [
+    private static let privateContent: Set<UITextContentType> = [
         .oneTimeCode, .password, .newPassword, .creditCardNumber, .creditCardSecurityCode,
         .creditCardExpiration, .creditCardExpirationMonth, .creditCardExpirationYear,
     ]

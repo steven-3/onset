@@ -11,22 +11,28 @@ struct KeyboardStep: View {
             message: setup.isKeyboardOn
                 ? "You can talk and type with it in every app."
                 : "Settings opens on Onset’s page. Three taps, then come back here.",
-            button: canGoOn ? "Continue" : "Open Settings",
+            button: canGoOn ? (setup.isSingle ? "Done" : "Continue") : "Open Settings",
             action: canGoOn ? setup.next : openSettings,
             second: canGoOn
                 ? SetupChoice(title: "Open Settings", action: openSettings)
                 : SetupChoice(title: "Not now", action: setup.finish)
         ) {
-            SwitchesToTurnOn()
-            VStack(spacing: 13) {
-                SetupReason(
-                    symbol: "mic", title: "Why Full Access",
-                    text: "iOS asks for it before a keyboard can use the microphone. Without it, the keys still work.")
-                SetupReason(
-                    symbol: "lock", title: "What stays here",
-                    text: "Speech becomes text on this iPhone. Onset never sends what you type. iOS shows its warning for every keyboard.")
+            if !setup.isKeyboardOn {
+                Group {
+                    SwitchesToTurnOn()
+                    VStack(alignment: .leading, spacing: Tokens.Space.gap) {
+                        Text("iOS asks for Full Access before a keyboard can use the microphone. Without it, the keys still work.")
+                        Text("Onset never sends what you type. iOS shows its warning for every keyboard.")
+                    }
+                    .font(.help)
+                    .foregroundStyle(Palette.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Tokens.Space.row)
+                }
+                .transition(.opacity)
             }
         }
+        .animation(Moves.change, value: setup.isKeyboardOn)
         .task { await setup.watch() }
     }
 
@@ -36,57 +42,40 @@ struct KeyboardStep: View {
     }
 }
 
-/// The rows of Onset’s page in Settings, in the order they are tapped. The switches turn on one
-/// after the other when the step appears.
+/// The rows of Onset’s page in Settings, in the order they are tapped.
 private struct SwitchesToTurnOn: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var turnedOn = 0
-
     var body: some View {
         VStack(spacing: 0) {
             row(1, "Keyboards") {
-                Image(systemName: "chevron.right").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.muted)
+                Image(systemName: "chevron.right").font(.help.weight(.semibold)).foregroundStyle(.tertiary)
             }
-            line
-            row(2, "Onset") { toggle(1) }
-            line
-            row(3, "Allow Full Access") { toggle(2) }
+            CardDivider()
+            row(2, "Onset") { switchOn }
+            CardDivider()
+            row(3, "Allow Full Access") { switchOn }
         }
-        .background(Palette.panel, in: .rect(cornerRadius: Tokens.Size.cardRadius))
+        .setupCard()
         // A picture of Settings. The text around it grows further.
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         .accessibilityElement()
         .accessibilityLabel("1, tap Keyboards. 2, turn on Onset. 3, turn on Allow Full Access.")
-        .task {
-            for step in 1...2 {
-                if !reduceMotion { try? await Task.sleep(for: .milliseconds(650)) }
-                withAnimation(reduceMotion ? nil : .default) { turnedOn = step }
-            }
-        }
     }
 
-    private var line: some View {
-        Divider().overlay(Palette.divider).padding(.leading, 52).padding(.trailing, 16)
-    }
-
-    private func toggle(_ number: Int) -> some View {
-        Toggle("", isOn: .constant(turnedOn >= number)).labelsHidden().tint(.green).allowsHitTesting(false)
+    private var switchOn: some View {
+        Toggle("", isOn: .constant(true)).labelsHidden().toggleStyle(OnsetSwitch()).allowsHitTesting(false)
     }
 
     private func row(_ number: Int, _ title: String, @ViewBuilder end: () -> some View) -> some View {
-        HStack(spacing: 12) {
-            Text("\(number)")
-                .font(.footnote.weight(.semibold))
-                .frame(minWidth: 26, minHeight: 26)
-                .background(Palette.cardButton, in: .circle)
-            Text(title).font(.body)
-            Spacer(minLength: 8)
+        HStack(spacing: Tokens.Space.gap) {
+            Text("\(number)").monospacedDigit().foregroundStyle(Palette.muted)
+            Text(title).foregroundStyle(Palette.text)
+            Spacer(minLength: Tokens.Space.small)
             end()
         }
-        .foregroundStyle(Palette.text)
-        .padding(.leading, 14)
-        .padding(.trailing, 16)
-        .frame(minHeight: 56)
+        .font(.words)
+        .padding(.vertical, Tokens.Space.small)
+        .padding(.horizontal, Tokens.Space.row)
+        .frame(minHeight: Tokens.Size.setupRow)
     }
 }
 

@@ -19,25 +19,36 @@ struct TalkControl: View {
         default: isNarrow ? metrics.microphoneWidth : metrics.dictateWidth
         }
     }
+    private var height: CGFloat { face == .tall ? metrics.tallControl : metrics.control }
     private var inset: CGFloat { face == .tall ? metrics.tallInset : metrics.inset }
     private var isStop: Bool { face == .live || face == .tall }
 
     var body: some View {
         ZStack {
-            if face.isViolet {
-                StopGlyph(isHeld: model.state.talk?.isHeld == true, size: face == .tall ? metrics.tallControl : metrics.control, metrics: metrics)
-                    .transition(.opacity)
+            if face.isOpen {
+                Group {
+                    if model.state.talk?.isHeld == true {
+                        Image(systemName: "mic.fill").font(.system(size: metrics.text + 1, weight: .medium))
+                            .foregroundStyle(Palette.barSurface)
+                    } else {
+                        StopGlyph(size: height)
+                    }
+                }
+                .transition(.opacity)
             } else {
                 DictateLabel(metrics: metrics, isNarrow: isNarrow, hasFullAccess: model.hasFullAccess)
                     .transition(.opacity)
             }
         }
-        .frame(width: width, height: face == .tall ? metrics.tallControl : metrics.control)
+        .frame(width: width, height: height)
+        .background(
+            face.isOpen ? Palette.barText : model.hasFullAccess ? Palette.action : Palette.restControl,
+            in: Capsule(style: .circular))
         .scaleEffect(isDown ? Tokens.Motion.pressedScale : 1)
-        .animation(BarMotion.press, value: isDown)
+        .animation(Moves.press, value: isDown)
         // Up to the edge of the screen and down to halfway to the keys.
         .padding(.trailing, inset + Tokens.Size.keyMargin)
-        .padding(.leading, isStop ? 8 : 0)
+        .padding(.leading, isStop ? Tokens.Space.small : 0)
         .frame(maxHeight: .infinity)
         .padding(.vertical, metrics.top)
         .contentShape(Rectangle())
@@ -85,35 +96,14 @@ private struct DictateLabel: View {
     let hasFullAccess: Bool
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Tokens.Space.small) {
             Image(systemName: hasFullAccess ? "mic.fill" : "mic.slash")
                 .font(.system(size: metrics.text + 1, weight: .medium))
                 .frame(width: metrics.text + 2)
             if !isNarrow {
-                Text(BarCopy.dictate).font(.system(size: metrics.text, weight: .semibold)).lineLimit(1).fixedSize()
+                Text(BarCopy.dictate).font(.system(size: metrics.text, weight: .medium)).lineLimit(1).fixedSize()
             }
         }
-        .foregroundStyle(hasFullAccess ? AnyShapeStyle(Palette.onAccent) : AnyShapeStyle(.primary))
-    }
-}
-
-/// The dark circle: a square to tap, or the microphone under a finger that holds.
-private struct StopGlyph: View {
-    let isHeld: Bool
-    let size: CGFloat
-    let metrics: BarMetrics
-
-    var body: some View {
-        ZStack {
-            Circle().fill(Palette.onAccent)
-            if isHeld {
-                Image(systemName: "mic.fill").font(.system(size: metrics.text + 1, weight: .medium))
-            } else {
-                RoundedRectangle(cornerRadius: Tokens.Size.stopGlyphRadius, style: .continuous)
-                    .frame(width: Tokens.Size.stopGlyph, height: Tokens.Size.stopGlyph)
-            }
-        }
-        .foregroundStyle(Palette.accent)
-        .frame(width: size, height: size)
+        .foregroundStyle(hasFullAccess ? AnyShapeStyle(Palette.onAction) : AnyShapeStyle(.primary))
     }
 }

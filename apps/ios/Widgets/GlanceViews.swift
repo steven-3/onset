@@ -1,17 +1,10 @@
 import AppIntents
+import OnsetText
 import SwiftUI
 import WidgetKit
 
-// The pieces of the Live Activity. The Island is black whatever the phone’s appearance, and so is
-// the card on the Lock Screen, so the colours are the dark ones.
-
-extension Tokens.ColorPair {
-    var darkColor: Color {
-        Color(
-            red: Double((dark >> 16) & 0xFF) / 255, green: Double((dark >> 8) & 0xFF) / 255,
-            blue: Double(dark & 0xFF) / 255, opacity: darkAlpha)
-    }
-}
+// The pieces of the Live Activity. The Island is black whatever the phone’s appearance, so they take
+// the colours of the recording bar, and so does the card on the Lock Screen.
 
 /// Onset’s mark, or what became of the dictation.
 struct GlanceMark: View {
@@ -22,14 +15,15 @@ struct GlanceMark: View {
         Group {
             switch glance.stage {
             case .copied:
-                Image(systemName: "checkmark").font(.system(size: size - 1, weight: .bold))
+                Image(systemName: "checkmark").font(.system(size: size, weight: .semibold))
+                    .foregroundStyle(Palette.barSuccess)
             case .copyFailed:
-                Image(systemName: "doc.on.doc").font(.system(size: size - 2, weight: .semibold))
+                Image(systemName: "doc.on.doc").font(.system(size: size, weight: .medium)).imageScale(.small)
             default:
-                MarkShape(opening: 0, height: size).frame(width: size * 31 / 32, height: size)
+                LogoShape().frame(width: size * LogoShape.aspect, height: size)
             }
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(Palette.barText)
         .accessibilityLabel("Onset")
     }
 }
@@ -39,20 +33,20 @@ struct GlanceTitle: View {
     let isStale: Bool
 
     var body: some View {
-        HStack(spacing: 8) {
-            GlanceMark(glance: glance, size: 17)
-            Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).foregroundStyle(.white)
+        HStack(spacing: Tokens.Space.small) {
+            GlanceMark(glance: glance, size: Tokens.Size.glanceMark)
+            Text(title).font(.button).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(Palette.barText)
         }
-        .frame(minHeight: 24)
+        .frame(minHeight: Tokens.Space.section)
     }
 
     private var title: String {
         if isStale { return OutsideWords.stopped }
         return switch glance.stage {
         case .starting: OutsideWords.starting
-        case .listening: OutsideWords.listening
-        case .finishing: OutsideWords.rewriting
-        case .copied: OutsideWords.copiedToClipboard
+        case .listening: words().listening
+        case .finishing: words().rewriting
+        case .copied: words().copiedToClipboard
         case .copyFailed: OutsideWords.tapToCopy
         case .nothingHeard: OutsideWords.nothingHeard
         case .failed: OutsideWords.couldNotListen
@@ -60,20 +54,35 @@ struct GlanceTitle: View {
     }
 }
 
-/// The time since the microphone opened. Counts by itself, without updates.
+/// The red dot and the time since the microphone opened. Counts by itself, without updates.
 struct GlanceClock: View {
     let glance: Glance
     let isStale: Bool
 
     var body: some View {
         if glance.stage == .listening, !isStale {
-            Text(timerInterval: glance.since...glance.since.addingTimeInterval(3600), countsDown: false)
-                .font(.subheadline.weight(.medium))
-                .monospacedDigit()
-                .multilineTextAlignment(.trailing)
-                .foregroundStyle(.white.opacity(0.62))
-                .frame(maxWidth: 52, minHeight: 24, alignment: .trailing)
+            HStack(spacing: Tokens.Space.small) {
+                Circle().fill(Palette.barRecording)
+                    .frame(width: Tokens.Size.recordingDot, height: Tokens.Size.recordingDot)
+                    .accessibilityHidden(true)
+                GlanceTime(since: glance.since)
+            }
+            .frame(minHeight: Tokens.Space.section)
         }
+    }
+}
+
+private struct GlanceTime: View {
+    let since: Date
+
+    var body: some View {
+        Text(timerInterval: since...since.addingTimeInterval(3600), countsDown: false)
+            .font(.button)
+            .monospacedDigit()
+            .multilineTextAlignment(.trailing)
+            .foregroundStyle(Palette.barText)
+            // Alone it would take all the room there is.
+            .frame(maxWidth: Tokens.Size.glanceClock, alignment: .trailing)
     }
 }
 
@@ -84,25 +93,20 @@ struct GlanceStatus: View {
 
     var body: some View {
         if isStale {
-            Image(systemName: "exclamationmark").foregroundStyle(.white)
+            Image(systemName: "exclamationmark").foregroundStyle(Palette.barWarning)
         } else {
             switch glance.stage {
             case .starting, .finishing:
-                ProgressView().progressViewStyle(.circular).tint(.white).frame(width: 18, height: 18)
+                ProgressView().progressViewStyle(.circular).tint(Palette.barText)
+                    .frame(width: Tokens.Size.barText, height: Tokens.Size.barText)
             case .listening:
-                Text(timerInterval: glance.since...glance.since.addingTimeInterval(3600), countsDown: false)
-                    .font(.system(size: 15, weight: .semibold))
-                    .monospacedDigit()
-                    .multilineTextAlignment(.trailing)
-                    .foregroundStyle(.white)
-                    // Alone it would take all the room there is.
-                    .frame(maxWidth: 40, alignment: .trailing)
+                GlanceTime(since: glance.since)
             case .copied:
-                Text(OutsideWords.copied).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                Text(words().copied).font(.button).foregroundStyle(Palette.barText)
             case .copyFailed:
-                Text(OutsideWords.copy).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                Text(words().copy).font(.button).foregroundStyle(Palette.barText)
             case .nothingHeard, .failed:
-                Image(systemName: "mic.slash").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                Image(systemName: "mic.slash").font(.button).foregroundStyle(Palette.barWarning)
             }
         }
     }
@@ -119,9 +123,10 @@ struct GlanceDetail: View {
         } else {
             switch glance.stage {
             case .starting, .listening:
-                VStack(spacing: 10) {
+                VStack(spacing: Tokens.Space.small) {
                     GlanceWords(words: glance.words)
-                    GlanceButtons()
+                    // The Island’s round corners would cut wider buttons.
+                    GlanceButtons().padding(.horizontal, Tokens.Space.small)
                 }
             case .finishing: GlanceWords(words: glance.words)
             case .copied: line(OutsideWords.howToPaste)
@@ -133,9 +138,9 @@ struct GlanceDetail: View {
     }
 
     private func line(_ text: String) -> some View {
-        Text(text).font(.subheadline).foregroundStyle(.white.opacity(0.62))
+        Text(text).font(.subheadline).foregroundStyle(Palette.barMuted)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 8).padding(.vertical, 6)
+            .padding(.horizontal, Tokens.Space.small).padding(.vertical, Tokens.Space.tight)
     }
 }
 
@@ -143,7 +148,7 @@ struct GlanceDetail: View {
 /// and the newest are always there.
 struct GlanceWords: View {
     let words: String
-    @ScaledMetric(relativeTo: .body) private var line = 22
+    @ScaledMetric(relativeTo: .body) private var line = Tokens.Size.glanceLine
 
     var body: some View {
         ViewThatFits(in: .vertical) {
@@ -151,15 +156,15 @@ struct GlanceWords: View {
             text.frame(height: line * 2, alignment: .bottom).clipped()
         }
         .frame(height: line * 2, alignment: .top)
-        .padding(.horizontal, 8)
+        .padding(.horizontal, Tokens.Space.small)
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
 
     private var text: some View {
         Text(words)
-            .font(.body.weight(.medium))
+            .font(.name)
             .lineHeight(.exact(points: line))
-            .foregroundStyle(.white)
+            .foregroundStyle(Palette.barText)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -167,25 +172,25 @@ struct GlanceWords: View {
 
 struct GlanceButtons: View {
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Tokens.Space.small) {
             Button(intent: CancelDictationIntent()) {
                 Text(OutsideWords.cancel)
-                    .frame(width: 112, height: 44)
-                    .background(.white.opacity(0.18), in: .capsule)
-                    .foregroundStyle(.white)
+                    .frame(width: Tokens.Size.glanceCancel, height: Tokens.Size.touch)
+                    .background(Palette.barControl, in: Capsule(style: .circular))
+                    .foregroundStyle(Palette.barText)
             }
             Button(intent: StopDictationIntent()) {
-                HStack(spacing: 8) {
-                    RoundedRectangle(cornerRadius: 3.5).frame(width: 13, height: 13)
+                HStack(spacing: Tokens.Space.small) {
+                    StopGlyph(size: Tokens.Size.barControlCompact)
                     Text(OutsideWords.stop)
                 }
-                .frame(maxWidth: .infinity).frame(height: 44)
-                .background(Tokens.Colors.accent.darkColor, in: .capsule)
-                .foregroundStyle(Tokens.Colors.onAccent.darkColor)
+                .frame(maxWidth: .infinity).frame(height: Tokens.Size.touch)
+                .background(Palette.barText, in: Capsule(style: .circular))
+                .foregroundStyle(Palette.barSurface)
             }
             .accessibilityLabel(OutsideWords.stopAndCopy)
         }
-        .font(.body.weight(.semibold))
+        .font(.name)
         .buttonStyle(.plain)
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
@@ -197,17 +202,17 @@ struct LockScreenGlance: View {
     let isStale: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Tokens.Space.tight) {
             HStack {
                 GlanceTitle(glance: glance, isStale: isStale)
-                Spacer(minLength: 8)
+                Spacer(minLength: Tokens.Space.small)
                 GlanceClock(glance: glance, isStale: isStale)
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, Tokens.Space.small)
             GlanceDetail(glance: glance, isStale: isStale)
         }
-        .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 14)
-        .activityBackgroundTint(.black.opacity(0.55))
-        .activitySystemActionForegroundColor(.white)
+        .padding(.horizontal, Tokens.Space.gap).padding(.vertical, Tokens.Space.gap)
+        .activityBackgroundTint(Palette.barSurface)
+        .activitySystemActionForegroundColor(Palette.barText)
     }
 }

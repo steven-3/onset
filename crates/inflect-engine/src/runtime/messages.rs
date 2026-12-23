@@ -5,10 +5,10 @@ use crate::log::UpdateStep;
 use inflect_core::{
     AppContext, AudioDevice, AudioLevel, DiagnosticsSnapshot, DownloadProgress, EngineObserver,
     EngineStatus, FailureReason, HistoryEntry, HistoryId, HotkeyArmState, HotkeyEvent,
-    InflectError, InstalledModel, LastDelivery, LlmResponse, Mode, ModeId, ModelCapabilities,
-    ModelId, ModelKind, ModelSpec, NotPastedReason, PermissionKind, PermissionState,
-    ProviderConfig, ProviderId, RecordingTrigger, Result, SecretRef, SessionId, Settings,
-    StyleChoice, Transcript, VocabEntry, VocabId,
+    InflectError, InstalledModel, LastDelivery, Mode, ModeId, ModelCapabilities, ModelId,
+    ModelKind, ModelSpec, NotPastedReason, PermissionKind, PermissionState, ProviderConfig,
+    ProviderId, RecordingTrigger, Result, SecretRef, SessionId, Settings, StyleChoice, Transcript,
+    VocabEntry, VocabId,
 };
 use inflect_llm::ConnectionVerdict;
 use inflect_models::{
@@ -295,10 +295,10 @@ pub(crate) enum EngineMsg {
         session: SessionId,
         text: Option<String>,
     },
-    AheadPolishDone {
+    RewriteAnswer {
         session: SessionId,
-        ahead_id: u64,
-        result: Result<LlmResponse>,
+        id: u64,
+        answer: super::rewrite::Answer,
     },
     CaptureFailed {
         session: SessionId,
@@ -345,10 +345,6 @@ pub(crate) enum EngineMsg {
     KeptIdle,
     /// The kept worker found the recognizer without a model.
     KeptNeedsModel,
-    LlmPolishDone {
-        session: SessionId,
-        result: Result<LlmResponse>,
-    },
     DeliverDone {
         session: SessionId,
         /// Why the text did not reach the app, and the error to report.

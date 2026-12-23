@@ -70,10 +70,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     // Only a process that has shown something follows events. A suggested correction shows something.
                     if case .correction = event { _ = (NSApp.delegate as? Application)?.store }
                     client?.observer?(event)
-                case let .menu(frame, signal):
-                    let app = NSApp.delegate as? Application
-                    app?.store.signal = signal
-                    app?.togglePopover(at: frame)
+                case .menu(let frame): (NSApp.delegate as? Application)?.togglePopover(at: frame)
                 case .chooseModel:
                     let app = NSApp.delegate as? Application
                     app?.store.modelKind = .speech
@@ -193,7 +190,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         idleExit = Task { [weak self] in
             try? await Task.sleep(for: Self.panelLinger)
             guard let self, !Task.isCancelled, idle, let executable = Bundle.main.executableURL else { return }
-            do { try client.connection.perform(.restarting) } catch { return }
+            guard (try? client.connection.mayStartOver()) == true else { return }
             var options = ["--panels"] + (client.isDemo ? ["--demo"] : [])
             #if WALKTHROUGH
             if arguments.contains("--reopen") { options += ["--verify-demo", "--cold-menu"] }
@@ -246,6 +243,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.onClose = { [weak self] in
             guard let self else { return }
             popover = nil
+            // It was shown here. A window opened later must not greet the user with it.
+            if window == nil { store.error = nil }
             client.connection.menuFrame(nil)
             returnFocus()
             startOverWhenIdle()
@@ -300,6 +299,12 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             window.minSize = setup ? size : LayoutSize.compactWindow
+            if !setup {
+                // An empty toolbar moves the window buttons down to where the sidebar begins.
+                window.toolbar = NSToolbar()
+                window.toolbarStyle = .unified
+                window.titlebarSeparatorStyle = .none
+            }
             let root = content().onset(store).ignoresSafeArea().alert("Onset", isPresented: Binding(
                 get: { [store] in store.error != nil }, set: { [store] in if !$0 { store.error = nil } }
             )) { Button("OK") { [store] in store.error = nil } } message: { [store] in Text(store.error ?? "") }
@@ -308,7 +313,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.contentView = host
             window.setContentSize(size)
             window.center()
-            if !setup { window.setFrameAutosaveName("InflectMain") }
+            if !setup { window.setFrameAutosaveName("OnsetWindow") }
             self.window = window
             client.connection.post(.windowOpen(true))
         }
@@ -342,6 +347,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             try? await Task.sleep(for: .milliseconds(500))
         }
     }
+
+    /// In full screen the empty toolbar would lie over the top of the page.
+    func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposed: NSApplication.PresentationOptions)
+        -> NSApplication.PresentationOptions { proposed.union([.autoHideToolbar, .autoHideMenuBar]) }
 
     func windowWillClose(_ notification: Notification) {
         guard let closed = notification.object as? NSWindow, closed === window else { return }

@@ -19,36 +19,30 @@ private struct ToastBar: ViewModifier {
     }
 
     private func bar(_ toast: Toast) -> some View {
-        let (title, symbol, button) = switch toast.kind {
-        case .cancelled: (said.cancelled, "xmark", "Restore")
-        case .dictationDeleted: ("Dictation deleted", "trash", "Undo")
-        case .wordDeleted: ("Word deleted", "trash", "Undo")
+        let (title, button) = switch toast.kind {
+        case .cancelled: (said.cancelled, "Restore")
+        case .dictationDeleted: ("Dictation deleted", "Undo")
+        case .wordDeleted: ("Word deleted", "Undo")
+        case .noteDeleted: ("Note deleted", "Undo")
         }
-        return HStack(spacing: 12) {
-            Label(title, systemImage: symbol)
-                .labelStyle(TightLabel(spacing: 9))
+        return HStack(spacing: Tokens.Space.gap) {
+            Text(title)
+                .font(.button)
                 .foregroundStyle(Palette.text)
             Spacer(minLength: 0)
             Button(button) {
                 model.dismissToast()
                 withAnimation { toast.takeBack() }
             }
-            .fontWeight(.semibold)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 36)
-            .background(Palette.restControl, in: .capsule)
-            .contentShape(Rectangle().inset(by: -6))
-            .buttonStyle(ShrinkStyle())
+            .buttonStyle(.inRow)
         }
-        .font(.subheadline.weight(.medium))
-        .foregroundStyle(Palette.text)
-        .padding(.leading, 18)
-        .padding(.trailing, 6)
-        .padding(.vertical, 6)
-        .onsetGlass()
-        .frame(maxWidth: 480)
+        .padding(.leading, Tokens.Space.menu)
+        .padding(.trailing, Tokens.Space.small)
+        .padding(.vertical, Tokens.Space.small)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .frame(maxWidth: Tokens.Size.readableWidth)
         .padding(.horizontal, Tokens.Size.appMargin)
-        .padding(.bottom, 12)
+        .padding(.bottom, Tokens.Space.gap)
         .onAppear { AccessibilityNotification.Announcement("\(title). \(button)").post() }
     }
 }

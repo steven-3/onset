@@ -164,7 +164,12 @@ impl<'t> Place<'t, '_> {
         let Some(next) = next_active(tokens, self.like) else {
             return paused_before && tok.pauses();
         };
-        if tok.ends_sentence() || tokens[next].has_newline_before() || self.word(next) == "to" {
+        // "They'd like to join", but "it is easy, like, to lose it".
+        let set_off = paused_before && tok.pauses();
+        if tok.ends_sentence()
+            || tokens[next].has_newline_before()
+            || (self.word(next) == "to" && !set_off)
+        {
             return false;
         }
         if self.says_a_thing(next) {
@@ -176,11 +181,17 @@ impl<'t> Place<'t, '_> {
         if self.word(next) == "like" {
             return true;
         }
-        if paused_before && tok.pauses() {
+        if self.is_one_of_the_actions(prev, next) {
+            return false;
+        }
+        if set_off {
+            if prev.is_some_and(|p| self.reports(p, next)) {
+                return false;
+            }
             return !matches!(self.word(next), "boom" | "bam" | "bang" | "wow" | "whoa");
         }
         if is_sentence_start(tokens, self.like) {
-            return tok.pauses() || self.opens_a_sentence(next);
+            return tok.pauses() || self.opens_a_sentence(next) || self.before_a_stutter(next);
         }
         let Some(p) = prev.filter(|&p| !tokens[p].ends_sentence()) else {
             return false;
@@ -188,10 +199,24 @@ impl<'t> Place<'t, '_> {
         if self.is_amount(next) {
             return false;
         }
-        if paused_before {
+        // "I don't want to, like break it": the pause is part of the filler.
+        let half_said = matches!(
+            self.word(p),
+            "to" | "gonna"
+                | "wanna"
+                | "gotta"
+                | "the"
+                | "a"
+                | "an"
+                | "my"
+                | "your"
+                | "our"
+                | "even"
+        );
+        if paused_before && !half_said {
             return self.after_a_pause(p, next);
         }
-        if tok.pauses() && (self.leaves_a_gap(p) || self.starts_over(next)) {
+        if tok.pauses() && (self.leaves_a_gap(p) || self.starts_over(p, next)) {
             return true;
         }
         self.after_determiner(p, next)
@@ -205,6 +230,30 @@ impl<'t> Place<'t, '_> {
             || self.before_degree(p, next)
     }
 
+    /// "Follow, like, and share": one verb in a row of them.
+    fn is_one_of_the_actions(&self, prev: Option<usize>, next: usize) -> bool {
+        let is_action = |at: usize| {
+            matches!(
+                self.word(at),
+                "follow" | "share" | "comment" | "subscribe" | "save" | "repost" | "retweet"
+            )
+        };
+        let after = next_active(self.tokens, next);
+        let next_is_one = if matches!(self.word(next), "and" | "or") {
+            after.is_some_and(is_action)
+        } else {
+            // "Like, save it for later" opens with a filler.
+            is_action(next)
+                && (self.tokens[next].pauses()
+                    || self.tokens[next].ends_sentence()
+                    || after.is_none_or(|a| matches!(self.word(a), "and" | "or")))
+        };
+        self.tokens[self.like].pauses()
+            && (next_is_one
+                || (matches!(self.word(next), "and" | "or")
+                    && prev.is_some_and(|p| self.tokens[p].pauses() && is_action(p))))
+    }
+
     /// "But like, move it": a pause right after a word that joins clauses and "like".
     fn leaves_a_gap(&self, p: usize) -> bool {
         matches!(
@@ -213,9 +262,13 @@ impl<'t> Place<'t, '_> {
         ) && talk_about_words(self.tokens, self.arena) != TalkAboutWords::Yes
     }
 
-    /// "The lid can be like, the lid can be flat": the clause begins again after "like".
-    fn starts_over(&self, next: usize) -> bool {
-        let Some(second) = self.after(next) else {
+    /// "The lid can be like, the lid can be flat": the clause begins again after "like". After any
+    /// other word it may be the verb: "whatever you like, whatever you want".
+    fn starts_over(&self, p: usize, next: usize) -> bool {
+        let Some(second) = self.after(next).filter(|_| {
+            // "What it is like, what it is for".
+            BE_FORMS.contains(&self.word(p)) && !matches!(self.word(next), "what" | "how")
+        }) else {
             return false;
         };
         (self.like.saturating_sub(8)..self.like.saturating_sub(1)).any(|k| {
@@ -240,6 +293,24 @@ impl<'t> Place<'t, '_> {
         if self.word(p) == "says" && self.tokens[self.like].pauses() {
             return self.word_before(p) == "it";
         }
+        // "We can say like that the door is open": what is said is a clause.
+        if matches!(self.word(p), "say" | "says" | "said" | "saying") && self.word(next) == "that" {
+            let clause = self.after(next).map(|n| {
+                (self.word(n) == "like")
+                    .then(|| self.after(n))
+                    .flatten()
+                    .unwrap_or(n)
+            });
+            return clause.is_some_and(|c| self.is_a_clause(c)) && !self.names_words();
+        }
+        // "He said like, close the door" and "she keeps saying like we never call".
+        if matches!(self.word(p), "said" | "saying") && !self.names_words() {
+            let clause = SUBJECTS.contains(&self.word(next))
+                && !REPORTED_AFTER_LIKE.contains(&self.word_after(next));
+            if self.tokens[self.like].pauses() || clause {
+                return true;
+            }
+        }
         matches!(self.word(p), "say" | "says" | "said")
             && matches!(self.word(next), "a" | "an")
             && !matches!(self.word_after(next), "lot" | "bit" | "ton" | "bunch")
@@ -248,6 +319,35 @@ impl<'t> Place<'t, '_> {
                 self.word_before(p),
                 "people" | "don't" | "never" | "always" | "not"
             )
+    }
+
+    /// The dictation talks about a word, so "saying like" may name this one.
+    fn names_words(&self) -> bool {
+        self.tokens.iter().any(|tok| {
+            matches!(
+                tok.lower_str(self.arena),
+                "word" | "words" | "filler" | "fillers"
+            )
+        })
+    }
+
+    /// "To me it's, like, okay, rent could go up" and "he was, like, no, we are not": what was
+    /// thought or said follows, and "like" sets it off.
+    fn reports(&self, p: usize, next: usize) -> bool {
+        let be = self.word(p);
+        let of_someone = matches!(
+            be,
+            "it's" | "i'm" | "he's" | "she's" | "we're" | "they're" | "you're"
+        ) || (matches!(be, "is" | "was" | "were" | "am" | "are")
+            && SUBJECTS.contains(&self.word_before(p)));
+        let word = self.word(next);
+        of_someone
+            && (SUBJECTS.contains(&word)
+                || (self.tokens[next].pauses()
+                    && matches!(
+                        word,
+                        "okay" | "ok" | "oh" | "no" | "yes" | "yeah" | "hey" | "wait" | "well"
+                    )))
     }
 
     /// "Like" before a full clause. "Like I said" and "Like a glove" compare, and "Like it's my
@@ -261,6 +361,19 @@ impl<'t> Place<'t, '_> {
                     self.word_after(next),
                     "think" | "guess" | "feel" | "mean" | "don't" | "can't"
                 ))
+    }
+
+    /// "Like he, he keeps ringing": the subject said twice opens a clause of its own.
+    fn before_a_stutter(&self, next: usize) -> bool {
+        let word = self.word(next);
+        let again = next_active(self.tokens, next)
+            .filter(|&a| self.tokens[next].pauses() && self.word(a) == word);
+        // "Like you, you know him" compares.
+        matches!(word, "i" | "we" | "he" | "she" | "they")
+            && again.is_some_and(|a| {
+                let verb = self.word_after(a);
+                !verb.is_empty() && !REPORTED_AFTER_LIKE.contains(&verb)
+            })
     }
 
     /// A word that starts a clause and that "like" cannot take: "but like please wait".
@@ -333,6 +446,16 @@ impl<'t> Place<'t, '_> {
         let prev = self.word(p);
         let before = self.word_before(p);
         if BEFORE_A_NOUN.contains(&prev) {
+            // "Leave a like below", "give it a like if you agree".
+            if prev == "a"
+                && (matches!(before, "leave" | "drop" | "give" | "gave" | "it")
+                    || matches!(
+                        self.word(next),
+                        "below" | "here" | "there" | "please" | "if" | "when"
+                    ))
+            {
+                return false;
+            }
             // "And the like," is an idiom.
             if self.tokens[self.like].pauses() {
                 return if prev == "the" {
@@ -348,8 +471,13 @@ impl<'t> Place<'t, '_> {
             return false;
         }
         match prev {
-            // "Some like coffee" has a subject and a verb.
-            "some" | "any" | "no" => !before.is_empty(),
+            // "We need some like glue", but "I know some like coffee" has a subject and a verb.
+            "some" => {
+                NEEDS_AN_OBJECT.contains(&before)
+                    || TAKES_AN_OBJECT.contains(&before)
+                    || BE_FORMS.contains(&before)
+            }
+            "any" | "no" => !before.is_empty(),
             // "Treat this like garbage" compares, "create this like timer" does not.
             "this" | "that" | "these" | "those" => BEFORE_A_POINTED_NOUN.contains(&before),
             _ => false,
@@ -489,6 +617,14 @@ impl<'t> Place<'t, '_> {
             return false;
         }
         let subject = if asked.is_empty() {
+            // "There must be like a good way."
+            let helped = self
+                .before(be)
+                .filter(|&m| be_word == "be" && MODALS.contains(&self.word(m)))
+                .filter(|&m| self.word_before(m) == "there");
+            if helped.is_some() {
+                return matches!(self.word(next), "a" | "an" | "some" | "any");
+            }
             self.word_before(be)
         } else {
             asked
@@ -538,7 +674,7 @@ impl<'t> Place<'t, '_> {
         if acts
             && matches!(
                 word,
-                "in" | "on" | "at" | "still" | "already" | "always" | "never" | "about"
+                "in" | "on" | "at" | "near" | "still" | "already" | "always" | "never" | "about"
             )
         {
             return true;
@@ -579,39 +715,38 @@ impl<'t> Place<'t, '_> {
             return false;
         }
         let word = self.word(next);
-        // "Don't like change that breaks things" and "should like the color": the verb.
-        if helps && matches!(prev, "should" | "must") {
-            return !matches!(word, "it" | "him" | "her" | "them" | "me" | "us")
-                && !ARTICLES.contains(&word)
-                && !matches!(
-                    word,
-                    "that"
-                        | "this"
-                        | "these"
-                        | "those"
-                        | "what"
-                        | "how"
-                        | "when"
-                        | "where"
-                        | "who"
-                        | "one"
-                        | "all"
-                        | "both"
-                        | "each"
-                        | "every"
-                        | "any"
-                        | "more"
-                        | "you"
-                        | "i"
-                        | "we"
-                )
-                && !is_ing_form(word)
-                && (!word.ends_with('s') || word.ends_with("ss"));
+        // "I don't like text that jumps around", "I paint and like work that pays": the noun, not
+        // a verb with its object.
+        let needs_a_verb = MODALS.contains(&helper)
+            || HELPS_A_VERB.contains(&helper)
+            || helper == "may"
+            || helper.ends_with("'ll");
+        if matches!(
+            helper,
+            "don't" | "didn't" | "doesn't" | "would" | "wouldn't" | "do" | "does" | "did"
+        ) || (!needs_a_verb && self.may_be_a_second_verb(p))
+        {
+            return self.is_surely_a_verb(next);
         }
         if INTENSIFIERS.contains(&word) && matches!(prev, "can" | "could" | "can't" | "won't") {
             return true;
         }
-        self.is_verb(next)
+        self.is_verb(next) || (HELPS_A_VERB.contains(&prev) && self.acts_on_it(next))
+    }
+
+    /// Any word with "it" or "them" right behind it and nothing said of those: "break it". Only
+    /// after a word that a verb must follow, as "I like coffee, it wakes me" holds a noun.
+    fn acts_on_it(&self, at: usize) -> bool {
+        let Some(object) = self.after(at) else {
+            return false;
+        };
+        let after = self.word_after(object);
+        self.is_content(at)
+            && !self.word(at).ends_with('s')
+            && matches!(self.word(object), "it" | "them" | "him" | "me" | "us")
+            && !is_finite_verb(after)
+            && !(after.len() > 3 && (after.ends_with('s') || after.ends_with("ed")))
+            && !is_ing_form(self.word(at))
     }
 
     /// The word at `at` is a verb in its plain form. One that is also a noun counts only with
@@ -630,6 +765,16 @@ impl<'t> Place<'t, '_> {
                     && !is_ly_adverb(self.word(verb))
                     && self.is_verb(verb)
             });
+        }
+        // "It doesn't like close", not "she doesn't like close friends".
+        if matches!(
+            word,
+            "close" | "open" | "fit" | "load" | "respond" | "appear" | "stay"
+        ) && matches!(
+            self.word_after(at),
+            "" | "anymore" | "again" | "yet" | "properly" | "right" | "when" | "if" | "until"
+        ) {
+            return true;
         }
         if PLAIN_VERBS.contains(&word) || MORE_PLAIN_VERBS.contains(&word) {
             return true;
@@ -666,6 +811,8 @@ impl<'t> Place<'t, '_> {
                     | "rid"
                     | "into"
                     | "through"
+                    | "if"
+                    | "whether"
             )
             || (matches!(object_word, "this" | "that" | "these" | "those")
                 && !is_finite_verb(self.word_after(object)))
@@ -675,6 +822,25 @@ impl<'t> Place<'t, '_> {
             && (IMPERATIVE_STARTERS.contains(&word)
                 || AMBIGUOUS_VERBS.contains(&word)
                 || MORE_AMBIGUOUS_VERBS.contains(&word))
+    }
+
+    /// `is_verb` where "like" may be the verb itself and the next word a noun with more behind it:
+    /// "I like work that matters", "I like email the most". Only a pronoun or a particle shows
+    /// that such a word is a verb.
+    fn is_surely_a_verb(&self, at: usize) -> bool {
+        let word = self.word(at);
+        let is_noun_too = IMPERATIVE_STARTERS.contains(&word)
+            || AMBIGUOUS_VERBS.contains(&word)
+            || MORE_AMBIGUOUS_VERBS.contains(&word);
+        self.is_verb(at)
+            && (!is_noun_too
+                || PLAIN_VERBS.contains(&word)
+                || MORE_PLAIN_VERBS.contains(&word)
+                || !(ARTICLES.contains(&self.word_after(at))
+                    || matches!(
+                        self.word_after(at),
+                        "this" | "that" | "these" | "those" | "if" | "whether"
+                    )))
     }
 
     /// Between a subject and its verb: "it like needs", "the menu like keeps closing".
@@ -688,6 +854,10 @@ impl<'t> Place<'t, '_> {
         let word = self.word(next);
         let after = self.word_after(next);
         let opener = self.word_before(p);
+        // "She thinks that like the lid is loose."
+        if prev == "that" && TELLS_THAT.contains(&opener) && self.is_a_clause(next) {
+            return true;
+        }
         if matches!(prev, "that" | "which" | "that's" | "it's")
             && is_finite_verb(word)
             && !SUBJECTS.contains(&after)
@@ -764,12 +934,22 @@ impl<'t> Place<'t, '_> {
             ) && prev != "you");
             // "Can you like move it", but "can you like my post".
             let asked = MODALS.contains(&opener) || opener == "did";
-            if asked || matches!(opener, "before" | "after" | "once" | "unless") {
+            if asked
+                && !matches!(
+                    opener,
+                    "do" | "don't" | "did" | "didn't" | "would" | "wouldn't"
+                )
+            {
                 return self.is_verb(next);
+            }
+            if asked || matches!(opener, "before" | "after" | "once" | "unless") {
+                return self.is_surely_a_verb(next);
             }
             return opens
                 && !SUBJECTS.contains(&after)
-                && (MODALS.contains(&word) || self.is_verb(next) || self.is_past_verb(next));
+                && (MODALS.contains(&word)
+                    || self.is_surely_a_verb(next)
+                    || self.is_past_verb(next));
         }
         // "Tell me like what happened": the one told stands before what is told.
         if matches!(prev, "me" | "us" | "him" | "her" | "them") {
@@ -889,11 +1069,15 @@ impl<'t> Place<'t, '_> {
             "follow" | "follows" | "following" => return ATTRIBUTES.contains(&word),
             _ => {}
         }
-        if !NEEDS_AN_OBJECT.contains(&prev) || self.is_left_open(p) || self.is_name(next) {
+        if !NEEDS_AN_OBJECT.contains(&prev)
+            || self.is_left_open(p)
+            || self.is_name(next)
+            || AFTER_THE_NOUN_LIKE.contains(&word)
+        {
             return false;
         }
         // "A group is created like a limiter" has its object before the verb.
-        if (prev.ends_with("ed") || matches!(prev, "got" | "gave"))
+        if ((prev.ends_with("ed") && prev != "need") || matches!(prev, "got" | "gave"))
             && !(SUBJECTS.contains(&self.word_before(p))
                 || matches!(
                     self.word_before(p),
@@ -953,6 +1137,16 @@ impl<'t> Place<'t, '_> {
         ) {
             return false;
         }
+        // "I tried it and like the colors": the subject before may have "like" as its second verb.
+        if matches!(prev, "and" | "but" | "or") && self.may_be_a_second_verb(p) {
+            return self.asks(next)
+                || self.opens_a_clause(next)
+                || self.is_noun_clause(next)
+                || (is_finite_verb(word) && !SUBJECTS.contains(&after))
+                || (matches!(word, "we" | "they" | "it" | "it's" | "there")
+                    && !as_someone_did
+                    && (is_finite_verb(after) || CLAUSE_VERBS.contains(&after)));
+        }
         if self.asks(next)
             || self.opens_a_clause(next)
             || self.is_noun_clause(next)
@@ -1011,6 +1205,40 @@ impl<'t> Place<'t, '_> {
         }
     }
 
+    /// A subject with its verb starts at `at`: "it is", "the door is".
+    fn is_a_clause(&self, at: usize) -> bool {
+        let after = self.word_after(at);
+        self.is_noun_clause(at)
+            || (matches!(
+                self.word(at),
+                "i" | "we" | "you" | "they" | "he" | "she" | "it" | "there"
+            ) && !REPORTED_AFTER_LIKE.contains(&after)
+                // "I said that like you would" compares.
+                && self
+                    .after(at)
+                    .is_some_and(|verb| self.after(verb).is_some())
+                && (is_finite_verb(after) || matches!(after, "are" | "am" | "were" | "have")))
+    }
+
+    /// Someone who can like a thing stands in the sentence before the word at `p`.
+    fn may_be_a_second_verb(&self, p: usize) -> bool {
+        (0..p)
+            .rev()
+            .take_while(|&k| !self.tokens[k].ends_sentence())
+            .filter(|&k| !self.tokens[k].removed)
+            .any(|k| {
+                let word = self.word(k);
+                let who = word
+                    .strip_suffix("'ve")
+                    .or_else(|| word.strip_suffix("'d"))
+                    .unwrap_or(word);
+                matches!(
+                    who,
+                    "i" | "we" | "you" | "they" | "people" | "users" | "everyone"
+                )
+            })
+    }
+
     /// A noun with its verb: "the server crashes", "the user taps the card".
     fn is_noun_clause(&self, next: usize) -> bool {
         if !ARTICLES.contains(&self.word(next)) {
@@ -1026,7 +1254,11 @@ impl<'t> Place<'t, '_> {
             };
             let word = self.word(verb);
             let object = self.word_after(verb);
-            if SUBJECTS.contains(&word) {
+            // "The way it", "the one that works", "the logo Ana has".
+            if SUBJECTS.contains(&word)
+                || matches!(word, "that" | "which" | "who")
+                || self.is_name(verb)
+            {
                 return false;
             }
             if is_finite_verb(word) || matches!(word, "are" | "were") {
@@ -1092,6 +1324,10 @@ pub(super) fn may_take_an_object(word: &str) -> bool {
                 | "shows"
                 | "like"
                 | "takes"
+                | "looks"
+                | "feels"
+                | "seems"
+                | "sounds"
                 | "also"
         )
 }
@@ -1619,6 +1855,16 @@ const BEFORE_AN_INFINITIVE: &[&str] = &[
     "wants",
 ];
 
+/// Words that a verb must follow.
+const HELPS_A_VERB: &[&str] = &[
+    "to", "gonna", "wanna", "gotta", "can", "could", "should", "will", "let's", "please",
+];
+
+/// Verbs whose "that" opens a clause.
+const TELLS_THAT: &[&str] = &[
+    "know", "say", "saying", "says", "said", "see", "sure", "think", "thinks", "thought",
+];
+
 /// Verbs that take something to a place or a person.
 const MOVES_TO: &[&str] = &[
     "belongs", "change", "changed", "connect", "export", "give", "gave", "go", "goes", "listen",
@@ -1731,6 +1977,7 @@ const MORE_PLAIN_VERBS: &[&str] = &[
     "prevent",
     "receive",
     "remember",
+    "remind",
     "remove",
     "replace",
     "say",

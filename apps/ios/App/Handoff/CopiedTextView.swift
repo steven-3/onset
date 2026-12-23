@@ -1,35 +1,36 @@
 import SwiftUI
 
-/// After "Tap to copy": the text, on the clipboard now that Onset is on screen.
+/// Text that waited until Onset is on screen. After "Tap to copy" it is on the clipboard by now.
 struct CopiedTextView: View {
-    let listener: Listener
+    let text: String
+    var title = ""
+    var isCopied = false
+    var onCopy: () -> Void = {}
     let close: () -> Void
-
-    private var isCopied: Bool { listener.outcome?.delivered == true }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                Text(listener.outcome?.result.text ?? "")
-                    .font(.title.weight(.semibold))
-                    .foregroundStyle(Palette.text)
+                Text(text)
+                    .talkWords()
                     .textSelection(.enabled)
-                    .frame(maxWidth: 600, alignment: .leading)
+                    .frame(maxWidth: Tokens.Size.readableWidth, alignment: .leading)
                     .frame(maxWidth: .infinity)
-                    .padding(24)
+                    .padding(Tokens.Space.section)
             }
             .background(Palette.canvas)
-            .safeAreaInset(edge: .bottom) {
+            .safeAreaBar(edge: .bottom) {
                 Group {
                     if isCopied {
-                        Label(OutsideWords.copiedToClipboard, systemImage: "checkmark")
-                            .font(.subheadline.weight(.medium)).foregroundStyle(Palette.muted)
+                        ReadyLabel(said.copiedToClipboard).font(.button).foregroundStyle(Palette.muted)
                     } else {
-                        CopyButton(text: listener.outcome?.result.text ?? "")
+                        CopyTextButton(text: text, onCopy: onCopy).buttonStyle(.main)
                     }
                 }
-                .padding(.horizontal, 21).padding(.bottom, 12)
+                .padding(.horizontal, Tokens.Size.appMargin).padding(.bottom, Tokens.Space.gap)
             }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button(OutsideWords.done, action: close) }
             }

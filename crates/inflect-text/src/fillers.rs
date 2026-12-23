@@ -4,10 +4,14 @@ use std::ops::Range;
 mod commas;
 mod like;
 mod repeats;
+mod restarts;
 
-use commas::{is_auxiliary, settle_commas};
+use commas::settle_commas;
+pub(crate) use commas::{clash, is_auxiliary, joins_with_a_comma};
 use like::is_filler_like;
 use repeats::remove_stutters_and_repeats;
+pub(crate) use restarts::collide;
+use restarts::remove_restarts;
 
 pub fn remove_fillers(text: &str) -> Result<String> {
     if text.trim().is_empty() {
@@ -26,6 +30,8 @@ pub fn remove_fillers(text: &str) -> Result<String> {
     compact(&mut tokens);
 
     remove_filler_phrases_and_like(&mut tokens, &lower_arena);
+    compact(&mut tokens);
+    remove_restarts(&mut tokens, &lower_arena);
     compact(&mut tokens);
     settle_commas(&mut tokens, &lower_arena);
 
@@ -52,6 +58,8 @@ struct Token<'a> {
     had_hesitation_after: bool,
     /// The speaker paused after the filler that was cut here.
     paused_after_cut: bool,
+    /// What was cut here is a phrase ("you know"), which mostly stands between two clauses.
+    phrase_after: bool,
     /// The last word of a phrase said more than once.
     repeated: bool,
     transfer_cap: bool,
@@ -220,6 +228,7 @@ fn tokenize(text: &str) -> (Vec<Token<'_>>, String) {
             removed: false,
             had_hesitation_after: false,
             paused_after_cut: false,
+            phrase_after: false,
             repeated: false,
             transfer_cap: false,
         });
@@ -246,13 +255,17 @@ fn mark_removed<'a>(tokens: &mut [Token<'a>], start: usize, end: usize) {
     if let Some(p) = prev_idx {
         tokens[p].had_hesitation_after = true;
         tokens[p].paused_after_cut |= end_comma;
+        tokens[p].phrase_after |= end - start > 1;
         if tokens[p].ends_comma() && (end_terminal.is_some() || next_idx.is_none()) {
             tokens[p].strip_trailing_comma();
         }
         if let Some(term) = end_terminal
             && !tokens[p].ends_sentence()
-            && next_idx
-                .is_none_or(|n| tokens[n].starts_uppercase() || tokens[n].has_newline_before())
+            && next_idx.is_none_or(|n| {
+                tokens[n].starts_uppercase()
+                    || tokens[n].transfer_cap
+                    || tokens[n].has_newline_before()
+            })
         {
             tokens[p].extra_terminal = Some(term);
         }
@@ -379,6 +392,11 @@ fn remove_hesitations(tokens: &mut [Token<'_>], arena: &str) {
         {
             continue;
         }
+        if is_the_wanted_word(tokens, i, arena) {
+            tokens[i - 1].strip_trailing_comma();
+            tokens[i].strip_trailing_comma();
+            continue;
+        }
         let talk = *talk.get_or_insert_with(|| talk_about_words(tokens, arena));
         match named_by_the_talk(tokens, i, talk, arena) {
             Some(true) => {
@@ -478,6 +496,28 @@ fn named_by_the_talk(
     named.then_some(true)
 }
 
+/// "I did want the word, um, in it": the sound is the word they wanted. Without it nothing says
+/// which word that was, unlike in "change the word, um, in the title".
+fn is_the_wanted_word(tokens: &[Token<'_>], idx: usize, arena: &str) -> bool {
+    let word_at = |back: usize| {
+        idx.checked_sub(back)
+            .map_or("", |at| tokens[at].lower_str(arena))
+    };
+    if word_at(1) != "word" || word_at(2) != "the" || !tokens[idx - 1].ends_comma() {
+        return false;
+    }
+    let wanted = WANTS_A_WORD.contains(&word_at(3))
+        || matches!(word_at(3), "have" | "keep" | "leave" | "see")
+            && word_at(4) == "to"
+            && WANTS_A_WORD.contains(&word_at(5));
+    let ends_there = tokens[idx].ends_sentence()
+        || tokens.get(idx + 1).is_none_or(|next| {
+            let next = next.lower_str(arena);
+            next == "because" || MENTION_AFTER_COMMA_CONTINUATIONS.contains(&next)
+        });
+    wanted && ends_there
+}
+
 /// `word` names a word or says one ("the word", "say"), so the one after it is what it names.
 pub(crate) fn is_mention_word(word: &str) -> bool {
     MENTION_NOUNS.contains(&word) || MENTION_VERBS.contains(&word)
@@ -540,7 +580,11 @@ fn is_hesitation(tokens: &[Token<'_>], idx: usize, arena: &str) -> bool {
                 return false;
             }
             let prev = prev_active(tokens, idx).map(|k| tokens[k].lower_str(arena));
-            !matches!(prev, Some("the" | "an" | "to" | "in" | "at"))
+            // "Err on the side of caution."
+            let is_the_verb = w == "err"
+                && tok.trailing.is_empty()
+                && next_active(tokens, idx).is_some_and(|n| tokens[n].lower_str(arena) == "on");
+            !is_the_verb && !matches!(prev, Some("the" | "an" | "to" | "in" | "at"))
         }
         "mm" | "mmm" => {
             let prev_is_num = prev_active(tokens, idx).is_some_and(|k| tokens[k].is_numeric());
@@ -667,14 +711,17 @@ fn remove_filler_phrases_and_like(tokens: &mut [Token<'_>], arena: &str) {
                 ("sort", "of") | ("kind", "of") => is_filler_sort_or_kind_of(tokens, i, arena),
                 _ => false,
             };
-            if should_remove_pair {
+            if should_remove_pair && !leaves_two_open_words(tokens, i, i + 1, arena) {
                 mark_removed(tokens, i, i + 2);
                 i += 2;
                 continue;
             }
         }
 
-        if tokens[i].lower_str(arena) == "like" && is_filler_like(tokens, i, arena) {
+        if tokens[i].lower_str(arena) == "like"
+            && is_filler_like(tokens, i, arena)
+            && !leaves_two_open_words(tokens, i, i, arena)
+        {
             let before = prev_active(tokens, i);
             let paused = before.is_some_and(|p| tokens[p].paused_after_cut);
             mark_removed(tokens, i, i + 1);
@@ -690,6 +737,23 @@ fn remove_filler_phrases_and_like(tokens: &mut [Token<'_>], arena: &str) {
 
         i += 1;
     }
+}
+
+/// Without the words from `first` to `last` the ones around them would not read on.
+fn leaves_two_open_words(tokens: &[Token<'_>], first: usize, last: usize, arena: &str) -> bool {
+    let (Some(p), Some(n)) = (prev_active(tokens, first), next_active(tokens, last)) else {
+        return false;
+    };
+    if tokens[p].ends_sentence() || tokens[last].ends_sentence() {
+        return false;
+    }
+    let (prev, next) = (tokens[p].lower_str(arena), tokens[n].lower_str(arena));
+    // Where a pause was heard a comma can stand between them.
+    let paused = tokens[p].pauses() || tokens[last].pauses();
+    let after = next_active(tokens, n)
+        .filter(|_| !tokens[n].ends_sentence() && !tokens[n].pauses())
+        .map_or("", |a| tokens[a].lower_str(arena));
+    collide(prev, next) || (!paused && clash(prev, next, after))
 }
 
 fn prev_active(tokens: &[Token<'_>], idx: usize) -> Option<usize> {
@@ -763,6 +827,14 @@ fn is_filler_i_mean(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
         return false;
     }
 
+    if let Some(p) = prev
+        && !tokens[p].ends_sentence()
+        && !second.ends_sentence()
+        && comes_again(tokens, p, i + 1, arena)
+    {
+        return false;
+    }
+
     if let Some(n) = next
         && !second.ends_comma()
         && !second.ends_sentence()
@@ -790,6 +862,20 @@ fn is_filler_i_mean(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
     }
     false
 }
+
+/// "I'm cook, I mean, maybe when I cook": the word at `p` is said again in the words after
+/// `marker`, so those correct what stands before it and the marker is no filler.
+fn comes_again(tokens: &[Token<'_>], p: usize, marker: usize, arena: &str) -> bool {
+    let word = tokens[p].lower_str(arena);
+    !is_function_stutter_word(word)
+        && (marker + 1..tokens.len())
+            .filter(|&k| !tokens[k].removed)
+            .take(COMES_AGAIN_WITHIN)
+            .take_while(|&k| k == marker + 1 || !tokens[k - 1].ends_sentence())
+            .any(|k| tokens[k].lower_str(arena) == word)
+}
+
+const COMES_AGAIN_WITHIN: usize = 5;
 
 /// "And you know, it works": the filler comes right after the word that joins the clauses.
 fn follows_a_joiner(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
@@ -827,8 +913,13 @@ fn is_filler_sort_or_kind_of(tokens: &[Token<'_>], i: usize, arena: &str) -> boo
     if prev == "just" {
         return next != "like";
     }
-    KIND_OF_ACTIONS.contains(&next)
+    is_plain_action(next)
         && (KIND_OF_FILLER_PREV.contains(&prev) || matches!(prev, "to" | "can" | "could" | "gonna"))
+}
+
+/// A plain action, which nobody hedges with "kind of".
+pub(crate) fn is_plain_action(word: &str) -> bool {
+    KIND_OF_ACTIONS.contains(&word)
 }
 
 /// `word` is a verb in its plain form. One that is also a noun or an adjective ("push",
@@ -853,6 +944,8 @@ pub(crate) fn opens_with_a_verb(word: &str, after: Option<&str>) -> bool {
                             | "started"
                             | "into"
                             | "on"
+                            | "if"
+                            | "whether"
                     )
             }))
 }
@@ -861,7 +954,7 @@ fn is_pronoun_i(lower: &str) -> bool {
     matches!(lower, "i" | "i'm" | "i'll" | "i'd" | "i've")
 }
 
-fn is_function_stutter_word(lower: &str) -> bool {
+pub(crate) fn is_function_stutter_word(lower: &str) -> bool {
     FUNCTION_STUTTER_WORDS.binary_search(&lower).is_ok()
 }
 
@@ -1120,6 +1213,9 @@ fn remove_false_starts(tokens: &mut [Token<'_>], arena: &str) {
                     DANGLING_AUX.contains(&second)
                         && !tokens[i].pauses()
                         && (hesitated || !had_break)
+                        // "You do you."
+                        && !retry.is_empty()
+                        && !tokens[j].ends_sentence()
                 }
                 3 => {
                     matches!(
@@ -1127,6 +1223,10 @@ fn remove_false_starts(tokens: &mut [Token<'_>], arena: &str) {
                         "want" | "need" | "have" | "had" | "used" | "going" | "try" | "trying"
                     ) && tokens[i + 2].lower_str(arena) == "to"
                         && RETRIES.contains(&retry)
+                        // "We have to, we need the money" holds two clauses.
+                        && (hesitated
+                            || matches!(retry, "gotta" | "wanna")
+                            || tokens.get(j + 2).is_some_and(|t| t.lower_str(arena) == "to"))
                 }
                 _ => false,
             };
@@ -1135,7 +1235,14 @@ fn remove_false_starts(tokens: &mut [Token<'_>], arena: &str) {
                 && !is_negated(retry)
                 && !has_subordinate_or_relative_opener(tokens, i, arena)
                 && !prev_active(tokens, i).is_some_and(|p| {
-                    !tokens[p].ends_sentence() && is_auxiliary(tokens[p].lower_str(arena))
+                    let word = tokens[p].lower_str(arena);
+                    // "The things we have, um, we keep": the noun before owns the clause.
+                    let owned = !tokens[p].pauses()
+                        && !is_function_stutter_word(word)
+                        && !is_leading_discourse_opener(word)
+                        && !word.ends_with("ly")
+                        && !matches!(word, "maybe" | "think" | "guess" | "mean" | "like");
+                    !tokens[p].ends_sentence() && (is_auxiliary(word) || owned)
                 });
 
             if aborted_shape {
@@ -2162,6 +2269,10 @@ const MENTION_FOR_VERBS: &[&str] = &["check", "listen", "look", "match", "search
 
 const MENTION_COMMA_VERBS: &[&str] = &[
     "said", "say", "saying", "says", "spell", "type", "typed", "write", "wrote",
+];
+
+const WANTS_A_WORD: &[&str] = &[
+    "keep", "kept", "leave", "need", "needed", "needs", "want", "wanted", "wants",
 ];
 
 const REPORTED_CLAUSE_OPENERS: &[&str] = &[

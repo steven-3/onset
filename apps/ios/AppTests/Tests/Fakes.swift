@@ -15,7 +15,9 @@ struct Scratch {
         settings = AppSettings(store)
         library = Library(
             history: Dictations(folder: folder.appending(path: "History")),
-            vocabulary: Vocabulary(file: folder.appending(path: "vocabulary.json")))
+            vocabulary: Vocabulary(file: folder.appending(path: "vocabulary.json")),
+            notes: Notes(folder: folder.appending(path: "Notes")),
+            drafts: Drafts(folder: LinkFolder(url: folder.appending(path: "Link"))))
     }
 
     /// What the keyboard does, in its own process.
@@ -44,8 +46,14 @@ final class FakeSession: Dictating {
     var onWords: ((String) -> Void)?
     var onFinish: ((DictationResult) -> Void)?
     var final: DictationResult?
+    /// The words of the last start go into a note.
+    private(set) var isNote = false
 
-    func start(mode: String) { (isActive, phase, words, seconds) = (true, .listening, HeardWords(), 0) }
+    func start(mode: String) { (isActive, phase, words, seconds, isNote) = (true, .listening, HeardWords(), 0, false) }
+    func startNote(mode: String) {
+        start(mode: mode)
+        isNote = true
+    }
     func stop() { if let final { end(final) } }
     func cancel() -> String {
         (isActive, phase) = (false, .idle)

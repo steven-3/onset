@@ -511,11 +511,17 @@ fn joined_at(words: &[Word<'_>], i: usize) -> Option<(String, usize)> {
     if i > 0 && is_number(&words[i - 1]) && words[i - 1].trail.is_empty() {
         return None;
     }
-    let phrase = parse_phrase(words, i).filter(|p| !p.ordinal)?;
-    if !words[phrase.end - 1].trail.is_empty() {
+    // The digits after "point" belong to the number before it.
+    if i > 0 && words[i - 1].is("point") {
         return None;
     }
-    scaled(words, phrase.end, &grouped(phrase.value))
+    let phrase = parse_phrase(words, i).filter(|p| !p.ordinal)?;
+    // "One point five x faster" is "1.5x faster".
+    let (digits, end) = decimal(words, phrase, grouped(phrase.value));
+    if !words[end - 1].trail.is_empty() {
+        return None;
+    }
+    scaled(words, end, &digits)
 }
 
 /// The cents that finish a price whose dollars end before word `at`, with or without "and".

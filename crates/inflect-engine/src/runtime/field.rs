@@ -9,7 +9,7 @@
 //! good, wherever its words are pasted in the end.
 
 use super::{EngineActor, EngineMsg, StyleState};
-use inflect_core::{AppContext, FrontApp, PolishBackend, SessionId};
+use inflect_core::{AppContext, FrontApp, SessionId};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::Instant;
@@ -168,12 +168,6 @@ impl SecureField {
 }
 
 impl EngineActor {
-    /// The secret-field check of `session`, when its words may go to a language model.
-    pub(super) fn secure_field(&self, session: SessionId) -> Option<Arc<SecureField>> {
-        let meta = self.active_meta.as_ref().filter(|m| m.session == session)?;
-        matches!(meta.mode.polish, PolishBackend::Llm(_)).then(|| meta.secure_field.clone())
-    }
-
     /// Whether the words will be pasted into the focused field. Words for the clipboard never
     /// reach it, so the field cannot make them secret.
     pub(super) fn words_go_into_the_field(&self) -> bool {

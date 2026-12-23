@@ -10,33 +10,45 @@ struct HandoffView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.openURL) private var openURL
-    @ScaledMetric(relativeTo: .largeTitle) private var titleSize = 30
 
     private var scene: HandoffScene { HandoffScene(phase: listener.phase, outcome: listener.outcome) }
     private var isLow: Bool { height == .compact }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            HandoffWords(words: words, isLive: listener.isActive)
-                .padding(.vertical, isLow ? 8 : 24)
-            control.padding(.horizontal, 21 - 24)
-            SwipeCue()
-                .id(scene.leadsBack)
-                .opacity(scene.leadsBack ? 1 : 0)
-                .padding(.top, isLow ? 12 : 70)
-                .padding(.bottom, isLow ? 12 : 24)
+        ScrollView {
+            TalkWords(words: words, isListening: listener.isActive)
+                .accessibilityHidden(words.text.isEmpty)
+                .handoffMargins()
+                .padding(.top, Tokens.Space.section)
         }
-        .padding(.horizontal, 24)
-        .frame(maxWidth: 600)
-        .frame(maxWidth: .infinity)
+        .defaultScrollAnchor(.bottom)
+        .scrollIndicators(.hidden)
+        .fadesAtTop()
+        .scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge: .top, spacing: 0) { header.handoffMargins() }
+        .safeAreaInset(edge: .bottom, spacing: Tokens.Space.section) { bottom }
         .overlay(alignment: .topTrailing) { if !listener.isActive { closeButton } }
-        .ignoresSafeArea(edges: isLow ? [] : .bottom)
         .background(Palette.canvas.ignoresSafeArea())
-        .animation(reduceMotion ? .easeOut(duration: Tokens.Seconds.reduced) : .smooth(duration: 0.3), value: scene)
+        .animation(Moves.change(reduceMotion), value: scene)
         .sensoryFeedback(.impact(weight: .medium, intensity: 0.8), trigger: listener.phase) { $1 == .listening }
         // Onset opens on its own screens the next time.
         .onChange(of: listener.isOver) { _, isOver in if isOver { close() } }
+    }
+
+    private var bottom: some View {
+        VStack(spacing: Tokens.Space.row) {
+            control
+            Text(OutsideWords.howToGoBack)
+                .font(.help)
+                .foregroundStyle(Palette.muted)
+                .multilineTextAlignment(.center)
+                .opacity(scene.leadsBack ? 1 : 0)
+                .accessibilityHidden(!scene.leadsBack)
+        }
+        .frame(maxWidth: Tokens.Size.readableWidth)
+        .padding(.horizontal, Tokens.Size.appMargin)
+        .padding(.bottom, Tokens.Space.small)
+        .frame(maxWidth: .infinity)
     }
 
     private var words: HeardWords {
@@ -44,9 +56,9 @@ struct HandoffView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Tokens.Space.small) {
             Text(isLow ? scene.title.replacing("\n", with: " ") : scene.title)
-                .font(.system(size: titleSize, weight: .bold))
+                .font(.pageTitle)
                 .foregroundStyle(Palette.text)
                 // Two lines on every phone, unless the user asked for large text.
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
@@ -54,13 +66,13 @@ struct HandoffView: View {
                 .contentTransition(.opacity)
                 .accessibilityAddTraits(.isHeader)
             if !scene.line.isEmpty {
-                Text(scene.line).font(.body).foregroundStyle(Palette.muted)
+                Text(scene.line).font(.words).foregroundStyle(Palette.secondary)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
         .dynamicTypeSize(...(isLow ? .large : .accessibility2))
-        .padding(.top, isLow ? 16 : 60)
-        .padding(.trailing, isLow && !listener.isActive ? 52 : 0)
+        .padding(.top, isLow ? Tokens.Space.row : Tokens.Space.block)
+        .padding(.trailing, isLow && !listener.isActive ? Tokens.Space.block : 0)
     }
 
     @ViewBuilder private var control: some View {
@@ -74,7 +86,7 @@ struct HandoffView: View {
         case .none:
             Color.clear.frame(height: Tokens.Size.appBar)
         case .copy:
-            CopyButton(text: listener.outcome?.result.text ?? "")
+            CopyTextButton(text: listener.outcome?.result.text ?? "").buttonStyle(.main)
         case .dictate:
             mainButton(OutsideWords.dictate, "mic.fill") {
                 listener.dismiss()
@@ -88,12 +100,7 @@ struct HandoffView: View {
     }
 
     private func mainButton(_ title: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: symbol)
-                .font(.headline).foregroundStyle(Palette.onAccent)
-                .frame(maxWidth: .infinity, minHeight: Tokens.Size.appBar - 14)
-        }
-        .buttonStyle(.glassProminent).tint(Palette.accent)
+        Button(title, systemImage: symbol, action: action).buttonStyle(.main)
     }
 
     private var closeButton: some View {
@@ -101,128 +108,38 @@ struct HandoffView: View {
             listener.dismiss()
             close()
         }
-        .buttonStyle(PressedStyle())
-        .labelStyle(.iconOnly).font(.system(size: 17, weight: .semibold))
-        .foregroundStyle(Palette.text)
-        .frame(width: 44, height: 44)
-        .glassEffect(.regular.interactive(), in: .circle)
-        .padding(.trailing, 16).padding(.top, 8)
+        .buttonStyle(.floating)
+        .padding(.trailing, Tokens.Space.row)
     }
 }
 
-/// The words so far, newest at the bottom. What may still change is quieter.
-struct HandoffWords: View {
-    let words: HeardWords
-    var isLive = true
-    @ScaledMetric(relativeTo: .largeTitle) private var size = 28
-
-    var body: some View {
-        ScrollView {
-            text
-                .font(.system(size: min(size, 53), weight: .semibold))
-                .lineHeight(.exact(points: min(size, 53) * 36 / 28))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 40)
-        }
-        .defaultScrollAnchor(.bottom)
-        .defaultScrollAnchor(.bottom, for: .sizeChanges)
-        .defaultScrollAnchor(.bottom, for: .alignment)
-        .scrollIndicators(.hidden)
-        .scrollBounceBehavior(.basedOnSize)
-        .mask {
-            VStack(spacing: 0) {
-                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 40)
-                Color.black
-            }
-        }
-        .accessibilityElement()
-        .accessibilityLabel(OutsideWords.liveWords)
-        .accessibilityValue(words.text)
-        .accessibilityHidden(words.text.isEmpty)
-    }
-
-    private var text: Text {
-        let settled = Text(words.settled).foregroundStyle(Palette.text)
-        let open = Text(words.open).foregroundStyle(Palette.muted)
-        guard isLive, !words.text.isEmpty else { return Text("\(settled)\(open)") }
-        let height = min(size, 53) * 0.95
-        let accent = Palette.accent
-        let caret = Text(Image(size: CGSize(width: 6, height: height)) { @Sendable context in
-            context.fill(
-                Path(roundedRect: CGRect(x: 3, y: 0, width: 3, height: height), cornerRadius: 1.5),
-                with: .color(accent))
-        }).baselineOffset(-height * 0.14)
-        return Text("\(settled)\(open)\(caret)")
+private extension View {
+    func handoffMargins() -> some View {
+        frame(maxWidth: Tokens.Size.readableWidth, alignment: .leading)
+            .padding(.horizontal, Tokens.Space.section)
+            .frame(maxWidth: .infinity)
     }
 }
 
-/// Violet from edge to edge: the microphone is open.
 struct HandoffBar: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let listener: Listener
     let stop: () -> Void
     let cancel: () -> Void
 
     var body: some View {
-        HStack(spacing: 14) {
-            Button(action: cancel) {
-                Image(systemName: "xmark").font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(Palette.onAccent)
-                    .frame(width: 50, height: 50)
-                    .background(Tokens.Colors.liveControl.color, in: .circle)
-            }
-            .accessibilityLabel(OutsideWords.cancel)
-            .accessibilityHint(OutsideWords.cancelHint)
-            WaveformView(
-                session: listener, style: reduceMotion ? .still(count: 12) : .moving,
-                isRunning: listener.phase == .listening)
-                .foregroundStyle(Palette.onAccent)
-                .frame(height: 40)
-            Button(action: stop) {
-                RoundedRectangle(cornerRadius: 5).fill(Palette.accent)
-                    .frame(width: 17, height: 17)
-                    .frame(width: 50, height: 50)
-                    .background(Palette.onAccent, in: .circle)
-            }
-            .accessibilityLabel(OutsideWords.stop)
-            .accessibilitySortPriority(1)
+        HStack(spacing: Tokens.Space.gap) {
+            Button(action: cancel) { RecordingButtonLabel(kind: .cancel, size: Tokens.Size.appBarControl) }
+                .accessibilityLabel(OutsideWords.cancel)
+                .accessibilityHint(OutsideWords.cancelHint)
+            RecordingWave(session: listener, microphone: listener.phase == .listening ? .open : .opening)
+                .frame(height: Tokens.Wave.waveformMax)
+            RecordingTime(session: listener)
+            Button(action: stop) { RecordingButtonLabel(kind: .stop, size: Tokens.Size.appBarControl) }
+                .accessibilityLabel(OutsideWords.stop)
+                .accessibilitySortPriority(1)
         }
-        .buttonStyle(PressedStyle())
-        .padding(6)
-        .frame(height: Tokens.Size.appBar)
-        .glassEffect(.regular.tint(Palette.accent).interactive(), in: .capsule)
-    }
-}
-
-/// A plain button that gives a little under the finger.
-struct PressedStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .contentShape(.circle)
-            .scaleEffect(configuration.isPressed ? Tokens.Motion.pressedScale : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
-    }
-}
-
-struct CopyButton: View {
-    let text: String
-    @State private var isCopied = false
-
-    var body: some View {
-        Button {
-            isCopied = Phone.copy(text)
-        } label: {
-            Label(isCopied ? OutsideWords.copied : OutsideWords.copy, systemImage: isCopied ? "checkmark" : "doc.on.doc")
-                .contentTransition(.symbolEffect(.replace))
-                .font(.headline).foregroundStyle(Palette.text)
-                .frame(maxWidth: .infinity, minHeight: Tokens.Size.appBar)
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .capsule)
-        .task(id: isCopied) {
-            guard isCopied else { return }
-            try? await Task.sleep(for: .seconds(Tokens.Seconds.confirmation))
-            isCopied = false
-        }
+        .buttonStyle(PressStyle())
+        .padding(Tokens.Space.tight)
+        .recordingBar()
     }
 }

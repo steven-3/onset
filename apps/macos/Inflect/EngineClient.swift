@@ -48,7 +48,7 @@ nonisolated struct VocabEntry: Identifiable, Codable {
     var hits: UInt32 = 0
 }
 
-nonisolated enum ModelKind: String, CaseIterable, Codable { case speech = "Speech", llm = "Language" }
+nonisolated enum ModelKind: String, CaseIterable, Codable { case speech = "Speech", llm = "Rewriting" }
 
 typealias ModelSource = FfiModelSource
 typealias ModelCandidate = FfiHuggingFaceCandidate
@@ -318,6 +318,8 @@ nonisolated enum EngineEvent: Codable {
     func setShortcutSuspended(_ suspended: Bool) throws
     func armHotkey() async throws
     func disarmHotkey() async throws
+    /// Turns the shortcut off, unless a dictation is in progress or not yet in History. Returns whether it did.
+    func stopIfNothingWaits() async throws -> Bool
     func ensureHotkeyActive() async throws
     func fetchStatus() async -> EngineStatus
     func beginDictation(_ trigger: RecordingTrigger) throws
@@ -337,6 +339,7 @@ extension EngineClient {
     func setShortcutSuspended(_ suspended: Bool) throws { try setPaused(suspended) }
     func armHotkey() async throws { try setPaused(false) }
     func disarmHotkey() async throws { try setPaused(true) }
+    func stopIfNothingWaits() async throws -> Bool { true }
     func ensureHotkeyActive() async throws {}
     func fetchStatus() async -> EngineStatus { status }
     func diagnostics() -> DiagnosticsSnapshot {

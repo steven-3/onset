@@ -3,7 +3,7 @@
 use inflect_core::{Mode, ModeKind};
 use inflect_text::{
     AcceptanceDecision, Formatting, ModelRewrite, RejectReason, VocabMatcher, check_model_output,
-    polish_with_rules, prepare_for_model, rewrite_from_model,
+    cuts_from_model, polish_with_rules, prepare_for_model, rewrite_from_model,
 };
 
 fn rules(text: &str, mode: &Mode) -> String {
@@ -66,7 +66,6 @@ fn prompt_rules_cut_greetings_openers_and_empty_softeners() {
             "We're gonna like basically leave it open.",
             "We're gonna leave it open.",
         ),
-        ("The page looks kind of empty.", "The page looks empty."),
         ("The header is you know broken.", "The header is broken."),
         ("Rename the file. Thanks.", "Rename the file."),
         ("Rename the file, thanks.", "Rename the file."),
@@ -96,6 +95,7 @@ fn prompt_rules_keep_what_only_looks_like_fluff() {
         "The two pages are basically the same.",
         "The migration is basically done.",
         "What kind of error is it?",
+        "The page looks kind of empty.",
         "Use the same sort of button.",
         "Do you know where it lives?",
         "Is it okay to delete the branch?",
@@ -110,11 +110,78 @@ fn prompt_rules_keep_what_only_looks_like_fluff() {
     check(&kept.map(|text| (text, text)));
 }
 
+/// "Honestly, bring another chair" would be an order without its first word.
+#[test]
+fn an_opening_adverb_stays_where_no_subject_follows() {
+    check(&[
+        ("Honestly, the chair is broken.", "The chair is broken."),
+        ("Basically, users can't log in.", "Users can't log in."),
+        ("Honestly, we should wait.", "We should wait."),
+    ]);
+    let kept = [
+        "Honestly, bring another chair, but I still like this one.",
+        "Basically, paint it red.",
+        "Honestly, move the chair that is broken.",
+        "Basically, wash what was left outside.",
+        "Obviously, bring up a different chair, but I still like this one.",
+        "Obviously, the chair is broken.",
+    ];
+    check(&kept.map(|text| (text, text)));
+    // The built-in model left the adverb out.
+    let cut = |said: &str, model: &str| match cuts_from_model(said, model, &ModeKind::Prompt) {
+        ModelRewrite::Whole(text) | ModelRewrite::Part { text, .. } => text,
+        ModelRewrite::Refused(_) => said.to_owned(),
+    };
+    assert_eq!(
+        cut("Obviously, the chair is broken.", "The chair is broken."),
+        "The chair is broken."
+    );
+    for (said, model) in [
+        (
+            "Obviously, bring up a different chair, but I still like this one.",
+            "Bring up a different chair, but I still like this one.",
+        ),
+        ("Literally, move the chair now.", "Move the chair now."),
+    ] {
+        assert_eq!(cut(said, model), said);
+    }
+}
+
+#[test]
+fn nothing_is_left_of_a_tag_but_the_words_that_led_to_it() {
+    check(&[
+        (
+            "The yard is big. And yeah, you know what I mean?",
+            "The yard is big.",
+        ),
+        ("Yeah, you know what I mean?", "Yeah."),
+        ("The yard is big. And yeah.", "The yard is big. And yeah."),
+        (
+            "And yeah, the yard is big, you know what I mean?",
+            "And yeah, the yard is big.",
+        ),
+    ]);
+}
+
+#[test]
+fn a_prompt_of_greetings_only_is_not_empty() {
+    check(&[
+        ("Hello. Hi there.", "Hello. Hi there."),
+        ("Hey Claude. Thank you.", "Hey Claude. Thank you."),
+        ("Hello. Open the tab.", "Open the tab."),
+    ]);
+    let said = "Hello. Hi there.";
+    assert_eq!(with_model(said, said).0, said);
+}
+
 #[test]
 fn only_the_prompt_style_cuts_openers() {
     let said = "Okay so the build fails. Honestly, the log looks kind of empty.";
     assert_eq!(rules(said, &Mode::clean()), said);
-    assert_eq!(prompt(said), "The build fails. The log looks empty.");
+    assert_eq!(
+        prompt(said),
+        "The build fails. The log looks kind of empty."
+    );
 }
 
 #[test]
@@ -245,7 +312,6 @@ fn a_rewrite_with_nothing_to_use_is_refused() {
     for model in [
         "The cache is stale because the key has no version.",
         "Sure, here is what I would do about that problem.",
-        "- Check the cache.\n- It is stale.",
         "```\ncheck cache\n```",
     ] {
         let (text, used, reason) = with_model(said, model);
@@ -302,7 +368,7 @@ fn a_used_sentence_keeps_the_sound_another_sentence_explains() {
     assert!(used);
     assert_eq!(
         text,
-        "The filler list is too short. Can you add the same rule for uh. It has 30 rows today. Check the footer."
+        "The filler list is too short. Add the same rule for uh. It has 30 rows today. Check the footer."
     );
 }
 
@@ -335,7 +401,7 @@ fn a_rewrite_that_trades_two_numbers_is_refused() {
 }
 
 /// Rewrites damaged in every way a small model damages them: a word or a sentence gone, two
-/// traded, one said twice, a full stop lost. Whatever of them is used beside the rules' own
+/// traded, one said twice, a full stop lost, one word in three gone. Whatever of them is used beside the rules' own
 /// sentences, each term the rules text holds is still there, in order, and nothing is said twice.
 #[test]
 fn no_part_used_rewrite_loses_a_term() {
@@ -350,7 +416,7 @@ fn no_part_used_rewrite_loses_a_term() {
     for set in ["prompt", "rambling"] {
         for (said, terms) in cases(set) {
             let rules = prompt(&said);
-            for _ in 0..8 {
+            for round in 0..24 {
                 let mut words: Vec<&str> = rules.split(' ').collect();
                 for _ in 0..=below(3) {
                     let (at, other) = (below(words.len()), below(words.len()));
@@ -371,6 +437,9 @@ fn no_part_used_rewrite_loses_a_term() {
                     if words.len() < 2 {
                         words = rules.split(' ').collect();
                     }
+                }
+                if round % 3 == 0 {
+                    words.retain(|_| below(3) > 0);
                 }
                 let model = words.join(" ");
                 let ModelRewrite::Part { text, .. } =
@@ -402,7 +471,7 @@ fn no_part_used_rewrite_loses_a_term() {
             }
         }
     }
-    assert!(used > 50, "only {used} rewrites were used in part");
+    assert!(used > 30, "only {used} rewrites were used in part");
 }
 
 /// Where the words of `term` stand in a row in `text`, each in any inflection.

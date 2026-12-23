@@ -1,14 +1,17 @@
 use crate::common_words::is_common_english_word;
+use crate::fillers::drops_a_named_word;
 use crate::smart::Formatting;
 use inflect_core::ModeKind;
 
+mod cuts;
+mod own_words;
 mod prompt;
-mod salvage;
 mod tidy;
 
-use prompt::check_prompt_output;
-pub use salvage::{ModelRewrite, rewrite_from_model};
-pub(crate) use tidy::cut_spoken_fluff;
+use cuts::leaves_out_a_sentence;
+pub use cuts::{ModelRewrite, cuts_from_model, is_messy, rewrite_from_model};
+use prompt::{check_prompt_output, dropped_qualifier, lost_a_question};
+pub(crate) use tidy::{cut_spoken_fluff, split_sentences};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RejectReason {
@@ -32,6 +35,9 @@ pub enum RejectReason {
     ChangedCertainty,
     /// A Prompt edit gave the speaker's words to another person ("I" for "you").
     ChangedActor,
+    /// A Prompt edit moved a word, traded it for another, or split or joined sentences so that a
+    /// part holds for something else.
+    ChangedOrder,
     /// The dictation corrects itself ("90, no wait, 19"), and a Prompt edit of it is not used.
     SelfCorrection,
 }
@@ -55,6 +61,7 @@ impl RejectReason {
             Self::AddedMarkup => "added_markup",
             Self::ChangedCertainty => "changed_certainty",
             Self::ChangedActor => "changed_actor",
+            Self::ChangedOrder => "changed_order",
             Self::SelfCorrection => "self_correction",
         }
     }
@@ -77,6 +84,7 @@ impl RejectReason {
             Self::AddedMarkup => "partly_added_markup",
             Self::ChangedCertainty => "partly_changed_certainty",
             Self::ChangedActor => "partly_changed_actor",
+            Self::ChangedOrder => "partly_changed_order",
             Self::SelfCorrection => "partly_self_correction",
         }
     }
@@ -149,6 +157,18 @@ pub fn check_model_output(
 
     if added_content(raw_trim, cand, mode, same_word_family) {
         return AcceptanceDecision::Reject(RejectReason::AddedContent);
+    }
+
+    if matches!(mode, ModeKind::Professional) {
+        if lost_a_question(raw_trim, cand) {
+            return AcceptanceDecision::Reject(RejectReason::AnsweredInput);
+        }
+        if dropped_qualifier(raw_trim, cand)
+            || drops_a_named_word(raw_trim, cand)
+            || leaves_out_a_sentence(raw_trim, cand)
+        {
+            return AcceptanceDecision::Reject(RejectReason::DroppedContent);
+        }
     }
 
     AcceptanceDecision::Accept(cand.to_owned())
@@ -513,6 +533,10 @@ fn negation_targets(words: &[String]) -> Vec<(String, String)> {
 
 fn literals_changed(raw: &str, cand: &str) -> bool {
     let norm_cand = normalize_quotes(cand);
+    // Quote marks say where the words of another begin and end, which only the speaker knows.
+    if norm_cand.matches('"').count() > normalize_quotes(raw).matches('"').count() {
+        return true;
+    }
     for quoted in extract_delimited(&normalize_quotes(raw), '"') {
         if !norm_cand.contains(&quoted) {
             return true;

@@ -26,8 +26,7 @@ struct KeyboardFace: View {
         }
         .padding(.horizontal, Tokens.Size.keyMargin)
         .frame(maxHeight: .infinity, alignment: .top)
-        .animation(BarMotion(isReduced: reducesMotion).panel, value: model.isChoosingMode)
-        .animation(BarMotion(isReduced: reducesMotion).panel, value: model.state == .fullAccessSteps)
-        .tint(Palette.accent)
+        .animation(Moves.change(reducesMotion), value: model.isChoosingMode)
+        .animation(Moves.change(reducesMotion), value: model.state == .fullAccessSteps)
     }
 }

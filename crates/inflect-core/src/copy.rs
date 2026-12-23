@@ -24,6 +24,11 @@ pub const MICROPHONE_ACCESS_OFF: &str = "Microphone access is off";
 pub const OPEN_SETTINGS: &str = "Open Settings";
 pub const DOWNLOAD: &str = "Download";
 
+/// What starts a dictation. Under the state in the window.
+pub fn shortcut_hint(shortcut: &str) -> String {
+    format!("Hold {shortcut} to talk")
+}
+
 pub const CONFIRM_TEXT_INSERTED: &str = "Text inserted";
 pub const CONFIRM_COPIED_TO_CLIPBOARD: &str = "Copied to clipboard";
 
@@ -339,17 +344,8 @@ const THIS_COMPUTER: &str = if cfg!(target_os = "windows") {
 pub const LANGUAGE_MODEL_OFFER: &str =
     "Prompt and Professional need the language model to rewrite your words.";
 pub const LANGUAGE_MODEL_NEEDED: &str = "Needs the language model";
-pub const LANGUAGE_MODEL_NOT_INSTALLED: &str = "Not installed";
-pub const LANGUAGE_MODEL_INSTALLED: &str = "Installed";
 pub const LANGUAGE_MODEL_WITHOUT: &str = "Until you download it, simple word rules do the work. \
      They take out fillers and false starts, and reword nothing.";
-
-pub fn language_model_about() -> String {
-    format!(
-        "Rewrites what you say in Prompt and Professional, right on {THIS_COMPUTER}. You need no \
-         account, and your text stays here."
-    )
-}
 
 /// Under a connected service: when Onset uses it.
 pub fn service_used_for(name: &str) -> String {
@@ -437,6 +433,9 @@ pub const UPDATE_REOPEN: &str =
     "The update is installed. Quit Onset and open it again to use the new version.";
 /// A click on "Check for updates" while words are being dictated.
 pub const UPDATE_CHECK_WAITS: &str = "The check starts when your dictation ends.";
+/// Why an update was not installed: words are not in History yet, and closing would lose them.
+pub const UPDATE_DICTATION_UNSAVED: &str =
+    "Onset is still saving a dictation. Try again in a moment.";
 
 pub fn update_downloading(version: &str) -> String {
     format!("Downloading {version}…")

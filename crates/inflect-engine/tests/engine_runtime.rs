@@ -16,6 +16,7 @@ use inflect_engine::{
     HuggingFaceCandidate, HuggingFaceRepo, HuggingFaceSearchResult, LlmProviderFactory, LogMode,
     ModelRepository,
 };
+use inflect_text::{Formatting, build_piece_prompt};
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -417,6 +418,14 @@ impl FakeSttControl {
         live.revision += 1;
     }
 
+    /// The speaker goes on after a pause, so nothing is settled now.
+    fn go_on(&self, text: &str) {
+        let mut live = self.live.lock().unwrap();
+        live.shown = Some(text.to_owned());
+        live.settled = None;
+        live.revision += 1;
+    }
+
     /// Unloads the model, so the next key press loads it again.
     fn unload_models_for_test(&self, engine: &Engine) {
         engine.unload_models().unwrap();
@@ -690,6 +699,8 @@ struct FakeInjectorControl {
     /// macOS turned secure input on after the engine looked at the field, so the paste is
     /// refused there.
     secure_input: Arc<AtomicBool>,
+    /// The app in front changed before the paste keys, so the words stay on the clipboard.
+    app_changed: Arc<AtomicBool>,
     deliver_gate: Arc<Mutex<Option<Gate>>>,
     deliver_started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
 }
@@ -702,6 +713,7 @@ impl FakeInjectorControl {
             fail_paste: Arc::new(AtomicBool::new(false)),
             fail_clipboard: Arc::new(AtomicBool::new(false)),
             secure_input: Arc::new(AtomicBool::new(false)),
+            app_changed: Arc::new(AtomicBool::new(false)),
             deliver_gate: Arc::new(Mutex::new(None)),
             deliver_started: Arc::new(Mutex::new(None)),
         }
@@ -731,6 +743,11 @@ impl TextInjector for FakeInjector {
             }
             if self.ctrl.fail_paste.load(Ordering::SeqCst) {
                 return Err(InflectError::Deliver("paste rejected by target app".into()));
+            }
+            // As the Windows injector leaves them.
+            if self.ctrl.app_changed.load(Ordering::SeqCst) {
+                *self.ctrl.clipboard.lock().unwrap() = Some(text.to_owned());
+                return Ok(DeliveryOutcome::CopiedToClipboard);
             }
             self.ctrl.pasted.lock().unwrap().push(text.to_owned());
             Ok(DeliveryOutcome::Pasted)
@@ -906,9 +923,13 @@ impl SecretStore for FakeSecretStore {
     }
 }
 
+type Edit = fn(&str) -> String;
+
 #[derive(Clone)]
 struct FakeLlmBehavior {
     response: Arc<Mutex<Result<String>>>,
+    /// Edits the text of the request, in place of `response`.
+    edit: Arc<Mutex<Option<Edit>>>,
     verdict: Arc<Mutex<ConnectionVerdict>>,
     delay: Arc<Mutex<Duration>>,
     gate: Arc<Mutex<Option<Gate>>>,
@@ -917,6 +938,7 @@ struct FakeLlmBehavior {
     unload_count: Arc<AtomicUsize>,
     cancel_count: Arc<AtomicUsize>,
     build_count: Arc<AtomicUsize>,
+    built: Arc<Mutex<Vec<ProviderConfig>>>,
     ready_now: Arc<AtomicBool>,
     seen_user_prompts: Arc<Mutex<Vec<String>>>,
     seen_system_prompts: Arc<Mutex<Vec<String>>>,
@@ -929,6 +951,7 @@ impl FakeLlmBehavior {
     fn immediate(text: &str) -> Self {
         Self {
             response: Arc::new(Mutex::new(Ok(text.to_owned()))),
+            edit: Arc::new(Mutex::new(None)),
             verdict: Arc::new(Mutex::new(ConnectionVerdict::Works)),
             delay: Arc::new(Mutex::new(Duration::ZERO)),
             gate: Arc::new(Mutex::new(None)),
@@ -937,6 +960,7 @@ impl FakeLlmBehavior {
             unload_count: Arc::new(AtomicUsize::new(0)),
             cancel_count: Arc::new(AtomicUsize::new(0)),
             build_count: Arc::new(AtomicUsize::new(0)),
+            built: Arc::default(),
             ready_now: Arc::new(AtomicBool::new(true)),
             seen_user_prompts: Arc::new(Mutex::new(Vec::new())),
             seen_system_prompts: Arc::new(Mutex::new(Vec::new())),
@@ -945,6 +969,12 @@ impl FakeLlmBehavior {
             alive: Arc::new(AtomicBool::new(false)),
         }
     }
+}
+
+/// The text a request holds, without what stands around it.
+fn asked_about(prompt: &str) -> &str {
+    let from = prompt.rfind("<transcript>\n").map_or(0, |at| at + 13);
+    prompt[from..].trim_end_matches("</transcript>").trim()
 }
 
 struct FakeLlmProvider {
@@ -1010,7 +1040,11 @@ impl LlmProvider for FakeLlmProvider {
         if !delay.is_zero() {
             std::thread::sleep(delay);
         }
-        let resp = self.behavior.response.lock().unwrap().clone()?;
+        let edit = *self.behavior.edit.lock().unwrap();
+        let resp = match edit {
+            Some(edit) => edit(asked_about(&req.user_prompt)),
+            None => self.behavior.response.lock().unwrap().clone()?,
+        };
         Ok(LlmResponse {
             text: resp,
             infer_ms: 15,
@@ -1028,6 +1062,7 @@ impl LlmProviderFactory for FakeLlmBehavior {
         _warm: WarmPolicy,
     ) -> Result<Arc<dyn LlmProvider>> {
         self.build_count.fetch_add(1, Ordering::SeqCst);
+        self.built.lock().unwrap().push(config.clone());
         Ok(Arc::new(FakeLlmProvider {
             id: config.id.clone(),
             behavior: self.clone(),
@@ -2707,6 +2742,121 @@ fn quitting_right_after_a_cancel_saves_the_recording_before_it_returns() {
     assert_eq!(kept[0].final_text, "Still working");
 }
 
+// Quitting during a dictation. Failure modes covered:
+// 1. The words are lost: while the key is held, while they are transcribed, or while they are
+//    pasted.
+// 2. They are pasted into whatever is in front as the app closes.
+// 3. What the recognizer already did is thrown away and done again.
+// 4. A long recording gets no more time than one that was cancelled before the quit.
+// 5. With History off, the words are kept, or hold up the quit.
+
+/// Quits and returns what is in History on disk.
+fn history_after_quitting(rig: &Rig) -> Vec<HistoryEntry> {
+    let engine = rig.engine.clone();
+    let (done_tx, done_rx) = mpsc::channel();
+    std::thread::spawn(move || done_tx.send(engine.shutdown()));
+    done_rx
+        .recv_timeout(Duration::from_secs(15))
+        .expect("quit returned")
+        .unwrap();
+    HistoryStore::new(rig.paths.history_path())
+        .list(&HistoryPolicy {
+            enabled: true,
+            max_entries: None,
+            retention_days: None,
+        })
+        .unwrap()
+}
+
+#[test]
+fn quitting_while_recording_keeps_the_words_the_recognizer_already_heard() {
+    let rig = Rig::new("quit-recording", "um the whole thought");
+    rig.stt.show("the whole");
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.engine
+        .begin_dictation(RecordingTrigger::HandsFree)
+        .unwrap();
+    assert!(wait_count(&rig, 1, is_partial));
+
+    let kept = history_after_quitting(&rig);
+    assert_eq!(kept.len(), 1, "quitting lost the words");
+    assert_eq!(kept[0].final_text, "The whole thought");
+    assert_eq!(kept[0].status, HistoryStatus::Cancelled);
+    assert!(rig.injector.pasted.lock().unwrap().is_empty());
+    assert!(rig.injector.clipboard.lock().unwrap().is_none());
+    // The stream was finished. Nothing was transcribed from the start again.
+    assert_eq!(rig.stt.abandoned_streams.load(Ordering::SeqCst), 0);
+    assert_eq!(rig.stt.turns.passes(), 0);
+}
+
+#[test]
+fn quitting_while_transcribing_waits_for_the_words_longer_than_for_a_cancelled_dictation() {
+    let rig = Rig::new("quit-transcribing", "unheard");
+    rig.stt.streams.store(false, Ordering::SeqCst);
+    rig.stt.streaming.store(false, Ordering::SeqCst);
+    rig.stt.say(0.3, "um a long note");
+    rig.stt.turns.hold();
+    rig.audio.push_chunk(voice(3_200, 0.3));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
+
+    let turns = rig.stt.turns.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(2_300));
+        turns.let_go();
+    });
+    let kept = history_after_quitting(&rig);
+    assert_eq!(kept.len(), 1, "quitting lost the words");
+    assert_eq!(kept[0].final_text, "A long note");
+    assert!(rig.injector.pasted.lock().unwrap().is_empty());
+    assert_eq!(rig.stt.turns.passes(), 1, "the recording was heard twice");
+}
+
+#[test]
+fn quitting_while_the_words_are_pasted_still_records_them() {
+    let rig = Rig::new("quit-pasting", "um going out");
+    let gate = Gate::closed();
+    let (started_tx, started_rx) = mpsc::channel();
+    *rig.injector.deliver_gate.lock().unwrap() = Some(gate.clone());
+    *rig.injector.deliver_started.lock().unwrap() = Some(started_tx);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    started_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("paste started");
+
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        gate.open();
+    });
+    let kept = history_after_quitting(&rig);
+    assert_eq!(kept.len(), 1, "quitting lost the record of the paste");
+    assert_eq!(kept[0].status, HistoryStatus::Delivered);
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["Going out"]
+    );
+}
+
+#[test]
+fn quitting_while_recording_with_history_off_keeps_nothing_and_does_not_wait() {
+    let rig = Rig::new("quit-history-off", "um never kept");
+    let mut settings = rig.engine.settings();
+    settings.history.enabled = false;
+    rig.engine.update_settings(settings).unwrap();
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+
+    assert!(history_after_quitting(&rig).is_empty());
+    assert!(rig.stt.transcribed.lock().unwrap().is_empty());
+    assert!(rig.injector.pasted.lock().unwrap().is_empty());
+}
+
 #[test]
 fn quitting_while_the_recognizer_ignores_the_interruption_stops_it_and_returns() {
     let rig = Rig::new("kept-quit-deaf", "um still working");
@@ -3345,12 +3495,22 @@ fn text_that_ends_up_on_the_clipboard_gets_no_space() {
         Some("The lamp is on.")
     );
 
+    // The paste itself ends as a copy, with the space already in front of the words.
+    rig.injector.fail_paste.store(false, Ordering::SeqCst);
+    rig.injector.app_changed.store(true, Ordering::SeqCst);
+    *rig.injector.clipboard.lock().unwrap() = None;
+    dictate_again(&rig, 2);
+    assert_eq!(
+        rig.injector.clipboard.lock().unwrap().as_deref(),
+        Some("The lamp is on.")
+    );
+
     // Pasting is off. The field is not even read.
     let reads = rig.front_app.cursor_reads.load(Ordering::SeqCst);
     let mut settings = rig.engine.settings();
     settings.paste.paste_at_cursor = false;
     rig.engine.update_settings(settings).unwrap();
-    dictate_again(&rig, 2);
+    dictate_again(&rig, 3);
     assert_eq!(
         rig.injector.clipboard.lock().unwrap().as_deref(),
         Some("The lamp is on.")
@@ -4156,10 +4316,10 @@ fn local_llm_is_given_the_mode_instructions_while_the_key_is_held() {
 }
 
 #[test]
-fn clean_mode_does_not_start_or_read_ahead_with_a_local_llm() {
+fn clean_mode_has_the_model_ready_and_asks_nothing_about_a_clean_text() {
     let models = FakeModelRepo::with_installed("cohere-nano");
     models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
-    let rig = Rig::with_models("local-llm-no-prime", "send the report", models, true);
+    let rig = Rig::with_models("clean-nothing-to-ask", "send the report", models, true);
 
     rig.audio.push_chunk(speech_samples(3_200));
     rig.hotkey.emit(HotkeyEventKind::Down, 100);
@@ -4171,8 +4331,8 @@ fn clean_mode_does_not_start_or_read_ahead_with_a_local_llm() {
         evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
     }));
 
-    assert!(rig.llm.primed_with.lock().unwrap().is_empty());
-    assert_eq!(rig.llm.warm_count.load(Ordering::SeqCst), 0);
+    assert_eq!(rig.llm.warm_count.load(Ordering::SeqCst), 1);
+    assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
     rig.engine.shutdown().unwrap();
 }
 
@@ -4186,21 +4346,22 @@ fn clean_mode_uses_local_llm_only_for_detected_false_starts_and_guards_the_edit(
     let ordinary = rig
         .engine
         .polish_text(
-            "we can probably clean, clean that up",
+            "we should really check, check that box",
             Some(&ModeId::clean()),
             None,
         )
         .unwrap();
     assert!(!ordinary.used_llm);
-    assert_eq!(ordinary.final_text, "We can probably clean that up");
+    assert_eq!(ordinary.final_text, "We should really check that box");
     assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
 
     // A detected false start runs the local model and accepts only the anchored cut.
-    *rig.llm.response.lock().unwrap() = Ok("Remove those rules that we set as well".to_owned());
+    *rig.llm.response.lock().unwrap() =
+        Ok("Deploy those workers that we named on Monday".to_owned());
     let accepted = rig
         .engine
         .polish_text(
-            "remove those bash those rules that we set as well",
+            "deploy those temp those workers that we named on Monday",
             Some(&ModeId::clean()),
             None,
         )
@@ -4208,17 +4369,17 @@ fn clean_mode_uses_local_llm_only_for_detected_false_starts_and_guards_the_edit(
     assert!(accepted.used_llm);
     assert_eq!(
         accepted.final_text,
-        "Remove those rules that we set as well"
+        "Deploy those workers that we named on Monday"
     );
     assert_eq!(rig.llm.seen_user_prompts.lock().unwrap().len(), 1);
 
     // A wrong-side or reworded model edit is rejected and falls back to the rules text.
     *rig.llm.response.lock().unwrap() =
-        Ok("Remove those bash rules that we set as well".to_owned());
+        Ok("Deploy those temp workers that we named on Monday".to_owned());
     let rejected = rig
         .engine
         .polish_text(
-            "remove those bash those rules that we set as well",
+            "deploy those temp those workers that we named on Monday",
             Some(&ModeId::clean()),
             None,
         )
@@ -4226,7 +4387,7 @@ fn clean_mode_uses_local_llm_only_for_detected_false_starts_and_guards_the_edit(
     assert!(!rejected.used_llm);
     assert_eq!(
         rejected.final_text,
-        "Remove those bash those rules that we set as well"
+        "Deploy those temp those workers that we named on Monday"
     );
 
     rig.engine.shutdown().unwrap();
@@ -4238,11 +4399,12 @@ fn clean_mode_live_dictation_uses_local_llm_for_detected_false_start() {
     models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
     let rig = Rig::with_models(
         "clean-live-false-start",
-        "remove those bash those rules that we set as well",
+        "deploy those temp those workers that we named on Monday",
         models,
         true,
     );
-    *rig.llm.response.lock().unwrap() = Ok("Remove those rules that we set as well".to_owned());
+    *rig.llm.response.lock().unwrap() =
+        Ok("Deploy those workers that we named on Monday".to_owned());
 
     rig.audio.push_chunk(speech_samples(3_200));
     rig.hotkey.emit(HotkeyEventKind::Down, 100);
@@ -4254,11 +4416,10 @@ fn clean_mode_live_dictation_uses_local_llm_for_detected_false_start() {
         evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
     }));
 
-    assert!(rig.llm.primed_with.lock().unwrap().is_empty());
     assert_eq!(rig.llm.seen_user_prompts.lock().unwrap().len(), 1);
     assert_eq!(
         rig.injector.pasted.lock().unwrap().as_slice(),
-        ["Remove those rules that we set as well"]
+        ["Deploy those workers that we named on Monday"]
     );
     rig.engine.shutdown().unwrap();
 }
@@ -4269,11 +4430,12 @@ fn clean_mode_never_waits_when_local_model_is_unloaded_or_busy() {
     models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
     let rig = Rig::with_models(
         "clean-no-cold-wait",
-        "remove those bash those rules that we set as well",
+        "deploy those temp those workers that we named on Monday",
         models,
         true,
     );
-    *rig.llm.response.lock().unwrap() = Ok("Remove those rules that we set as well".to_owned());
+    *rig.llm.response.lock().unwrap() =
+        Ok("Deploy those workers that we named on Monday".to_owned());
     // Model is not loaded yet.
     rig.llm.ready_now.store(false, Ordering::SeqCst);
 
@@ -4281,7 +4443,7 @@ fn clean_mode_never_waits_when_local_model_is_unloaded_or_busy() {
     let run = rig
         .engine
         .polish_text(
-            "remove those bash those rules that we set as well",
+            "deploy those temp those workers that we named on Monday",
             Some(&ModeId::clean()),
             None,
         )
@@ -4289,7 +4451,7 @@ fn clean_mode_never_waits_when_local_model_is_unloaded_or_busy() {
     assert!(!run.used_llm);
     assert_eq!(
         run.final_text,
-        "Remove those bash those rules that we set as well"
+        "Deploy those temp those workers that we named on Monday"
     );
     assert!(
         started.elapsed() < Duration::from_millis(100),
@@ -4307,7 +4469,7 @@ fn clean_mode_never_waits_when_local_model_is_unloaded_or_busy() {
     assert_eq!(rig.llm.primed_with.lock().unwrap().len(), 1);
 
     // Model is loaded but busy (`ready_now = false`, `worker_pid = Some(...)`): paste rules
-    // immediately and do NOT spawn a duplicate warm.
+    // immediately.
     *rig.llm.fake_pid.lock().unwrap() = Some(42_424);
     rig.llm.alive.store(true, Ordering::SeqCst);
     rig.llm.ready_now.store(false, Ordering::SeqCst);
@@ -4325,10 +4487,9 @@ fn clean_mode_never_waits_when_local_model_is_unloaded_or_busy() {
     assert!(release_at.elapsed() < Duration::from_millis(200));
     assert_eq!(
         rig.injector.pasted.lock().unwrap().as_slice(),
-        ["Remove those bash those rules that we set as well"]
+        ["Deploy those temp those workers that we named on Monday"]
     );
     assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
-    assert_eq!(rig.llm.warm_count.load(Ordering::SeqCst), 1);
 
     // Respect `unload_after_idle_secs == Some(0)`: never kick off background warm when unloaded.
     let mut settings = rig.engine.settings();
@@ -4340,7 +4501,7 @@ fn clean_mode_never_waits_when_local_model_is_unloaded_or_busy() {
     let run2 = rig
         .engine
         .polish_text(
-            "remove those bash those rules that we set as well",
+            "deploy those temp those workers that we named on Monday",
             Some(&ModeId::clean()),
             None,
         )
@@ -4358,35 +4519,36 @@ fn clean_mode_caps_warm_local_model_pass_and_cancels_on_timeout() {
     models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
     let rig = Rig::with_models(
         "clean-short-cap",
-        "remove those bash those rules that we set as well",
+        "deploy those temp those workers that we named on Monday",
         models,
         true,
     );
     // Large general llm_timeout_ms (2500 ms), slow model (700 ms): Clean must cut off at its
-    // short cap (~200 ms) and paste rules text instead of waiting 700..2500 ms.
+    // short cap (400 ms) and paste rules text instead of waiting 700..2500 ms.
     let mut settings = rig.engine.settings();
     settings.llm_timeout_ms = 2_500;
     rig.engine.update_settings(settings).unwrap();
     *rig.llm.delay.lock().unwrap() = Duration::from_millis(700);
-    *rig.llm.response.lock().unwrap() = Ok("Remove those rules that we set as well".to_owned());
+    *rig.llm.response.lock().unwrap() =
+        Ok("Deploy those workers that we named on Monday".to_owned());
 
     let started = Instant::now();
     let run = rig
         .engine
         .polish_text(
-            "remove those bash those rules that we set as well",
+            "deploy those temp those workers that we named on Monday",
             Some(&ModeId::clean()),
-            Some(2_500),
+            None,
         )
         .unwrap();
     let elapsed = started.elapsed();
     assert!(!run.used_llm);
     assert_eq!(
         run.final_text,
-        "Remove those bash those rules that we set as well"
+        "Deploy those temp those workers that we named on Monday"
     );
     assert!(
-        elapsed < Duration::from_millis(500),
+        elapsed < Duration::from_millis(600),
         "Clean polish_text exceeded short cap: {elapsed:?}"
     );
     assert!(rig.llm.cancel_count.load(Ordering::SeqCst) >= 1);
@@ -4405,12 +4567,12 @@ fn clean_mode_caps_warm_local_model_pass_and_cancels_on_timeout() {
     }));
     let live_elapsed = release_at.elapsed();
     assert!(
-        live_elapsed < Duration::from_millis(500),
+        live_elapsed < Duration::from_millis(600),
         "Clean live dictation exceeded short cap: {live_elapsed:?}"
     );
     assert_eq!(
         rig.injector.pasted.lock().unwrap().as_slice(),
-        ["Remove those bash those rules that we set as well"]
+        ["Deploy those temp those workers that we named on Monday"]
     );
     assert!(rig.llm.cancel_count.load(Ordering::SeqCst) > cancels_before);
 
@@ -4469,11 +4631,12 @@ fn clean_mode_does_not_drop_cached_provider_for_other_modes() {
     assert_eq!(rig.llm.build_count.load(Ordering::SeqCst), 1);
     assert_eq!(rig.llm.unload_count.load(Ordering::SeqCst), 0);
 
-    *rig.llm.response.lock().unwrap() = Ok("Remove those rules that we set as well".to_owned());
+    *rig.llm.response.lock().unwrap() =
+        Ok("Deploy those workers that we named on Monday".to_owned());
     let clean_run = rig
         .engine
         .polish_text(
-            "remove those bash those rules that we set as well",
+            "deploy those temp those workers that we named on Monday",
             Some(&ModeId::clean()),
             None,
         )
@@ -4499,11 +4662,12 @@ fn clean_mode_does_not_drop_cached_provider_for_other_modes() {
     assert_eq!(rig.llm.build_count.load(Ordering::SeqCst), 2);
     assert_eq!(rig.llm.unload_count.load(Ordering::SeqCst), 0);
 
-    *rig.llm.response.lock().unwrap() = Ok("Remove those rules that we set as well".to_owned());
+    *rig.llm.response.lock().unwrap() =
+        Ok("Deploy those workers that we named on Monday".to_owned());
     let clean_run2 = rig
         .engine
         .polish_text(
-            "remove those bash those rules that we set as well",
+            "deploy those temp those workers that we named on Monday",
             Some(&ModeId::clean()),
             None,
         )
@@ -4696,6 +4860,301 @@ fn history_tells_a_rewrite_by_a_connected_service_from_one_on_this_computer() {
             outcome: RewriteOutcome::Used,
             service: true,
         })
+    );
+}
+
+const FIRST_PIECE: &str =
+    "A lot of people open the export page every day and then they wait there for the file.";
+const SECOND_PIECE: &str =
+    "A lot of them give up before it ends, so we should show how much is left to do.";
+const LAST_PIECE: &str = "A lot of that time is the network.";
+
+fn many(text: &str) -> String {
+    text.replace("A lot of", "Much of")
+}
+
+/// As `many`, and never done with the last piece in time.
+fn many_but_slow_at_the_end(text: &str) -> String {
+    if text == LAST_PIECE {
+        std::thread::sleep(Duration::from_millis(1_500));
+    }
+    many(text)
+}
+
+fn rig_with_a_model(label: &str, transcript: &str, mode: ModeId) -> Rig {
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
+    let rig = Rig::with_models(label, transcript, models, true);
+    select_mode(&rig, mode);
+    rig
+}
+
+/// What the model was asked about, in order.
+fn asked(rig: &Rig) -> Vec<String> {
+    let prompts = rig.llm.seen_user_prompts.lock().unwrap();
+    prompts.iter().map(|p| asked_about(p).to_owned()).collect()
+}
+
+fn wait_until(what: &str, done: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !done() {
+        assert!(Instant::now() < deadline, "{what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Speaks the first two pieces, pauses, and speaks the last.
+fn speak_in_pieces(rig: &Rig) {
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(rig, 1, is_level));
+    let two = format!("{FIRST_PIECE} {SECOND_PIECE}");
+    rig.stt.settle(&two);
+    wait_until("no piece was edited while the key was held", || {
+        !asked(rig).is_empty()
+    });
+    rig.stt.go_on(&format!("{two} A lot"));
+    wait_until("speech that went on stopped the second piece", || {
+        asked(rig).len() == 2
+    });
+}
+
+fn release(rig: &Rig) -> Duration {
+    let at = Instant::now();
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+    at.elapsed()
+}
+
+#[test]
+fn pieces_edited_while_the_key_is_held_are_not_asked_about_again() {
+    let said = [FIRST_PIECE, SECOND_PIECE, LAST_PIECE].join(" ");
+    let rig = rig_with_a_model("pieces-ahead", &said, ModeId::professional());
+    *rig.llm.edit.lock().unwrap() = Some(many);
+    speak_in_pieces(&rig);
+    release(&rig);
+
+    assert_eq!(asked(&rig), [FIRST_PIECE, SECOND_PIECE, LAST_PIECE]);
+    assert_eq!(rig.llm.cancel_count.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        [many(&said)]
+    );
+    assert_eq!(
+        newest_rewrite(&rig),
+        Some(Rewrite::here(RewriteOutcome::Used))
+    );
+}
+
+#[test]
+fn pieces_that_are_done_go_out_when_the_last_one_misses_its_time() {
+    let said = [FIRST_PIECE, SECOND_PIECE, LAST_PIECE].join(" ");
+    let rig = rig_with_a_model("pieces-late", &said, ModeId::professional());
+    let mut settings = rig.engine.settings();
+    settings.llm_timeout_ms = 200;
+    rig.engine.update_settings(settings).unwrap();
+    *rig.llm.edit.lock().unwrap() = Some(many_but_slow_at_the_end);
+    speak_in_pieces(&rig);
+    let waited = release(&rig);
+
+    assert!(waited < Duration::from_millis(1_000), "{waited:?}");
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        [format!(
+            "{} {} {LAST_PIECE}",
+            many(FIRST_PIECE),
+            many(SECOND_PIECE)
+        )]
+    );
+    assert_eq!(
+        newest_rewrite(&rig),
+        Some(Rewrite::here(RewriteOutcome::PartlyUsed))
+    );
+    assert!(rig.llm.cancel_count.load(Ordering::SeqCst) >= 1);
+}
+
+/// What was heard at a pause can change once more is said. An answer about the old words is not
+/// used for the new ones.
+#[test]
+fn a_piece_the_recognizer_heard_anew_is_edited_anew() {
+    let said = [FIRST_PIECE, "A lot of them give in."].join(" ");
+    let rig = rig_with_a_model("pieces-heard-anew", &said, ModeId::professional());
+    *rig.llm.edit.lock().unwrap() = Some(many);
+    speak_in_pieces(&rig);
+    release(&rig);
+
+    assert_eq!(
+        asked(&rig),
+        [FIRST_PIECE, SECOND_PIECE, "A lot of them give in."]
+    );
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        [many(&said)]
+    );
+}
+
+#[test]
+fn a_connected_service_gets_one_request_with_the_whole_text_after_release() {
+    let said = [FIRST_PIECE, SECOND_PIECE, LAST_PIECE].join(" ");
+    let rig = Rig::new("service-whole", &said);
+    use_remote_rewrite(&rig);
+    *rig.llm.edit.lock().unwrap() = Some(many);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.stt.settle(&said);
+    assert!(wait_count(&rig, 1, is_partial));
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(asked(&rig), Vec::<String>::new());
+    release(&rig);
+    assert_eq!(asked(&rig), [said.as_str()]);
+}
+
+const FALSE_START: &str = "Deploy those temp those workers that we named on Monday";
+
+fn without_the_false_start(text: &str) -> String {
+    text.replace("those temp ", "")
+}
+
+#[test]
+fn clean_asks_about_the_messy_pieces_alone_and_only_while_there_is_time() {
+    let tidy = "The export page opens at once now and it shows how much of the file is left.";
+    let said = format!("{tidy} {FALSE_START}");
+    let rig = rig_with_a_model("clean-pieces", &said, ModeId::clean());
+    *rig.llm.edit.lock().unwrap() = Some(without_the_false_start);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.stt.settle(&said);
+    wait_until("nothing was asked while the key was held", || {
+        asked(&rig).len() == 1
+    });
+    release(&rig);
+
+    assert_eq!(asked(&rig), [FALSE_START]);
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        [without_the_false_start(&said)]
+    );
+    assert_eq!(
+        newest_rewrite(&rig),
+        Some(Rewrite::here(RewriteOutcome::Used))
+    );
+}
+
+/// Clean promises no rewrite, so History is silent about a model that changed nothing.
+#[test]
+fn clean_says_nothing_about_a_model_that_left_the_text_alone() {
+    for (label, edit) in [
+        ("clean-model-copies", (|t| t.to_owned()) as Edit),
+        ("clean-model-chats", |_| "Sure, here you go!".to_owned()),
+    ] {
+        let rig = rig_with_a_model(label, FALSE_START, ModeId::clean());
+        *rig.llm.edit.lock().unwrap() = Some(edit);
+        hold_and_release(&rig);
+        assert_eq!(asked(&rig).len(), 1, "{label}");
+        assert_eq!(
+            rig.injector.pasted.lock().unwrap().as_slice(),
+            [FALSE_START],
+            "{label}"
+        );
+        assert_eq!(newest_rewrite(&rig), None, "{label}");
+    }
+}
+
+/// Even when the settings give the local model's id to a service.
+#[test]
+fn clean_sends_no_words_to_a_connected_service() {
+    let rig = Rig::new("clean-no-service", FALSE_START);
+    rig.engine
+        .create_provider(ProviderConfig {
+            id: ProviderId::local(),
+            name: "Service".to_owned(),
+            kind: ProviderKind::OpenAiCompatible {
+                base_url: "https://invalid.invalid".to_owned(),
+                model: "remote".to_owned(),
+                key: None,
+            },
+        })
+        .unwrap();
+    hold_and_release(&rig);
+    let _ = rig
+        .engine
+        .polish_text(FALSE_START, Some(&ModeId::clean()), None)
+        .unwrap();
+    assert_eq!(asked(&rig), Vec::<String>::new());
+}
+
+#[test]
+fn clean_asks_no_model_about_words_for_a_password_field() {
+    let rig = rig_with_a_model("clean-secret", FALSE_START, ModeId::clean());
+    rig.front_app.set_secure(true);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.stt.settle(FALSE_START);
+    assert!(wait_count(&rig, 1, is_partial));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, is_saved));
+    assert_eq!(asked(&rig), Vec::<String>::new());
+}
+
+/// The preview in Settings and the command line show what a dictation would paste.
+#[test]
+fn a_text_polished_from_settings_comes_out_as_a_dictation_does() {
+    let said = [FIRST_PIECE, SECOND_PIECE, LAST_PIECE].join(" ");
+    let rig = rig_with_a_model("polish-as-dictated", &said, ModeId::professional());
+    *rig.llm.edit.lock().unwrap() = Some(many);
+    hold_and_release(&rig);
+    let run = rig.engine.polish_text(&said, None, None).unwrap();
+    assert_eq!(run.final_text, many(&said));
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        [run.final_text]
+    );
+}
+
+#[test]
+fn a_local_model_that_was_deleted_gives_way_to_an_installed_one() {
+    let gone = |rig: &Rig| {
+        rig.engine
+            .create_provider(ProviderConfig {
+                id: ProviderId::local(),
+                name: "Local Model".to_owned(),
+                kind: ProviderKind::LocalLlama {
+                    model: ModelId::new("deleted-model"),
+                },
+            })
+            .unwrap();
+        select_mode(rig, ModeId::professional());
+    };
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_llm("other-model", false);
+    models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
+    let rig = Rig::with_models("deleted-local", "send the report", models, true);
+    gone(&rig);
+    *rig.llm.response.lock().unwrap() = Ok("Send the report.".to_owned());
+    hold_and_release(&rig);
+    assert_eq!(
+        newest_rewrite(&rig),
+        Some(Rewrite::here(RewriteOutcome::Used))
+    );
+    assert_eq!(
+        rig.llm.built.lock().unwrap()[0].kind,
+        ProviderKind::LocalLlama {
+            model: ModelId::new("/fake/qwen2.5-1.5b-instruct-q4_k_m.gguf"),
+        }
+    );
+
+    let rig = Rig::new("deleted-only-local", "send the report");
+    gone(&rig);
+    hold_and_release(&rig);
+    assert_eq!(
+        newest_rewrite(&rig),
+        Some(Rewrite::here(RewriteOutcome::NoModel))
     );
 }
 
@@ -5366,6 +5825,13 @@ fn applied(style: Style, rule: &str) -> Option<AppliedStyle> {
     })
 }
 
+/// What the built-in model is told in Prompt.
+fn prompt_instructions() -> String {
+    build_piece_prompt(&Mode::prompt(), "", Formatting::Smart)
+        .unwrap()
+        .system
+}
+
 #[test]
 fn a_rule_writes_a_dictation_to_a_terminal_in_the_prompt_style_and_history_records_it() {
     let rig = rig_in_front_of(
@@ -5395,12 +5861,11 @@ fn a_rule_writes_a_dictation_to_a_terminal_in_the_prompt_style_and_history_recor
         !primed.is_empty()
             && primed
                 .iter()
-                .all(|r| r.system_prompt.contains("Mode: Prompt")),
+                .all(|r| r.system_prompt == prompt_instructions()),
         "the model was primed for another mode"
     );
     let asked = rig.llm.seen_system_prompts.lock().unwrap().clone();
-    assert_eq!(asked.len(), 1);
-    assert!(asked[0].contains("Mode: Prompt"));
+    assert_eq!(asked, [prompt_instructions()]);
     let history = rig.engine.history().unwrap();
     assert_eq!(history[0].mode, ModeId::prompt());
     assert_eq!(history[0].style, applied(Style::Prompt, "terminals"));
@@ -5469,7 +5934,7 @@ fn the_rewrite_ahead_of_release_is_written_in_the_style_a_rule_chose() {
     }
     let ahead = rig.llm.seen_system_prompts.lock().unwrap().clone();
     assert_eq!(ahead.len(), 1, "no rewrite ran while the key was held");
-    assert!(ahead[0].contains("Mode: Prompt"), "{}", ahead[0]);
+    assert_eq!(ahead[0], prompt_instructions());
 
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
     assert!(wait_count(&rig, 1, |e| matches!(
@@ -5552,7 +6017,6 @@ fn with_app_styles_off_the_selected_mode_applies_and_no_style_event_is_sent() {
 
     assert!(style_choices(&rig).is_empty());
     assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
-    assert_eq!(rig.llm.warm_count.load(Ordering::SeqCst), 0);
     assert_eq!(
         rig.injector.pasted.lock().unwrap().as_slice(),
         ["Can you send the report"]
@@ -5905,9 +6369,9 @@ fn a_prompt_rewrite_wrong_in_one_sentence_is_used_for_the_others() {
     assert!(run.used_llm);
     assert_eq!(
         run.fallback_reason.as_deref(),
-        Some("model output rejected (ChangedNumbers)")
+        Some("model output rejected (DroppedContent)")
     );
     let log = rig.log();
-    assert!(log.contains("reason=partly_changed_numbers"), "{log}");
+    assert!(log.contains("reason=partly_dropped_content"), "{log}");
     assert_eq!(kept.outcome, RewriteOutcome::PartlyUsed);
 }

@@ -1,3 +1,5 @@
+use crate::windows::cursor;
+use crate::windows::cursor_logic::CURSOR_BUDGET;
 use crate::windows::front_app_logic::{
     ChildWindowCandidate, FileDescriptionCache, build_app_context, file_description_subblocks,
     is_application_frame_host, is_win32_password_edit, parse_translation_table,
@@ -43,7 +45,28 @@ fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/// `front_app_current`, and the character right before the cursor in the focused field.
+pub fn front_app_current_and_char_before_cursor() -> Result<(Option<AppContext>, Option<char>)> {
+    let app = front_app_current()?;
+    let before = app
+        .as_ref()
+        .filter(|app| !app.is_secure_field)
+        .and_then(|_| cursor::char_before_cursor(CURSOR_BUDGET));
+    Ok((app, before))
+}
+
+/// The thread and the process of the window in front.
+pub(crate) fn foreground_thread_and_pid() -> Option<(u32, u32)> {
+    let mut pid = 0u32;
+    // SAFETY: Passive queries; a null or stale window gives 0. `pid` is valid writable storage.
+    let thread_id = unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut pid) };
+    (pid != 0).then_some((thread_id, pid))
+}
+
 pub fn front_app_current() -> Result<Option<AppContext>> {
+    // The engine looks once while the first dictation is spoken. The field is read after it.
+    cursor::warm();
+
     // SAFETY: Passive query for the current foreground window.
     let hwnd = unsafe { GetForegroundWindow() };
     if hwnd.is_null() {
@@ -163,32 +186,50 @@ fn app_of_window(hwnd: HWND, pid: u32) -> Option<WindowApp> {
 }
 
 fn is_focused_control_password(thread_id: u32) -> bool {
-    if thread_id == 0 {
-        return false;
+    FocusedControl::of_thread(thread_id)
+        .is_some_and(|control| is_win32_password_edit(&control.class_name, control.style))
+}
+
+/// The window with the keyboard focus. Many apps draw their fields themselves, and this is then
+/// the window around them.
+pub(crate) struct FocusedControl {
+    pub(crate) hwnd: HWND,
+    pub(crate) class_name: String,
+    pub(crate) style: u32,
+}
+
+impl FocusedControl {
+    pub(crate) fn of_thread(thread_id: u32) -> Option<Self> {
+        // With 0 Windows would answer for whichever thread is in front.
+        if thread_id == 0 {
+            return None;
+        }
+        // SAFETY: `GUITHREADINFO` is a plain Win32 POD struct; `cbSize` must be initialized before call.
+        let mut info: GUITHREADINFO = unsafe { zeroed() };
+        info.cbSize = size_of::<GUITHREADINFO>() as u32;
+        // SAFETY: Passive read-only query of GUI thread focus without attaching threads or COM.
+        if unsafe { GetGUIThreadInfo(thread_id, &mut info) } == 0 || info.hwndFocus.is_null() {
+            return None;
+        }
+        let mut class_buf = [0u16; 128];
+        // SAFETY: `class_buf` has `class_buf.len()` writable UTF-16 elements.
+        let class_len = unsafe {
+            GetClassNameW(
+                info.hwndFocus,
+                class_buf.as_mut_ptr(),
+                class_buf.len() as i32,
+            )
+        };
+        if class_len <= 0 {
+            return None;
+        }
+        Some(Self {
+            hwnd: info.hwndFocus,
+            class_name: String::from_utf16_lossy(&class_buf[..class_len as usize]),
+            // SAFETY: Passive read of control window style bits.
+            style: unsafe { GetWindowLongW(info.hwndFocus, GWL_STYLE) } as u32,
+        })
     }
-    // SAFETY: `GUITHREADINFO` is a plain Win32 POD struct; `cbSize` must be initialized before call.
-    let mut info: GUITHREADINFO = unsafe { zeroed() };
-    info.cbSize = size_of::<GUITHREADINFO>() as u32;
-    // SAFETY: Passive read-only query of GUI thread focus without attaching threads or COM.
-    if unsafe { GetGUIThreadInfo(thread_id, &mut info) } == 0 || info.hwndFocus.is_null() {
-        return false;
-    }
-    let mut class_buf = [0u16; 128];
-    // SAFETY: `class_buf` has `class_buf.len()` writable UTF-16 elements.
-    let class_len = unsafe {
-        GetClassNameW(
-            info.hwndFocus,
-            class_buf.as_mut_ptr(),
-            class_buf.len() as i32,
-        )
-    };
-    if class_len <= 0 {
-        return false;
-    }
-    let class_name = String::from_utf16_lossy(&class_buf[..class_len as usize]);
-    // SAFETY: Passive read of control window style bits.
-    let style = unsafe { GetWindowLongW(info.hwndFocus, GWL_STYLE) } as u32;
-    is_win32_password_edit(&class_name, style)
 }
 
 fn cached_file_description(exe_path: &str) -> Option<String> {

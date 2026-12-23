@@ -2,7 +2,8 @@
 
 import CoreGraphics
 
-enum Tokens {
+/// Not the main actor’s: SwiftUI also draws on a thread of its own.
+nonisolated enum Tokens {
     struct ColorPair: Sendable {
         let light: Int
         let dark: Int
@@ -48,6 +49,7 @@ enum Tokens {
         static let barText = ColorPair(light: 0xF4F5F6, dark: 0xF4F5F6)
         static let barMuted = ColorPair(light: 0xA5A8AE, dark: 0xA5A8AE)
         static let barControl = ColorPair(light: 0x323438, dark: 0x323438)
+        static let barControlHover = ColorPair(light: 0x43464D, dark: 0x43464D)
         static let barRecording = ColorPair(light: 0xFF5A52, dark: 0xFF5A52)
         static let barSuccess = ColorPair(light: 0x6CC892, dark: 0x6CC892)
         static let barShadow = ColorPair(light: 0x000000, dark: 0x000000)
@@ -55,9 +57,8 @@ enum Tokens {
         static let key = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.8, darkAlpha: 0.164)
         static let keyPressed = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 1, darkAlpha: 0.34)
         static let restControl = ColorPair(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.07, darkAlpha: 0.13)
-        static let liveControl = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.13, darkAlpha: 0.13)
-        static let liveQuiet = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.72, darkAlpha: 0.72)
-        static let cardButton = ColorPair(light: 0xF1F2F4, dark: 0x34373D)
+        static let swipeDelete = ColorPair(light: 0xB3261E, dark: 0xB3261E, lightAlpha: 1, darkAlpha: 1)
+        static let swipeCopy = ColorPair(light: 0x62666E, dark: 0x62666E, lightAlpha: 1, darkAlpha: 1)
     }
 
     enum Space {
@@ -82,7 +83,6 @@ enum Tokens {
 
     enum Radius {
         static let card: CGFloat = 12
-        static let signal: CGFloat = 2
         static let badge: CGFloat = 5
         static let control: CGFloat = 8
         static let row: CGFloat = 8
@@ -96,9 +96,9 @@ enum Tokens {
     }
 
     enum Wave {
-        static let waveformRadius: CGFloat = 2
         static let waveformMin: CGFloat = 4
         static let waveformMax: CGFloat = 30
+        static let waveformWordsCount: CGFloat = 5
         static let waveformStep: CGFloat = 6
         static let waveformStrokeMac: CGFloat = 3
         static let waveformStrokeWindows: CGFloat = 3
@@ -124,27 +124,69 @@ enum Tokens {
         static let cardRadius: CGFloat = 26
         static let appBar: CGFloat = 62
         static let appMargin: CGFloat = 21
+        static let appBarControl: CGFloat = 50
+        static let touch: CGFloat = 44
         static let stopGlyph: CGFloat = 14
         static let stopGlyphRadius: CGFloat = 4
+        static let recordingDot: CGFloat = 8
+        static let barCross: CGFloat = 15
+        static let settledWave: CGFloat = 105
+        static let readableWidth: CGFloat = 600
+        static let appBarWidth: CGFloat = 440
+        static let appBarSymbol: CGFloat = 28
+        static let setupRow: CGFloat = 52
+        static let barLandscape: CGFloat = 36
+        static let barControlLandscape: CGFloat = 30
+        static let barTallLandscape: CGFloat = 60
+        static let barText: CGFloat = 17
+        static let barTextFull: CGFloat = 16
+        static let barTextLandscape: CGFloat = 15
+        static let barQuietText: CGFloat = 15
+        static let barQuietTextLandscape: CGFloat = 14
+        static let barSmallText: CGFloat = 13
+        static let barChevron: CGFloat = 11
+        static let barLead: CGFloat = 16
+        static let barLeadFull: CGFloat = 14
+        static let waveFull: CGFloat = 28
+        static let waveLandscape: CGFloat = 22
+        static let dictateCompact: CGFloat = 124
+        static let dictateFull: CGFloat = 112
+        static let dictateLandscape: CGFloat = 104
+        static let dictateNarrow: CGFloat = 56
+        static let undoCompact: CGFloat = 98
+        static let undoFull: CGFloat = 90
+        static let restoreCompact: CGFloat = 112
+        static let restoreFull: CGFloat = 102
+        static let suggestion: CGFloat = 68
+        static let suggestionMode: CGFloat = 110
+        static let keyboardWidth: CGFloat = 620
+        static let keyRadiusLandscape: CGFloat = 6
+        static let trail: CGFloat = 7
+        static let trailTip: CGFloat = 18
+        static let trailLength: CGFloat = 420
+        static let glanceMark: CGFloat = 16
+        static let glanceClock: CGFloat = 40
+        static let glanceCancel: CGFloat = 112
+        static let glanceLine: CGFloat = 22
     }
 
     enum Seconds {
-        static let flood: Double = 0.38
-        static let morphOpen: Double = 0.3
-        static let morphClose: Double = 0.28
-        static let drain: Double = 0.24
-        static let split: Double = 0.4
-        static let size: Double = 0.42
-        static let confirmation: Double = 1.5
+        static let change: Double = 0.18
+        static let pointer: Double = 0.12
+        static let processingDelay: Double = 0.15
+        static let confirmation: Double = 0.9
+        static let grow: Double = 0.3
         static let undo: Double = 8
         static let holdThreshold: Double = 0.25
         static let slowStart: Double = 0.5
         static let noSpeech: Double = 8
         static let reduced: Double = 0.14
+        static let undoSpoken: Double = 20
     }
 
     enum Motion {
         static let pressedScale: Double = 0.97
+        static let disabledOpacity: Double = 0.46
         static let curveC1X: Double = 0.22
         static let curveC1Y: Double = 0.7
         static let curveC2X: Double = 0.26
@@ -153,7 +195,8 @@ enum Tokens {
         static let pointerC1Y: Double = 1
         static let pointerC2X: Double = 0.32
         static let pointerC2Y: Double = 1
-        static let disabledOpacity: Double = 0.46
         static let scrimOpacity: Double = 0.32
+        static let pressedOpacity: Double = 0.82
+        static let trailOpacity: Double = 0.15
     }
 }

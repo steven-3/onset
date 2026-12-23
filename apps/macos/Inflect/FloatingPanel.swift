@@ -38,14 +38,8 @@ final class FloatingPanel: NSPanel {
             contentView = view
         }
         let target: CGRect
-        if let pill = view as? PillView {
-            let layout = ScreenLayout(display)
-            target = layout.recordingFrame(avoiding: menuFrame)
-            if let notch = layout.notch, notch.minY == target.maxY {
-                pill.attachmentWidth = notch.width
-            } else {
-                pill.attachmentWidth = 0
-            }
+        if view is PillView {
+            target = ScreenLayout(display).recordingFrame(avoiding: menuFrame)
         } else {
             target = NSRect(x: round(frame.midX - size.width / 2), y: frame.minY + Space.large,
                             width: size.width, height: size.height)

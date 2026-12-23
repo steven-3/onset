@@ -1949,14 +1949,14 @@ pub struct FfiSharedCopy {
     pub history_empty_copy: String,
     pub language_model_offer: String,
     pub language_model_needed: String,
-    pub language_model_not_installed: String,
-    pub language_model_installed: String,
     pub language_model_without: String,
-    pub language_model_about: String,
     pub language_model_keeps_text: String,
-    pub update_check: String,
+    pub models_speech: String,
+    pub models_rewriting: String,
+    pub models_services: String,
     pub update_restart: String,
     pub update_open_releases: String,
+    pub update_dictation_unsaved: String,
 }
 
 /// What the updater is doing, for the one line the app shows about it.

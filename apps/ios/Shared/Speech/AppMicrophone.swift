@@ -196,8 +196,8 @@ private nonisolated final class Outlet: Sendable {
     func send(_ samples: Samples) {
         sound.withLock { sound in
             guard let sound else { return }
-            for start in stride(from: 0, to: samples.count, by: 800) {
-                sound.yield(Samples(samples[start..<min(start + 800, samples.count)]))
+            for start in stride(from: 0, to: samples.count, by: ReadyMicrophone.piece) {
+                sound.yield(Samples(samples[start..<min(start + ReadyMicrophone.piece, samples.count)]))
             }
         }
     }

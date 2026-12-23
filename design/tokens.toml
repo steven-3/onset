@@ -53,6 +53,7 @@ bar_edge = { light = 0x3A3B3E, dark = 0x3A3B3E }
 bar_text = { light = 0xF4F5F6, dark = 0xF4F5F6 }    # the waveform too
 bar_muted = { light = 0xA5A8AE, dark = 0xA5A8AE }
 bar_control = { light = 0x323438, dark = 0x323438 }
+bar_control_hover = { light = 0x43464D, dark = 0x43464D }
 bar_recording = { light = 0xFF5A52, dark = 0xFF5A52 }
 bar_success = { light = 0x6CC892, dark = 0x6CC892 }
 bar_shadow = { light = 0x000000, dark = 0x000000 }
@@ -84,7 +85,6 @@ card = 14.0             # above and below a row of a card
 
 [radius]
 card = 12.0
-signal = 2.0
 badge = 5.0
 control = 8.0
 row = 8.0
@@ -138,6 +138,7 @@ notice = 4000
 
 [motion]
 pressed_scale = 0.97
+disabled_opacity = 0.46
 curve_c1_x = 0.22
 curve_c1_y = 0.7
 curve_c2_x = 0.26
@@ -146,13 +147,14 @@ pointer_c1_x = 0.23
 pointer_c1_y = 1.0
 pointer_c2_x = 0.32
 pointer_c2_y = 1.0
-disabled_opacity = 0.46
 scrim_opacity = 0.32    # black over the page behind a sheet
+pressed_opacity = 0.82   # in place of the scale, with Reduce Motion
+trail_opacity = 0.15     # of the far end of a swipe
 
 [bar]
-waveform_radius = 2.0
 waveform_min = 4.0
 waveform_max = 30.0
+waveform_words_count = 5.0 # bars beside live words
 width = 544.0
 height = 64.0
 compact_width = 352.0
@@ -163,7 +165,6 @@ windows_pad = 24.0      # around the bar, for its shadow
 control = 32.0
 stop_glyph = 12.0
 stop_glyph_radius = 2.0
-label_inset = 48.0
 recovery_width = 126.0
 waveform_step = 6.0
 waveform_stroke_mac = 3.0
@@ -183,6 +184,7 @@ shadow_alpha = 0.32
 page_margin = 36.0
 nav_row = 34.0
 app_icon = 32.0
+app_icon_small = 24.0   # in the menu bar popover
 setting_row = 50.0
 setting_row_help = 62.0
 status_item = 32.0
@@ -191,15 +193,12 @@ window_height = 700.0
 setup_width = 680.0
 setup_height = 564.0
 rail = 212.0
-compact_rail = 60.0
 page_width = 752.0
 popover = 376.0
 correction = 414.0
 control = 30.0
 field = 34.0
 target = 28.0
-primary = 34.0
-key = 72.0
 key_height = 24.0
 badge = 22.0
 dot = 7.0
@@ -213,7 +212,9 @@ progress = 5.0
 icon = 16.0
 window_min_width = 760.0
 window_min_height = 480.0
-sheet = 480.0           # every sheet
+compact_rail_mac = 96.0 # as wide as the Mac window buttons need
+sheet = 480.0           # every sheet, and the column of setup
+sheet_list = 400.0      # the tallest a list in a sheet gets before it scrolls
 text_area = 112.0       # a field of several lines
 
 # iPhone app and keyboard, in points at a 402 wide screen. `*_alpha` is the opacity over what iOS draws.
@@ -221,9 +222,9 @@ text_area = 112.0       # a field of several lines
 key          = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 0.80, dark_alpha = 0.164 } # (measure)
 key_pressed  = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 1.00, dark_alpha = 0.34 }
 rest_control = { light = 0x000000, dark = 0xFFFFFF, light_alpha = 0.07, dark_alpha = 0.13 }  # plain buttons in a resting bar
-live_control = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 0.13, dark_alpha = 0.13 }  # X on the listening bar
-live_quiet   = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 0.72, dark_alpha = 0.72 }  # mode name on the listening bar
-card_button  = { light = 0xF1F2F4, dark = 0x34373D }
+# Behind the white symbol of a swipe action.
+swipe_delete = { light = 0xB3261E, dark = 0xB3261E, light_alpha = 1.00, dark_alpha = 1.00 }
+swipe_copy   = { light = 0x62666E, dark = 0x62666E, light_alpha = 1.00, dark_alpha = 1.00 }
 
 [ios]
 key_width = 32.8        # at 402 wide; formula in section 3
@@ -243,19 +244,56 @@ undo_gap = 8.0
 card_radius = 26.0
 app_bar = 62.0
 app_margin = 21.0
+app_bar_control = 50.0
+touch = 44.0            # the least a finger needs
 stop_glyph = 14.0
 stop_glyph_radius = 4.0
+recording_dot = 8.0
+bar_cross = 15.0        # like the stop glyph, in a button of 40
+settled_wave = 105.0    # the waveform beside "Cleaning up"
+readable_width = 600.0  # cards and text on a wide screen
+app_bar_width = 440.0   # as wide as the waveform has sound to show
+app_bar_symbol = 28.0   # the microphone in the round Dictate button
+setup_row = 52.0        # a row of a card that is not in a list
+bar_landscape = 36.0    # high, and X and Stop beside two lines of words there
+bar_control_landscape = 30.0
+bar_tall_landscape = 60.0
+bar_text = 17.0         # the text of the keyboard bar, which grows by steps of its own
+bar_text_full = 16.0
+bar_text_landscape = 15.0
+bar_quiet_text = 15.0
+bar_quiet_text_landscape = 14.0
+bar_small_text = 13.0
+bar_chevron = 11.0
+bar_lead = 16.0         # from the round end to text
+bar_lead_full = 14.0
+wave_full = 28.0        # the tallest bar where the keyboard bar is lower than 48
+wave_landscape = 22.0
+dictate_compact = 124.0
+dictate_full = 112.0
+dictate_landscape = 104.0
+dictate_narrow = 56.0   # the microphone alone
+undo_compact = 98.0
+undo_full = 90.0
+restore_compact = 112.0
+restore_full = 102.0
+suggestion = 68.0       # the least a suggested word gets
+suggestion_mode = 110.0 # the most a mode name gets beside them
+keyboard_width = 620.0  # on an iPad
+key_radius_landscape = 6.0
+trail = 7.0             # the line behind a swiping finger
+trail_tip = 18.0
+trail_length = 420.0    # it fades over this much of the way
+glance_mark = 16.0      # the logo in the closed Island
+glance_clock = 40.0
+glance_cancel = 112.0
+glance_line = 22.0      # two lines of words on the Lock Screen
 
 [ios_duration_ms]
-flood = 380
-morph_open = 300
-morph_close = 280
-drain = 240
-split = 400
-size = 420
-confirmation = 1500
+grow = 300              # a change of size: the button that becomes the bar, the keyboard
 undo = 8000
 hold_threshold = 250
 slow_start = 500
 no_speech = 8000
 reduced = 140
+undo_spoken = 20000      # with VoiceOver, which needs its time

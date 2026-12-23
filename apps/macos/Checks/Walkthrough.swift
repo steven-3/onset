@@ -22,22 +22,14 @@ extension Application {
         guard value else { throw Failure(detail: message) }
         say("PASS \(message)")
     }
+    private static func elements(_ view: NSObject) -> [NSObject] {
+        guard view.responds(to: NSSelectorFromString("accessibilityChildren")),
+              let children = view.value(forKey: "accessibilityChildren") as? [NSObject] else { return [] }
+        return children + children.flatMap { elements($0) }
+    }
     func press(_ label: String) async throws {
         guard let root = window?.attachedSheet ?? window ?? popover?.contentViewController?.view.window,
               let host = root.contentView else { throw Failure(detail: "Missing window for " + label) }
-        let points: [String: CGPoint] = [
-            "History": CGPoint(x: 80, y: 140),
-            "Modes": CGPoint(x: 80, y: 178), "Vocabulary": CGPoint(x: 80, y: 216),
-            "Models": CGPoint(x: 80, y: 292), "Providers": CGPoint(x: 80, y: 330),
-            "Settings": CGPoint(x: 80, y: 552), "Record shortcut": CGPoint(x: window?.title == "Onset" ? 805 : 558, y: window?.title == "Onset" ? 211 : 222),
-            "Cancel": CGPoint(x: 254, y: 288), "Get started": CGPoint(x: 579, y: 520),
-            "Allow microphone": CGPoint(x: 563, y: 243), "Open System Settings": CGPoint(x: 541, y: 318),
-            "Continue": CGPoint(x: 587, y: 521), "Download 528 MB": CGPoint(x: 574, y: 521),
-            "Finish setup": CGPoint(x: 583, y: 521), "Try again": CGPoint(x: 588, y: 521),
-            "Add word": CGPoint(x: 578, y: 423), "Preferred spelling": CGPoint(x: 128, y: 114),
-            "Heard as": CGPoint(x: 128, y: 194), "Save word": CGPoint(x: host.bounds.width - 66, y: host.bounds.height - 40),
-            "Save shortcut": CGPoint(x: 361, y: 288)
-        ]
         let bounds = host.bounds
         let audit = URL(filePath: ".audit", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: audit, withIntermediateDirectories: true)
@@ -46,23 +38,18 @@ extension Application {
             try rep.representation(using: .png, properties: [:])?.write(to: URL(filePath: ".audit/real-" + label + ".png"))
         }
         print("Press", label)
-        let point: CGPoint
-        if window == nil {
-            // Query our own window off the main thread so SwiftUI populates its accessibility tree.
-            await Task.detached {
-                var windows: CFTypeRef?
-                _ = AXUIElementCopyAttributeValue(AXUIElementCreateApplication(getpid()), kAXWindowsAttribute as CFString, &windows)
-            }.value
-            let nodes = popover?.contentViewController?.view.accessibilityChildren() as? [NSObject]
-            guard let button = nodes?.first(where: { $0.value(forKey: "accessibilityLabel") as? String == label }),
-                  let frame = button.value(forKey: "accessibilityFrame") as? CGRect, !frame.isEmpty else {
-                throw Failure(detail: "Missing menu button " + label)
-            }
-            point = root.convertPoint(fromScreen: CGPoint(x: frame.midX, y: frame.midY))
-        } else {
-            guard let target = points[label] else { throw Failure(detail: label) }
-            point = host.convert(NSPoint(x: target.x, y: host.isFlipped ? target.y : bounds.height - target.y), to: nil)
+        // Query our own window off the main thread so SwiftUI populates its accessibility tree.
+        await Task.detached {
+            var windows: CFTypeRef?
+            _ = AXUIElementCopyAttributeValue(AXUIElementCreateApplication(getpid()), kAXWindowsAttribute as CFString, &windows)
+        }.value
+        let controls: Set<String> = ["AXButton", "AXTextField", "AXCheckBox", "AXMenuButton", "AXRadioButton"]
+        guard let control = Self.elements(host).first(where: {
+            $0.value(forKey: "accessibilityLabel") as? String == label && controls.contains($0.value(forKey: "accessibilityRole") as? String ?? "")
+        }), let frame = control.value(forKey: "accessibilityFrame") as? CGRect, !frame.isEmpty else {
+            throw Failure(detail: "Missing control " + label)
         }
+        let point = root.convertPoint(fromScreen: CGPoint(x: frame.midX, y: frame.midY))
 
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
@@ -77,7 +64,7 @@ extension Application {
         if window != nil {
             try await press("Get started")
             try await press("Allow microphone")
-            try await press("Open System Settings")
+            try await press("Open Accessibility in System Settings")
             try await press("Continue")
             try await press("Download 528 MB")
             try await Task.sleep(for: .seconds(5))
@@ -110,14 +97,16 @@ extension Application {
         if CommandLine.arguments.contains("--keyboard") {
             try await press("Casual")
             try check(store.currentMode == "Casual" && popover?.isShown == true, "mode button leaves the popover open")
+            store.error = "The disk is full."
             try send(.keyDown, key: "\u{1b}", code: 53, flags: [])
             try await Task.sleep(for: .milliseconds(350))
             try check(popover == nil && window == nil, "Escape closes the popover")
+            try check(store.error == nil, "an error shown in the popover ends with it")
             try client.connection.perform(.showMenu)
             try await Task.sleep(for: .milliseconds(550))
             try send(.keyDown, key: "\r", code: 36, flags: [])
         } else {
-            try await press("History")
+            try await press("Open Onset")
         }
         try await Task.sleep(for: .milliseconds(700))
         guard let owner = NSRunningApplication(processIdentifier: getppid()) else { throw Failure(detail: "Missing owner") }

@@ -33,13 +33,22 @@ final class Take {
     /// The field has shown our words. Empty after that, somebody took them out.
     private(set) var wasSeen = false
 
+    /// Spoken into a password or the like. No file and no other field gets these words.
+    let isPrivate: Bool
     private let history: Dictations?
+    /// Where the words wait while History is off.
+    private let drafts: Drafts?
+    private var draftEnds: Task<Void, Never>?
     private var entry: Dictation
     private var savedAt: TimeInterval?
 
-    init(session: any Dictating, field: any HostField, allowsLive: Bool, history: Dictations?) {
+    init(
+        session: any Dictating, field: any HostField, allowsLive: Bool, history: Dictations?, drafts: Drafts? = nil
+    ) {
         self.session = session
-        self.history = field.isPrivate ? nil : history
+        isPrivate = field.isPrivate
+        self.history = isPrivate ? nil : history
+        self.drafts = isPrivate ? nil : drafts
         fieldID = field.fieldID
         live = LiveField(field: field, allowsLive: allowsLive && field.takesLiveWords)
         entry = Dictation(heard: "", text: "", mode: "", seconds: 0, origin: .keyboard, delivered: false)
@@ -55,23 +64,31 @@ final class Take {
         entry.text = text
         entry.mode = mode
         entry.seconds = session.seconds > 0 ? session.seconds : entry.seconds
-        // Without History the words still wait in the bar and under Insert last.
+        store()
+    }
+
+    private func store() {
         try? history?.save(entry)
+        draftEnds?.cancel()
+        if entry.delivered { drafts?.remove(entry.id) } else { draftEnds = drafts?.save(entry.text, id: entry.id) }
     }
 
     /// While the user talks: iOS may end a keyboard at any moment, and then this is what remains.
-    func saveDraft(mode: String, at now: TimeInterval) {
-        if let savedAt, now - savedAt < 2 { return }
+    /// Returns when to come again, if it is too soon for these words.
+    func saveDraft(mode: String, at now: TimeInterval) -> TimeInterval? {
+        if let savedAt, now < savedAt + 2 { return savedAt + 2 }
         savedAt = now
         save(text: words, mode: mode)
+        return nil
     }
 
+    var id: UUID { entry.id }
     var isDelivered: Bool { entry.delivered }
 
     func markDelivered(_ isDelivered: Bool = true) {
         guard isDelivered != entry.delivered else { return }
         entry.delivered = isDelivered
-        try? history?.save(entry)
+        store()
     }
 
     /// Whether the field shows our words right before the cursor, as far as it shows anything.
@@ -111,11 +128,14 @@ final class Take {
     }
 }
 
-/// Words whose keyboard went away before they were delivered. A new keyboard in the same process
-/// offers them again. Any later one finds them in History.
+/// Words that a new keyboard in the same process offers again. Any later one finds them in History,
+/// or for a minute in `Drafts`.
 final class Leftovers {
     static let shared = Leftovers()
-    var take: Take?
+    /// Its keyboard went away before the words were delivered. For the field they were spoken into.
+    var take: Take? { didSet { if let take { unplaced = take } } }
+    /// For any field, under Insert last.
+    var unplaced: Take?
 }
 
 extension Dictations {

@@ -1,3 +1,4 @@
+import InflectCore
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -13,6 +14,9 @@ extension ModelSpec {
         return "\(languages.count) languages"
     }
     var details: String { [size, language, license].filter { !$0.isEmpty }.joined(separator: " · ") }
+    var facts: String { [language, size].filter { !$0.isEmpty }.joined(separator: ", ") }
+    /// What it is good at, then its size.
+    var about: String { [description, facts].compactMap { $0 }.joined(separator: " ") }
 }
 
 extension DownloadProgress {
@@ -38,147 +42,126 @@ struct ModelsPage: View {
     @State private var importing = false
 
     var body: some View {
-        @Bindable var store = store
         VStack(alignment: .leading, spacing: 0) {
-            PageHeader(title: "Models") {
+            PageHeader("Models") {
                 if !store.engine.isDemo {
-                    Button("Import…") { importing = true }.buttonStyle(ActionButton())
+                    Button("Import…") { importing = true }
                 }
-                Button("Add from Hugging Face", systemImage: "plus") { adding = true }.buttonStyle(ActionButton())
+                Button("Add from Hugging Face", systemImage: "plus") { adding = true }
             }
-            HStack {
-                ModelPicker(kind: $store.modelKind)
-                Spacer()
-                Image(systemName: "internaldrive").muted().accessibilityHidden(true)
-                Text("\(ModelSpec.format(store.diskBytes)) installed").font(Type.small).muted()
-            }.padding(.vertical, Space.section)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    if store.modelKind == .speech { speech } else { language }
-                    HStack {
-                        if store.modelKind == .llm {
-                            Button("Configure other providers", systemImage: "arrow.up.right") { store.section = .providers }.link()
+            ScrollViewReader { reader in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Space.section) {
+                        speech.id(ModelKind.speech)
+                        rewriting.id(ModelKind.llm)
+                        ConnectedServices()
+                        if store.diskBytes > 0 {
+                            HStack {
+                                Text("\(ModelSpec.format(store.diskBytes)) on this Mac").muted()
+                                Spacer()
+                                Button("Manage storage") { storage = true }
+                            }
                         }
-                        Spacer()
-                        Button("Manage storage", systemImage: "internaldrive") { storage = true }.buttonStyle(QuietButton())
-                    }.padding(.vertical, Space.row)
-                }
-            }.scrollerInMargin()
+                    }.padding(.top, Space.inset).padding(.bottom, Space.section)
+                }.scrollerInMargin()
+                    .task(id: store.modelKind) {
+                        guard let kind = store.modelKind else { return }
+                        // The groups have no place yet when the page has only just appeared.
+                        try? await Task.sleep(for: .milliseconds(50))
+                        reader.scrollTo(kind, anchor: .top)
+                        store.modelKind = nil
+                    }
+            }
         }
         .motion(store.catalog.map(\.id))
         .motion(store.installed.map(\.spec.id))
         .motion(store.activeModel?.id)
-        .motion(store.modelKind)
+        .motion(store.languageModel?.id)
         .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "gguf") ?? .data]) { result in
             Task {
                 do {
                     let file = try result.get()
-                    store.modelKind = try await store.engine.importModel(file.path)
+                    let kind = try await store.engine.importModel(file.path)
                     store.reload()
+                    store.modelKind = kind
                 } catch { store.error = error.userMessage }
             }
         }
-        .sheet(isPresented: $adding) { AddModel(kind: store.modelKind) }
+        .sheet(isPresented: $adding) { AddModel() }
         .sheet(isPresented: $storage) { StorageManager() }
     }
 
-    @ViewBuilder private var speech: some View {
-        if let model = store.activeModel {
-            HStack(spacing: Space.gap) {
-                VStack(alignment: .leading, spacing: Space.small) {
-                    Text("Active on this Mac").captionLabel()
-                    Text(model.name).font(Type.section).tracking(-TypeSize.section * 0.03)
-                        .lineLimit(2).truncationMode(.tail).help(model.name)
-                    Text([model.language, model.license].filter { !$0.isEmpty }.joined(separator: " · "))
-                        .foregroundStyle(Onset.secondary).oneLine(model.details)
-                }.frame(maxWidth: .infinity, alignment: .leading)
-            }.padding(Space.row).selectionFill(true)
-        } else {
-            Text("Choose a speech model").font(Type.section).padding(.vertical, Space.gap)
-        }
-        let available = store.catalog.filter { $0.kind == .speech && $0.id != store.activeModel?.id }
-        if !available.isEmpty {
-            HStack(spacing: 0) {
-                Text("Available models").frame(maxWidth: .infinity, alignment: .leading)
-                Text("Download size").frame(width: WorkspaceSize.modelSize, alignment: .trailing)
-                Spacer().frame(width: WorkspaceSize.modelAction)
-            }.captionLabel().padding(.top, Space.section).padding(.bottom, Space.gap)
-            Rule()
-        }
-        ForEach(available) { model in
-            HStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: Space.tight) {
-                    Text(model.name).font(Type.entry.weight(.semibold)).lineLimit(2).truncationMode(.tail).help(model.name)
-                    let capability = model.capabilities.vocabularyHints ? "Custom vocabulary" : model.license
-                    let detail = [model.language, capability].filter { !$0.isEmpty }.joined(separator: " · ")
-                    Text(detail).muted().lineLimit(1).help(model.description ?? detail)
-                }.padding(.trailing, Space.gap).frame(maxWidth: .infinity, alignment: .leading)
-                Text(model.size).frame(width: WorkspaceSize.modelSize, alignment: .trailing).muted()
-                ModelDownloadButton(model: model).frame(width: WorkspaceSize.modelAction, alignment: .trailing)
-            }.padding(.vertical, Space.inset).frame(minHeight: WorkspaceSize.modelHeight)
-            ModelDownloadStatus(model: model).motion(store.progress[model.id] != nil)
-            Rule()
+    private var speech: some View {
+        let installed = store.installed.contains { $0.spec.kind == .speech }
+        return CardGroup(CoreCopy.modelsSpeech, about: modelsSpeechAbout(installed: installed, inUse: store.activeModel != nil)) {
+            rows(.speech, recommend: !installed)
         }
     }
 
-    @ViewBuilder private var language: some View {
-        HStack(spacing: EditorSize.inset) {
-            Image(systemName: "sparkles").accessibilityHidden(true).font(.title).foregroundStyle(Onset.secondary)
-                .frame(width: Space.block, height: Space.block)
-            VStack(alignment: .leading, spacing: Space.unit) {
-                Text("Built-in language model").font(.system(size: TypeSize.entry, weight: .semibold))
-                Text("Free · Rewrites text locally · No API key").muted()
+    private var rewriting: some View {
+        CardGroup(CoreCopy.modelsRewriting, about: modelsRewritingAbout(installed: store.languageModel != nil)) {
+            rows(.llm, recommend: store.languageModel == nil)
+            if store.languageModel != nil {
+                Rule()
+                ConnectionTest(service: "local", title: "Test the model", idle: "Checks that it loads and answers.")
             }
-            Spacer()
-        }.padding(.horizontal, Space.menu).frame(height: EditorSize.modelInfo).card()
-        ForEach(store.catalog.filter { $0.kind == .llm }) { model in
-            HStack {
-                VStack(alignment: .leading, spacing: Space.unit) {
-                    Text(model.name).fontWeight(.medium).lineLimit(2).truncationMode(.tail).help(model.name)
-                    Text(model.description ?? model.details).lineLimit(1).muted().help(model.description ?? model.details)
-                }
-                Spacer()
-                Text(model.size).font(Type.small).muted().fixedSize()
-                ModelDownloadButton(model: model).fixedSize()
-            }.padding(.vertical, Space.inset).frame(minHeight: EditorSize.modelRow)
-            ModelDownloadStatus(model: model).motion(store.progress[model.id] != nil)
-            Rule()
         }
-        HStack {
-            Text("Rewriting by mode").sectionTitle(EditorSize.option)
-            Button("Edit modes", systemImage: "pencil") { store.section = .modes }.link()
-        }.padding(.top, Space.row)
-        Rule()
-        ForEach(store.settings.modes) { mode in
-            HStack {
-                Text(mode.name).font(.system(size: TypeSize.label, weight: .medium)).lineLimit(2).help(mode.name)
-                Spacer()
-                if mode.kind == .raw { Text("No rewriting").muted() }
-                else {
-                    providerPicker(store, polish: Binding(get: { mode.polish }, set: { value in
-                        var edited = mode
-                        edited.polish = value
-                        store.perform { try $0.updateMode(edited) }
-                    })).accessibilityLabel("Rewrite \(mode.name) with")
-                }
-            }.padding(.vertical, Space.small).frame(minHeight: Space.block)
-            Rule()
+    }
+
+    private func rows(_ kind: ModelKind, recommend: Bool) -> some View {
+        let models = store.catalog.filter { $0.kind == kind }
+        return ForEach(models) { model in
+            if model.id != models.first?.id { Rule() }
+            ModelRow(model: model, recommend: recommend && model.recommended)
         }
     }
 }
 
-/// Starts, cancels or retries the download of `model`, or says that it is installed.
+/// A model, what it is good at, and the one thing to do with it.
+private struct ModelRow: View {
+    @Environment(Store.self) private var store
+    let model: ModelSpec
+    let recommend: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.gap) {
+            HStack(spacing: Space.row) {
+                VStack(alignment: .leading, spacing: Space.unit) {
+                    HStack(spacing: Space.small) {
+                        Text(model.name).font(Type.label).lineLimit(2).help(model.license)
+                        if recommend { Text("Recommended").pill().besideName() }
+                    }
+                    Text(model.about).font(Type.body).muted().lineLimit(2).help(model.about)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                control.fixedSize()
+            }
+            ModelDownloadStatus(model: model).motion(store.progress[model.id] != nil)
+        }.cardRow()
+    }
+
+    @ViewBuilder private var control: some View {
+        let speech = model.kind == .speech
+        if model.id == (speech ? store.activeModel : store.languageModel)?.id {
+            Image(systemName: "checkmark").font(Type.control)
+                .accessibilityLabel("\(model.name) is in use")
+        } else if store.installed.contains(where: { $0.spec.id == model.id }) {
+            Button("Use") {
+                if speech { store.perform { try $0.selectModel(model.id) } } else { store.useLanguageModel(model) }
+            }.accessibilityLabel("Use \(model.name)")
+        } else {
+            ModelDownloadButton(model: model)
+        }
+    }
+}
+
+/// Starts, cancels or retries the download of `model`.
 struct ModelDownloadButton: View {
     @Environment(Store.self) private var store
     let model: ModelSpec
     var title = "Download"
 
     var body: some View {
-        if store.installed.contains(where: { $0.spec.id == model.id }) {
-            if model.kind == .speech {
-                Button("Use") { store.perform { try $0.selectModel(model.id) } }.accessibilityLabel("Use \(model.name)")
-            } else { Text("Installed").pill() }
-        } else if let progress = store.progress[model.id] {
+        if let progress = store.progress[model.id] {
             switch progress.phase {
             case .failed:
                 Button("Try again") { store.perform { try $0.download(model) } }.accessibilityLabel("Retry download of \(model.name)")
@@ -198,7 +181,6 @@ struct ModelDownloadButton: View {
 struct ModelDownloadStatus: View {
     @Environment(Store.self) private var store
     let model: ModelSpec
-    var bottom = Space.row
 
     var body: some View {
         if let value = store.progress[model.id] {
@@ -213,24 +195,17 @@ struct ModelDownloadStatus: View {
                             let total = value.totalBytes.map { " / " + ModelSpec.format($0) } ?? ""
                             Text("\(ModelSpec.format(value.downloadedBytes))\(total)  \(value.percent)")
                         } else { Text(value.activity) }
-                    }.font(Type.small).foregroundStyle(Onset.secondary)
+                    }.monospacedDigit().muted()
                 }
-            }.padding(.bottom, bottom)
+            }.font(Type.body)
         }
-    }
-}
-
-struct ModelPicker: View {
-    @Binding var kind: ModelKind
-    var body: some View {
-        Segments(items: ModelKind.allCases, selection: $kind, label: "Model type").frame(width: WorkspaceSize.library)
     }
 }
 
 struct AddModel: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State var kind: ModelKind
+    @State var kind = ModelKind.speech
     @State var link = ""
     @State var model: ModelSpec?
     @State private var error: String?
@@ -239,60 +214,55 @@ struct AddModel: View {
     @State private var results: [String] = []
     @State private var choice: ModelCandidate?
     var body: some View {
-        VStack(alignment: .leading, spacing: EditorSize.gap) {
-            Text("Add from Hugging Face").font(.system(size: TypeSize.section, weight: .bold))
+        SheetPage("Add from Hugging Face") {
             Text(store.engine.isDemo ? "Paste the link to a public model. Onset will check the files before you download anything." : "Paste a public Hugging Face link or search for a model by name. Choose a GGUF file to check before downloading.")
-                .lineSpacing(Space.bar).muted().fixedSize(horizontal: false, vertical: true)
-            ModelPicker(kind: $kind)
-            TextField("https://huggingface.co/…", text: $link).field().labeled("Model link")
+                .muted().fixedSize(horizontal: false, vertical: true)
+            Segments(items: ModelKind.allCases, selection: $kind, label: "Model type")
+            LineField("Model link", text: $link, example: "https://huggingface.co/…").labeled("Model link")
             if !results.isEmpty {
-                Menu("Choose a public repository") {
+                MenuButton("Choose a public repository", value: "Choose a public repository") {
                     ForEach(results, id: \.self) { repo in
                         Button(repo) { link = "https://huggingface.co/" + repo }
                     }
                 }
             }
             if files.count > 1 {
-                Picker("Model file", selection: $choice) {
-                    Text("Choose a GGUF file").tag(ModelCandidate?.none)
-                    ForEach(files, id: \.filename) { file in
-                        Text("\(file.filename) · \(ModelSpec.format(file.sizeBytes))").tag(Optional(file))
-                    }
+                MenuButton("Model file", value: choice?.filename ?? "Choose a GGUF file") {
+                    Picker("Model file", selection: $choice) {
+                        Text("Choose a GGUF file").tag(ModelCandidate?.none)
+                        ForEach(files, id: \.filename) { file in
+                            Text("\(file.filename) · \(ModelSpec.format(file.sizeBytes))").tag(Optional(file))
+                        }
+                    }.pickerStyle(.inline)
                 }.disabled(checking)
             }
             if let model {
-                HStack(spacing: Space.gap) {
-                    Image(systemName: "cube").accessibilityHidden(true).font(.title2).foregroundStyle(Onset.secondary)
-                    VStack(alignment: .leading, spacing: Space.bar) {
-                        Text(model.name).font(.system(size: TypeSize.label, weight: .semibold))
-                        Text(model.details).muted()
+                Card {
+                    SettingRow(model.name, help: model.details) {
                         if !store.engine.isDemo { Text("\(model.kind.rawValue) model").pill() }
                     }
-                    Spacer()
-                }.padding(Space.gap).card(Radius.row)
+                }
             }
             if let error { Text(error).foregroundStyle(Onset.danger) }
-            HStack {
-                if let url = URL(string: link), url.scheme == "https", url.host == "huggingface.co" {
-                    Link("View model page ↗", destination: url)
-                }
-                Spacer()
-                Button("Cancel") { dismiss() }.buttonStyle(ActionButton()).keyboardShortcut(.cancelAction)
-                Button(checking ? "Checking…" : model != nil ? "Download" : choice != nil ? "Check file" :
-                        link.contains("/") ? "Check model" : "Search") {
-                    if let model {
-                        if store.perform({ try $0.download(model) }) {
-                            store.modelKind = model.kind
-                            dismiss()
-                        }
-                    } else { Task { await resolve() } }
-                }.action().keyboardShortcut(.defaultAction).disabled(link.isEmpty || checking || (files.count > 1 && choice == nil) || store.installed.contains { $0.spec.id == model?.id })
-            }.frame(height: LayoutSize.primary)
+        } buttons: {
+            if let url = URL(string: link), url.scheme == "https", url.host == "huggingface.co" {
+                Link("View model page ↗", destination: url).buttonStyle(.textLink)
+            }
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button(checking ? "Checking…" : model != nil ? "Download" : choice != nil ? "Check file" :
+                    link.contains("/") ? "Check model" : "Search") {
+                if let model {
+                    if store.perform({ try $0.download(model) }) {
+                        store.modelKind = model.kind
+                        dismiss()
+                    }
+                } else { Task { await resolve() } }
+            }.buttonStyle(.main).keyboardShortcut(.defaultAction).disabled(link.isEmpty || checking || (files.count > 1 && choice == nil) || store.installed.contains { $0.spec.id == model?.id })
         }
         .onChange(of: link) { model = nil; error = nil; files = []; choice = nil; results = [] }
         .onChange(of: choice) { model = nil; error = nil }
         .onChange(of: kind) { model = nil; error = nil }
-        .padding(Space.section).frame(width: EditorSize.addModel).background(Onset.canvas)
     }
 
     private func resolve() async {
@@ -337,18 +307,19 @@ struct StorageManager: View {
     @Environment(\.dismiss) private var dismiss
     @State private var deleting: ModelSpec?
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.row) {
-            Text("Manage storage").font(.title2.bold())
+        SheetPage("Manage storage") {
             Text("\(ModelSpec.format(store.diskBytes)) on disk, including partial downloads and linked files.").muted()
             if store.installed.isEmpty {
                 Text("No downloaded models.").muted()
-            } else if store.installed.count <= 8 {
+            } else if store.installed.count <= 6 {
                 installedModels
             } else {
-                ScrollView { installedModels }.scrollerInMargin().frame(height: EditorSize.storageList)
+                ScrollView { installedModels }.scrollerInMargin(Space.menu).frame(height: LayoutSize.sheetList)
             }
-            HStack { Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.defaultAction) }
-        }.padding(Space.section).frame(width: EditorSize.storage)
+        } buttons: {
+            Spacer()
+            Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+        }
         .motion(store.installed.map(\.spec.id))
         .confirmationDialog("Delete \(deleting?.name ?? "model")?", isPresented: Binding(
             get: { deleting != nil }, set: { if !$0 { deleting = nil } }
@@ -358,12 +329,10 @@ struct StorageManager: View {
     }
 
     private var installedModels: some View {
-        VStack(spacing: EditorSize.inset) {
+        Card {
             ForEach(store.installed.map(\.spec)) { model in
-                HStack {
-                    Text(model.name).lineLimit(2).truncationMode(.tail).help(model.name)
-                    Spacer()
-                    Text(model.size).font(Type.small).muted().fixedSize()
+                if model.id != store.installed.first?.spec.id { Rule() }
+                SettingRow(model.name, help: model.size) {
                     Button("Delete…", role: .destructive) { deleting = model }
                         .fixedSize().accessibilityLabel("Delete \(model.name)")
                 }

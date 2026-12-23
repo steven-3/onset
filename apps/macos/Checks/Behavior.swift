@@ -109,7 +109,7 @@ struct Behavior {
 
         let panel = NSPanel(contentRect: CGRect(origin: .zero, size: LayoutSize.window),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        let page = NSHostingView(rootView: SettingsPage(compact: false).onset(store))
+        let page = NSHostingView(rootView: SettingsPage().onset(store))
         panel.contentView = page
         panel.orderFrontRegardless()
         defer { panel.orderOut(nil) }
@@ -127,22 +127,12 @@ struct Behavior {
         guard shown.map(\.name) == ["Casual", "Clean", "Professional", "Prompt"] else {
             throw EngineFailure(message: "Mode bar \(shown.map(\.name))")
         }
-        let font = NSFont.systemFont(ofSize: TypeSize.control, weight: .semibold)
-        let widths = shown.map(MenuLayout.modeWidth)
-        for (index, mode) in shown.enumerated() {
-            let width = NSAttributedString(string: mode.name, attributes: [.font: font]).size().width
-            guard width + 2 * Space.small <= widths[index] else {
-                throw EngineFailure(message: "\(mode.name) is \(width) points wide in a slot of \(widths[index])")
-            }
-        }
-        let gaps = CGFloat(shown.count + 1) * Space.unit
-        let available = LayoutSize.popover - 2 * (Space.menu + Space.unit) - LayoutSize.target - gaps
-        guard widths.reduce(0, +) <= available else {
-            throw EngineFailure(message: "Mode slots exceed the available \(available) points")
-        }
+        // The names never shrink, so the bar is as wide as they need.
+        let needed = NSHostingView(rootView: ModeBar(manage: {}).fixedSize().onset(Store(MockEngineClient()))).fittingSize.width
+        let available = LayoutSize.popover - 2 * Space.row
+        guard needed <= available else { throw EngineFailure(message: "The mode bar needs \(needed) of \(available) points") }
         let pictures = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appending(path: ".build/Checks")
         try FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
-        let menu = MenuPopover(open: { _ in }, setup: {}, demo: {}, correct: {})
         let stores = shown.map { mode in
             let client = MockEngineClient()
             client.settings.mode = mode.id
@@ -151,15 +141,12 @@ struct Behavior {
         try SnapshotRenderer.writePair(to: pictures, name: "menu-modes", size: CGSize(width: LayoutSize.popover, height: 220)) {
             VStack(spacing: Space.gap) {
                 ForEach(stores.indices, id: \.self) { index in
-                    menu.modes(stores[index]).onset(stores[index])
+                    ModeBar(manage: {}).onset(stores[index])
                 }
-            }.padding(.horizontal, Space.menu).frame(maxHeight: .infinity).background(Onset.canvas)
+            }.padding(.horizontal, Space.row).frame(maxHeight: .infinity).background(Onset.canvas)
         }
-        let settings = try RenderFixtures(in: pictures).store(.typical)
-        settings.section = .settings
-        guard settings.settings.appStyles.enabled else { throw EngineFailure(message: "App styles defaulted off") }
-        try SnapshotRenderer.writePair(to: pictures, name: "app-styles", size: CGSize(width: LayoutSize.window.width, height: 1360)) {
-            MainWindow { SettingsPage(compact: false) }.onset(settings)
+        guard try RenderFixtures(in: pictures).store(.typical).settings.appStyles.enabled else {
+            throw EngineFailure(message: "App styles defaulted off")
         }
         print("PASS the mode bar fits Casual, Clean, Professional and Prompt")
     }
@@ -218,7 +205,7 @@ struct Behavior {
             precondition(anchor.minY == 1130 && anchor.midX == x)
         }
         let bar = book.recordingFrame(avoiding: nil)
-        precondition(bar.midX == 900 && bar.maxY == 1130)
+        precondition(bar.midX == 900 && bar.maxY == 1122)
         for width: CGFloat in [412, 512, 800] {
             let usable = CGRect(x: 0, y: 0, width: width, height: 884)
             let layout = ScreenLayout(usable: usable, notch: nil)
@@ -235,7 +222,7 @@ struct Behavior {
                 let layout = ScreenLayout(usable: usable, notch: cutout)
                 let centered = layout.recordingFrame(avoiding: nil)
                 precondition(centered.midX == usable.midX && centered.size == CGSize(width: 544, height: 64))
-                precondition(centered.maxY == usable.maxY - (cutout == nil ? 8 : 0))
+                precondition(centered.maxY == usable.maxY - 8)
                 for x in [usable.minX, usable.midX - 201, usable.midX - 81, usable.maxX - 402] {
                     let menu = CGRect(x: x, y: usable.maxY - 458, width: 402, height: 458)
                     let frame = layout.recordingFrame(avoiding: menu)
@@ -298,11 +285,14 @@ struct Behavior {
         }
         let download = "Download " + model.name
         let keepsText = CoreCopy.languageModelKeepsText
-        let custom = store.settings.modes.last(where: \.custom)
+        guard let custom = store.settings.modes.last(where: \.custom) else { throw EngineFailure(message: "No custom mode") }
 
-        try expect(await words(ProvidersPage()), shows: [CoreCopy.languageModelNotInstalled, download],
-                   hides: ["uses Built-in", "is active", keepsText], "Providers without a model")
-        try expect(await words(ModesPage(edit: custom)), shows: [CoreCopy.languageModelNeeded, download],
+        store.openLanguageModels()
+        precondition(store.section == .models && store.modelKind == .llm, "The language model is set up on Models")
+        try expect(await words(ModelsPage()), shows: [CoreCopy.modelsSpeech, CoreCopy.modelsRewriting, CoreCopy.modelsServices,
+                                                      modelsRewritingAbout(installed: false), download, modelsServicesAbout(connected: false)],
+                   hides: [modelsRewritingAbout(installed: true), "Test the model"], "Models without a language model")
+        try expect(await words(ModeEditor(mode: custom)), shows: [CoreCopy.languageModelNeeded, download],
                    hides: [keepsText], "Mode editor without a model")
         try expect(await words(ModesPage()), shows: [CoreCopy.languageModelNeeded], "Modes without a model")
         try expect(await words(HistoryPage()), shows: [CoreCopy.languageModelOffer, download], "History without a model")
@@ -322,15 +312,67 @@ struct Behavior {
         store.reload()
         precondition(store.languageModelOffer == nil)
         try expect(await words(HistoryPage()), hides: [CoreCopy.languageModelOffer], "History with the model")
-        try expect(await words(ProvidersPage()), shows: ["Prompt uses Built-in", "\(CoreCopy.languageModelInstalled): \(model.name)"],
-                   hides: [CoreCopy.languageModelNotInstalled, download], "Providers with the model")
-        try expect(await words(ModesPage(edit: custom)), shows: [keepsText], "Mode editor with the model")
+        try expect(await words(ModelsPage()), shows: [modelsRewritingAbout(installed: true), "\(model.name) is in use", "Test the model"],
+                   hides: [modelsRewritingAbout(installed: false), download], "Models with the language model")
+        try expect(await words(ModeEditor(mode: custom)), shows: [keepsText], "Mode editor with the model")
+
+        guard let openai = ProviderPreset.services.first(where: { $0.id == "openai" }) else { throw EngineFailure(message: "No OpenAI preset") }
+        try expect(await words(ServiceSheet(preset: openai, saved: nil)), shows: ["API key", "Connect"],
+                   hides: ["Test connection", "Disconnect"], "A service before it is connected")
+        store.perform { try $0.createProvider(ProviderConfig(id: openai.id, name: openai.rawValue,
+            kind: .openAiCompatible(baseUrl: openai.endpoint, model: openai.defaultModel, key: "sample"))) }
+        store.perform { try $0.updateMode({ var mode = custom; mode.polish = .llm(openai.id); return mode }()) }
+        try expect(await words(ModelsPage()), shows: [modelsServicesAbout(connected: true), "Edit OpenAI", "Rewrites \(custom.name)."],
+                   "Models with a connected service")
+        try expect(await words(ServiceSheet(preset: openai, saved: store.service(openai))),
+                   shows: ["API key", "Test connection", "Disconnect"], "A connected service")
 
         engine.entries[0].rewrite = "Word rules only: no language model"
         store.reload()
-        try expect(await words(HistoryPage()), hides: ["Word rules only"], "A History row before Show raw")
+        try expect(await words(HistoryPage()), hides: ["Word rules only"], "A History row before What you said")
         try expect(await words(HistoryPage(raw: true)), shows: ["Word rules only: no language model"], "A History row with its raw words")
         print("PASS the app says when Prompt and Professional have no language model, offers it, and stops once it is there")
+    }
+
+    /// A click on a mode uses it, its two buttons are there for VoiceOver without the pointer, and the menu
+    /// of an app rule can hand its apps back to the selected mode.
+    private static func checkModes() async throws {
+        let store = Store(MockEngineClient())
+        let panel = NSPanel(contentRect: CGRect(origin: .zero, size: CGSize(width: LayoutSize.window.width, height: 1200)),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let page = NSHostingView(rootView: ModesPage().onset(store))
+        panel.contentView = page
+        panel.orderFrontRegardless()
+        defer { panel.orderOut(nil) }
+        await Task.detached {
+            var windows: CFTypeRef?
+            _ = AXUIElementCopyAttributeValue(AXUIElementCreateApplication(getpid()), kAXWindowsAttribute as CFString, &windows)
+        }.value
+        try await Task.sleep(for: .milliseconds(250))
+        func button(_ name: String) throws -> CGRect {
+            guard let node = elements(page).first(where: {
+                $0.value(forKey: "accessibilityRole") as? String == "AXButton" && $0.value(forKey: "accessibilityLabel") as? String == name
+            }), let frame = node.value(forKey: "accessibilityFrame") as? CGRect, !frame.isEmpty else {
+                throw EngineFailure(message: "Modes has no button " + name)
+            }
+            return frame
+        }
+        for name in ["Prompt", "Clean"] {
+            _ = try (button("Try " + name), button("Edit " + name))
+            let frame = try button(name)
+            click(panel.convertPoint(fromScreen: CGPoint(x: frame.midX, y: frame.midY)), in: panel)
+            try await Task.sleep(for: .milliseconds(250))
+            guard store.currentMode == name else { throw EngineFailure(message: "A click on \(name) left \(store.currentMode)") }
+        }
+
+        func rule() -> StyleRule { store.settings.appStyles.rules.first { $0.builtIn }! }
+        let style = rule().style
+        store.ruleStyle(rule()).wrappedValue = nil
+        precondition(!rule().enabled && rule().style == style && store.ruleStyle(rule()).wrappedValue == nil,
+                     "Selected mode did not turn the rule off")
+        store.ruleStyle(rule()).wrappedValue = .casual
+        precondition(rule().enabled && rule().style == .casual, "A style did not turn the rule on again")
+        print("PASS a click on a mode uses it, and an app rule can go back to the selected mode")
     }
 
     private static func checkHistory() async throws {
@@ -507,7 +549,9 @@ struct Behavior {
             pill.receive(.statusChanged(.recording(.hold)))
             precondition(window.frame.size == prepared, "first press resized the panel")
             if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                precondition(view.displayed.width == PillView.Frame.seed.width, "the bar skipped its opening dot")
+                let whole = PillView.Face(state: pill.state!)
+                precondition(view.displayed.width < whole.width && view.displayed.width > whole.width - 2 * Space.section,
+                             "the bar did not open near its size")
             }
             pill.receive(.statusChanged(.ready))
             pill.menuFrame = popup == nil ? menu : nil
@@ -521,6 +565,17 @@ struct Behavior {
     private static func checkTranscript() {
         precondition(RecordingPill.preview("one\r\ntwo\rthree\nfour") == "one two three four")
         let hold = PillState.listening(.hold, "Clean")
+        let quiet = PillView.Face(state: hold)
+        precondition(quiet.width < 352 && quiet.height == 48 && quiet.visibleLines.isEmpty)
+        // A later digit or a long name never makes the bar wider than its panel.
+        for name in ["Raw", "Weekly product reviews and customer interviews"] {
+            for trigger in [RecordingTrigger.hold, .handsFree] {
+                for limit: CGFloat in [352, 422, 544] {
+                    let face = PillView.Face(state: .listening(trigger, name), clock: "100:00", limit: limit)
+                    precondition(face.width <= limit, "\(name) needs \(face.width) of \(limit)")
+                }
+            }
+        }
         let short = PillView.Face(state: hold, words: "Could you send")
         let clause = PillView.Face(state: hold, words: "Could you send the revised proposal to the design team")
         precondition(short.width == 352 && short.height == 48)
@@ -529,7 +584,7 @@ struct Behavior {
         for state in [hold, .listening(.handsFree, "Clean"), .working("Transcribing…")] {
             let face = PillView.Face(state: state, words: sentence)
             precondition(face.visibleLines.count == 2 && face.visibleLines.joined(separator: " ") == sentence)
-            precondition(face.visibleLines.allSatisfy { PillView.measure($0) <= face.width - face.leading - face.trailing })
+            precondition(face.visibleLines.allSatisfy { PillView.measure($0, PillView.wordsFont) <= face.width - face.leading - face.trailing })
         }
         let revised = PillView.Face(state: hold, words: "Could you send it?", previous: full)
         precondition(revised.width == full.width && revised.height == full.height)
@@ -540,9 +595,9 @@ struct Behavior {
         let locked = PillState.listening(.handsFree, "Clean")
         let locking = PillView.Frame.settled(full).toward(.settled(.init(state: locked, words: sentence)), fraction: 30 / 190)
         let partial = locking.toward(.settled(.init(state: locked, words: sentence + " Yes")), fraction: 1 / 190)
-        precondition(locking.locking && partial.locking && partial.layers.last?.face.words == sentence + " Yes",
+        precondition(locking.layers.count == 1 && partial.layers.count == 1 && partial.layers[0].face.words == sentence + " Yes",
                      "the hands-free transition needs one transcript with the latest words")
-        precondition(partial.layers.count == 2 && partial.layers.last!.weight < locking.layers.last!.weight + 0.02,
+        precondition(locking.controls > 0 && locking.controls < 1 && partial.controls < locking.controls + 0.02,
                      "a partial cut the hands-free fade short")
         let correction = PillView.Frame.settled(full).toward(.settled(.init(state: hold, words: sentence + " Yes")), fraction: 1 / 190)
         precondition(correction.lineOpacity.allSatisfy { $0 == 1 }, "a correction dimmed words already on screen")
@@ -553,7 +608,7 @@ struct Behavior {
         // corrections and withdrawals on either side of a block boundary.
         let take = (1...116).flatMap { "Point \($0) is that the team reviews item \($0) before we meet.".split(separator: " ") }
         precondition(take.joined(separator: " ").count > 3 * PillView.block)
-        let font = NSFont.systemFont(ofSize: TypeSize.label, weight: .medium)
+        let font = PillView.wordsFont
         for state in [hold, locked] {
             var face: PillView.Face?
             func hear(_ said: String) {
@@ -690,7 +745,7 @@ struct Behavior {
 
         let panel = NSPanel(contentRect: CGRect(origin: .zero, size: CGSize(width: LayoutSize.window.width, height: 1600)),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        let page = NSHostingView(rootView: SettingsPage(compact: false).onset(store))
+        let page = NSHostingView(rootView: SettingsPage().onset(store))
         panel.contentView = page
         panel.orderFrontRegardless()
         defer { panel.orderOut(nil) }
@@ -712,8 +767,7 @@ struct Behavior {
         let initialStrings = textAndLabels(in: page)
         for required in [
             "Updates",
-            "Version",
-            "0.1.0-nightly.20261221 (Nightly · build 202612211858)",
+            "Version 0.1.0-nightly.20261221 (Nightly · build 202612211858)",
             "Release channel",
             "Stable is tested. Nightly gets new features first and may have bugs.",
             "Check automatically",
@@ -762,15 +816,26 @@ struct Behavior {
             throw EngineFailure(message: "Popover did not open for Update ready check")
         }
         let popoverStrings = textAndLabels(in: popHost)
-        guard popoverStrings.contains("Update ready"),
-              popoverStrings.contains("Restart to update"),
-              popoverStrings.contains("0.2.0-nightly.20261221")
+        guard popoverStrings.contains("Update ready: 0.2.0-nightly.20261221"),
+              popoverStrings.contains("Restart to update")
         else {
             throw EngineFailure(message: "Popover did not show Update ready and Restart to update: \(popoverStrings)")
         }
         store.restartToUpdate()
         precondition(applyRequested, "Restart to update did not invoke applyUpdate")
         print("PASS Settings Updates rows and Popover Update ready notice show and trigger restart")
+
+        // With no window open, a failed action in the popover has nowhere else to say so.
+        store.error = "The disk is full."
+        try await Task.sleep(for: .milliseconds(150))
+        let failed = textAndLabels(in: popHost)
+        guard failed.contains("The disk is full."), failed.contains("Dismiss") else {
+            throw EngineFailure(message: "The popover hides a failed action: \(failed)")
+        }
+        store.error = nil
+        try await Task.sleep(for: .milliseconds(150))
+        precondition(!textAndLabels(in: popHost).contains("The disk is full."))
+        print("PASS the popover says why an action failed")
 
         // Every other step says the same words in Settings and in the popover, and a failure names its step.
         let releases = releasesPageUrl()
@@ -922,6 +987,9 @@ struct Behavior {
         precondition(observedStates.contains(.checking))
         print("PASS automatic check + concurrent manual Check now runs exactly one check and one download")
 
+        try await checkUpdateSchedule(home, fakeAvailable)
+        try await checkAbandonedDownload(home, fakeAvailable)
+
         // An install asked for during a dictation says so and starts by itself afterwards. A copy that
         // refuses the signature says it has to be replaced, and does not offer the same update again.
         var speaking: EngineStatus = .recording(.hold)
@@ -947,7 +1015,7 @@ struct Behavior {
         await refusing.performCheckAndStage(manual: true)
         guard case .ready = refusing.state else { throw EngineFailure(message: "Not ready: \(refusing.state)") }
         speaking = .recording(.hold)
-        let install = Task { await refusing.applyReadyUpdate { _ in } }
+        let install = Task { await refusing.applyReadyUpdate(stopIfNothingWaits: { true }) { _ in } }
         try await Task.sleep(for: .milliseconds(80))
         precondition(refusing.state == .waitingToInstall(version: fakeAvailable.version), "The install click was dropped")
         speaking = .ready
@@ -961,6 +1029,7 @@ struct Behavior {
         precondition(refusing.state == .failed(.replaceByHand, releasesUrl: releasesPageUrl()) && downloadCalls.get() == before,
                      "A copy that must be replaced downloaded the update again")
         print("PASS an install waits for the dictation, and a refused signature asks for a replacement by hand")
+        try await checkInstallKeepsWords(home, fakeAvailable)
 
         // The first start of a new version is told apart once, by the copy it replaced.
         let updatedRoot = home.appending(path: "first-start", directoryHint: .isDirectory)
@@ -1072,6 +1141,224 @@ struct Behavior {
         print("PASS unpackAndVerify catches tampered staged zips, swapBundles catches post-move swaps, and failed restores name rollback path")
     }
 
+    /// The first check often comes before the network does. The next one must not wait for a day, and
+    /// neither must the first one on a new channel.
+    private static func checkUpdateSchedule(_ home: URL, _ update: FfiAvailableUpdate) async throws {
+        var channel = UpdateChannel.stable
+        var failures: [UInt32] = []
+        nonisolated final class Feed: @unchecked Sendable {
+            private let lock = NSLock()
+            private var asked = [UpdateChannel]()
+            func ask(_ channel: UpdateChannel) -> Int { lock.withLock { asked.append(channel); return asked.count } }
+            var all: [UpdateChannel] { lock.withLock { asked } }
+        }
+        let feed = Feed()
+        let coordinator = UpdateCoordinator(
+            buildInfo: BuildInfo(version: "0.1.0", build: 1, channel: .stable, isDev: false),
+            currentStatus: { .ready },
+            currentSettings: { FfiUpdateSettings(channel: channel, autoCheck: true) },
+            updatesRoot: { home.appending(path: "schedule", directoryHint: .isDirectory) },
+            checkFn: { channel in
+                if feed.ask(channel) <= 2 { throw EngineFailure(message: "offline") }
+                return .upToDate
+            },
+            downloadFn: { _, _ in throw EngineFailure(message: "unexpected download") },
+            initialDelay: .milliseconds(10),
+            dailyInterval: .seconds(60),
+            retryDelay: { failures.append($0); return .milliseconds(20) },
+            onStateChange: { _ in },
+            onLog: { _, _, _ in }
+        )
+        defer { coordinator.stop() }
+        coordinator.startScheduling(enabled: true)
+        try await Task.sleep(for: .milliseconds(400))
+        precondition(feed.all == [.stable, .stable, .stable] && failures == [1, 2], "\(feed.all) \(failures)")
+        precondition(coordinator.state == .upToDate)
+        channel = .nightly
+        coordinator.settingsChanged(FfiUpdateSettings(channel: .nightly, autoCheck: true), allowAutoSchedule: true)
+        try await Task.sleep(for: .milliseconds(300))
+        precondition(feed.all.dropFirst(3) == [.nightly], "\(feed.all)")
+        precondition([1, 2, 3, 4, 9].map { updateRetryDelaySecs(failures: $0) } == [60, 300, 900, 3600, 3600])
+        print("PASS a check without an answer is tried again soon, and a new channel is checked at once")
+    }
+
+    /// A download that ends clears the staging folder, so the one a new channel starts must wait for it.
+    private static func checkAbandonedDownload(_ home: URL, _ update: FfiAvailableUpdate) async throws {
+        nonisolated final class Downloads: @unchecked Sendable {
+            private let lock = NSLock()
+            private var steps = [String]()
+            func add(_ step: String) { lock.withLock { steps.append(step) } }
+            var all: [String] { lock.withLock { steps } }
+        }
+        let downloads = Downloads()
+        var channel = UpdateChannel.nightly
+        let coordinator = UpdateCoordinator(
+            buildInfo: BuildInfo(version: "0.1.0", build: 1, channel: .nightly, isDev: false),
+            currentStatus: { .ready },
+            currentSettings: { FfiUpdateSettings(channel: channel, autoCheck: false) },
+            updatesRoot: { home.appending(path: "abandoned", directoryHint: .isDirectory) },
+            checkFn: { channel in
+                var found = update
+                found.channel = channel
+                return .available(update: found)
+            },
+            downloadFn: { update, _ in
+                downloads.add("start \(update.channel)")
+                Thread.sleep(forTimeInterval: update.channel == .nightly ? 0.3 : 0.02)
+                downloads.add("end \(update.channel)")
+                return FfiStagedUpdate(channel: update.channel, version: update.version, build: update.build,
+                                       commit: update.commit, notesUrl: update.notesUrl, assetPath: "", size: 0, sha256: "")
+            },
+            onStateChange: { _ in },
+            onLog: { _, _, _ in }
+        )
+        coordinator.checkNow()
+        for _ in 0..<50 where downloads.all.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        channel = .stable
+        coordinator.settingsChanged(FfiUpdateSettings(channel: .stable, autoCheck: false), allowAutoSchedule: true)
+        await coordinator.performCheckAndStage(manual: true)
+        precondition(downloads.all == ["start nightly", "end nightly", "start stable", "end stable"], "\(downloads.all)")
+        guard case .ready(let staged) = coordinator.state, staged.channel == .stable else {
+            throw EngineFailure(message: "The new channel's download is not ready: \(coordinator.state)")
+        }
+        print("PASS a download starts only after an abandoned one has ended")
+    }
+
+    /// A dictation can start after the last look at the status, and one that was cancelled does not
+    /// show there. The engine has the last word before the app is moved aside.
+    private static func checkInstallKeepsWords(_ home: URL, _ update: FfiAvailableUpdate) async throws {
+        nonisolated final class Moves: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = [String]()
+            func add(_ step: String) { lock.withLock { value.append(step) } }
+            var all: [String] { lock.withLock { value } }
+        }
+        func install(refusals: Int, unsavedWait: Duration) async throws -> (steps: [String], states: [UpdateState]) {
+            let root = home.appending(path: "words-\(refusals)", directoryHint: .isDirectory)
+            let target = root.appending(path: "Installed/Onset.app", directoryHint: .isDirectory)
+            let candidate = MacBundleApplier.unpackedDirectoryURL(updatesRoot: root)
+                .appending(path: "Onset.app", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+            let moves = Moves()
+            var states: [UpdateState] = []
+            let coordinator = UpdateCoordinator(
+                buildInfo: BuildInfo(version: "0.1.0", build: 1, channel: .nightly, isDev: false),
+                currentStatus: { .ready },
+                currentSettings: { FfiUpdateSettings(channel: .nightly, autoCheck: true) },
+                updatesRoot: { root },
+                checkFn: { _ in .available(update: update) },
+                downloadFn: { update, _ in
+                    FfiStagedUpdate(channel: update.channel, version: update.version, build: update.build,
+                                    commit: update.commit, notesUrl: update.notesUrl, assetPath: "", size: 0, sha256: "")
+                },
+                prepareFn: { _, _, _ in
+                    moves.add("unpack")
+                    try FileManager.default.createDirectory(at: candidate, withIntermediateDirectories: true)
+                    return candidate
+                },
+                dictationRetryDelay: .milliseconds(20),
+                unsavedWait: unsavedWait,
+                onStateChange: { states.append($0) },
+                onLog: { _, _, _ in }
+            )
+            await coordinator.performCheckAndStage(manual: true)
+            var left = refusals
+            // The unsigned folder is refused after the move, so nothing is ever started.
+            let applied = await coordinator.applyReadyUpdate(
+                targetBundle: target, beforeMoveToTarget: { moves.add("move") },
+                stopIfNothingWaits: {
+                    defer { left -= 1 }
+                    moves.add(left > 0 ? "words wait" : "stop")
+                    return left <= 0
+                },
+                terminateAndRelaunch: { _ in moves.add("relaunch") }
+            )
+            precondition(!applied && FileManager.default.fileExists(atPath: target.path))
+            precondition(!FileManager.default.fileExists(atPath: candidate.path), "The unpacked update was left behind")
+            return (moves.all, states)
+        }
+        let waited = try await install(refusals: 2, unsavedWait: .seconds(5))
+        precondition(waited.steps == ["unpack", "words wait", "words wait", "stop", "move"], "\(waited.steps)")
+        precondition(waited.states.contains(.waitingToInstall(version: update.version)), "\(waited.states)")
+        let stuck = try await install(refusals: .max, unsavedWait: .milliseconds(100))
+        precondition(stuck.steps.first == "unpack" && Set(stuck.steps.dropFirst()) == ["words wait"], "\(stuck.steps)")
+        precondition(stuck.states.last == .failed(.install(CoreCopy.updateDictationUnsaved), releasesUrl: update.notesUrl),
+                     "\(stuck.states)")
+        print("PASS an update moves nothing while words wait, and gives up in plain words when they never land")
+    }
+
+    /// Keeps the pipes of the check below open: a window process that loses its agent exits.
+    private static var agentPipes: [Pipe] = []
+
+    /// A click that reaches the window process as it is about to start over is answered by the old one.
+    private static func checkClickBeforeStartingOver() async throws {
+        let requests = Pipe(), messages = Pipe()
+        agentPipes = [requests, messages]
+        fflush(stdout)
+        let output = dup(STDOUT_FILENO)
+        dup2(requests.fileHandleForWriting.fileDescriptor, STDOUT_FILENO)
+        let connection = PanelConnection()
+        dup2(output, STDOUT_FILENO)
+        close(output)
+        dup2(messages.fileHandleForReading.fileDescriptor, STDIN_FILENO)
+        var opened = 0
+        connection.listen { message in if case .openWindow = message { opened += 1 } }
+
+        let writer = PipeWriter(messages.fileHandleForWriting)
+        let reader = requests.fileHandleForReading
+        nonisolated final class Lines: @unchecked Sendable {
+            private var buffer = Data()
+            func next(_ file: FileHandle) -> PanelRequest? {
+                while true {
+                    if let end = buffer.firstIndex(of: 10) {
+                        defer { buffer = Data(buffer[(end + 1)...]) }
+                        return try? JSONDecoder().decode(PanelRequest.self, from: buffer[..<end])
+                    }
+                    let data = file.availableData
+                    if data.isEmpty { return nil }
+                    buffer.append(data)
+                }
+            }
+        }
+        let lines = Lines()
+        func answer(clickFirst: Bool) {
+            DispatchQueue.global().async {
+                guard let request = lines.next(reader), case .restarting = request.operation else { return }
+                if clickFirst { writer.send(PanelMessage.openWindow) }
+                writer.send(PanelMessage.result(request.id, Data("true".utf8)))
+            }
+        }
+        answer(clickFirst: true)
+        let lostClick = try connection.mayStartOver()
+        precondition(!lostClick && opened == 0, "The window process started over with a click waiting")
+        let released = await Task.detached { lines.next(reader) }.value
+        guard case .ready = released?.operation else { throw EngineFailure(message: "The agent still holds its messages") }
+        for _ in 0..<50 where opened == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(opened == 1, "The click was lost")
+        answer(clickFirst: false)
+        let idle = try connection.mayStartOver()
+        precondition(idle, "The window process never starts over")
+        print("PASS a click just before the window process starts over is answered")
+    }
+
+    /// The shortcut is off while the sheet that records one listens, and only then.
+    private static func checkRecordingShortcut() {
+        let engine = MockEngineClient(isDemo: false)
+        let store = Store(engine)
+        func on() -> Bool { engine.diagnostics().hotkey != .notStarted }
+        func post(_ name: Notification.Name) { NotificationCenter.default.post(name: name, object: NSApp) }
+        store.setRecordingShortcut(true)
+        precondition(!on(), "The shortcut worked while the sheet listened for keys")
+        post(NSApplication.didResignActiveNotification)
+        precondition(on(), "The shortcut stayed off in another app")
+        post(NSApplication.didBecomeActiveNotification)
+        precondition(!on(), "Back in the sheet, the shortcut was still on")
+        store.setRecordingShortcut(false)
+        post(NSApplication.didBecomeActiveNotification)
+        precondition(on(), "The closed sheet turned the shortcut off")
+        print("PASS a shortcut sheet left open does not turn dictation off in other apps")
+    }
+
     private static func checkSettingsCoverage() async throws {
         let descriptors = settingDescriptors().filter { $0.platforms.contains(.macOs) }
         precondition(!descriptors.isEmpty, "settingDescriptors() returned no macOS settings")
@@ -1098,7 +1385,7 @@ struct Behavior {
         // Render both Settings tabs at full height so every control is mounted in the accessibility tree.
         let panel = NSPanel(contentRect: CGRect(origin: .zero, size: CGSize(width: LayoutSize.window.width, height: 1800)),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        let page = NSHostingView(rootView: SettingsPage(compact: false).onset(store))
+        let page = NSHostingView(rootView: SettingsPage().onset(store))
         panel.contentView = page
         panel.orderFrontRegardless()
         defer { panel.orderOut(nil) }
@@ -1184,7 +1471,7 @@ struct Behavior {
                 if frame.minX >= track.minX && frame.maxX <= track.maxX { continue }
                 checked += 1
                 // Pages that fit have no bar, and must still end where their heading does.
-                guard frame.maxX <= page.maxX - Space.page + 0.5 else {
+                guard frame.maxX <= page.maxX - LayoutSize.pageMargin + 0.5 else {
                     throw EngineFailure(message: "'\(node.value(forKey: "accessibilityLabel") as? String ?? role)' sticks out past the page on \(section.rawValue)")
                 }
                 // Rows scrolled out of sight count too: they pass under the same track.
@@ -1209,8 +1496,11 @@ struct Behavior {
         try checkRecordingSounds()
         try await checkUpdates()
         try await checkSettingsCoverage()
+        checkRecordingShortcut()
+        try await checkClickBeforeStartingOver()
         try await checkHistory()
         try await checkLanguageModel()
+        try await checkModes()
         checkTranscript()
         precondition(Shortcut.parse(key: "a", flags: []) == nil)
         precondition(Shortcut.parse(key: "\u{1b}", flags: .option) == nil)
@@ -1304,8 +1594,7 @@ struct Behavior {
             pill.receive(.dictationSaved(entry))
             precondition(pill.state == .saved(reason))
             let saved = PillView.Face(state: .saved(reason))
-            precondition(saved.width == 352 && saved.height == 48)
-            precondition(saved.label.contains("Saved in History") && PillView.measure(saved.label) <= saved.width - 2 * StripLayout.label)
+            precondition(saved.width < 422 && saved.height == 48 && saved.label.contains("Saved in History"))
             precondition(view.accessibilityLabel() == saved.label && view.toolTip == saved.label)
             try press("Dismiss")
             pill.receive(.dictationSaved(entry))
@@ -1336,7 +1625,7 @@ struct Behavior {
         if let state = pill.state {
             let pictures = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appending(path: ".build/Checks")
             try SnapshotRenderer.writePair(to: pictures, name: "prompt-confirmation", size: CGSize(width: 544, height: 96)) {
-                ZStack { Onset.desktop; PillExample(state: state, sample: nil).fixedSize() }
+                ZStack { Onset.desktop; BarPicture(state).floating }
             }
         }
         entry.app = AppContext(appName: "Notes")
@@ -1351,10 +1640,16 @@ struct Behavior {
         let failure = NSApp.windows.first { $0.isVisible && $0.contentView is PillView }
         precondition(failure?.frame == panelFrame)
         let error = PillView.Face(state: .error(message))
-        precondition(error.width == 352 && error.height == 48)
+        precondition(error.width <= 544 && error.height == 48)
         precondition(failure?.contentView?.accessibilityLabel() == message)
         try press("Dismiss")
         precondition(pill.state == nil)
+        engine.observer?(.error(message))
+        try await Task.sleep(for: .milliseconds(DesignTokens.DurationMs.notice) - .milliseconds(500))
+        precondition(pill.state == .error(message), "trouble left before it could be read")
+        try await Task.sleep(for: .milliseconds(900))
+        precondition(pill.state == nil && confirmation?.isVisible == false, "trouble stayed on the screen")
+        print("PASS trouble leaves by itself")
 
         let model = store.catalog[1]
         try engine.download(model)

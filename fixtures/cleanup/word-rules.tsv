@@ -52,6 +52,14 @@ like-go48	like	It looks cheap and like really old.	It looks cheap and really old
 like-go49	like	The header is too like bright.	The header is too bright.
 like-go50	like	Make it dark, and like, move the logo up.	Make it dark, and move the logo up.
 like-go51	like	The lid can be like, the lid can be flat.	The lid can be flat.
+like-verb-stay-over01	like	Whatever you like, whatever you want.	=
+like-verb-stay-over02	like	The food they like, the food they eat every day.	=
+like-verb-stay-over03	like	What do they like, what do they want?	=
+like-verb-stay-over04	like	Something I like, something I really enjoy.	=
+like-verb-stay-over05	like	Do the thing you like, do the thing you love.	=
+like-verb-stay-over06	like	What kids like, what kids want.	=
+like-verb-stay-over07	like	What I would like, what I would love, is a nap.	=
+like-verb-stay-over08	like	What is it like, what is it made of?	=
 like-go52	like	Leave a note, like, a short one.	Leave a note, a short one.
 like-stay01	like	I like the new menu.	=
 like-stay02	like	We really like short names.	=
@@ -263,3 +271,272 @@ names-stay03	names	Post hoc checks are fine.	=
 names-stay04	names	The cat clawed the sofa.	=
 names-stay05	names	Store the photos in the cloud.	=
 names-stay06	names	Get hub caps for the car.	=
+commas-mean-go01	commas	It was hot, you know. Um, and then we swam.	It was hot. And then we swam.
+commas-mean-go02	commas	The stairs are steep, you know. Uh, the lift is broken.	The stairs are steep. The lift is broken.
+commas-mean-go03	commas	Ask the neighbours, you know, Pat and Lee.	Ask the neighbours, Pat and Lee.
+commas-mean-go04	commas	I'll bring my cousins, um, Rosa and Finn.	I'll bring my cousins, Rosa and Finn.
+commas-mean-go05	commas	It rained, you know, people stayed home.	It rained, people stayed home.
+commas-mean-go06	commas	The shop was shut, you know, everyone went home.	The shop was shut, everyone went home.
+commas-mean-go07	commas	She sold the boat, you know, summer was over.	She sold the boat, summer was over.
+commas-mean-go08	commas	I met, um, Pat at the gate.	I met Pat at the gate.
+commas-mean-go09	commas	We went to, like, the wrong house.	We went to the wrong house.
+seam-mean-go01	seam	It seems to, um, with the lid it works.	It seems to, with the lid it works.
+seam-mean-go02	seam	You, um, I need a hand.	You, I need a hand.
+seam-mean-go03	seam	We put it in the, uh, on the shelf.	We put it in the, on the shelf.
+starts-mean-go01	starts	It, uh, you can hear the birds from here.	You can hear the birds from here.
+starts-mean-go02	starts	We, um, they said the van is late.	They said the van is late.
+starts-mean-go03	starts	I, you know, we sold the boat.	We sold the boat.
+starts-mean-go04	starts	So it, um, we should leave at noon.	So we should leave at noon.
+starts-mean-go05	starts	I don't really feel I, I feel we should sell the boat.	I feel we should sell the boat.
+starts-mean-go06	starts	I don't think we, I think we can keep it.	I think we can keep it.
+starts-mean-go07	starts	She never said he, she said they would call.	She said they would call.
+starts-mean-go08	starts	What's the, if we're taking the van, what's the best road?	If we're taking the van, what's the best road?
+starts-mean-go09	starts	How do we, when the guests come, how do we park?	When the guests come, how do we park?
+starts-mean-go10	starts	And can you, if it rains, can you close the roof?	And if it rains, can you close the roof?
+starts-mean-go11	starts	Bring my blue card or not blue, my green card.	Bring my green card.
+starts-mean-go12	starts	We need the small box or not small, the large box.	We need the large box.
+doubles-mean-go01	doubles	We could call him, whatever, whatever.	We could call him, whatever.
+doubles-mean-go02	doubles	Bring tea or coffee or whatever, whatever.	Bring tea or coffee or whatever.
+like-mean-go01	like	It doesn't like close.	It doesn't close.
+like-mean-go02	like	The gate doesn't like close anymore.	The gate doesn't close anymore.
+like-mean-go03	like	Can like remind me about the milk?	Can remind me about the milk?
+like-mean-go04	like	You can like remind me tomorrow.	You can remind me tomorrow.
+like-mean-go05	like	They could like explain it again.	They could explain it again.
+like-mean-go06	like	Then he said like, close the door.	Then he said close the door.
+like-mean-go07	like	She keeps saying like we never call.	She keeps saying we never call.
+commas-mean-stay01	commas	It is near the river, not on it.	=
+commas-mean-stay02	commas	She asked Pat, and Lee came too.	=
+seam-mean-stay01	seam	It seems to, like, with the lid.	=
+seam-mean-stay02	seam	It seems to you know with the lid.	=
+seam-mean-stay03	seam	We put it on the, you know, on Monday.	=
+quotes-mean-stay01	quotes	To me it's like, okay, rent could go up.	=
+quotes-mean-stay02	quotes	To me it's, like, okay, rent could go up.	=
+quotes-mean-stay03	quotes	And I'm like, oh, that is my coat.	=
+quotes-mean-stay04	quotes	He was, like, no, we are not lost.	=
+quotes-mean-stay05	quotes	To me it's, like, we could move.	=
+starts-mean-stay01	starts	We can't open it, um, you need the key.	We can't open it, you need the key.
+starts-mean-stay02	starts	I don't really think I, I want to sell the boat.	=
+starts-mean-stay03	starts	I don't know you, I know her.	=
+starts-mean-stay04	starts	I don't know, I know he left.	=
+starts-mean-stay05	starts	What's the plan, if we're taking the van, what's the best road?	=
+starts-mean-stay06	starts	How do we park, when the guests come, how do we park them?	=
+starts-mean-stay07	starts	Do we go by train or not go, that is the question.	=
+starts-mean-stay08	starts	Red or not red, the door stays shut.	=
+starts-mean-stay09	starts	Whether it is, if you ask me, whether it is cold.	=
+doubles-mean-stay01	doubles	Whatever you do, whatever you say, wait.	=
+like-mean-stay01	like	She doesn't like close friends.	=
+like-mean-stay02	like	The cat doesn't like walks.	=
+like-mean-stay03	like	They can like photos.	=
+like-mean-stay04	like	My mother doesn't like change anymore.	=
+like-mean-stay05	like	It said like new on the box.	=
+like-mean-stay06	like	He said like three words.	=
+doubles-mean-go03	doubles	I keep, um, I keep changing my mind.	I keep changing my mind.
+doubles-mean-go04	doubles	And she paints, uh, she paints every day.	And she paints every day.
+doubles-mean-stay02	doubles	I love you, I love you.	=
+doubles-mean-stay03	doubles	That's what he said, um, he said it twice.	That's what he said, he said it twice.
+seam-mean-go04	seam	Is there a way to, uh, how do I turn it off?	Is there a way to, how do I turn it off?
+like-mean-go08	like	Can you like check if the pump is on?	Can you check if the pump is on?
+like-mean-stay07	like	Tell me what you like if you can.	=
+# The verb "like", which is not filler
+like-verb-stay01	like	I tried the new version and like the colors.	=
+like-verb-stay02	like	I haven't used it much but like the idea.	=
+like-verb-stay03	like	I use dark mode and like clean layouts.	=
+like-verb-stay04	like	We rent a flat but like the one that faces the park.	=
+like-verb-stay05	like	They moved here and like a quiet street.	=
+like-verb-stay06	like	We went once and like when it snows.	=
+like-verb-stay07	like	I like work that matters.	=
+like-verb-stay08	like	I don't like text that jumps around.	=
+like-verb-stay09	like	I like email the most.	=
+like-verb-stay10	like	We would like copy that converts.	=
+like-verb-stay11	like	Did you like play the old way?	=
+like-verb-stay12	like	You must like coffee a lot.	=
+like-verb-stay13	like	She should like Italian food.	=
+like-verb-stay14	like	You should like chocolate.	=
+like-verb-stay15	like	Some like tea and some like coffee.	=
+like-verb-stay16	like	I know some like spicy food.	=
+like-verb-stay17	like	Add like buttons to the feed.	=
+like-verb-stay18	like	We need like counts on each post.	=
+like-verb-stay19	like	Leave a like below.	=
+like-verb-stay20	like	Give it a like if you agree.	=
+like-verb-stay21	like	Follow, like, and share this post.	=
+like-verb-stay22	like	Like, share, and subscribe.	=
+like-verb-stay23	like	Comment, like or repost it.	=
+like-verb-go01	like	We tried it and like the server was down.	We tried it and the server was down.
+like-verb-go02	like	So the lid broke and like the box was empty.	So the lid broke and the box was empty.
+like-verb-go03	like	We like move them every day.	We move them every day.
+like-verb-go04	like	You should like change the lock.	You should change the lock.
+like-verb-go05	like	You must like really press it.	You must really press it.
+like-verb-go06	like	We need some like glue.	We need some glue.
+like-verb-go07	like	The page has three buttons and like a menu.	The page has three buttons and a menu.
+like-verb-go08	like	I said, like, save it for later.	I said save it for later.
+sounds-stay01	sounds	We should err on the side of caution.	=
+sounds-stay02	sounds	Err on the side of caution.	=
+sounds-stay03	sounds	They always err on the safe side.	=
+sounds-go01	sounds	We should, err, on Monday, call them.	We should on Monday, call them.
+sounds-go02	sounds	We should err call them.	We should call them.
+# "I did want the word, um, in it": the sound is the word itself, and "the word" says nothing without it
+sounds-wanted-go01	sounds	Here I really did want the word, um, in my sentence.	Here I really did want the word um in my sentence.
+sounds-wanted-go02	sounds	Keep the word, uh, because I was quoting it.	Keep the word uh because I was quoting it.
+sounds-wanted-go03	sounds	That time I needed the word, um.	That time I needed the word um.
+sounds-wanted-go04	sounds	There we needed to keep the word, uh, for the example.	There we needed to keep the word uh for the example.
+sounds-wanted-go05	sounds	She wants to see the word, um, on the page.	She wants to see the word um on the page.
+sounds-wanted-cut01	sounds	The word, um, document is spelled wrong.	The word document is spelled wrong.
+sounds-wanted-cut02	sounds	I want the word, um, banana in bold.	I want the word banana in bold.
+sounds-wanted-cut03	sounds	Change the word, um, in the title to blue.	Change the word in the title to blue.
+sounds-wanted-cut04	sounds	I have a word, um, for that.	I have a word for that.
+sounds-wanted-cut05	sounds	I need the words, um, in the title to stand out.	I need the words in the title to stand out.
+sounds-wanted-cut06	sounds	I had the word, um, on the tip of my tongue.	I had the word on the tip of my tongue.
+sounds-wanted-cut07	sounds	I want to change the word, um, in the title.	I want to change the word in the title.
+sounds-wanted-cut08	sounds	We have the word, um, on the page already.	We have the word on the page already.
+doubles-twice-stay01	doubles	I gave her her keys back.	=
+doubles-twice-stay02	doubles	Tell her her order is ready.	=
+doubles-twice-stay03	doubles	Turn it on on Monday.	=
+doubles-twice-stay04	doubles	Log in in the morning.	=
+doubles-twice-go01	doubles	Put it on on the shelf.	Put it on the shelf.
+doubles-twice-go02	doubles	I found her her coat.	I found her coat.
+starts-two-stay01	starts	We have to, we need the money.	=
+starts-two-stay02	starts	You have to, you will lose the data otherwise.	=
+starts-two-stay03	starts	You do you.	=
+starts-two-go01	starts	I want to, I need to leave at noon.	I need to leave at noon.
+starts-two-go02	starts	We need to, um, we should call them.	We should call them.
+names-to-stay01	names	I need to get hub caps for the car.	=
+names-to-stay02	names	I want you to type script tags into the box.	=
+names-to-stay03	names	She asked me to get hub caps.	=
+names-to-go01	names	We moved the site to type script.	We moved the site to TypeScript.
+names-to-go02	names	Push it to get hub.	Push it to GitHub.
+prices-point-go01	prices	It is one point five x faster.	It is 1.5x faster.
+prices-point-go02	prices	We have two point five K followers.	We have 2.5K followers.
+prices-point-stay01	prices	At this point five x solutions exist.	=
+prices-point-stay02	prices	It is 1.5x faster.	=
+# Two sides of a cut that do not read on keep one comma; two that do keep none
+join-go01	join	But now it's, like, is that wrong?	But now it's, is that wrong?
+join-go02	join	But now it's like, is that wrong?	But now it's, is that wrong?
+join-go03	join	We could start without being, you know, clearly we need a roof.	We could start without being, clearly we need a roof.
+join-go04	join	Bring my garden tools, like, um, hand tools.	Bring my garden tools, hand tools.
+join-go05	join	The lid should be, um, it is closing too fast.	The lid should be, it is closing too fast.
+join-go06	join	If you want, um, we can wait.	If you want, we can wait.
+join-go07	join	If it is locked, um, the key is in the box.	If it is locked, the key is in the box.
+join-go08	join	However, um, the lid is shut.	However, the lid is shut.
+join-stay01	join	It breaks when obviously with the lid open it can work.	=
+join-stay02	join	But now it's like is that wrong?	=
+join-stay03	join	Now it's, um, too late.	Now it's too late.
+join-stay04	join	We left without, um, the keys.	We left without the keys.
+join-stay05	join	We could do it without, um, you.	We could do it without you.
+join-stay06	join	Send it to um, you today.	Send it to you today.
+join-stay07	join	I need, um, them to stay.	I need them to stay.
+join-stay08	join	How long has, um, it been?	How long has it been?
+join-stay09	join	Find a way to, um, do that.	Find a way to do that.
+join-stay10	join	The garden tools, um, were wet.	The garden tools were wet.
+join-stay11	join	If the lid is, um, loose, tape it down.	If the lid is loose, tape it down.
+join-stay12	join	If you are in, um, the yard, call me.	If you are in the yard, call me.
+join-stay13	join	That is the way, um, that works.	That is the way that works.
+join-stay14	join	The problem is, um, when it rains.	The problem is when it rains.
+join-stay15	join	The best, you know, garden in town.	The best garden in town.
+join-stay16	join	It should be, um, with the others.	It should be with the others.
+# A comma that only marked the pause of the cut word goes with it
+pause-go01	pause	Bake more, um round loaves.	Bake more round loaves.
+pause-go02	pause	It can even, um bake bread.	It can even bake bread.
+pause-go03	pause	I asked how we can, like actually add it.	I asked how we can actually add it.
+pause-go04	pause	I don't want to, like break it.	I don't want to break it.
+pause-go05	pause	We tried the main, uh hinge.	We tried the main hinge.
+pause-go06	pause	We left the ladder, um in the yard.	We left the ladder in the yard.
+pause-go07	pause	The number, um of chairs is wrong.	The number of chairs is wrong.
+pause-go08	pause	The lid, uh is broken.	The lid is broken.
+pause-stay01	pause	She bought a big, um red barn.	She bought a big, red barn.
+pause-stay02	pause	I need more, um people are waiting.	I need more, people are waiting.
+pause-stay03	pause	I can't take any more, um send help.	I can't take any more, send help.
+pause-stay04	pause	It broke, um in the morning we fixed it.	It broke, in the morning we fixed it.
+pause-stay05	pause	It is in the box, um in the hall.	It is in the box, in the hall.
+pause-stay06	pause	The lid, the red one, um is broken.	The lid, the red one, is broken.
+pause-stay07	pause	They kept the shed, um in which case we wait.	They kept the shed, in which case we wait.
+pause-stay08	pause	We left early, um the road was wet.	We left early, the road was wet.
+pause-stay09	pause	After lunch, um we went home.	After lunch, we went home.
+pause-stay10	pause	Bring eggs, um milk, and bread.	Bring eggs, milk, and bread.
+pause-stay11	pause	It is late, um is that okay?	It is late, is that okay?
+pause-stay12	pause	I tried, um she didn't.	I tried, she didn't.
+pause-stay13	pause	Not even, um they know.	Not even, they know.
+pause-stay14	pause	Bake more, bigger loaves.	=
+pause-stay15	pause	It can wait, even in the rain.	=
+pause-stay16	pause	The things I want to, like the shed, are gone.	=
+pause-stay17	pause	The jobs I can do, like clean the gutter, are small.	=
+# "I mean" stays when the word before it is said again: it corrects, and the start before it is no use alone
+restate-go01	restate	The shed is dry, I mean, we never use it.	The shed is dry, we never use it.
+restate-go02	restate	It was cold, I mean, nobody came.	It was cold, nobody came.
+restate-stay01	restate	I'm cook, I mean, maybe when I cook.	=
+restate-stay02	restate	Take the red one, I mean, the blue one.	=
+restate-stay03	restate	We sold, I mean, they sold the boat.	=
+restate-stay04	restate	Call Ana, I mean, call Ana tomorrow.	=
+# The start of a word before the whole word
+half-go01	half	I think, rem I remember the shop.	I think, I remember the shop.
+half-go02	half	But som, um, sometimes it rains.	But sometimes it rains.
+half-go03	half	What fo- I saw was a fox.	What I saw was a fox.
+half-go04	half	Like he, he keeps ringing.	He keeps ringing.
+half-stay01	half	In the lab I label the jars.	=
+half-stay02	half	On my doc I document each step.	=
+half-stay03	half	Ana I analyze later.	=
+half-stay04	half	Pre- and post-war houses are cold.	=
+half-stay05	half	It is a two- or three-day trip.	=
+half-stay06	half	So sum I summed it.	=
+half-stay07	half	Like he said, he keeps ringing.	=
+half-stay08	half	Like he owns the place.	=
+# A start given up and begun again with the same words
+again-go01	again	What is where is the nearest shop?	Where is the nearest shop?
+again-go02	again	Add, add in the photo.	Add in the photo.
+again-go03	again	And then remove, remove the old one.	And then remove the old one.
+again-go04	again	We should have one, have one helper.	We should have one helper.
+again-stay01	again	What is where is not clear.	=
+again-stay02	again	What is it and where is it?	=
+again-stay03	again	Look, look at the moon.	=
+again-stay04	again	Run, run to the gate.	=
+again-stay05	again	The boxes you need to move, move them now.	=
+again-stay06	again	The files you want to add, add them today.	=
+again-stay07	again	Buy one, get one free.	=
+again-stay08	again	Get one, get one free.	=
+again-stay09	again	If you have one, have one ready.	=
+again-stay10	again	We need one, need one later.	=
+again-stay11	again	Push, push, push.	=
+again-stay12	again	The things we have, um, we keep.	The things we have, we keep.
+# A "like" inside a clause where nothing else fits
+mid-go01	mid	There must be like a good way.	There must be a good way.
+mid-go02	mid	It doesn't like open when I'm like near it.	It doesn't open when I'm near it.
+mid-go03	mid	We can say like that like the door is open.	We can say that the door is open.
+mid-go04	mid	They don't need like a ladder.	They don't need a ladder.
+mid-go05	mid	She thinks that like the lid is loose.	She thinks that the lid is loose.
+mid-stay01	mid	It must be like a good dream.	=
+mid-stay02	mid	There must be people like that.	=
+mid-stay03	mid	People say like that a lot.	=
+mid-stay04	mid	Say it like that.	=
+mid-stay05	mid	Do it like that like the others did.	=
+mid-stay06	mid	He was near it like a guard.	=
+mid-stay07	mid	The house near it, like the shed, is old.	=
+mid-stay08	mid	It doesn't like open windows.	=
+mid-stay09	mid	She doesn't need friends like that.	=
+mid-stay10	mid	I know that like you know my name.	=
+mid-stay11	mid	I want to like coffee, but it keeps me up.	=
+mid-stay12	mid	You can like photos, it saves them.	=
+mid-go06	mid	It was easy, like, to lose it.	It was easy to lose it.
+mid-stay13	mid	They'd like to, um, join us.	They'd like to join us.
+mid-stay14	mid	We would, like to join you.	=
+mid-stay15	mid	I want to like yoga it helps me.	=
+mid-stay16	mid	There will be like minds there.	=
+mid-stay17	mid	I said that like you would.	=
+half-stay09	half	Like you, you know him.	=
+again-stay13	again	I hope we have one, have one yourself.	=
+again-clause01	again	If you can't open the front door, the front door is probably locked.	=
+again-clause02	again	If you have to go, you have to go now.	=
+again-clause03	again	I don't like the new boss, the new boss is rude.	=
+again-clause04	again	Don't touch the hot plate, the hot plate is on.	=
+again-clause05	again	Go to the back door, the back door is open.	=
+again-clause06	again	I want the blue one the blue one is nicer.	=
+again-clause07	again	Check the old logs, the old logs will tell you.	=
+again-clause08	again	Don't stack wet paper bags, wet paper bags tear.	=
+again-clause09	again	If you need the spare key, the spare key for the shed is here.	=
+again-clause10	again	When you need the key, the key for the shed is on the hook.	=
+again-clause11	again	We need the spare key, we need the spare key to log in.	We need the spare key to log in.
+again-clause12	again	Put it in the top drawer, the top drawer of the desk.	Put it in the top drawer of the desk.
+like-verb-stay24	like	I paint and like work that pays.	=
+like-verb-stay25	like	I only like text that is short.	=
+like-verb-stay26	like	I just like email the most.	=
+like-verb-stay27	like	We read a lot but like search that works.	=
+like-verb-stay28	like	They even like change that costs them.	=
+like-verb-go09	like	We can just like change the lock.	We can just change the lock.

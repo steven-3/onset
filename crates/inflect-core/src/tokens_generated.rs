@@ -42,6 +42,7 @@ pub mod colors {
     pub const BAR_TEXT: ColorPair = ColorPair::new(0xF4F5F6, 0xF4F5F6);
     pub const BAR_MUTED: ColorPair = ColorPair::new(0xA5A8AE, 0xA5A8AE);
     pub const BAR_CONTROL: ColorPair = ColorPair::new(0x323438, 0x323438);
+    pub const BAR_CONTROL_HOVER: ColorPair = ColorPair::new(0x43464D, 0x43464D);
     pub const BAR_RECORDING: ColorPair = ColorPair::new(0xFF5A52, 0xFF5A52);
     pub const BAR_SUCCESS: ColorPair = ColorPair::new(0x6CC892, 0x6CC892);
     pub const BAR_SHADOW: ColorPair = ColorPair::new(0x000000, 0x000000);
@@ -73,7 +74,6 @@ pub mod space {
 
 pub mod radius {
     pub const CARD: f32 = 12.0;
-    pub const SIGNAL: f32 = 2.0;
     pub const BADGE: f32 = 5.0;
     pub const CONTROL: f32 = 8.0;
     pub const ROW: f32 = 8.0;
@@ -130,6 +130,7 @@ pub mod duration_ms {
 
 pub mod motion {
     pub const PRESSED_SCALE: f64 = 0.97;
+    pub const DISABLED_OPACITY: f64 = 0.46;
     pub const CURVE_C1_X: f64 = 0.22;
     pub const CURVE_C1_Y: f64 = 0.7;
     pub const CURVE_C2_X: f64 = 0.26;
@@ -138,14 +139,15 @@ pub mod motion {
     pub const POINTER_C1_Y: f64 = 1.0;
     pub const POINTER_C2_X: f64 = 0.32;
     pub const POINTER_C2_Y: f64 = 1.0;
-    pub const DISABLED_OPACITY: f64 = 0.46;
     pub const SCRIM_OPACITY: f64 = 0.32;
+    pub const PRESSED_OPACITY: f64 = 0.82;
+    pub const TRAIL_OPACITY: f64 = 0.15;
 }
 
 pub mod bar {
-    pub const WAVEFORM_RADIUS: f32 = 2.0;
     pub const WAVEFORM_MIN: f32 = 4.0;
     pub const WAVEFORM_MAX: f32 = 30.0;
+    pub const WAVEFORM_WORDS_COUNT: f32 = 5.0;
     pub const WIDTH: f32 = 544.0;
     pub const HEIGHT: f32 = 64.0;
     pub const COMPACT_WIDTH: f32 = 352.0;
@@ -156,7 +158,6 @@ pub mod bar {
     pub const CONTROL: f32 = 32.0;
     pub const STOP_GLYPH: f32 = 12.0;
     pub const STOP_GLYPH_RADIUS: f32 = 2.0;
-    pub const LABEL_INSET: f32 = 48.0;
     pub const RECOVERY_WIDTH: f32 = 126.0;
     pub const WAVEFORM_STEP: f32 = 6.0;
     pub const WAVEFORM_STROKE_MAC: f32 = 3.0;
@@ -177,6 +178,7 @@ pub mod layout {
     pub const PAGE_MARGIN: f32 = 36.0;
     pub const NAV_ROW: f32 = 34.0;
     pub const APP_ICON: f32 = 32.0;
+    pub const APP_ICON_SMALL: f32 = 24.0;
     pub const SETTING_ROW: f32 = 50.0;
     pub const SETTING_ROW_HELP: f32 = 62.0;
     pub const STATUS_ITEM: f32 = 32.0;
@@ -185,15 +187,12 @@ pub mod layout {
     pub const SETUP_WIDTH: f32 = 680.0;
     pub const SETUP_HEIGHT: f32 = 564.0;
     pub const RAIL: f32 = 212.0;
-    pub const COMPACT_RAIL: f32 = 60.0;
     pub const PAGE_WIDTH: f32 = 752.0;
     pub const POPOVER: f32 = 376.0;
     pub const CORRECTION: f32 = 414.0;
     pub const CONTROL: f32 = 30.0;
     pub const FIELD: f32 = 34.0;
     pub const TARGET: f32 = 28.0;
-    pub const PRIMARY: f32 = 34.0;
-    pub const KEY: f32 = 72.0;
     pub const KEY_HEIGHT: f32 = 24.0;
     pub const BADGE: f32 = 22.0;
     pub const DOT: f32 = 7.0;
@@ -207,6 +206,8 @@ pub mod layout {
     pub const ICON: f32 = 16.0;
     pub const WINDOW_MIN_WIDTH: f32 = 760.0;
     pub const WINDOW_MIN_HEIGHT: f32 = 480.0;
+    pub const COMPACT_RAIL_MAC: f32 = 96.0;
     pub const SHEET: f32 = 480.0;
+    pub const SHEET_LIST: f32 = 400.0;
     pub const TEXT_AREA: f32 = 112.0;
 }
