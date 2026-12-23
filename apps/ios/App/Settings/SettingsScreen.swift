@@ -9,6 +9,7 @@ extension SettingsPage {
         case .speech: SpeechSettings()
         case .about: AboutScreen()
         case .licenses: LicensesScreen()
+        case .starts: StartsScreen()
         }
     }
 }

@@ -13,6 +13,8 @@ nonisolated struct LinkFolder: Sendable {
         case rescued = "rescued.json"
         /// What `Drafts` keeps while History is off.
         case draft = "draft.json"
+        /// How the last dictations in the keyboard began: `StartNotes`.
+        case starts = "starts.json"
     }
 
     let url: URL

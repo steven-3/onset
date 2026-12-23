@@ -4,14 +4,41 @@ import WebKit
 /// The microphone inside the keyboard. iOS refuses a keyboard extension its own audio session, and
 /// lets a web view record under the permission the app was given.
 ///
-/// `view` has to be in the keyboard's window, one point large and never hidden. One of these lives
-/// as long as the keyboard and serves every dictation.
+/// `view` has to be in the keyboard's window, one point large and never hidden. One of these serves
+/// every dictation of a keyboard, and of the next one in the same process (`KeptMicrophone`).
 final class WebMicrophone: NSObject, AudioSource {
     let view: WKWebView
+
+    /// How the last start went. The times count from the call of `start`.
+    struct Opening: Equatable {
+        /// What a start found: the page, a page on its way, or none.
+        enum Page: String, Codable, Sendable { case ready, loading, missing }
+        var page = Page.ready
+        var pageReady: Duration?
+        /// iOS gave the microphone.
+        var microphone: Duration?
+        /// What carries the sound out of the page was ready.
+        var outlet: Duration?
+        /// The iPhone’s own, not one of a headset.
+        var isOwn: Bool?
+    }
+    private(set) var opening = Opening()
+    /// How often iOS ended the page since somebody last set this to 0.
+    var endings = 0
+    /// Ask for the iPhone's own microphone, even when iOS would take the one of a headset.
+    var prefersOwn = true
+    /// The name the page has for that one. Pages may ask for it only after they had a microphone, and
+    /// it stays the same for every page that shares `store`.
+    private static var own: String?
+    private static let store = WKWebsiteDataStore.nonPersistent()
 
     private final class Run {
         let id = UUID().uuidString
         let sound: AsyncThrowingStream<Samples, any Error>.Continuation
+        let (answers, answer) = AsyncStream<Answer>.makeStream()
+        let began = ContinuousClock.now
+        /// How many pages were asked for the microphone.
+        var tries = 0
         var isOpen = false
         var isHeard = false
         /// Set when the recording ended by itself.
@@ -23,7 +50,16 @@ final class WebMicrophone: NSObject, AudioSource {
         init(sound: AsyncThrowingStream<Samples, any Error>.Continuation) { self.sound = sound }
     }
 
-    private let hasFullAccess: () -> Bool
+    /// What the page says when it was asked for the microphone.
+    private struct Answer {
+        /// Empty when it is open.
+        var problem = ""
+        var microphone: Duration?
+        var outlet: Duration?
+        var isOwn: Bool?
+    }
+
+    var hasFullAccess: () -> Bool
     private let heartbeat: Duration
     private let openingBudget: Duration
     /// How long an open microphone may send nothing.
@@ -32,6 +68,11 @@ final class WebMicrophone: NSObject, AudioSource {
     private var run: Run?
     private var loading: Task<Void, any Error>?
     private var arrival: CheckedContinuation<Void, any Error>?
+    /// The page is loaded, as far as anybody knows.
+    private(set) var isReady = false
+    private var reviving: Task<Void, Never>?
+    private var lastEnding: ContinuousClock.Instant?
+    private var rest = Duration.zero
 
     init(
         hasFullAccess: @escaping () -> Bool = { true },
@@ -39,7 +80,7 @@ final class WebMicrophone: NSObject, AudioSource {
     ) {
         (self.hasFullAccess, self.heartbeat, self.openingBudget) = (hasFullAccess, heartbeat, openingBudget)
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
+        configuration.websiteDataStore = Self.store
         configuration.mediaTypesRequiringUserActionForPlayback = []
         #if os(iOS)
         configuration.allowsInlineMediaPlayback = true
@@ -63,12 +104,27 @@ final class WebMicrophone: NSObject, AudioSource {
         if loading == nil {
             loading = Task {
                 try await withCheckedThrowingContinuation { arrival in
+                    // Whoever waits for a page that was given up before it began to load.
+                    self.arrive(throwing: ListeningProblem.needsApp)
                     self.arrival = arrival
                     view.loadHTMLString(WebMicrophonePage.html(), baseURL: WebMicrophonePage.address)
                 }
             }
         }
         try await loading?.value
+    }
+
+    /// The keyboard is back on screen. Like `prepare`, and a page that no longer answers is replaced:
+    /// iOS may have had it and the keyboard stopped for hours.
+    func wake() async throws {
+        if isReady, run == nil {
+            let page = loading
+            let isAwake = await DictationSession.within(.seconds(1)) { [view] in
+                (try? await view.evaluateJavaScript("1")) != nil
+            } ?? false
+            if !isAwake, run == nil, loading == page { forgetPage() }
+        }
+        try await prepare()
     }
 
     func start() async throws -> AsyncThrowingStream<Samples, any Error> {
@@ -78,6 +134,7 @@ final class WebMicrophone: NSObject, AudioSource {
             throw ListeningProblem.needsApp
         }
         if run != nil { await stop() }
+        opening = Opening(page: isReady ? .ready : loading != nil ? .loading : .missing)
 
         let (stream, sound) = AsyncThrowingStream<Samples, any Error>.makeStream()
         let run = Run(sound: sound)
@@ -89,14 +146,19 @@ final class WebMicrophone: NSObject, AudioSource {
             // Holds on to nobody while it sleeps: when the keyboard goes, the microphone goes.
             while !Task.isCancelled, self?.isAlive(run) == true { try? await Task.sleep(for: heartbeat) }
         }
-        let answer = await DictationSession.within(openingBudget) { await self.open(run) } ?? "Timeout"
+        ask(run)
+        let answer = await DictationSession.within(openingBudget) {
+            for await answer in run.answers { return answer }
+            return Answer(problem: "AbortError")
+        } ?? Answer(problem: "Timeout")
         guard self.run === run else { throw run.problem as (any Error)? ?? CancellationError() }
-        guard answer.isEmpty else {
+        (opening.microphone, opening.outlet, opening.isOwn) = (answer.microphone, answer.outlet, answer.isOwn)
+        guard answer.problem.isEmpty else {
             self.run = nil
             run.watch?.cancel()
             // A page that was refused once can stay refused.
             reload()
-            throw Self.problem(answer)
+            throw Self.problem(answer.problem)
         }
         (run.isOpen, run.lastSound) = (true, .now)
         return stream
@@ -134,15 +196,33 @@ final class WebMicrophone: NSObject, AudioSource {
         return .microphoneDenied
     }
 
-    private func open(_ run: Run) async -> String {
+    /// Asks the page for the microphone. When iOS ends that page meanwhile, a new one is asked, and
+    /// what the first one says no longer counts.
+    private func ask(_ run: Run) {
+        run.tries += 1
+        let mine = run.tries
+        Task {
+            let answer = await self.answer(for: run)
+            if run.tries == mine { run.answer.yield(answer) }
+        }
+    }
+
+    private func answer(for run: Run) async -> Answer {
         do {
             try await prepare()
-            guard self.run === run else { return "AbortError" }
-            return try await view.callAsyncJavaScript(
-                "return await openMicrophone(run)", arguments: ["run": run.id],
-                contentWorld: .page) as? String ?? "Error"
+            guard self.run === run else { return Answer(problem: "AbortError") }
+            let asked = ContinuousClock.now - run.began
+            opening.pageReady = asked
+            let said = try await view.callAsyncJavaScript(
+                "return await openMicrophone(run, own)",
+                arguments: ["run": run.id, "own": prefersOwn ? Self.own ?? "" : ""],
+                contentWorld: .page) as? [String: Any] ?? [:]
+            func time(_ key: String) -> Duration? { (said[key] as? Double).map { asked + .milliseconds($0) } }
+            return Answer(
+                problem: said["problem"] as? String ?? "Error", microphone: time("microphone"),
+                outlet: time("outlet"), isOwn: said["isOwn"] as? Bool)
         } catch {
-            return "Error"
+            return Answer(problem: "Error")
         }
     }
 
@@ -170,24 +250,50 @@ final class WebMicrophone: NSObject, AudioSource {
         if reloads { reload() }
         let problem = run.isHeard ? ListeningProblem.interrupted : .needsApp
         run.problem = problem
+        run.answer.finish()
         run.sound.finish(throwing: problem)
     }
 
     /// A fresh page. The old one goes, and every microphone it held with it.
     private func reload() {
+        forgetPage()
+        Task { try? await prepare() }
+    }
+
+    private func forgetPage() {
         arrive(throwing: ListeningProblem.needsApp)
         loading = nil
-        Task { try? await prepare() }
+        isReady = false
+    }
+
+    /// iOS ends the page of a keyboard beside a heavy app before anything else. A new one is loaded at
+    /// once, or the next dictation would wait for it. One that keeps ending gets longer and longer
+    /// rests, and off screen there is none: the keyboard asks for it when it is back.
+    private func revive() {
+        guard view.window != nil else { return }
+        let now = ContinuousClock.now
+        let isAgain = lastEnding.map { now - $0 < .seconds(10) } ?? false
+        rest = isAgain ? min(max(rest * 2, .milliseconds(500)), .seconds(8)) : .zero
+        lastEnding = now
+        reviving?.cancel()
+        reviving = Task { [weak self, rest] in
+            try? await Task.sleep(for: rest)
+            guard !Task.isCancelled else { return }
+            try? await self?.prepare()
+        }
     }
 
     private func arrive(throwing problem: (any Error)? = nil) {
         let arrival = arrival
         self.arrival = nil
+        if arrival != nil, problem == nil { isReady = true }
         if let problem { arrival?.resume(throwing: problem) } else { arrival?.resume() }
     }
 
     fileprivate func receive(_ message: Any) {
-        guard let message = message as? [String: Any], let run, message["run"] as? String == run.id else { return }
+        guard let message = message as? [String: Any] else { return }
+        if let own = message["own"] as? String { return Self.own = own }
+        guard let run, message["run"] as? String == run.id else { return }
         if message["ended"] != nil { return fail(run, reloads: false) }
         guard let text = message["sound"] as? String, let bytes = Data(base64Encoded: text) else { return }
         (run.isHeard, run.lastSound) = (true, .now)
@@ -217,23 +323,25 @@ extension WebMicrophone: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation?) { arrive() }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation?, withError error: any Error) {
-        loadFailed()
+        forgetPage()
     }
 
     func webView(
         _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation?, withError error: any Error
     ) {
-        loadFailed()
+        forgetPage()
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        if let run { fail(run, reloads: true) } else { loadFailed() }
-    }
-
-    /// The next dictation tries again.
-    private func loadFailed() {
-        arrive(throwing: ListeningProblem.needsApp)
-        loading = nil
+        endings += 1
+        guard let run else {
+            forgetPage()
+            return revive()
+        }
+        // Nothing is lost yet, and the user should not have to tap again.
+        guard !run.isOpen, run.tries < 2 else { return fail(run, reloads: true) }
+        forgetPage()
+        ask(run)
     }
 }
 

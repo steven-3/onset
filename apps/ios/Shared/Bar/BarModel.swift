@@ -32,6 +32,18 @@ final class BarModel {
         /// Setup ticks off what the user has tried.
         var practiced: (Practice) -> Void = { _ in }
         var announce: (String) -> Void = { _ in }
+        /// A dictation listens, or never got that far.
+        var started: (Start) -> Void = { _ in }
+    }
+
+    /// How the last tap on Dictate went, for `StartNote`.
+    struct Start: Equatable {
+        /// Seconds from the tap to the first sound or to the end without one, and to when somebody was
+        /// asked to listen.
+        var total: TimeInterval
+        var waited: TimeInterval
+        var end: StartNote.End
+        var isApp: Bool
     }
 
     enum Limit {
@@ -49,7 +61,17 @@ final class BarModel {
         static let slideStarts: CGFloat = 20
     }
 
-    var state = BarState.rest
+    var state = BarState.rest {
+        didSet {
+            guard case .opening = oldValue else { return }
+            switch state {
+            case .opening: break
+            case .listening: noteStart(.listening)
+            case .notice: noteStart(.failed)
+            default: noteStart(.stopped)
+            }
+        }
+    }
     var isChoosingMode = false
     var mode: String
     /// How far “Slide to cancel” follows the finger.
@@ -78,6 +100,8 @@ final class BarModel {
     @ObservationIgnored var isPressed = false
     /// An earlier dictation still giving its last words. The next one waits for it.
     @ObservationIgnored var leaving: Take?
+    /// The tap that is not answered yet, and when somebody was asked to listen for it.
+    @ObservationIgnored var tap: (at: TimeInterval, asked: TimeInterval?, isApp: Bool)?
     @ObservationIgnored var progress = (seconds: 0.0, at: 0.0)
     /// Texts still at the language model.
     @ObservationIgnored var cleaning = 0

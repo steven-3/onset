@@ -3,7 +3,7 @@ import SwiftUI
 
 enum Place: Hashable { case history, notes, modes, vocabulary, dictate }
 
-enum SettingsPage: Hashable { case all, keyboard, microphone, speech, about, licenses }
+enum SettingsPage: Hashable { case all, keyboard, microphone, speech, about, licenses, starts }
 
 /// What the whole app shares: the data, the dictation, and where the user is.
 @Observable
