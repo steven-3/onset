@@ -59,7 +59,8 @@ private struct BarDivider: View {
     }
 }
 
-/// Three words, or two when three would be cramped.
+/// Three words, or two when three would be cramped. Written out, without `ForEach`: SwiftUI fills one
+/// that is inside `ViewThatFits` on a thread of its own, where our code may not run.
 struct SuggestionRow: View {
     let suggestions: [Suggestion]
     let size: CGFloat
@@ -67,28 +68,45 @@ struct SuggestionRow: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            row(3)
-            row(2)
+            if suggestions.count > 2 {
+                HStack(spacing: 0) {
+                    word(0)
+                    BarDivider()
+                    word(1)
+                    BarDivider()
+                    word(2)
+                }
+            }
+            HStack(spacing: 0) {
+                word(0)
+                if suggestions.count > 1 {
+                    BarDivider()
+                    word(1)
+                }
+            }
         }
         .accessibilitySortPriority(2)
     }
 
-    private func row(_ count: Int) -> some View {
-        HStack(spacing: 0) {
-            ForEach(Array(suggestions.prefix(count).enumerated()), id: \.element.id) { index, suggestion in
-                Button { onChoose(suggestion) } label: {
-                    Text(suggestion.isVerbatim ? "“\(suggestion.text)”" : suggestion.text)
-                        .font(.system(size: size)).lineLimit(1).minimumScaleFactor(0.8)
-                        .padding(.horizontal, Tokens.Space.unit)
-                        .frame(minWidth: Tokens.Size.suggestion, idealWidth: Tokens.Size.suggestion, maxWidth: .infinity, maxHeight: .infinity)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(PressStyle())
-                .overlay(alignment: .leading) {
-                    if index > 0 { BarDivider() }
-                }
-            }
+    private func word(_ index: Int) -> some View {
+        SuggestionButton(suggestion: suggestions[index], size: size, onChoose: onChoose)
+    }
+}
+
+private struct SuggestionButton: View {
+    let suggestion: Suggestion
+    let size: CGFloat
+    let onChoose: (Suggestion) -> Void
+
+    var body: some View {
+        Button { onChoose(suggestion) } label: {
+            Text(suggestion.isVerbatim ? "“\(suggestion.text)”" : suggestion.text)
+                .font(.system(size: size)).lineLimit(1).minimumScaleFactor(0.8)
+                .padding(.horizontal, Tokens.Space.unit)
+                .frame(minWidth: Tokens.Size.suggestion, idealWidth: Tokens.Size.suggestion, maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(PressStyle())
     }
 }
 

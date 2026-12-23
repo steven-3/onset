@@ -14,18 +14,21 @@ struct ModePanel: View {
     var body: some View {
         let cells = ModeList.all.map(Cell.mode) + (model.lastText.map { [.insertLast($0)] } ?? [])
         // Compact in landscape has room for one row.
-        let rows = metrics.isLandscape && metrics.size == .compact ? 1 : 2
+        let isOneRow = metrics.isLandscape && metrics.size == .compact
+        let across = isOneRow ? 6 : 3
         let gap = metrics.tileGap
-        let above = gap - (metrics.stripHeight(isTall: false) - metrics.top - metrics.barHeight)
-        let height = (metrics.keysHeight - above - Tokens.Space.unit - gap * CGFloat(rows - 1)) / CGFloat(rows)
 
-        // Not in a scroll view: iOS blurs the edge of one that lies next to glass.
-        LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(), spacing: gap), count: rows == 1 ? 6 : 3), spacing: gap
-        ) {
-            ForEach(cells) { cell in button(cell).frame(height: height) }
+        VStack(spacing: gap) {
+            ForEach(0..<(isOneRow ? 1 : 2), id: \.self) { row in
+                HStack(spacing: gap) {
+                    ForEach(cells.dropFirst(row * across).prefix(across)) { button($0) }
+                    // The next cells keep their width when the row is not full.
+                    ForEach(0..<max(0, min(across, across * (row + 1) - cells.count)), id: \.self) { _ in Color.clear }
+                }
+            }
         }
-        .padding(.top, above)
+        .padding(.top, gap - (metrics.stripHeight(isTall: false) - metrics.top - metrics.barHeight))
+        .padding(.bottom, Tokens.Space.unit)
     }
 
     @ViewBuilder private func button(_ cell: Cell) -> some View {
@@ -95,17 +98,28 @@ struct FullAccessSteps: View {
         }
         .padding(.leading, Tokens.Space.inset)
         .frame(maxWidth: .infinity, maxHeight: metrics.size == .full ? nil : .infinity, alignment: .leading)
-        .padding(.top, metrics.size == .full && !metrics.isLandscape ? Tokens.Space.row : 0)
+        .padding(.top, metrics.size == .full ? Tokens.Space.gap : 0)
     }
 
-    private var steps: some View {
-        ForEach(Array(BarCopy.fullAccessSteps.enumerated()), id: \.offset) { index, step in
-            HStack(spacing: Tokens.Space.gap) {
-                Text("\(index + 1)").font(.system(size: Tokens.Size.barSmallText, weight: .medium)).monospacedDigit()
-                    .frame(width: Tokens.Space.section, height: Tokens.Space.section).background(Palette.key, in: .circle)
-                Text(step).font(.system(size: Tokens.Size.barTextFull)).lineLimit(1).minimumScaleFactor(0.7)
-            }
-            .accessibilityElement(children: .combine)
+    /// Without `ForEach`, for the same reason as in `SuggestionRow`.
+    @ViewBuilder private var steps: some View {
+        FullAccessStep(index: 0)
+        FullAccessStep(index: 1)
+        FullAccessStep(index: 2)
+    }
+}
+
+private struct FullAccessStep: View {
+    let index: Int
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.gap) {
+            Text("\(index + 1)").font(.system(size: Tokens.Size.barSmallText, weight: .medium)).monospacedDigit()
+                .frame(width: Tokens.Space.section, height: Tokens.Space.section)
+                .background(Palette.key, in: .circle)
+            Text(BarCopy.fullAccessSteps[index]).font(.system(size: Tokens.Size.barTextFull))
+                .lineLimit(1).minimumScaleFactor(0.7)
         }
+        .accessibilityElement(children: .combine)
     }
 }
