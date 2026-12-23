@@ -135,7 +135,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         // silent until a reopen request or a switch from another active application.
         guard !isUpdateCheckInvocation else { return }
         let automatic = !engine.isDemo && !arguments.contains("--show") && !arguments.contains("--setup") &&
-            (getppid() != 1 || SMAppService.mainApp.status == .enabled)
+            (arguments.contains("--quiet") || getppid() != 1 || SMAppService.mainApp.status == .enabled)
         guard !login && !automatic else { startPanels(["--quiet"]); return }
 
         var options = Array(arguments.dropFirst())

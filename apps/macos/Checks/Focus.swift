@@ -43,6 +43,7 @@ final class FocusProbe: NSObject, NSApplicationDelegate {
                 try await checkReturn()
                 try await checkCrashAndQuit()
                 try await checkLogin()
+                try await checkQuietRestart()
                 NSApp.terminate(nil)
             } catch {
                 print("FAIL", error)
@@ -284,6 +285,32 @@ final class FocusProbe: NSObject, NSApplicationDelegate {
             throw Failure(detail: "Foreground app exit reopened the workspace")
         }
         print("PASS activation from a quitting app kept the workspace closed")
+    }
+
+    /// An update starts the new version this way when no window was open. The demo never opens one by
+    /// itself, so this is the real app, with the home and pasteboard of this check.
+    private func checkQuietRestart() async throws {
+        let executable = URL(filePath: CommandLine.arguments[1])
+        let url = executable.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = true
+        config.activates = false
+        config.arguments = ["--quiet"]
+        config.environment = ProcessInfo.processInfo.environment
+        let owner = try await NSWorkspace.shared.openApplication(at: url, configuration: config)
+        defer { owner.terminate() }
+        var pid = pid_t()
+        for _ in 0..<200 {
+            pid = child(of: owner)
+            if pid > 0, NSRunningApplication(processIdentifier: pid)?.activationPolicy == .regular { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard pid > 0 else { throw Failure(detail: "The quiet restart has no window process") }
+        for _ in 0..<40 {
+            guard !hasWindow(pid) else { throw Failure(detail: "A restart without a window opened one") }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        print("PASS a restart after an update opens no window when none was open")
     }
 
     private func checkFocus() async throws {

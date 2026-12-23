@@ -444,8 +444,7 @@ nonisolated enum MacBundleApplier {
         if [ -n "${INFLECT_PASTEBOARD:-}" ]; then set -- "$@" --env "INFLECT_PASTEBOARD=$INFLECT_PASTEBOARD"; fi
         if [ -n "${INFLECT_MODELS_DIR:-}" ]; then set -- "$@" --env "INFLECT_MODELS_DIR=$INFLECT_MODELS_DIR"; fi
         set -- "$@" "$ONSET_RELAUNCH_BUNDLE"
-        if [ "$ONSET_RELAUNCH_SHOW" = 1 ]; then set -- "$@" --args --show; fi
-        exec /usr/bin/open "$@"
+        exec /usr/bin/open "$@" --args "$ONSET_RELAUNCH_WINDOW"
         """
 
         let process = Process()
@@ -455,13 +454,16 @@ nonisolated enum MacBundleApplier {
         env["ONSET_RELAUNCH_BUNDLE"] = bundleURL.path
         env["ONSET_RELAUNCH_OWNER_PID"] = String(ownerPID)
         env["ONSET_RELAUNCH_PANEL_PID"] = String(panelPID ?? 0)
-        env["ONSET_RELAUNCH_SHOW"] = showWindow ? "1" : "0"
+        env["ONSET_RELAUNCH_WINDOW"] = windowArgument(showWindow)
         process.environment = env
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         try process.run()
     }
+
+    /// Always says which, because a start that says nothing looks like one by the user and opens a window.
+    private static func windowArgument(_ show: Bool) -> String { show ? "--show" : "--quiet" }
 
     /// Fallback launch used if the detached shell relauncher cannot start after swapping bundles.
     static func launchBundleDirectly(bundleURL: URL, showWindow: Bool) throws {
@@ -473,7 +475,7 @@ nonisolated enum MacBundleApplier {
             }
         }
         args.append(bundleURL.path)
-        if showWindow { args += ["--args", "--show"] }
+        args += ["--args", windowArgument(showWindow)]
 
         let process = Process()
         process.executableURL = URL(filePath: "/usr/bin/open")
