@@ -17,6 +17,9 @@ use std::time::{Duration, Instant};
 const REACH: usize = 48;
 /// The longest insertion that is followed, in UTF-16 units.
 const LONGEST: usize = 4_000;
+/// How much of the paragraph next to the insertion finds the place again where the two meet, in
+/// characters.
+const EDGE: usize = 24;
 /// How long a changed word stays the same, with the cursor still in it, before it counts as
 /// finished. People stop in the middle of a name to think how it goes on.
 const SETTLED: Duration = Duration::from_secs(3);
@@ -63,6 +66,15 @@ pub struct Watched {
     changes: Vec<Change>,
     taught: Vec<(Range<usize>, CorrectionCandidate)>,
     is_told: bool,
+    edges: Edges,
+}
+
+/// The ends of the paragraphs right before and behind the insertion, when the app reads them
+/// without a space between: Chromium leaves paragraph breaks out of its text.
+#[derive(Default)]
+struct Edges {
+    before: Option<String>,
+    behind: Option<String>,
 }
 
 /// A change that will teach something once it is finished.
@@ -90,7 +102,8 @@ impl Watched {
     /// Finds `inserted` in what the field holds. `None` while it is not there.
     pub fn find(inserted: &str, field: &FieldText) -> Option<Self> {
         let wanted = words(inserted);
-        let old = whole_words(field);
+        let edges = Edges::of(inserted.trim(), field);
+        let old = whole_words(field, &edges);
         if wanted.is_empty() || wanted.len() > old.len() {
             return None;
         }
@@ -122,6 +135,7 @@ impl Watched {
             changes: Vec::new(),
             taught: Vec::new(),
             is_told: false,
+            edges,
         })
     }
 
@@ -141,7 +155,7 @@ impl Watched {
     }
 
     pub fn look(&mut self, field: &FieldText, now: Instant) -> Look {
-        let new = whole_words(field);
+        let new = whole_words(field, &self.edges);
         let same = same_words(&self.current, &new);
         let ours_kept = same
             .iter()
@@ -316,9 +330,54 @@ fn cursor_byte(field: &FieldText) -> Option<usize> {
     (left == 0).then_some(field.text.len())
 }
 
+impl Edges {
+    /// `inserted` ends at the cursor. A letter or a mark right against it is another paragraph's.
+    fn of(inserted: &str, field: &FieldText) -> Self {
+        let Some(end) = cursor_byte(field) else {
+            return Self::default();
+        };
+        let (until, behind) = field.text.split_at(end);
+        let Some(before) = until.trim_end().strip_suffix(inserted) else {
+            return Self::default();
+        };
+        let first = before.char_indices().rev().take(EDGE).last();
+        let last = behind.char_indices().nth(EDGE);
+        Self {
+            before: before
+                .ends_with(|c: char| !c.is_whitespace())
+                .then(|| before[first.map_or(0, |(at, _)| at)..].to_owned()),
+            behind: (until.trim_end() == until && behind.starts_with(char::is_alphanumeric))
+                .then(|| behind[..last.map_or(behind.len(), |(at, _)| at)].to_owned()),
+        }
+    }
+
+    /// Where the paragraphs meet in `text`, in bytes.
+    fn places(&self, text: &str) -> Vec<usize> {
+        let before = self.before.as_deref();
+        let before = before.and_then(|edge| Some(text.find(edge)? + edge.len()));
+        let behind = self.behind.as_deref().and_then(|edge| text.rfind(edge));
+        let mut places: Vec<usize> = before.into_iter().chain(behind).collect();
+        places.sort_unstable();
+        places
+    }
+}
+
 /// The words of what was read, without the ones cut at its ends.
-fn whole_words(field: &FieldText) -> Vec<Word> {
-    let mut found = words(&field.text);
+fn whole_words(field: &FieldText, edges: &Edges) -> Vec<Word> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    for to in edges
+        .places(&field.text)
+        .into_iter()
+        .chain([field.text.len()])
+    {
+        found.extend(words(&field.text[from..to]).into_iter().map(|word| Word {
+            start: from + word.start,
+            end: from + word.end,
+            ..word
+        }));
+        from = to;
+    }
     if field.start > 0 {
         if field.text.starts_with(|c: char| !c.is_whitespace()) && !found.is_empty() {
             found.remove(0);

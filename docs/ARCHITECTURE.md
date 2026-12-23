@@ -311,6 +311,8 @@ When a dictation was pasted and the user then corrects a name in it, Onset takes
 
 `inflect-text/tests/noticed_corrections.rs` and its table `tests/data/edits.txt` hold the invented edits. `inflect-platform/tests/macos_pasted_field.rs` reads real AppKit fields.
 
+Read by hand in an Electron of our own (Chromium): a textarea, an input, and contenteditable fields with one paragraph, several, and the insertion between others. Chromium leaves the breaks between paragraphs out of the text of a range, and counts them in the length of the field. So the insertion can stand right against the paragraphs around it (`Edges` in `watch.rs`), and the end of the field comes from the text markers. A dictation with line breaks in it, such as a list, is not found again in such a field and teaches nothing there. Safari and other apps on WebKit, and Chrome and Slack themselves, are not measured: reading another process needs the Accessibility permission.
+
 ## Apple Swift package
 
 `scripts/build-apple.sh` builds `libinflect_ffi.a` for `aarch64-apple-darwin`, runs UniFFI's Swift bindgen (`uniffi-bindgen-swift`) to emit `InflectCore.swift`, headers, and `module.modulemap`, and packages `InflectCoreFFI.xcframework` into the local Swift package at `apps/macos/InflectCore/`. Generated binaries and bindings stay gitignored.

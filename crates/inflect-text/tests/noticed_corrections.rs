@@ -962,3 +962,62 @@ fn the_table_of_edits_teaches_what_it_says() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// Chromium leaves the breaks between paragraphs out of what it reads, so in Slack or Gmail the
+/// insertion stands right against the line above and the one below.
+#[test]
+fn an_insertion_glued_to_the_paragraphs_around_it_is_followed() {
+    let said = "Please ask Katelyn about the keys.";
+    let first = "Katelyn will bring the keys.";
+    let last = "I will ask Katelyn";
+    for (before, inserted, behind, edited) in [
+        ("Hi team,", said, "", "Please ask Kaitlyn about the keys."),
+        (
+            "First line",
+            said,
+            "Best wishes",
+            "Please ask Kaitlyn about the keys.",
+        ),
+        (
+            "",
+            said,
+            "Best wishes",
+            "Please ask Kaitlyn about the keys.",
+        ),
+        ("Hi team,", first, "", "Kaitlyn will bring the keys."),
+        (
+            "First line",
+            first,
+            "Best wishes",
+            "Kaitlyn will bring the keys.",
+        ),
+        ("Hi team,", last, "Best wishes", "I will ask Kaitlyn"),
+    ] {
+        let mut watched = watch(inserted, &format!("{before}{inserted}|{behind}"));
+        let after = field(&format!("{before}{edited}{behind}"));
+        let now = Instant::now();
+        let mut found = there(watched.look(&cut(&after, watched.range()), now));
+        let later = now + Duration::from_secs(4);
+        found.extend(there(watched.look(&cut(&after, watched.range()), later)));
+        assert_eq!(found, pair("Katelyn", "Kaitlyn"), "{before} {behind}");
+    }
+}
+
+#[test]
+fn text_typed_against_a_glued_insertion_teaches_nothing() {
+    let inserted = "Please ask Katelyn about the keys.";
+    let mut watched = watch(inserted, &format!("Hi team,{inserted}|Best wishes"));
+    let now = Instant::now();
+    for (wait, text) in [
+        (0, "Hi teams,Please ask Katelyn about the keys.Best wishes"),
+        (4, "Hi teams,Please ask Katelyn about the keys.Kind wishes"),
+        (8, "Hi teams,Please ask Katelyn about the keys.Marta"),
+    ] {
+        let after = field(text);
+        let look = watched.look(
+            &cut(&after, watched.range()),
+            now + Duration::from_secs(wait),
+        );
+        assert_eq!(there(look), [], "{text}");
+    }
+}

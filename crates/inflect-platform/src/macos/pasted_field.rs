@@ -94,6 +94,31 @@ impl AxPastedField {
                 .is_some_and(|focused| *focused == *self.element)
     }
 
+    fn string(&self, range: Range<usize>) -> Option<String> {
+        if range.is_empty() {
+            return Some(String::new());
+        }
+        let mut wanted = CFRange {
+            location: range.start as isize,
+            length: range.len() as isize,
+        };
+        // SAFETY: `wanted` is a `CFRange`, the type named.
+        let wanted =
+            unsafe { AXValue::new(AXValueType::CFRange, NonNull::from(&mut wanted).cast()) }?;
+        ax::copy_parameterized_string(&self.element, "AXStringForRange", &wanted)
+    }
+
+    fn length_in_markers(&self) -> Option<usize> {
+        let whole = ax::copy_parameterized_value(
+            &self.element,
+            "AXTextMarkerRangeForUIElement",
+            &self.element,
+        )?;
+        let length =
+            ax::copy_parameterized_value(&self.element, "AXLengthForTextMarkerRange", &whole)?;
+        usize::try_from(length.downcast::<CFNumber>().ok()?.as_i64()?).ok()
+    }
+
     fn text(&self, range: Range<usize>, deadline: Instant) -> Option<FieldText> {
         // Zero would mean the system's own wait, which is seconds.
         let may_wait = || {
@@ -105,25 +130,24 @@ impl AxPastedField {
             .downcast::<CFNumber>()
             .ok()?
             .as_i64()?;
-        let length = usize::try_from(length).ok()?;
+        let mut length = usize::try_from(length).ok()?;
         may_wait()?;
         let selected = selected_range(&self.element);
-        let (start, end) = (range.start.min(length), range.end.min(length));
-        let text = if start == end {
-            String::new()
-        } else {
+        let start = range.start.min(length);
+        may_wait()?;
+        let mut end = range.end.min(length);
+        let mut text = self.string(start..end);
+        if text.is_none() {
+            // Chromium counts the breaks between paragraphs in the length and not in a range, and
+            // reads nothing of a range that goes past the end. Its text markers count as it reads.
             may_wait()?;
-            let mut wanted = CFRange {
-                location: start as isize,
-                length: (end - start) as isize,
-            };
-            // SAFETY: `wanted` is a `CFRange`, the type named.
-            let wanted =
-                unsafe { AXValue::new(AXValueType::CFRange, NonNull::from(&mut wanted).cast()) }?;
-            ax::copy_parameterized_string(&self.element, "AXStringForRange", &wanted)?
-        };
+            length = self.length_in_markers()?;
+            end = range.end.min(length);
+            may_wait()?;
+            text = self.string(start.min(end)..end);
+        }
         Some(FieldText {
-            text,
+            text: text?,
             start,
             at_end: end == length,
             cursor: selected

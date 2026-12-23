@@ -245,7 +245,7 @@ pub fn char_before_cursor(element: &AXUIElement, budget: Duration) -> Option<cha
     (length > 0).then_some(last)
 }
 
-fn copy_parameterized_value(
+pub(super) fn copy_parameterized_value(
     element: &AXUIElement,
     attr: &str,
     parameter: &CFType,
