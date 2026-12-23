@@ -15,19 +15,25 @@ final class Library {
 
     @ObservationIgnored private let history: Dictations
     @ObservationIgnored private let vocabulary: Vocabulary
+    @ObservationIgnored private let drafts: Drafts
     @ObservationIgnored private var read: [String: (changed: Date, dictation: Dictation)] = [:]
     /// Counts what the user changed here. A look at the folder that started before is out of date.
     @ObservationIgnored private var changes = 0
 
-    init(history: Dictations = Dictations(), vocabulary: Vocabulary = Vocabulary(), notes: Notes = Notes()) {
-        (self.history, self.vocabulary, self.notes) = (history, vocabulary, notes)
+    init(
+        history: Dictations = Dictations(), vocabulary: Vocabulary = Vocabulary(), notes: Notes = Notes(),
+        drafts: Drafts = Drafts()
+    ) {
+        (self.history, self.vocabulary, self.notes, self.drafts) = (history, vocabulary, notes, drafts)
         terms = Self.sorted(vocabulary.load())
     }
 
     // MARK: History
 
-    /// Brings the screen up to date with the folder, and deletes what is older than `keepDays`.
+    /// Brings the screen up to date with the folder, and deletes what is older than `keepDays`, and
+    /// the words of a keyboard that iOS stopped before it could delete them.
     func refresh(keepDays: Int?, now: Date = Date()) async {
+        drafts.dropOld()
         while !Task.isCancelled {
             let before = changes
             let look = await HistoryReader.look(in: history.folder, known: read.mapValues(\.changed))

@@ -16,7 +16,8 @@ struct Scratch {
         library = Library(
             history: Dictations(folder: folder.appending(path: "History")),
             vocabulary: Vocabulary(file: folder.appending(path: "vocabulary.json")),
-            notes: Notes(folder: folder.appending(path: "Notes")))
+            notes: Notes(folder: folder.appending(path: "Notes")),
+            drafts: Drafts(folder: LinkFolder(url: folder.appending(path: "Link"))))
     }
 
     /// What the keyboard does, in its own process.

@@ -43,6 +43,7 @@ enum ListeningProblem: Error, Equatable, Sendable {
 
 struct DictationResult: Equatable, Sendable {
     var heard: String
+    /// Empty when nobody wrote it: nothing was left of the words, or the app that heard them died.
     var text: String
     var mode: String
     var seconds: Double

@@ -19,6 +19,7 @@ final class KeyboardController: UIInputViewController {
         isAppReady: { [speech] in speech.app.isAvailable },
         clean: { [speech] in await speech.clean($0, mode: $1) },
         rules: { [speech] in speech.cleanByRules($0, mode: $1) },
+        unclaimed: { [speech] in speech.app.unclaimed },
         microphoneNeverAsked: { AVAudioApplication.shared.recordPermission == .undetermined },
         open: { [weak self] in self?.opener.open($0) },
         feel: { [weak self] in self?.play($0) },

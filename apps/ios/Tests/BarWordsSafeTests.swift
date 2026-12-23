@@ -242,6 +242,42 @@ struct BarWordsSafeTests {
         #expect(bench.saved == nil)
     }
 
+    @Test func aPrivateFieldIsNotTheAppsBusiness() {
+        (field.isPrivate, bench.isAppReady) = (true, true)
+        bench.tapDictate()
+        #expect(bench.app.starts == 0 && bench.voice.starts == 1)
+    }
+
+    enum Leaving: CaseIterable { case cancel, key, hiding }
+
+    @Test(arguments: Leaving.allCases) func privateWordsAreOfferedOnlyWhereTheyWereSpoken(_ leaving: Leaving) async {
+        (field.isPrivate, field.takesLiveWords) = (true, false)
+        talk("um four two")
+        switch leaving {
+        case .cancel: bar.handle(.cancelTapped)
+        case .key: bar.handle(.typed)
+        case .hiding: bar.handle(.hidden)
+        }
+        if leaving != .cancel { bench.voice.finish("um four two") }
+        await bench.settle()
+        bench.clock.pass(25)
+
+        let secret = field.fieldID
+        (field.fieldID, field.isPrivate) = (UUID(), false)
+        bar.handle(.hidden)
+        bar.handle(.appeared(hasFullAccess: true))
+        bar.handle(.modeTapped)
+        #expect(bar.lastText == nil && bench.saved == nil)
+        bar.handle(.modeTapped)
+
+        (field.fieldID, field.isPrivate) = (secret, true)
+        bar.handle(.hidden)
+        bar.handle(.appeared(hasFullAccess: true))
+        bar.handle(.typed)
+        bar.handle(.modeTapped)
+        #expect(bar.lastText == "Four two.")
+    }
+
     @Test func wordsInFrontOfAWordKeepTheirDistance() async {
         (field.before, field.after) = ("Hi ", "there")
         await bench.dictate("um see you")
@@ -537,6 +573,130 @@ struct BarWordsSafeTests {
         #expect(field.text == "see you" && bench.state == .inserted())
     }
 
+    // MARK: History is off
+
+    private var offered: String? {
+        bar.handle(.modeTapped)
+        defer { bar.handle(.modeTapped) }
+        return bar.lastText
+    }
+
+    @Test(arguments: [false, true]) func anotherFieldHasTheWordsUnderInsertLast(newKeyboard: Bool) async {
+        bench.preferences.saveHistory = false
+        talk("um see you")
+        bar.handle(.hidden)
+        if newKeyboard { bench.replaceBar() }
+        (field.fieldID, field.before) = (UUID(), "")
+        bar.handle(.appeared(hasFullAccess: true))
+        #expect(bench.state == .rest && offered == "See you.")
+        bench.voice.finish("um see you soon")
+        await bench.settle()
+        #expect(offered == "See you soon.")
+        bar.handle(.insertLastTapped)
+        #expect(field.text == "See you soon." && offered == nil)
+        bar.handle(.hidden)
+        bar.handle(.appeared(hasFullAccess: true))
+        #expect(bench.state == .rest && offered == nil)
+    }
+
+    @Test func aKilledKeyboardLeavesTheWordsToTheNext() {
+        bench.preferences.saveHistory = false
+        field.takesLiveWords = false
+        talk("one")
+        bench.clock.pass(1)
+        bench.say("one two")
+        bench.say("one two three")
+        bench.clock.pass(1.1)
+        bench.killKeyboard()
+        #expect(bench.state == .rest && field.text == "")
+        #expect(offered == "one two three" && bench.saved == nil)
+        bar.handle(.modeTapped)
+        bar.handle(.insertLastTapped)
+        #expect(field.text == "one two three" && offered == nil)
+        bench.killKeyboard()
+        #expect(offered == nil)
+    }
+
+    @Test func aKeyboardKilledBeforeTheTextIsInTheFieldLeavesTheText() async {
+        bench.preferences.saveHistory = false
+        field.takesLiveWords = false
+        bench.holdRewrite()
+        await bench.dictate("um see you")
+        bench.killKeyboard()
+        #expect(offered == "See you." && field.text == "")
+    }
+
+    @Test func wordsThatAreInTheFieldLeaveNoFile() async {
+        bench.preferences.saveHistory = false
+        talk("um see you")
+        #expect(bench.draft?.contains("um see you") == true && bench.saved == nil)
+        bench.voice.last = "um see you"
+        stop()
+        await bench.settle()
+        #expect(field.text == "See you." && bench.draft == nil)
+        // Undo that stops half way takes some of them out again.
+        await bench.dictate("um one. um two")
+        #expect(bench.draft == nil)
+        field.shows = \.currentSentence
+        bar.handle(.sideTapped)
+        #expect(bench.draft != nil)
+    }
+
+    @Test(arguments: [true, false]) func nothingWaitsInAFileThatHistoryHasOrNobodyMayKeep(isPrivate: Bool) {
+        (bench.preferences.saveHistory, field.isPrivate) = (!isPrivate, isPrivate)
+        talk("um see you")
+        #expect(bench.draft == nil)
+        bar.handle(.cancelTapped)
+        #expect(bench.draft == nil)
+    }
+
+    @Test func wordsNobodyCameForAreDeleted() async {
+        bench.drafts.kept = 0.1
+        let timeIsUp = bench.drafts.save("see you", id: UUID())
+        #expect(bench.draft != nil)
+        await timeIsUp.value
+        #expect(bench.draft == nil)
+    }
+
+    @Test func aKeyboardDeletesWhatAStoppedOneCouldNot() async throws {
+        let old = #"{"id":"\#(UUID().uuidString)","text":"see you","at":\#(LinkClock.now - 61)}"#
+        try FileManager.default.createDirectory(at: bench.drafts.folder.url, withIntermediateDirectories: true)
+        try old.write(
+            to: bench.drafts.folder.url.appending(path: LinkFolder.File.draft.rawValue), atomically: true, encoding: .utf8)
+        bench.preferences.saveHistory = false
+        #expect(offered == nil && bench.draft != nil)
+        bar.handle(.hidden)
+        bar.handle(.appeared(hasFullAccess: true))
+        #expect(bench.draft == nil)
+    }
+
+    @Test func allTheWordsOfTheAppComeBeforeTheDraftOfTheSameDictation() {
+        bench.preferences.saveHistory = false
+        (field.takesLiveWords, bench.isAppReady) = (false, true)
+        talk()
+        bench.app.say("um see")
+        bench.killKeyboard()
+        #expect(offered == "um see")
+        var isSettled = false
+        bench.unclaimed = LeftWords(id: UUID(), text: "See you soon.", at: LinkClock.now) { [bench] in
+            isSettled = true
+            bench.unclaimed = nil
+        }
+        bar.handle(.modeTapped)
+        #expect(bar.lastText == "See you soon." && field.text == "")
+        bar.handle(.insertLastTapped)
+        #expect(field.text == "See you soon." && isSettled)
+        #expect(offered == nil && bench.draft == nil)
+    }
+
+    @Test func theLastWordsBeforeAKillAreInHistoryToo() {
+        talk("one")
+        bench.clock.pass(1)
+        bench.say("one two three")
+        bench.clock.pass(1.1)
+        #expect(bench.saved?.heard == "one two three")
+    }
+
     // MARK: The dictation ends by itself
 
     @Test func aCallKeepsTheWordsSoFar() async {
@@ -710,5 +870,88 @@ struct BarWordsSafeTests {
         #expect(bench.voice.starts == 1 && bench.state == .opening(Talk()))
         bench.say("um see you")
         #expect(field.text == "um see you")
+    }
+
+    @Test(arguments: [0.1, 0.5]) func theFingerStillHoldsWhenTheKeyboardListensInsteadOfTheApp(after wait: Double) async {
+        bench.isAppReady = true
+        bar.handle(.talkPressed)
+        bench.clock.pass(wait)
+        bench.app.finish("", problem: .needsApp)
+        bench.clock.pass(0.3)
+        bench.say("um see you")
+        #expect(bench.state == .listening(Talk(isHeld: true)))
+        bar.handle(.talkMoved(40))
+        #expect(bar.slide == 12)
+        bar.handle(.talkReleased)
+        #expect(bench.voice.stops == 1 && bench.state.isFinishing)
+        bench.voice.finish("um see you")
+        await bench.settle()
+        #expect(field.text == "See you.")
+    }
+
+    /// Dictates through the app, up to Stop. Counts what the keyboard asks its own language model.
+    private func talkThroughTheApp(_ words: String, rewrites: Rewrites) {
+        bench.isAppReady = true
+        bench.rewrite = {
+            rewrites.count += 1
+            return "keyboard: \($0)"
+        }
+        talk()
+        bench.app.say(words)
+    }
+    private final class Rewrites { var count = 0 }
+
+    @Test func whatTheAppRewroteIsNotRewrittenAgain() async {
+        let rewrites = Rewrites()
+        talkThroughTheApp("um see you", rewrites: rewrites)
+        stop()
+        var seen: [String?] = []
+        field.onChange = { [bench] in seen.append(bench.saved?.text) }
+        bench.app.finish("um see you soon", text: "app: see you soon", mode: "clean")
+        // At once: there is nothing left to wait for.
+        #expect(field.text == "app: see you soon" && bench.state == .inserted())
+        #expect(!seen.isEmpty && seen.allSatisfy { $0 == "app: see you soon" })
+        #expect(bench.saved?.heard == "um see you soon" && bench.saved?.delivered == true)
+        await bench.settle()
+        bar.handle(.sideTapped)
+        #expect(field.text == "um see you soon" && rewrites.count == 0)
+    }
+
+    @Test func aModeChosenMeanwhileIsWrittenByTheKeyboard() async {
+        let rewrites = Rewrites()
+        talkThroughTheApp("um see you", rewrites: rewrites)
+        bar.handle(.modeChosen("casual"))
+        stop()
+        bench.app.finish("um see you", text: "app: see you", mode: "clean")
+        await bench.settle()
+        #expect(field.text == "keyboard: um see you" && rewrites.count == 1)
+        #expect(bench.saved?.mode == "casual")
+    }
+
+    @Test func anAppThatEndedBeforeItWroteLeavesThatToTheKeyboard() async {
+        let rewrites = Rewrites()
+        talkThroughTheApp("um see you", rewrites: rewrites)
+        bench.app.finish("um see you", text: "", mode: "clean", problem: .interrupted)
+        await bench.settle()
+        #expect(field.text == "keyboard: um see you" && rewrites.count == 1)
+    }
+
+    @Test func aCallDoesNotMakeTheKeyboardRewriteWhatTheAppDid() async {
+        let rewrites = Rewrites()
+        talkThroughTheApp("um see you", rewrites: rewrites)
+        bench.app.finish("um see you", text: "app: see you", mode: "clean", problem: .interrupted)
+        await bench.settle()
+        #expect(field.text == "app: see you" && rewrites.count == 0)
+        #expect(bench.state == .inserted(wasInterrupted: true))
+    }
+
+    @Test func keepAsSpokenKeepsTheWordsTheAppRewrote() async {
+        let rewrites = Rewrites()
+        talkThroughTheApp("um see you", rewrites: rewrites)
+        stop()
+        bar.handle(.keepAsSpokenTapped)
+        bench.app.finish("um see you", text: "app: see you", mode: "clean")
+        await bench.settle()
+        #expect(field.text == "um see you" && rewrites.count == 0)
     }
 }

@@ -13,16 +13,18 @@ What Onset for iPhone does with what you say and type. The app is in development
 
 ## What you type
 
-The keyboard does not record what you type. It reads the few words around the cursor that iOS shows to every keyboard, to put your dictation in the right place and to suggest words. It does not keep them. iOS does not tell Onset which app you are in, and it shows its own keyboard for passwords.
+The keyboard does not record what you type. It reads the few words around the cursor that iOS shows to every keyboard, to put your dictation in the right place and to suggest words. It does not keep them. iOS does not tell Onset which app you are in, and it shows its own keyboard for hidden passwords.
 
 ## What is kept, on your iPhone
 
-- **History:** the words you said, the text Onset wrote, the mode, the time and how long you talked. Until you delete it. You can turn History off in Settings.
+- **History:** the words you said, the text Onset wrote, the mode, the time and how long you talked. Until you delete it. You can turn History off in Settings. What the keyboard hears for a password, a one-time code or a card number is not kept, if the app you are in tells iOS that the field is one. When the keyboard cannot listen and you open Onset to do it, Onset does not know about the field: the words are in History until the keyboard has them.
 - **Notes:** what you dictate in the Onset app or type into a note, and when you made it. Text only. Until you delete the note, also when History is off. What you dictate into a note is not in History too.
 - **Vocabulary:** the words you taught Onset.
 - **Your settings.**
-- **Words on their way:** what the Onset app hears for the keyboard, and text iOS did not let Onset copy yet while "Tap to copy" shows. Also when History is off. A minute after nobody came for them, Onset deletes them. If iOS has stopped Onset by then, they go the next time Onset runs, and words for the keyboard also when the keyboard next opens.
-- **Words iOS cut short:** if iOS ends Onset while you talk, the words so far stay on your iPhone until Onset runs again. Then they go to History. With History off, Onset shows them when you next open it, and deletes them once you copy them, tap Done, or the keyboard has them.
+- **Words on their way:** what the Onset app hears for the keyboard, and text iOS did not let Onset copy yet while "Tap to copy" shows. Also when History is off. With History off also the words of your newest dictation in the keyboard, because iOS may end a keyboard in the middle of a sentence. The next keyboard then has them under "Insert last". Onset deletes them as soon as they are in the text field, and a minute after nobody came for them. If iOS has stopped Onset by then, they go the next time you open Onset, and words for the keyboard also when the keyboard next opens.
+- **Words iOS cut short:** if iOS ends the Onset app while you talk, the words so far stay on your iPhone until Onset runs again. Then they go to History. With History off, Onset shows them when you next open it, and deletes them once you copy them, tap Done, or the keyboard has them.
+
+Words that did not get into a text field, or that you cancelled, also stay under "Insert last" while the keyboard runs. That is in memory only, until you insert them, other words take their place or iOS ends the keyboard. Words for a password, a one-time code or a card number show there only in the field they were for.
 
 Notes are in a folder that only the Onset app can open. The rest is in one that its keyboard and its widgets can open too. iOS encrypts both until you first unlock the iPhone after a restart. A backup of your iPhone can include them. Deleting Onset deletes them.
 

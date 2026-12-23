@@ -11,6 +11,8 @@ nonisolated struct LinkFolder: Sendable {
         case uncopied = "uncopied.json"
         /// With History off: words that iOS cut short by ending the app, until the user has seen them.
         case rescued = "rescued.json"
+        /// What `Drafts` keeps while History is off.
+        case draft = "draft.json"
     }
 
     let url: URL

@@ -65,7 +65,8 @@ extension BarModel {
         guard hasFullAccess else { return show(.needsFullAccess) }
         prepare()
         if leaving == nil, let app = parts.app, app.isActive { return adopt(app) }
-        let app = parts.isAppReady() ? parts.app : nil
+        // The app writes down what it hears, and does not know that a field is private.
+        let app = !parts.field.isPrivate && parts.isAppReady() ? parts.app : nil
         let take = newTake(app ?? parts.inPlace())
         state = .opening(Talk(wordsInBar: !take.live.writesLive))
         alarms[.slowStart] = now + Tokens.Seconds.slowStart
@@ -92,7 +93,8 @@ extension BarModel {
     func makeTake(_ session: any Dictating) -> Take {
         Take(
             session: session, field: parts.field, allowsLive: parts.preferences.liveWordsInField,
-            history: parts.preferences.saveHistory ? parts.history : nil)
+            history: parts.preferences.saveHistory ? parts.history : nil,
+            drafts: parts.preferences.saveHistory ? nil : parts.drafts)
     }
 
     func begin(_ take: Take) {
@@ -158,7 +160,7 @@ extension BarModel {
         isChoosingMode = false
         slide = 0
         state = .finishing()
-        alarms.clear(allBut: .write)
+        alarms.clear(allBut: .write, .draft)
         if mode != "raw", ending == .stopped {
             alarms[.rewriting] = now + 0.15
         }
@@ -249,10 +251,12 @@ extension BarModel {
             alarms.clear(.noWords)
             alarms[.silence] = now + Limit.silence
         }
-        take.saveDraft(mode: mode, at: now)
+        saveDraft(take)
         guard take.ending == nil || take.ending == .stopped, state.talk?.wordsInBar != true else { return }
         write(.live)
     }
+
+    func saveDraft(_ take: Take) { alarms[.draft] = take.saveDraft(mode: mode, at: now) }
 
     /// The dictation is over, whoever ended it.
     func finish(_ result: DictationResult, _ take: Take) {
@@ -265,6 +269,14 @@ extension BarModel {
         defer { if isLeaving { beginWaiting() } }
 
         let talk = take === self.take ? state.talk : nil
+        if let talk, take.words.isEmpty, take.session === parts.app, result.problem == .needsApp {
+            // It looked ready and is not. The keyboard can still listen itself, under the same finger.
+            alarms.clear(allBut: .hold)
+            state = .opening(talk)
+            let next = newTake(parts.inPlace())
+            next.wasHeld = take.wasHeld
+            return begin(next)
+        }
         if talk != nil {
             // It ended by itself: a call, or a microphone that broke.
             take.ending = .stopped
@@ -276,15 +288,15 @@ extension BarModel {
             alarms.clear(allBut: .write)
         }
         guard !take.words.isEmpty else {
-            if let talk, take.session === parts.app, result.problem == .needsApp {
-                // It looked ready and is not. The keyboard can still listen itself.
-                state = .opening(talk)
-                return begin(newTake(parts.inPlace()))
-            }
             return endWithoutWords(take, result.problem)
         }
         take.heard = take.words
-        clean(take)
+        // The app has written the text already, for the mode it was asked for.
+        guard take.session === parts.app, !result.text.isEmpty, result.mode == mode, take.ending != .kept
+        else { return clean(take) }
+        take.text = result.text
+        take.save(text: result.text, mode: mode)
+        place(take)
     }
 
     func beginWaiting() {

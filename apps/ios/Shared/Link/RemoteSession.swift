@@ -1,6 +1,5 @@
 import Foundation
 import Observation
-import OnsetText
 
 /// The dictation the Onset app runs, as the keyboard sees it. It starts and ends there on request,
 /// and one that began in the app is followed from wherever it is, until another keyboard shows it.
@@ -11,8 +10,6 @@ final class RemoteSession: Dictating {
         var folder = LinkFolder.shared
         var signals: any Signals = DarwinSignals()
         var timing = LinkTiming()
-        /// For the words of an app that died before it could clean them.
-        var clean: (_ heard: String, _ mode: String) -> String = { RemoteSession.rules($0, $1) }
     }
 
     private(set) var phase = DictationSession.Phase.idle
@@ -181,6 +178,19 @@ final class RemoteSession: Dictating {
         }
     }
 
+    /// The words of a dictation whose keyboard iOS ended before it had them. Never for a field on
+    /// their own: only that keyboard knew which one.
+    var unclaimed: LeftWords? {
+        guard run == nil, waiting == nil, let dictation = note?.dictation, dictation.purpose.isForKeyboard,
+              let end = dictation.end, !end.heard.isEmpty, LinkClock.age(of: end.at) < parts.timing.resultFresh,
+              !asked.contains(where: { $0.settles(dictation.id) }) else { return nil }
+        return LeftWords(id: dictation.id, text: end.text.isEmpty ? end.heard : end.text, at: end.at) { [weak self] in
+            self?.ask(.took, dictation.id)
+            // An app that is gone cannot delete them itself.
+            self?.look()
+        }
+    }
+
     private func begin(_ id: UUID, mode: String) {
         run = Run(id: id)
         self.mode = mode
@@ -227,11 +237,10 @@ final class RemoteSession: Dictating {
         onWords?(words.text)
     }
 
+    /// The app wrote no text for these. The keyboard does it.
     private func finishWithWordsShown(_ run: Run) {
-        let heard = words.text
         finish(run.id, DictationResult(
-            heard: heard, text: heard.isEmpty ? "" : parts.clean(heard, mode), mode: mode,
-            seconds: seconds, problem: .interrupted))
+            heard: words.text, text: "", mode: mode, seconds: seconds, problem: .interrupted))
     }
 
     private func give(up run: Run, _ problem: ListeningProblem) {
@@ -279,14 +288,6 @@ final class RemoteSession: Dictating {
         } catch { return false }
         parts.signals.post(.keyboardWrote)
         return true
-    }
-
-    private static func rules(_ heard: String, _ mode: String) -> String {
-        let preferences = Preferences()
-        return TextEngine(
-            vocabulary: Vocabulary().load(), smartFormatting: preferences.smartFormatting,
-            language: preferences.language.identifier(.bcp47)
-        ).clean(heard: heard, mode: mode).text
     }
 }
 

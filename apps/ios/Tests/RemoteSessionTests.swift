@@ -109,7 +109,8 @@ struct RemoteSessionTests {
         world.killApp()
         await until("the words arrive") { !results.all.isEmpty }
         #expect(Date().timeIntervalSince(killed) < world.timing.deadAfter + 1)
-        #expect(results.all.map(\.text) == ["casual:see you at eight"])
+        #expect(results.all.map(\.heard) == ["see you at eight"])
+        #expect(results.all.first?.text == "", "the app did not get to write it, so the keyboard does")
         #expect(results.all.first?.problem == .interrupted && keyboard.phase == .idle)
         #expect(!keyboard.isAvailable)
 
@@ -173,6 +174,32 @@ struct RemoteSessionTests {
         try? await Task.sleep(for: .milliseconds(150))
         #expect(results.all.isEmpty && !next.isActive)
         #expect(world.history.all().map(\.heard) == ["half a thought"])
+    }
+
+    @Test(arguments: [true, false])
+    func theNextKeyboardCanAskForTheWordsOfAKilledOne(appLives: Bool) async throws {
+        world.savesHistory = false
+        let app = try await readyApp()
+        var keyboard: RemoteSession? = world.keyboard()
+        keyboard?.start(mode: "casual")
+        await world.says("half a thought", in: keyboard!)
+        await until("the app knows its keyboard") { world.written.contains("half a thought") }
+        #expect(keyboard?.unclaimed == nil)
+        keyboard = nil
+        await until("the app stops listening") { !app.isActive }
+
+        let next = world.keyboard()
+        let results = collect(next)
+        #expect(next.unclaimed?.text == "casual:half a thought" && results.all.isEmpty)
+        if !appLives {
+            app.stopStayingReady()
+            world.killApp()
+            try? await Task.sleep(for: .seconds(world.timing.deadAfter + 0.1))
+        }
+        next.unclaimed?.settle()
+        #expect(next.unclaimed == nil)
+        await until("nobody keeps them") { !world.written.contains("half a thought") }
+        #expect(results.all.isEmpty && world.keyboard().unclaimed == nil)
     }
 
     /// The bar shows a dictation by listening to its words.
