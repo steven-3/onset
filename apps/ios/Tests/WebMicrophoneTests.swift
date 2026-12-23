@@ -204,6 +204,25 @@ struct WebMicrophoneTests {
         if openingTime > 0 { await #expect(throws: ListeningProblem.needsApp) { try await start.value } }
     }
 
+    /// The page is asked for the microphone the moment it has loaded, and Stop may come just before.
+    @Test func aStopWhileThePageLoadsLeavesNoMicrophoneOpen() async throws {
+        try await WebMicrophone().prepare()
+        for delay in [0, 3, 6, 10, 15, 20, 30, 40, 60] {
+            let microphone = WebMicrophone()
+            microphone.pretendInEveryPage()
+            window.contentView?.addSubview(microphone.view)
+            async let start = problem(microphone)
+            try await Task.sleep(for: .milliseconds(delay))
+            await microphone.stop()
+            _ = await start
+            try await Task.sleep(for: .milliseconds(300))
+            let isOpen = try await microphone.run(
+                "return !!live || opened.some(track => track.readyState === 'live')") as? Bool
+            #expect(isOpen == false, "stopped after \(delay) ms")
+            microphone.view.removeFromSuperview()
+        }
+    }
+
     @Test func aMicrophoneThatNeverOpensDoesNotHoldUpTheNextOne() async throws {
         let microphone = try await microphone(
             asking: "if (!window.isAsked) { window.isAsked = true; await new Promise(() => {}) }")

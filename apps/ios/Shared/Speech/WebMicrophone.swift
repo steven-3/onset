@@ -226,7 +226,8 @@ final class WebMicrophone: NSObject, AudioSource {
     private func answer(for run: Run) async -> Answer {
         do {
             try await prepare()
-            guard self.run === run else { return Answer(problem: "AbortError") }
+            // Stop came while the page was loading. Asking now would open a microphone nobody closes.
+            guard self.run === run, run.closing == nil else { return Answer(problem: "AbortError") }
             let asked = ContinuousClock.now - run.began
             opening.pageReady = asked
             let said = try await view.callAsyncJavaScript(
