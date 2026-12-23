@@ -123,8 +123,8 @@ Rules:
 - Starting from `inserted` or `undoable` closes the earlier Undo. Only the newest dictation can be undone.
 - Shift, `123`, `ABC`, the Compact key and the mode button are not typing keys. They never end a dictation. The size can change while listening.
 - A key pressed during a dictation inserts at once. The words stay as spoken. The cleaned text goes to History.
-- If the host field is emptied while our words are in it, treat it as sent: stop, save, insert nothing.
-- The keyboard being hidden or the app switching ends the recording, saves to History, and removes nothing. If the same document returns, show `notice(wordsSafe)`. In any other field the words are under Insert last, also with History off.
+- If the host field is emptied while our words are in it, treat it as sent: stop, save, insert nothing. If words come after that, Insert last has the whole text, also with History off.
+- The keyboard being hidden or the app switching ends the recording, saves to History, and removes nothing. If the same document returns, show `notice(wordsSafe)`. In any other field the words are under Insert last, also with History off. Words that come after Insert was tapped go into the same field, and under Insert last once a key was pressed.
 - iOS may end the keyboard at any moment. The words are saved while the user talks, two seconds behind at most: in History, or with History off in a file (`Drafts`) that goes when they are in the field, or after a minute.
 - If the page or process stops answering for 1 s, close the microphone, finish with the words we have.
 - The text is rewritten once, by whoever listened. The keyboard inserts what the app wrote, and rewrites the words itself only when the mode was changed meanwhile or the app ended before it wrote.
