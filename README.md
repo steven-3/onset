@@ -115,3 +115,5 @@ The machine these numbers come from has no microphone, and its build shell has n
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+The text and swipes that Onset's word lists and small networks were made from are credited in [THIRD_PARTY.md](apps/ios/THIRD_PARTY.md), for all platforms.
