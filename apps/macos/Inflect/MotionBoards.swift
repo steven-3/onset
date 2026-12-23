@@ -116,13 +116,13 @@ extension SnapshotRenderer {
         let full = Frame.settled(.init(state: listening, words: sentence))
         let working = Frame.settled(.init(state: .working(CoreCopy.statusRewriting)))
         let done = Frame.settled(.init(state: .inserted(.app("Notes"))))
-        let learned = Frame.settled(.init(state: .learned(LearnedWord(entryId: "", term: "Kaitlyn", heard: "Katelyn", created: true))))
+        let learned = PillView.Face(state: .learned(LearnedWord(entryId: "", term: "Kaitlyn", heard: "Katelyn", created: true)))
         for (name, start, end) in [("opening", Frame.opening(.init(state: listening)), listen), ("cancel", listen, cancel),
                                    ("locking", listen, .settled(.init(state: locked))), ("words", listen, phrase),
                                    ("widen", phrase, wide), ("fill", wide, full),
                                    ("locking-words", full, .settled(.init(state: locked, words: sentence))),
                                    ("settling-words", full, .settled(.init(state: .working(CoreCopy.statusRewriting), words: sentence))),
-                                   ("settling", listen, working), ("done", working, done), ("learned", done, learned), ("closing", done, done.closed())] {
+                                   ("settling", listen, working), ("done", working, done), ("learned", .opening(learned), .settled(learned)), ("closing", done, done.closed())] {
             try write(to: directory, name: "motion-" + name, size: CGSize(width: 720, height: 816), scheme: .light) {
                 VStack(spacing: 0) {
                     ForEach([0, 30, 60, 100, 145, 190], id: \.self) { ms in
