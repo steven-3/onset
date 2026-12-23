@@ -42,6 +42,7 @@ final class FocusProbe: NSObject, NSApplicationDelegate {
                 panel.close()
                 try await checkReturn()
                 try await checkCrashAndQuit()
+                try await checkRepeatedCrash()
                 try await checkLogin()
                 try await checkQuietRestart()
                 NSApp.terminate(nil)
@@ -184,6 +185,48 @@ final class FocusProbe: NSObject, NSApplicationDelegate {
         }
         guard !process.isRunning, app.isTerminated else { throw Failure(detail: "One quit did not end both processes") }
         print("PASS one quit ended both processes")
+    }
+
+    /// After three crashes in a minute the resident process holds the Dock icon, until a window process
+    /// runs again.
+    private func checkRepeatedCrash() async throws {
+        let process = Process()
+        process.executableURL = URL(filePath: CommandLine.arguments[1])
+        process.arguments = ["--demo"]
+        try process.run()
+        defer { if process.isRunning { process.terminate() } }
+        let (owner, first) = try await processes(of: process)
+        var last = first
+        kill(first, SIGKILL)
+        for _ in 0..<2 {
+            var next = pid_t()
+            for _ in 0..<100 {
+                next = child(of: owner)
+                if next > 0, next != last { break }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            guard next > 0, next != last else { throw Failure(detail: "The window process did not come back") }
+            last = next
+            kill(next, SIGKILL)
+        }
+        for _ in 0..<60 where owner.activationPolicy != .regular { try await Task.sleep(for: .milliseconds(50)) }
+        guard owner.activationPolicy == .regular else { throw Failure(detail: "Nobody holds the Dock icon after three crashes") }
+        // As a click on that Dock icon.
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        guard let url = owner.bundleURL else { throw Failure(detail: "Onset has no bundle") }
+        _ = try await NSWorkspace.shared.openApplication(at: url, configuration: config)
+        var pid = pid_t()
+        for _ in 0..<100 {
+            pid = child(of: owner)
+            if pid > 0, hasWindow(pid), owner.activationPolicy == .accessory { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard pid > 0, hasWindow(pid) else { throw Failure(detail: "Onset did not open after three crashes") }
+        guard owner.activationPolicy == .accessory, NSRunningApplication(processIdentifier: pid)?.activationPolicy == .regular else {
+            throw Failure(detail: "Onset is in the Dock twice")
+        }
+        print("PASS Onset is in the Dock once after repeated crashes")
     }
 
     /// The resident process and the window process, once both are up.

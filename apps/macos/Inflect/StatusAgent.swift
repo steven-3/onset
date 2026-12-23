@@ -461,6 +461,12 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
                     let messages = held ?? []
                     held = nil
                     messages.forEach(send)
+                    if NSApp.activationPolicy() == .regular {
+                        // It had kept failing, and this process held the Dock icon meanwhile. `failures`
+                        // stays: a process that is ready can still crash a moment later.
+                        NSApp.mainMenu = nil
+                        NSApp.setActivationPolicy(.accessory)
+                    }
                     #if WALKTHROUGH
                     if arguments.contains("--reopen"), restarted { item?.button?.performClick(nil) }
                     #endif
