@@ -10,6 +10,8 @@ struct NoteScreen: View {
     @State private var selection: TextSelection?
     /// The user was typing here when they tapped Dictate, and goes on typing after it.
     @State private var leftAt: Int?
+    /// Goes up when words were added at the end.
+    @State private var additions = 0
     @FocusState private var isWriting: Bool
 
     private var note: Note? { model.library.notes[id] }
@@ -21,6 +23,7 @@ struct NoteScreen: View {
             .font(.words)
             .foregroundStyle(Palette.text)
             .scrollContentBackground(.hidden)
+            .background { EndOfEditor(additions: additions) }
             .scrollDismissesKeyboard(.interactively)
             // The editor forgets content margins when its text changes.
             .padding(.horizontal, Tokens.Space.gap)
@@ -70,7 +73,7 @@ struct NoteScreen: View {
 
     private func show(_ added: AppTalk.Added) {
         if let note { text = note.text }
-        if leftAt != nil { leftAt = added.end }
+        if leftAt != nil { leftAt = added.end } else { additions += 1 }
         if voiceOver { AccessibilityNotification.Announcement(added.text).post() }
     }
 
@@ -80,4 +83,28 @@ struct NoteScreen: View {
         let place = text.index(text.startIndex, offsetBy: cursor, limitedBy: text.endIndex) ?? text.endIndex
         (leftAt, selection, isWriting) = (nil, TextSelection(insertionPoint: place), true)
     }
+}
+
+/// Brings the end of the text editor it is behind into sight. The editor follows its cursor only while
+/// the keyboard is up, and SwiftUI has no other way to scroll it.
+private struct EndOfEditor: UIViewRepresentable {
+    let additions: Int
+
+    func makeUIView(context: Context) -> UIView { UIView() }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        // Dark mode and the like bring it here too.
+        guard view.tag != additions else { return }
+        view.tag = additions
+        // Once the editor has the new text.
+        Task {
+            guard let editor = sequence(first: view, next: \.superview).lazy.compactMap(\.editor).first else { return }
+            editor.layoutIfNeeded()
+            editor.scrollRangeToVisible(NSRange(location: editor.text.utf16.count, length: 0))
+        }
+    }
+}
+
+private extension UIView {
+    var editor: UITextView? { self as? UITextView ?? subviews.lazy.compactMap(\.editor).first }
 }
