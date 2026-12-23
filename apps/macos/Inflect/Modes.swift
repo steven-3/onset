@@ -10,7 +10,7 @@ struct ModesPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PageHeader("Modes") {
-                Button("New mode", systemImage: "plus") { edit = Mode(name: "", kind: .custom(instructions: "")) }
+                Button("New mode", systemImage: "plus") { edit = Mode(name: "", kind: .custom(instructions: ""), polish: .llm("local")) }
                     .buttonStyle(.main)
             }
             ScrollView {
@@ -151,7 +151,7 @@ struct ModeEditor: View {
     /// Where the text goes with the chosen way to rewrite.
     private var note: String? {
         switch mode.polish {
-        case .rules: return CoreCopy.languageModelKeepsText
+        case .rules: return mode.custom ? "Word rules can’t follow instructions." : CoreCopy.languageModelKeepsText
         case .llm("local"): return store.languageModels.isEmpty ? nil : CoreCopy.languageModelKeepsText
         case let .llm(id):
             let name = store.settings.providers.first { $0.id == id }?.name ?? id.value

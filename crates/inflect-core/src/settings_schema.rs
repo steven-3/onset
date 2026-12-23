@@ -324,8 +324,8 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
         SettingDescriptor {
             id: "live_words",
             group: SettingGroup::Dictation,
-            label: "Live words keep up while you talk",
-            help: "Pasting can take a few hundredths of a second longer when you release mid-sentence.",
+            label: "Show words as you talk",
+            help: "The bar shows each word right away, not only when you pause. Pasting can take a moment longer.",
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.live_words),
             // The Windows bar shows no words yet, so there the switch would do nothing.
