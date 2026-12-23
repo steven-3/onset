@@ -477,6 +477,31 @@ def show(args):
             print()
 
 
+def check(_args):
+    """The cases and the judge agree: a text that is wanted is worth 100, an empty one nothing."""
+    chosen, wrong = cases(), []
+    ids = [c["id"] for c in chosen]
+    wrong += [f"{i}: twice" for i in set(ids) if ids.count(i) > 1]
+    for c in chosen:
+        if not c.get("said") or not c["wants"]:
+            wrong.append(f"{c['id']}: needs said and want")
+            continue
+        for want in c["wants"]:
+            verdict = judge.judge(c, c["said"], judge.resolve(want, "", []))
+            if verdict["points"] < 99.5:
+                wrong.append(f"{c['id']}: a wanted text gets {verdict['points']:.0f} points: {why(verdict)}")
+        if judge.judge(c, c["said"], "")["points"] > 0:
+            wrong.append(f"{c['id']}: nothing gets points")
+    for said, written in (("two hundred and five", "205"), ("three thirty", "3:30"), ("one point eight point one", "1.8.1"),
+                          ("nineteen eighty four", "1984"), ("nine oh four three", "9043"), ("March fourteenth", "March 14"),
+                          ("three and a half percent", "3.5%"), ("nine hundred eighty dollars", "$980"), ("six B", "6B")):
+        if judge.norms(said) != judge.norms(written):
+            wrong.append(f"{said!r} is not read as {written!r}")
+    if wrong:
+        sys.exit("\n".join(wrong))
+    print(f"{len(chosen)} cases are fine")
+
+
 # --- Speech ---
 
 def speak(args):
@@ -541,6 +566,8 @@ def main():
     s.add_argument("label")
     s.add_argument("ids", nargs="+")
     s.set_defaults(do=show)
+    x = commands.add_parser("check", help="test the cases and the judge")
+    x.set_defaults(do=check)
     k = commands.add_parser("speak", help="have system voices speak the cases into wav files")
     k.add_argument("--out")
     k.add_argument("--only")
