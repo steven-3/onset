@@ -21,6 +21,8 @@ nonisolated final class PhraseReader {
     private static let extraSpace: Float = 3
     /// Beyond this no tap was meant as space.
     private static let farFromSpace: Float = 8
+    /// Beyond this, some 15 points into the space bar, a space was meant as one.
+    private static let farFromLetters: Float = 3
     /// A word that fits its taps this well is not taken apart.
     private static let isPlain: Float = 3
     private static let mostParts = 4
@@ -55,7 +57,7 @@ nonisolated final class PhraseReader {
 
     /// The word before and `taps` as one word, or nil when they are better as two.
     func joined(_ earlier: Earlier, _ taps: [Tap], written: String, readings: [TapReader.Reading], own: OwnWords) -> String? {
-        guard let gap = earlier.gap, earlier.mayChange else { return nil }
+        guard let gap = earlier.gap, gap.cost.min()! < Self.farFromLetters, earlier.mayChange else { return nil }
         let before = reader.readings(of: earlier.taps, after: earlier.previous, own: own, goingOn: false, limit: 8)
         let apart = score(of: earlier.written, taps: earlier.taps, in: before) + score(of: written, taps: taps, in: readings)
         let whole = reader.readings(of: earlier.taps + [gap] + taps, after: earlier.previous, own: own, goingOn: false, limit: 1).first

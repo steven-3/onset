@@ -25,16 +25,38 @@ import Testing
         #expect(typist.text == "the table is ")
     }
 
+    /// The thumb came down between two keys, and only the word that follows says which it was.
     @Test func theNextWordTellsWhatTheOneBeforeWas() {
+        for (sentence, slip, across, first) in [("dinner on friday ", 7, -22.0, "dinner in "), ("less sun and ", 7, 22, "less sum "),
+                                                ("the dog got ", 4, 22, "the fog ")] {
+            let typist = Typist(), start = sentence.prefix(first.count)
+            type(String(start), on: typist, misses: [slip: CGPoint(x: across, y: 0)])
+            #expect(typist.text == first)
+            let next = sentence.dropFirst(first.count)
+            for key in next.dropLast() {
+                typist.tap(key)
+                #expect(!typist.desk.engine.suggestions.contains { $0.text.contains(" ") }, "the bar does not say so for half a word")
+            }
+            typist.tap(" ")
+            #expect(typist.text.lowercased() == sentence)
+            typist.tap("⌫")
+            #expect(typist.text == first + next.dropLast(), "delete brings it back")
+        }
+    }
+
+    /// A letter on its own is odd, but the space before it was one.
+    @Test func aSpaceInTheMiddleOfTheBarStays() {
+        for text in ["the dog g ", "a big t ", "we can t "] {
+            let typist = Typist()
+            type(text, on: typist)
+            #expect(typist.text == text)
+        }
+    }
+
+    @Test func aWordHitInTheMiddleOfItsKeysStaysWhateverFollows() {
         let typist = Typist()
-        // o and i, hit between the two.
-        type("i will pit it on the table ", on: typist)
-        #expect(typist.text.lowercased() == "i will pit it on the table ", "a word typed in the middle of its keys stays")
-        typist.clear()
-        type("she is on ", on: typist)
-        let before = typist.text
-        type("the way ", on: typist)
-        #expect(typist.text == before + "the way ")
+        type("dinner in friday the fog got ", on: typist)
+        #expect(typist.text.lowercased() == "dinner in friday the fog got ")
     }
 
     @Test func deleteBringsBackWhatWasTypedAcrossTheSpace() {

@@ -254,7 +254,7 @@ final class TypingEngine: Typing {
             edit = TextEdit(delete: written.count, insert: new)
         } else {
             let context = TypingContext(before: before)
-            let typed = suggestion.isNext || suggestion.isVerbatim ? change(in: context)?.typed ?? context.word : context.word
+            let typed = suggestion.isNext || suggestion.isVerbatim ? change(in: context, looksBack: false)?.typed ?? context.word : context.word
             if suggestion.isVerbatim { keep(typed) }
             let new = suggestion.text + " "
             last = .word(written: new, isSwipe: false, others: [])
@@ -306,7 +306,7 @@ final class TypingEngine: Typing {
                 .map { Suggestion(text: shaped(words.text(of: $0))) }
         }
         var result: [Suggestion] = []
-        if let change = change(in: context) {
+        if let change = change(in: context, looksBack: false) {
             result = [Suggestion(text: change.typed, isVerbatim: true), Suggestion(text: change.written, isNext: true)]
         } else if isKnown(context.word) || kept.contains(context.word.lowercased()) {
             result = [Suggestion(text: context.word)]
@@ -326,7 +326,8 @@ final class TypingEngine: Typing {
     /// `typed` stands before the cursor, and space would write `written` in its place.
     private struct Change: Equatable { var typed: String, written: String }
 
-    private func change(in context: TypingContext) -> Change? {
+    /// `looksBack` is false for the bar: a word that is half written would keep changing the one before.
+    private func change(in context: TypingContext, looksBack: Bool = true) -> Change? {
         let typed = context.word
         guard rules.corrects, !context.isSpecial, !typed.isEmpty, !kept.contains(typed.lowercased()) else { return nil }
         let found = readings(in: context, goingOn: false, limit: 8)
@@ -345,7 +346,7 @@ final class TypingEngine: Typing {
         if let joined = phrases.joined(earlier, taps, written: now, readings: found, own: own) {
             return Change(typed: both, written: Capitals.apply(of: earlier.written, to: joined))
         }
-        if let revised = phrases.revised(earlier, before: now, own: own) {
+        if looksBack, let revised = phrases.revised(earlier, before: now, own: own) {
             return Change(typed: both, written: Capitals.apply(of: earlier.written, to: revised) + " " + now)
         }
         return one

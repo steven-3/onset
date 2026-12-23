@@ -20,7 +20,7 @@ nonisolated final class TapReader {
     private static let missedLetter: Float = 5.5
     /// One l where two belong, or two where one does.
     private static let doubled: Float = 3.5
-    private static let swapped: Float = 3.6
+    private static let swapped: Float = 4.2
     private static let costLimit: Float = 18
     private static let width = 220
     private static let perLetterToCome: Float = 0.35
