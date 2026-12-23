@@ -93,7 +93,7 @@ Touch areas (never drawn): the bar owns the whole strip from the top of our view
 
 ### Mode panel (`st-modes-compact`, `st-modes-full`)
 
-Replaces the keys, same keyboard height. Grid of 3 x 2, 8 between the bar and the cells, across and down, each cell 124 wide, 46 high in Compact and 100 in Full. Not in a scroll view: iOS blurs its top edge under the bar. Order: Clean, Casual, Professional, Prompt, Raw, Insert last. The chosen mode has `key_pressed` fill and a check, at the right end in Full. Compact shows names only, 17 medium. Full adds `mode_example` in 13, `secondary` (`text` in the chosen one), four lines at most.
+Replaces the keys, same keyboard height. Grid of 3 x 2, 8 between the bar and the cells, across and down, each cell 124 wide, 46 high in Compact and 100 in Full. Not in a scroll view: iOS blurs its top edge under the bar. Order: Clean, Casual, Professional, Prompt, Raw, Insert last. The chosen mode has `key_pressed` fill and a check, at the right end in Full. Compact shows names only, 17 medium. Full shows them in 16 and adds `mode_example` in 13, `secondary` (`text` in the chosen one), four lines at most.
 Pick a mode, tap the mode button again, or start dictating to close. Choosing a mode while listening is allowed and applies to the whole dictation when it ends.
 **Insert last** inserts the newest History text at the cursor. Hidden when History is off or empty, or without Full Access.
 
