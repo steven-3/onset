@@ -152,6 +152,13 @@ impl Out {
         self.text.ends_with(pat)
     }
 
+    /// The text ends in a figure and a full stop: "55."
+    pub fn ends_in_a_figure(&self) -> bool {
+        self.text
+            .strip_suffix('.')
+            .is_some_and(|text| text.ends_with(|c: char| c.is_ascii_digit()))
+    }
+
     /// The text written since the last line break.
     pub fn current_line(&self) -> &str {
         self.text.rsplit('\n').next().unwrap_or("")

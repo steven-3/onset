@@ -4,15 +4,18 @@
 //! costs the speaker more than a missed one.
 
 mod commands;
+mod counts;
 mod cues;
 mod english;
 mod lists;
 mod names;
 mod numbers;
+mod runs;
 mod sound_alikes;
 mod spelling;
 mod words;
 
+pub(crate) use counts::Figures;
 use cues::{Cues, cues};
 pub(crate) use english::{is_foreign_word, is_spoken_english_word, looks_english};
 use std::borrow::Cow;
@@ -50,14 +53,19 @@ impl Formatting {
 
 /// A rule: its name, the cue words it reads, and a function that returns the rewritten text,
 /// or nothing when it found no cue.
-type Rule = (&'static str, Cues, fn(&str) -> Option<String>);
+type Rule = (&'static str, Cues, fn(&str, Figures) -> Option<String>);
 
 /// The rules that run after filler removal and vocabulary, in order.
 const SHAPERS: &[Rule] = &[
-    ("breaks", Cues::BREAKS, commands::format_breaks),
-    ("quotes", Cues::QUOTES, commands::format_quotes),
+    ("breaks", Cues::BREAKS, |text, _| {
+        commands::format_breaks(text)
+    }),
+    ("quotes", Cues::QUOTES, |text, _| {
+        commands::format_quotes(text)
+    }),
+    // Before the numbers, whose figures depend on what is a list.
+    ("lists", Cues::LISTS, |text, _| lists::format_lists(text)),
     ("numbers", Cues::NUMBERS, numbers::format_numbers),
-    ("lists", Cues::LISTS, lists::format_lists),
 ];
 
 /// The formatting a dictation gets. The rules read English cues, so a dictation that does not
@@ -110,7 +118,8 @@ pub(crate) fn repair(text: &str, keep: impl Fn(&str) -> bool) -> Cow<'_, str> {
 
 /// Applies the rules that must read the transcript before filler removal, which takes the
 /// doubled letters of a spelling ("S E E K") and the doubled number of a year ("twenty twenty
-/// four") for a stutter: spelled words, the pause after a list marker, then spoken years.
+/// four") for a stutter: spelled words, the pause after a list marker, a list item said again,
+/// codes and phone numbers, then spoken years.
 pub(crate) fn respell<'a>(
     text: &'a str,
     formatting: Formatting,
@@ -138,6 +147,18 @@ pub(crate) fn respell<'a>(
         fired.push("lists");
         text = Cow::Owned(changed);
     }
+    if found.has(Cues::LISTS)
+        && let Some(changed) = lists::drop_corrected(&text)
+    {
+        fired.push("lists");
+        text = Cow::Owned(changed);
+    }
+    if found.has(Cues::RUNS)
+        && let Some(changed) = runs::join_runs(&text)
+    {
+        fired.push("runs");
+        text = Cow::Owned(changed);
+    }
     if found.has(Cues::YEARS)
         && let Some(changed) = numbers::format_spoken_years(&text)
     {
@@ -151,16 +172,22 @@ pub(crate) fn respell<'a>(
 pub(crate) fn shape<'a>(
     text: &'a str,
     formatting: Formatting,
+    figures: Figures,
     fired: &mut Vec<&'static str>,
 ) -> Cow<'a, str> {
-    run(text, formatting, SHAPERS, fired)
+    run(text, formatting, figures, SHAPERS, fired)
 }
 
 /// Applies the shaping rules for a language model to rewrite: as [`shape`], with every list
 /// item ended with a full stop when `end_items` says the rewrite ends them so.
-pub(crate) fn shape_for_model(text: &str, formatting: Formatting, end_items: bool) -> Cow<'_, str> {
+pub(crate) fn shape_for_model(
+    text: &str,
+    formatting: Formatting,
+    figures: Figures,
+    end_items: bool,
+) -> Cow<'_, str> {
     let mut fired = Vec::new();
-    let shaped = shape(text, formatting, &mut fired);
+    let shaped = shape(text, formatting, figures, &mut fired);
     if end_items && fired.contains(&"lists") {
         Cow::Owned(lists::end_items(&shaped))
     } else {
@@ -172,6 +199,7 @@ pub(crate) fn shape_for_model(text: &str, formatting: Formatting, end_items: boo
 fn run<'a>(
     text: &'a str,
     formatting: Formatting,
+    figures: Figures,
     rules: &[Rule],
     fired: &mut Vec<&'static str>,
 ) -> Cow<'a, str> {
@@ -183,7 +211,7 @@ fn run<'a>(
     let mut text = Cow::Borrowed(text);
     for (name, cue, rule) in rules {
         if found.has(*cue)
-            && let Some(changed) = rule(&text)
+            && let Some(changed) = rule(&text, figures)
             && changed != *text
         {
             fired.push(name);

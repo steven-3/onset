@@ -334,7 +334,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             id: "smart_formatting",
             group: SettingGroup::Dictation,
             label: "Smart formatting",
-            help: "Writes spoken lists, numbers, quotes and spelled-out words the way you meant them.",
+            help: "Writes spoken lists line by line and numbers as figures, and quotes and spelled-out words the way you meant them.",
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.smart_formatting),
             platforms: SettingPlatform::ALL,

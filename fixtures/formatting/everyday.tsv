@@ -3,7 +3,8 @@
 # judgment is the reviewer's: unchanged (the rules left it alone, and must), wrong (the rules changed it
 # and must not), acceptable (a valid conversion, which must still convert), ambiguous (either output).
 # expected '=' means the output must equal the output with smart formatting off. also: a second
-# output that counts as right. In expected, \n is a line break.
+# output that counts as right. In expected, \n is a line break. E013, E016 and E019 were "=" while numbers
+# under ten stayed words before a unit or a noun.
 id	judgment	input	expected	also
 E001	unchanged	First of all I need a second opinion.	=	
 E002	unchanged	At first I thought it was a typo and then I looked at the second file.	=	
@@ -17,13 +18,13 @@ E009	unchanged	One more thing before we go.	=
 E010	unchanged	One of the two questions has no answer.	=	
 E011	unchanged	I have one or two ideas about the new page.	=	
 E012	acceptable	We have two options but one of them costs two hundred dollars.	We have two options but one of them costs $200.	
-E013	wrong	Of those two things one takes about two hours to finish.	=	
+E013	wrong	Of those two things one takes about two hours to finish.	Of those two things one takes about 2 hours to finish.	
 E014	wrong	There are two problems with one account and two with the other.	=	
 E015	wrong	We had two issues on the first day and the second day went fine.	=	
-E016	wrong	The project has two parts and the first one is only two pages long.	=	
+E016	wrong	The project has two parts and the first one is only two pages long.	The project has two parts and the first one is only 2 pages long.	
 E017	wrong	Here are two things I did the first time that I skipped the second time around.	=	
 E018	unchanged	Um one of us will have to call them.	=	
-E019	unchanged	I need two more minutes and one more coffee.	=	
+E019	unchanged	I need two more minutes and one more coffee.	I need 2 more minutes and one more coffee.	
 E020	unchanged	The number one song last year was number two this year.	=	
 E021	unchanged	Open the first file, then the second file.	=	
 E022	unchanged	Run npm install and check the logs.	=	

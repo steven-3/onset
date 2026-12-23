@@ -14,7 +14,9 @@ use std::path::{Path, PathBuf};
 /// Version 5 adds Prompt to the end of the list, including lists saved by version 4 builds.
 /// Version 6 adds `updates` (`channel` and `auto_check`). Older files load with the installed
 /// build's channel and `auto_check` on through `#[serde(default)]`.
-pub const SETTINGS_SCHEMA_VERSION: u32 = 6;
+/// Version 7 changed the default of `smart_formatting` from off to on. Older files carry the old
+/// default, so it is turned on once on load. A switch turned off after that stays off.
+pub const SETTINGS_SCHEMA_VERSION: u32 = 7;
 const OLD_HISTORY_CAP: u32 = 1_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -56,6 +58,9 @@ impl SettingsStore {
         if doc.schema_version < 5 {
             let end = settings.modes.len();
             insert_missing_mode(&mut settings.modes, Mode::prompt(), end);
+        }
+        if doc.schema_version < 7 {
+            settings.smart_formatting = true;
         }
         Ok(settings)
     }

@@ -14,7 +14,7 @@ P09	list	review	One, um, update note sector. Two, uh, check the docs.	1. Update 
 P10	list	review	First, call José. Second, email María.	1. Call José\n2. Email María
 P11	list	review	First, call José. Second, email 李.	1. Call José\n2. Email 李
 P12	list	review	First, back up the database. Second, delete the database.	1. Back up the database\n2. Delete the database
-P20	number	review	I paid one point five million dollars.	I paid $1,500,000.
+P20	number	review	I paid one point five million dollars.	I paid $1.5 million.
 P21	number	review	Meet on June first twenty twenty six at noon.	Meet on June 1, 2026 at noon.
 P22	number	review	Meet on March twenty first twenty twenty four.	Meet on March 21, 2024.
 P23	number	review	Let's meet on June third twenty twenty five at three thirty pm.	Let's meet on June 3, 2025 at 3:30 PM.
@@ -28,7 +28,7 @@ P30	negative	review	Give him twenty one dollar coins.	=
 P31	number	review	I paid twenty dollars and ten cents.	I paid $20.10.
 P32	negative	review	I will be there in twenty thirty minutes.	=
 P33	negative	review	We should be home in twenty fifteen minutes.	=
-P34	negative	review	My code is one two three four.	=
+P34	number	review	My code is one two three four.	My code is 1234.
 P35	number	review	Let's meet at three oh five pm.	Let's meet at 3:05 PM.
 P36	number	review	Please ask 李 about the twenty five dollars.	Please ask 李 about the $25.
 P37	number	review	Open La Casa de Papel at seven pm.	Open La Casa de Papel at 7 PM.

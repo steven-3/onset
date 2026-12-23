@@ -221,9 +221,9 @@ id = "smart-formatting"
 group = "dictation"
 title = "Smart formatting: spoken lists, numbers, quotes and spelled-out words written as meant"
 settings = ["smart_formatting"]
-mac = { status = "done", note = ", off by default. A \"Smart formatting\" switch in Settings", checked = "unchecked" }
-windows = { status = "partial", note = "the shared engine does it. A switch for it in Settings", checked = "Shared tests, also run as Windows programs under Wine. Not run through the app" }
-ios = { status = "partial", note = "the shared text rules, on by default here (`Preferences.swift`), off on the desktop", checked = "Rust tests (`inflect-mobile`)" }
+mac = { status = "done", note = ", on by default. A \"Smart formatting\" switch in Settings. Spoken lists become numbered lines, letters or dashes. Figures go furthest in Prompt and Casual, least in Professional", checked = "Rule tests on invented dictations in every mode (`inflect-text/tests/spoken_figures_tests.rs`). Unchecked by hand in the app" }
+windows = { status = "partial", note = "the shared engine does it, on by default. A switch for it in Settings", checked = "Shared tests, also run as Windows programs under Wine. Not run through the app" }
+ios = { status = "partial", note = "the shared text rules, on by default", checked = "Rust tests (`inflect-mobile`)" }
 
 [[features]]
 id = "vocab-fix-word"

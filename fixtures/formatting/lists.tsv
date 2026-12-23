@@ -1,0 +1,119 @@
+# Spoken lists, and dictations with the words of a list that are none.
+# Columns: id, kind, input, expected (Clean), professional, terse (Prompt; Casual writes the same figures).
+# expected '=' means nothing may change: the output equals the output with smart formatting off.
+# An empty professional or terse means the same as expected. \n is a line break. Every sentence is invented.
+id	kind	input	expected	professional	terse
+LI001	pauses	One, wash the car. Two, change the sheets. Three, sweep the floor.	1. Wash the car\n2. Change the sheets\n3. Sweep the floor		
+LI002	pauses	One, wash the car, two, change the sheets, three, sweep the floor.	1. Wash the car\n2. Change the sheets\n3. Sweep the floor		
+LI003	pauses	Please do these. One, rename the file, two, move it to the archive, three, tell Priya.	Please do these:\n1. Rename the file\n2. Move it to the archive\n3. Tell Priya		
+LI004	pauses	Hey Mara, I looked at the page. One, the header is too tall. Two, the button does nothing.	Hey Mara, I looked at the page.\n1. The header is too tall\n2. The button does nothing		
+LI005	pauses	We still need one, a new logo, two, a shorter title, and three, a better photo.	We still need:\n1. A new logo\n2. A shorter title\n3. A better photo		
+LI006	pauses	For the release I want you to, one, bump the version, two, write the notes, three, tag it.	For the release I want you to:\n1. Bump the version\n2. Write the notes\n3. Tag it		
+LI007	pauses	One, update the docs, two, run the tests, three, merge the branch, four, tell the team, five, close the ticket.	1. Update the docs\n2. Run the tests\n3. Merge the branch\n4. Tell the team\n5. Close the ticket		
+LI008	pauses	Owen asked for two things. One, a refund. Two, an apology.	Owen asked for two things:\n1. A refund\n2. An apology		
+LI009	half-pauses	One, fix the header two, update the footer three, ship it.	1. Fix the header\n2. Update the footer\n3. Ship it		
+LI010	half-pauses	Here's what's left. One fix the header, two update the footer, three ship it.	Here's what's left:\n1. Fix the header\n2. Update the footer\n3. Ship it		
+LI011	half-pauses	One, change the color. Two change the font. Three, change the icon.	1. Change the color\n2. Change the font\n3. Change the icon		
+LI012	no-pauses	one fix the login page two update the pricing three send the email	1. Fix the login page\n2. Update the pricing\n3. Send the email		
+LI013	no-pauses	can you do three things for me one fix the login page two update the pricing three send the email	Can you do three things for me:\n1. Fix the login page\n2. Update the pricing\n3. Send the email		
+LI014	no-pauses	here's my list one milk two eggs three bread	Here's my list:\n1. Milk\n2. Eggs\n3. Bread		
+LI015	no-pauses	I need you to one rename the button two remove the old banner three check it on mobile	I need you to:\n1. Rename the button\n2. Remove the old banner\n3. Check it on mobile		
+LI016	no-pauses	the plan is one we migrate the data two we switch the traffic three we delete the old server	The plan is:\n1. We migrate the data\n2. We switch the traffic\n3. We delete the old server		
+LI017	no-pauses	there are two bugs one the menu flickers two the search box loses focus	There are two bugs:\n1. The menu flickers\n2. The search box loses focus		
+LI018	number-one	Number one, the menu flickers. Number two, the search box loses focus.	1. The menu flickers\n2. The search box loses focus		
+LI019	number-one	number one fix the menu number two fix the search number three ship it	1. Fix the menu\n2. Fix the search\n3. Ship it		
+LI020	number-one	I have two complaints. Number one, the wait was too long, and number two, the food was cold.	I have two complaints:\n1. The wait was too long\n2. The food was cold		
+LI021	ordinals	First, fix the login. Second, update the docs. Third, ship it.	1. Fix the login\n2. Update the docs\n3. Ship it		
+LI022	ordinals	First fix the login, second update the docs, third ship it.	1. Fix the login\n2. Update the docs\n3. Ship it		
+LI023	ordinals	first fix the login second update the docs third ship it	1. Fix the login\n2. Update the docs\n3. Ship it		
+LI024	ordinals	There are three reasons. First, it is cheap. Second, it is fast. And finally, everyone knows it.	There are three reasons:\n1. It is cheap\n2. It is fast\n3. Everyone knows it		
+LI025	ordinals	First, open the settings. Next, turn on sync. Finally, restart the app.	1. Open the settings\n2. Turn on sync\n3. Restart the app		
+LI026	first-thing	First thing, fix the header. Next thing, update the footer. Last thing, ship it.	1. Fix the header\n2. Update the footer\n3. Ship it		
+LI027	first-thing	The first thing is the login bug. The second thing is the slow search. The third thing is the missing icon.	1. The login bug\n2. The slow search\n3. The missing icon		
+LI028	first-thing	First thing is to call the vendor. Second thing is to book the venue.	1. Call the vendor\n2. Book the venue		
+LI029	step-one	Step one, open the app. Step two, click settings. Step three, turn on sync.	1. Open the app\n2. Click settings\n3. Turn on sync		
+LI030	step-one	step one open the app step two click settings step three turn on sync	1. Open the app\n2. Click settings\n3. Turn on sync		
+LI031	step-one	Here's how you do it. Step one, unplug the router. Step two, wait a minute. Step three, plug it back in.	Here's how you do it:\n1. Unplug the router\n2. Wait a minute\n3. Plug it back in		
+LI032	step-one	Step 1, open the app. Step 2, click settings.	1. Open the app\n2. Click settings		
+LI033	letters	A, fix the header. B, update the footer. C, ship it.	A. Fix the header\nB. Update the footer\nC. Ship it		
+LI034	letters	We have two choices. A, we wait for legal. B, we launch without the feature.	We have two choices:\nA. We wait for legal\nB. We launch without the feature		
+LI035	bullets	Bullet, fix the header. Bullet, update the footer. Bullet, ship it.	- Fix the header\n- Update the footer\n- Ship it		
+LI036	bullets	bullet fix the header bullet update the footer bullet ship it	- Fix the header\n- Update the footer\n- Ship it		
+LI037	bullets	Things to pack. Bullet point, passport. Bullet point, charger. Bullet point, sunscreen.	Things to pack:\n- Passport\n- Charger\n- Sunscreen		
+LI038	bullets	Notes from the call. Bullet, they want a discount. Next bullet, they need it by May.	Notes from the call:\n- They want a discount\n- They need it by May		
+LI039	sentences	One, fix the header. It is too tall on phones. Two, update the footer. The year is wrong. Three, ship it.	1. Fix the header. It is too tall on phones.\n2. Update the footer. The year is wrong.\n3. Ship it		
+LI040	sentences	Two bugs. One, the menu flickers. I saw it on the old laptop. Two, the search is slow. It takes forever on the first try.	Two bugs:\n1. The menu flickers. I saw it on the old laptop.\n2. The search is slow. It takes forever on the first try.		
+LI041	around	Hey Lena, thanks for the draft. I have three notes. One, shorten the intro. Two, add a chart. Three, fix the typo in the title. Let me know when it's ready.	Hey Lena, thanks for the draft. I have three notes:\n1. Shorten the intro\n2. Add a chart\n3. Fix the typo in the title\n\nLet me know when it's ready.		
+LI042	around	The build works now. Next up, one, clean the cache, two, rerun the job. After that we can talk about the design.	The build works now. Next up:\n1. Clean the cache\n2. Rerun the job\n\nAfter that we can talk about the design.		
+LI043	around	here are the steps one open the app two click settings three turn on sync let me know if that works	Here are the steps:\n1. Open the app\n2. Click settings\n3. Turn on sync\n\nLet me know if that works		
+LI044	again	For the app, one, fix the login, two, fix the search. For the site, one, change the title, two, add the logo.	For the app:\n1. Fix the login\n2. Fix the search\n\nFor the site:\n1. Change the title\n2. Add the logo		
+LI045	again	Two things for Sam. One, call the bank. Two, pay the invoice. Two things for me. One, book the flight. Two, pack.	Two things for Sam:\n1. Call the bank\n2. Pay the invoice\n\nTwo things for me:\n1. Book the flight\n2. Pack		
+LI046	corrected	One, fix the header. Two, fix the footer. No, two, fix the sidebar. Three, ship it.	1. Fix the header\n2. Fix the sidebar\n3. Ship it		
+LI047	corrected	One, call Sam. Two, call Priya, I mean, two, call Lena. Three, send the notes.	1. Call Sam\n2. Call Lena\n3. Send the notes		
+LI048	corrected	One, book the room. Two, order the pizza. Sorry, two, order the sandwiches.	1. Book the room\n2. Order the sandwiches		
+LI049	digits-in-list	One, change the timeout to thirty seconds. Two, add two tests. Three, bump it to version two point one.	1. Change the timeout to 30 seconds\n2. Add 2 tests\n3. Bump it to version 2.1	1. Change the timeout to 30 seconds\n2. Add two tests\n3. Bump it to version 2.1	
+LI050	not-a-list	One two three go.	=		
+LI051	not-a-list	Ready? One, two, three, go.	=		
+LI052	not-a-list	One of them is broken and two of them are fine.	=		One of them is broken and 2 of them are fine.
+LI053	not-a-list	One of the pages is slow. Two of the pages are blank.	=		One of the pages is slow. 2 of the pages are blank.
+LI054	not-a-list	We need the following: a venue, a date and a budget.	=		
+LI055	not-a-list	Please bring the following, a laptop, a charger and a notebook.	=		
+LI056	not-a-list	First I went to the shop, then I went home.	=		
+LI057	not-a-list	First, I want to thank Priya. Then we can start.	=		
+LI058	not-a-list	The first thing I noticed was the noise. The second time it was gone.	=		
+LI059	not-a-list	The first thing we should do is talk to Mara.	=		
+LI060	not-a-list	Step one is done and step two is next.	Step 1 is done and step 2 is next.		
+LI061	not-a-list	On step one we saw an error and on step two we didn't.	On step 1 we saw an error and on step 2 we didn't.		
+LI062	not-a-list	One is red, two is blue, and I like both.	=		
+LI063	not-a-list	He dodged a bullet there, that was a close one.	=		
+LI064	not-a-list	There is no silver bullet for this, we just need the bullet points from the call.	=		
+LI065	not-a-list	Plan A is fine. If it fails, B is the backup.	=		
+LI066	not-a-list	Vitamin A, vitamin B and vitamin C.	=		
+LI067	not-a-list	We tried it once, twice, a third time, and it never worked.	=		
+LI068	not-a-list	Option one is cheaper, option two is faster.	Option 1 is cheaper, option 2 is faster.		
+LI069	not-a-list	First we met in Boston. Second semester we shared a flat.	=		
+LI070	not-a-list	I scored one, she scored two, and nobody scored after that.	=		
+LI071	not-a-list	The one we ship is the one you tested.	=		
+LI072	not-a-list	My second question is about the budget, the first one you already answered.	=		
+LI073	not-a-list	Give me one second, I need to find the link.	=		
+LI074	not-a-list	First come the drinks, second comes the food.	=		
+LI075	misheard	1 fix the login page to update the pricing 3 send the email.	1. Fix the login page\n2. Update the pricing\n3. Send the email		
+LI076	misheard	I need you to one rename the button to remove the old banner 3 check it on mobile.	I need you to:\n1. Rename the button\n2. Remove the old banner\n3. Check it on mobile		
+LI077	misheard	1. Fix the header 2, update the footer 3, ship it.	1. Fix the header\n2. Update the footer\n3. Ship it		
+LI078	misheard	For the launch I want you to 1. Bump the version 2. Write the notes. 3. Tag it.	For the launch I want you to:\n1. Bump the version\n2. Write the notes\n3. Tag it		
+LI079	not-a-list	The figure has two arms, one head and two legs.	The figure has 2 arms, 1 head and 2 legs.		
+LI080	not-a-list	For two hours it felt like one minute, and then one minute felt like two hours.	For 2 hours it felt like one minute, and then one minute felt like 2 hours.		
+LI081	letters	A. Fix the header B. Update the footer. C. Ship it.	A. Fix the header\nB. Update the footer\nC. Ship it		
+LI082	corrected	1. Book the room. 2. Order the pizza. Sorry, 2 order the sandwiches.	1. Book the room\n2. Order the sandwiches		
+LI083	more-lists	Hey Omar, three things. One, the invoice is wrong. Two, the address is missing. Three, we never got the receipt. Can you fix that today?	Hey Omar, three things:\n1. The invoice is wrong\n2. The address is missing\n3. We never got the receipt\n\nCan you fix that today?		
+LI084	more-lists	I want you to do the following. One, look at the failing test. Two, find out why it fails. Three, fix it.	I want you to do the following:\n1. Look at the failing test\n2. Find out why it fails\n3. Fix it		
+LI085	more-lists	okay so one make the sidebar smaller two change the font to something rounder three remove the shadow	Okay so:\n1. Make the sidebar smaller\n2. Change the font to something rounder\n3. Remove the shadow		
+LI086	more-lists	There are a few problems. First, the page jumps when it loads. Second, the images are blurry. Third, the footer overlaps the form.	There are a few problems:\n1. The page jumps when it loads\n2. The images are blurry\n3. The footer overlaps the form		
+LI087	more-lists	My order. One large pizza. Two small salads. Three sodas.	=		My order. One large pizza. 2 small salads. 3 sodas.
+LI088	more-lists	For breakfast we need, one, bread, two, butter, three, jam.	For breakfast we need:\n1. Bread\n2. Butter\n3. Jam		
+LI089	more-lists	Step one, preheat the oven. Step two, mix the flour and the sugar. Step three, add two eggs. Step four, bake it for forty minutes.	1. Preheat the oven\n2. Mix the flour and the sugar\n3. Add 2 eggs\n4. Bake it for 40 minutes	1. Preheat the oven\n2. Mix the flour and the sugar\n3. Add two eggs\n4. Bake it for 40 minutes	
+LI090	more-lists	Two questions. First, is the venue booked? Second, who brings the projector? Thanks, Nora.	Two questions:\n1. Is the venue booked?\n2. Who brings the projector?\n\nThanks, Nora.		
+LI091	more-lists	First of all, thanks for the invite. I can come, but only on the second day.	=		
+LI092	more-lists	We finished first in one race and second in two others.	=		
+LI093	more-lists	One, we could wait. Or two, we could ask them directly.	1. We could wait\n2. We could ask them directly		
+LI094	more-lists	The goals for this week are one finish the import two write the docs three talk to the design team.	The goals for this week are:\n1. Finish the import\n2. Write the docs\n3. Talk to the design team		
+LI095	more-lists	Number one, turn off the lights. Number two, lock the back door. Number three, set the alarm. Call me if anything is unclear.	1. Turn off the lights\n2. Lock the back door\n3. Set the alarm\n\nCall me if anything is unclear.		
+LI096	more-lists	I have two ideas for the name, one is short and one is funny.	=		I have 2 ideas for the name, one is short and one is funny.
+LI097	more-lists	Bullet, call the bank. Bullet, renew the passport. Bullet, water the plants.	- Call the bank\n- Renew the passport\n- Water the plants		
+LI098	more-lists	He counted, one, two, three, and jumped.	=		
+LI099	more-lists	In step two you wrote that the pump is off, but in step four it's on.	In step 2 you wrote that the pump is off, but in step 4 it's on.		
+LI100	more-lists	1. Add a search field. 2. Sort the table by date. 3. Show ten rows per page.	1. Add a search field\n2. Sort the table by date\n3. Show 10 rows per page		
+LI101	more-lists	Here's the plan. First we paint the walls, then we lay the floor.	=		
+LI102	more-lists	The first option is cheap, the second option is fast, and the third one is neither.	=		
+LI103	more-lists	Please change two things, one, the title should say welcome back, and two, the button should be blue.	Please change two things:\n1. The title should say welcome back\n2. The button should be blue		
+LI104	more-lists	One, open the file. Two, delete line four. Actually, two, delete line five. Three, save it.	1. Open the file\n2. Delete line 5\n3. Save it		
+LI105	email	Hey Ravi, we just moved the site to the new server. Two things to check. One, does the login still work for you? Two, are the images loading? Let me know if anything looks off. Best, Nora.	Hey Ravi, we just moved the site to the new server. Two things to check:\n1. Does the login still work for you?\n2. Are the images loading?\n\nLet me know if anything looks off. Best, Nora.		
+LI106	email	Hi Priya, here's what we agreed on. First, you send the contract. Second, we sign it by Friday. Third, the work starts on the fifth. Thanks.	Hi Priya, here's what we agreed on:\n1. You send the contract\n2. We sign it by Friday\n3. The work starts on the fifth\n\nThanks.		
+LI107	email	Can you update the app? One, the save button should be on the right. Two, when I close the window it should ask first. And three, the text is too small.	Can you update the app?\n1. The save button should be on the right\n2. When I close the window it should ask first\n3. The text is too small		
+LI108	email	One, soup, two, change the salad, three, cake.	1. Soup\n2. Change the salad\n3. Cake		
+LI109	email	I tested it. 1. The menu opens. 2. The search works. 3. The export fails with a 404.	I tested it.\n1. The menu opens\n2. The search works\n3. The export fails with a 404		
+LI110	email	Things I noticed. One, the page is slow. Two, it's slow because of the images. Three, there's a typo in the title. Four, the link at the bottom is dead.	Things I noticed:\n1. The page is slow\n2. It's slow because of the images\n3. There's a typo in the title\n4. The link at the bottom is dead		
+LI111	not-a-list	One, maybe two people will come.	=		One, maybe 2 people will come.
+LI112	not-a-list	He has three sons, one in Oslo, two in Bergen.	=		He has 3 sons, one in Oslo, two in Bergen.
+LI113	not-a-list	First we wait. If nothing happens, second, we call them.	=		
+LI114	not-a-list	Chapter one is about birds, chapter two is about fish.	Chapter 1 is about birds, chapter 2 is about fish.		
