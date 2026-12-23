@@ -13,7 +13,7 @@ BENCH_COLD_REPEATS ?= 3
 # check-windows-wine runs the Windows executables under Wine inside a Linux Lima VM.
 WINE_BIN_DIR ?=
 GATE_TAG ?=
-.PHONY: gate check check-helpers check-windows check-windows-helpers check-windows-tests check-windows-wine windows-cross windows-installer build stt-worker llm-worker fixtures bench bench-quick bench-full apple doctor tokens parity parity-gen
+.PHONY: gate check check-helpers check-windows check-windows-helpers check-windows-tests check-windows-wine windows-cross windows-installer build stt-worker llm-worker fixtures bench bench-quick bench-full apple ios-core check-ios doctor tokens parity parity-gen
 
 tokens:
 	python3 scripts/generate-tokens.py
@@ -31,8 +31,9 @@ check:
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
 	$(CARGO) test --workspace
 
-# Every check for both apps, one line each. See scripts/gate.sh. The Wine check is skipped, and
-# says so, on a machine without the `onset-wine` VM.
+# Every check for all apps, one line each. See scripts/gate.sh. The iPhone check is skipped, and
+# says so, without Xcode or the Rust targets for iPhone, and the Wine check without the
+# `onset-wine` VM.
 gate:
 	./scripts/gate.sh "$(GATE_TAG)"
 
@@ -102,3 +103,12 @@ doctor:
 
 apple:
 	./scripts/build-apple.sh
+
+# The Rust text engine and its Swift bindings, for the iPhone app and for its tests on the Mac.
+ios-core:
+	./scripts/build-ios-core.sh
+
+# Tests what the iPhone app and its keyboard share, on this Mac, and compiles both for a device and
+# for the simulator, unsigned. It launches nothing.
+check-ios:
+	./scripts/check-ios.sh

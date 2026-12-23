@@ -1,0 +1,184 @@
+import Foundation
+import Testing
+@testable import Onset
+
+final class FakeMicrophone: AudioSource {
+    var opening: Duration = .zero
+    var openingFails: ListeningProblem?
+    var closing: Duration = .zero
+    var stopHangs = false
+    private(set) var isOpen = false
+    private var sound: AsyncThrowingStream<Samples, any Error>.Continuation?
+
+    func start() async throws -> AsyncThrowingStream<Samples, any Error> {
+        try? await Task.sleep(for: opening)
+        if let openingFails { throw openingFails }
+        isOpen = true
+        let (stream, sound) = AsyncThrowingStream<Samples, any Error>.makeStream()
+        self.sound = sound
+        return stream
+    }
+    func say(_ level: Float = 0.2, count: Int = 1600) { sound?.yield(Samples(repeating: level, count: count)) }
+    func breaks(_ problem: ListeningProblem?) { sound?.finish(throwing: problem) }
+    func stop() async {
+        try? await Task.sleep(for: closing)
+        isOpen = false
+        if stopHangs { await hang() }
+        sound?.finish()
+    }
+}
+
+final class FakeRecognizer: Recognizer {
+    var final: String? = ""
+    var finishHangs = false
+    private(set) var fed = 0
+    private var words: AsyncThrowingStream<HeardWords, any Error>.Continuation?
+
+    func start(language: Locale, hints: [String]) async throws -> AsyncThrowingStream<HeardWords, any Error> {
+        let (stream, words) = AsyncThrowingStream<HeardWords, any Error>.makeStream()
+        self.words = words
+        return stream
+    }
+    func hears(_ text: String) { words?.yield(HeardWords(open: text)) }
+    func breaks() { words?.finish(throwing: ListeningProblem.speechUnavailable) }
+    func feed(_ samples: Samples) async { fed += samples.count }
+    func finish() async throws -> String {
+        if finishHangs { await hang() }
+        guard let final else { throw ListeningProblem.speechUnavailable }
+        return final
+    }
+    func cancel() async {}
+}
+
+/// Never answers, and does not listen to cancellation either.
+private func hang() async {
+    await withUnsafeContinuation { (_: UnsafeContinuation<Void, Never>) in }
+}
+
+@MainActor
+struct DictationSessionTests {
+    let microphone = FakeMicrophone()
+    let recognizer = FakeRecognizer()
+    let session: DictationSession
+    let box = Box()
+
+    final class Box { var results: [DictationResult] = [] }
+
+    init() {
+        let (microphone, recognizer) = (microphone, recognizer)
+        session = DictationSession(.init(
+            source: { microphone }, recognizer: { recognizer },
+            clean: { heard, mode in "\(mode):\(heard)" },
+            finishBudget: .milliseconds(80), silenceBudget: 0.5, longest: 60))
+        let box = box
+        session.onFinish = { box.results.append($0) }
+    }
+
+    private func until(_ what: String, _ condition: () -> Bool) async {
+        for _ in 0..<400 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+        #expect(condition(), "\(what)")
+    }
+
+    private func listening(_ words: String? = nil) async {
+        session.start(mode: "casual")
+        await until("listening") {
+            // Whoever talks before the microphone is open is not heard, and says it again.
+            if session.phase == .starting { microphone.say() }
+            return session.phase == .listening
+        }
+        if let words {
+            recognizer.hears(words)
+            await until("the words show") { session.words.text == words }
+        }
+    }
+
+    @Test func endsWithTheRecognizersLastWordsCleaned() async {
+        await listening("see you")
+        recognizer.final = "see you soon"
+        session.stop()
+        await until("done") { !box.results.isEmpty }
+        #expect(box.results == [DictationResult(
+            heard: "see you soon", text: "casual:see you soon", mode: "casual", seconds: Double(recognizer.fed) / 16_000)])
+        #expect(session.phase == .idle && !microphone.isOpen)
+        #expect(recognizer.fed >= 1600)
+    }
+
+    @Test func wordsSurviveARecognizerThatFailsAtTheEnd() async {
+        await listening("see you")
+        recognizer.final = nil
+        session.stop()
+        await until("done") { !box.results.isEmpty }
+        #expect(box.results.first?.heard == "see you")
+    }
+
+    @Test func wordsSurviveARecognizerAndAMicrophoneThatHang() async {
+        await listening("see you")
+        (recognizer.finishHangs, microphone.stopHangs) = (true, true)
+        session.stop()
+        await until("done") { !box.results.isEmpty }
+        #expect(box.results.first?.heard == "see you")
+        #expect(!session.isActive)
+    }
+
+    @Test func aPhoneCallEndsTheDictationAndKeepsItsWords() async {
+        await listening("see you")
+        recognizer.final = "see you"
+        microphone.breaks(.interrupted)
+        await until("done") { !box.results.isEmpty }
+        #expect(box.results.first?.text == "casual:see you")
+        #expect(box.results.first?.problem == .interrupted)
+    }
+
+    @Test func aRecognizerThatBreaksMidwayKeepsItsWords() async {
+        await listening("see you")
+        recognizer.final = nil
+        recognizer.breaks()
+        await until("done") { !box.results.isEmpty }
+        #expect(box.results.first?.heard == "see you")
+        #expect(!microphone.isOpen)
+    }
+
+    @Test func anOpenMicrophoneThatDeliversNothingIsNoticed() async {
+        session.start(mode: "casual")
+        await until("the microphone opens") { microphone.isOpen }
+        for _ in 0..<8 { microphone.say(0) }
+        await until("noticed") { session.phase == .failed(.silent) }
+        #expect(!microphone.isOpen)
+    }
+
+    @Test func aMicrophoneThatMayNotOpenSaysWhy() async {
+        microphone.openingFails = .microphoneDenied
+        session.start(mode: "casual")
+        await until("said") { session.phase == .failed(.microphoneDenied) }
+    }
+
+    @Test func stoppingWhileTheMicrophoneOpensClosesIt() async {
+        microphone.opening = .milliseconds(60)
+        session.start(mode: "casual")
+        session.stop()
+        await until("done") { !session.isActive }
+        try? await Task.sleep(for: .milliseconds(120))
+        #expect(!microphone.isOpen)
+        #expect(session.phase == .idle)
+    }
+
+    @Test func cancellingDeliversNothingAndReturnsTheWords() async {
+        await listening("not this")
+        #expect(session.cancel() == "not this")
+        await until("closed") { !microphone.isOpen }
+        #expect(box.results.isEmpty && session.phase == .idle)
+    }
+
+    @Test func aNewDictationIsNotTouchedByTheOneBefore() async {
+        microphone.closing = .milliseconds(30)
+        await listening("first")
+        session.cancel()
+        await listening("second")
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(microphone.isOpen)
+        recognizer.final = "second"
+        session.stop()
+        await until("done") { !box.results.isEmpty }
+        #expect(box.results.map(\.heard) == ["second"])
+    }
+}

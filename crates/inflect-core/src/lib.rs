@@ -70,9 +70,9 @@ pub use settings::{
     UpdateSettings, WarmPolicy,
 };
 pub use settings_schema::{
-    NON_USER_FACING_SETTINGS, NonUserFacingSetting, SettingChoice, SettingDescriptor, SettingGroup,
-    SettingKind, SettingListSource, SettingPlatform, SettingValue, get_setting, set_setting,
-    setting_descriptor, setting_descriptors,
+    IOS_SETTINGS, IosSetting, NON_USER_FACING_SETTINGS, NonUserFacingSetting, SettingChoice,
+    SettingDescriptor, SettingGroup, SettingKind, SettingListSource, SettingPlatform, SettingValue,
+    get_setting, set_setting, setting_descriptor, setting_descriptors,
 };
 pub use spacing::needs_space_before;
 pub use style::{AddedRule, AppStyles, AppliedStyle, RuleChange, Style, StyleChoice, StyleRule};

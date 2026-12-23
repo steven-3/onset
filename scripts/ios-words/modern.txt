@@ -1,0 +1,12 @@
+# Words people type that the Android list of 2014 lacks, grouped by how common they are in
+# messages (log10 of their share of running text). Written by hand for this project.
+-3.8 ok
+-4.0 US
+-4.3 lol haha AI
+-4.7 app hahaha btw ur ya em hmm FaceTime TikTok wifi ChatGPT Uber Gmail COVID c’mon y’all
+-4.8 where’s here’s that’ll it’ll who’s
+-5.0 what’re why’s there’ll should’ve would’ve could’ve might’ve must’ve it’d there’d omg pls thx idk aww geez bestie gonna selfie selfies emoji emojis meme memes gif gifs smartphone smartphones iMessage iCloud Bluetooth AirPods AirPod Zoom Slack Airbnb Venmo Siri coronavirus LOL OMG IDK BTW
+-5.3 imo tbh plz hm outta cuz badass bruh sus vibe vibes vibing cringe chillin nothin podcast podcasts vlog hashtag hashtags unfollow crypto Bitcoin blockchain cryptocurrency chatbot chatbots smartwatch Lyft DoorDash Zelle AirTag AirDrop CarPlay Biden Zelenskyy barista kombucha quinoa sriracha macchiato matcha ramen brunch airfryer stovetop lunchbox playdate
+-5.6 overthink overthinking declutter decluttering skillset impactful audiobook audiobooks millennials cybersecurity vaping vape vapes thrifting adulting cosplay backstory meetup meetups lockdown lockdowns subpar snarky lifelike creeped ribeye taekwondo manga anime improv prenup hijab scrunchie backend frontend admin admins login logins signup signups dataset datasets chatbot’s laggy LinkedIn Snapchat Reddit Discord Twitch Pinterest Shopify Etsy Dropbox GitHub YouTuber YouTubers influencer influencers livestream livestreams livestreaming paywall doomscrolling reposted reposting screenshot screenshots screenshotted autocorrect autocorrected dogsitter petsitter coworking onboarding offboarding standup standups Kubernetes Starlink SpaceX OpenAI Anthropic Copilot Gemini hangry situationship mansplaining ghosted ghosting staycation glamping peasy
+-5.2 Liam Noah Aiden Jayden Mia Zoe Chloe Olivia Ava Ethan Mason Logan Lucas Oliver Elijah Mateo Leo Theo Isla Harper Aria Ella Layla Nora Zoey Lily Priya Arjun Aisha Fatima Omar Ahmed Ali Yusuf Wei Mei Hiroshi Yuki Sofia Camila Diego Santiago Lucia Maya Kai Finn Freya Oscar Archie Poppy Alfie Harry Jack George
+-5.4 geek geez UAE AMD IMAX Garmin Inc Fed Sunni fave

@@ -13,10 +13,12 @@ pub enum SettingPlatform {
     MacOs,
     Windows,
     Linux,
+    Ios,
 }
 
 impl SettingPlatform {
-    pub const ALL: &'static [Self] = &[Self::MacOs, Self::Windows, Self::Linux];
+    pub const DESKTOP: &'static [Self] = &[Self::MacOs, Self::Windows, Self::Linux];
+    pub const ALL: &'static [Self] = &[Self::MacOs, Self::Windows, Self::Linux, Self::Ios];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -135,6 +137,77 @@ pub struct SettingDescriptor {
     pub platforms: &'static [SettingPlatform],
 }
 
+impl SettingDescriptor {
+    /// The help line as `platform` words it. `help` names the Mac and its app styles.
+    pub fn help_on(&self, platform: SettingPlatform) -> &'static str {
+        match (platform, self.id) {
+            (SettingPlatform::Ios, "mode") => "How Onset writes what you say.",
+            (SettingPlatform::Ios, "history.enabled" | "history.retention_days") => {
+                "Your history is stored on this iPhone."
+            }
+            _ => self.help,
+        }
+    }
+}
+
+/// The words of a setting that only the iPhone has. `id` is the key the app keeps its value under,
+/// where the keyboard can read it. `Settings` is the desktop's settings file, so it has no field
+/// for it, and `inflect config` does not list it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IosSetting {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub help: &'static str,
+}
+
+pub const IOS_SETTINGS: &[IosSetting] = &[
+    IosSetting {
+        id: "keyboard_opens_as",
+        label: "Size when it opens",
+        help: "Compact is the talk bar and a few keys. Full adds the letters.",
+    },
+    IosSetting {
+        id: "live_words_in_field",
+        label: "Words appear while you talk",
+        help: "They show in the text field and are cleaned up when you stop. Off, they show in the bar.",
+    },
+    IosSetting {
+        id: "auto_capitalization",
+        label: "Auto-capitalization",
+        help: "Turns on Shift when the keyboard opens and at the start of each sentence.",
+    },
+    IosSetting {
+        id: "key_clicks",
+        label: "Key clicks",
+        help: "A click for each key, if keyboard clicks are on in Settings.",
+    },
+    IosSetting {
+        id: "haptics",
+        label: "Haptics",
+        help: "A tap in your hand when Onset starts listening and when your text is in.",
+    },
+    IosSetting {
+        id: "swipe_to_type",
+        label: "Swipe to type",
+        help: "Slide from letter to letter to write a word.",
+    },
+    IosSetting {
+        id: "stay_ready_minutes",
+        label: "Stay ready after a dictation",
+        help: "While it is ready, iOS shows the orange dot. Nothing is recorded until you tap Dictate.",
+    },
+    IosSetting {
+        id: "language",
+        label: "Language",
+        help: "The language you speak.",
+    },
+    IosSetting {
+        id: "rewrite_with_apple_intelligence",
+        label: "Rewrite with Apple Intelligence",
+        help: "Improves Professional and Prompt. Your words stay on this iPhone.",
+    },
+];
+
 /// A field on `Settings` intentionally omitted from the user-facing settings catalog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NonUserFacingSetting {
@@ -214,7 +287,8 @@ const UPDATE_CHANNEL_CHOICES: &[SettingChoice] = &[
     },
 ];
 
-/// Every user-facing setting in display order. Labels and help lines match the Mac Settings page.
+/// Every user-facing setting `Settings` holds, in display order. Labels and help lines match the
+/// Mac Settings page.
 pub fn setting_descriptors() -> Vec<SettingDescriptor> {
     let defaults = Settings::default();
     vec![
@@ -225,7 +299,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             help: "Release to insert text. Esc cancels.",
             kind: SettingKind::Shortcut,
             default: SettingValue::Shortcut(defaults.hotkey),
-            platforms: SettingPlatform::ALL,
+            platforms: SettingPlatform::DESKTOP,
         },
         SettingDescriptor {
             id: "activation",
@@ -236,7 +310,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
                 choices: ACTIVATION_CHOICES,
             },
             default: SettingValue::Choice(activation_to_id(defaults.activation).to_owned()),
-            platforms: SettingPlatform::ALL,
+            platforms: SettingPlatform::DESKTOP,
         },
         SettingDescriptor {
             id: "smart_formatting",
@@ -267,7 +341,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
                 nullable: true,
             },
             default: SettingValue::ListItem(defaults.mic_device),
-            platforms: SettingPlatform::ALL,
+            platforms: SettingPlatform::DESKTOP,
         },
         SettingDescriptor {
             id: "speech_model",
@@ -279,7 +353,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
                 nullable: true,
             },
             default: SettingValue::ListItem(defaults.speech_model.map(|id| id.0)),
-            platforms: SettingPlatform::ALL,
+            platforms: SettingPlatform::DESKTOP,
         },
         SettingDescriptor {
             id: "mode",
@@ -300,7 +374,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             help: "Use the style below for matching apps. Other apps use your selected mode.",
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.app_styles.enabled),
-            platforms: SettingPlatform::ALL,
+            platforms: SettingPlatform::DESKTOP,
         },
         SettingDescriptor {
             id: "paste.paste_at_cursor",
@@ -311,7 +385,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
                 choices: DELIVERY_CHOICES,
             },
             default: SettingValue::Choice(defaults.paste.paste_at_cursor.to_string()),
-            platforms: SettingPlatform::ALL,
+            platforms: SettingPlatform::DESKTOP,
         },
         SettingDescriptor {
             id: "paste.restore_clipboard",
@@ -320,7 +394,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             help: "Put the previous clipboard back after pasting.",
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.paste.restore_clipboard),
-            platforms: SettingPlatform::ALL,
+            platforms: SettingPlatform::DESKTOP,
         },
         SettingDescriptor {
             id: "launch_at_login",
@@ -329,7 +403,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             help: "Start Onset automatically when you sign in.",
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.launch_at_login),
-            platforms: SettingPlatform::ALL,
+            platforms: SettingPlatform::DESKTOP,
         },
         SettingDescriptor {
             id: "sounds",
@@ -338,7 +412,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             help: "Play a short tone when recording begins and ends.",
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.sounds),
-            platforms: SettingPlatform::ALL,
+            platforms: SettingPlatform::DESKTOP,
         },
         SettingDescriptor {
             id: "updates.channel",
@@ -349,7 +423,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
                 choices: UPDATE_CHANNEL_CHOICES,
             },
             default: SettingValue::Choice(defaults.updates.channel.as_str().to_owned()),
-            platforms: SettingPlatform::ALL,
+            platforms: SettingPlatform::DESKTOP,
         },
         SettingDescriptor {
             id: "updates.auto_check",
@@ -358,7 +432,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             help: "Checks once a day in the background.",
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.updates.auto_check),
-            platforms: SettingPlatform::ALL,
+            platforms: SettingPlatform::DESKTOP,
         },
         SettingDescriptor {
             id: "history.enabled",
@@ -397,7 +471,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
                 none_label: Some("Keep loaded"),
             },
             default: SettingValue::Number(defaults.warm.unload_after_idle_secs),
-            platforms: SettingPlatform::ALL,
+            platforms: SettingPlatform::DESKTOP,
         },
     ]
 }
@@ -724,15 +798,75 @@ mod tests {
         assert!(set_setting(&mut settings, "mode", SettingValue::ListItem(None)).is_err());
     }
 
+    /// What the iPhone app may offer of the desktop's settings. The rest would do nothing there: no
+    /// shortcut, no paste, no sign-in, no updates of its own, and the speech model is Apple's.
+    #[test]
+    fn the_iphone_gets_only_the_settings_that_do_something_there() {
+        let on_ios: Vec<_> = setting_descriptors()
+            .into_iter()
+            .filter(|desc| desc.platforms.contains(&SettingPlatform::Ios))
+            .map(|desc| desc.id)
+            .collect();
+        assert_eq!(
+            on_ios,
+            [
+                "smart_formatting",
+                "mode",
+                "history.enabled",
+                "history.retention_days"
+            ]
+        );
+        for desc in setting_descriptors() {
+            assert!(
+                desc.platforms.contains(&SettingPlatform::MacOs),
+                "{} left the Mac",
+                desc.id
+            );
+        }
+    }
+
+    #[test]
+    fn help_names_the_device_it_is_read_on() {
+        for desc in setting_descriptors() {
+            for platform in SettingPlatform::DESKTOP {
+                assert_eq!(desc.help_on(*platform), desc.help, "{}", desc.id);
+            }
+            if desc.platforms.contains(&SettingPlatform::Ios) {
+                let help = desc.help_on(SettingPlatform::Ios);
+                for wrong in ["Mac", "PC", "shortcut", "app style"] {
+                    assert!(!help.contains(wrong), "{}: {help}", desc.id);
+                }
+            }
+        }
+        let history = setting_descriptor("history.enabled").unwrap();
+        assert_eq!(history.help, "Your history is stored on this Mac.");
+        assert_eq!(
+            history.help_on(SettingPlatform::Ios),
+            "Your history is stored on this iPhone."
+        );
+    }
+
+    #[test]
+    fn iphone_only_settings_have_words_and_ids_of_their_own() {
+        let mut ids: BTreeSet<_> = setting_descriptors().iter().map(|desc| desc.id).collect();
+        for setting in IOS_SETTINGS {
+            assert!(ids.insert(setting.id), "{} is used twice", setting.id);
+            assert!(!setting.label.is_empty() && !setting.help.is_empty());
+        }
+    }
+
     #[test]
     fn runtime_settings_modes_and_style_groups_are_all_listed_in_parity_toml() {
         let parity = include_str!("../../../docs/parity.toml");
-        for desc in setting_descriptors() {
-            let needle = format!("\"{}\"", desc.id);
+        let described = setting_descriptors();
+        for id in described
+            .iter()
+            .map(|desc| desc.id)
+            .chain(IOS_SETTINGS.iter().map(|setting| setting.id))
+        {
             assert!(
-                parity.contains(&needle),
-                "described setting {} missing from docs/parity.toml",
-                desc.id
+                parity.contains(&format!("\"{id}\"")),
+                "described setting {id} missing from docs/parity.toml"
             );
         }
         for mode in crate::mode::Mode::built_in()

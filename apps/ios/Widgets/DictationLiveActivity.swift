@@ -1,0 +1,41 @@
+import ActivityKit
+import SwiftUI
+import WidgetKit
+
+/// A dictation that began outside the app, in the Island and on the Lock Screen.
+struct DictationLiveActivity: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: DictationActivity.self) { context in
+            LockScreenGlance(glance: context.state, isStale: context.isStale)
+                .widgetURL(link(context.state, isStale: context.isStale))
+        } dynamicIsland: { context in
+            let glance = context.state
+            let isStale = context.isStale
+            return DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    GlanceTitle(glance: glance, isStale: isStale)
+                        .padding(.leading, 8)
+                        .dynamicIsland(verticalPlacement: .belowIfTooWide)
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    GlanceClock(glance: glance, isStale: isStale).padding(.trailing, 8)
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    GlanceDetail(glance: glance, isStale: isStale)
+                }
+            } compactLeading: {
+                GlanceMark(glance: glance, size: 16).padding(.leading, 2)
+            } compactTrailing: {
+                GlanceStatus(glance: glance, isStale: isStale)
+            } minimal: {
+                GlanceMark(glance: glance, size: 16)
+            }
+            .keylineTint(Tokens.Colors.accent.darkColor)
+            .widgetURL(link(glance, isStale: isStale))
+        }
+    }
+
+    private func link(_ glance: Glance, isStale: Bool) -> URL {
+        (glance.stage == .copyFailed ? OutsideLink.copy : .show).url
+    }
+}

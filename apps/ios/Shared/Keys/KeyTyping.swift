@@ -1,0 +1,94 @@
+import Foundation
+
+/// The text field as the keys need it.
+protocol TypingField: HostField {
+    /// What it asks of typing. Nil while there is no field.
+    var rules: FieldRules? { get }
+    func moveCursor(by offset: Int)
+}
+
+/// From keys to text: asks the typing engine what a key means here, and does it.
+final class KeyTyping {
+    private let field: any TypingField
+    private let engine: TypingEngine
+    private let bar: BarModel
+    private let clock: () -> TimeInterval
+    private var context = TypedContext()
+    /// Changes that wait for a turn of their own.
+    private var waiting: [() -> Void] = []
+    /// Off in the setting "Auto-capitalization": a capital only when the user asks for one.
+    var capitalizes = true
+    /// The keys follow what the engine expects next.
+    var onChange: (TypingEngine) -> Void = { _ in }
+
+    init(
+        field: any TypingField, engine: TypingEngine, bar: BarModel,
+        clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    ) {
+        (self.field, self.engine, self.bar, self.clock) = (field, engine, bar, clock)
+    }
+
+    private var now: TimeInterval { clock() }
+
+    func press(_ event: KeyEvent) {
+        // First: a running dictation lets go of the field before the key changes it. Shift never does.
+        if case .shift = event {} else { bar.handle(.typed) }
+        if case .moveCursor(let offset) = event {
+            write([{ [field] in field.moveCursor(by: offset) }])
+            context.forget()
+            return
+        }
+        let before = context.before(field.textBeforeCursor, at: now)
+        let edit = engine.edit(for: event, before: before, after: field.textAfterCursor ?? "")
+        // Shift, or a swipe still going on: nothing for the field.
+        if edit == TextEdit() { show() } else { apply(edit) }
+    }
+
+    func choose(_ suggestion: Suggestion) {
+        bar.handle(.typed)
+        apply(engine.edit(choosing: suggestion, before: context.before(field.textBeforeCursor, at: now)))
+    }
+
+    /// Another field, or one that asks for something else now.
+    func readRules() {
+        guard var rules = field.rules else { return }
+        if !capitalizes { rules.capitals = .none }
+        if rules != engine.rules { engine.rules = rules }
+    }
+
+    /// The field reports a change. Most of them are our own keys coming back.
+    func fieldChanged() {
+        let before = field.textBeforeCursor
+        if !context.explains(before, at: now) {
+            context.forget()
+            engine.contextChanged(before: before ?? "", after: field.textAfterCursor ?? "")
+        }
+        show()
+    }
+
+    private func apply(_ edit: TextEdit) {
+        let reported = field.textBeforeCursor
+        write(edit.steps.map { step in { [field] in field.apply(step) } })
+        context.applied(edit, reported: reported, at: now)
+        show()
+    }
+
+    /// iOS hands over everything from one turn of the main queue as one text, and a return in it
+    /// would not search or send. So each change after the first has its own turn, in order.
+    private func write(_ changes: [() -> Void]) {
+        let isBusy = !waiting.isEmpty
+        waiting += changes
+        if !isBusy { writeNext() }
+    }
+
+    private func writeNext() {
+        waiting.removeFirst()()
+        if !waiting.isEmpty { DispatchQueue.main.async { self.writeNext() } }
+    }
+
+    private func show() {
+        let hasText = !context.before(field.textBeforeCursor, at: now).isEmpty
+        bar.suggestions = engine.rules.corrects && hasText ? engine.suggestions : []
+        onChange(engine)
+    }
+}

@@ -1,0 +1,375 @@
+//! What the iPhone app and its keyboard need from Onset: the text rules, the modes and the shared
+//! words. Speech, the microphone and the text field belong to iOS, so nothing here opens a file,
+//! a thread or a socket, and a keyboard extension can afford to link it.
+
+use inflect_core::copy::{self, mode_example, mode_summary};
+use inflect_core::{
+    IOS_SETTINGS, Mode, ModeId, ModeKind, PolishBackend, SettingPlatform, Transcript, VocabEntry,
+    VocabId, VocabSource, setting_descriptors,
+};
+use inflect_text::{
+    Formatting, VocabMatcher, accept_model_output, build_mode_prompt, extract_correction,
+    polish_with_matcher_with_hits, prepare_for_model,
+};
+
+uniffi::setup_scaffolding!();
+
+/// A mode as the mode menu shows it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ModeInfo {
+    pub id: String,
+    pub name: String,
+    pub summary: String,
+    pub example: Option<String>,
+    /// A language model improves this mode. Without one the rules still clean the text.
+    pub rewrites: bool,
+}
+
+/// A word the user taught Onset, and what the recognizer tends to hear instead.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Term {
+    pub id: String,
+    pub term: String,
+    pub heard_as: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CleanText {
+    pub text: String,
+    /// The ids of the vocabulary terms that changed or confirmed a word.
+    pub matched_terms: Vec<String>,
+}
+
+/// What to ask an on-device language model. `source` goes back to `accept_rewrite` with the answer.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RewriteRequest {
+    pub instructions: String,
+    pub prompt: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Correction {
+    pub heard: String,
+    pub term: String,
+}
+
+/// What the iPhone's Settings call a setting, and the line under it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SettingLabel {
+    pub id: String,
+    pub label: String,
+    pub help: String,
+}
+
+/// The words every Onset app says the same way.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SharedWords {
+    pub listening: String,
+    pub rewriting: String,
+    pub text_inserted: String,
+    pub copied_to_clipboard: String,
+    pub not_pasted: String,
+    pub cancelled: String,
+    pub history_off: String,
+    pub history_empty: String,
+}
+
+/// The settings the iPhone has: first those it shares with the desktop, then its own.
+#[uniffi::export]
+pub fn setting_labels() -> Vec<SettingLabel> {
+    let shared = setting_descriptors()
+        .into_iter()
+        .filter(|desc| desc.platforms.contains(&SettingPlatform::Ios))
+        .map(|desc| (desc.id, desc.label, desc.help_on(SettingPlatform::Ios)));
+    let own = IOS_SETTINGS.iter().map(|own| (own.id, own.label, own.help));
+    shared
+        .chain(own)
+        .map(|(id, label, help)| SettingLabel {
+            id: id.to_owned(),
+            label: label.to_owned(),
+            help: help.to_owned(),
+        })
+        .collect()
+}
+
+#[uniffi::export]
+pub fn words() -> SharedWords {
+    SharedWords {
+        listening: copy::STATUS_LISTENING_ELLIPSIS.to_owned(),
+        rewriting: copy::STATUS_REWRITING.to_owned(),
+        text_inserted: copy::CONFIRM_TEXT_INSERTED.to_owned(),
+        copied_to_clipboard: copy::CONFIRM_COPIED_TO_CLIPBOARD.to_owned(),
+        not_pasted: copy::HISTORY_STATUS_NOT_PASTED.to_owned(),
+        cancelled: copy::HISTORY_STATUS_CANCELLED.to_owned(),
+        history_off: copy::HISTORY_OFF.to_owned(),
+        history_empty: copy::HISTORY_EMPTY_PASTE.to_owned(),
+    }
+}
+
+/// The modes the menu lists, in order.
+#[uniffi::export]
+pub fn modes() -> Vec<ModeInfo> {
+    Mode::built_in().iter().map(mode_info).collect()
+}
+
+/// The word the user corrected, given what Onset inserted and what the field holds now.
+#[uniffi::export]
+pub fn learn_correction(inserted: String, edited: String) -> Option<Correction> {
+    let candidate = extract_correction(&inserted, &edited).ok().flatten()?;
+    Some(Correction {
+        heard: candidate.heard,
+        term: candidate.replacement,
+    })
+}
+
+/// Turns what the recognizer heard into the text to insert. Built once per vocabulary change, and
+/// cheap to call.
+#[derive(uniffi::Object)]
+pub struct TextEngine {
+    vocabulary: Vec<VocabEntry>,
+    matcher: VocabMatcher,
+    formatting: Formatting,
+}
+
+#[uniffi::export]
+impl TextEngine {
+    /// `language` is the recognizer's language tag, such as `en-US`.
+    #[uniffi::constructor]
+    pub fn new(vocabulary: Vec<Term>, smart_formatting: bool, language: Option<String>) -> Self {
+        let vocabulary: Vec<VocabEntry> = vocabulary.into_iter().map(entry).collect();
+        Self {
+            matcher: VocabMatcher::compile(&vocabulary),
+            vocabulary,
+            formatting: Formatting::for_language(smart_formatting, language.as_deref()),
+        }
+    }
+
+    /// The final text for `heard`. A mode this version does not know cleans like
+    /// Clean. The text is empty only when `heard` held nothing but fillers.
+    pub fn clean(&self, heard: String, mode: String) -> CleanText {
+        match polish_with_matcher_with_hits(
+            &heard,
+            &mode_by_id(&mode),
+            &self.matcher,
+            self.formatting,
+        ) {
+            Ok(result) => CleanText {
+                text: result.text,
+                matched_terms: result.matched_ids.into_iter().map(|id| id.0).collect(),
+            },
+            Err(_) => CleanText {
+                text: heard,
+                matched_terms: Vec::new(),
+            },
+        }
+    }
+
+    /// Words worth telling a recognizer to expect.
+    pub fn hints(&self) -> Vec<String> {
+        self.matcher.hints().to_vec()
+    }
+
+    /// What to ask a language model, for a mode that wants one.
+    pub fn rewrite_request(&self, heard: String, mode: String) -> Option<RewriteRequest> {
+        let mode = mode_by_id(&mode);
+        if !rewrites(&mode) || heard.trim().is_empty() {
+            return None;
+        }
+        let source = prepare_for_model(&heard, &mode, &self.matcher, self.formatting).text;
+        let transcript = Transcript {
+            text: source.clone(),
+            segments: Vec::new(),
+            language: None,
+            audio_ms: 0,
+            infer_ms: 0,
+        };
+        let pair =
+            build_mode_prompt(&mode, &transcript, None, &self.vocabulary, self.formatting).ok()?;
+        Some(RewriteRequest {
+            instructions: pair.system,
+            prompt: pair.user,
+            source,
+        })
+    }
+
+    /// The model's text if it kept the speaker's meaning, or nothing, and then the rules text is
+    /// the one to insert.
+    pub fn accept_rewrite(&self, source: String, answer: String, mode: String) -> Option<String> {
+        accept_model_output(&source, &answer, &mode_by_id(&mode).kind, self.formatting)
+    }
+}
+
+fn mode_info(mode: &Mode) -> ModeInfo {
+    ModeInfo {
+        id: mode.id.0.clone(),
+        name: mode.name.clone(),
+        summary: mode_summary(&mode.kind).to_owned(),
+        example: mode_example(&mode.kind).map(str::to_owned),
+        rewrites: rewrites(mode),
+    }
+}
+
+fn rewrites(mode: &Mode) -> bool {
+    matches!(mode.polish, PolishBackend::Llm(_)) && !matches!(mode.kind, ModeKind::Raw)
+}
+
+fn mode_by_id(id: &str) -> Mode {
+    Mode::built_in_by_id(&ModeId::new(id)).unwrap_or_else(Mode::clean)
+}
+
+fn entry(term: Term) -> VocabEntry {
+    VocabEntry {
+        id: VocabId::new(term.id),
+        term: term.term,
+        heard_as: term.heard_as,
+        source: VocabSource::Manual,
+        enabled: true,
+        hits: 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn engine(terms: &[(&str, &[&str])]) -> TextEngine {
+        TextEngine::new(
+            terms
+                .iter()
+                .map(|(term, heard)| Term {
+                    id: format!("id-{term}"),
+                    term: (*term).to_owned(),
+                    heard_as: heard.iter().map(|h| (*h).to_owned()).collect(),
+                })
+                .collect(),
+            true,
+            Some("en-US".to_owned()),
+        )
+    }
+
+    fn clean(engine: &TextEngine, heard: &str, mode: &str) -> String {
+        engine.clean(heard.to_owned(), mode.to_owned()).text
+    }
+
+    #[test]
+    fn each_listed_mode_writes_the_example_it_shows() {
+        let engine = engine(&[]);
+        for mode in modes().into_iter().filter(|mode| !mode.rewrites) {
+            assert_eq!(
+                Some(clean(
+                    &engine,
+                    "Um, can we, like, move the meeting to two PM?",
+                    &mode.id
+                )),
+                mode.example,
+                "{}",
+                mode.id
+            );
+        }
+    }
+
+    #[test]
+    fn a_mode_nobody_knows_still_returns_the_words() {
+        let text = clean(&engine(&[]), "um send the report", "mode-from-the-future");
+        assert_eq!(text, clean(&engine(&[]), "um send the report", "clean"));
+        assert!(text.to_lowercase().contains("send the report"));
+    }
+
+    #[test]
+    fn a_taught_word_replaces_what_was_heard_and_is_reported() {
+        let engine = engine(&[("Kubernetes", &["cooper netties"])]);
+        let result = engine.clean("deploy it to cooper netties".into(), "clean".into());
+        assert!(result.text.contains("Kubernetes"), "{}", result.text);
+        assert_eq!(result.matched_terms, ["id-Kubernetes"]);
+        assert!(engine.hints().iter().any(|hint| hint == "Kubernetes"));
+    }
+
+    #[test]
+    fn only_modes_a_model_improves_ask_for_one() {
+        let engine = engine(&[]);
+        let ask = |mode: &str| engine.rewrite_request("can you send it".into(), mode.into());
+        assert!(ask("casual").is_none() && ask("clean").is_none() && ask("raw").is_none());
+        for mode in modes().into_iter().filter(|mode| mode.rewrites) {
+            assert!(ask(&mode.id).is_some(), "{}", mode.id);
+        }
+        assert!(
+            engine
+                .rewrite_request("  ".into(), "professional".into())
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn an_answer_instead_of_an_edit_is_refused() {
+        let engine = engine(&[]);
+        let request = engine
+            .rewrite_request(
+                "what time is the meeting on friday".into(),
+                "professional".into(),
+            )
+            .unwrap();
+        let judge = |answer: &str| {
+            engine.accept_rewrite(request.source.clone(), answer.into(), "professional".into())
+        };
+        assert_eq!(
+            judge("The meeting on Friday is at 3 PM in the main room."),
+            None
+        );
+        assert!(judge("What time is the meeting on Friday?").is_some());
+    }
+
+    #[test]
+    fn iphone_settings_never_speak_of_a_mac() {
+        let labels = setting_labels();
+        let find = |id: &str| labels.iter().find(|setting| setting.id == id);
+        assert_eq!(
+            find("history.enabled"),
+            Some(&SettingLabel {
+                id: "history.enabled".into(),
+                label: "Save history".into(),
+                help: "Your history is stored on this iPhone.".into(),
+            })
+        );
+        assert_eq!(find("smart_formatting").unwrap().label, "Smart formatting");
+        assert!(find("haptics").is_some());
+        for desktop in [
+            "hotkey",
+            "paste.paste_at_cursor",
+            "launch_at_login",
+            "sounds",
+        ] {
+            assert!(find(desktop).is_none(), "{desktop}");
+        }
+        for setting in &labels {
+            let said = format!("{} {}", setting.label, setting.help);
+            assert!(
+                !said.contains("Mac") && !said.contains('\u{2014}'),
+                "{said}"
+            );
+        }
+    }
+
+    #[test]
+    fn shared_words_read_as_on_the_mac() {
+        let words = words();
+        assert_eq!(words.listening, "Listening…");
+        assert_eq!(words.rewriting, "Rewriting…");
+        assert_eq!(words.text_inserted, "Text inserted");
+        assert_eq!(words.copied_to_clipboard, "Copied to clipboard");
+        assert_eq!(words.not_pasted, "Not pasted");
+        assert_eq!(words.cancelled, "Cancelled");
+        assert_eq!(words.history_off, "History is off");
+        assert_eq!(
+            words.history_empty,
+            "Your first dictation will appear here."
+        );
+    }
+
+    #[test]
+    fn a_language_the_rules_do_not_read_keeps_its_numbers_as_words() {
+        let german = TextEngine::new(Vec::new(), true, Some("de-DE".to_owned()));
+        let text = clean(&german, "wir treffen uns um acht", "clean");
+        assert!(text.contains("um acht"), "{text}");
+    }
+}

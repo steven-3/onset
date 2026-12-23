@@ -1,0 +1,214 @@
+import Foundation
+import Observation
+
+/// One dictation at a time: opens the microphone, reports the words as they come, and ends with
+/// the clean text. Whatever goes wrong after the first word, the words heard so far are finished
+/// and delivered, never dropped.
+@Observable
+final class DictationSession {
+    enum Phase: Equatable {
+        case idle
+        /// The microphone is opening. Nothing said now is heard yet.
+        case starting
+        case listening
+        case finishing
+        case failed(ListeningProblem)
+    }
+
+    struct Parts {
+        var source: () -> any AudioSource
+        var recognizer: () -> any Recognizer
+        var language: () -> Locale = { .current }
+        var hints: () -> [String] = { [] }
+        var clean: (_ heard: String, _ mode: String) async -> String
+        /// How long the recognizer gets for its last words before the ones already shown are used.
+        var finishBudget: Duration = .seconds(4)
+        /// How long an open microphone may deliver only zeros.
+        var silenceBudget: TimeInterval = 2.5
+        var longest: TimeInterval = 600
+    }
+
+    private(set) var phase = Phase.idle
+    private(set) var words = HeardWords()
+    /// The loudness of the last moments, 0...1, newest last.
+    private(set) var levels: [Float] = []
+    private(set) var seconds: Double = 0
+
+    @ObservationIgnored var onWords: ((String) -> Void)?
+    @ObservationIgnored var onFinish: ((DictationResult) -> Void)?
+
+    @ObservationIgnored private let parts: Parts
+    @ObservationIgnored private var run: Run?
+    /// The dictation before this one giving back the microphone. There is only one to open.
+    @ObservationIgnored private var closing: Task<Void, Never>?
+
+    private final class Run {
+        var mode: String
+        let source: any AudioSource
+        let recognizer: any Recognizer
+        var pump: Task<Void, Never>?
+        var reader: Task<Void, Never>?
+        var ending = false
+        init(mode: String, source: any AudioSource, recognizer: any Recognizer) {
+            (self.mode, self.source, self.recognizer) = (mode, source, recognizer)
+        }
+    }
+
+    init(_ parts: Parts) { self.parts = parts }
+
+    static let levelCount = 64
+    var isActive: Bool { run != nil }
+
+    func start(mode: String) {
+        guard run == nil else { return }
+        let run = Run(mode: mode, source: parts.source(), recognizer: parts.recognizer())
+        self.run = run
+        words = HeardWords()
+        levels = []
+        seconds = 0
+        phase = .starting
+        run.pump = Task { await self.listen(run) }
+    }
+
+    func change(mode: String) { run?.mode = mode }
+
+    /// The user is done talking.
+    func stop() {
+        guard let run, !run.ending else { return }
+        end(run, problem: nil)
+    }
+
+    /// The user does not want these words.
+    /// Returns what was heard, for whoever keeps it.
+    @discardableResult
+    func cancel() -> String {
+        guard let run else { return "" }
+        run.ending = true
+        self.run = nil
+        phase = .idle
+        run.pump?.cancel()
+        run.reader?.cancel()
+        closing = Task {
+            await run.source.stop()
+            await run.recognizer.cancel()
+        }
+        return words.text
+    }
+
+    /// Forgets a problem the user has seen.
+    func dismiss() {
+        if case .failed = phase { phase = .idle }
+    }
+
+    private func listen(_ run: Run) async {
+        do {
+            if let closing { await Self.within(.seconds(1)) { await closing.value } }
+            guard self.run === run, !run.ending else { return }
+            let heard = try await run.recognizer.start(language: parts.language(), hints: parts.hints())
+            guard self.run === run else { return await run.recognizer.cancel() }
+            guard !run.ending else { return }
+            run.reader = Task { await self.read(heard, run) }
+
+            let sound = try await run.source.start()
+            guard self.run === run, !run.ending else { return await run.source.stop() }
+
+            var isSilent = true
+            for try await samples in sound {
+                guard self.run === run else { return }
+                if phase == .starting { phase = .listening }
+                seconds += Double(samples.count) / 16_000
+                append(level: Self.level(of: samples))
+                await run.recognizer.feed(samples)
+                if isSilent, samples.contains(where: { $0 != 0 }) { isSilent = false }
+                if isSilent, seconds > parts.silenceBudget { throw ListeningProblem.silent }
+                if seconds > parts.longest, !run.ending { end(run, problem: nil) }
+            }
+            // The microphone closed and nobody asked for it.
+            if self.run === run, !run.ending { end(run, problem: .interrupted) }
+        } catch is CancellationError {
+        } catch {
+            fail(run, error)
+        }
+    }
+
+    private func read(_ heard: AsyncThrowingStream<HeardWords, any Error>, _ run: Run) async {
+        do {
+            for try await next in heard {
+                guard self.run === run else { return }
+                words = next
+                onWords?(next.text)
+            }
+        } catch is CancellationError {
+        } catch {
+            fail(run, error)
+        }
+    }
+
+    private func fail(_ run: Run, _ error: any Error) {
+        guard self.run === run, !run.ending else { return }
+        end(run, problem: error as? ListeningProblem ?? .failed(error.localizedDescription))
+    }
+
+    private func end(_ run: Run, problem: ListeningProblem?) {
+        run.ending = true
+        phase = .finishing
+        Task {
+            let budget = self.parts.finishBudget
+            await Self.within(budget) {
+                await run.source.stop()
+                await run.pump?.value
+            }
+            let last = await Self.within(budget) { try? await run.recognizer.finish() } ?? nil
+            guard self.run === run else { return }
+
+            // A recognizer that fails at the end still showed its words along the way.
+            let heard = last.flatMap { $0.isEmpty ? nil : $0 } ?? self.words.text
+            run.reader?.cancel()
+            guard !heard.isEmpty else {
+                self.run = nil
+                self.phase = problem.map(Phase.failed) ?? .idle
+                self.onFinish?(DictationResult(
+                    heard: "", text: "", mode: run.mode, seconds: self.seconds, problem: problem))
+                return
+            }
+            let text = await self.parts.clean(heard, run.mode)
+            guard self.run === run else { return }
+            self.run = nil
+            self.phase = .idle
+            self.onFinish?(DictationResult(
+                heard: heard, text: text, mode: run.mode, seconds: self.seconds, problem: problem))
+        }
+    }
+
+    /// The answer of `work`, or nothing once the budget is spent. A microphone or a recognizer that
+    /// hangs keeps hanging on its own, and the dictation goes on without it.
+    @discardableResult
+    static func within<T: Sendable>(
+        _ budget: Duration, _ work: @escaping @MainActor () async -> T
+    ) async -> T? {
+        let (answers, answer) = AsyncStream<T?>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        let worker = Task { answer.yield(await work()) }
+        let timer = Task {
+            try? await Task.sleep(for: budget)
+            answer.yield(nil)
+        }
+        defer {
+            worker.cancel()
+            timer.cancel()
+        }
+        for await first in answers { return first }
+        return nil
+    }
+
+    private func append(level: Float) {
+        levels.append(level)
+        if levels.count > Self.levelCount { levels.removeFirst(levels.count - Self.levelCount) }
+    }
+
+    /// Loudness on the scale the waveform draws. The same curve as the Mac's `Envelope`.
+    static func level(of samples: Samples) -> Float {
+        guard !samples.isEmpty else { return 0 }
+        let power = samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count)
+        return min(1, (power.squareRoot() * 3).squareRoot())
+    }
+}

@@ -1,0 +1,51 @@
+import Foundation
+
+/// Sound for the recognizer: mono, 16 kHz, -1...1.
+typealias Samples = [Float]
+
+/// A microphone. The keyboard, the app and the tests each have their own way to one.
+protocol AudioSource: AnyObject {
+    /// Opens the microphone. The stream ends after `stop`, once the last samples are delivered.
+    func start() async throws -> AsyncThrowingStream<Samples, any Error>
+    func stop() async
+}
+
+/// Words so far. `settled` no longer changes; `open` still may.
+struct HeardWords: Equatable, Sendable {
+    var settled = ""
+    var open = ""
+    var text: String { (settled + open).trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+/// Speech to text. One recognizer serves one dictation.
+protocol Recognizer: AnyObject {
+    func start(language: Locale, hints: [String]) async throws -> AsyncThrowingStream<HeardWords, any Error>
+    func feed(_ samples: Samples) async
+    /// No more sound will come. Returns every word heard.
+    func finish() async throws -> String
+    func cancel() async
+}
+
+/// Why a dictation could not start, or stopped by itself. The words shown to the user live in
+/// the keyboard and the app.
+enum ListeningProblem: Error, Equatable, Sendable {
+    case microphoneDenied
+    case fullAccessNeeded
+    /// This iOS does not let the keyboard listen. The app can.
+    case needsApp
+    /// The microphone is open and delivers nothing but zeros.
+    case silent
+    case interrupted
+    case languageUnavailable
+    case speechUnavailable
+    case failed(String)
+}
+
+struct DictationResult: Equatable, Sendable {
+    var heard: String
+    var text: String
+    var mode: String
+    var seconds: Double
+    /// Set when the dictation ended by itself. The words heard until then are in `text`.
+    var problem: ListeningProblem?
+}

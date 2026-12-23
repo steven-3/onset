@@ -20,6 +20,7 @@ Model inference runs outside the app. Two helper processes, `inflect-stt-worker`
 | `crates/inflect-platform` | OS services implementing hotkey capture, text insertion, permissions, front app lookup, secret storage | `inflect-core` |
 | `crates/inflect-engine` | Orchestrator that runs reducer effects, wires adapters, and persists settings, history, and vocabulary | `inflect-core` and all six adapters |
 | `crates/inflect-ffi` | UniFFI `staticlib` and `cdylib` bindings for Swift and Kotlin shells | `inflect-core`, `inflect-engine`, `inflect-update`, `uniffi` |
+| `crates/inflect-mobile` | UniFFI `staticlib` for the iPhone app and its keyboard: text rules, modes, setting labels and shared words. No engine, file, thread or socket | `inflect-core`, `inflect-text`, `uniffi` |
 | `crates/inflect-cli` | Headless `inflect` binary for transcription, model commands, and end-to-end benchmarks | `inflect-core`, `inflect-engine`, `clap` |
 
 ## Dependency rule
@@ -28,6 +29,7 @@ Model inference runs outside the app. Two helper processes, `inflect-stt-worker`
 2. Each adapter crate (`inflect-audio`, `inflect-stt`, `inflect-text`, `inflect-llm`, `inflect-models`, `inflect-platform`) depends only on `inflect-core`. Adapter crates never depend on each other.
 3. `inflect-engine` is the sole crate that composes all six adapters.
 4. `inflect-ffi` and `inflect-cli` depend on `inflect-engine` and `inflect-core`, never on individual adapters directly.
+5. `inflect-mobile` depends on `inflect-core` and `inflect-text` only. A keyboard extension gets little memory, and iOS does the work of the other adapters.
 
 ## Session state machine
 
@@ -305,6 +307,34 @@ The Windows app draws the `Settings` submenu of its tray menu from the same cata
 4. When setup ends and Onset still runs, turn the shortcut back on.
 
 `examples/update-check.rs` is the whole app with a throwaway key and a feed in a folder. Only the `test-updates` feature builds it, and nothing that ships enables that feature.
+
+## iPhone app
+
+In development. Nothing here has run on an iPhone. `docs/PARITY.md` says how far each part is, `apps/ios/DESIGN.md` is the spec and `apps/ios/README.md` says how to build it.
+
+The iPhone app is a second composition of the same rules, not a shell over `inflect-engine`. iOS owns the microphone, speech recognition, text fields and process lifetime, so that part is Swift. What Onset writes, and what it calls things, is the shared Rust.
+
+| Part | Where | What it does |
+| --- | --- | --- |
+| App `Onset` | `apps/ios/App` | History, Modes, Vocabulary, Settings, setup, and dictating in the app |
+| Keyboard `OnsetKeyboard` | `apps/ios/Keyboard` | The keys and the talk bar, in a process of its own that iOS starts and ends |
+| Widgets `OnsetWidgets` | `apps/ios/Widgets` | The Live Activity and the control that starts a dictation |
+| Shared Swift | `apps/ios/Shared` | Compiled into all three, and into a Mac test package (`apps/ios/Package.swift`) |
+| Text engine | `crates/inflect-mobile` | `TextEngine`, `modes`, `learn_correction`, `setting_labels`, `words` |
+
+**Text engine.** `scripts/build-ios-core.sh` (`make ios-core`) builds `libinflect_mobile.a` for the iPhone, the simulator and the Mac, generates `OnsetText.swift` and packs both into the local Swift package `apps/ios/OnsetText`. The output is ignored by git, so run it again after a change to `inflect-core`, `inflect-text` or `inflect-mobile`.
+
+**A dictation.** `DictationSession` opens an `AudioSource`, feeds a `Recognizer` and ends with the clean text. After the first word nothing that goes wrong drops words: a recognizer or a microphone that fails or hangs ends the dictation with the words heard so far. The recognizer is Apple's on-device one, whose language files iOS downloads and keeps. Onset has no speech model on the iPhone.
+
+**Where the sound comes from.** iOS refuses a keyboard's own audio input. The keyboard records through a hidden web view, with the Onset app as the fallback: it listens in the background and the keyboard shows its words. The risks are in `apps/ios/README.md`.
+
+**Words in the field.** `LiveField` writes the words while the user talks and swaps them for the clean text at the end. It deletes a character only when the character is visible before the cursor and this dictation wrote it. Otherwise it stops and deletes nothing.
+
+**Shared files.** The app and the keyboard share the App Group folder and its `UserDefaults`. They are two processes that iOS may suspend while they hold a lock, so there is none: History is one file per dictation, written complete or not at all, and only the app writes the vocabulary. This is not the desktop's `history.jsonl`. Without Full Access the keyboard can read the folder and cannot write to it.
+
+**Settings.** The descriptors in `settings_schema.rs` that name `Ios` are the desktop settings that do something on an iPhone. `SettingDescriptor::help_on` gives the line that says "this iPhone" where the desktop's says "this Mac". `IOS_SETTINGS` has the words of the settings only the iPhone has. Their values are not fields of `Settings`, which is the desktop's settings file, so `inflect config` and the desktop apps do not show them. `setting_labels` gives Swift both lists. `scripts/parity.py` fails when one of them is missing from `docs/parity.toml`.
+
+**Checks.** `make check-ios` checks the design tokens, runs the shared Swift tests on the Mac, compiles the app, the keyboard and the widgets for a device and for the simulator without signing, and compares each privacy manifest with the APIs its program links (`scripts/check-ios-privacy.py`). It launches nothing.
 
 ## Latency and resource budget
 

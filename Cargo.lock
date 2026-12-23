@@ -1199,6 +1199,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "inflect-mobile"
+version = "0.1.0"
+dependencies = [
+ "inflect-core",
+ "inflect-text",
+ "uniffi",
+]
+
+[[package]]
 name = "inflect-models"
 version = "0.1.0"
 dependencies = [
