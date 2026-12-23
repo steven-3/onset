@@ -319,4 +319,30 @@ struct NoteIsItsOwnTests {
         #expect(world.clipboard == "clean:on my way")
         #expect(kept().contains("clean:not lost") && texts.count == (isNote ? 1 : 0))
     }
+
+    @Test func withHistoryOffCancelledWordsOutliveTheClipboard() async throws {
+        world.savesHistory = false
+        model.settings.saveHistory = false
+        model.dictate()
+        await world.says("not lost", in: listener)
+        model.cancelDictation()
+        let toast = try #require(model.toast)
+        await pressShortcut("on my way")
+        toast.takeBack()
+        await until("kept") { listener.rescued.map(\.result.text) == ["clean:not lost"] }
+        await listener.finish()
+        #expect(world.clipboard == "clean:on my way" && world.history.all().isEmpty)
+        #expect(listener.rescued.map(\.result.text) == ["clean:not lost"])
+    }
+
+    /// A screen that was left open on a problem.
+    @Test func anothersWordsAreNotOnThisScreen() async {
+        model.dictate()
+        await world.says("mine", in: listener)
+        #expect(talk.words.text == "mine")
+        await listener.finish()
+        await pressShortcut("the shortcut's")
+        #expect(talk.words.text.isEmpty)
+        await listener.finish()
+    }
 }

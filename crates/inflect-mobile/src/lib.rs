@@ -453,6 +453,15 @@ mod tests {
                 "{mode}"
             );
             assert!(!accepts(said, "Was will morgen im Park machen?"), "{mode}");
+            let said = "Ich komme morgen nicht zum Treffen in Berlin";
+            assert!(
+                accepts(said, "Ich komme morgen nicht zum Treffen in Berlin."),
+                "{mode}"
+            );
+            assert!(
+                !accepts(said, "Ich komme morgen zum Treffen in Berlin."),
+                "{mode}"
+            );
         }
     }
 

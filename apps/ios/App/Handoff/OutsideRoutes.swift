@@ -11,7 +11,7 @@ final class OutsideRoutes {
         /// Text that iOS did not let the background copy.
         case text
         /// Words that iOS cut short, with History off.
-        case rescued(String)
+        case rescued(String, [UUID])
         /// One handoff after the other is the same screen.
         var id: Self { if case .handoff = self { .handoff(.handoff) } else { self } }
     }
@@ -81,7 +81,8 @@ final class OutsideRoutes {
             await listener.rescue?.value
             guard !listener.isActive else { return }
             if screen == nil, !listener.rescued.isEmpty {
-                screen = .rescued(listener.rescued.map(\.result.text).joined(separator: "\n\n"))
+                let words = listener.rescued
+                screen = .rescued(words.map(\.result.text).joined(separator: "\n\n"), words.map(\.id))
             }
             // The first words of the next dictation show sooner.
             await AppleRecognizer.prepare(language: preferences.language)
@@ -135,9 +136,12 @@ private struct OutsideScreens: ViewModifier {
                     CopiedTextView(
                         text: routes.listener.outcome?.result.text ?? "",
                         isCopied: routes.listener.outcome?.delivered == true) { routes.screen = nil }
-                case .rescued(let text):
-                    CopiedTextView(text: text, title: OutsideWords.stopped, onCopy: routes.listener.dropRescued) {
-                        routes.listener.dropRescued()
+                case .rescued(let text, let ids):
+                    CopiedTextView(
+                        text: text, title: OutsideWords.stopped,
+                        onCopy: { routes.listener.dropRescued(ids) }
+                    ) {
+                        routes.listener.dropRescued(ids)
                         routes.screen = nil
                     }
                 }

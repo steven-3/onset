@@ -441,12 +441,13 @@ final class Listener {
         offer(Outcome(id: last.id, purpose: last.purpose, result: end.result(mode: last.mode), delivered: false))
     }
 
-    private func offer(_ outcome: Outcome) {
+    /// Keeps words that are nowhere else until the user has seen them in Onset.
+    func offer(_ outcome: Outcome) {
         rescued = rescued.filter { $0.id != outcome.id } + [outcome]
     }
 
-    /// The user has read the rescued words, or copied them.
-    func dropRescued() { rescued = [] }
+    /// The user has read these rescued words, or copied them. More may have come since.
+    func dropRescued(_ seen: [UUID]) { rescued.removeAll { seen.contains($0.id) } }
 
     // MARK: The keyboard
 

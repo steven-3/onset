@@ -11,6 +11,8 @@ extension AppTalk {
         var clean: (_ heard: String, _ mode: String) async -> String
         /// Puts text on the clipboard. False when it did not get there.
         var copy: (String) -> Bool
+        /// Shows words that are kept nowhere else when Onset is next opened.
+        var offer: (Dictation) -> Void = { _ in }
         /// How often the open microphone is looked at.
         var tick: Duration = .milliseconds(250)
 
@@ -40,6 +42,12 @@ extension AppTalk.Parts {
                     .init(id: $0.id, isKept: $0.purpose != .note, delivered: $0.delivered,
                           isForKeyboard: $0.purpose.isForKeyboard)
                 }
-            }, clean: clean, copy: copy)
+            }, clean: clean, copy: copy,
+            offer: {
+                listener.offer(.init(
+                    id: $0.id, purpose: .app,
+                    result: DictationResult(heard: $0.heard, text: $0.text, mode: $0.mode, seconds: $0.seconds),
+                    delivered: false))
+            })
     }
 }

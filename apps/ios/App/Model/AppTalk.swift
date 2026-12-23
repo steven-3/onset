@@ -53,6 +53,8 @@ final class AppTalk {
     @ObservationIgnored private let settings: AppSettings
     /// The dictation this screen waits for. The session may run others.
     @ObservationIgnored private var mine: Mine?
+    /// The dictation this screen shows or showed last.
+    @ObservationIgnored private var shown: UUID?
     /// Where the next words go when the user dictates again on the screen of the last ones.
     @ObservationIgnored private var next: NotePiece?
     @ObservationIgnored private var watch: Task<Void, Never>?
@@ -85,7 +87,14 @@ final class AppTalk {
         watch?.cancel()
         rewriting?.cancel()
         (isOpen, outcome, problem) = (true, nil, nil)
-        (mine, self.next) = (dictation, next)
+        (mine, self.next, shown) = (dictation, next, dictation.id)
+    }
+
+    /// The live words of this screen's dictation. The session's may be another's by now, and a card
+    /// number meant for another app has no place here.
+    var words: HeardWords {
+        let words = session.words
+        return parts.running() == shown ? words : HeardWords()
     }
 
     /// The dictation of this screen is the one that runs.
@@ -124,7 +133,9 @@ final class AppTalk {
         var dictation = cancelled.dictation
         dictation.text = await written(dictation.heard)
         guard !session.isActive else {
-            _ = keep(dictation, in: cancelled.place)
+            let kept = keep(dictation, in: cancelled.place)
+            // Nothing has them but the clipboard, and the one that runs takes that when it ends.
+            if let kept, kept.note == nil, !settings.saveHistory { parts.offer(dictation) }
             return
         }
         (isOpen, problem) = (true, nil)

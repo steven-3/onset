@@ -216,7 +216,10 @@ struct ListenerTests {
         await app.finish()
         #expect(app.rescued.count == 2 && world.written.contains("nearly lost"))
 
-        app.dropRescued()
+        // Only what was on screen goes.
+        app.dropRescued([app.rescued[0].id])
+        #expect(app.rescued.map(\.result.text) == ["casual:and this"])
+        app.dropRescued(app.rescued.map(\.id))
         #expect(app.rescued.isEmpty)
         #expect(!world.written.contains("nearly lost") && !world.written.contains("and this"))
         world.killApp()
