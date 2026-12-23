@@ -193,7 +193,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         idleExit = Task { [weak self] in
             try? await Task.sleep(for: Self.panelLinger)
             guard let self, !Task.isCancelled, idle, let executable = Bundle.main.executableURL else { return }
-            do { try client.connection.perform(.restarting) } catch { return }
+            guard (try? client.connection.mayStartOver()) == true else { return }
             var options = ["--panels"] + (client.isDemo ? ["--demo"] : [])
             #if WALKTHROUGH
             if arguments.contains("--reopen") { options += ["--verify-demo", "--cold-menu"] }

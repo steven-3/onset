@@ -1222,6 +1222,60 @@ struct Behavior {
         print("PASS an update moves nothing while words wait, and gives up in plain words when they never land")
     }
 
+    /// Keeps the pipes of the check below open: a window process that loses its agent exits.
+    private static var agentPipes: [Pipe] = []
+
+    /// A click that reaches the window process as it is about to start over is answered by the old one.
+    private static func checkClickBeforeStartingOver() async throws {
+        let requests = Pipe(), messages = Pipe()
+        agentPipes = [requests, messages]
+        fflush(stdout)
+        let output = dup(STDOUT_FILENO)
+        dup2(requests.fileHandleForWriting.fileDescriptor, STDOUT_FILENO)
+        let connection = PanelConnection()
+        dup2(output, STDOUT_FILENO)
+        close(output)
+        dup2(messages.fileHandleForReading.fileDescriptor, STDIN_FILENO)
+        var opened = 0
+        connection.listen { message in if case .openWindow = message { opened += 1 } }
+
+        let writer = PipeWriter(messages.fileHandleForWriting)
+        let reader = requests.fileHandleForReading
+        nonisolated final class Lines: @unchecked Sendable {
+            private var buffer = Data()
+            func next(_ file: FileHandle) -> PanelRequest? {
+                while true {
+                    if let end = buffer.firstIndex(of: 10) {
+                        defer { buffer = Data(buffer[(end + 1)...]) }
+                        return try? JSONDecoder().decode(PanelRequest.self, from: buffer[..<end])
+                    }
+                    let data = file.availableData
+                    if data.isEmpty { return nil }
+                    buffer.append(data)
+                }
+            }
+        }
+        let lines = Lines()
+        func answer(clickFirst: Bool) {
+            DispatchQueue.global().async {
+                guard let request = lines.next(reader), case .restarting = request.operation else { return }
+                if clickFirst { writer.send(PanelMessage.openWindow) }
+                writer.send(PanelMessage.result(request.id, Data("true".utf8)))
+            }
+        }
+        answer(clickFirst: true)
+        let lostClick = try connection.mayStartOver()
+        precondition(!lostClick && opened == 0, "The window process started over with a click waiting")
+        let released = await Task.detached { lines.next(reader) }.value
+        guard case .ready = released?.operation else { throw EngineFailure(message: "The agent still holds its messages") }
+        for _ in 0..<50 where opened == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(opened == 1, "The click was lost")
+        answer(clickFirst: false)
+        let idle = try connection.mayStartOver()
+        precondition(idle, "The window process never starts over")
+        print("PASS a click just before the window process starts over is answered")
+    }
+
     /// The shortcut is off while the sheet that records one listens, and only then.
     private static func checkRecordingShortcut() {
         let engine = MockEngineClient(isDemo: false)
@@ -1378,6 +1432,7 @@ struct Behavior {
         try await checkUpdates()
         try await checkSettingsCoverage()
         checkRecordingShortcut()
+        try await checkClickBeforeStartingOver()
         try await checkHistory()
         try await checkLanguageModel()
         checkTranscript()
