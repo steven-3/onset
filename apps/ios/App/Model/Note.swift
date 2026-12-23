@@ -52,12 +52,12 @@ struct NoteDay: Identifiable, Equatable {
     let title: String
     let notes: [Note]
 
-    /// Newest day first.
+    /// Newest day first. An empty note is one the user is in, or has just left.
     static func group(
         _ notes: [Note], matching query: String = "", now: Date = Date(), calendar: Calendar = .current
     ) -> [NoteDay] {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let found = query.isEmpty ? notes : notes.filter { $0.text.localizedStandardContains(query) }
+        let found = notes.filter { !$0.isBlank && (query.isEmpty || $0.text.localizedStandardContains(query)) }
         return Dictionary(grouping: found) { calendar.startOfDay(for: $0.created) }
             .sorted { $0.key > $1.key }
             .map { NoteDay(id: $0.key, title: HistoryDay.title($0.key, now: now, calendar: calendar), notes: $0.value) }

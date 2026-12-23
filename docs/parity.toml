@@ -352,7 +352,7 @@ group = "ui"
 title = "Notes: talk, and the words stay as a note you can edit"
 mac = { status = "not-started", note = "", checked = "" }
 windows = { status = "not-started", note = "", checked = "" }
-ios = { status = "partial", note = "the Notes tab. Dictate in the app makes a note, saved while you talk, or adds to the open one and scrolls to the new words. What the Action Button or the keyboard dictates afterwards stays out of the note. Notes stay until you delete them, also with History off. Text only, on this iPhone only", checked = "Tests on the Mac: `NotesTests.swift`, `NoteIsItsOwnTests.swift`, `ListenerTests.swift`, with a made-up dictation. Looked at in the simulator with made-up words. No real microphone" }
+ios = { status = "partial", note = "the Notes tab. Dictate in the app makes a note, saved while you talk, and opens it at the end, or adds to the open one and scrolls to the new words. New note makes an empty one to type in. What the Action Button or the keyboard dictates afterwards stays out of the note. Notes stay until you delete them, also with History off. Text only, on this iPhone only", checked = "Tests on the Mac: `NotesTests.swift`, `NoteIsItsOwnTests.swift`, `ListenerTests.swift`, with a made-up dictation. Looked at in the simulator with made-up words. No real microphone" }
 
 [[features]]
 id = "settings-window"

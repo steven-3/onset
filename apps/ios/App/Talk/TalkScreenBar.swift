@@ -17,10 +17,10 @@ struct TalkScreenBar: View {
         // Until the width is known there is nothing to grow to.
         if !isGrown || width == 0 { return .button }
         if let problem = talk.problem { return .problem(problem) }
-        return talk.outcome == nil ? .recording : .button
+        return talk.result == nil ? .recording : .button
     }
     private var full: CGFloat { max(Tokens.Size.appBar, width) }
-    private var isResult: Bool { isGrown && talk.outcome != nil }
+    private var isResult: Bool { isGrown && talk.result != nil }
 
     var body: some View {
         let content = content
@@ -184,7 +184,7 @@ private struct ResultButtons: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if let outcome = model.talk.outcome {
+        if let outcome = model.talk.result {
             HStack(spacing: Tokens.Space.small) {
                 SpokenButton(isOn: Binding { outcome.showsOriginal } set: { _ in model.talk.toggleOriginal() })
                 ShareLink(item: outcome.shown) { Text("Share") }
