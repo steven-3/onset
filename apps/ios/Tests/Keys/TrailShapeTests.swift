@@ -27,6 +27,12 @@ import Testing
         #expect(path(at: 5, []) == nil)
     }
 
+    @Test func afterTheLiftItGoesSlower() {
+        #expect(TrailShape.clock(7, lifted: nil) == 7 && TrailShape.clock(7, lifted: 8) == 7)
+        #expect(path(at: TrailShape.clock(5.9, lifted: 5.4)) != nil)
+        #expect(path(at: TrailShape.clock(6.01, lifted: 5.4)) == nil)
+    }
+
     /// Over itself it is no darker and has no holes.
     @Test func aCornerIsFilledOnce() throws {
         let back = line + line.reversed().enumerated().map { SwipePoint(x: $0.element.x, y: 104, time: line.last!.time + Double($0.offset) * 0.002) }

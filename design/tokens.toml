@@ -304,6 +304,7 @@ glance_line = 22.0      # two lines of words on the Lock Screen
 
 [ios_duration_ms]
 trail = 360             # so long after the finger the line behind it has shrunk to nothing
+trail_leave = 600       # and so long after the lift the rest of it, which goes slower
 grow = 300              # a change of size: the button that becomes the bar, the keyboard
 undo = 8000
 hold_threshold = 250

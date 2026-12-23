@@ -188,6 +188,7 @@ nonisolated enum Tokens {
         static let processingDelay: Double = 0.15
         static let confirmation: Double = 0.9
         static let trail: Double = 0.36
+        static let trailLeave: Double = 0.6
         static let grow: Double = 0.3
         static let undo: Double = 8
         static let holdThreshold: Double = 0.25

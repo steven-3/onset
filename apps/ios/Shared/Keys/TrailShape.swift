@@ -9,6 +9,12 @@ nonisolated enum TrailShape {
         Tokens.Size.trail * CGFloat(max(0, 1 - max(0, age) / Tokens.Seconds.trail))
     }
 
+    /// The time to draw for. Without a finger the clock of the line goes slower.
+    static func clock(_ now: TimeInterval, lifted: TimeInterval?) -> TimeInterval {
+        guard let lifted, now > lifted else { return now }
+        return lifted + (now - lifted) * Tokens.Seconds.trail / Tokens.Seconds.trailLeave
+    }
+
     /// Nil when every point is too old. `place` turns a point of the path into one of the view.
     static func path(_ points: [SwipePoint], at now: TimeInterval, place: (SwipePoint) -> CGPoint) -> CGPath? {
         let path = CGMutablePath()

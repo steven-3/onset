@@ -6,6 +6,7 @@ final class SwipeTrail: UIView {
 
     private var points: [SwipePoint] = []
     private var layout: KeyLayout?
+    private var lifted: TimeInterval?
     private var link: CADisplayLink?
 
     override static var layerClass: AnyClass { CAShapeLayer.self }
@@ -23,6 +24,7 @@ final class SwipeTrail: UIView {
 
     func show(_ path: [SwipePoint], in layout: KeyLayout) {
         points = path
+        lifted = nil
         self.layout = layout
         draw(at: ProcessInfo.processInfo.systemUptime)
         guard link == nil, shape.path != nil else { return }
@@ -30,6 +32,9 @@ final class SwipeTrail: UIView {
         link.add(to: .main, forMode: .common)
         self.link = link
     }
+
+    /// The rest runs out by itself.
+    func lift() { lifted = points.last?.time }
 
     override func willMove(toWindow window: UIWindow?) {
         super.willMove(toWindow: window)
@@ -41,7 +46,7 @@ final class SwipeTrail: UIView {
 
     private func draw(at now: TimeInterval) {
         shape.path = layout.flatMap { layout in
-            TrailShape.path(points, at: now) { layout.viewPoint(CGPoint(x: $0.x, y: $0.y)) }
+            TrailShape.path(points, at: TrailShape.clock(now, lifted: lifted)) { layout.viewPoint(CGPoint(x: $0.x, y: $0.y)) }
         }
         // Gone after the lift, or while the finger rests. The next place it goes to starts it again.
         if shape.path == nil { stop() }

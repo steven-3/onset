@@ -127,7 +127,7 @@ final class KeySurface: UIView {
     /// Draws only what a touch changed. `again` when the keys below it did.
     private func drawLook(again: Bool = false) {
         let look = shownLook
-        if look.isSwiping { trail.show(touches.path, in: layout) }
+        if look.isSwiping { trail.show(touches.path, in: layout) } else if drawn.isSwiping { trail.lift() }
         guard again || look != drawn else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
