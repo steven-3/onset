@@ -123,9 +123,10 @@ struct GlanceDetail: View {
         } else {
             switch glance.stage {
             case .starting, .listening:
-                VStack(spacing: Tokens.Space.inset) {
+                VStack(spacing: Tokens.Space.small) {
                     GlanceWords(words: glance.words)
-                    GlanceButtons()
+                    // The Island’s round corners would cut wider buttons.
+                    GlanceButtons().padding(.horizontal, Tokens.Space.small)
                 }
             case .finishing: GlanceWords(words: glance.words)
             case .copied: line(OutsideWords.howToPaste)
