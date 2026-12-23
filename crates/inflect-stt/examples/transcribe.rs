@@ -185,6 +185,7 @@ fn run() -> Result<(), String> {
         language: args.language.clone(),
         hints: args.hints.clone(),
         word_timings: args.word_timings,
+        without_slips: false,
         live_preview: false,
     };
 

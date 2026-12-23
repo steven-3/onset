@@ -236,6 +236,7 @@ fn cmd_latency(args: &[String]) -> Result<(), String> {
         language,
         hints,
         word_timings: false,
+        without_slips: false,
         live_preview: false,
     };
 
@@ -332,6 +333,7 @@ fn cmd_lifecycle(args: &[String]) -> Result<(), String> {
         language: Some("en".to_owned()),
         hints: Vec::new(),
         word_timings: false,
+        without_slips: false,
         live_preview: false,
     };
 
@@ -451,6 +453,7 @@ fn cmd_batch(args: &[String]) -> Result<(), String> {
         language,
         hints,
         word_timings: false,
+        without_slips: false,
         live_preview: false,
     };
     let mut engine = TranscribeCppEngine::new();

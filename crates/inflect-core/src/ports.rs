@@ -42,6 +42,10 @@ pub struct SttOptions {
     pub language: Option<String>,
     pub hints: Vec<String>,
     pub word_timings: bool,
+    /// Leave out fillers, repeated words and false starts, where the recognizer can. It hears the
+    /// voice, so it tells a slip from a word that was meant better than rules that read the text.
+    #[serde(default)]
+    pub without_slips: bool,
     /// Decode display-only previews of continuing speech for `LiveText::shown`. They take
     /// recognizer time, and a release waits for one in flight, so the engine asks only when
     /// the user turned live words on and its observer shows them. Pause decodes and

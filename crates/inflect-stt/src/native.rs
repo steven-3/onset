@@ -21,6 +21,7 @@ use transcribe_cpp::sys::TRANSCRIBE_EXT_KIND_PARAKEET_BUFFERED_STREAM;
 use transcribe_cpp::{
     Backend, CancelToken, ExtSlot, Feature, Model, ModelOptions, ParakeetBufferedStreamOptions,
     RunOptions, Session, SessionOptions, StreamExtension, StreamOptions, TimestampKind,
+    TranscriptStyle,
 };
 
 mod stream;
@@ -132,6 +133,7 @@ struct ModelProfile {
     supports_vocabulary: bool,
     supports_context_prompt: bool,
     supports_parakeet_buffered: bool,
+    supports_transcript_style: bool,
     is_whisper: bool,
 }
 
@@ -385,6 +387,7 @@ impl SttEngine for NativeSttEngine {
 
         let supports_vocabulary = model.supports(Feature::Vocabulary);
         let supports_context_prompt = model.supports(Feature::ContextPrompt);
+        let supports_transcript_style = model.supports(Feature::TranscriptStyle);
         let supports_parakeet_buffered = model.accepts_ext(
             ExtSlot::Stream,
             TRANSCRIBE_EXT_KIND_PARAKEET_BUFFERED_STREAM,
@@ -418,6 +421,7 @@ impl SttEngine for NativeSttEngine {
                 supports_vocabulary,
                 supports_context_prompt,
                 supports_parakeet_buffered,
+                supports_transcript_style,
                 is_whisper,
             },
             active_cancel: None,
@@ -650,6 +654,11 @@ fn build_run_options(
             context_prompt
         } else {
             None
+        },
+        transcript_style: if opts.without_slips && profile.supports_transcript_style {
+            TranscriptStyle::Clean
+        } else {
+            TranscriptStyle::Default
         },
         ..Default::default()
     }

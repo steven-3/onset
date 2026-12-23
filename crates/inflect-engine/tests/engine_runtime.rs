@@ -5731,6 +5731,43 @@ fn streams_ask_for_previews_only_when_the_user_turned_live_words_on_and_the_bar_
     );
 }
 
+/// The recognizer leaves out slips of the tongue itself, except in Raw, which writes what was said.
+#[test]
+fn only_raw_asks_the_recognizer_for_every_slip() {
+    let rig = Rig::new("without-slips", "hello world");
+    for (mode, without_slips) in [("clean", true), ("casual", true), ("raw", false)] {
+        let mut settings = rig.engine.settings();
+        settings.mode = ModeId::new(mode);
+        settings.app_styles.enabled = false;
+        rig.engine.update_settings(settings).unwrap();
+        let (seen, finished) = {
+            let events = rig.observer.events.lock().unwrap();
+            let done = |e: &&ObservedEvent| matches!(e, ObservedEvent::Finished(_));
+            (
+                rig.stt.seen_opts.lock().unwrap().len(),
+                events.iter().filter(done).count(),
+            )
+        };
+        let down = now_ms();
+        rig.audio.push_chunk(speech_samples(3_200));
+        rig.hotkey.emit(HotkeyEventKind::Down, down);
+        std::thread::sleep(Duration::from_millis(150));
+        rig.hotkey.emit(HotkeyEventKind::Up, down + 600);
+        assert!(rig.observer.wait_for(Duration::from_secs(2), |events| {
+            let done = |e: &&ObservedEvent| matches!(e, ObservedEvent::Finished(_));
+            events.iter().filter(done).count() > finished
+        }));
+        let opts = rig.stt.seen_opts.lock().unwrap();
+        assert!(opts.len() > seen);
+        assert!(
+            opts[seen..]
+                .iter()
+                .all(|o| o.without_slips == without_slips),
+            "{mode}: {opts:?}"
+        );
+    }
+}
+
 #[test]
 fn wav_audio_source_completes_session_at_eof_without_mic_permission() {
     let paths = temp_paths("wav-eof");

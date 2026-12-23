@@ -155,6 +155,7 @@ fn all_requests_and_responses_round_trip() {
         language: Some("en".to_owned()),
         hints: vec!["NoteSector".to_owned(), "Inflect".to_owned()],
         word_timings: true,
+        without_slips: true,
         live_preview: true,
     };
     let samples = vec![0.25f32, -0.5, 0.75, 0.0];
