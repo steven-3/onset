@@ -225,7 +225,7 @@ group = "delivery"
 title = "Paste at the cursor"
 mac = { status = "done", note = "", checked = "unchecked. The focus check keeps focus in another app; it does not paste" }
 windows = { status = "partial", note = "pastes into test windows under Wine", checked = "Wine steps 6a and 6c. No real app yet" }
-ios = { status = "partial", note = "the keyboard writes into the text field, without the clipboard. It deletes only what it wrote. When the text around it changed, it says \"Your words are safe\" and waits for a tap on Insert", checked = "Tests on the Mac: `LiveFieldTests.swift`, `BarWordsSafeTests.swift`, with a string in place of a field" }
+ios = { status = "partial", note = "the keyboard writes into the text field, without the clipboard. It deletes only what it wrote. When the text around it changed, it says \"Your words are safe\" and waits for a tap on Insert. Words from the Onset app that are more than a minute old, also those of an app iOS ended, are never inserted", checked = "Tests on the Mac: `LiveFieldTests.swift`, `BarWordsSafeTests.swift`, `RemoteSessionTests.swift`, with a string in place of a field" }
 
 [[features]]
 id = "space-between-dictations"

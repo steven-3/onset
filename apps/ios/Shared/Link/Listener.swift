@@ -367,13 +367,15 @@ final class Listener {
         let heard = left.words.text
         // A note was saved as it was spoken.
         guard !heard.isEmpty, left.purpose != .note else { return link.show(nil) }
+        // Later the user may be in another chat.
+        let isForKeyboard = left.purpose.isForKeyboard && link.leftoverAge < parts.timing.resultFresh
         Task {
             let result = DictationResult(
                 heard: heard, text: await parts.speech.clean(heard, left.mode), mode: left.mode,
                 seconds: 0, problem: .interrupted)
             keeper.keep(Outcome(id: left.id, purpose: left.purpose, result: result, delivered: false))
             guard run == nil else { return }
-            if left.purpose.isForKeyboard { hand(result, of: Run(shared: left)) } else { link.show(nil) }
+            if isForKeyboard { hand(result, of: Run(shared: left)) } else { link.show(nil) }
         }
     }
 

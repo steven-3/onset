@@ -139,6 +139,23 @@ struct RemoteSessionTests {
         await until("offered") { results.all.map(\.text) == ["casual:remember this"] }
     }
 
+    @Test func wordsOfAnAppThatDiedLongAgoAreNotTypedIntoWhateverIsOpenNow() async {
+        (world.timing.deadAfter, world.timing.resultFresh) = (0.1, 0.2)
+        world.launchApp().start(.handoff, mode: "casual")
+        await world.says("old news", in: world.app!)
+        await until("written") { world.written.contains("old news") }
+        world.killApp()
+        try? await Task.sleep(for: .milliseconds(300))
+
+        world.launchApp()
+        let keyboard = world.keyboard()
+        let results = collect(keyboard)
+        await until("kept") { world.history.all().map(\.heard) == ["old news"] }
+        await until("cleared") { !world.written.contains("old news") }
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(results.all.isEmpty && !keyboard.isActive)
+    }
+
     @Test func aKilledKeyboardLeavesNoOpenDictationAndLosesNoWords() async throws {
         let app = try await readyApp()
         var keyboard: RemoteSession? = world.keyboard()

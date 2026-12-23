@@ -6,6 +6,8 @@ final class AppLink {
     /// A dictation an earlier app process was in the middle of, or had finished for a keyboard that
     /// did not take it yet.
     private(set) var leftover: SharedDictation?
+    /// Seconds since that process last showed that it lives.
+    let leftoverAge: Double
     var onRequest: ((KeyboardRequest) -> Void)?
 
     private let folder: LinkFolder
@@ -23,6 +25,7 @@ final class AppLink {
         let launch = UUID()
         pulse = Pulse(folder: folder, file: .appPulse, launch: launch)
         note = AppNote(launch: launch)
+        leftoverAge = folder.read(Beat.self, from: .appPulse).map { LinkClock.age(of: $0.at) } ?? .infinity
 
         // Whatever was asked before this process began was meant for another one.
         let earlier = folder.read(KeyboardNote.self, from: .keyboard)?.requests ?? []
