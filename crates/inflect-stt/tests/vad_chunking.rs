@@ -264,16 +264,16 @@ fn speech_end_tracker_does_not_wait_for_a_breath_after_the_last_word() {
     let mut tracker = SpeechEndTracker::new();
     tracker.push(&hiss(300, 0.000_1));
     tracker.push(&tone(1_000, 0.1));
-    assert!(tracker.push(&hiss(170, 0.001)));
+    assert!(tracker.push(&hiss(70, 0.001)));
     let end = tracker.speech_end().unwrap();
-    assert!(end.abs_diff(ms_to_samples(1_450)) <= ms_to_samples(10));
+    assert!(end.abs_diff(ms_to_samples(1_350)) <= ms_to_samples(10));
     assert!(
         !tracker.push(&hiss(200, 0.001)),
         "a decode would start again"
     );
-    assert_eq!(tracker.quiet_samples(), Some(ms_to_samples(1_670) - end));
+    assert_eq!(tracker.quiet_samples(), Some(ms_to_samples(1_570) - end));
     // So long can be whispered words.
-    assert!(tracker.push(&hiss(80, 0.001)));
+    assert!(tracker.push(&hiss(180, 0.001)));
     assert_eq!(tracker.speech_end(), Some(ms_to_samples(1_750)));
 }
 

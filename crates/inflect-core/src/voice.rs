@@ -40,7 +40,8 @@ const RECENT_FRAMES: usize = 100;
 /// unless vocal cords sound in it.
 const CLEARLY: f32 = 0.031_6;
 /// Doubtful sound this long after somebody clearly talked still belongs to the last word.
-const DOUBTFUL_FRAMES: usize = 15;
+/// More than 50 ms saved no word, and a decode waits for it.
+const DOUBTFUL_FRAMES: usize = 5;
 /// Doubtful sound that goes on this long can be whispered words. All of it counts.
 const WHISPERED_FRAMES: usize = 40;
 /// Rumble below the voice says nothing about speech and hides soft consonants.
@@ -490,7 +491,7 @@ mod tests {
         );
         assert!(near(voice.since_talk().unwrap(), 350), "{voice:?}");
         let words_end = voice.words_end().unwrap();
-        assert!(near(words_end, said + 150), "{}", words_end / MS);
+        assert!(near(words_end, said + 50), "{}", words_end / MS);
     }
 
     #[test]
