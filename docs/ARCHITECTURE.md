@@ -336,6 +336,10 @@ The iPhone app is a second composition of the same rules, not a shell over `infl
 
 **A dictation.** `DictationSession` opens an `AudioSource`, feeds a `Recognizer` and ends with the clean text. After the first word nothing that goes wrong drops words: a recognizer or a microphone that fails or hangs ends the dictation with the words heard so far. The recognizer is Apple's on-device one, whose language files iOS downloads and keeps. Onset has no speech model on the iPhone.
 
+**Quiet speech.** Apple's recognizer hears a dictation that is quiet all along, but drops a part that is about 25 dB quieter than the part before it, such as the end of a sentence. So `Leveler` lifts quiet speech to the loudness of the rest before the recognizer gets it. It lifts at most 20 dB over the loudest speech so far, changes nothing while nobody talks, and leaves a room without a voice as it is. The waveform shows the loudness as it was. The price is that a voice in the background which was too quiet before may now be written.
+
+**Stop in the middle of a word.** Of a word that is cut 200 ms short the recognizer often makes nothing. So `DictationSession` keeps the microphone open after Stop while the user is still talking, until a tenth of a second without a voice, and for 300 ms at most (`Parts.tail`). Whoever has stopped talking waits for nothing. In the app the sound that is on its way at Stop comes on top (`Listener.Limits.tail`), as before.
+
 **Where the sound comes from.** iOS refuses a keyboard's own audio input. The keyboard records through a hidden web view, with the Onset app as the fallback: it listens in the background and the keyboard shows its words. The risks are in `apps/ios/README.md`.
 
 **Words in the field.** `LiveField` writes the words while the user talks and swaps them for the clean text at the end. It deletes a character only when the character is visible before the cursor and this dictation wrote it. Otherwise it stops and deletes nothing.
