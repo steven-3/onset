@@ -67,9 +67,9 @@ struct SpeechStep: View {
                 .padding(.trailing, Tokens.Space.unit)
                 CardDivider()
                 Status(state: speech.state, name: name)
+                    .padding(.vertical, Tokens.Space.small)
                     .frame(maxWidth: .infinity, minHeight: Tokens.Size.setupRow, alignment: .leading)
                     .padding(.horizontal, Tokens.Space.row)
-                    .padding(.vertical, Tokens.Space.small)
             }
             .font(.words)
             .foregroundStyle(Palette.text)

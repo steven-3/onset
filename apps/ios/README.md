@@ -88,3 +88,7 @@ iOS puts two things a dictation keyboard needs behind one switch, Allow Full Acc
 The same switch would also let a keyboard use the internet. iOS warns about that in its own words, and it cannot tell you what a keyboard does with it. The Onset keyboard sends nothing. [PRIVACY.md](PRIVACY.md) says what is kept and where, and the source is here to check.
 
 Without Full Access the keys work and Dictate explains what is missing.
+
+## Code and data by others
+
+[THIRD_PARTY.md](THIRD_PARTY.md) names them, and the app shows that page under About Onset. Rules for adding to it: MIT, Apache-2.0, BSD, CC-BY or public domain only, never GPL or AGPL. Say what it is, where it came from, which version, which licence, and what we changed. Copy the notice the licence asks for.

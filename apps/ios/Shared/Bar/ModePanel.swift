@@ -15,7 +15,7 @@ struct ModePanel: View {
         let cells = ModeList.all.map(Cell.mode) + (model.lastText.map { [.insertLast($0)] } ?? [])
         // Compact in landscape has room for one row.
         let isOneRow = metrics.isLandscape && metrics.size == .compact
-        let across = isOneRow ? 6 : 3
+        let across = isOneRow ? cells.count : 3
         let gap = metrics.tileGap
 
         VStack(spacing: gap) {
@@ -36,12 +36,12 @@ struct ModePanel: View {
         switch cell {
         case .mode(let mode):
             ModeCell(
-                title: mode.name, example: showsExample ? mode.example : nil,
+                title: mode.name, isLow: metrics.isLandscape, example: showsExample ? mode.example : nil,
                 symbol: mode.id == model.mode ? "checkmark" : nil, isChosen: mode.id == model.mode
             ) { model.handle(.modeChosen(mode.id)) }
         case .insertLast(let text):
             ModeCell(
-                title: BarCopy.insertLast, example: showsExample ? text : nil,
+                title: BarCopy.insertLast, isLow: metrics.isLandscape, example: showsExample ? text : nil,
                 symbol: showsExample ? nil : "clock", isChosen: false
             ) { model.handle(.insertLastTapped) }
         }
@@ -50,6 +50,8 @@ struct ModePanel: View {
 
 private struct ModeCell: View {
     let title: String
+    /// On its side the phone has just enough room for two lines of the example.
+    let isLow: Bool
     let example: String?
     let symbol: String?
     let isChosen: Bool
@@ -57,10 +59,11 @@ private struct ModeCell: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: Tokens.Space.unit) {
-                HStack(spacing: Tokens.Space.tight) {
+            VStack(alignment: .leading, spacing: isLow ? Tokens.Space.optical : Tokens.Space.unit) {
+                HStack(spacing: example == nil ? Tokens.Space.tight : Tokens.Space.optical) {
                     if example == nil { sign }
-                    Text(title).font(.system(size: Tokens.Size.barText, weight: .medium))
+                    Text(title)
+                        .font(.system(size: isLow ? Tokens.Size.barTextLandscape : Tokens.Size.barTextFull, weight: .medium))
                         .lineLimit(1).minimumScaleFactor(0.8)
                     if example != nil {
                         Spacer(minLength: 0)
@@ -73,7 +76,7 @@ private struct ModeCell: View {
                         .lineLimit(4).multilineTextAlignment(.leading)
                 }
             }
-            .padding(.horizontal, Tokens.Space.small).padding(.vertical, example == nil ? 0 : Tokens.Space.small)
+            .padding(.horizontal, Tokens.Space.small).padding(.vertical, example == nil ? 0 : isLow ? Tokens.Space.unit : Tokens.Space.small)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: example == nil ? .center : .topLeading)
             .background(isChosen ? Palette.keyPressed : Palette.key, in: .rect(cornerRadius: Tokens.Size.keyRadius))
             .contentShape(Rectangle())

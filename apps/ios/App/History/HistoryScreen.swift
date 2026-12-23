@@ -48,7 +48,7 @@ struct HistoryScreen: View {
             EmptyPage(symbol: "clock", title: "No dictations yet", message: said.historyEmpty)
         } else {
             EmptyPage(symbol: "clock", title: said.historyOff, message: "Onset won’t save new dictations.") {
-                Button("Turn on History") { model.settings.saveHistory = true }.buttonStyle(.mainInRow)
+                Button("Turn on History") { model.settings.saveHistory = true }.buttonStyle(.inRow)
             }
         }
     }

@@ -25,7 +25,7 @@ struct DictationRow: View {
             } else {
                 words.accessibilityElement(children: .combine)
             }
-            if isOpen { buttons.transition(.opacity) }
+            if isOpen { buttons.buttonStyle(.inRow).transition(.opacity) }
         }
         .padding(.vertical, Tokens.Space.optical)
     }
@@ -69,9 +69,9 @@ struct DictationRow: View {
     }
 
     @ViewBuilder private var actions: some View {
-        CopyTextButton(text: text).buttonStyle(.mainInRow)
-        Button(said.fixWord, action: fix).buttonStyle(.inRow)
-        SpokenButton(isOn: $showsSpoken).buttonStyle(.inRow)
+        CopyTextButton(text: text)
+        Button(said.fixWord, action: fix)
+        SpokenButton(isOn: $showsSpoken)
     }
 }
 

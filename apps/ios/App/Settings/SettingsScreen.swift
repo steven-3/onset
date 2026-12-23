@@ -8,7 +8,7 @@ extension SettingsPage {
         case .microphone: MicrophoneSettings()
         case .speech: SpeechSettings()
         case .about: AboutScreen()
-        case .licences: LicencesScreen()
+        case .licenses: LicensesScreen()
         }
     }
 }

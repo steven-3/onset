@@ -17,7 +17,7 @@ struct HandoffScene: Equatable {
         case .listening:
             self.init(OutsideWords.handoffListening, OutsideWords.handoffListeningLine, .bar, leadsBack: true)
         case .finishing:
-            self.init(OutsideWords.rewriting, "", .none)
+            self.init(said.rewriting, "", .none)
         case .failed(let problem):
             self.init(problem)
         case .idle:

@@ -33,7 +33,7 @@ struct VocabularyScreen: View {
                 symbol: "character.book.closed", title: "Add your first word",
                 message: "Add a name or phrase, then enter the ways Onset hears it. You can also fix a word in History."
             ) {
-                Button("Add a word", systemImage: "plus") { model.editWord() }.buttonStyle(.mainInRow)
+                Button("Add a word", systemImage: "plus") { model.editWord() }.buttonStyle(.inRow)
             }
             .toastBar()
         } else {

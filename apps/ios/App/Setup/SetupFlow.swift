@@ -50,6 +50,7 @@ struct SetupFlow: View {
         }
         .frame(minHeight: Tokens.Size.touch)
         .padding(.horizontal, Tokens.Space.row)
+        .clearsTopEdge()
     }
 
     private var segments: some View {
@@ -108,11 +109,12 @@ struct SetupPage<Content: View>: View {
         VStack(spacing: Tokens.Space.unit) {
             Button(action: action) { Text(button).contentTransition(.opacity) }
                 .buttonStyle(.main)
-            Button(second?.title ?? "") { second?.action() }
-                .buttonStyle(.quiet)
-                .opacity(second == nil ? 0 : 1)
-                .disabled(second == nil)
-                .accessibilityHidden(second == nil)
+            if let second {
+                Button(second.title, action: second.action).buttonStyle(.quiet).transition(.opacity)
+            } else {
+                // The main button stands in the same place on every step.
+                Color.clear.frame(height: Tokens.Size.touch)
+            }
         }
     }
 }

@@ -102,9 +102,9 @@ struct GlanceStatus: View {
             case .listening:
                 GlanceTime(since: glance.since)
             case .copied:
-                Text(OutsideWords.copied).font(.button).foregroundStyle(Palette.barText)
+                Text(words().copied).font(.button).foregroundStyle(Palette.barText)
             case .copyFailed:
-                Text(OutsideWords.copy).font(.button).foregroundStyle(Palette.barText)
+                Text(words().copy).font(.button).foregroundStyle(Palette.barText)
             case .nothingHeard, .failed:
                 Image(systemName: "mic.slash").font(.button).foregroundStyle(Palette.barWarning)
             }
@@ -123,9 +123,10 @@ struct GlanceDetail: View {
         } else {
             switch glance.stage {
             case .starting, .listening:
-                VStack(spacing: Tokens.Space.inset) {
+                VStack(spacing: Tokens.Space.small) {
                     GlanceWords(words: glance.words)
-                    GlanceButtons()
+                    // The Island’s round corners would cut wider buttons.
+                    GlanceButtons().padding(.horizontal, Tokens.Space.small)
                 }
             case .finishing: GlanceWords(words: glance.words)
             case .copied: line(OutsideWords.howToPaste)

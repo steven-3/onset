@@ -12,7 +12,7 @@ struct AboutScreen: View {
         CardList {
             Section {
                 LabeledContent("Version") { Text(version).foregroundStyle(Palette.muted) }
-                NavigationLink("Licences", value: SettingsPage.licences)
+                NavigationLink("Licenses", value: SettingsPage.licenses)
             }
             Section {
                 Text("Your speech becomes text on this iPhone. Onset has no account, no ads and no tracking, and never sends what you say or type.")
@@ -27,31 +27,5 @@ struct AboutScreen: View {
             }
         }
         .navigationTitle("About Onset")
-    }
-}
-
-/// Onset’s own licence, and the notices of what it is built with.
-struct LicencesScreen: View {
-    @State private var notices = "Onset is open source, under the MIT licence."
-
-    var body: some View {
-        ScrollView {
-            Text(notices)
-                .font(.help)
-                .foregroundStyle(Palette.text)
-                .textSelection(.enabled)
-                .frame(maxWidth: Tokens.Size.readableWidth, alignment: .leading)
-                .padding(Tokens.Space.menu)
-                .frame(maxWidth: .infinity)
-        }
-        .background(Palette.canvas)
-        .navigationTitle("Licences")
-        .navigationBarTitleDisplayMode(.inline)
-        .task {
-            let files = ["LICENSE", "THIRD_PARTY.md"]
-                .compactMap { Bundle.main.url(forResource: $0, withExtension: nil) }
-                .compactMap { try? String(contentsOf: $0, encoding: .utf8) }
-            if !files.isEmpty { notices = files.joined(separator: "\n\n") }
-        }
     }
 }

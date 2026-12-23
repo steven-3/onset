@@ -290,7 +290,7 @@ final class KeyboardController: UIInputViewController {
     private func lookSoon() {
         guard look == nil else { return }
         look = Task { [weak self] in
-            repeat { try? await Task.sleep(for: .milliseconds(100)) } while self?.bar.isBusy == true
+            try? await Task.sleep(for: .milliseconds(100))
             self?.look = nil
             self?.typing.fieldChanged()
         }

@@ -162,7 +162,7 @@ private struct NoticeContent: View {
             : AnyLayout(HStackLayout(spacing: Tokens.Space.gap))
         layout {
             HStack(spacing: Tokens.Space.gap) {
-                Image(systemName: notice.symbol).font(.title3).foregroundStyle(Palette.barMuted)
+                Image(systemName: notice.symbol).font(.title3).foregroundStyle(Palette.barWarning)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: Tokens.Space.optical) {
                     Text(notice.title).font(.button).foregroundStyle(Palette.barText)
@@ -201,6 +201,8 @@ private struct ResultButtonStyle: ButtonStyle {
             .font(.button)
             .foregroundStyle(Palette.text)
             .multilineTextAlignment(.center)
+            // On its side iOS rounds the width down and would cut the last word.
+            .minimumScaleFactor(0.9)
             .padding(.horizontal, Tokens.Space.small)
             .frame(maxWidth: .infinity)
             .frame(height: Tokens.Size.appBar)

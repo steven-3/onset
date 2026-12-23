@@ -81,6 +81,20 @@ struct Footnote: View {
     var body: some View { Text(text).font(.help).foregroundStyle(Palette.muted) }
 }
 
+extension View {
+    /// Room above what stands at the top of a screen without a navigation bar. On its side a phone
+    /// has no safe area there.
+    func clearsTopEdge() -> some View { modifier(TopEdge()) }
+}
+
+private struct TopEdge: ViewModifier {
+    @Environment(\.verticalSizeClass) private var height
+
+    func body(content: Content) -> some View {
+        content.padding(.top, height == .compact ? Tokens.Space.small : 0)
+    }
+}
+
 /// What a page says while it has nothing to show, and at most one button.
 struct EmptyPage<Action: View>: View {
     let symbol: String
