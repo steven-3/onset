@@ -1,4 +1,6 @@
-use inflect_core::{ComputerMemory, MemoryPressure};
+use inflect_core::ComputerMemory;
+#[cfg(target_os = "macos")]
+use inflect_core::MemoryPressure;
 
 /// This computer's memory. Only the Mac reports it so far. Elsewhere models leave memory after
 /// some idle minutes, as they always did.
