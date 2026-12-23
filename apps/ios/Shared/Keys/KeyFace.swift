@@ -9,6 +9,8 @@ struct KeyFace: Hashable {
         case symbol(String)
         /// “#+=”, which no font has like this: bars.
         case marks
+        /// The laughing face of the emoji key, which SF Symbols has for Apple alone.
+        case grin
         case nothing
     }
 
@@ -51,12 +53,13 @@ struct KeyFace: Hashable {
             plate = .letter
             // Apple centres the letters on keys at whole points, and only then moves the keys to pixels.
             nudge = key.frame.minX.rounded() - key.frame.minX
+            // The full stop beside space, in fields for addresses, is a letter among letters.
+            if text == ".", key.frame.width < 45, !isLandscape { (size, baseline) = (23, 26.4) }
         case .space:
             break
         case .returnKey:
             content = .symbol(returnKey.symbol)
-            // From the middle of Apple’s last row, which is 4 higher than ours and so 2 lower in it.
-            drop = returnKey.symbol == "return" ? (isLandscape ? -0.55 : 1.5) : isLandscape ? -1.35 : 0.35
+            drop = returnKey.symbol == "return" ? (isLandscape ? -0.55 : -0.5) : isLandscape ? -1.35 : -1.65
             if returnKey.symbol == "chevron.right" { (isLight, stretch, nudge) = (true, 0.77, -1) }
             isOff = !returnKey.isEnabled
             if returnKey.isMain { plate = isOff ? .off : .main }
@@ -80,8 +83,8 @@ struct KeyFace: Hashable {
             size = 19
             baseline = isLandscape ? 21.67 : 27
         case .emoji:
-            content = .symbol("face.smiling")
-            drop = isLandscape ? -0.65 : 1.35
+            content = .grin
+            drop = -0.65
         case .resize(.compact):
             break
         case .globe:

@@ -27,8 +27,8 @@ enum KeyTiming {
     static let popoverStays: TimeInterval = 0.05
     static let optionsAfter: TimeInterval = 0.37
     static let cursorAfter: TimeInterval = 0.34
-    /// A finger that held space this long and moved nothing typed a slow space.
-    static let slowSpace: TimeInterval = 0.5
+    /// A finger that held space this long and moved nothing typed a slow space, as in the middle of a sentence on Apple’s.
+    static let slowSpace: TimeInterval = 0.52
     static let pointsPerCharacter: CGFloat = 5
     static let pointsPerLine: CGFloat = 16
     /// The emoji key opens the list of keyboards.
