@@ -4802,6 +4802,7 @@ def step_7_test_executables(
 
     total_passed = total_failed = total_ignored = total_skipped = 0
     failing: list[str] = []
+    again: list[str] = []
     details: list[str] = []
     if not rows:
         msg = f"the test list {tests_tsv} is empty (run 'make check-windows-tests' again)"
@@ -4846,9 +4847,17 @@ def step_7_test_executables(
             # Without --nocapture libtest hides a passing test's "SKIP" line.
             proc_rc, out, err, _ = run_cmd([*cmd, "--nocapture"], env=model_env, timeout=900.0, cwd=pkg_dir)
         elif pkg_dir == app_crate:
-            with VirtualDisplay() as display:
-                env = base_wine_env(prefix, display=display)
-                proc_rc, out, err, _ = run_cmd(cmd, env=env, timeout=900.0, cwd=pkg_dir)
+            # A window that opens while another thread's window ends can hang for good inside Wine:
+            # D2D1CreateFactory waits in ReleaseDC for a lock that the ending thread holds. So these
+            # get a second try, and the summary names the first.
+            for attempt in (1, 2):
+                with VirtualDisplay() as display:
+                    env = base_wine_env(prefix, display=display)
+                    proc_rc, out, err, _ = run_cmd(cmd, env=env, timeout=900.0, cwd=pkg_dir)
+                if proc_rc == 0 or attempt == 2:
+                    break
+                append_log(logs, f"{label}, first try (rc={proc_rc})", f"{out}\n[stderr]\n{err}")
+                again.append(label)
         else:
             proc_rc, out, err, _ = run_cmd(cmd, env=headless_env, timeout=900.0, cwd=pkg_dir)
         dur = time.monotonic() - t_exe
@@ -4887,6 +4896,8 @@ def step_7_test_executables(
         )
 
     skipped_note = f", {total_skipped} skipped (no model)" if total_skipped else ""
+    if again:
+        details.append(f"NEEDED A SECOND TRY: {', '.join(again)}")
     if failing:
         summary = (
             f"{total_passed} passed, {total_failed} failed, {total_ignored} ignored{skipped_note} across "
@@ -4896,7 +4907,7 @@ def step_7_test_executables(
         return done("FAIL", summary, [*details, "FAILING: " + "; ".join(failing)])
     summary = (
         f"{total_passed} passed, 0 failed, {total_ignored} ignored{skipped_note} across {len(rows)} test "
-        "executables run as Windows programs"
+        "executables run as Windows programs" + (f"; second try needed by {', '.join(again)}" if again else "")
     )
     return done("PASS", summary, details)
 
