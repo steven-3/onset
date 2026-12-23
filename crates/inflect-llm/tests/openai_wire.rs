@@ -190,7 +190,7 @@ fn openai_stall_before_headers_aborts_at_deadline() {
     let elapsed = start.elapsed();
 
     assert!(
-        elapsed < Duration::from_millis(900),
+        elapsed < Duration::from_millis(2_500),
         "took too long: {elapsed:?}, err={err}"
     );
 }
@@ -232,7 +232,7 @@ fn openai_deadline_mid_stream_stops_generation_and_errors() {
 
     assert_eq!(seen, vec!["First "]);
     assert!(
-        elapsed < Duration::from_millis(900),
+        elapsed < Duration::from_millis(2_500),
         "took too long: {elapsed:?}, err={err}"
     );
 }

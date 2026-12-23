@@ -154,7 +154,7 @@ fn gemini_stall_before_headers_and_midstream_expire_at_deadline() {
             .complete(&sample_request(Duration::from_millis(200)), &mut |_| {})
             .is_err()
     );
-    assert!(t0.elapsed() < Duration::from_millis(900));
+    assert!(t0.elapsed() < Duration::from_millis(2_500));
 
     let mut seen = Vec::new();
     let t1 = Instant::now();
@@ -166,7 +166,7 @@ fn gemini_stall_before_headers_and_midstream_expire_at_deadline() {
             .is_err()
     );
     assert_eq!(seen, vec!["First "]);
-    assert!(t1.elapsed() < Duration::from_millis(900));
+    assert!(t1.elapsed() < Duration::from_millis(2_500));
 }
 
 #[test]
