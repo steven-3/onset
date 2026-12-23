@@ -326,6 +326,13 @@ impl VocabMatcher {
         })
     }
 
+    /// Whether `word`, in any case, is a word of an enabled term or of what it is heard as.
+    pub(crate) fn reads(&self, word: &str) -> bool {
+        self.rule_words
+            .iter()
+            .any(|w| w.get(&self.arena).eq_ignore_ascii_case(word))
+    }
+
     pub fn hints(&self) -> &[String] {
         &self.hints
     }

@@ -561,3 +561,33 @@ like-verb-stay26	like	I just like email the most.	=
 like-verb-stay27	like	We read a lot but like search that works.	=
 like-verb-stay28	like	They even like change that costs them.	=
 like-verb-go09	like	We can just like change the lock.	We can just change the lock.
+# Words that sound the same: the sentence says which one was meant
+alike-go01	alike	We should cell the old laptops before the end of the quarter.	We should sell the old laptops before the end of the quarter.
+alike-go02	alike	Do they cell gift cards at the front desk?	Do they sell gift cards at the front desk?
+alike-go03	alike	My sell phone died on the train.	My cell phone died on the train.
+alike-go04	alike	Clear the cash and reload the page.	Clear the cache and reload the page.
+alike-go05	alike	You need route access to change that.	You need root access to change that.
+alike-go06	alike	We put the presence under the tree.	We put the presents under the tree.
+alike-go07	alike	Pairs are on sale at the market.	Pears are on sale at the market.
+alike-go08	alike	He past the exam last week.	He passed the exam last week.
+alike-go09	alike	My plain lands at noon.	My plane lands at noon.
+alike-go10	alike	The week link in the chain broke.	The weak link in the chain broke.
+alike-go11	alike	Sink the calendar with your phone.	Sync the calendar with your phone.
+alike-go12	alike	We should, um, cell the old laptops.	We should sell the old laptops.
+# ... or it does not, or the word is a name, quoted, in code, or being talked about
+alike-stay01	alike	We sell shoes and hats.	=
+alike-stay02	alike	Put the total in the last cell of the row.	=
+alike-stay03	alike	Pay in cash at the front desk.	=
+alike-stay04	alike	The kitchen sink is blocked again.	=
+alike-stay05	alike	This week is fine, next week is not.	=
+alike-stay06	alike	They want to go to their house, and it's over there.	=
+alike-stay07	alike	The word cell is short.	=
+alike-stay08	alike	He spelled it cell, not sell.	=
+alike-stay09	alike	We should cell or sell the laptops.	=
+alike-stay10	alike	Open cell dot txt before the end of the quarter.	=
+alike-stay11	alike	Open cell.txt and check the last row.	=
+alike-stay12	alike	We should "cell" the old laptops.	=
+alike-stay13	alike	We should `cell` the old laptops.	=
+alike-stay14	alike	We should Cell the old laptops.	=
+alike-stay15	alike	Order it from Pair Eyewear.	=
+alike-stay16	alike	We filled the whole like upper shelf.	We filled the whole upper shelf.
