@@ -114,7 +114,7 @@ fn parts(state: &BarState, fonts: &Fonts, scale: f32) -> Vec<Part> {
     };
     let working = |text: &str| {
         let rest = Part::Waveform(
-            vec![0.0; bar::WAVEFORM_REST_COUNT as usize],
+            vec![0.0; bar::WAVEFORM_WORDS_COUNT as usize],
             colors::BAR_MUTED,
         );
         let room = room_beside(&[&rest], scale);
