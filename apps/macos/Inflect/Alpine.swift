@@ -16,7 +16,6 @@ enum Ink {
     static let muted = color(DesignTokens.Colors.muted)
     static let edge = color(DesignTokens.Colors.edge)
     static let divider = color(DesignTokens.Colors.divider)
-    static let controlEdge = color(DesignTokens.Colors.controlEdge)
     static let focus = color(DesignTokens.Colors.focus)
     static let action = color(DesignTokens.Colors.action)
     static let onAction = color(DesignTokens.Colors.onAction)
@@ -73,7 +72,6 @@ enum Onset {
     static let muted = Color(nsColor: Ink.muted)
     static let edge = Color(nsColor: Ink.edge)
     static let divider = Color(nsColor: Ink.divider)
-    static let controlEdge = Color(nsColor: Ink.controlEdge)
     static let focus = Color(nsColor: Ink.focus)
     static let action = Color(nsColor: Ink.action)
     static let onAction = Color(nsColor: Ink.onAction)
@@ -193,12 +191,16 @@ enum Type {
     static let control = body.weight(DesignTokens.TypeWeight.medium)
     static let key = NSFont.systemFont(ofSize: TypeSize.control, weight: DesignTokens.TypeWeight.AppKit.medium)
 
-    private static let entryFont = NSFont.systemFont(ofSize: TypeSize.entry)
     /// The space AppKit leaves beside the text of an editor.
     static let editorInset = NSTextContainer().lineFragmentPadding
-    /// What a line of `entry` needs on top of its own height.
-    static let entryLeading = DesignTokens.TypeSize.entryLine
-        - ceil(entryFont.ascender - entryFont.descender + entryFont.leading)
+    /// What a line of `entry` needs on top of its own height, and one of `body`.
+    static let entryLeading = DesignTokens.TypeSize.entryLine - ownHeight(TypeSize.entry)
+    static let bodyLeading = DesignTokens.TypeSize.bodyLine - ownHeight(TypeSize.control)
+
+    private static func ownHeight(_ size: CGFloat) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: size)
+        return ceil(font.ascender - font.descender + font.leading)
+    }
 }
 
 enum Motion {
@@ -250,7 +252,7 @@ extension View {
     }
 
     func onset(_ store: Store) -> some View {
-        environment(store).font(Type.body).foregroundStyle(Onset.text).tint(Onset.accent)
+        environment(store).font(Type.body).lineSpacing(Type.bodyLeading).foregroundStyle(Onset.text).tint(Onset.accent)
             .buttonStyle(.other).toggleStyle(SwitchControl())
     }
     func windowSurface() -> some View {
@@ -291,7 +293,6 @@ extension Store {
     return true
 }
 
-
 var deliveryBoard: NSPasteboard {
     if let name = ProcessInfo.processInfo.environment["INFLECT_PASTEBOARD"], !name.isEmpty {
         return NSPasteboard(name: .init(name))
@@ -310,8 +311,4 @@ enum StripLayout {
     static let symbol: CGFloat = DesignTokens.Bar.symbol
     /// The most a mode's name takes.
     static let recoveryWidth: CGFloat = DesignTokens.Bar.recoveryWidth
-}
-
-enum MenuLayout {
-    static let shortcut: CGFloat = 56
 }

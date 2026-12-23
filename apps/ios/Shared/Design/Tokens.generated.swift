@@ -83,7 +83,6 @@ enum Tokens {
 
     enum Radius {
         static let card: CGFloat = 12
-        static let signal: CGFloat = 2
         static let badge: CGFloat = 5
         static let control: CGFloat = 8
         static let row: CGFloat = 8
@@ -97,7 +96,6 @@ enum Tokens {
     }
 
     enum Wave {
-        static let waveformRadius: CGFloat = 2
         static let waveformMin: CGFloat = 4
         static let waveformMax: CGFloat = 30
         static let waveformWordsCount: CGFloat = 5

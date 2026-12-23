@@ -85,7 +85,6 @@ card = 14.0             # above and below a row of a card
 
 [radius]
 card = 12.0
-signal = 2.0
 badge = 5.0
 control = 8.0
 row = 8.0
@@ -112,6 +111,7 @@ brand = 24.0
 page = 26.0
 page_tracking = -0.39   # -1.5% of the page title
 entry_line = 22.0       # line height of the words the user said
+body_line = 18.0        # line height of a help line or a sentence
 
 [type_weight]
 regular = 400
@@ -146,7 +146,6 @@ pointer_c2_x = 0.32
 pointer_c2_y = 1.0
 
 [bar]
-waveform_radius = 2.0
 waveform_min = 4.0
 waveform_max = 30.0
 waveform_words_count = 5.0 # bars beside live words
@@ -160,7 +159,6 @@ windows_pad = 16.0
 control = 32.0
 stop_glyph = 12.0
 stop_glyph_radius = 2.0
-label_inset = 48.0
 recovery_width = 126.0
 waveform_step = 6.0
 waveform_stroke_mac = 3.0
@@ -189,15 +187,12 @@ window_height = 700.0
 setup_width = 680.0
 setup_height = 564.0
 rail = 212.0
-compact_rail = 60.0
 page_width = 752.0
 popover = 376.0
 correction = 414.0
 control = 30.0
 field = 34.0
 target = 28.0
-primary = 34.0
-key = 72.0
 key_height = 24.0
 badge = 22.0
 dot = 7.0

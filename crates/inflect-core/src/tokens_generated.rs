@@ -74,7 +74,6 @@ pub mod space {
 
 pub mod radius {
     pub const CARD: f32 = 12.0;
-    pub const SIGNAL: f32 = 2.0;
     pub const BADGE: f32 = 5.0;
     pub const CONTROL: f32 = 8.0;
     pub const ROW: f32 = 8.0;
@@ -101,6 +100,7 @@ pub mod type_size {
     pub const PAGE: f32 = 26.0;
     pub const PAGE_TRACKING: f32 = -0.39;
     pub const ENTRY_LINE: f32 = 22.0;
+    pub const BODY_LINE: f32 = 18.0;
 }
 
 pub mod type_weight {
@@ -139,7 +139,6 @@ pub mod motion {
 }
 
 pub mod bar {
-    pub const WAVEFORM_RADIUS: f32 = 2.0;
     pub const WAVEFORM_MIN: f32 = 4.0;
     pub const WAVEFORM_MAX: f32 = 30.0;
     pub const WAVEFORM_WORDS_COUNT: f32 = 5.0;
@@ -153,7 +152,6 @@ pub mod bar {
     pub const CONTROL: f32 = 32.0;
     pub const STOP_GLYPH: f32 = 12.0;
     pub const STOP_GLYPH_RADIUS: f32 = 2.0;
-    pub const LABEL_INSET: f32 = 48.0;
     pub const RECOVERY_WIDTH: f32 = 126.0;
     pub const WAVEFORM_STEP: f32 = 6.0;
     pub const WAVEFORM_STROKE_MAC: f32 = 3.0;
@@ -183,15 +181,12 @@ pub mod layout {
     pub const SETUP_WIDTH: f32 = 680.0;
     pub const SETUP_HEIGHT: f32 = 564.0;
     pub const RAIL: f32 = 212.0;
-    pub const COMPACT_RAIL: f32 = 60.0;
     pub const PAGE_WIDTH: f32 = 752.0;
     pub const POPOVER: f32 = 376.0;
     pub const CORRECTION: f32 = 414.0;
     pub const CONTROL: f32 = 30.0;
     pub const FIELD: f32 = 34.0;
     pub const TARGET: f32 = 28.0;
-    pub const PRIMARY: f32 = 34.0;
-    pub const KEY: f32 = 72.0;
     pub const KEY_HEIGHT: f32 = 24.0;
     pub const BADGE: f32 = 22.0;
     pub const DOT: f32 = 7.0;

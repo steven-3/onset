@@ -79,7 +79,6 @@ enum DesignTokens {
 
     enum Radius {
         static let card: CGFloat = 12
-        static let signal: CGFloat = 2
         static let badge: CGFloat = 5
         static let control: CGFloat = 8
         static let row: CGFloat = 8
@@ -106,6 +105,7 @@ enum DesignTokens {
         static let page: CGFloat = 26
         static let pageTracking: CGFloat = -0.39
         static let entryLine: CGFloat = 22
+        static let bodyLine: CGFloat = 18
     }
 
     enum TypeWeight {
@@ -166,7 +166,6 @@ enum DesignTokens {
     }
 
     enum Bar {
-        static let waveformRadius: CGFloat = 2
         static let waveformMin: CGFloat = 4
         static let waveformMax: CGFloat = 30
         static let waveformWordsCount: CGFloat = 5
@@ -180,7 +179,6 @@ enum DesignTokens {
         static let control: CGFloat = 32
         static let stopGlyph: CGFloat = 12
         static let stopGlyphRadius: CGFloat = 2
-        static let labelInset: CGFloat = 48
         static let recoveryWidth: CGFloat = 126
         static let waveformStep: CGFloat = 6
         static let waveformStrokeMac: CGFloat = 3
@@ -210,15 +208,12 @@ enum DesignTokens {
         static let setupWidth: CGFloat = 680
         static let setupHeight: CGFloat = 564
         static let rail: CGFloat = 212
-        static let compactRail: CGFloat = 60
         static let pageWidth: CGFloat = 752
         static let popover: CGFloat = 376
         static let correction: CGFloat = 414
         static let control: CGFloat = 30
         static let field: CGFloat = 34
         static let target: CGFloat = 28
-        static let primary: CGFloat = 34
-        static let key: CGFloat = 72
         static let keyHeight: CGFloat = 24
         static let badge: CGFloat = 22
         static let dot: CGFloat = 7
