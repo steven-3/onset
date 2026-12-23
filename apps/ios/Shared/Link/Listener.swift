@@ -12,7 +12,7 @@ final class Listener {
     private(set) var readyUntil: Date?
 
     @ObservationIgnored var onWords: ((String) -> Void)?
-    /// After the text is kept and copied.
+    /// After the text is kept and copied. A note does both itself.
     @ObservationIgnored var onFinish: ((DictationResult) -> Void)?
     /// A dictation from outside the app began or ended.
     @ObservationIgnored var onRunningChange: (() -> Void)?
@@ -132,7 +132,7 @@ final class Listener {
         readyAfterwards = purpose == .shortcut ? .until(microphone.readyUntil) : .asChosen
         self.purpose = purpose
         outcome = nil
-        if purpose == .app || purpose.isForKeyboard { dropGlance() }
+        if purpose != .shortcut { dropGlance() }
         session.start(mode: mode)
         link.show(shared)
         link.be(.busy)
@@ -223,7 +223,11 @@ final class Listener {
             hand(result, of: run)
         } else {
             link.show(nil)
-            if hasText { outcome = keeper.copy(outcome) }
+            if run.shared.purpose == .note {
+                outcome.delivered = true
+            } else if hasText {
+                outcome = keeper.copy(outcome)
+            }
         }
         self.outcome = outcome
         presence()
@@ -361,7 +365,8 @@ final class Listener {
             return letGo(of: left.id, in: rest)
         }
         let heard = left.words.text
-        guard !heard.isEmpty else { return link.show(nil) }
+        // A note was saved as it was spoken.
+        guard !heard.isEmpty, left.purpose != .note else { return link.show(nil) }
         Task {
             let result = DictationResult(
                 heard: heard, text: await parts.speech.clean(heard, left.mode), mode: left.mode,
@@ -423,6 +428,7 @@ extension Listener: Dictating {
     var isActive: Bool { session.isActive }
 
     func start(mode: String) { start(.app, mode: mode) }
+    func startNote(mode: String) { start(.note, mode: mode) }
     func change(mode: String) {
         run?.shared.mode = mode
         session.change(mode: mode)

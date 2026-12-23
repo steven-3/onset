@@ -23,6 +23,7 @@ private struct ToastBar: ViewModifier {
         case .cancelled: (said.cancelled, "xmark", "Restore")
         case .dictationDeleted: ("Dictation deleted", "trash", "Undo")
         case .wordDeleted: ("Word deleted", "trash", "Undo")
+        case .noteDeleted: ("Note deleted", "trash", "Undo")
         }
         return HStack(spacing: 12) {
             Label(title, systemImage: symbol)

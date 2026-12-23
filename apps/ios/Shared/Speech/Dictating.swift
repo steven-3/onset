@@ -13,6 +13,8 @@ protocol Dictating: AnyObject {
     var onFinish: ((DictationResult) -> Void)? { get set }
 
     func start(mode: String)
+    /// The same for words that go into a note, which keeps them itself.
+    func startNote(mode: String)
     /// The mode for the whole dictation, chosen while it runs.
     func change(mode: String)
     func stop()
@@ -23,6 +25,7 @@ protocol Dictating: AnyObject {
 extension Dictating {
     /// The keyboard cleans the words of the app's dictation itself, in the mode its own bar shows.
     func change(mode: String) {}
+    func startNote(mode: String) { start(mode: mode) }
 }
 
 extension DictationSession: Dictating {}

@@ -37,7 +37,7 @@ extension Listener {
         let id: UUID
         let purpose: DictationPurpose
         let result: DictationResult
-        /// The text is on the clipboard, or the keyboard has it.
+        /// The text is on the clipboard, or the keyboard or a note has it.
         var delivered: Bool
     }
 

@@ -11,11 +11,12 @@ struct WordKeeper {
     let copyText: (String) -> Bool
 
     func keep(_ outcome: Listener.Outcome) {
-        guard savesHistory() else { return }
+        // A dictation is kept in one place, and a note is one.
+        guard savesHistory(), outcome.purpose != .note else { return }
         let origin: Dictation.Origin = switch outcome.purpose {
         case .keyboard, .handoff: .keyboard
         case .shortcut: .shortcut
-        case .app: .app
+        case .app, .note: .app
         }
         try? history.save(Dictation(
             id: outcome.id, heard: outcome.result.heard, text: outcome.result.text,

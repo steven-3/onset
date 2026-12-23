@@ -193,6 +193,28 @@ struct ListenerTests {
         await until("cleared") { !world.written.contains("nearly lost") }
     }
 
+    @Test func aNoteKeepsItsWordsItself() async {
+        world.clipboard = "mine"
+        let app = world.launchApp()
+        app.startNote(mode: "casual")
+        await world.says("buy lemons", in: app)
+        await until("written") { world.written.contains("buy lemons") }
+        await app.finish()
+        #expect(app.outcome?.result.text == "casual:buy lemons" && app.isOver)
+        #expect(world.clipboard == "mine" && world.history.all().isEmpty)
+        #expect(!world.written.contains("buy lemons"))
+
+        // iOS ends the app in the middle. The note has the words, so History does not get them too.
+        app.startNote(mode: "casual")
+        await world.says("and bread", in: app)
+        await until("written") { world.written.contains("and bread") }
+        world.killApp()
+        world.launchApp()
+        #expect(!world.written.contains("and bread"))
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(world.history.all().isEmpty)
+    }
+
     @Test func theIslandGetsWordsOnlyAsOftenAsAllowed() async {
         let feed = GlanceFeed(world.glance, wordsEvery: 0.2)
         try? feed.begin(Glance(stage: .listening, since: .now))

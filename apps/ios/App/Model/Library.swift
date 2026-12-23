@@ -11,6 +11,7 @@ final class Library {
     private(set) var terms: [Term] = []
     /// False until the folder was read once, so an empty screen never flashes up.
     private(set) var isLoaded = false
+    let notes: Notes
 
     @ObservationIgnored private let history: Dictations
     @ObservationIgnored private let vocabulary: Vocabulary
@@ -18,8 +19,8 @@ final class Library {
     /// Counts what the user changed here. A look at the folder that started before is out of date.
     @ObservationIgnored private var changes = 0
 
-    init(history: Dictations = Dictations(), vocabulary: Vocabulary = Vocabulary()) {
-        (self.history, self.vocabulary) = (history, vocabulary)
+    init(history: Dictations = Dictations(), vocabulary: Vocabulary = Vocabulary(), notes: Notes = Notes()) {
+        (self.history, self.vocabulary, self.notes) = (history, vocabulary, notes)
         terms = Self.sorted(vocabulary.load())
     }
 

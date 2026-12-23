@@ -20,7 +20,7 @@ struct HistoryDay: Identifiable, Equatable {
             .map { HistoryDay(id: $0.key, title: title($0.key, now: now, calendar: calendar), dictations: $0.value) }
     }
 
-    private static func title(_ day: Date, now: Date, calendar: Calendar) -> String {
+    static func title(_ day: Date, now: Date, calendar: Calendar) -> String {
         if calendar.isDate(day, inSameDayAs: now) { return "Today" }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
            calendar.isDate(day, inSameDayAs: yesterday) { return "Yesterday" }
