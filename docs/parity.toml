@@ -78,7 +78,7 @@ group = "dictation"
 title = "Double tap to lock, press again to stop"
 settings = ["activation"]
 mac = { status = "done", note = "", checked = "Key logic tests (`inflect-platform/tests/hotkey_state.rs`) and engine tests (`engine_runtime.rs`). The Mac listener: unchecked" }
-windows = { status = "partial", note = "shared key logic plus the Windows listener, no end-to-end run. On and off in the tray menu's Settings", checked = "Unit tests, also run under Wine" }
+windows = { status = "partial", note = "shared key logic plus the Windows listener, no end-to-end run. On and off in Settings, in the window and the tray menu", checked = "Unit tests, also run under Wine" }
 ios = { status = "not-applicable", note = "a tap on Dictate is hands-free", checked = "" }
 
 [[features]]
@@ -95,7 +95,7 @@ group = "dictation"
 title = "Record your own shortcut"
 settings = ["hotkey"]
 mac = { status = "done", note = "", checked = "Walkthrough check (`apps/macos/Checks/Walkthrough.swift`)" }
-windows = { status = "partial", note = "the tray menu's Settings, \"Hold to talk\", choose among Right Ctrl, Right Alt, Ctrl + Space, F8 and F9. One set another way, with `inflect config`, shows there too and stays chosen. No recording of a key of your own", checked = "Menu tests (`settings_menu.rs`). Wine step 6e: F8 picked in the menu starts the next dictation, and Right Ctrl no longer does. No real keyboard" }
+windows = { status = "partial", note = "Settings, in the window and the tray menu: \"Hold to talk\" chooses among Right Ctrl, Right Alt, Ctrl + Space, F8 and F9. One set another way, with `inflect config`, shows there too and stays chosen. No recording of a key of your own", checked = "Menu tests (`settings_menu.rs`). Wine step 6e: F8 picked in the menu starts the next dictation, and Right Ctrl no longer does. No real keyboard" }
 ios = { status = "not-applicable", note = "", checked = "" }
 
 [[features]]
@@ -120,7 +120,7 @@ group = "dictation"
 title = "Choose a microphone"
 settings = ["mic_device"]
 mac = { status = "done", note = "", checked = "unchecked" }
-windows = { status = "partial", note = "a Microphone submenu in the tray menu's Settings: Default and the connected inputs. A chosen microphone that is unplugged stays listed as not connected. A choice applies to the next dictation", checked = "Item and value tests (`settings_menu.rs`). Never run with a real microphone list: Wine has none" }
+windows = { status = "partial", note = "Microphone in Settings, in the window and the tray menu: Default and the connected inputs. A chosen microphone that is unplugged stays listed as not connected. A choice applies to the next dictation", checked = "Item and value tests (`settings_menu.rs`). Never run with a real microphone list: Wine has none" }
 ios = { status = "not-applicable", note = "iOS chooses the microphone. The app never uses the one of a Bluetooth headset, which would spoil its music", checked = "" }
 
 [[features]]
@@ -173,7 +173,7 @@ settings = ["app_styles.enabled"]
 modes = ["casual", "professional", "prompt"]
 style_groups = ["mail", "messages", "chat", "terminals", "code", "assistants"]
 mac = { status = "done", note = "Settings > General has the switch, each rule's style and switch, and Add an app. The mode bar also offers Prompt. The recording bar names the applied style after delivery", checked = "Engine tests (`engine_runtime.rs`): a rule picks the style, one event per dictation, History keeps it, the rewrite ahead and the priming use it, Raw wins, off is main's path, a password field switches rules off and reaches no model, a late look leaves the selected mode, the style gives way at the paste when the words go to another app, a rule's style never reaches a provider that is not the local kind. Rule table against 90 contexts (`fixtures/styles/routing.tsv`) and the review's 38 (`fixtures/styles/review/routing.tsv`). Style sets through the real model (`scripts/styles/score.sh`). Behavior checks cover the four mode buttons and style confirmation. With T3 Code in front, a WAV dictation chose Prompt and delivered a three-item list to a private clipboard. Insertion into T3 Code remains unchecked" }
-windows = { status = "partial", note = "the shared engine and rule table, with Windows app ids, exe names and browser titles, and a \"Write for the app\" check item in the tray menu's Settings (disabled during a dictation). The package ids come from the Microsoft Store catalog, winget and MSIX manifests, and the exe names for eM Client, Spark, Canary Mail, Postbox and Fleet from public pages; none has been seen on a real Windows machine. Individual rules are edited in the settings file", checked = "Windows-shaped contexts built with `build_app_context` drive the table (`inflect-platform/tests/windows_app_styles.rs`). Unit tests for the menu switch and its save (`settings_menu.rs`, `tray_model.rs`, `presenter.rs`). Wine step 6c turns \"Write for the app\" off and back on through the tray menu and checks `settings.json`. Applying a rule to a real Windows app is unchecked" }
+windows = { status = "partial", note = "the shared engine and rule table, with Windows app ids, exe names and browser titles, and a \"Write for the app\" switch in Settings, in the window and the tray menu (disabled during a dictation). The package ids come from the Microsoft Store catalog, winget and MSIX manifests, and the exe names for eM Client, Spark, Canary Mail, Postbox and Fleet from public pages; none has been seen on a real Windows machine. Individual rules are edited in the settings file", checked = "Windows-shaped contexts built with `build_app_context` drive the table (`inflect-platform/tests/windows_app_styles.rs`). Unit tests for the menu switch and its save (`settings_menu.rs`, `tray_model.rs`, `presenter.rs`). Wine step 6c turns \"Write for the app\" off and back on through the tray menu and checks `settings.json`. Applying a rule to a real Windows app is unchecked" }
 ios = { status = "not-applicable", note = "iOS does not tell a keyboard which app it is in. Casual, Professional and Prompt are chosen by hand", checked = "" }
 
 [[features]]
@@ -206,7 +206,7 @@ group = "dictation"
 title = "Smart formatting: spoken lists, numbers, quotes and spelled-out words written as meant"
 settings = ["smart_formatting"]
 mac = { status = "done", note = ", off by default. A \"Smart formatting\" switch in Settings", checked = "unchecked" }
-windows = { status = "partial", note = "the shared engine does it. A switch for it in the tray menu's Settings", checked = "Shared tests, also run as Windows programs under Wine. Not run through the app" }
+windows = { status = "partial", note = "the shared engine does it. A switch for it in Settings, in the window and the tray menu", checked = "Shared tests, also run as Windows programs under Wine. Not run through the app" }
 ios = { status = "partial", note = "the shared text rules, on by default here (`Preferences.swift`), off on the desktop", checked = "Rust tests (`inflect-mobile`)" }
 
 [[features]]
@@ -214,7 +214,7 @@ id = "vocab-fix-word"
 group = "dictation"
 title = "Vocabulary and \"Fix a word\""
 mac = { status = "done", note = "", checked = "Live and walkthrough checks (word editor) and the live dictation check. \"Fix a word\": unchecked" }
-windows = { status = "partial", note = "`inflect vocab` works. No screen, no correction prompt", checked = "Wine step 2" }
+windows = { status = "partial", note = "`inflect vocab` works. \"Fix a word\" in the window's History teaches a spelling. No Vocabulary screen, no correction prompt", checked = "Wine step 2. \"Fix a word\": page tests and by hand under Wine on 2026-12-23: the spelling is in `vocab.json`" }
 ios = { status = "partial", note = "words are taught in Vocabulary or with Fix a word in History, and the shared rules apply them in the app and the keyboard", checked = "Rust tests (`inflect-mobile`) and tests on the Mac (`AppTests`)" }
 
 # --- Delivering the text ---
@@ -241,7 +241,7 @@ group = "delivery"
 title = "Put the old clipboard back"
 settings = ["paste.restore_clipboard"]
 mac = { status = "done", note = "", checked = "Clipboard check (`apps/macos/Checks/Clipboard.swift`)" }
-windows = { status = "done", note = "under Wine. A switch for it in the tray menu's Settings", checked = "Unit tests and Wine step 6a" }
+windows = { status = "done", note = "under Wine. A switch for it in Settings, in the window and the tray menu", checked = "Unit tests and Wine step 6a" }
 ios = { status = "not-applicable", note = "the keyboard inserts text without the clipboard", checked = "" }
 
 [[features]]
@@ -250,7 +250,7 @@ group = "delivery"
 title = "Copy only, when pasting is off or fails"
 settings = ["paste.paste_at_cursor"]
 mac = { status = "done", note = "", checked = "Live dictation check (copy only) and engine tests (`engine_runtime.rs`)" }
-windows = { status = "done", note = "under Wine. \"After dictation\" in the tray menu's Settings", checked = "Unit tests. The copy retries for one second if another program holds the clipboard" }
+windows = { status = "done", note = "under Wine. \"After dictation\" in Settings, in the window and the tray menu", checked = "Unit tests. The copy retries for one second if another program holds the clipboard" }
 ios = { status = "partial", note = "dictations in the app and from the Action Button go to the clipboard", checked = "Tests on the Mac: `TalkTests.swift`, `ListenerTests.swift`, with a fake clipboard" }
 
 [[features]]
@@ -275,7 +275,7 @@ group = "delivery"
 title = "Keep every dictation in History, delivered or not"
 settings = ["history.enabled"]
 mac = { status = "done", note = "delivered, not pasted, refused for a password field, and cancelled (a cancelled dictation is transcribed afterwards). A dictation that fails is transcribed afterwards too and shows as not pasted: the speech helper times out or dies, the model does not load, or the microphone goes away. A recording that makes the helper fail three times is given up. No limit by default. Every Onset process on the machine shares one History. Each entry keeps how its language model rewrite went, shown under Show raw", checked = "Engine tests (`inflect-engine/tests/stores.rs`, `engine_runtime.rs`), two-process tests (`history_processes.rs`), the live dictation check (History data) and the behavior check. Failed dictations: engine tests with a fake helper and microphone only, not the Mac app" }
-windows = { status = "partial", note = "the shared engine keeps History in `%LOCALAPPDATA%\\Onset\\history.jsonl`, failed dictations included. The tray menu shows the two newest entries. How a rewrite went is kept and not shown. \"Save history\" in its Settings. No History window", checked = "Under Wine, step 6c reads the two newest back through the tray menu after Onset.exe saves them, and one another process appended. Step 6e ends the speech helper while it finishes a dictation: nothing is pasted, the words show in the tray menu as \"Not pasted\", and the next dictation pastes. The engine's own History tests pass as Windows programs under Wine (step 7)" }
+windows = { status = "partial", note = "the shared engine keeps History in `%LOCALAPPDATA%\\Onset\\history.jsonl`, failed dictations included. The tray menu shows the two newest entries. How a rewrite went shows in the window under \"What you said\". \"Save history\" in its Settings. The window's History shows all of them", checked = "Under Wine, step 6c reads the two newest back through the tray menu after Onset.exe saves them, and one another process appended. Step 6e ends the speech helper while it finishes a dictation: nothing is pasted, the words show in the tray menu as \"Not pasted\", and the next dictation pastes. The engine's own History tests pass as Windows programs under Wine (step 7)" }
 ios = { status = "partial", note = "one file per dictation in the folder the app and the keyboard share, with or without delivery (`Dictations.swift`)", checked = "Tests on the Mac: `LibraryTests.swift`, `BarWordsSafeTests.swift`" }
 
 [[features]]
@@ -284,7 +284,7 @@ group = "delivery"
 title = "History retention window (`history.retention_days`)"
 settings = ["history.retention_days"]
 mac = { status = "done", note = "Settings > Privacy & storage > Keep dictations for (Don’t save, 1/7/30/90 days, Forever)", checked = "Engine store tests (`inflect-engine/tests/stores.rs`) and Settings coverage check (`apps/macos/Checks/Behavior.swift`)" }
-windows = { status = "partial", note = "the shared engine applies it. \"Keep dictations for\" in the tray menu's Settings: 1, 7, 30 or 90 days, or Forever. A shorter choice removes older dictations at once, as on the Mac", checked = "Engine tests as Windows programs under Wine (step 7): `words_past_the_retention_period_leave_the_disk_when_onset_starts`, `words_a_retention_period_hid_do_not_come_back_when_it_is_lifted`" }
+windows = { status = "partial", note = "the shared engine applies it. \"Keep dictations for\" in Settings, in the window and the tray menu: 1, 7, 30 or 90 days, or Forever. A shorter choice removes older dictations at once, as on the Mac", checked = "Engine tests as Windows programs under Wine (step 7): `words_past_the_retention_period_leave_the_disk_when_onset_starts`, `words_a_retention_period_hid_do_not_come_back_when_it_is_lifted`" }
 ios = { status = "partial", note = "the app applies it when it opens or comes back", checked = "Tests on the Mac: `LibraryTests.swift`" }
 
 # --- What you see ---
@@ -319,7 +319,7 @@ id = "menu-bar-popup"
 group = "ui"
 title = "Menu bar popup: shortcut, modes, model, microphone, recent dictations"
 mac = { status = "done", note = "", checked = "Behavior check (menu placement; recent dictations hide words from a password field and label cancelled ones). The rest of its contents: unchecked" }
-windows = { status = "partial", note = "a tray icon with Stop, Pause or Resume, a Mode submenu (Casual, Clean, Professional, Prompt, plus any custom modes, with a radio mark on the active mode), a Settings submenu, updates, Open log folder, Quit, and the two newest dictations with their status (\"Not pasted\", \"Cancelled\") and time. Choosing a dictation copies its words. One kept from a password field shows \"Kept from a password field\" and the time, and is disabled. History off and an empty History each get a line saying so. Mode and Settings show the running app's settings, change one field and save, and are disabled during a dictation. As on the Mac, a change `inflect config` makes while the app runs does not show in the menu or reach the app, and the next change made in the menu replaces it. A long mode name is cut.", checked = "Presenter, tray model, settings menu and recent list tests (`recent.rs`, `menu_reader.rs`, `settings_menu.rs`, `tray_model.rs`). Wine step 6c opens the menu by posting the tray icon's callback and chooses items with keys posted to the menu: copies each recent dictation, checks the disabled password-field item, picks Casual in the Mode submenu, turns the sounds switch and \"Write for the app\" off and back on and sets the unload time in Settings, each saved in `settings.json`, and checks that a mode set with `inflect config` in between does not reach the running app. Another process cannot read a menu's text under Wine, so item text and the marks are checked in `06c-tray-menu.png`, `06c-tray-menu-sensitive.png` `06c-tray-menu-mode.png` and `06c-tray-menu-settings.png` only. Wine has no real tray, so the icon and a real click on it are unseen. Custom modes, status labels, History off, an empty History and the disabled items during a dictation: tests only" }
+windows = { status = "partial", note = "a right click on the tray icon opens a menu with Stop, Pause or Resume, a Mode submenu (Casual, Clean, Professional, Prompt, plus any custom modes, with a radio mark on the active mode), a Settings submenu, updates, Open log folder, Open Onset, Quit, and the two newest dictations with their status (\"Not pasted\", \"Cancelled\") and time. Choosing a dictation copies its words. One kept from a password field shows \"Kept from a password field\" and the time, and is disabled. History off and an empty History each get a line saying so. Mode and Settings show the running app's settings, change one field and save, and are disabled during a dictation. As on the Mac, a change `inflect config` makes while the app runs does not show in the menu or reach the app, and the next change made in the menu replaces it. A long mode name is cut.", checked = "Presenter, tray model, settings menu and recent list tests (`recent.rs`, `menu_reader.rs`, `settings_menu.rs`, `tray_model.rs`). Wine step 6c opens the menu by posting the tray icon's callback and chooses items with keys posted to the menu: copies each recent dictation, checks the disabled password-field item, picks Casual in the Mode submenu, turns the sounds switch and \"Write for the app\" off and back on and sets the unload time in Settings, each saved in `settings.json`, and checks that a mode set with `inflect config` in between does not reach the running app. Another process cannot read a menu's text under Wine, so item text and the marks are checked in `06c-tray-menu.png`, `06c-tray-menu-sensitive.png` `06c-tray-menu-mode.png` and `06c-tray-menu-settings.png` only. Wine has no real tray, so the icon and a real click on it are unseen. Custom modes, status labels, History off, an empty History and the disabled items during a dictation: tests only" }
 ios = { status = "not-applicable", note = "an iPhone has no menu bar", checked = "" }
 
 [[features]]
@@ -327,7 +327,7 @@ id = "app-menus"
 group = "ui"
 title = "The window as a normal app: menus, Dock or taskbar icon, focus"
 mac = { status = "done", note = "one process has the Dock icon, the window and the full menu bar: Onset, File, Edit, View, Window and Help. Closing the window gives focus and the caret back to the app before it. The process starts over in place 60 s after its last window closes, which drops what the window loaded and keeps the Dock icon. If it crashes it is started again. The scroll bar has its own space beside the page and covers no control. No \"Copy diagnostics\" item: the app has no such feature yet", checked = "Focus check (`apps/macos/Checks/focus.sh`: Dock icon, menu bar, focus and caret, fresh start, crash, one quit, silent login). Walkthrough (`--verify-demo --demo --keyboard`: every menu, its items, what is enabled, that an open menu stays open, minimize and reopen). Behavior check (scroll bar on every page, floating and always shown). A real click in the Dock and a real Command-Tab: unchecked" }
-windows = { status = "not-started", note = ". There is no window yet, so there is nothing to give a menu to", checked = "" }
+windows = { status = "partial", note = "a click on the tray icon, \"Open Onset\" in its menu or starting Onset again opens one window, with Windows' own caption buttons, a taskbar icon, the light or dark setting and the text size of Windows. It remembers its size and place. Closing it leaves Onset in the tray, and nothing opens it during a dictation. Windows apps like this one have no menu bar. The window has History and Settings. Modes, Vocabulary, Models and Setup are not in it yet", checked = "Unit tests (place on the screen, tray clicks), by hand under Wine on 2026-12-23: a second launch opens it, Alt+F4 closes it and Onset runs on, and it opens again at the size it was given. Wine step 6c checks a second launch too and has not run since. A click on a real tray icon, a change of theme, text size or screen density while it is open: unchecked" }
 ios = { status = "not-applicable", note = "an iPhone app has no menu bar", checked = "" }
 
 [[features]]
@@ -343,7 +343,7 @@ id = "history-window"
 group = "ui"
 title = "History window"
 mac = { status = "done", note = "", checked = "Live dictation check (History data). Behavior check: paging, a dictation saved while a row is open, deleting a search hit, pictures of the page. The open window: unchecked" }
-windows = { status = "not-started", note = "", checked = "" }
+windows = { status = "partial", note = "the first page of the window: search, days, the app's own icon when Windows knows it, Copy, Fix a word, what you said, how it was rewritten, and Delete in the menu of a dictation or with a right click. Words kept from a password field stay hidden until their row is opened, and a copy of them stays out of Windows' clipboard history. Copy waits while a dictation goes on", checked = "Page and layout tests without Windows (`apps/windows/src/ui/tests.rs`), pictures of the page (`cargo run -p inflect-windows --example window-render`), and by hand under Wine on 2026-12-23 with invented dictations: search, Copy, Fix a word and Delete. Narrator: unchecked" }
 ios = { status = "partial", note = "the History tab, with search, Copy, Original and Fix a word", checked = "Tests on the Mac: `LibraryTests.swift`, and drawings made on the Mac" }
 
 [[features]]
@@ -351,7 +351,7 @@ id = "settings-window"
 group = "ui"
 title = "Settings window"
 mac = { status = "done", note = "", checked = "unchecked" }
-windows = { status = "partial", note = "no window. A Settings submenu in the tray menu, built from the shared setting list (`settings_schema.rs`), so a new setting shows up in it by itself: check items, and submenus for choices, microphones, speech models, days and minutes. The shortcut is shown and cannot be changed there. App style rules, vocabulary and cloud providers: `inflect` or the settings file. Settings cannot be changed during a dictation. Help lines are not shown", checked = "Settings menu tests (`settings_menu.rs`), and Wine step 6c changes three settings in it and reads each back from `settings.json`. Wine step 2 for `inflect config`" }
+windows = { status = "partial", note = "a page of the window: General, Privacy and About, built from the shared setting list (`settings_schema.rs`) with its help lines, so a new setting shows up by itself. The same settings are in the tray menu's Settings submenu. App style rules, vocabulary and cloud providers: `inflect` or the settings file. Settings cannot be changed during a dictation", checked = "Page tests (`apps/windows/src/ui/tests.rs`: every setting for Windows has its control, and one made up for the test shows up), pictures of the page, by hand under Wine on 2026-12-23 (Smart formatting turned on in the window, read back from `settings.json`). Settings menu tests (`settings_menu.rs`), and Wine step 6c changes three settings in the menu and reads each back from `settings.json`. Wine step 2 for `inflect config`" }
 ios = { status = "partial", note = "the names and help lines come from the shared list (`setting_labels` in `inflect-mobile`), worded for an iPhone", checked = "Rust tests (`inflect-core`, `inflect-mobile`), and drawings made on the Mac" }
 
 [[features]]
@@ -421,7 +421,7 @@ group = "running"
 title = "Stable and Nightly update channels"
 settings = ["updates.channel", "updates.auto_check"]
 mac = { status = "done", note = "shared Rust core (`inflect-update`) checks Ed25519-signed manifests from GitHub Releases, verifies exact size and SHA-256, and downloads in the background, trusting the certificates the system trusts. Settings > General > Updates switches Stable and Nightly, toggles automatic checks, and runs manual checks, as does Check for Updates… in the Onset menu. Popover and Settings say the same words for each step: checking, downloading, ready, installing, failed, and which of them failed. A click during a dictation says that it waits, and goes on when the dictation ends. A copy signed by someone else than the new version says that it has to be replaced once by hand and opens the Releases page. After an update the window comes back if it was open, and the recording bar and Settings name the new version once. Each step is one line in the app log", checked = "Offline core tests (16 unit tests + signing tool CLI test); two signed dry-run builds via `scripts/release.sh`; real end-to-end Mac upgrade (bundle swap, `CFBundleVersion` and `CDHash` change, rollback copy, relaunch) and 4 refusals (other key, changed zip byte, ad-hoc app, older build); `Behavior.swift` checks for Settings rows, engine round-trip, the words of every step in both places, waiting for a dictation, the refused signature and the first start of a new version. Walkthrough with `--show --update refused` runs a refused update through both processes. Live GitHub Releases upload and notarization: unchecked" }
-windows = { status = "partial", note = "in the tray menu: \"Check for updates\", then \"Update ready\" and \"Restart to update\". Release channel and \"Check automatically\" are in its Settings. A thread of its own checks 15 s after the start and once a day, never in a development build and never during a dictation. A failed check shows only when the user asked for it, and says whether GitHub did not answer, answered with a fault, or could not be trusted. \"Restart to update\" checks the download again, holds the file until setup has ended so nobody can change it, makes sure no dictation is in progress or waits to be transcribed or saved (`Engine::stop_if_nothing_waits`), and starts setup with `/S`, which closes Onset, replaces it and starts it. A setup that has not closed Onset after two minutes is ended. A copy outside `%LOCALAPPDATA%\\Programs\\Onset` downloads nothing and offers the releases page", checked = "Model and thread tests with a faked network (`update_model.rs`, `updater.rs`), engine tests for the stop. Wine step 6d: a test build with its own key and a feed in a local folder (`examples/update-check.rs`) finds an update by itself, refuses one changed on disk, turns its shortcut back on when setup gives up or hangs, runs again after a setup that could not replace the files, and is replaced by the real build, with sign-in still off and settings, history and models kept. Wine step 6c: the shipped build says that a check failed. No check of the real feed, no download over the network by the Windows app, and nothing on real Windows" }
+windows = { status = "partial", note = "in the tray menu and the window's Settings: \"Check for updates\", then \"Update ready\" and \"Restart to update\". Release channel and \"Check automatically\" are in its Settings. A thread of its own checks 15 s after the start and once a day, never in a development build and never during a dictation. A failed check shows only when the user asked for it, and says whether GitHub did not answer, answered with a fault, or could not be trusted. \"Restart to update\" checks the download again, holds the file until setup has ended so nobody can change it, makes sure no dictation is in progress or waits to be transcribed or saved (`Engine::stop_if_nothing_waits`), and starts setup with `/S`, which closes Onset, replaces it and starts it. A setup that has not closed Onset after two minutes is ended. A copy outside `%LOCALAPPDATA%\\Programs\\Onset` downloads nothing and offers the releases page", checked = "Model and thread tests with a faked network (`update_model.rs`, `updater.rs`), engine tests for the stop. Wine step 6d: a test build with its own key and a feed in a local folder (`examples/update-check.rs`) finds an update by itself, refuses one changed on disk, turns its shortcut back on when setup gives up or hangs, runs again after a setup that could not replace the files, and is replaced by the real build, with sign-in still off and settings, history and models kept. Wine step 6c: the shipped build says that a check failed. No check of the real feed, no download over the network by the Windows app, and nothing on real Windows" }
 ios = { status = "not-applicable", note = "the App Store updates apps", checked = "" }
 
 [[features]]
@@ -430,7 +430,7 @@ group = "running"
 title = "Launch at login"
 settings = ["launch_at_login"]
 mac = { status = "done", note = "", checked = "unchecked" }
-windows = { status = "partial", note = "setup's \"Start Onset when I sign in\", on by default, writes the `Run` value. The tray menu's Settings have it as \"Launch at login\" with a check mark. It reads the value each time the menu opens, writes or deletes it, and shows unchecked when Windows has Onset turned off in Startup apps, a switch it reads and never writes", checked = "Wine step 6d reads setup's value back. Settings menu tests for what the item shows and does. A test run as a Windows program under Wine writes, reads back and deletes a value of its own with the real calls. The item itself is unseen under Wine. That Windows starts Onset at sign-in, and the format of the Startup apps switch: unchecked" }
+windows = { status = "partial", note = "setup's \"Start Onset when I sign in\", on by default, writes the `Run` value. Settings, in the window and the tray menu, have it as \"Launch at login\". It reads the value each time the menu opens or the person comes back to the window, writes or deletes it, and shows unchecked when Windows has Onset turned off in Startup apps, a switch it reads and never writes", checked = "Wine step 6d reads setup's value back. Settings menu tests for what the item shows and does. A test run as a Windows program under Wine writes, reads back and deletes a value of its own with the real calls. The item itself is unseen under Wine. That Windows starts Onset at sign-in, and the format of the Startup apps switch: unchecked" }
 ios = { status = "not-applicable", note = "", checked = "" }
 
 [[features]]
@@ -438,7 +438,7 @@ id = "single-instance"
 group = "running"
 title = "Starting it twice"
 mac = { status = "done", note = "handled by macOS", checked = "unchecked" }
-windows = { status = "done", note = "under Wine: the second launch shows a hint and exits", checked = "Wine step 6c and tests" }
+windows = { status = "done", note = "under Wine: the second launch opens the window of the first and exits", checked = "Tests, and by hand under Wine on 2026-12-23. Wine step 6c checks it and has not run since the window" }
 ios = { status = "not-applicable", note = "handled by iOS", checked = "" }
 
 [[features]]
@@ -455,7 +455,7 @@ group = "running"
 title = "Unload speech model when idle (`warm.unload_after_idle_secs`)"
 settings = ["warm.unload_after_idle_secs"]
 mac = { status = "done", note = "Settings > Privacy & storage > Memory (Keep loaded or unload after 1/5/10/30 minutes)", checked = "Engine idle-unload tests (`engine_runtime.rs`) and Settings coverage check (`apps/macos/Checks/Behavior.swift`)" }
-windows = { status = "partial", note = "the shared engine applies it. In the tray menu's Settings: 1, 5, 10 or 30 minutes, or keep it loaded", checked = "Engine tests as Windows programs under Wine (step 7), with a fake speech engine: `idle_unload_unloads_model_after_configured_period`. Wine step 6c chooses 10 minutes in the menu, reads it back from `settings.json` and takes `06c-tray-menu-settings.png` with the mark on it. The unload itself: not run with the real helper" }
+windows = { status = "partial", note = "the shared engine applies it. In Settings, in the window and the tray menu: 1, 5, 10 or 30 minutes, or keep it loaded", checked = "Engine tests as Windows programs under Wine (step 7), with a fake speech engine: `idle_unload_unloads_model_after_configured_period`. Wine step 6c chooses 10 minutes in the menu, reads it back from `settings.json` and takes `06c-tray-menu-settings.png` with the mark on it. The unload itself: not run with the real helper" }
 ios = { status = "not-applicable", note = "the recognizer is Apple's", checked = "" }
 
 [[features]]

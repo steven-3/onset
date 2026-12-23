@@ -41,12 +41,12 @@ impl MenuSource for EngineRecentSource {
 /// Copies `text` where a dictation that is only copied goes: the clipboard, or for tests the
 /// private pasteboard file `INFLECT_PASTEBOARD` names, as the engine and the Mac menu do. Opening
 /// a busy clipboard waits at most 100 ms. The copy stays in Windows clipboard history, as Ctrl+C
-/// would leave it: the user asked for these words to keep, and a dictation kept from a password
-/// field is never copied here. The error names the clipboard's failure, never the words.
-pub fn copy_to_clipboard(text: &str) -> inflect_core::Result<()> {
+/// would leave it, unless it is `secret`: words kept from a password field, which only the window
+/// can copy. The error names the clipboard's failure, never the words.
+pub fn copy_to_clipboard(text: &str, secret: bool) -> inflect_core::Result<()> {
     let board = std::env::var(PASTEBOARD_ENV).ok();
     match resolve_pasteboard_target(&std::env::temp_dir(), board.as_deref(), false) {
         PasteboardTarget::PrivateFile(path) => write_private_pasteboard(&path, text),
-        PasteboardTarget::SystemClipboard => write_clipboard_text(text, false).map(|_| ()),
+        PasteboardTarget::SystemClipboard => write_clipboard_text(text, secret).map(|_| ()),
     }
 }

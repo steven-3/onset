@@ -121,7 +121,7 @@ impl Dialog {
                 let menu = match role {
                     ModelRole::Speech => "click the Onset icon near the clock and choose Download",
                     ModelRole::Rewrite => {
-                        "click the Onset icon near the clock, then Settings, and choose Download"
+                        "right-click the Onset icon near the clock, then Settings, and choose Download"
                     }
                 };
                 let why = match problem {

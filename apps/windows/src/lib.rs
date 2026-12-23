@@ -13,6 +13,7 @@ pub mod settings_menu;
 pub mod sounds;
 mod text;
 pub mod tray_model;
+pub mod ui;
 pub mod update_model;
 pub mod updater;
 

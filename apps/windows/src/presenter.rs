@@ -6,12 +6,16 @@ use crate::tray_model::{
     TrayConfirmation, TraySnapshot, TrayStatusContext, build_tray_snapshot, mic_is_off,
     settings_editable,
 };
+use crate::ui::host::{HostState, WindowCommand};
+use crate::update_model::UpdateState;
 use crate::{BarState, Levels, Stage};
 use inflect_core::copy::{
     MODEL_NOT_CHOSEN, MODEL_SPEECH_CHECKING, MODEL_SPEECH_CONNECTING, MODEL_SPEECH_QUEUED,
     STATUS_NO_SPEECH_MODEL_SELECTED, model_speech_downloading,
 };
-use inflect_core::{EngineStatus, HistoryEntry, InflectError, PermissionKind, RecordingTrigger};
+use inflect_core::{
+    EngineStatus, HistoryEntry, InflectError, PermissionKind, RecordingTrigger, Settings,
+};
 use inflect_platform::windows::permissions_logic::MicrophoneSwitch;
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -132,7 +136,6 @@ pub enum AppEvent {
     ActionError(String),
     BarFailed(String),
     BarRecovered,
-    ShowExistingInstance,
     /// The engine's settings at start-up, as the menu opens, or after a change made there.
     MenuSettingsRead {
         menu: MenuSettings,
@@ -167,6 +170,10 @@ pub enum AppEvent {
         /// Whether the shortcut was turned off for it.
         shortcut_off: bool,
     },
+    /// The updater says something else now. Only the window shows it before it is asked.
+    UpdateChanged,
+    /// Asked in the window. `app.rs` carries it out.
+    Window(WindowCommand),
     TimerFired(TimerId),
     TimerSetupFailed(TimerId),
 }
@@ -528,9 +535,7 @@ impl AppPresenter {
             AppEvent::BarRecovered => {
                 self.bar_error = None;
             }
-            AppEvent::ShowExistingInstance => {
-                self.handle_show_existing(&mut effects);
-            }
+            AppEvent::UpdateChanged | AppEvent::Window(_) => return effects,
             AppEvent::MenuSettingsRead {
                 menu,
                 paste_at_cursor,
@@ -710,6 +715,22 @@ impl AppPresenter {
         let id = self.next_timer_id;
         self.next_timer_id = self.next_timer_id.wrapping_add(1).max(1);
         TimerId(id)
+    }
+
+    /// What the window shows of Onset's state. The rest of it is Windows' and the updater's.
+    pub fn host_state(
+        &self,
+        settings: &Settings,
+        start_at_sign_in: bool,
+        update: UpdateState,
+    ) -> HostState {
+        HostState::new(
+            &self.tray_context(),
+            &self.hotkey_label,
+            settings,
+            start_at_sign_in,
+            update,
+        )
     }
 
     fn tray_context(&self) -> TrayStatusContext {
@@ -979,30 +1000,6 @@ impl AppPresenter {
                 self.last_error = Some(message.clone());
                 self.show_timed(BarState::Error(message), NOTICE_DURATION, effects);
             }
-        }
-    }
-
-    fn handle_show_existing(&mut self, effects: &mut PresenterEffects) {
-        // While paused the shortcut does nothing, so the hint would be a false promise. The
-        // tray already says "Paused".
-        if self.is_session_in_progress() || self.paused {
-            return;
-        }
-        let shows_arm_failure = self.startup_error.is_none() && self.hotkey_error.is_some();
-        let state = if let Some(err) = self.startup_error.clone() {
-            BarState::Error(err)
-        } else if let Some(err) = self.hotkey_error.clone() {
-            BarState::Error(err)
-        } else if matches!(self.engine_status, Some(EngineStatus::NoModel)) {
-            self.no_model_bar()
-        } else if let Some(EngineStatus::NeedsPermission(kind)) = self.engine_status {
-            BarState::Permission(kind)
-        } else {
-            BarState::Hint(self.hotkey_label.clone())
-        };
-        self.show_timed(state, NOTICE_DURATION, effects);
-        if shows_arm_failure {
-            self.arm_failure_notice = self.dismiss_timer;
         }
     }
 

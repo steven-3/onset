@@ -1,0 +1,623 @@
+//! The tree a page is made of, and where each part of it goes.
+//!
+//! A page is a function from the model to one `Node`. It is made anew when the model changes, and
+//! `lay_out` turns it into a flat list of places that is drawn, hit, read out and tested.
+
+use super::canvas::{Ink, Measure, Picture, Rect, Type};
+use super::icons::Icon;
+use super::model::Msg;
+use std::cell::Cell;
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Len {
+    /// As much as its content takes.
+    Fit,
+    /// What the others leave.
+    Fill,
+    Px(f32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Axis {
+    Across,
+    Down,
+    /// Each child over the one before it.
+    Over,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Align {
+    Start,
+    Middle,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Pad {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+/// What is behind a part. `paint.rs` knows its colours in every state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Paper {
+    None,
+    Rail,
+    Page,
+    Card,
+    Sheet,
+    /// Over the page behind a sheet.
+    Scrim,
+    Divider,
+    /// The one main button of a view.
+    Main,
+    Other,
+    Quiet,
+    /// A row of a card that can be pressed.
+    Row,
+    /// A row of the sidebar.
+    Nav {
+        chosen: bool,
+    },
+    Track,
+    Segment {
+        chosen: bool,
+    },
+    Switch {
+        on: bool,
+    },
+    Field,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Content {
+    Nothing,
+    Words {
+        words: String,
+        role: Type,
+        ink: Ink,
+        lines: Option<u32>,
+    },
+    Icon(Icon, Ink),
+    Picture(Picture),
+    Field(Field),
+}
+
+/// One line of text that can be edited.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Field {
+    pub id: &'static str,
+    /// What a screen reader calls it. The placeholder is gone once it has words.
+    pub name: &'static str,
+    pub value: String,
+    pub placeholder: &'static str,
+}
+
+/// One line of a menu that a button opens.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MenuLine {
+    pub label: String,
+    pub chosen: bool,
+    /// `None` for a line that only says something.
+    pub msg: Option<Msg>,
+}
+
+/// What pressing a part does.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Act {
+    Do(Msg),
+    Menu(Vec<MenuLine>),
+}
+
+/// What a part is to a screen reader.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Title,
+    Heading,
+    Words,
+    Button,
+    Tab,
+    Switch,
+    Choice,
+    MenuButton,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Says {
+    pub role: Role,
+    pub name: String,
+    pub help: String,
+    /// The value beside the name, such as what a menu button is set to.
+    pub value: String,
+    /// On, chosen or open, for a part that can be.
+    pub on: Option<bool>,
+}
+
+impl Says {
+    pub fn new(role: Role, name: impl Into<String>) -> Self {
+        Self {
+            role,
+            name: name.into(),
+            help: String::new(),
+            value: String::new(),
+            on: None,
+        }
+    }
+
+    pub fn on(mut self, on: bool) -> Self {
+        self.on = Some(on);
+        self
+    }
+
+    pub fn help(mut self, help: impl Into<String>) -> Self {
+        self.help = help.into();
+        self
+    }
+
+    pub fn value(mut self, value: impl Into<String>) -> Self {
+        self.value = value.into();
+        self
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Node {
+    /// Names the part from one tree to the next. A setting's control has the setting's id.
+    pub id: String,
+    pub axis: Axis,
+    /// How children sit across the axis.
+    pub align: Align,
+    pub width: Len,
+    pub height: Len,
+    pub min_height: f32,
+    pub max_width: f32,
+    pub pad: Pad,
+    pub gap: f32,
+    pub paper: Paper,
+    pub content: Content,
+    pub act: Option<Act>,
+    pub enabled: bool,
+    /// The menu of a right click.
+    pub context: Vec<MenuLine>,
+    pub says: Option<Says>,
+    /// Its children move when they do not fit.
+    pub scrolls: bool,
+    /// Nothing outside it can be reached.
+    pub modal: bool,
+    pub children: Vec<Node>,
+    memo: Cell<Option<(f32, f32, f32)>>,
+}
+
+impl Node {
+    pub fn new(axis: Axis) -> Self {
+        Self {
+            id: String::new(),
+            axis,
+            align: Align::Start,
+            width: Len::Fit,
+            height: Len::Fit,
+            min_height: 0.0,
+            max_width: f32::INFINITY,
+            pad: Pad::default(),
+            gap: 0.0,
+            paper: Paper::None,
+            content: Content::Nothing,
+            act: None,
+            enabled: true,
+            context: Vec::new(),
+            says: None,
+            scrolls: false,
+            modal: false,
+            children: Vec::new(),
+            memo: Cell::new(None),
+        }
+    }
+
+    pub fn row(children: Vec<Node>) -> Self {
+        let mut node = Self::new(Axis::Across).align(Align::Middle);
+        node.children = children;
+        node
+    }
+
+    pub fn column(children: Vec<Node>) -> Self {
+        let mut node = Self::new(Axis::Down);
+        node.children = children;
+        node
+    }
+
+    pub fn over(children: Vec<Node>) -> Self {
+        let mut node = Self::new(Axis::Over).align(Align::Middle);
+        node.children = children;
+        node
+    }
+
+    /// Takes room and draws nothing.
+    pub fn space(width: Len, height: Len) -> Self {
+        Self::new(Axis::Down).width(width).height(height)
+    }
+
+    pub fn id(mut self, id: impl Into<String>) -> Self {
+        self.id = id.into();
+        self
+    }
+
+    pub fn align(mut self, align: Align) -> Self {
+        self.align = align;
+        self
+    }
+
+    pub fn width(mut self, width: Len) -> Self {
+        self.width = width;
+        self
+    }
+
+    pub fn height(mut self, height: Len) -> Self {
+        self.height = height;
+        self
+    }
+
+    pub fn fill(self) -> Self {
+        self.width(Len::Fill)
+    }
+
+    pub fn min_height(mut self, height: f32) -> Self {
+        self.min_height = height;
+        self
+    }
+
+    pub fn max_width(mut self, width: f32) -> Self {
+        self.max_width = width;
+        self
+    }
+
+    pub fn pad(mut self, across: f32, down: f32) -> Self {
+        self.pad = Pad {
+            left: across,
+            top: down,
+            right: across,
+            bottom: down,
+        };
+        self
+    }
+
+    pub fn pads(mut self, pad: Pad) -> Self {
+        self.pad = pad;
+        self
+    }
+
+    pub fn gap(mut self, gap: f32) -> Self {
+        self.gap = gap;
+        self
+    }
+
+    pub fn paper(mut self, paper: Paper) -> Self {
+        self.paper = paper;
+        self
+    }
+
+    pub fn content(mut self, content: Content) -> Self {
+        self.content = content;
+        self
+    }
+
+    pub fn act(mut self, act: Act) -> Self {
+        self.act = Some(act);
+        self
+    }
+
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    pub fn context(mut self, context: Vec<MenuLine>) -> Self {
+        self.context = context;
+        self
+    }
+
+    pub fn says(mut self, says: Says) -> Self {
+        self.says = Some(says);
+        self
+    }
+
+    pub fn scrolls(mut self) -> Self {
+        self.scrolls = true;
+        self
+    }
+
+    pub fn modal(mut self) -> Self {
+        self.modal = true;
+        self
+    }
+
+    fn measure(&self, room: f32, by: &mut dyn Measure) -> (f32, f32) {
+        if let Some((asked, w, h)) = self.memo.get()
+            && asked == room
+        {
+            return (w, h);
+        }
+        let most = room.min(self.max_width);
+        let outer = if let Len::Px(w) = self.width { w } else { most };
+        let inside = (outer - self.pad.left - self.pad.right).max(0.0);
+        let (w, h) = match &self.content {
+            Content::Words {
+                words, role, lines, ..
+            } => by.words(words, *role, inside, *lines),
+            Content::Nothing => self.measure_children(inside, by),
+            Content::Field(_) => by.words("", Type::Help, inside, Some(1)),
+            Content::Icon(..) | Content::Picture(_) => (0.0, 0.0),
+        };
+        let w = match self.width {
+            Len::Px(w) => w,
+            Len::Fill => most,
+            Len::Fit => (w + self.pad.left + self.pad.right).min(most),
+        };
+        let h = match self.height {
+            Len::Px(h) => h,
+            _ => (h + self.pad.top + self.pad.bottom).max(self.min_height),
+        };
+        self.memo.set(Some((room, w, h)));
+        (w, h)
+    }
+
+    fn gaps(&self) -> f32 {
+        self.gap * self.children.len().saturating_sub(1) as f32
+    }
+
+    fn measure_children(&self, inside: f32, by: &mut dyn Measure) -> (f32, f32) {
+        let sizes = self.child_sizes(inside, by);
+        let across: Vec<f32> = sizes.iter().map(|size| size.0).collect();
+        let down: Vec<f32> = sizes.iter().map(|size| size.1).collect();
+        let most = |sizes: &[f32]| sizes.iter().copied().fold(0.0, f32::max);
+        match self.axis {
+            Axis::Across => (across.iter().sum::<f32>() + self.gaps(), most(&down)),
+            Axis::Down => (most(&across), down.iter().sum::<f32>() + self.gaps()),
+            Axis::Over => (most(&across), most(&down)),
+        }
+    }
+
+    fn child_sizes(&self, inside: f32, by: &mut dyn Measure) -> Vec<(f32, f32)> {
+        if self.axis != Axis::Across {
+            return self
+                .children
+                .iter()
+                .map(|child| child.measure(inside, by))
+                .collect();
+        }
+        let mut left = (inside - self.gaps()).max(0.0);
+        let mut sizes = vec![(0.0, 0.0); self.children.len()];
+        let fills = |child: &Node| child.width == Len::Fill;
+        for (child, size) in self.children.iter().zip(&mut sizes) {
+            if !fills(child) {
+                *size = child.measure(left, by);
+                left = (left - size.0).max(0.0);
+            }
+        }
+        let share = left / self.children.iter().filter(|child| fills(child)).count() as f32;
+        for (child, size) in self.children.iter().zip(&mut sizes) {
+            if fills(child) {
+                *size = child.measure(share, by);
+            }
+        }
+        sizes
+    }
+}
+
+/// A part in its place.
+#[derive(Debug, Clone)]
+pub struct Item {
+    pub id: String,
+    pub rect: Rect,
+    /// The part of the window it may show in.
+    pub clip: Rect,
+    pub paper: Paper,
+    pub content: Content,
+    pub act: Option<Act>,
+    /// Whether it and everything it is in can be used now.
+    pub enabled: bool,
+    /// Drawn paler, with everything in it, because it cannot be used.
+    pub faded: bool,
+    pub context: Vec<MenuLine>,
+    pub says: Option<Says>,
+    pub modal: bool,
+    /// Whether this part is what clips the ones in it.
+    pub clips: bool,
+    /// Where the parts in it end in the list. They follow it.
+    pub end: usize,
+}
+
+/// A part whose children move.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scroll {
+    pub id: String,
+    pub rect: Rect,
+    /// How high its children are together.
+    pub content: f32,
+    pub offset: f32,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Layout {
+    pub items: Vec<Item>,
+    pub scrolls: Vec<Scroll>,
+}
+
+pub fn lay_out(
+    root: Node,
+    width: f32,
+    height: f32,
+    offsets: &HashMap<String, f32>,
+    by: &mut dyn Measure,
+) -> Layout {
+    let mut layout = Layout::default();
+    let window = Rect::new(0.0, 0.0, width, height);
+    layout.place(root, window, window, true, offsets, by);
+    layout
+}
+
+impl Layout {
+    fn place(
+        &mut self,
+        mut node: Node,
+        rect: Rect,
+        clip: Rect,
+        enabled: bool,
+        offsets: &HashMap<String, f32>,
+        by: &mut dyn Measure,
+    ) {
+        let children = std::mem::take(&mut node.children);
+        let at = self.items.len();
+        let faded = enabled && !node.enabled;
+        let enabled = enabled && node.enabled;
+        self.items.push(Item {
+            id: node.id.clone(),
+            rect,
+            clip,
+            paper: node.paper,
+            content: std::mem::replace(&mut node.content, Content::Nothing),
+            act: node.act.take(),
+            enabled,
+            faded,
+            context: std::mem::take(&mut node.context),
+            says: node.says.take(),
+            modal: node.modal,
+            clips: node.scrolls,
+            end: 0,
+        });
+        let inside = Rect::new(
+            rect.x + node.pad.left,
+            rect.y + node.pad.top,
+            (rect.w - node.pad.left - node.pad.right).max(0.0),
+            (rect.h - node.pad.top - node.pad.bottom).max(0.0),
+        );
+        node.children = children;
+        let sizes = node.child_sizes(inside.w, by);
+        let gaps = node.gaps();
+        let children = std::mem::take(&mut node.children);
+
+        let (mut x, mut y) = (inside.x, inside.y);
+        let mut clip = clip;
+        let used: f32 = sizes.iter().map(|size| size.1).sum::<f32>() + gaps;
+        if node.scrolls {
+            let content = used + node.pad.top + node.pad.bottom;
+            let furthest = (content - rect.h).max(0.0);
+            let offset = offsets
+                .get(&node.id)
+                .copied()
+                .unwrap_or_default()
+                .clamp(0.0, furthest);
+            self.scrolls.push(Scroll {
+                id: node.id.clone(),
+                rect,
+                content,
+                offset,
+            });
+            y -= offset;
+            clip = clip.within(rect);
+        }
+        let growing = children
+            .iter()
+            .filter(|child| child.height == Len::Fill)
+            .count();
+        // What a child that fills the height gets: what the others leave.
+        let share = if growing == 0 {
+            0.0
+        } else {
+            let fixed: f32 = children
+                .iter()
+                .zip(&sizes)
+                .filter(|(child, _)| child.height != Len::Fill)
+                .map(|(_, size)| size.1)
+                .sum();
+            ((inside.h - gaps - fixed) / growing as f32).max(0.0)
+        };
+        let middle = |room: f32, size: f32| match node.align {
+            Align::Start => 0.0,
+            Align::Middle => ((room - size) / 2.0).max(0.0),
+        };
+        for (child, (w, h)) in children.into_iter().zip(sizes) {
+            let grows = child.height == Len::Fill;
+            let place = match node.axis {
+                Axis::Across => {
+                    let h = if grows { inside.h } else { h };
+                    let place = Rect::new(x, y + middle(inside.h, h), w, h);
+                    x += w + node.gap;
+                    place
+                }
+                Axis::Down => {
+                    let h = if grows { share } else { h };
+                    let place = Rect::new(x + middle(inside.w, w), y, w, h);
+                    y += h + node.gap;
+                    place
+                }
+                Axis::Over => {
+                    let h = if grows { inside.h } else { h.min(inside.h) };
+                    Rect::new(x + middle(inside.w, w), y + middle(inside.h, h), w, h)
+                }
+            };
+            self.place(child, place, clip, enabled, offsets, by);
+        }
+        self.items[at].end = self.items.len();
+    }
+
+    /// The parts that can be reached now: those of the sheet when one is open.
+    fn reach(&self) -> std::ops::Range<usize> {
+        self.items
+            .iter()
+            .rposition(|item| item.modal)
+            .map_or(0..self.items.len(), |at| at..self.items[at].end)
+    }
+
+    pub fn reachable(&self) -> impl DoubleEndedIterator<Item = &Item> {
+        self.items[self.reach()].iter()
+    }
+
+    pub fn item(&self, id: &str) -> Option<&Item> {
+        self.items
+            .iter()
+            .find(|item| !id.is_empty() && item.id == id)
+    }
+
+    /// The topmost part at a point that does something when it is pressed.
+    pub fn hit(&self, x: f32, y: f32) -> Option<&Item> {
+        self.reachable().rev().find(|item| {
+            item.act.is_some() && item.enabled && item.rect.has(x, y) && item.clip.has(x, y)
+        })
+    }
+
+    /// The menu of a right click at a point.
+    pub fn context_at(&self, x: f32, y: f32) -> &[MenuLine] {
+        self.reachable()
+            .rev()
+            .find(|item| !item.context.is_empty() && item.rect.has(x, y) && item.clip.has(x, y))
+            .map_or(&[], |item| &item.context)
+    }
+
+    pub fn scroll_at(&self, x: f32, y: f32) -> Option<&Scroll> {
+        self.scrolls.iter().rev().find(|area| area.rect.has(x, y))
+    }
+
+    /// The next part Tab goes to from `from`, or the one before it.
+    pub fn next_focus(&self, from: Option<&str>, back: bool) -> Option<&Item> {
+        let stops: Vec<&Item> = self
+            .reachable()
+            .filter(|item| {
+                item.enabled && (item.act.is_some() || matches!(item.content, Content::Field(_)))
+            })
+            .collect();
+        let count = stops.len();
+        if count == 0 {
+            return None;
+        }
+        let now = from.and_then(|id| stops.iter().position(|item| item.id == id));
+        let next = match (now, back) {
+            (None, false) => 0,
+            (None, true) => count - 1,
+            (Some(at), false) => (at + 1) % count,
+            (Some(at), true) => (at + count - 1) % count,
+        };
+        Some(stops[next])
+    }
+}

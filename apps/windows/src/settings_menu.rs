@@ -124,7 +124,7 @@ pub struct ListChoice {
 pub type ListRead = Option<Vec<ListChoice>>;
 
 /// The lists some settings choose from. `None` when no read has finished yet.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct MenuLists {
     pub microphones: Option<ListRead>,
     pub speech_models: Option<ListRead>,
@@ -226,28 +226,56 @@ fn setting_item(
         changes.push(SettingChange { id: desc.id, value });
         TrayCommand::ChangeSetting(changes.len() - 1)
     };
-    let choices = match (&desc.kind, &value) {
-        (SettingKind::Switch, _) => {
-            let (checked, enabled) = if desc.id == LAUNCH_AT_LOGIN_ID {
-                // The registry, not the engine, so it also works during a dictation.
-                (state.start_at_sign_in, true)
-            } else {
-                (value == SettingValue::Bool(true), state.editable)
-            };
-            return TrayMenuItem::Check {
-                command: command(SettingValue::Bool(!checked)),
-                label,
-                checked,
-                enabled,
-            };
-        }
-        (SettingKind::Shortcut, SettingValue::Shortcut(binding)) => {
-            label = format!(
-                "{label}\t{}",
-                escape_mnemonics(&windows_hotkey_label(binding))
-            );
-            shortcut_choices(binding)
-        }
+    if desc.kind == SettingKind::Switch {
+        let (checked, enabled) = if desc.id == LAUNCH_AT_LOGIN_ID {
+            // The registry, not the engine, so it also works during a dictation.
+            (state.start_at_sign_in, true)
+        } else {
+            (value == SettingValue::Bool(true), state.editable)
+        };
+        return TrayMenuItem::Check {
+            command: command(SettingValue::Bool(!checked)),
+            label,
+            checked,
+            enabled,
+        };
+    }
+    if let SettingValue::Shortcut(binding) = &value {
+        label = format!(
+            "{label}\t{}",
+            escape_mnemonics(&windows_hotkey_label(binding))
+        );
+    }
+    let choices = setting_choices(desc, &value, state.settings, state.lists);
+    let items = choices
+        .note
+        .into_iter()
+        .map(|note| TrayMenuItem::Note(note.to_owned()))
+        .chain(choices.list.into_iter().map(|(text, choice)| {
+            TrayMenuItem::Radio(TrayRadioItem {
+                selected: choice == value,
+                command: command(choice),
+                text: escape_mnemonics(&text),
+                enabled: state.editable,
+            })
+        }))
+        .collect();
+    TrayMenuItem::Submenu {
+        label,
+        enabled: state.editable,
+        items,
+    }
+}
+
+/// What `desc` can be set to, `value` among them. A switch has no list.
+pub(crate) fn setting_choices(
+    desc: &SettingDescriptor,
+    value: &SettingValue,
+    settings: &Settings,
+    lists: &MenuLists,
+) -> Choices {
+    match (&desc.kind, value) {
+        (SettingKind::Shortcut, SettingValue::Shortcut(binding)) => shortcut_choices(binding),
         (SettingKind::Choice { choices }, _) => Choices {
             note: None,
             list: choices
@@ -281,36 +309,18 @@ fn setting_item(
                 .collect(),
         },
         (SettingKind::PlatformList { source, nullable }, SettingValue::ListItem(now)) => {
-            list_choices(*source, *nullable, now.as_deref(), state)
+            list_choices(*source, *nullable, now.as_deref(), settings, lists)
         }
         // `get_setting` gives each kind its own type of value.
         _ => Choices::default(),
-    };
-    let items = choices
-        .note
-        .into_iter()
-        .map(|note| TrayMenuItem::Note(note.to_owned()))
-        .chain(choices.list.into_iter().map(|(text, choice)| {
-            TrayMenuItem::Radio(TrayRadioItem {
-                selected: choice == value,
-                command: command(choice),
-                text: escape_mnemonics(&text),
-                enabled: state.editable,
-            })
-        }))
-        .collect();
-    TrayMenuItem::Submenu {
-        label,
-        enabled: state.editable,
-        items,
     }
 }
 
 /// The choices of one submenu, each with its text and the value it sets, under an optional note.
 #[derive(Default)]
-struct Choices {
-    note: Option<&'static str>,
-    list: Vec<(String, SettingValue)>,
+pub(crate) struct Choices {
+    pub note: Option<&'static str>,
+    pub list: Vec<(String, SettingValue)>,
 }
 
 /// `SHORTCUTS`, and the one set now if it is another.
@@ -377,16 +387,16 @@ fn list_choices(
     source: SettingListSource,
     nullable: bool,
     now: Option<&str>,
-    state: &SettingsState<'_>,
+    settings: &Settings,
+    lists: &MenuLists,
 ) -> Choices {
     let modes;
     let read = match source {
-        SettingListSource::Microphones => state.lists.microphones.as_ref(),
-        SettingListSource::SpeechModels => state.lists.speech_models.as_ref(),
+        SettingListSource::Microphones => lists.microphones.as_ref(),
+        SettingListSource::SpeechModels => lists.speech_models.as_ref(),
         SettingListSource::Modes => {
             modes = Some(
-                state
-                    .settings
+                settings
                     .modes
                     .iter()
                     .map(|mode| ListChoice {

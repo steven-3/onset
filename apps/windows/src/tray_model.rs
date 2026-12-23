@@ -43,7 +43,7 @@ const MICROPHONE_ACCESS_OFF: &str = "Microphone access is off";
 
 /// What to do on that page, with the names Windows 11 gives its switches. When Windows refused
 /// the microphone and no switch is off, it is the one for desktop apps that most people miss.
-fn microphone_advice(switch: Option<MicrophoneSwitch>) -> &'static str {
+pub(crate) fn microphone_advice(switch: Option<MicrophoneSwitch>) -> &'static str {
     match switch {
         Some(MicrophoneSwitch::Policy) => "This PC's administrator turned the microphone off",
         Some(MicrophoneSwitch::Device) => "Turn on \"Microphone access\"",
@@ -137,19 +137,6 @@ pub const fn classify_mutex_result(handle_valid: bool, last_error: u32) -> Singl
     }
 }
 
-/// Returns true when a tray icon callback `lParam` should open the popup menu.
-pub const fn is_tray_menu_trigger(lparam: isize) -> bool {
-    let event = (lparam as usize & 0xFFFF) as u32;
-    matches!(
-        event,
-        WM_LBUTTONUP_CODE
-            | WM_RBUTTONUP_CODE
-            | WM_CONTEXTMENU_CODE
-            | NIN_SELECT_CODE
-            | NIN_KEYSELECT_CODE
-    )
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TrayTriggerSource {
     #[default]
@@ -157,8 +144,19 @@ pub enum TrayTriggerSource {
     Keyboard,
 }
 
+/// What a click or a key on the tray icon asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TrayAsk {
+    #[default]
+    Menu,
+    /// The window. During a dictation the menu opens instead: it can stop the dictation, and a
+    /// window would take the place the words go to.
+    Window,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TrayMenuTrigger {
+    pub ask: TrayAsk,
     pub source: TrayTriggerSource,
     /// Signed screen coordinates from `NOTIFYICON_VERSION_4` `wParam`, when defined.
     pub anchor: Option<(i32, i32)>,
@@ -181,6 +179,7 @@ pub const fn classify_tray_trigger(wparam: usize, lparam: isize) -> Option<TrayM
                 None
             };
             Some(TrayMenuTrigger {
+                ask: TrayAsk::Window,
                 source: TrayTriggerSource::Keyboard,
                 anchor,
             })
@@ -188,16 +187,19 @@ pub const fn classify_tray_trigger(wparam: usize, lparam: isize) -> Option<TrayM
         WM_CONTEXTMENU_CODE => {
             if !coords_defined {
                 Some(TrayMenuTrigger {
+                    ask: TrayAsk::Menu,
                     source: TrayTriggerSource::Keyboard,
                     anchor: None,
                 })
             } else if icon_id != 0 {
                 Some(TrayMenuTrigger {
+                    ask: TrayAsk::Menu,
                     source: TrayTriggerSource::Pointer,
                     anchor: Some((x, y)),
                 })
             } else {
                 Some(TrayMenuTrigger {
+                    ask: TrayAsk::Menu,
                     source: TrayTriggerSource::Pointer,
                     anchor: None,
                 })
@@ -210,11 +212,18 @@ pub const fn classify_tray_trigger(wparam: usize, lparam: isize) -> Option<TrayM
                 None
             };
             Some(TrayMenuTrigger {
+                ask: TrayAsk::Window,
                 source: TrayTriggerSource::Pointer,
                 anchor,
             })
         }
-        WM_LBUTTONUP_CODE | WM_RBUTTONUP_CODE => Some(TrayMenuTrigger {
+        WM_LBUTTONUP_CODE => Some(TrayMenuTrigger {
+            ask: TrayAsk::Window,
+            source: TrayTriggerSource::Pointer,
+            anchor: None,
+        }),
+        WM_RBUTTONUP_CODE => Some(TrayMenuTrigger {
+            ask: TrayAsk::Menu,
             source: TrayTriggerSource::Pointer,
             anchor: None,
         }),
@@ -414,6 +423,7 @@ pub enum TrayCommand {
     DownloadModel(ModelRole),
     CancelDownload(ModelRole),
     OpenMicrophoneSettings,
+    OpenWindow,
     Quit,
     /// Copy the words of the recent dictation at this place in the list the menu was built from.
     CopyDictation(usize),
@@ -435,6 +445,7 @@ const IDM_DOWNLOAD_REWRITE: usize = 1011;
 const IDM_CANCEL_SPEECH: usize = 1012;
 const IDM_CANCEL_REWRITE: usize = 1013;
 const IDM_MICROPHONE_SETTINGS: usize = 1014;
+const IDM_OPEN_WINDOW: usize = 1015;
 /// The newest recent dictation's id. The next places in the list take the ids after it.
 const IDM_COPY_DICTATION_FIRST: usize = 1101;
 /// The first mode item's id. Subsequent modes take the ids after it, up to `MAX_MENU_MODES`.
@@ -459,6 +470,7 @@ pub fn tray_menu_id(command: TrayCommand) -> usize {
         TrayCommand::CancelDownload(ModelRole::Speech) => IDM_CANCEL_SPEECH,
         TrayCommand::CancelDownload(ModelRole::Rewrite) => IDM_CANCEL_REWRITE,
         TrayCommand::OpenMicrophoneSettings => IDM_MICROPHONE_SETTINGS,
+        TrayCommand::OpenWindow => IDM_OPEN_WINDOW,
         TrayCommand::Quit => IDM_QUIT,
         TrayCommand::CopyDictation(slot) => IDM_COPY_DICTATION_FIRST + slot,
     }
@@ -480,6 +492,7 @@ pub fn tray_menu_command(id: usize) -> Option<TrayCommand> {
         IDM_CANCEL_SPEECH => Some(TrayCommand::CancelDownload(ModelRole::Speech)),
         IDM_CANCEL_REWRITE => Some(TrayCommand::CancelDownload(ModelRole::Rewrite)),
         IDM_MICROPHONE_SETTINGS => Some(TrayCommand::OpenMicrophoneSettings),
+        IDM_OPEN_WINDOW => Some(TrayCommand::OpenWindow),
         IDM_QUIT => Some(TrayCommand::Quit),
         _ => id
             .checked_sub(IDM_COPY_DICTATION_FIRST)
@@ -804,7 +817,7 @@ pub fn build_tray_menu(ctx: &TrayStatusContext) -> Vec<TrayMenuItem> {
             })
         })
         .collect();
-    let mut items = Vec::with_capacity(if recording_live { 8 } else { 7 });
+    let mut items = Vec::with_capacity(if recording_live { 9 } else { 8 });
     items.push(TrayMenuItem::Status(status));
     items.extend(attention_items(ctx));
     items.push(TrayMenuItem::Separator);
@@ -831,6 +844,11 @@ pub fn build_tray_menu(ctx: &TrayStatusContext) -> Vec<TrayMenuItem> {
         enabled: ctx.logs_available,
     });
     items.push(TrayMenuItem::Separator);
+    items.push(TrayMenuItem::Action {
+        command: TrayCommand::OpenWindow,
+        label: "Open Onset",
+        enabled: !ctx.session_in_progress,
+    });
     items.push(TrayMenuItem::Action {
         command: TrayCommand::Quit,
         label: "Quit Onset",
@@ -1159,6 +1177,7 @@ mod tests {
             TrayCommand::CancelDownload(ModelRole::Speech),
             TrayCommand::CancelDownload(ModelRole::Rewrite),
             TrayCommand::OpenMicrophoneSettings,
+            TrayCommand::OpenWindow,
             TrayCommand::Quit,
         ];
         commands.extend((0..RECENT_COUNT).map(TrayCommand::CopyDictation));
@@ -1444,6 +1463,7 @@ mod tests {
         assert_eq!(
             classify_tray_trigger(wparam, lparam),
             Some(TrayMenuTrigger {
+                ask: TrayAsk::Window,
                 source: TrayTriggerSource::Keyboard,
                 anchor: Some((-320, 1050)),
             })
@@ -1455,6 +1475,7 @@ mod tests {
         assert_eq!(
             classify_tray_trigger(neg_one_wparam, ctx_lparam),
             Some(TrayMenuTrigger {
+                ask: TrayAsk::Menu,
                 source: TrayTriggerSource::Keyboard,
                 anchor: None,
             })
@@ -1464,6 +1485,7 @@ mod tests {
         assert_eq!(
             classify_tray_trigger(0, WM_RBUTTONUP_CODE as isize),
             Some(TrayMenuTrigger {
+                ask: TrayAsk::Menu,
                 source: TrayTriggerSource::Pointer,
                 anchor: None,
             })
@@ -1606,6 +1628,11 @@ mod tests {
                     enabled: true,
                 },
                 TrayMenuItem::Separator,
+                TrayMenuItem::Action {
+                    command: TrayCommand::OpenWindow,
+                    label: "Open Onset",
+                    enabled: true,
+                },
                 TrayMenuItem::Action {
                     command: TrayCommand::Quit,
                     label: "Quit Onset",
@@ -2122,17 +2149,23 @@ mod tests {
         assert_eq!(icon_size_for_metric(12), 16);
         assert_eq!(icon_size_for_metric(24), 24);
         assert_eq!(icon_size_for_metric(512), 128);
+    }
 
-        assert!(is_tray_menu_trigger(WM_RBUTTONUP_CODE as isize));
-        assert!(is_tray_menu_trigger(WM_LBUTTONUP_CODE as isize));
-        assert!(is_tray_menu_trigger(WM_CONTEXTMENU_CODE as isize));
-        assert!(is_tray_menu_trigger(NIN_SELECT_CODE as isize));
-        assert!(is_tray_menu_trigger(NIN_KEYSELECT_CODE as isize));
-        // High-word icon ID in NOTIFYICON_VERSION_4 lParam must be masked off cleanly.
-        assert!(is_tray_menu_trigger(
-            (1 << 16) | WM_CONTEXTMENU_CODE as isize
-        ));
-        // Mouse move (WM_MOUSEMOVE = 0x0200) must NOT trigger popup menu.
-        assert!(!is_tray_menu_trigger(0x0200));
+    // Failure mode: a left click or Enter on the icon opens the menu and not the window, a right
+    // click opens the window, or moving the pointer over the icon opens something.
+    #[test]
+    fn a_click_asks_for_the_window_and_a_right_click_for_the_menu() {
+        let ask = |event: u32| {
+            // With the icon's number in the high word, as `NOTIFYICON_VERSION_4` sends it.
+            let lparam = (1 << 16) | event as isize;
+            classify_tray_trigger(0, lparam).map(|trigger| trigger.ask)
+        };
+        for click in [WM_LBUTTONUP_CODE, NIN_SELECT_CODE, NIN_KEYSELECT_CODE] {
+            assert_eq!(ask(click), Some(TrayAsk::Window), "{click:#x}");
+        }
+        for click in [WM_RBUTTONUP_CODE, WM_CONTEXTMENU_CODE] {
+            assert_eq!(ask(click), Some(TrayAsk::Menu), "{click:#x}");
+        }
+        assert_eq!(ask(0x0200), None);
     }
 }

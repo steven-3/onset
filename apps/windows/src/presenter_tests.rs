@@ -857,28 +857,6 @@ fn bar_failure_exposes_degraded_tray_status_and_clears_on_recovery() {
 }
 
 #[test]
-fn show_existing_instance_shows_hint_when_idle_and_does_not_disrupt_recording() {
-    let mut p = ready_presenter();
-    let show = p.handle(AppEvent::ShowExistingInstance, Duration::from_millis(10));
-    assert_eq!(
-        show.bar,
-        BarAction::Show(BarState::Hint("Right Ctrl".to_owned()))
-    );
-    let _dismiss = timer_set_id(&show, AppTimer::Dismiss);
-
-    // While recording, ShowExistingInstance must not replace the recording bar.
-    p.handle(
-        AppEvent::StatusChanged(EngineStatus::Recording {
-            trigger: RecordingTrigger::Hold,
-        }),
-        Duration::from_millis(50),
-    );
-    let during_rec = p.handle(AppEvent::ShowExistingInstance, Duration::from_millis(60));
-    assert_eq!(during_rec.bar, BarAction::Unchanged);
-    assert!(matches!(p.visible_bar(), Some(BarState::Recording { .. })));
-}
-
-#[test]
 fn failed_hotkey_arm_retries_at_2s_5s_15s_then_stops_with_zero_idle_timers() {
     let mut p = AppPresenter::new(true);
     p.handle(
@@ -1081,48 +1059,6 @@ fn arming_on_a_retry_leaves_a_newer_notice_alone() {
     );
 }
 
-// Failure mode: starting Onset again while it is paused shows "Hold Right Ctrl to talk",
-// although the key does nothing until the user resumes.
-#[test]
-fn a_second_launch_while_paused_does_not_promise_the_shortcut() {
-    let mut p = ready_presenter();
-    p.handle(AppEvent::Paused, Duration::from_secs(1));
-
-    let shown = p.handle(AppEvent::ShowExistingInstance, Duration::from_secs(2));
-
-    assert_eq!(shown.bar, BarAction::Unchanged);
-    assert_eq!(p.visible_bar(), None);
-}
-
-// Failure mode: a second launch shows the shortcut error again, which gives the notice a new
-// timer. The retry then arms the shortcut but no longer recognises the notice as its own.
-#[test]
-fn a_shortcut_error_shown_again_by_a_second_launch_still_goes_when_a_retry_arms() {
-    let mut p = AppPresenter::new(true);
-    p.handle(
-        AppEvent::EngineReady {
-            paste_at_cursor: true,
-            hotkey_label: "Right Ctrl".to_owned(),
-        },
-        Duration::ZERO,
-    );
-    p.handle(
-        AppEvent::HotkeyArmFailed("hook busy".to_owned()),
-        Duration::ZERO,
-    );
-    let again = p.handle(AppEvent::ShowExistingInstance, Duration::from_secs(1));
-    assert_eq!(
-        again.bar,
-        BarAction::Show(BarState::Error("hook busy".to_owned()))
-    );
-
-    let armed = p.handle(AppEvent::HotkeyArmSucceeded, Duration::from_secs(2));
-
-    assert_eq!(armed.bar, BarAction::Hide);
-    assert_eq!(p.visible_bar(), None);
-    assert!(p.active_timer_ids().is_empty());
-}
-
 // Failure mode: the user does not wait for the retry and chooses Resume. It works, the tray
 // says Ready, and the bar still says the shortcut is unavailable.
 #[test]
@@ -1152,26 +1088,6 @@ fn resuming_by_hand_takes_the_shortcut_error_down() {
     assert_eq!(p.visible_bar(), None);
     assert!(p.active_timer_ids().is_empty());
     assert!(p.is_listening());
-}
-
-// Failure mode: a notice shown for a second launch that is not the shortcut error gets marked
-// as the shortcut error, and the next arm success takes it down early.
-#[test]
-fn arming_leaves_a_second_launch_hint_alone() {
-    let mut p = ready_presenter();
-    p.handle(AppEvent::ShowExistingInstance, Duration::from_secs(1));
-    assert_eq!(
-        p.visible_bar(),
-        Some(&BarState::Hint("Right Ctrl".to_owned()))
-    );
-
-    let armed = p.handle(AppEvent::HotkeyArmSucceeded, Duration::from_secs(2));
-
-    assert_eq!(armed.bar, BarAction::Unchanged);
-    assert_eq!(
-        p.visible_bar(),
-        Some(&BarState::Hint("Right Ctrl".to_owned()))
-    );
 }
 
 // Failure mode: Resume takes down whatever notice is on screen, not only the shortcut error.
