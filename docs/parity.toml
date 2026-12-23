@@ -142,7 +142,7 @@ ios = { status = "partial", note = "Professional and Prompt use the shared rules
 [[features]]
 id = "mode-clean"
 group = "dictation"
-title = "Clean mode (filler, stutter and false-start removal). The words on both sides decide whether a \"like\" is filler. A comma stays where a cut filler stood between two clauses, a phrase said twice is written once, and an \"um\" the speaker talks about stays. Every mode but Raw also writes known product names the speech models split (\"post hog\") and joins a number to its unit (\"$14 50 cents\", \"ten x faster\")"
+title = "Clean mode (filler, stutter and false-start removal). The words on both sides decide whether a \"like\" is filler. A comma stays where a cut filler stood between two clauses, a phrase said twice is written once, and an \"um\" the speaker talks about stays. Every mode but Raw also writes known product names the speech models split (\"post hog\") and joins a number to its unit (\"$14 50 cents\", \"ten x faster\"). Professional ends every text with a full stop or a question mark, also one that stopped at a comma"
 modes = ["clean"]
 mac = { status = "done", note = "default mode, rules only, shown in menu bar and Modes", checked = "Text rules tests (`inflect-text`, with the invented cases in `fixtures/cleanup/word-rules.tsv`), Behavior check (`apps/macos/Checks/Behavior.swift`), live dictation check" }
 windows = { status = "partial", note = "the shared text code and engine, the default mode, chosen in the tray's Mode submenu. No dictation in Clean has run through the Windows app", checked = "Text rules and engine tests as Windows programs under Wine (step 7), the false-start pass with a fake local model included. Step 1 to 6 dictations use Raw and Professional" }

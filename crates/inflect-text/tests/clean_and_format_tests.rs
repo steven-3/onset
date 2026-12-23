@@ -189,6 +189,25 @@ fn apply_formatting_professional_rules_positive_and_negative() {
 }
 
 #[test]
+fn professional_puts_the_end_mark_in_place_of_a_last_comma() {
+    let cases: &[(&str, &str)] = &[
+        (
+            "Can we move the meeting to two,",
+            "Can we move the meeting to two?",
+        ),
+        ("The boxes are in the hall,", "The boxes are in the hall."),
+        ("Bring the ladder; ", "Bring the ladder."),
+    ];
+    for (input, expected) in cases {
+        assert_eq!(
+            apply_formatting(input, &ModeKind::Professional).unwrap(),
+            *expected,
+            "input: {input}"
+        );
+    }
+}
+
+#[test]
 fn apply_formatting_raw_and_clean_modes() {
     assert_eq!(
         apply_formatting("  um raw   text  ", &ModeKind::Raw).unwrap(),
