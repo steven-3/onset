@@ -101,6 +101,11 @@ enum DesignTokens {
         static let blocker: CGFloat = 22
         static let brand: CGFloat = 24
         static let page: CGFloat = 26
+        static let lineControl: CGFloat = 18
+        static let lineLabel: CGFloat = 20
+        static let lineEntry: CGFloat = 22
+        static let linePage: CGFloat = 32
+        static let trackingPage: CGFloat = -0.015
     }
 
     enum TypeWeight {
@@ -157,6 +162,8 @@ enum DesignTokens {
         static let pointerC1Y: Double = 1
         static let pointerC2X: Double = 0.32
         static let pointerC2Y: Double = 1
+        static let disabledOpacity: Double = 0.46
+        static let scrimOpacity: Double = 0.32
     }
 
     enum Bar {
@@ -211,5 +218,8 @@ enum DesignTokens {
         static let toggleHeight: CGFloat = 22
         static let thumb: CGFloat = 18
         static let progress: CGFloat = 5
+        static let icon: CGFloat = 16
+        static let windowMinWidth: CGFloat = 720
+        static let windowMinHeight: CGFloat = 480
     }
 }

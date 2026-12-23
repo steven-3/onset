@@ -107,6 +107,11 @@ section = 20.0
 blocker = 22.0
 brand = 24.0
 page = 26.0
+line_control = 18.0     # the line a size stands on: 13 on 18, 14 on 20, 15 on 22, 26 on 32
+line_label = 20.0
+line_entry = 22.0
+line_page = 32.0
+tracking_page = -0.015  # of the size
 
 [type_weight]
 regular = 400
@@ -138,6 +143,8 @@ pointer_c1_x = 0.23
 pointer_c1_y = 1.0
 pointer_c2_x = 0.32
 pointer_c2_y = 1.0
+disabled_opacity = 0.46
+scrim_opacity = 0.32    # black over the page behind a sheet
 
 [bar]
 waveform_radius = 2.0
@@ -190,6 +197,9 @@ toggle_width = 38.0
 toggle_height = 22.0
 thumb = 18.0
 progress = 5.0
+icon = 16.0
+window_min_width = 720.0
+window_min_height = 480.0
 
 # iPhone app and keyboard, in points at a 402 wide screen. `*_alpha` is the opacity over what iOS draws.
 [ios_colors]

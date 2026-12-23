@@ -149,5 +149,7 @@ enum Tokens {
         static let pointerC1Y: Double = 1
         static let pointerC2X: Double = 0.32
         static let pointerC2Y: Double = 1
+        static let disabledOpacity: Double = 0.46
+        static let scrimOpacity: Double = 0.32
     }
 }

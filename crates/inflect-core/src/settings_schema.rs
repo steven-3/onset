@@ -145,8 +145,30 @@ impl SettingDescriptor {
             (SettingPlatform::Ios, "history.enabled" | "history.retention_days") => {
                 "Your history is stored on this iPhone."
             }
+            (SettingPlatform::Windows, "history.enabled" | "history.retention_days") => {
+                "Your history is stored on this PC."
+            }
+            (SettingPlatform::Windows, "app_styles.enabled") => {
+                "Mail, chat and code apps get their own style. Other apps use your selected mode."
+            }
             _ => self.help,
         }
+    }
+
+    /// Whether the label says it all, so that a row shows no help line. The line is still read
+    /// out by a screen reader.
+    pub fn label_is_enough(&self) -> bool {
+        matches!(
+            self.id,
+            "mic_device"
+                | "speech_model"
+                | "mode"
+                | "paste.paste_at_cursor"
+                | "paste.restore_clipboard"
+                | "launch_at_login"
+                | "sounds"
+                | "history.enabled"
+        )
     }
 }
 
@@ -828,8 +850,10 @@ mod tests {
     #[test]
     fn help_names_the_device_it_is_read_on() {
         for desc in setting_descriptors() {
-            for platform in SettingPlatform::DESKTOP {
-                assert_eq!(desc.help_on(*platform), desc.help, "{}", desc.id);
+            assert_eq!(desc.help_on(SettingPlatform::MacOs), desc.help);
+            if desc.platforms.contains(&SettingPlatform::Windows) {
+                let help = desc.help_on(SettingPlatform::Windows);
+                assert!(!help.contains("Mac"), "{}: {help}", desc.id);
             }
             if desc.platforms.contains(&SettingPlatform::Ios) {
                 let help = desc.help_on(SettingPlatform::Ios);
