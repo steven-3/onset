@@ -444,9 +444,9 @@ ios = { status = "not-applicable", note = "handled by iOS", checked = "" }
 [[features]]
 id = "quit-stops-helpers"
 group = "running"
-title = "Quit stops the helpers"
-mac = { status = "done", note = "", checked = "unchecked" }
-windows = { status = "done", note = "under Wine", checked = "Wine step 6c" }
+title = "Quit stops the helpers and keeps the words of a dictation in progress"
+mac = { status = "done", note = "a quit during a dictation, a logout included, puts its words in History, when History is on, and pastes nothing. It waits at most 10 s for them", checked = "Engine tests (`engine_runtime.rs`: quitting while recording, transcribing and pasting, and with History off), with a fake speech engine. Quit with the real helper, and a real logout: unchecked" }
+windows = { status = "done", note = "under Wine. A quit during a dictation puts its words in History, when History is on, and pastes nothing. It waits at most 3 s for them", checked = "Wine step 6c for the helpers. Engine tests for the words, run on a Mac with a fake speech engine" }
 ios = { status = "not-applicable", note = "there are no helper programs", checked = "" }
 
 [[features]]
