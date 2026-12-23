@@ -127,8 +127,8 @@ nonisolated enum Tokens {
         static let popoverRadius: CGFloat = 13.5
         static let accentsRadius: CGFloat = 20
         static let accentRadius: CGFloat = 10
-        static let compactHeight: CGFloat = 156
-        static let fullHeight: CGFloat = 270
+        static let compactHeight: CGFloat = 160
+        static let fullHeight: CGFloat = 274
         static let barCompact: CGFloat = 48
         static let barFull: CGFloat = 42
         static let barTall: CGFloat = 76

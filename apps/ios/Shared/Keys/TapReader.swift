@@ -22,7 +22,6 @@ nonisolated final class TapReader {
     private static let doubled: Float = 3.5
     private static let swapped: Float = 4.2
     private static let costLimit: Float = 18
-    private static let width = 220
     private static let perLetterToCome: Float = 0.35
 
     private static let far: Float = 6
@@ -36,7 +35,10 @@ nonisolated final class TapReader {
     private var walked: [Tap] = []
     private var table = NodeTable()
 
-    init(words: WordList) { self.words = words }
+    /// How many beginnings of words it keeps in mind after each tap.
+    private let width: Int
+
+    init(words: WordList, width: Int = 220) { (self.words, self.width) = (words, width) }
 
     /// The words that fit, best first. With `goingOn`, also words that only begin like the taps.
     func readings(of taps: [Tap], after previous: WordList.Previous, own: OwnWords,
@@ -175,9 +177,9 @@ nonisolated final class TapReader {
     }
 
     private func keepBest(in index: Int) {
-        guard lists[index].count > Self.width else { return }
+        guard lists[index].count > width else { return }
         lists[index].sort { value($0) > value($1) }
-        lists[index].removeLast(lists[index].count - Self.width)
+        lists[index].removeLast(lists[index].count - width)
     }
 
     /// The commonest words below a node, by always opening the most promising branch.

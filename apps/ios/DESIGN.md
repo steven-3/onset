@@ -46,15 +46,16 @@ The keys stand where Apple’s stand, to a third of a point, upright and lying d
 
 ### Rows, measured from the bottom of our view
 
-| | Compact (156) | Full (270) |
+| | Compact (160) | Full (274) |
 |---|---|---|
 | Bar | 4 from the top, 389 x 48, radius 24 | 8 from the top, 389 x 42, radius 21 |
-| Row 1 | none | key tops at 201: q to p |
-| Row 2 | none | 147: a to l, inset half a key |
-| Row 3 | 93: `123` `.` `,` `?` `!` `’` delete | 93: shift, z to m, delete |
-| Row 4 | 39: `ABC` space return | 39: `123`, emoji, space, return |
+| Row 1 | none | key tops at 205: q to p |
+| Row 2 | none | 151: a to l, inset half a key |
+| Row 3 | 97: `123` `.` `,` `?` `!` `’` delete | 97: shift, z to m, delete |
+| Row 4 | 43: `ABC` space return | 43: `123`, emoji, space, return |
 
-- Rows 1 to 3 are 43 high, 11 apart. iOS ends our view 4 above the bottom of Apple’s last row, so the last row is 39 high, begins where Apple’s does, and has nothing below it.
+- Rows are 43 high, 11 apart. iOS ends our view 4 above the bottom of Apple’s last row, so upright every row stands 4 higher than Apple’s and the last one is whole. Lying down they stand where Apple’s do.
+- **Below our view iOS gives us no touch**, while Apple’s space bar still types 13 points under its lower edge. Thumbs land low, so spaces get lost: one in fourteen for a hasty hand. Two things answer that: the 4 points above, and `PhraseReader`, which puts a space back that never arrived (`lostSpace`).
 - A row listens from 4.5 above its keys to 6.5 below them (2 and 6 lying down), where Apple’s lines are when no letter is likelier. The first row listens up to the bar, so a thumb that misses q to p by a lot still types. The last one listens to the end of the view. `tapPoint` reads a tap by these areas.
 - **Which key a tap is for** (`KeyAim`): the line between two keys moves towards the less likely one, as far as Apple’s do (measured in the iOS 27.2 simulator) and no further: 6.5 points between letters side by side, 10.5 between rows, 9 at space and return, 7.5 at shift and delete. The chances come from all words the taps so far could begin, and space counts as the end of the word. The middle of a key is always that key.
 - **How the thumbs miss** (`ThumbMiss`): on an upright iPhone the keyboard learns how far from the keys the thumbs land, once a word is finished. It keeps 24 numbers for eight areas in its own store, no letter and no text, and takes at most 7 points across and 11 down off a tap.
@@ -338,7 +339,7 @@ Space, return and an apostrophe after a mark or a digit go back to the letters. 
 
 **Clicks.** Apple's three: letters, delete, and one for space, return, shift and the rest. Letters use `playInputClick()`, which follows the iPhone's switch for keyboard sounds. The other two are system sounds 1155 and 1156, which need Full Access and may not follow it; without Full Access all keys have the first one.
 
-**Correction.** Space and marks that end a word settle it. A word in our list changes only when the touches nearly hit another one, a word nobody knows when another is likelier than a name or a foreign word would be (`LetterModel`). A thumb that hit a letter for space, or space for a letter, is undone too, and the word before may change once the next one is known (`PhraseReader`). The bar shows what space will do, except to the word before: half a word would keep changing it. Delete brings back what was typed, and it stays. Words of the vocabulary and names are never taken apart, joined or changed.
+**Correction.** Space and marks that end a word settle it. A word in our list changes only when the touches nearly hit another one, a word nobody knows when another is likelier than a name or a foreign word would be (`LetterModel`). A thumb that hit a letter for space, or space for a letter, or landed below the space bar, is undone too, and the word before may change once the next one is known (`PhraseReader`). The bar shows what space will do, except to the word before: half a word would keep changing it. Delete brings back what was typed, and it stays. Words of the vocabulary and names are never taken apart, joined or changed.
 
 **Swipe typing.** As on Apple's keyboard. A finger that stays within 0.9 of a key (35 pt) of where it landed tapped, and so did one within 1.9 less than a second after another tapped letter. As long as it is a tap its letter stays up; from there on the popover goes and the line and the guesses come. The line is 20 wide at the finger, in `swipe_trail` over the letters, narrower the longer ago the finger was there, and gone after 360 ms, so it also runs out while the finger rests. After the lift the rest takes 600 ms. While swiping, the best three words show in the bar, the likeliest in the middle on the capsule; it is inserted on lift. Three others stay to swap it; delete removes the whole word. The space after it comes with what follows: a word, a digit, an opening bracket. Marks, a hyphen and return stand right at it. A name that is in the text already can be swiped. A swipe that starts on a letter keeps the touch even over the bar. A touch that starts on the bar is never a swipe. Ship Full only with swipe typing working.
 

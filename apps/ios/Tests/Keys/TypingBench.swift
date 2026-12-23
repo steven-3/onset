@@ -83,7 +83,8 @@ final class Typist {
 
     init(vocabulary: [String] = [], capitals: FieldRules.Capitals = .none) {
         desk = Desk(vocabulary: vocabulary, rules: FieldRules(capitals: capitals))
-        touches = KeyTouches(.letters, in: .init(size: CGSize(width: 402, height: 270)))
+        let height = BarMetrics(size: .full).keyboardHeight(isTall: false)
+        touches = KeyTouches(.letters, in: .init(size: CGSize(width: 402, height: height)))
         touches.onEvent = { [desk, unowned touches] event in
             if case .show = event { return }
             desk.send(event)
@@ -110,13 +111,14 @@ final class Typist {
         }
         // From the letters, also when 123 was hit by mistake.
         let layout = KeyLayout(.letters, in: touches.place), frame = layout.keys[layout.index(of: kind)!].frame
-        // The last row is drawn shorter than the others.
-        return CGPoint(x: frame.midX, y: frame.minY + 21.5)
+        return CGPoint(x: frame.midX, y: frame.midY)
     }
 
     func tap(_ key: Character, missing: CGPoint = .zero) {
         let middle = middle(of: key), point = CGPoint(x: middle.x + missing.x, y: middle.y + missing.y)
         (finger, time) = (finger + 1, time + 0.6)
+        // iOS gives a keyboard nothing of a finger below its view, where Apple’s own still types.
+        guard point.y < touches.place.size.height else { return }
         touches.began(finger, at: point, time: time)
         touches.ended(finger, at: point, time: time + 0.05)
     }

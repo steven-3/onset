@@ -26,8 +26,8 @@ struct KeyRows: Equatable, Sendable {
     let count: Int
     let height: CGFloat
     let gap: CGFloat
-    /// iOS ends our view 4 above the bottom of Apple’s last row, so ours is that much lower.
-    let last: CGFloat
+    /// iOS ends our view 4 above the bottom of Apple’s last row, and gives us no touch below it. So
+    /// upright every row stands 4 higher than Apple’s: that much less of the space bar is lost.
     let below: CGFloat
     /// Thumbs land low, so a row listens from this far above it to this far above the next one.
     let reach: CGFloat
@@ -38,7 +38,6 @@ struct KeyRows: Equatable, Sendable {
         count = layer != .compact ? 4 : isLandscape ? 1 : 2
         height = isLandscape ? 32 : Tokens.Size.keyHeight
         gap = isLandscape ? 8 : Tokens.Size.rowGap
-        last = isLandscape || isPad ? height : 39
         below = isLandscape ? 2 : isPad ? 4 : 0
         reach = isPad ? gap / 2 : isLandscape ? 2 : 4.5
         firstReach = isPad ? gap / 2 : isLandscape ? (layer == .compact ? 3 : 8) : layer == .compact ? 8 : 19
@@ -47,7 +46,7 @@ struct KeyRows: Equatable, Sendable {
     /// From one row to the next.
     var pitch: CGFloat { height + gap }
     /// From the top of the first row to the bottom of the view.
-    var fullHeight: CGFloat { CGFloat(count - 1) * pitch + last + below }
+    var fullHeight: CGFloat { CGFloat(count - 1) * pitch + height + below }
     /// The same from where a finger is on a key and no longer on the bar.
     var touchHeight: CGFloat { fullHeight + firstReach }
 }
@@ -116,7 +115,7 @@ struct KeyLayout: Equatable, Sendable {
                 let x = snap(item.x)
                 keys.append(Key(
                     kind: item.kind,
-                    frame: CGRect(x: x, y: y, width: snap(item.end) - x, height: isLast ? high.last : high.height),
+                    frame: CGRect(x: x, y: y, width: snap(item.end) - x, height: high.height),
                     touchArea: CGRect(x: left, y: areaTop, width: right - left, height: areaBottom - areaTop)))
             }
         }

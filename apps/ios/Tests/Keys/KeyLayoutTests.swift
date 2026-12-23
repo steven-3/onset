@@ -41,21 +41,21 @@ import Testing
 
     @Test func theLettersStandWhereApplesDo() throws {
         try compare([
-            (201, 43, [.init("q", 6.67, 33.33), .init("w", 46, 33.67), .init("e", 85.67, 33.33), .init("r", 125, 33.67),
+            (205, 43, [.init("q", 6.67, 33.33), .init("w", 46, 33.67), .init("e", 85.67, 33.33), .init("r", 125, 33.67),
                        .init("t", 164.67, 33.33), .init("y", 204, 33.67), .init("o", 322.67, 33.33), .init("p", 362, 33.67)]),
-            (147, 43, [.init("a", 26.33, 33.33), .init("s", 65.67, 33.67), .init("g", 184.33, 33.33), .init("l", 342.33, 33.33)]),
-            (93, 43, [.init(.shift, 6.67, 45.33), .init("z", 65.67, 33.67), .init("m", 302.67, 33.67), .init(.delete, 350, 45.67)]),
-            // iOS ends our view 4 above the bottom of Apple’s last row.
-            (39, 39, [.init(.layer(.numbers), 6.67, 43.33), .init(.emoji, 56, 43.33),
+            (151, 43, [.init("a", 26.33, 33.33), .init("s", 65.67, 33.67), .init("g", 184.33, 33.33), .init("l", 342.33, 33.33)]),
+            (97, 43, [.init(.shift, 6.67, 45.33), .init("z", 65.67, 33.67), .init("m", 302.67, 33.67), .init(.delete, 350, 45.67)]),
+            // iOS ends our view 4 above the bottom of Apple’s last row, so upright all rows are 4 higher.
+            (43, 43, [.init(.layer(.numbers), 6.67, 43.33), .init(.emoji, 56, 43.33),
                       .init(.space, 105.33, 191.33), .init(.returnKey, 302.67, 93)]),
         ].map(rounded), in: layout(.letters))
     }
 
     @Test func theMarksStandWhereApplesDo() throws {
         try compare([
-            (201, 43, [.init("1", 6.67, 33.33), .init("0", 362, 33.67)]),
-            (147, 43, [.init("-", 6.67, 33.33), .init("(", 164.67, 33.33), .init("”", 362, 33.67)]),
-            (93, 43, [.init(.layer(.symbols), 6.67, 45.33), .init(".", 65.67, 49.33), .init(",", 121, 49.33),
+            (205, 43, [.init("1", 6.67, 33.33), .init("0", 362, 33.67)]),
+            (151, 43, [.init("-", 6.67, 33.33), .init("(", 164.67, 33.33), .init("”", 362, 33.67)]),
+            (97, 43, [.init(.layer(.symbols), 6.67, 45.33), .init(".", 65.67, 49.33), .init(",", 121, 49.33),
                       .init("?", 176.33, 49.33), .init("!", 231.67, 49.33), .init("’", 287, 49.33), .init(.delete, 350, 45.67)]),
         ].map(rounded), in: layout(.numbers))
     }

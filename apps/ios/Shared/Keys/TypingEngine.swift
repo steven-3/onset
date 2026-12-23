@@ -60,7 +60,7 @@ final class TypingEngine: Typing {
         terms = vocabulary
         self.spelling = spelling
         words = data?.words
-        reader = words.map(TapReader.init)
+        reader = words.map { TapReader(words: $0) }
         phrases = data.map { PhraseReader(words: $0.words, letters: $0.letters) }
         swipes = data.map { SwipeDecoder(words: $0.words, model: $0.swipes) }
         learnOwnWords()

@@ -19,6 +19,9 @@ nonisolated final class PhraseReader {
     private static let overAsWritten: Float = 2
     /// Space hit twice, the first time as a letter.
     private static let extraSpace: Float = 3
+    /// Space that no tap stands for: iOS ends the keyboard just below the bar, and gives it nothing
+    /// of a thumb that lands lower.
+    private static let lostSpace: Float = 3
     /// Beyond this no tap was meant as space.
     private static let farFromSpace: Float = 8
     /// Beyond this, some 15 points into the space bar, a space was meant as one.
@@ -26,6 +29,8 @@ nonisolated final class PhraseReader {
     /// A word that fits its taps this well is not taken apart.
     private static let isPlain: Float = 3
     private static let mostParts = 4
+    /// A tenth of what one word gets. More found nothing better, and each lift would wait for it.
+    private static let width = 25
     /// How much better the word before must fit, now that it is known what follows.
     private static let overEarlier: Float = 1.5
     /// What nobody knows is this unlikely, and more so the less it looks like English.
@@ -40,7 +45,7 @@ nonisolated final class PhraseReader {
     init(words: WordList, letters: LetterModel) {
         self.words = words
         self.letters = letters
-        reader = TapReader(words: words)
+        reader = TapReader(words: words, width: Self.width)
     }
 
     /// How well a word that is in no list stands on its own, to be held against a reading’s score.
@@ -49,10 +54,8 @@ nonisolated final class PhraseReader {
     /// `taps` as several words, or nil when they are better as they would be written now.
     /// `written` has the readings of the taps as one word.
     func split(_ taps: [Tap], written: String, readings: [TapReader.Reading], after previous: WordList.Previous, own: OwnWords) -> String? {
-        guard taps.dropFirst().contains(where: { $0.space < Self.farFromSpace }),
-              readings.first.map({ $0.cost >= Self.isPlain }) ?? true else { return nil }
-        return parts(of: taps, after: previous, own: own, over: score(of: written, taps: taps, in: readings) + Self.overAsWritten,
-                     most: Self.mostParts)?.text
+        guard taps.count > 1, readings.first.map({ $0.cost >= Self.isPlain }) ?? true else { return nil }
+        return parts(of: taps, after: previous, own: own, over: score(of: written, taps: taps, in: readings) + Self.overAsWritten)
     }
 
     /// The word before and `taps` as one word, or nil when they are better as two.
@@ -83,26 +86,35 @@ nonisolated final class PhraseReader {
         return readings.first { $0.text.lowercased() == text.lowercased() }?.score ?? unknown(letters) - Tap.cost(of: letters, taps)
     }
 
-    /// The first word and the space behind it, then the same for the rest.
-    private func parts(of taps: [Tap], after previous: WordList.Previous, own: OwnWords, over bar: Float, most: Int) -> (text: String, score: Float)? {
-        var bar = bar, best: (text: String, score: Float)?
-        if most < Self.mostParts, let one = reader.readings(of: taps, after: previous, own: own, goingOn: false, limit: 1).first, one.score > bar {
-            (best, bar) = ((one.text, one.score), one.score)
+    /// The best way to read `taps` as two words or more, if it scores over `bar`. Goes once from left
+    /// to right and keeps the best words up to each tap, so every stretch is read only once.
+    private func parts(of taps: [Tap], after previous: WordList.Previous, own: OwnWords, over bar: Float) -> String? {
+        struct Row { var words: [String] = [], score: Float = 0, last: WordList.Previous }
+        var rows = [Row?](repeating: nil, count: taps.count + 1), bar = bar, best: String?
+        rows[0] = Row(last: previous)
+        func reach(_ index: Int, _ row: Row) {
+            guard row.score > bar, row.score > rows[index]?.score ?? -.infinity else { return }
+            rows[index] = row
         }
-        guard most > 1 else { return best }
-        for index in taps.indices.dropFirst() where taps[index].space < Self.farFromSpace {
-            guard let first = reader.readings(of: Array(taps[..<index]), after: previous, own: own, goingOn: false, limit: 1).first
-            else { continue }
-            var found = (text: first.text, score: first.score - taps[index].space)
-            if index == taps.indices.last {
-                found.score -= Self.extraSpace
-            } else {
-                guard found.score > bar, let rest = parts(
-                    of: Array(taps[(index + 1)...]), after: first.word.map { .word($0) } ?? .unknown, own: own,
-                    over: bar - found.score, most: most - 1) else { continue }
-                found = (found.text + " " + rest.text, found.score + rest.score)
+        for start in taps.indices {
+            guard let row = rows[start], row.score > bar, row.words.count < Self.mostParts else { continue }
+            for end in (start + 1)...taps.count where start > 0 || end < taps.count {
+                guard let found = reader.readings(of: Array(taps[start..<end]), after: row.last, own: own, goingOn: false, limit: 1).first
+                else { continue }
+                let next = Row(words: row.words + [found.text], score: row.score + found.score, last: found.word.map { .word($0) } ?? .unknown)
+                func behind(_ cost: Float) -> Row { Row(words: next.words, score: next.score - cost, last: next.last) }
+                if end == taps.count {
+                    if next.score > bar { (best, bar) = (next.words.joined(separator: " "), next.score) }
+                    continue
+                }
+                // Nothing was the space, or the tap was.
+                reach(end, behind(Self.lostSpace))
+                guard taps[end].space < Self.farFromSpace else { continue }
+                let spaced = behind(taps[end].space + (end + 1 == taps.count ? Self.extraSpace : 0))
+                if end + 1 < taps.count { reach(end + 1, spaced) } else if spaced.score > bar {
+                    (best, bar) = (spaced.words.joined(separator: " "), spaced.score)
+                }
             }
-            if found.score > bar { (best, bar) = (found, found.score) }
         }
         return best
     }

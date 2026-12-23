@@ -18,6 +18,20 @@ import Testing
         }
     }
 
+    /// The thumb was too low for the space bar, where iOS gives the keyboard nothing.
+    @Test func aSpaceThatNeverArrivedIsPutBack() {
+        for (sentence, low) in [("i left the keys on the table ", [1]), ("we sat next to the door ", [14]), ("thank you for coming ", [5]),
+                                ("put it on the table ", [6, 9])] {
+            let typist = Typist()
+            type(sentence, on: typist, misses: Dictionary(uniqueKeysWithValues: low.map { ($0, CGPoint(x: 0, y: 30)) }))
+            #expect(typist.text.lowercased() == sentence)
+        }
+        let typist = Typist()
+        type("thank you ", on: typist, misses: [5: CGPoint(x: 0, y: 30)])
+        typist.tap("⌫")
+        #expect(typist.text == "thankyou", "delete brings it back")
+    }
+
     /// The thumb was too low for b and hit space.
     @Test func aStraySpaceInAWordBecomesItsLetter() {
         let typist = Typist()
