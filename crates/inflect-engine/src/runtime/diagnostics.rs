@@ -192,6 +192,7 @@ impl EngineActor {
     }
 
     pub(super) fn stop_hotkey_and_cancel(&mut self) -> Result<()> {
+        self.learning.stop();
         if self.cancel_active_session_internal() {
             self.apply_session_event(self.cancel_event());
         }

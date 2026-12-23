@@ -98,6 +98,7 @@ fn vocabulary(size: usize) -> Vec<VocabEntry> {
                 source: VocabSource::Manual,
                 enabled: true,
                 hits: 0,
+                in_names: Vec::new(),
             }
         })
         .collect()

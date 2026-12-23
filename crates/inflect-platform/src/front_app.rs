@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+use inflect_core::PastedField;
 use inflect_core::{AppContext, FrontApp, Result};
 
 #[derive(Debug, Default)]
@@ -47,5 +49,11 @@ impl FrontApp for PlatformFrontApp {
         {
             crate::windows::front_app_current_and_char_before_cursor()
         }
+    }
+
+    // Windows keeps the default for now: it notices no corrections yet.
+    #[cfg(target_os = "macos")]
+    fn pasted_field(&self, app: &AppContext) -> Option<Box<dyn PastedField>> {
+        crate::macos::pasted_field::pasted_field(app)
     }
 }

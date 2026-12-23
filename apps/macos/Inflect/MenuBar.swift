@@ -32,16 +32,13 @@ struct MenuPopover: View {
     private let open: (SectionName) -> Void
     private let setup: () -> Void
     private let demo: () -> Void
-    private let correct: () -> Void
     @State private var copied: HistoryId?
     @State private var hover: HistoryId?
 
-    init(open: @escaping (SectionName) -> Void, setup: @escaping () -> Void, demo: @escaping () -> Void,
-         correct: @escaping () -> Void) {
+    init(open: @escaping (SectionName) -> Void, setup: @escaping () -> Void, demo: @escaping () -> Void) {
         self.open = open
         self.setup = setup
         self.demo = demo
-        self.correct = correct
     }
 
     private var missing: PermissionKind? {
@@ -116,7 +113,6 @@ struct MenuPopover: View {
                 if store.engine.isDemo {
                     Divider()
                     Button("Demo dictation", action: demo).keyboardShortcut("d")
-                    Button("Demo correction", action: correct).disabled(store.history.isEmpty)
                 }
             } label: { Label("Onset options", systemImage: "ellipsis") }
                 .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.icon).fixedSize().rowEnd()

@@ -9,7 +9,9 @@ use crate::session::EngineStatus;
 use crate::settings::{HotkeyBinding, PasteBehavior, WarmPolicy};
 use crate::style::StyleChoice;
 use crate::transcript::Transcript;
+use crate::vocab::LearnedWord;
 use serde::{Deserialize, Serialize};
+use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -301,6 +303,72 @@ pub trait FrontApp: Send + Sync {
     fn current_and_char_before_cursor(&self) -> Result<(Option<AppContext>, Option<char>)> {
         Ok((self.current()?, None))
     }
+
+    /// The text field that has just taken a paste in `app`, to see whether the user corrects a
+    /// name in it. `None` when another app is in front by now, when the field takes secret text,
+    /// and where the platform cannot read fields. Called after the paste, on a thread of its own
+    /// that also uses and drops what it gets.
+    fn pasted_field(&self, _app: &AppContext) -> Option<Box<dyn PastedField>> {
+        None
+    }
+}
+
+/// A part of the text in a field. It is the user's: never log it or keep it.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct FieldText {
+    pub text: String,
+    /// Where `text` starts in the field, in UTF-16 units.
+    pub start: usize,
+    /// `text` goes on to the end of the field.
+    pub at_end: bool,
+    /// Where the cursor is in the field, in UTF-16 units. `None` when text is selected.
+    pub cursor: Option<usize>,
+}
+
+/// Says how much there is, and none of it, so that no log or test output can hold it.
+impl std::fmt::Debug for FieldText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "FieldText({} bytes)", self.text.len())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FieldRead {
+    Text(FieldText),
+    /// The app did not answer in time, or not with text.
+    Unreadable,
+    /// The user is in another field or app now, or the field takes secret text by now.
+    Left,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldNews {
+    /// The time is up.
+    Nothing,
+    /// The app says that the text or the cursor changed.
+    Changed,
+    /// The user went to another field or app.
+    Left,
+}
+
+/// The text field a dictation went into. Every call has a time budget of its own, so an app that
+/// hangs holds up only the thread that asks.
+pub trait PastedField {
+    /// Where the cursor is, in UTF-16 units. `None` when that is not known.
+    fn cursor(&mut self) -> Option<usize>;
+    /// The text in `range`, in UTF-16 units, as far as the field goes. Reads nothing outside it,
+    /// and nothing at all once the user has left the field.
+    fn read(&mut self, range: Range<usize>) -> FieldRead;
+    /// One last read after `FieldNews::Left`, for a user who went to another field of the same
+    /// app. `None` when they left the app.
+    fn read_after_leaving(&mut self, _range: Range<usize>) -> Option<FieldText> {
+        None
+    }
+    /// Waits for news, at most `at_most`. A platform whose apps do not tell only waits.
+    fn wait(&mut self, at_most: Duration) -> FieldNews {
+        std::thread::sleep(at_most);
+        FieldNews::Nothing
+    }
 }
 
 pub trait SecretStore: Send + Sync {
@@ -323,6 +391,9 @@ pub trait EngineObserver: Send + Sync {
     /// The style of the dictation under way is known: once per dictation while app styles are
     /// on, shortly after the key goes down.
     fn on_style_chosen(&self, _choice: StyleChoice) {}
+    /// The user corrected a name in the text field, and Onset added it to the vocabulary. Never
+    /// sent while a dictation runs. `Engine::undo_learned` takes it out again.
+    fn on_word_learned(&self, _word: LearnedWord) {}
     fn on_download_progress(&self, progress: DownloadProgress);
     fn on_error(&self, error: InflectError);
     /// Whether this observer shows `on_partial_text` while the speaker is still talking.

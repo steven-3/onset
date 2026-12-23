@@ -11,7 +11,7 @@ final class AppTalk {
         /// A call or an alarm ended the dictation.
         var wasInterrupted = false
         var showsOriginal = false
-        /// The note that has the words. Nothing: they are in History, if that is on.
+        /// The new note that has the words. Nothing: they are in History, if that is on.
         var note: UUID?
         /// The note could not be written, so the words went to History and the clipboard alone.
         var isNoteLost = false
@@ -45,8 +45,12 @@ final class AppTalk {
     private(set) var isOpen = false
     private(set) var added: Added?
     private(set) var outcome: Outcome?
+    /// The end as this screen shows it. Words that became a note are shown there, while this fades out.
+    var result: Outcome? { outcome?.note == nil ? outcome : nil }
     private(set) var problem: ListeningProblem?
     private(set) var session: any Dictating
+    /// A dictation on this screen became a note. Whoever listens goes there, and closes the screen.
+    @ObservationIgnored var onNote: (UUID) -> Void = { _ in }
 
     @ObservationIgnored private let parts: Parts
     @ObservationIgnored private let library: Library
@@ -74,7 +78,7 @@ final class AppTalk {
         keepWatch(id)
     }
 
-    /// Dictate on the screen of the last dictation: the same again. After a note that is another.
+    /// Dictate on the screen of the last dictation: the same again.
     func again() { start(next) }
 
     /// Shows a dictation that was started from outside the app.
@@ -167,8 +171,8 @@ final class AppTalk {
         }
     }
 
-    /// Swaps the clean text for the words as spoken, and back. The clipboard follows, so what the
-    /// user sees is what a paste brings.
+    /// Swaps the clean text for the words as spoken, and back, also in the note they became. The
+    /// clipboard follows, so what the user sees is what a paste brings.
     func toggleOriginal() {
         guard var changed = outcome else { return }
         changed.showsOriginal.toggle()
@@ -221,15 +225,20 @@ final class AppTalk {
         outcome = Outcome(
             dictation: dictation, isCopied: dictation.delivered, wasInterrupted: wasInterrupted,
             note: place?.piece.note.id, place: place)
-        if let place { next = place.next }
         Task { await library.refresh(keepDays: settings.keepDays) }
+        goToNote()
     }
 
     private func deliver(_ dictation: Dictation, to place: NoteInProgress?, wasInterrupted: Bool = false) {
         guard var outcome = keep(dictation, in: place) else { return close() }
         outcome.wasInterrupted = wasInterrupted
-        next = outcome.place?.next ?? place?.piece
+        next = place?.piece
         self.outcome = outcome
+        goToNote()
+    }
+
+    private func goToNote() {
+        if isOpen, let note = outcome?.note { onNote(note) }
     }
 
     /// Saves first, so the words survive whatever the clipboard does. Nothing to show for words that

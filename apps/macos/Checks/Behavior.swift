@@ -91,7 +91,7 @@ struct Behavior {
         let screen = NSScreen.screens[0]
         let visible = ScreenLayout(screen).usable
         let popover = StatusPopover()
-        popover.present(MenuPopover(open: { _ in }, setup: {}, demo: {}, correct: {}).onset(store),
+        popover.present(MenuPopover(open: { _ in }, setup: {}, demo: {}).onset(store),
                         for: CGRect(x: visible.midX - 16, y: visible.maxY + 4, width: 32, height: 22), on: screen)
         try await Task.sleep(for: .milliseconds(350))
         guard let host = popover.contentViewController?.view, let window = host.window else {
@@ -162,7 +162,7 @@ struct Behavior {
         let screen = NSScreen.screens[0]
         let layout = ScreenLayout(screen)
         let visible = layout.usable
-        let contents = MenuPopover(open: { _ in }, setup: {}, demo: {}, correct: {}).onset(store)
+        let contents = MenuPopover(open: { _ in }, setup: {}, demo: {}).onset(store)
         for x in [visible.midX, visible.midX + 120, visible.maxX - 16, visible.minX + 16] {
             let button = CGRect(x: x - 16, y: visible.maxY + 4, width: 32, height: 22)
             let panel = StatusPopover()
@@ -479,7 +479,7 @@ struct Behavior {
         try SnapshotRenderer.write(to: pictures, name: "history-password-field", size: CGSize(width: 1040, height: 760),
                                    scheme: .light) { HistoryPage().onset(pictured) }
         try SnapshotRenderer.write(to: pictures, name: "menu-password-field", size: CGSize(width: 376, height: 520),
-                                   scheme: .light) { MenuPopover(open: { _ in }, setup: {}, demo: {}, correct: {}).onset(pictured) }
+                                   scheme: .light) { MenuPopover(open: { _ in }, setup: {}, demo: {}).onset(pictured) }
         print("PASS pictures in", pictures.path)
     }
 
@@ -567,6 +567,58 @@ struct Behavior {
             precondition(!window.isVisible && window.frame.size == expected.size, "popup change during the fade left the wrong size")
         }
         print("PASS pointer release during growth, popup size and first press with popup open or closed")
+    }
+
+    /// The bar tells what was learned after the confirmation, and never in the place of a dictation.
+    private static func checkLearned() async throws {
+        let engine = MockEngineClient()
+        let store = Store(engine)
+        let pill = RecordingPill(engine: engine, chooseModel: {})
+        var undone = 0
+        pill.onUndo = { undone += 1 }
+        let receive = engine.observer
+        engine.observer = { event in
+            receive?(event)
+            pill.receive(event)
+        }
+        let front = NSApp.keyWindow
+        func learn(_ term: String, _ heard: String) -> LearnedWord {
+            let entry = VocabEntry(term: term, heardAs: [heard], source: .learned)
+            engine.createWord(entry)
+            let word = LearnedWord(entryId: entry.id.value, term: term, heard: heard, created: true)
+            engine.observer?(.wordLearned(word))
+            return word
+        }
+        let first = learn("Kaitlyn", "Katelyn")
+        precondition(pill.state == .learned(first) && store.vocabulary.contains { $0.term == "Kaitlyn" })
+        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView is PillView }) else {
+            throw EngineFailure(message: "Missing bar")
+        }
+        precondition(window.contentView?.accessibilityLabel() == "Learned Kaitlyn")
+        precondition(NSApp.keyWindow === front && !window.isKeyWindow, "the notice took the focus")
+        let face = PillView.Face(state: .learned(first))
+        precondition(face.height == StripLayout.compact.height && face.width <= StripLayout.compact.width)
+        // A second one waits for the first, and a dictation goes before both.
+        let second = learn("Priya", "Pria")
+        precondition(pill.state == .learned(first))
+        try press("Undo")
+        precondition(undone == 1 && !engine.vocabulary.contains { $0.term == "Kaitlyn" })
+        precondition(engine.vocabulary.contains { $0.term == "Priya" }, "Undo took more than it told")
+        try await Task.sleep(for: .milliseconds(300))
+        precondition(pill.state == .learned(second))
+        try engine.beginDictation(.hold)
+        precondition(pill.state == .listening(.hold, "Clean"))
+        let third = learn("Marc", "Mark")
+        precondition(pill.state == .listening(.hold, "Clean"), "the notice took the place of a dictation")
+        try engine.endDictation()
+        try await Task.sleep(for: .milliseconds(900))
+        precondition(pill.state == .inserted(.app("Notes")))
+        try await Task.sleep(for: .milliseconds(DesignTokens.DurationMs.confirmation + 300))
+        precondition(pill.state == .learned(third))
+        try press("Undo")
+        try await Task.sleep(for: .milliseconds(300))
+        precondition(pill.state == nil && !window.isVisible)
+        print("PASS learned word, Undo, its place after a dictation and no focus")
     }
 
     private static func checkTranscript() {
@@ -815,7 +867,7 @@ struct Behavior {
         let screen = NSScreen.screens[0]
         let visible = ScreenLayout(screen).usable
         let popover = StatusPopover()
-        popover.present(MenuPopover(open: { _ in }, setup: {}, demo: {}, correct: {}).onset(store),
+        popover.present(MenuPopover(open: { _ in }, setup: {}, demo: {}).onset(store),
                         for: CGRect(x: visible.midX - 16, y: visible.maxY + 4, width: 32, height: 22), on: screen)
         try await Task.sleep(for: .milliseconds(300))
         defer { popover.close() }
@@ -1412,7 +1464,7 @@ struct Behavior {
         let screen = NSScreen.screens[0]
         let visible = ScreenLayout(screen).usable
         let popover = StatusPopover()
-        popover.present(MenuPopover(open: { _ in }, setup: {}, demo: {}, correct: {}).onset(store),
+        popover.present(MenuPopover(open: { _ in }, setup: {}, demo: {}).onset(store),
                         for: CGRect(x: visible.midX - 16, y: visible.maxY + 4, width: 32, height: 22), on: screen)
         try await Task.sleep(for: .milliseconds(300))
         defer { popover.close() }
@@ -1520,6 +1572,7 @@ struct Behavior {
         try await checkMenuRows(store)
         try checkModeBar()
         try await checkBarChanges()
+        try await checkLearned()
         let pill = RecordingPill(engine: engine, chooseModel: {})
         let receive = engine.observer
         engine.observer = { event in

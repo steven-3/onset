@@ -27,5 +27,6 @@ struct AboutScreen: View {
             }
         }
         .navigationTitle("About Onset")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

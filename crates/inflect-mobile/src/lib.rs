@@ -247,6 +247,7 @@ fn entry(term: Term) -> VocabEntry {
         source: VocabSource::Manual,
         enabled: true,
         hits: 0,
+        in_names: Vec::new(),
     }
 }
 

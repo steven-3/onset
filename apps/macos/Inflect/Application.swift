@@ -35,7 +35,6 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private(set) var window: NSWindow?
     private var correctionPanel: FloatingPanel?
     private static let panelLinger: Duration = .seconds(60)
-    private var escape: Any?
     private var showingSetup = false
 
     static func main() throws {
@@ -67,8 +66,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             client.connection.listen { [weak client] message in
                 switch message {
                 case .event(let event):
-                    // Only a process that has shown something follows events. A suggested correction shows something.
-                    if case .correction = event { _ = (NSApp.delegate as? Application)?.store }
+                    // Only a process that has shown something follows events.
                     client?.observer?(event)
                 case .menu(let frame): (NSApp.delegate as? Application)?.togglePopover(at: frame)
                 case .chooseModel:
@@ -124,7 +122,6 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         client.connection.post(.ready)
         if setupOnLaunch { openSetup() }
         else if arguments.contains("--show") { open(.history) }
-        else if arguments.contains("--correction") { correction() }
         #if WALKTHROUGH
         if arguments.contains("--check-focus") {
             Task {
@@ -181,7 +178,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return .terminateLater
     }
 
-    private var idle: Bool { window == nil && popover == nil && loaded?.hud == nil && !NSApp.isActive }
+    private var idle: Bool { window == nil && popover == nil && loaded?.remembered == nil && !NSApp.isActive }
 
     /// Drops what the window left in memory. The same process starts over, so its Dock icon stays.
     private func startOverWhenIdle() {
@@ -214,19 +211,13 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func updateIndicators() {
         startOverWhenIdle()
-        if let state = store.hud {
+        if let term = store.remembered {
             let panel = correctionPanel ?? FloatingPanel(interactive: true)
             correctionPanel = panel
-            let host = NSHostingView(rootView: CorrectionView(state: state).onset(store).fixedSize())
+            let host = NSHostingView(rootView: RememberedView(term: term).onset(store).fixedSize())
             panel.show(host, size: host.fittingSize)
         } else {
             correctionPanel?.hide()
-        }
-        if let escape { NSEvent.removeMonitor(escape); self.escape = nil }
-        if case .correction = store.hud, AXIsProcessTrusted() {
-            escape = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                if event.keyCode == 53 { self?.store.dismiss() }
-            }
         }
     }
 
@@ -236,7 +227,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         store.refreshPermissions()
         let contents = MenuPopover(
             open: { [weak self] in self?.open($0) }, setup: { [weak self] in self?.openSetup() },
-            demo: { [weak self] in self?.demo() }, correct: { [weak self] in self?.correction() }
+            demo: { [weak self] in self?.demo() }
         ).onset(store)
         guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(frame) }) ?? NSScreen.main else { return }
         let panel = StatusPopover()
@@ -384,10 +375,5 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard store.engine.isDemo else { return }
         popover?.performClose(nil)
         store.engine.playDemo()
-    }
-    private func correction() {
-        popover?.performClose(nil)
-        guard store.engine.isDemo, let entry = store.history.first else { return }
-        store.engine.observer?(.correction(entry.id, heard: "note secret", replacement: "NoteSector"))
     }
 }

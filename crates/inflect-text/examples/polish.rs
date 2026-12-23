@@ -105,5 +105,6 @@ fn parse_vocab_spec(spec: &str, idx: usize) -> VocabEntry {
         source: VocabSource::Manual,
         enabled: true,
         hits: 0,
+        in_names: Vec::new(),
     }
 }

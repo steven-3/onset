@@ -31,7 +31,10 @@ struct RecordingWave: View {
 
     let session: any Dictating
     let microphone: Microphone
+    /// A few bars beside live words.
     var isMeter = false
+
+    private static let meterBars: CGFloat = 7
 
     var body: some View {
         HStack(spacing: isMeter ? Tokens.Space.small : Tokens.Space.gap) {
@@ -41,8 +44,8 @@ struct RecordingWave: View {
                     .opacity(microphone == .open ? 1 : 0)
                     .accessibilityHidden(true)
             }
-            WaveformView(session: session, isRunning: microphone == .open, isMeter: isMeter)
-                .frame(width: isMeter ? WaveformView.meterWidth : nil)
+            WaveformView(session: session, isRunning: microphone == .open)
+                .frame(width: isMeter ? Self.meterBars * Tokens.Wave.waveformStep : nil)
         }
     }
 }

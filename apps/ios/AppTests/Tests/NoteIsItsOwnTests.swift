@@ -43,12 +43,22 @@ struct NoteIsItsOwnTests {
         return next.all.map(\.text)
     }
 
-    /// Dictate in the tab bar. Its result stays on the screen.
+    /// Dictate in the tab bar. The note is open when it ends.
     private func newNote(_ words: String) async {
         model.place = .dictate
+        await finish(words)
+    }
+
+    /// Tries a mode out. Its result stays on the screen.
+    private func tryOut(_ words: String) async {
+        model.dictate()
+        await finish(words)
+    }
+
+    private func finish(_ words: String) async {
         await world.says(words, in: listener)
         talk.stop()
-        await until("the note is done") { !listener.isActive }
+        await until("it is done") { !listener.isActive }
     }
 
     /// The Action Button, or the control in Control Center.
@@ -122,32 +132,27 @@ struct NoteIsItsOwnTests {
         await until("done") { talk.outcome?.shown == "clean:on my way" }
     }
 
-    @Test func theScreenOfTheNoteShowsTheShortcutsWordsAndGoesOnWithThem() async {
-        await newNote("buy milk and lemons")
+    @Test func anOpenScreenShowsTheShortcutsWordsAndGoesOnWithThem() async {
+        await tryOut("just a test")
         await pressShortcut("on my way")
         await listener.finish()
         #expect(talk.outcome?.shown == "clean:on my way" && talk.outcome?.note == nil)
-        // Whatever is done with them there, the note is not theirs.
         talk.toggleOriginal()
         #expect(world.clipboard == "on my way")
         talk.choose(mode: "prompt")
         await until("written again") { talk.outcome?.shown == "prompt:on my way" }
-        #expect(texts == ["clean:buy milk and lemons"])
-        model.dictate()
-        await world.says("one more", in: listener)
-        talk.stop()
-        await until("done") { !listener.isActive }
-        #expect(texts == ["clean:buy milk and lemons"])
+        await tryOut("one more")
+        #expect(texts.isEmpty)
     }
 
-    @Test func aNoteThatIsBeingWrittenAgainIsNotTheShortcuts() async {
-        await newNote("buy milk and lemons")
+    @Test func wordsThatAreBeingWrittenAgainAreNotTheShortcuts() async {
+        await tryOut("just a test")
         await pressShortcut("on my way")
         talk.choose(mode: "prompt")
         await listener.finish()
         try? await Task.sleep(for: .milliseconds(150))
-        #expect(texts.count == 1 && texts[0].hasSuffix("buy milk and lemons"))
         #expect(talk.outcome?.dictation.heard == "on my way")
+        #expect(Set(world.history.all().map(\.heard)) == ["just a test", "on my way"])
     }
 
     @Test func dictateWhileTheShortcutListensShowsThatAndLeavesTheNoteAlone() async {
@@ -163,12 +168,9 @@ struct NoteIsItsOwnTests {
 
     @Test func twoNotesAreTwoNotes() async {
         await newNote("one")
-        model.dictate()
-        await world.says("two", in: listener)
-        talk.stop()
-        await until("done") { !listener.isActive }
-        talk.choose(mode: "casual")
-        await until("written again") { talk.outcome?.shown == "casual:two" }
+        model.notesPath = []
+        model.settings.mode = "casual"
+        await newNote("two")
         #expect(Set(texts) == ["clean:one", "casual:two"])
         await pressShortcut("three")
         await listener.finish()
@@ -221,10 +223,8 @@ struct NoteIsItsOwnTests {
         listener.start(.handoff, mode: "clean")
         await listener.finish()
         #expect(texts == ["clean:see you"] && talk.outcome?.note == notes.all.first?.id)
-        model.dictate()
-        await world.says("later", in: listener)
-        talk.stop()
-        await until("done") { !listener.isActive }
+        model.notesPath = []
+        await newNote("later")
         #expect(Set(texts) == ["clean:see you", "clean:later"])
     }
 
@@ -284,7 +284,7 @@ struct NoteIsItsOwnTests {
         await world.says("lemons", in: listener)
         model.cancelDictation()
         #expect(texts == ["Old plans"])
-        try #require(model.toast).takeBack()
+        try model.tapToast()
         try? await Task.sleep(for: .milliseconds(10))
         model.delete(note)
         await until("back") { texts == ["clean:lemons"] }
@@ -311,7 +311,7 @@ struct NoteIsItsOwnTests {
         model.cancelDictation()
         let toast = try #require(model.toast)
         await pressShortcut("on my way")
-        toast.takeBack()
+        toast.takeBack?()
         let kept = { isNote ? texts : world.history.all().map(\.text) }
         await until("kept") { kept() == ["clean:not lost"] }
         #expect(listener.isActive && !talk.isOpen)
@@ -328,7 +328,7 @@ struct NoteIsItsOwnTests {
         model.cancelDictation()
         let toast = try #require(model.toast)
         await pressShortcut("on my way")
-        toast.takeBack()
+        toast.takeBack?()
         await until("kept") { listener.rescued.map(\.result.text) == ["clean:not lost"] }
         await listener.finish()
         #expect(world.clipboard == "clean:on my way" && world.history.all().isEmpty)

@@ -7,7 +7,7 @@ import SwiftUI
 enum Stage: String, CaseIterable {
     case history, historyEmpty = "history-empty", historyOff = "history-off"
     case dictating, result, problem
-    case notes, notesEmpty = "notes-empty", note, noteTalk = "note-talk"
+    case notes, notesEmpty = "notes-empty", note, noteTalk = "note-talk", noteWritten = "note-written"
     case modes, vocabulary, settings
     /// Every state of the keyboard’s bar in one long page.
     case bar
@@ -41,7 +41,7 @@ enum Stage: String, CaseIterable {
         SampleData.terms.forEach { try? library.save($0) }
         if self != .notesEmpty { SampleData.notes().forEach { try? library.notes.save($0) } }
 
-        let session = StageSession(isTold: self == .dictating || self == .result || self == .noteTalk)
+        let session = StageSession(isTold: [.dictating, .result, .noteTalk, .noteWritten].contains(self))
         let engine = TextEngine(vocabulary: SampleData.terms, smartFormatting: true, language: "en-US")
         var microphone = MicrophoneAccess.notAsked
         let model = AppModel(
@@ -76,6 +76,9 @@ enum Stage: String, CaseIterable {
         switch self {
         case .dictating: model.place = .dictate
         case .result:
+            model.dictate()
+            model.talk.stop()
+        case .noteWritten:
             model.place = .dictate
             model.talk.stop()
         case .problem:

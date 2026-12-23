@@ -3,11 +3,6 @@ import InflectCore
 import Observation
 import ServiceManagement
 
-enum Correction: Equatable {
-    case correction(HistoryId, heard: String, replacement: String)
-    case remembered(String)
-}
-
 @Observable final class Store {
     var section = SectionName.history
     var tab = SettingsTab.general
@@ -50,7 +45,8 @@ enum Correction: Equatable {
     }
     private(set) var level: Float = 0
     var error: String?
-    var hud: Correction? { didSet { if hud != oldValue { onIndicatorChange?() } } }
+    /// The word just added with "Fix a word" in History.
+    var remembered: String? { didSet { if remembered != oldValue { onIndicatorChange?() } } }
     @ObservationIgnored var onIndicatorChange: (() -> Void)?
     @ObservationIgnored private var dismissal: Task<Void, Never>?
     @ObservationIgnored private var undoCorrection: (() -> Void)?
@@ -318,7 +314,7 @@ enum Correction: Equatable {
                 }
             }
         }) {
-            present(.remembered(replacement), for: .seconds(4))
+            present(replacement)
         }
     }
     func undo() {
@@ -327,17 +323,15 @@ enum Correction: Equatable {
     }
     func dismiss() {
         dismissal?.cancel()
-        hud = nil
+        remembered = nil
         undoCorrection = nil
     }
-    private func present(_ value: Correction, for duration: Duration? = nil) {
+    private func present(_ term: String) {
         dismissal?.cancel()
-        hud = value
-        if let duration {
-            dismissal = Task { [weak self] in
-                try? await Task.sleep(for: duration)
-                if !Task.isCancelled { self?.dismiss() }
-            }
+        remembered = term
+        dismissal = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(DesignTokens.DurationMs.notice))
+            if !Task.isCancelled { self?.dismiss() }
         }
     }
     // The downloader can report completion before the model manifest has been committed.
@@ -371,7 +365,7 @@ enum Correction: Equatable {
         case let .dictationFinished(entry):
             lastEntry = entry
             reload()
-        case .dictationSaved: reload()
+        case .dictationSaved, .wordLearned, .learnedWordUndone: reload()
         case let .downloadProgress(value):
             switch value.phase {
             case .completed:
@@ -380,8 +374,6 @@ enum Correction: Equatable {
             case .failed(message: "cancelled"): progress[value.modelId] = nil
             default: progress[value.modelId] = value
             }
-        case let .correction(id, heard, replacement):
-            present(.correction(id, heard: heard, replacement: replacement), for: .seconds(12))
         case let .updateStateChanged(next):
             updateState = next
         case .error, .styleChosen: break

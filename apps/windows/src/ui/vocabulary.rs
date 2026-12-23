@@ -96,6 +96,7 @@ impl Model {
                     source: VocabSource::Manual,
                     enabled: true,
                     hits: 0,
+                    in_names: Vec::new(),
                 })));
                 vec![Effect::Focus(SPELLING_FIELD)]
             }

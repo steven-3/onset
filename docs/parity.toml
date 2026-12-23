@@ -222,8 +222,17 @@ id = "vocab-fix-word"
 group = "dictation"
 title = "Vocabulary and \"Fix a word\""
 mac = { status = "done", note = "", checked = "Live and walkthrough checks (word editor) and the live dictation check. \"Fix a word\": unchecked" }
-windows = { status = "partial", note = "`inflect vocab` works. \"Fix a word\" in the window's History teaches a spelling. The Vocabulary page of the window lists, finds, adds, edits and deletes words with the ways each is heard. No import, no correction prompt", checked = "Wine step 2. \"Fix a word\": page tests and by hand under Wine on 2026-12-23: the spelling is in `vocab.json`. Vocabulary page: page tests, tests of each change against the engine (`ui/edit.rs`), pictures of the page, and Wine step 6c adds a word with the keyboard and reads it back from `vocab.json`. The Wine steps were changed for the new pages and have not run since" }
+windows = { status = "partial", note = "`inflect vocab` works. \"Fix a word\" in the window's History teaches a spelling. The Vocabulary page of the window lists, finds, adds, edits and deletes words with the ways each is heard. No import", checked = "Wine step 2. \"Fix a word\": page tests and by hand under Wine on 2026-12-23: the spelling is in `vocab.json`. Vocabulary page: page tests, tests of each change against the engine (`ui/edit.rs`), pictures of the page, and Wine step 6c adds a word with the keyboard and reads it back from `vocab.json`. The Wine steps were changed for the new pages and have not run since" }
 ios = { status = "partial", note = "words are taught in Vocabulary or with Fix a word in History, and the shared rules apply them in the app and the keyboard", checked = "Rust tests (`inflect-mobile`) and tests on the Mac (`AppTests`)" }
+
+[[features]]
+id = "learn-from-edits"
+group = "dictation"
+title = "Learn a name's spelling when it is corrected right after a dictation"
+settings = ["learn_from_edits"]
+mac = { status = "done", note = ", on by default. The bar says \"Learned Kaitlyn\" with Undo. Looks at the field for up to a minute through Accessibility, only around the dictated words. Off while dictations are not saved. A name that is an ordinary word too (\"Mark\") is replaced only where the text shows a name. In other languages than English it learns only names inside a sentence", checked = "Rule tests with invented edits (`inflect-text/tests/noticed_corrections.rs`), engine tests with a faked field (`engine_runtime.rs`), real AppKit fields (`inflect-platform/tests/macos_pasted_field.rs`), by hand inside an Electron of our own (a textarea, an input, contenteditable with paragraphs), and the bar and the switch (`apps/macos/Checks/Behavior.swift`). Unchecked by hand in other apps" }
+windows = { status = "not-started", note = ". The rules and the engine are shared. Missing: `FrontApp::pasted_field`, the notice, and Windows in the setting's platforms", checked = "" }
+ios = { status = "not-started", note = ". The rules are shared (`inflect_text::Watched` and `teach`). Missing: the keyboard's look at the text around the cursor, and the notice", checked = "" }
 
 # --- Delivering the text ---
 
@@ -303,7 +312,7 @@ group = "ui"
 title = "Recording bar"
 mac = { status = "done", note = "a dark capsule below the menu bar, the same in light and dark: red dot, waveform, time and mode name. Hands-free adds Cancel and Stop. Holding the shortcut, Cancel shows under the pointer. Trouble leaves by itself after 4 s", checked = "Behavior check (`apps/macos/Checks/Behavior.swift`). Every state drawn with `--render-motion`" }
 windows = { status = "partial", note = "red dot, waveform, time and mode name, the same dark bar in light and dark. Stop shows while recording hands-free. With the microphone switched off it offers Open Settings, and without a speech model Download. No Cancel button. It does not fade or grow", checked = "Bar tests (`apps/windows/tests/bar.rs`). Rendered on the Mac at 100% and 200%. Shown, hidden and its Open Settings clicked under Wine (steps 6c and 6e)" }
-ios = { status = "partial", note = "a dark capsule with a red dot, the waveform, the time, the mode, Cancel and Stop, in the keyboard's top row. In the app the mode stands above it. The waveform's scale follows the voice, so a quiet one moves it as much as a loud one", checked = "Tests on the Mac: `BarModelTests.swift`, `WaveformTests.swift`, `LoudnessMeterTests.swift`, `WaveformDrawingTests.swift` (drawn off the main thread). Looked at in the iOS 26.5 simulator with made-up sound: the real keyboard in both sizes, dark and light, upright and on its side, and a gallery of every state of its bar" }
+ios = { status = "partial", note = "a dark capsule with a red dot, the waveform, the time, the mode, Cancel and Stop, in the keyboard's top row. In the app the mode stands above it. The waveform swells from the middle to both ends with the voice, and its scale follows it, so a quiet one moves it as much as a loud one", checked = "Tests on the Mac: `BarModelTests.swift`, `WaveformTests.swift`, `LoudnessMeterTests.swift`, `WaveformDrawingTests.swift` (drawn off the main thread). Looked at in the iOS 26.5 simulator with made-up sound: the real keyboard in both sizes, dark and light, upright and on its side, and a gallery of every state of its bar" }
 
 [[features]]
 id = "live-words"
@@ -360,7 +369,7 @@ group = "ui"
 title = "Notes: talk, and the words stay as a note you can edit"
 mac = { status = "not-started", note = "", checked = "" }
 windows = { status = "not-started", note = "", checked = "" }
-ios = { status = "partial", note = "the Notes tab. Dictate in the app makes a note, saved while you talk, or adds to the open one and scrolls to the new words. What the Action Button or the keyboard dictates afterwards stays out of the note. Notes stay until you delete them, also with History off. Text only, on this iPhone only", checked = "Tests on the Mac: `NotesTests.swift`, `NoteIsItsOwnTests.swift`, `ListenerTests.swift`, with a made-up dictation. Looked at in the simulator with made-up words. No real microphone" }
+ios = { status = "partial", note = "the Notes tab. Dictate in the app makes a note, saved while you talk, and opens it at the end, or adds to the open one and scrolls to the new words. New note makes an empty one to type in. What the Action Button or the keyboard dictates afterwards stays out of the note. Notes stay until you delete them, also with History off. Text only, on this iPhone only", checked = "Tests on the Mac: `NotesTests.swift`, `NoteIsItsOwnTests.swift`, `ListenerTests.swift`, with a made-up dictation. Looked at in the simulator with made-up words. No real microphone" }
 
 [[features]]
 id = "settings-window"

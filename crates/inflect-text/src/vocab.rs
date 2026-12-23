@@ -1,12 +1,13 @@
+use crate::learn::{is_function_word, is_ordinary};
 use crate::phonetic::{
     FastMap, PhoneticCode, StackBuf, ascii_letters_lower, damerau_levenshtein, fnv1a_bytes,
-    is_common_english_word, normalize_spelling, phonetic_code,
+    normalize_spelling, phonetic_code,
 };
 use crate::vocab_support::{
     ContextGuard, MatchSuffix, PossessiveKind, TokenSpan, can_bridge, detect_guard, guard_allows,
     is_leading_punct, is_trailing_punct, span_is_continuous, strip_plural_stem, tokenize_for_vocab,
 };
-use inflect_core::{Result, VocabEntry, VocabId};
+use inflect_core::{Result, VocabEntry, VocabId, VocabSource};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum FuzzyStrictness {
@@ -64,6 +65,9 @@ struct MergedRule {
     term_idx: u32,
     is_alias: bool,
     guard: ContextGuard,
+    /// Not where one of several words holds the sentence together: nobody who corrected a name
+    /// to "Isa" meant "is a".
+    not_across_glue: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -177,6 +181,8 @@ impl VocabMatcher {
                 ends_with_s,
             });
 
+            let term_guard = guard_in_names(ContextGuard::None, term, entry);
+            let learned = entry.source == VocabSource::Learned;
             let first_hash = fnv1a_bytes(rule_words[words_start].get(&arena).as_bytes());
             exact_rules.push(ExactRule {
                 first_hash,
@@ -184,7 +190,7 @@ impl VocabMatcher {
                 words_len: words_len.min(u16::MAX as usize) as u16,
                 term_idx,
                 is_alias: false,
-                guard: ContextGuard::None,
+                guard: term_guard,
             });
 
             max_merged_len = max_merged_len.max(usize::from(merged_slice.len));
@@ -193,7 +199,8 @@ impl VocabMatcher {
                 key: merged_slice,
                 term_idx,
                 is_alias: false,
-                guard: ContextGuard::None,
+                guard: term_guard,
+                not_across_glue: learned,
             });
 
             if strictness != FuzzyStrictness::Off {
@@ -234,6 +241,7 @@ impl VocabMatcher {
 
                 let last_word = rule_words[alias_start + alias_len - 1].get(&arena);
                 let guard = detect_guard(last_word, alias_len, term_has_secret, term_has_cloud);
+                let guard = guard_in_names(guard, raw_alias, entry);
                 let alias_first_hash = fnv1a_bytes(rule_words[alias_start].get(&arena).as_bytes());
 
                 exact_rules.push(ExactRule {
@@ -258,6 +266,7 @@ impl VocabMatcher {
                             term_idx,
                             is_alias: true,
                             guard,
+                            not_across_glue: false,
                         });
                     }
                 }
@@ -489,6 +498,7 @@ impl VocabMatcher {
             } else if let Some((stem, _)) = strip_plural_stem(last_word)
                 && stem == expected_last
                 && let Some(plural_suffix) = last_tok.possessive.as_plural_suffix()
+                && rule.guard != ContextGuard::InNames
             {
                 plural_suffix
             } else {
@@ -556,8 +566,16 @@ impl VocabMatcher {
             }
             let key = std::str::from_utf8(buf.as_bytes()).ok()?;
 
+            let across_glue = || {
+                w > 1
+                    && tokens[start..end]
+                        .iter()
+                        .any(|tok| is_function_word(&arena[tok.base_lower.clone()]))
+            };
             if let Some(rule) = self.lookup_merged(key) {
-                if guard_allows(rule.guard, tokens, arena, start, end) {
+                if !(rule.not_across_glue && across_glue())
+                    && guard_allows(rule.guard, tokens, arena, start, end)
+                {
                     best = Some(MatchHit {
                         end,
                         term_idx: rule.term_idx,
@@ -579,6 +597,8 @@ impl VocabMatcher {
                 }
                 if let Ok(stem_key) = std::str::from_utf8(stem_buf.as_bytes())
                     && let Some(rule) = self.lookup_merged(stem_key)
+                    && rule.guard != ContextGuard::InNames
+                    && !(rule.not_across_glue && across_glue())
                     && guard_allows(rule.guard, tokens, arena, start, end)
                 {
                     best = Some(MatchHit {
@@ -639,7 +659,7 @@ impl VocabMatcher {
                 continue;
             }
 
-            if w == 1 && is_common_english_word(&arena[tokens[start].base_lower.clone()]) {
+            if w == 1 && is_ordinary(&arena[tokens[start].base_lower.clone()]) {
                 continue;
             }
 
@@ -752,6 +772,22 @@ impl VocabMatcher {
             suffix,
             is_alias: false,
         })
+    }
+}
+
+/// `phrase` of `entry` is an ordinary word too, so it needs a name around it. The words that have
+/// a guard of their own keep that one, which knows them better.
+fn guard_in_names(guard: ContextGuard, phrase: &str, entry: &VocabEntry) -> ContextGuard {
+    let phrase = phrase.trim();
+    if guard == ContextGuard::None
+        && entry
+            .in_names
+            .iter()
+            .any(|w| w.eq_ignore_ascii_case(phrase))
+    {
+        ContextGuard::InNames
+    } else {
+        guard
     }
 }
 
