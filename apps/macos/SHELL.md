@@ -12,7 +12,7 @@ The Release build requires both model workers. Copy Onset.app to Applications on
 
 ## Opening and quitting Onset
 
-Opening Onset in Finder, Spotlight, or the Dock shows the workspace after setup. With Launch at login enabled, Onset starts without a window even if you launch it by hand. Click the Dock icon to open the workspace. Use Command-Tab to return to Onset while it runs. Closing the window returns focus to the previous app and leaves the shortcut and menu bar item available. Press Command-Q or choose **Quit** in the Dock or the popover to stop Onset.
+Opening Onset in Finder, Spotlight, or the Dock shows the workspace after setup. With Launch at login enabled, Onset starts without a window even if you launch it by hand. Click the Dock icon or use Command-Tab to open the workspace. While it is open the menu bar has the Onset, File, Edit, View, Window and Help menus. Closing the window returns focus to the previous app and leaves the shortcut and menu bar item available. Press Command-Q or choose **Quit** in the Dock or the popover to stop Onset.
 
 ## First run
 
@@ -28,11 +28,17 @@ The built-in provider picks a recommended installed model unless you select one.
 
 ## Processes and artwork
 
-The resident process owns the only Dock and Command-Tab entry, the menu bar item, the Rust handle, shortcuts, downloads, and the nonactivating AppKit recording bar. The first listening view is prepared offscreen. The prewarmed panel measures 544 × 64 points. Short phrases use 352 × 48 points. The bar widens, then adds a second line, and keeps its size through recognition corrections. It narrows only when a popup leaves too little room beside it. It waits 150 ms before showing processing. The delivery confirmation lasts 900 ms. The final 150 ms fade respects Reduce Motion. The waveform uses round bars sampled from the live RMS envelope. Only the latest 1.2 seconds of input levels are kept in memory. The menu passes them to the panel process with their history ID. Only the expanded matching History entry can show that waveform. Missing samples, disabled history or an ID mismatch hide it.
+Two processes run this executable. The resident process owns the menu bar item, the Rust handle, shortcuts, downloads, updates and the nonactivating AppKit recording bar. The first listening view is prepared offscreen. The prewarmed panel measures 544 × 64 points. Short phrases use 352 × 48 points. The bar widens, then adds a second line, and keeps its size through recognition corrections. It narrows only when a popup leaves too little room beside it. It waits 150 ms before showing processing. The delivery confirmation lasts 900 ms. The final 150 ms fade respects Reduce Motion. The waveform uses round bars sampled from the live RMS envelope. Only the latest 1.2 seconds of input levels are kept in memory. The menu passes them to the panel process with their history ID. Only the expanded matching History entry can show that waveform. Missing samples, disabled history or an ID mismatch hide it.
 
 The menu bar process registers two mono PCM files with macOS System Sound Services on a serial queue. Both peak at −11 dBFS. The 130 ms start sound rises from A5 to D6. Each note has a short attack and a quiet tail so the cue alone stays below the speech detector’s duration threshold. The 168 ms stop sound falls from A5 to D5. Run `python3 apps/macos/Resources/generate-recording-sounds.py` to regenerate both files.
 
-The bundle starts as an accessory so only the resident process promotes itself to a regular app. It forwards activation and reopen requests over private pipes. The same executable runs the SwiftUI popover, workspace, setup, and correction prompt in the accessory process. It exits 60 seconds after the last surface closes. A new instance reads current settings, history and pending downloads. Speech and language model workers start only when needed.
+The window process, started with `--panels`, owns the only Dock and Command-Tab entry, the menu bar menus, the workspace, setup, the popover and the correction prompt. The two talk over private pipes. The bundle starts as an accessory, so the resident process never shows a Dock icon. macOS gives a menu bar only to the process with the Dock icon, which is why that process also has the window.
+
+The Dock icon never moves between the processes. Moving it with `setActivationPolicy` makes the Dock shrink one icon and grow another for half a second, in either order. The window process therefore lives as long as the resident one. Until something opens it loads no settings, History or SwiftUI views. 60 seconds after the last surface closes it replaces itself with `execv`. That drops what the window left in memory and keeps the pid, the pipes and the Dock icon. If the window process crashes, the resident process starts another one, and after three crashes in a minute it takes the Dock icon itself.
+
+macOS ignores a request for focus from a process that Launch Services did not start. The window process asks Launch Services to open the app. The resident process then becomes active and yields to the window process.
+
+Speech and language model workers start only when needed.
 
 Onset uses the macOS system font. Shortcut key caps use the system monospaced font. The Dock, menu, in-app and README artwork come from the two Pitch masters. To regenerate them on macOS with librsvg and iconutil, run
 
@@ -56,12 +62,13 @@ apps/macos/Checks/live.sh
 apps/macos/Checks/idle.sh --live
 apps/macos/build.sh --verify-demo --demo --setup --interrupt --keyboard
 apps/macos/build.sh --verify-demo --demo --reopen
+apps/macos/build.sh --verify-demo --demo --show --update refused
 apps/macos/Checks/focus.sh
 ```
 
-Run one build or timing check at a time. The live check requires installed speech and language models and Hugging Face access. It reads the Rust catalog, tests the local provider, enters a word through the real editor and checks persistence on relaunch. It also creates and deletes a mode, exercises cleanup and tests downloading a small GGUF in isolation. The demo simulates permissions, downloads, Option-Space and dictation. The walkthrough posts local clicks and keys. The behavior check captures sound requests without playing them. It checks the first audio level, stop, cancellation, disabled sounds, a failed start and a double-tap. The focus probe checks that a separate editor keeps its caret during recording and regains it after Command-W. It waits 60 seconds for the panel to exit and checks that the workspace stays closed. It also simulates a login launch and activation as another app quits.
+Run one build or timing check at a time. The live check requires installed speech and language models and Hugging Face access. It reads the Rust catalog, tests the local provider, enters a word through the real editor and checks persistence on relaunch. It also creates and deletes a mode, exercises cleanup and tests downloading a small GGUF in isolation. The demo simulates permissions, downloads, Option-Space and dictation. The walkthrough posts local clicks and keys. The behavior check captures sound requests without playing them. It checks the first audio level, stop, cancellation, disabled sounds, a failed start and a double-tap. The focus probe switches to Onset while it is still starting and expects the workspace. It checks that a separate editor keeps its caret during recording and regains it after Command-W. It checks that one process has the Dock icon and the menu bar throughout, waits 60 seconds for the window process to start over, and checks that the workspace stays closed. It also ends the window process by force, quits with one request, and simulates a login launch and activation as another app quits.
 
-The idle check samples `proc_pid_rusage` 31 times at one-second intervals. Column three is physical footprint in bytes. Use `--live --show` to include a prior workspace launch and wait for the panel process to retire. Use `--live` immediately after a Local walkthrough build. For interactive examples, build with `--demo --show`, `--demo --setup --interrupt`, `--demo --record` or `--demo --correction`. Quit each example before the next.
+The idle check samples `proc_pid_rusage` 31 times at one-second intervals. Each sample has a line for the resident process and one for the window process. Column four is physical footprint in bytes. Use `--live --show` to include a prior workspace launch and wait for the window process to start over. Use `--verify-demo --remain` to do the same after a whole demo walkthrough. Use `--live` immediately after a Local walkthrough build. For interactive examples, build with `--demo --show`, `--demo --setup --interrupt`, `--demo --record` or `--demo --correction`. Quit each example before the next. The demo never uses the network for updates. `--update` chooses what a check finds: `current`, `offline`, `interrupted`, `refused` or `unwritable`.
 
 ### WAV dictation and latency
 
@@ -75,7 +82,7 @@ apps/macos/Checks/latency.sh "$fixtures/dur_10s.wav"
 apps/macos/build.sh --release
 ```
 
-The dictation check pads temporary copies with silence, then calls end before EOF. It checks the visible glyph, recording and delivery bar, private clipboard contents and restoration, History, key-down to first sample, release to insertion, worker exit and zero panel launches. Results faster than 150 ms can bypass the processing message. The glyph must still report processing. The check rejects more than 10 percent word edits and verifies NoteSector vocabulary. The optional take file records the latest fixture transcript, timing and RMS levels for rendering. It contains no audio.
+The dictation check pads temporary copies with silence, then calls end before EOF. It checks the visible glyph, recording and delivery bar, private clipboard contents and restoration, History, key-down to first sample, release to insertion, worker exit and that no window opened. Results faster than 150 ms can bypass the processing message. The glyph must still report processing. The check rejects more than 10 percent word edits and verifies NoteSector vocabulary. The optional take file records the latest fixture transcript, timing and RMS levels for rendering. It contains no audio.
 
 The latency check measures 20 fresh processes. WindowServer reports the first visible, nontransparent 544 × 64 panel. `begin_ms` starts at the engine call. `pill_ms` starts at the recording callback. Five additional launches each open the menu twice. The results measure window visibility, excluding display scanout. See `apps/macos/.audit/latency.log` and `apps/macos/.audit/dictation.log`.
 

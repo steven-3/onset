@@ -3,19 +3,34 @@ import SwiftUI
 @main
 final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let arguments = CommandLine.arguments
-    let store: Store
     private let setupOnLaunch: Bool
     private static var isolated: Bool { ProcessInfo.processInfo.environment["INFLECT_HOME"] != nil }
 
     let client: PanelClient
     private init(engine: PanelClient, setup: Bool) {
         client = engine
-        store = Store(engine, paused: CommandLine.arguments.contains("--paused"))
         setupOnLaunch = setup
         super.init()
     }
+    /// The store reads settings, History and models. A process that only holds the Dock icon does without.
+    private var loaded: Store?
+    var store: Store {
+        if let loaded { return loaded }
+        let session: PanelSession? = try? client.connection.call(.session)
+        let store = Store(client, paused: session?.paused ?? false)
+        loaded = store
+        for value in session?.progress ?? [] { client.observer?(.downloadProgress(value)) }
+        store.onIndicatorChange = { [weak self] in self?.updateIndicators() }
+        return store
+    }
+    private lazy var menu = MainMenu(self)
+    private var tracking = false
+    /// The app that was in front before this one, which gets focus back.
+    private var previousApp: NSRunningApplication?
+    /// A start at login stays silent until the user has been in another app.
+    private var opensWhenActivated = false
     private var idleExit: Task<Void, Never>?
-    private var retiring = false
+    private var focusRequest: Task<Void, Never>?
     private(set) var popover: StatusPopover?
     private(set) var window: NSWindow?
     private var correctionPanel: FloatingPanel?
@@ -51,7 +66,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let client = PanelClient(demo: demo)
             client.connection.listen { [weak client] message in
                 switch message {
-                case .event(let event): client?.observer?(event)
+                case .event(let event):
+                    // Only a process that has shown something follows events. A suggested correction shows something.
+                    if case .correction = event { _ = (NSApp.delegate as? Application)?.store }
+                    client?.observer?(event)
                 case let .menu(frame, signal):
                     let app = NSApp.delegate as? Application
                     app?.store.signal = signal
@@ -66,10 +84,11 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             let delegate = Application(engine: client, setup: CommandLine.arguments.contains("--setup"))
             app.delegate = delegate
+            app.setActivationPolicy(.regular)
             withExtendedLifetime(delegate) { app.run() }
             return
         }
-        app.setActivationPolicy(.regular)
+        app.setActivationPolicy(.accessory)
         let setup = CommandLine.arguments.contains("--setup") ||
             (!demo && !isolated && !CommandLine.arguments.contains("--show") && !UserDefaults.standard.bool(forKey: "CompletedSetup"))
         let engine: any EngineClient
@@ -80,6 +99,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else {
             do { engine = try LiveEngineClient() }
             catch {
+                app.setActivationPolicy(.regular)
                 let alert = NSAlert()
                 alert.messageText = "Onset could not start"
                 alert.informativeText = error.userMessage
@@ -94,14 +114,17 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
-        store.onIndicatorChange = { [weak self] in self?.updateIndicators() }
-        updateIndicators()
-        // Launch Services starts this bundle in the background. Activate the Dock owner,
-        // which yields focus to this process once it is ready to show a window.
-        if setupOnLaunch || arguments.contains("--show") {
-            NSRunningApplication(processIdentifier: getppid())?.activate()
+        menu.install()
+        for (name, open) in [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.tracking = open }
+            }
         }
+        if let front = NSWorkspace.shared.frontmostApplication, isOther(front) { previousApp = front }
+        opensWhenActivated = !arguments.contains("--quiet")
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(frontAppChanged(_:)),
+            name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        client.connection.post(.ready)
         if setupOnLaunch { openSetup() }
         else if arguments.contains("--show") { open(.history) }
         else if arguments.contains("--correction") { correction() }
@@ -109,7 +132,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if arguments.contains("--check-focus") {
             Task {
                 do {
-                    try await Task.sleep(for: .seconds(1))
+                    // The probe opens the window, which takes longer on the first start after a build.
+                    for _ in 0..<200 where NSApp.keyWindow == nil { try await Task.sleep(for: .milliseconds(50)) }
+                    guard NSApp.keyWindow != nil else { return }
+                    try await Task.sleep(for: .milliseconds(500))
                     try send(.keyDown, key: "w", code: 13, flags: .command)
                 } catch { print("FAIL Command-W", error); exit(1) }
             }
@@ -119,35 +145,78 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         #endif
     }
 
-    func applicationDidBecomeActive(_ notification: Notification) {
-        store.refreshPermissions()
+    private func isOther(_ app: NSRunningApplication) -> Bool {
+        app != .current && app.processIdentifier != getppid()
     }
+
+    @objc private func frontAppChanged(_ notification: Notification) {
+        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              isOther(app) else { return }
+        previousApp = app
+        opensWhenActivated = true
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        loaded?.refreshPermissions()
+        // Command-Tab and automatic activation after another app quits arrive alike.
+        // Give Workspace time to publish the exit. A click on the Dock icon bypasses this wait.
+        // Onset can come to the front before it has seen any other app there: that is a person too.
+        guard opensWhenActivated, needsWindow else { return }
+        let previousApp = previousApp
+        Task { [weak self] in
+            repeat { try? await Task.sleep(for: .milliseconds(200)) } while self?.tracking == true
+            guard let self, NSApp.isActive, needsWindow, previousApp == self.previousApp,
+                  previousApp?.isTerminated != true, previousApp?.isHidden != true else { return }
+            reopen()
+        }
+    }
+
+    private var needsWindow: Bool { popover == nil && (window == nil || window?.isMiniaturized == true) }
+
+    func applicationDidResignActive(_ notification: Notification) { startOverWhenIdle() }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if !retiring {
-            #if WALKTHROUGH
-            if arguments.contains("--verify-demo") || arguments.contains("--verify-live") { return .terminateNow }
-            #endif
-            client.connection.quit()
-            // The owner shuts down the Rust handle and ends this panel process.
-            return .terminateLater
-        }
-        return .terminateNow
+        #if WALKTHROUGH
+        if arguments.contains("--verify-demo") || arguments.contains("--verify-live") { return .terminateNow }
+        #endif
+        client.connection.quit()
+        // The owner shuts down the Rust handle and ends this process.
+        return .terminateLater
     }
 
-    private func retireIfIdle() {
+    private var idle: Bool { window == nil && popover == nil && loaded?.hud == nil && !NSApp.isActive }
+
+    /// Drops what the window left in memory. The same process starts over, so its Dock icon stays.
+    private func startOverWhenIdle() {
         idleExit?.cancel()
-        guard window == nil, popover == nil, store.hud == nil else { return }
+        guard loaded != nil, idle else { return }
         idleExit = Task { [weak self] in
             try? await Task.sleep(for: Self.panelLinger)
-            guard let self, !Task.isCancelled, window == nil, popover == nil, store.hud == nil else { return }
-            retiring = true
-            NSApp.terminate(nil)
+            guard let self, !Task.isCancelled, idle, let executable = Bundle.main.executableURL else { return }
+            do { try client.connection.perform(.restarting) } catch { return }
+            var options = ["--panels"] + (client.isDemo ? ["--demo"] : [])
+            #if WALKTHROUGH
+            if arguments.contains("--reopen") { options += ["--verify-demo", "--cold-menu"] }
+            #endif
+            client.connection.startOver(executable, options)
+            client.connection.post(.ready)
+        }
+    }
+
+    /// Gives focus and the caret back to the app the user came from.
+    private func returnFocus() {
+        // Switching between setup and the workspace replaces the window synchronously.
+        Task { [weak self] in
+            guard let self, window == nil, popover == nil, NSApp.isActive,
+                  !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }),
+                  let previousApp, !previousApp.isTerminated else { return }
+            NSApp.yieldActivation(to: previousApp)
+            previousApp.activate()
         }
     }
 
     private func updateIndicators() {
-        retireIfIdle()
+        startOverWhenIdle()
         if let state = store.hud {
             let panel = correctionPanel ?? FloatingPanel(interactive: true)
             correctionPanel = panel
@@ -178,14 +247,15 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard let self else { return }
             popover = nil
             client.connection.menuFrame(nil)
-            retireIfIdle()
+            returnFocus()
+            startOverWhenIdle()
         }
         popover = panel
         panel.present(contents, for: frame, on: screen)
         client.connection.menuFrame(panel.contentViewController?.view.window?.frame)
     }
 
-    @objc private func openSetup() {
+    func openSetup() {
         show(setup: true) {
             Setup { [weak self] in
                 guard let self else { return }
@@ -194,6 +264,19 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 window?.close()
             }
         }
+    }
+
+    /// The store of an open workspace. Setup has no pages.
+    var workspace: Store? { window != nil && !showingSetup ? loaded : nil }
+    /// Setup and an open sheet are finished first.
+    var canNavigate: Bool { !showingSetup && window?.attachedSheet == nil }
+
+    /// Check for Updates… shows the answer where the rest of the update settings are.
+    func checkForUpdates() {
+        store.tab = .general
+        store.showUpdates = true
+        open(.settings)
+        store.checkForUpdates()
     }
 
     func open(_ section: SectionName) {
@@ -227,7 +310,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.center()
             if !setup { window.setFrameAutosaveName("InflectMain") }
             self.window = window
-            NSApp.mainMenu = applicationMenu(setup: setup)
+            client.connection.post(.windowOpen(true))
         }
         bringForward()
     }
@@ -236,9 +319,27 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         window?.makeKeyAndOrderFront(nil)
         DispatchQueue.main.async { [weak self] in
-            guard let window = self?.window else { return }
+            guard let self, let window else { return }
             NSApp.activate()
             window.makeKeyAndOrderFront(nil)
+            requestFocus()
+        }
+    }
+
+    /// macOS ignores `activate()` from a process it did not launch itself, as at the start of the app.
+    /// Opening the app again through Launch Services gives focus to the resident process, which
+    /// hands it over.
+    private func requestFocus() {
+        guard focusRequest == nil else { return }
+        focusRequest = Task { [weak self] in
+            defer { self?.focusRequest = nil }
+            try? await Task.sleep(for: .milliseconds(50))
+            guard let self, window != nil, !NSApp.isActive else { return }
+            let options = NSWorkspace.OpenConfiguration()
+            options.activates = true
+            _ = try? await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: options)
+            // The request comes back as one to reopen the window. Do not answer that with another request.
+            try? await Task.sleep(for: .milliseconds(500))
         }
     }
 
@@ -247,16 +348,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window = nil
         closed.contentView = nil
         showingSetup = false
-        NSApp.mainMenu = Self.quitMenu()
-        // Switching between setup and the workspace replaces the window synchronously.
-        Task { [weak self] in
-            guard let self, window == nil, NSApp.isActive,
-                  let pid: pid_t = try? await client.connection.run(.previousApplication),
-                  let app = NSRunningApplication(processIdentifier: pid), window == nil, NSApp.isActive else { return }
-            NSApp.yieldActivation(to: app)
-            app.activate()
-        }
-        retireIfIdle()
+        client.connection.post(.windowOpen(false))
+        returnFocus()
+        startOverWhenIdle()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -276,35 +370,6 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         app.addItem(withTitle: "Quit Onset", action: #selector(NSApp.terminate(_:)), keyEquivalent: "q")
         return menu
     }
-
-    private func applicationMenu(setup: Bool) -> NSMenu {
-        let menu = Self.quitMenu()
-        func submenu(_ title: String) -> NSMenu {
-            let child = NSMenu(title: title)
-            menu.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = child
-            return child
-        }
-        let file = submenu("File")
-        file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        let edit = submenu("Edit")
-        for (title, action, key) in [
-            ("Undo", Selector(("undo:")), "z"), ("Redo", Selector(("redo:")), "Z"),
-            ("Cut", #selector(NSText.cut(_:)), "x"), ("Copy", #selector(NSText.copy(_:)), "c"),
-            ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a")
-        ] { edit.addItem(withTitle: title, action: action, keyEquivalent: key) }
-        if !setup {
-            let view = submenu("View")
-            for (index, name) in SectionName.allCases.enumerated() {
-                let item = view.addItem(withTitle: name.rawValue, action: #selector(navigate(_:)),
-                                        keyEquivalent: name == .settings ? "," : String(index + 1))
-                item.target = self
-                item.tag = index
-            }
-            view.addItem(withTitle: "Run Setup…", action: #selector(openSetup), keyEquivalent: "").target = self
-        }
-        return menu
-    }
-    @objc private func navigate(_ sender: NSMenuItem) { open(SectionName.allCases[sender.tag]) }
 
     func demo() {
         guard store.engine.isDemo else { return }

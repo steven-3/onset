@@ -66,23 +66,32 @@ struct SettingsPage: View {
     @Environment(Store.self) private var store
     @State private var recording = false
     @State private var license = false
-    private var repository: URL? {
-        (Bundle.main.object(forInfoDictionaryKey: "RepositoryURL") as? String).flatMap(URL.init(string:))
-    }
+    private var repository: URL? { Links.repository }
     var body: some View {
         @Bindable var store = store
         VStack(alignment: .leading, spacing: 0) {
             PageHeader(title: "Settings") { EmptyView() }
             Segments(items: SettingsTab.allCases, selection: $store.tab, label: "Settings")
                 .frame(width: WorkspaceSize.tabs).padding(.top, compact ? Space.unit : Space.menu)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    switch store.tab {
-                    case .general: general
-                    case .privacy: privacy
-                    case .about: about
+            ScrollViewReader { reader in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        switch store.tab {
+                        case .general: general
+                        case .privacy: privacy
+                        case .about: about
+                        }
                     }
-                }
+                }.scrollerInMargin()
+                    .task(id: store.showUpdates) {
+                        guard store.showUpdates, store.tab == .general else { return }
+                        // The rows have no place yet when the page has only just appeared.
+                        for wait in [50, 250] {
+                            try? await Task.sleep(for: .milliseconds(wait))
+                            reader.scrollTo(Self.updateRow, anchor: .bottom)
+                        }
+                        store.showUpdates = false
+                    }
             }.id(store.tab).transition(.opacity)
                 .padding(.top, compact ? Space.unit : EditorSize.inset)
             if store.tab == .privacy { privacyFooter }
@@ -95,12 +104,14 @@ struct SettingsPage: View {
         }
     }
 
+    private static let updateRow = "update-row"
+
     private func row(_ name: String, _ detail: String? = nil, _ height: CGFloat = EditorSize.action,
                      @ViewBuilder control: () -> some View) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: Space.unit) {
                 Text(name).font(.system(size: TypeSize.label, weight: detail == nil ? .regular : .medium))
-                if let detail { Text(detail).muted() }
+                if let detail { Text(detail).muted().fixedSize(horizontal: false, vertical: true) }
             }
             Spacer()
             control().labelsHidden().toggleStyle(SwitchControl())
@@ -185,26 +196,6 @@ struct SettingsPage: View {
         updates
     }
 
-    private var updateBusy: Bool {
-        switch store.updateState {
-        case .checking, .downloading, .applying: true
-        default: false
-        }
-    }
-
-    private var updateStatusText: String {
-        switch store.updateState {
-        case .idle: "Check for new releases on GitHub."
-        case .checking: "Checking for updates…"
-        case .upToDate: "Up to date."
-        case .downloading(let version): "Downloading \(version)…"
-        case .ready(let update): "Update ready: \(update.version)"
-        case .applying(let version): "Installing \(version)…"
-        case .unsupportedSchema: "This update uses a newer format. Download it from GitHub Releases."
-        case .failed(let message, _): "Could not check: \(message)"
-        }
-    }
-
     @ViewBuilder private var updates: some View {
         Text(SettingMeta.groupLabel("updates.channel")).sectionTitle(compact ? LayoutSize.control : Space.setup)
         VStack(spacing: 0) {
@@ -230,23 +221,9 @@ struct SettingsPage: View {
                     .accessibilityIdentifier("updates.auto_check")
             }
             Rule()
-            row("Check for updates", updateStatusText, EditorSize.detail) {
-                switch store.updateState {
-                case .ready:
-                    Button("Restart to update") { store.restartToUpdate() }.action()
-                case .unsupportedSchema(_, let releasesUrl), .failed(_, let releasesUrl):
-                    HStack(spacing: Space.small) {
-                        Button("Open Releases ↗") {
-                            if let url = URL(string: releasesUrl) { NSWorkspace.shared.open(url) }
-                        }.link()
-                        Button("Check now") { store.checkForUpdates() }.buttonStyle(ActionButton())
-                    }
-                default:
-                    Button("Check now") { store.checkForUpdates() }
-                        .buttonStyle(ActionButton())
-                        .disabled(updateBusy)
-                }
-            }
+            row(CoreCopy.updateCheck, store.updateState.line, EditorSize.detail) {
+                UpdateActions(offersCheck: true)
+            }.id(Self.updateRow)
         }
     }
 
@@ -392,6 +369,33 @@ struct SettingsPage: View {
     }
 }
 
+/// What can be done about the update now, the same in Settings and the menu bar popover.
+struct UpdateActions: View {
+    @Environment(Store.self) private var store
+    var offersCheck = false
+
+    var body: some View {
+        HStack(spacing: Space.small) {
+            switch store.updateState {
+            case .ready, .waitingToInstall:
+                Button(CoreCopy.updateRestart) { store.restartToUpdate() }
+                    .action(height: LayoutSize.target).disabled(store.updateState.busy)
+            case .unsupportedSchema(_, let releases), .failed(_, let releases):
+                Button(CoreCopy.updateOpenReleases + " ↗") {
+                    if let url = URL(string: releases) { NSWorkspace.shared.open(url) }
+                }.link()
+                if offersCheck { check }
+            default:
+                if offersCheck { check.disabled(store.updateState.busy) }
+            }
+        }.fixedSize()
+    }
+
+    private var check: some View {
+        Button("Check now") { store.checkForUpdates() }.buttonStyle(ActionButton())
+    }
+}
+
 struct LicenseView: View {
     var close: () -> Void
     var body: some View {
@@ -404,7 +408,7 @@ struct LicenseView: View {
                 } else {
                     Text("The license file is unavailable in this build.").muted()
                 }
-            }
+            }.scrollerInMargin()
             Button("Done") { close() }.keyboardShortcut(.defaultAction)
         }.padding(Space.section).frame(width: EditorSize.sheet, height: EditorSize.licenseHeight)
     }

@@ -2,7 +2,7 @@ use super::{EngineActor, EngineMsg, epoch_ms};
 use crate::log::{
     ArmStateLogPayload, FailedDictationLogPayload, HotkeyLogAction, LogEvent,
     ModelLoadFailedLogPayload, ModelLoadKind, ModelLoadedLogPayload, ModelUnloadedLogPayload,
-    ReasonLogPayload, TapCreatedLogPayload,
+    ReasonLogPayload, TapCreatedLogPayload, UpdateLogPayload, UpdateStep,
 };
 use inflect_core::{
     CancelReason, DiagnosticsSnapshot, DictationOutcome, FailureReason, HotkeyArmState,
@@ -357,6 +357,20 @@ impl EngineActor {
                 reason,
             },
         )));
+    }
+
+    pub(super) fn log_update(
+        &self,
+        step: UpdateStep,
+        version: Option<String>,
+        reason: Option<FailureReason>,
+    ) {
+        self.log.emit(LogEvent::Update(Box::new(UpdateLogPayload {
+            at_ms: epoch_ms(),
+            step,
+            version,
+            reason,
+        })));
     }
 
     pub(super) fn log_model_loaded(

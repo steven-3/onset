@@ -27,7 +27,7 @@ struct ModesPage: View {
                             ForEach(custom) { row($0) }
                         }
                     }.padding(.vertical, Space.section)
-                }
+                }.scrollerInMargin()
             }.sheet(item: $preview) { ModePreview(mode: $0) }
         }
     }
@@ -153,7 +153,7 @@ private struct ModeEditor: View {
                                       instructions.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }.frame(height: EditorSize.footer)
                 }
-            }
+            }.scrollerInMargin()
         }
     }
 }
@@ -190,7 +190,7 @@ struct ModePreview: View {
             if let result {
                 ScrollView {
                     Text(result.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                }.frame(maxHeight: EditorSize.preview).padding(Space.gap).card()
+                }.scrollerInMargin(Space.gap).frame(maxHeight: EditorSize.preview).padding(Space.gap).card()
                 if let fallback = result.fallback { Text("Used rules only. \(fallback)").muted() }
             }
             if let message { Text(message).foregroundStyle(Onset.danger) }

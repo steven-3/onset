@@ -4,7 +4,7 @@ import AppKit
 struct DictationCheck {
     let engine: any EngineClient
     let button: NSStatusBarButton
-    let launchedPanels: () -> Bool
+    let showedPanels: () -> Bool
     let state: () -> PillState?
 
     func run() async throws {
@@ -179,7 +179,7 @@ struct DictationCheck {
             try await Task.sleep(for: .milliseconds(100))
         }
         try check(try children().isEmpty, "idle, both helpers gone")
-        try check(!launchedPanels(), "zero panels launches throughout dictation")
+        try check(!showedPanels(), "zero panels launches throughout dictation")
     }
 
     private func check(_ ok: Bool, _ message: String) throws {

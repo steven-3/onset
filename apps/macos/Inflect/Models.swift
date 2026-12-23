@@ -63,7 +63,7 @@ struct ModelsPage: View {
                         Button("Manage storage", systemImage: "internaldrive") { storage = true }.buttonStyle(QuietButton())
                     }.padding(.vertical, Space.row)
                 }
-            }
+            }.scrollerInMargin()
         }
         .motion(store.catalog.map(\.id))
         .motion(store.installed.map(\.spec.id))
@@ -345,7 +345,7 @@ struct StorageManager: View {
             } else if store.installed.count <= 8 {
                 installedModels
             } else {
-                ScrollView { installedModels }.frame(height: EditorSize.storageList)
+                ScrollView { installedModels }.scrollerInMargin().frame(height: EditorSize.storageList)
             }
             HStack { Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.defaultAction) }
         }.padding(Space.section).frame(width: EditorSize.storage)

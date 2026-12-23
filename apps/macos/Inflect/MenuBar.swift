@@ -64,8 +64,9 @@ struct MenuPopover: View {
                     LanguageModelOffer(model: model, compact: true).padding(.bottom, Space.small)
                 }
             }
-            if case .ready(let update) = store.updateState {
-                updateNotice(update)
+            switch store.updateState {
+            case .idle, .upToDate, .updated: EmptyView()
+            default: updateNotice
             }
             utilities
         }.padding(.horizontal, Space.menu).frame(width: LayoutSize.popover)
@@ -242,15 +243,19 @@ struct MenuPopover: View {
             .motion(entries.map(\.id))
     }
 
-    private func updateNotice(_ update: StagedUpdate) -> some View {
+    private var updateNotice: some View {
         HStack(spacing: Space.small) {
             VStack(alignment: .leading, spacing: Space.optical) {
-                Text("Update ready").font(Type.body.weight(.semibold))
-                Text(update.version).font(Type.small).muted().oneLine(update.version)
+                if case .ready(let update) = store.updateState {
+                    Text("Update ready").font(Type.body.weight(.semibold))
+                    Text(update.version).font(Type.small).muted().oneLine(update.version)
+                } else {
+                    Text(store.updateState.line).font(Type.small).foregroundStyle(Onset.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: Space.small)
-            Button("Restart to update") { store.restartToUpdate() }
-                .action(height: LayoutSize.target)
+            UpdateActions()
         }
         .padding(.horizontal, Space.inset).padding(.vertical, Space.small)
         .card(Radius.row)
@@ -370,9 +375,15 @@ final class StatusPopover: NSPopover, NSPopoverDelegate {
         }
     }
 
+    @objc private func frontAppChanged(_ notification: Notification) {
+        let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        if let app, app != .current, app.processIdentifier != getppid() { performClose(nil) }
+    }
+
     func popoverDidClose(_ notification: Notification) {
         animation?.cancel()
         NotificationCenter.default.removeObserver(self, name: NSApplication.didResignActiveNotification, object: NSApp)
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
         if let outsideClicks { NSEvent.removeMonitor(outsideClicks); self.outsideClicks = nil }
         contentViewController = nil
         anchor?.orderOut(nil)
@@ -412,6 +423,10 @@ final class StatusPopover: NSPopover, NSPopoverDelegate {
         // After a nested menu tracks, AppKit can skip transient dismissal on deactivation.
         NotificationCenter.default.addObserver(self, selector: #selector(performClose(_:)),
                                                name: NSApplication.didResignActiveNotification, object: NSApp)
+        // A popover opened over another app can count as active without a change of the front app, and
+        // then nothing resigns when the user switches.
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(frontAppChanged(_:)),
+                                                          name: NSWorkspace.didActivateApplicationNotification, object: nil)
         // Some clicks (including the menu bar) leave this app active. The owner handles its own icon.
         outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
             if !item.contains(event.locationInWindow) { self?.performClose(nil) }

@@ -606,6 +606,13 @@ impl EngineActor {
             EngineMsg::LogHotkeyArmState { state, reason } => {
                 self.log_hotkey_arm_state(state, reason);
             }
+            EngineMsg::LogUpdate {
+                step,
+                version,
+                reason,
+            } => {
+                self.log_update(step, version, reason);
+            }
             EngineMsg::SpeechModelFailed { reply } => {
                 let _ = reply.send(self.speech_model_failed());
             }

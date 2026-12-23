@@ -92,15 +92,78 @@ nonisolated struct StagedUpdate: Equatable, Codable, Sendable {
     }
 }
 
+nonisolated enum UpdateFailure: Equatable, Codable, Sendable {
+    case check(String), download(String), install(String)
+    /// Another identity signed the new version, so this copy must refuse it, now and later.
+    case replaceByHand
+    /// The new version is in place but did not start by itself.
+    case reopen
+}
+
 nonisolated enum UpdateState: Equatable, Codable, Sendable {
     case idle
+    /// A click on Check for updates waits for the dictation to end.
+    case waitingToCheck
     case checking
     case upToDate
     case downloading(version: String)
     case ready(StagedUpdate)
+    /// A click on Restart to update waits for the dictation to end.
+    case waitingToInstall(version: String)
     case applying(version: String)
     case unsupportedSchema(schema: UInt32, releasesUrl: String)
-    case failed(message: String, releasesUrl: String)
+    case failed(UpdateFailure, releasesUrl: String)
+    /// This is the first start of a new version.
+    case updated(version: String)
+
+    /// What the popover and Settings both say.
+    var line: String {
+        switch self {
+        case .idle: "Check for new releases on GitHub."
+        case .waitingToCheck: updateLine(line: .checkWaits)
+        case .checking: updateLine(line: .checking)
+        case .upToDate: updateLine(line: .upToDate)
+        case .downloading(let version): updateLine(line: .downloading(version: version))
+        case .ready(let update): updateLine(line: .ready(version: update.version))
+        case .waitingToInstall(let version): updateLine(line: .installWaits(version: version))
+        case .applying(let version): updateLine(line: .installing(version: version))
+        case .unsupportedSchema: updateLine(line: .newerFormat)
+        case .failed(.check(let reason), _): updateLine(line: .checkFailed(reason: reason))
+        case .failed(.download(let reason), _): updateLine(line: .downloadFailed(reason: reason))
+        case .failed(.install(let reason), _): updateLine(line: .installFailed(reason: reason))
+        case .failed(.replaceByHand, _): updateLine(line: .replaceByHand)
+        case .failed(.reopen, _): updateLine(line: .reopen)
+        case .updated(let version): updateLine(line: .done(version: version))
+        }
+    }
+
+    var busy: Bool {
+        switch self {
+        case .waitingToCheck, .checking, .downloading, .waitingToInstall, .applying: true
+        default: false
+        }
+    }
+
+    /// The step this state is in the app's log.
+    fileprivate var logged: (step: FfiUpdateStep, version: String?, reason: String?)? {
+        switch self {
+        case .idle: nil
+        case .waitingToCheck: (.waiting, nil, nil)
+        case .checking: (.checking, nil, nil)
+        case .upToDate: (.upToDate, nil, nil)
+        case .downloading(let version): (.downloading, version, nil)
+        case .ready(let update): (.ready, update.version, nil)
+        case .waitingToInstall(let version): (.waiting, version, nil)
+        case .applying(let version): (.installing, version, nil)
+        case .unsupportedSchema(let schema, _): (.newerFormat, nil, "schema \(schema)")
+        case .failed(.check(let reason), _): (.checkFailed, nil, reason)
+        case .failed(.download(let reason), _): (.downloadFailed, nil, reason)
+        case .failed(.install(let reason), _): (.installFailed, nil, reason)
+        case .failed(.replaceByHand, _): (.refused, nil, "the new version is not signed by the same identity as this copy")
+        case .failed(.reopen, _): (.installFailed, nil, "installed, but the new version did not start by itself")
+        case .updated(let version): (.done, version, nil)
+        }
+    }
 }
 
 nonisolated enum MacUpdateError: LocalizedError {
@@ -335,6 +398,16 @@ nonisolated enum MacBundleApplier {
         try? fm.removeItem(at: rollbackApp.deletingLastPathComponent())
     }
 
+    /// Whether this is the first start of a version that replaced another one. True once per version.
+    static func firstStartAfterUpdate(updatesRoot: URL, runningBundle: URL = Bundle.main.bundleURL) -> Bool {
+        let told = updatesRoot.appending(path: "told-version")
+        guard let running = bundleVersion(at: runningBundle),
+              let previous = bundleVersion(at: rollbackBundleURL(updatesRoot: updatesRoot)), previous != running,
+              (try? String(contentsOf: told, encoding: .utf8)) != running else { return false }
+        do { try running.write(to: told, atomically: true, encoding: .utf8) } catch { return false }
+        return true
+    }
+
     static func bundleVersion(at bundleURL: URL) -> String? {
         let plistURL = bundleURL.appending(path: "Contents/Info.plist")
         guard let data = try? Data(contentsOf: plistURL),
@@ -348,7 +421,8 @@ nonisolated enum MacBundleApplier {
     static func spawnRelauncher(
         bundleURL: URL,
         ownerPID: pid_t,
-        panelPID: pid_t?
+        panelPID: pid_t?,
+        showWindow: Bool
     ) throws {
         let script = """
         owner="$ONSET_RELAUNCH_OWNER_PID"
@@ -367,6 +441,7 @@ nonisolated enum MacBundleApplier {
         if [ -n "${INFLECT_PASTEBOARD:-}" ]; then set -- "$@" --env "INFLECT_PASTEBOARD=$INFLECT_PASTEBOARD"; fi
         if [ -n "${INFLECT_MODELS_DIR:-}" ]; then set -- "$@" --env "INFLECT_MODELS_DIR=$INFLECT_MODELS_DIR"; fi
         set -- "$@" "$ONSET_RELAUNCH_BUNDLE"
+        if [ "$ONSET_RELAUNCH_SHOW" = 1 ]; then set -- "$@" --args --show; fi
         exec /usr/bin/open "$@"
         """
 
@@ -377,6 +452,7 @@ nonisolated enum MacBundleApplier {
         env["ONSET_RELAUNCH_BUNDLE"] = bundleURL.path
         env["ONSET_RELAUNCH_OWNER_PID"] = String(ownerPID)
         env["ONSET_RELAUNCH_PANEL_PID"] = String(panelPID ?? 0)
+        env["ONSET_RELAUNCH_SHOW"] = showWindow ? "1" : "0"
         process.environment = env
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
@@ -385,7 +461,7 @@ nonisolated enum MacBundleApplier {
     }
 
     /// Fallback launch used if the detached shell relauncher cannot start after swapping bundles.
-    static func launchBundleDirectly(bundleURL: URL) throws {
+    static func launchBundleDirectly(bundleURL: URL, showWindow: Bool) throws {
         let env = ProcessInfo.processInfo.environment
         var args = ["-n"]
         for key in ["INFLECT_HOME", "INFLECT_PASTEBOARD", "INFLECT_MODELS_DIR"] {
@@ -394,6 +470,7 @@ nonisolated enum MacBundleApplier {
             }
         }
         args.append(bundleURL.path)
+        if showWindow { args += ["--args", "--show"] }
 
         let process = Process()
         process.executableURL = URL(filePath: "/usr/bin/open")
@@ -426,18 +503,20 @@ nonisolated enum MacBundleApplier {
 }
 
 /// Schedules background update checks, downloads verified assets at background priority, and
-/// coordinates the Mac apply step while never interrupting an active dictation.
+/// coordinates the Mac apply step while never interrupting an active dictation. A click made during
+/// a dictation waits for its end instead of being dropped.
 @MainActor final class UpdateCoordinator {
     typealias CheckFn = @Sendable (UpdateChannel) throws -> FfiUpdateCheckOutcome
     typealias DownloadFn = @Sendable (FfiAvailableUpdate, String) throws -> FfiStagedUpdate
+    typealias PrepareFn = @Sendable (StagedUpdate, _ updatesRoot: URL, _ targetBundle: URL) throws -> URL
+    typealias Log = (FfiUpdateStep, _ version: String?, _ reason: String?) -> Void
 
     static let defaultInitialDelay: Duration = .seconds(15)
     static let defaultDailyInterval: Duration = .seconds(86_400)
-    static let defaultDictationRetryDelay: Duration = .seconds(5)
+    static let defaultDictationRetryDelay: Duration = .milliseconds(500)
     static let defaultRollbackCleanupDelay: Duration = .seconds(30)
 
     private(set) var state: UpdateState = .idle
-    private(set) var deferredCheckCount = 0
     private(set) var checkCallCount = 0
 
     let buildInfo: BuildInfo
@@ -446,8 +525,9 @@ nonisolated enum MacBundleApplier {
     private let updatesRoot: () throws -> URL
     private let checkFn: CheckFn
     private let downloadFn: DownloadFn
+    private let prepareFn: PrepareFn
     private let onStateChange: (UpdateState) -> Void
-    private let onLog: (String) -> Void
+    private let onLog: Log
     private let initialDelay: Duration
     private let dailyInterval: Duration
     private let dictationRetryDelay: Duration
@@ -456,9 +536,10 @@ nonisolated enum MacBundleApplier {
     private var activeTask: Task<UpdateState, Never>?
     private var rollbackCleanupTask: Task<Void, Never>?
     private var lastChannel: UpdateChannel?
-    private var checkInFlight = false
     private var checkPromotedToManual = false
     private var checkGeneration: UInt64 = 0
+    /// Set once a new version was refused for its signature. No later one can pass.
+    private var mustBeReplaced = false
 
     init(
         buildInfo: BuildInfo = BuildInfo(InflectCore.buildInfo()),
@@ -467,11 +548,14 @@ nonisolated enum MacBundleApplier {
         updatesRoot: @escaping () throws -> URL = { URL(filePath: try updatesDir(dataDir: nil), directoryHint: .isDirectory) },
         checkFn: @escaping CheckFn = { try checkForUpdate(channel: $0) },
         downloadFn: @escaping DownloadFn = { try downloadUpdate(update: $0, stagingDir: $1) },
+        prepareFn: @escaping PrepareFn = {
+            try MacBundleApplier.unpackAndVerify(staged: $0, updatesRoot: $1, targetBundle: $2)
+        },
         initialDelay: Duration = UpdateCoordinator.defaultInitialDelay,
         dailyInterval: Duration = UpdateCoordinator.defaultDailyInterval,
         dictationRetryDelay: Duration = UpdateCoordinator.defaultDictationRetryDelay,
         onStateChange: @escaping (UpdateState) -> Void,
-        onLog: @escaping (String) -> Void = { NSLog("%@", $0) }
+        onLog: @escaping Log
     ) {
         self.buildInfo = buildInfo
         self.currentStatus = currentStatus
@@ -479,6 +563,7 @@ nonisolated enum MacBundleApplier {
         self.updatesRoot = updatesRoot
         self.checkFn = checkFn
         self.downloadFn = downloadFn
+        self.prepareFn = prepareFn
         self.initialDelay = initialDelay
         self.dailyInterval = dailyInterval
         self.dictationRetryDelay = dictationRetryDelay
@@ -494,8 +579,17 @@ nonisolated enum MacBundleApplier {
         }
     }
 
+    private var dictating: Bool { Self.isDictationActive(currentStatus()) }
+
+    /// Says once that this start is the first one of a new version, and returns that version.
+    func noteFirstStartAfterUpdate() -> String? {
+        guard let root = try? updatesRoot(), MacBundleApplier.firstStartAfterUpdate(updatesRoot: root) else { return nil }
+        enter(.updated(version: buildInfo.version))
+        return buildInfo.version
+    }
+
     func startScheduling(enabled: Bool) {
-        stop()
+        stopScheduling()
         guard enabled else { return }
 
         rollbackCleanupTask = Task { [weak self] in
@@ -520,27 +614,33 @@ nonisolated enum MacBundleApplier {
         }
     }
 
-    func stop() {
+    private func stopScheduling() {
         scheduleTask?.cancel()
         scheduleTask = nil
+        rollbackCleanupTask?.cancel()
+        rollbackCleanupTask = nil
+    }
+
+    private func abandonCheck() {
         checkGeneration &+= 1
         activeTask?.cancel()
         activeTask = nil
-        checkInFlight = false
         checkPromotedToManual = false
-        rollbackCleanupTask?.cancel()
-        rollbackCleanupTask = nil
+    }
+
+    func stop() {
+        stopScheduling()
+        abandonCheck()
     }
 
     func settingsChanged(_ updated: UpdateSettings, allowAutoSchedule: Bool) {
         if lastChannel != updated.channel {
             lastChannel = updated.channel
-            checkGeneration &+= 1
-            activeTask?.cancel()
-            activeTask = nil
-            checkInFlight = false
-            checkPromotedToManual = false
-            setState(.idle)
+            // An install under way has passed the point where the channel matters.
+            if case .applying = state {} else {
+                abandonCheck()
+                enter(.idle)
+            }
         }
         if !allowAutoSchedule || buildInfo.isDev || !updated.autoCheck {
             scheduleTask?.cancel()
@@ -556,58 +656,33 @@ nonisolated enum MacBundleApplier {
 
     /// Runs one automatic check, deferring until dictation is idle if a dictation is active.
     func runAutomaticCheckOnce() async {
-        while !Task.isCancelled {
-            guard !buildInfo.isDev, currentSettings().autoCheck else { return }
-            if Self.isDictationActive(currentStatus()) {
-                deferredCheckCount += 1
-                onLog("updater: deferred automatic update check while dictation is active")
-                try? await Task.sleep(for: dictationRetryDelay)
-                continue
-            }
-            if let task = startCheckTask(manual: false) {
-                _ = await task.value
-            }
-            return
-        }
+        guard !buildInfo.isDev, currentSettings().autoCheck else { return }
+        if let task = startCheckTask(manual: false) { _ = await task.value }
     }
 
     @discardableResult
     func performCheckAndStage(manual: Bool) async -> UpdateState {
-        if let task = startCheckTask(manual: manual) {
-            return await task.value
-        }
-        if let existing = activeTask {
-            return await existing.value
-        }
+        if let task = startCheckTask(manual: manual) ?? activeTask { return await task.value }
         return state
     }
 
     /// Reserves the single in-flight check/download slot synchronously so a manual "Check now"
     /// during an automatic check never starts a second overlapping download.
     private func startCheckTask(manual: Bool) -> Task<UpdateState, Never>? {
-        if case .applying = state { return nil }
-        if checkInFlight || activeTask != nil {
-            if manual {
-                checkPromotedToManual = true
-                switch state {
-                case .idle, .upToDate, .failed:
-                    setState(.checking)
-                default:
-                    break
-                }
+        switch state {
+        case .waitingToInstall, .applying: return nil
+        default: break
+        }
+        if manual {
+            checkPromotedToManual = true
+            // A download that is ready stays ready while a newer one is looked for.
+            switch state {
+            case .ready, .downloading: break
+            default: enter(dictating ? .waitingToCheck : .checking)
             }
-            return nil
         }
-        if Self.isDictationActive(currentStatus()) {
-            deferredCheckCount += 1
-            onLog("updater: deferred \(manual ? "manual" : "automatic") update check while dictation is active")
-            return nil
-        }
-
-        checkInFlight = true
-        checkPromotedToManual = manual
+        guard activeTask == nil else { return nil }
         let generation = checkGeneration
-        if manual { setState(.checking) }
         let task = Task<UpdateState, Never> { [weak self] in
             guard let self else { return .idle }
             return await self.runReservedCheck(generation: generation)
@@ -616,15 +691,26 @@ nonisolated enum MacBundleApplier {
         return task
     }
 
+    /// False when the wait was called off.
+    private func dictationEnded(_ generation: UInt64) async -> Bool {
+        while dictating {
+            try? await Task.sleep(for: dictationRetryDelay)
+            guard !Task.isCancelled, checkGeneration == generation else { return false }
+        }
+        return checkGeneration == generation
+    }
+
     private func runReservedCheck(generation: UInt64) async -> UpdateState {
         defer {
             if checkGeneration == generation {
-                checkInFlight = false
                 checkPromotedToManual = false
                 activeTask = nil
             }
         }
 
+        guard await dictationEnded(generation) else { return state }
+        if !checkPromotedToManual { onLog(.checking, nil, nil) }
+        else if state == .waitingToCheck { enter(.checking) }
         let channel = currentSettings().channel
         checkCallCount += 1
         let checkFn = self.checkFn
@@ -635,35 +721,40 @@ nonisolated enum MacBundleApplier {
 
         switch outcome {
         case .failure(let error):
-            if checkPromotedToManual {
-                setState(.failed(message: error.userMessage, releasesUrl: releasesPageUrl()))
+            if case .ready = state {
+                onLog(.checkFailed, nil, error.userMessage)
+            } else if checkPromotedToManual {
+                enter(.failed(.check(error.userMessage), releasesUrl: releasesPageUrl()))
             } else {
-                onLog("updater: background check failed: \(error.userMessage)")
+                onLog(.checkFailed, nil, error.userMessage)
             }
             return state
         case .success(.upToDate), .success(.noAssetForPlatform):
-            setState(.upToDate)
+            enter(.upToDate)
             return state
         case .success(.unsupportedSchema(let schema, let releasesUrl)):
-            setState(.unsupportedSchema(schema: schema, releasesUrl: releasesUrl))
+            enter(.unsupportedSchema(schema: schema, releasesUrl: releasesUrl))
             return state
         case .success(.available(let available)):
             if case .ready(let existing) = state, existing.build == available.build, existing.channel == available.channel {
+                enter(state)
                 return state
             }
-            if Self.isDictationActive(currentStatus()) {
-                deferredCheckCount += 1
-                onLog("updater: deferred update download while dictation is active")
-                if case .checking = state { setState(.idle) }
+            if mustBeReplaced {
+                enter(.failed(.replaceByHand, releasesUrl: releasesPageUrl()))
                 return state
             }
-            setState(.downloading(version: available.version))
+            if dictating {
+                if checkPromotedToManual { enter(.waitingToCheck) }
+                guard await dictationEnded(generation) else { return state }
+            }
+            enter(.downloading(version: available.version))
             let stagingPath: String
             do {
                 let root = try updatesRoot()
                 stagingPath = root.appending(path: "staging", directoryHint: .isDirectory).path
             } catch {
-                setState(.failed(message: error.userMessage, releasesUrl: available.notesUrl))
+                enter(.failed(.download(error.userMessage), releasesUrl: available.notesUrl))
                 return state
             }
             let downloadFn = self.downloadFn
@@ -673,53 +764,60 @@ nonisolated enum MacBundleApplier {
             guard !Task.isCancelled, checkGeneration == generation else { return state }
             switch downloaded {
             case .success(let staged):
-                setState(.ready(StagedUpdate(staged)))
+                enter(.ready(StagedUpdate(staged)))
             case .failure(let error):
-                setState(.failed(message: error.userMessage, releasesUrl: available.notesUrl))
+                enter(.failed(.download(error.userMessage), releasesUrl: available.notesUrl))
             }
             return state
         }
     }
 
-    /// Verifies and applies the staged update. Never interrupts an active dictation.
-    /// Returns `true` when the bundle was swapped and the relauncher was started.
+    /// Verifies and applies the staged update. Never interrupts an active dictation: it waits for
+    /// the end of one. Returns `true` when the bundle was swapped and the relauncher was started.
     func applyReadyUpdate(
         targetBundle: URL = Bundle.main.bundleURL,
         beforeMoveToTarget: (@Sendable () -> Void)? = nil,
         terminateAndRelaunch: @escaping (URL) throws -> Void
     ) async -> Bool {
         guard case .ready(let staged) = state else { return false }
-        if Self.isDictationActive(currentStatus()) {
-            onLog("updater: deferred apply while dictation is active")
+        func fail(_ error: Error) -> Bool {
+            if case MacUpdateError.untrustedCodeSignature = error {
+                mustBeReplaced = true
+                enter(.failed(.replaceByHand, releasesUrl: releasesPageUrl()))
+            } else {
+                enter(.failed(.install(error.userMessage), releasesUrl: staged.notesUrl))
+            }
             return false
         }
-        setState(.applying(version: staged.version))
+
+        // A check still looking for a newer version must not change the state under the install.
+        abandonCheck()
+        let generation = checkGeneration
+        let candidateApp: URL
         let root: URL
         do {
             root = try updatesRoot()
+            var unpacked: URL?
+            repeat {
+                if dictating {
+                    enter(.waitingToInstall(version: staged.version))
+                    guard await dictationEnded(generation) else { return false }
+                }
+                enter(.applying(version: staged.version))
+                let prepareFn = self.prepareFn
+                let candidate = try await Task.detached(priority: .userInitiated) {
+                    try prepareFn(staged, root, targetBundle)
+                }.value
+                // Dictation wins if one started while unpacking or verifying the signature.
+                if dictating {
+                    try? FileManager.default.removeItem(at: MacBundleApplier.unpackedDirectoryURL(updatesRoot: root))
+                } else {
+                    unpacked = candidate
+                }
+            } while unpacked == nil
+            candidateApp = unpacked!
         } catch {
-            setState(.failed(message: error.userMessage, releasesUrl: staged.notesUrl))
-            return false
-        }
-
-        let unpackResult: Result<URL, Error> = await Task.detached(priority: .userInitiated) {
-            Result { try MacBundleApplier.unpackAndVerify(staged: staged, updatesRoot: root, targetBundle: targetBundle) }
-        }.value
-
-        let candidateApp: URL
-        switch unpackResult {
-        case .success(let url): candidateApp = url
-        case .failure(let error):
-            setState(.failed(message: error.userMessage, releasesUrl: staged.notesUrl))
-            return false
-        }
-
-        // Dictation wins if one started while unpacking or verifying the signature.
-        if Self.isDictationActive(currentStatus()) {
-            try? FileManager.default.removeItem(at: MacBundleApplier.unpackedDirectoryURL(updatesRoot: root))
-            onLog("updater: aborted apply because dictation started")
-            setState(.ready(staged))
-            return false
+            return fail(error)
         }
 
         let swapResult: Result<URL, Error> = await Task.detached(priority: .userInitiated) {
@@ -733,27 +831,55 @@ nonisolated enum MacBundleApplier {
                 )
             }
         }.value
+        if case .failure(let error) = swapResult { return fail(error) }
 
-        switch swapResult {
-        case .failure(let error):
-            setState(.failed(message: error.userMessage, releasesUrl: staged.notesUrl))
-            return false
-        case .success:
-            break
-        }
-
+        onLog(.installed, staged.version, nil)
         do {
             try terminateAndRelaunch(targetBundle)
             return true
         } catch {
-            setState(.failed(message: error.userMessage, releasesUrl: staged.notesUrl))
+            enter(.failed(.reopen, releasesUrl: staged.notesUrl))
             return false
         }
     }
 
-    private func setState(_ next: UpdateState) {
+    /// Every step is one line in the app's log, also one that changes nothing on screen.
+    private func enter(_ next: UpdateState) {
+        if let (step, version, reason) = next.logged { onLog(step, version, reason) }
         guard state != next else { return }
         state = next
         onStateChange(next)
+    }
+}
+
+extension UpdateCoordinator {
+    /// The demo's updates: no network and no files. `outcome` is what `--update` names.
+    static func demo(_ outcome: String, status: @escaping () -> EngineStatus, settings: @escaping () -> UpdateSettings,
+                     onStateChange: @escaping (UpdateState) -> Void, onLog: @escaping Log) -> UpdateCoordinator {
+        let version = "0.2.0"
+        return UpdateCoordinator(
+            currentStatus: status, currentSettings: settings,
+            updatesRoot: { FileManager.default.temporaryDirectory.appending(path: "onset-demo-updates") },
+            checkFn: { channel in
+                Thread.sleep(forTimeInterval: 1.5)
+                if outcome == "offline" { throw EngineFailure(message: "GitHub did not answer.") }
+                if outcome == "current" { return .upToDate }
+                return .available(update: FfiAvailableUpdate(
+                    channel: channel, version: version, build: 1, commit: "", published: "", notesUrl: releasesPageUrl(),
+                    assetUrl: "", assetSize: 0, assetSha256: "", assetFilename: ""))
+            },
+            downloadFn: { update, _ in
+                Thread.sleep(forTimeInterval: 1.5)
+                if outcome == "interrupted" { throw EngineFailure(message: "The connection was lost.") }
+                return FfiStagedUpdate(channel: update.channel, version: update.version, build: update.build, commit: "",
+                                       notesUrl: update.notesUrl, assetPath: "", size: 0, sha256: "")
+            },
+            prepareFn: { _, _, target in
+                Thread.sleep(forTimeInterval: 1.5)
+                if outcome == "refused" { throw MacUpdateError.untrustedCodeSignature(errSecCSReqFailed) }
+                throw MacUpdateError.bundleDirectoryNotWritable(target.deletingLastPathComponent().path)
+            },
+            onStateChange: onStateChange, onLog: onLog
+        )
     }
 }

@@ -88,7 +88,7 @@ struct ProvidersPage: View {
                     ProviderForm(preset: preset, saved: store.settings.providers.first { $0.id == preset.id },
                                  example: example).id(preset)
                 }.padding(.bottom, Space.menu)
-            }.padding(.top, Space.section)
+            }.scrollerInMargin().padding(.top, Space.section)
         }
     }
 }

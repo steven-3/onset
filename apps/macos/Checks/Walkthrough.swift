@@ -4,8 +4,9 @@ import AppKit
 extension Application {
     func verify() async {
         do {
-            try await runWalkthrough()
-            print("PASS demo walkthrough")
+            if CommandLine.arguments.contains("--update") { try await runUpdate() }
+            else { try await runWalkthrough() }
+            say("PASS demo walkthrough")
             if !CommandLine.arguments.contains("--remain") && !CommandLine.arguments.contains("--reopen") {
                 NSApp.terminate(nil)
             }
@@ -15,9 +16,11 @@ extension Application {
         }
     }
     struct Failure: Error { let detail: String }
+    /// Not `print`: a fresh start in place drops what is still in its buffer.
+    func say(_ line: String) { FileHandle.standardOutput.write(Data((line + "\n").utf8)) }
     func check(_ value: Bool, _ message: String) throws {
         guard value else { throw Failure(detail: message) }
-        print("PASS \(message)")
+        say("PASS \(message)")
     }
     func press(_ label: String) async throws {
         guard let root = window?.attachedSheet ?? window ?? popover?.contentViewController?.view.window,
@@ -105,11 +108,11 @@ extension Application {
         }
         try check(popover?.isShown == true, "popover open")
         if CommandLine.arguments.contains("--keyboard") {
-            try await press("Raw")
-            try check(store.currentMode == "Raw" && popover?.isShown == true, "mode button leaves the popover open")
+            try await press("Casual")
+            try check(store.currentMode == "Casual" && popover?.isShown == true, "mode button leaves the popover open")
             try send(.keyDown, key: "\u{1b}", code: 53, flags: [])
             try await Task.sleep(for: .milliseconds(350))
-            try check(popover == nil, "Escape closes the popover")
+            try check(popover == nil && window == nil, "Escape closes the popover")
             try client.connection.perform(.showMenu)
             try await Task.sleep(for: .milliseconds(550))
             try send(.keyDown, key: "\r", code: 36, flags: [])
@@ -118,8 +121,10 @@ extension Application {
         }
         try await Task.sleep(for: .milliseconds(700))
         guard let owner = NSRunningApplication(processIdentifier: getppid()) else { throw Failure(detail: "Missing owner") }
-        try check(window?.isVisible == true && NSApp.activationPolicy() == .accessory && owner.activationPolicy == .regular,
-                  "visible main window with only the owner in the Dock")
+        func inDock() -> Bool { NSApp.activationPolicy() == .regular && owner.activationPolicy == .accessory }
+        try check(window?.isVisible == true && inDock(), "visible main window in the one process with a Dock icon")
+        try check(NSApp.isActive && NSWorkspace.shared.menuBarOwningApplication == .current, "the menu bar is this window's")
+        try await checkMenus()
         for section in SectionName.allCases {
             try await press(section.rawValue)
             try check(store.section == section, "selected \(section.rawValue)")
@@ -139,15 +144,141 @@ extension Application {
         weak let oldHost = window?.contentView
         window?.close()
         try await Task.sleep(for: .seconds(1))
-        try check(popover == nil && window == nil && oldHost == nil && NSApp.activationPolicy() == .accessory &&
-                  owner.activationPolicy == .regular, "closing releases the workspace and keeps the owner in the Dock")
+        try check(popover == nil && window == nil && oldHost == nil && inDock(),
+                  "closing releases the workspace and keeps the Dock icon")
         if CommandLine.arguments.contains("--keyboard") {
-            NSApp.yieldActivation(to: owner)
-            try check(owner.activate(), "activated the Dock app")
+            // macOS sends a second launch from Finder or Spotlight to either process.
+            let options = NSWorkspace.OpenConfiguration()
+            options.activates = true
+            _ = try await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: options)
             try await Task.sleep(for: .seconds(1))
-            try check(window?.isKeyWindow == true && NSApp.isActive && NSApp.activationPolicy() == .accessory,
-                      "activating the owner reopens and focuses the workspace")
+            try check(window?.isKeyWindow == true && NSApp.isActive && inDock(),
+                      "opening the app again reopens and focuses the workspace")
+            window?.miniaturize(nil)
+            try await Task.sleep(for: .seconds(1))
+            try check(window?.isMiniaturized == true && inDock(), "minimized with the Dock icon in place")
+            _ = applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+            try await Task.sleep(for: .seconds(1))
+            try check(window?.isMiniaturized == false && window?.isKeyWindow == true, "the Dock icon restores a minimized window")
             window?.close()
+        }
+    }
+    /// An update that this copy must refuse, asked for in the middle of a dictation. Needs
+    /// `--show --update refused`.
+    private func runUpdate() async throws {
+        func reach(_ message: String, _ done: (UpdateState) -> Bool) async throws {
+            for _ in 0..<100 where !done(store.updateState) { try await Task.sleep(for: .milliseconds(50)) }
+            try check(done(store.updateState), message + ": " + store.updateState.line)
+            // Long enough to read, and to take a picture of.
+            try await Task.sleep(for: .milliseconds(600))
+        }
+        try await Task.sleep(for: .milliseconds(800))
+        try await choose("Onset", "Check for Updates…")
+        try await reach("checking") { $0 == .checking }
+        try await reach("downloading") { if case .downloading = $0 { true } else { false } }
+        try await reach("ready") { if case .ready = $0 { true } else { false } }
+        try store.engine.beginDictation(.handsFree)
+        store.restartToUpdate()
+        try await reach("a click during a dictation waits") { if case .waitingToInstall = $0 { true } else { false } }
+        try store.engine.endDictation()
+        try await reach("installing after the dictation") { if case .applying = $0 { true } else { false } }
+        try await reach("refused") { if case .failed(.replaceByHand, _) = $0 { true } else { false } }
+        try client.connection.perform(.showMenu)
+        try await Task.sleep(for: .seconds(1))
+        try check(popover?.isShown == true, "the popover shows the update")
+        popover?.performClose(nil)
+        window?.close()
+    }
+
+    private func item(_ menu: String, _ title: String) throws -> (NSMenu, Int) {
+        guard let menu = NSApp.mainMenu?.item(withTitle: menu)?.submenu else { throw Failure(detail: "Missing menu " + menu) }
+        menu.update()
+        let index = menu.indexOfItem(withTitle: title)
+        guard index >= 0 else { throw Failure(detail: "Missing \(title) in \(menu.title)") }
+        return (menu, index)
+    }
+    private func choose(_ menu: String, _ title: String) async throws {
+        let (menu, index) = try item(menu, title)
+        guard menu.item(at: index)?.isEnabled == true else { throw Failure(detail: title + " is disabled") }
+        menu.performActionForItem(at: index)
+        try await Task.sleep(for: .milliseconds(450))
+    }
+
+    private func checkMenus() async throws {
+        let expected: [(String, [String])] = [
+            ("Onset", ["About Onset", "Check for Updates…", "Settings…", "Services", "Hide Onset", "Hide Others", "Show All", "Quit Onset"]),
+            ("File", ["Close"]),
+            ("Edit", ["Undo", "Redo", "Cut", "Copy", "Paste", "Select All", "Find in History"]),
+            ("View", SectionName.allCases.map(\.rawValue) + ["Hide Sidebar"]),
+            ("Window", ["Minimize", "Zoom", "Bring All to Front"]),
+            ("Help", ["Onset Help", "Onset Releases", "Run Setup…"])
+        ]
+        try check(NSApp.mainMenu?.items.map(\.title) == expected.map(\.0), "menus in the standard order")
+        // AppKit adds items of its own to Edit, View and Window.
+        let own = expected.allSatisfy { menu, titles in
+            NSApp.mainMenu?.item(withTitle: menu)?.submenu?.items.map(\.title).filter(titles.contains) == titles
+        }
+        try check(own, "every menu has its items")
+        try check(NSApp.windowsMenu?.title == "Window" && NSApp.helpMenu?.title == "Help" && NSApp.servicesMenu?.title == "Services"
+                  && NSApp.windowsMenu?.items.contains { $0.title == "Onset" } == true, "system menus with the open window listed")
+        store.section = .models
+        try await Task.sleep(for: .milliseconds(300))
+        for (menu, title, works) in [
+            ("File", "Close", true), ("Window", "Minimize", true), ("Window", "Zoom", true), ("Onset", "Settings…", true),
+            ("Onset", "Hide Onset", true), ("Edit", "Paste", false), ("Edit", "Undo", false), ("Edit", "Find in History", true)
+        ] {
+            let (submenu, index) = try item(menu, title)
+            try check(submenu.item(at: index)?.isEnabled == works, "\(title) is \(works ? "enabled" : "disabled") without a text field")
+        }
+        try await choose("Edit", "Find in History")
+        try check(store.section == .history && window?.firstResponder is NSTextView, "Find in History puts the caret in the search field")
+        window?.makeFirstResponder(nil)
+        for section in SectionName.allCases {
+            try await choose("View", section.rawValue)
+            let (menu, index) = try item("View", section.rawValue)
+            try check(store.section == section && menu.item(at: index)?.state == .on, "View opens \(section.rawValue)")
+        }
+        try await choose("View", "Hide Sidebar")
+        try check(!store.sidebar, "View hides the sidebar")
+        try await choose("View", "Show Sidebar")
+        try check(store.sidebar, "View shows the sidebar")
+        store.section = .history
+        store.tab = .privacy
+        try await choose("Onset", "Check for Updates…")
+        try check(store.section == .settings && store.tab == .general && store.updateState == .checking,
+                  "Check for Updates… opens Settings and starts the check")
+        try await Task.sleep(for: .seconds(2))
+        try check(store.updateState == .upToDate && !store.showUpdates, "the check has an answer")
+        func scroll(_ view: NSView) -> NSScrollView? { (view as? NSScrollView) ?? view.subviews.lazy.compactMap(scroll).first }
+        guard let page = window?.contentView.flatMap(scroll), let document = page.documentView else { throw Failure(detail: "Missing page") }
+        // The update row is the last one.
+        try check(abs(page.documentVisibleRect.maxY - document.frame.maxY) < 2, "Settings shows the update row")
+        try await checkMenuStaysOpen()
+    }
+
+    private final class Track { var opened: ContinuousClock.Instant?; var closed: ContinuousClock.Instant? }
+
+    /// The Onset menu used to close by itself when focus went from one process to the other.
+    private func checkMenuStaysOpen() async throws {
+        for item in NSApp.mainMenu?.items ?? [] {
+            let track = Track()
+            let watches = [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)].map { name, begins in
+                NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
+                    MainActor.assumeIsolated {
+                        guard begins else { track.closed = .now; return }
+                        track.opened = .now
+                        RunLoop.main.add(Timer(timeInterval: 1, repeats: false) { _ in
+                            MainActor.assumeIsolated { NSApp.mainMenu?.items.forEach { $0.submenu?.cancelTracking() } }
+                        }, forMode: .common)
+                    }
+                }
+            }
+            defer { watches.forEach(NotificationCenter.default.removeObserver) }
+            // As a click on the menu title.
+            _ = item.accessibilityPerformPress()
+            try await Task.sleep(for: .milliseconds(1700))
+            guard let opened = track.opened, let closed = track.closed else { throw Failure(detail: "\(item.title) did not open") }
+            try check(opened.duration(to: closed) > .milliseconds(900) && NSApp.isActive, "the open \(item.title) menu stays open")
         }
     }
     func send(_ type: NSEvent.EventType, key: String, code: UInt16, flags: NSEvent.ModifierFlags) throws {

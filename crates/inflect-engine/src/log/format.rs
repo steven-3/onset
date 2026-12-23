@@ -81,6 +81,17 @@ pub fn format_log_event(event: &LogEvent, out: &mut String) {
                 write_failure_reason(out, reason);
             }
         }
+        LogEvent::Update(payload) => {
+            write_ts(out, payload.at_ms);
+            let _ = write!(out, " event=update step={}", payload.step.as_str());
+            if let Some(version) = &payload.version {
+                out.push_str(" version=");
+                write_token_or_quoted(out, version);
+            }
+            if let Some(reason) = &payload.reason {
+                write_failure_reason(out, reason);
+            }
+        }
         LogEvent::DictationStarted {
             at_ms,
             session,

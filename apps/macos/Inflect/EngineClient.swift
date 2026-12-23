@@ -326,6 +326,7 @@ nonisolated enum EngineEvent: Codable {
     func diagnostics() -> DiagnosticsSnapshot
     func diagnosticsJSON() throws -> String
     func logHotkeyArmState(_ state: HotkeyArmState, reason: String?)
+    func logUpdate(_ step: FfiUpdateStep, version: String?, reason: String?)
     var buildInfo: BuildInfo { get }
     var updateState: UpdateState { get }
     func checkForUpdates() throws
@@ -358,6 +359,7 @@ extension EngineClient {
         throw EngineFailure(message: "Diagnostics snapshot JSON is unavailable.")
     }
     func logHotkeyArmState(_ state: HotkeyArmState, reason: String? = nil) {}
+    func logUpdate(_ step: FfiUpdateStep, version: String?, reason: String?) {}
     var buildInfo: BuildInfo { BuildInfo(InflectCore.buildInfo()) }
     var updateState: UpdateState { .idle }
     func checkForUpdates() throws {}

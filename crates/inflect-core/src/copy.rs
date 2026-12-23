@@ -191,6 +191,14 @@ pub const UPDATE_RESTART: &str = "Restart to update";
 pub const UPDATE_NEWER_FORMAT: &str =
     "This update uses a newer format. Download it from GitHub Releases.";
 pub const UPDATE_OPEN_RELEASES: &str = "Open Releases";
+/// The new version is signed by someone else than this copy, so this copy must refuse it.
+pub const UPDATE_REPLACE_BY_HAND: &str = "This copy of Onset cannot update itself. Replace it once \
+     by hand: download the new version from the Releases page and put it in place of this one.";
+/// The new version is in place, and Onset could not start it by itself.
+pub const UPDATE_REOPEN: &str =
+    "The update is installed. Quit Onset and open it again to use the new version.";
+/// A click on "Check for updates" while words are being dictated.
+pub const UPDATE_CHECK_WAITS: &str = "The check starts when your dictation ends.";
 
 pub fn update_downloading(version: &str) -> String {
     format!("Downloading {version}…")
@@ -204,8 +212,26 @@ pub fn update_installing(version: &str) -> String {
     format!("Installing {version}…")
 }
 
+/// A click on "Restart to update" while words are being dictated.
+pub fn update_install_waits(version: &str) -> String {
+    format!("{version} installs when your dictation ends.")
+}
+
 pub fn update_check_failed(reason: &str) -> String {
     format!("Could not check: {reason}")
+}
+
+pub fn update_download_failed(reason: &str) -> String {
+    format!("Could not download the update: {reason}")
+}
+
+pub fn update_install_failed(reason: &str) -> String {
+    format!("Could not install the update: {reason}")
+}
+
+/// Said once, by the first start after an update.
+pub fn update_done(version: &str) -> String {
+    format!("Onset is now version {version}")
 }
 
 /// One-line description for each mode kind, shown in mode lists and pickers.
@@ -313,6 +339,26 @@ mod tests {
             rewrite_label(&Rewrite::here(RewriteOutcome::NoModel)),
             "Word rules only: no language model"
         );
+    }
+
+    #[test]
+    fn each_update_failure_names_the_step_that_failed() {
+        let lines = [
+            update_check_failed("offline"),
+            update_download_failed("offline"),
+            update_install_failed("offline"),
+        ];
+        assert_eq!(
+            lines,
+            [
+                "Could not check: offline",
+                "Could not download the update: offline",
+                "Could not install the update: offline",
+            ]
+        );
+        assert!(!UPDATE_REPLACE_BY_HAND.contains("Could not check"));
+        assert!(UPDATE_REPLACE_BY_HAND.contains("cannot update itself"));
+        assert!(UPDATE_REPLACE_BY_HAND.contains("Releases page"));
     }
 
     #[test]

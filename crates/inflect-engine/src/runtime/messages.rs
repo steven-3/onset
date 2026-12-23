@@ -1,6 +1,7 @@
 use crate::adapters::ModelRepository;
 use crate::engine::{HelperPids, ModelList, PolishRun, TranscriptionRun};
 use crate::history_store::HistoryQuery;
+use crate::log::UpdateStep;
 use inflect_core::{
     AppContext, AudioDevice, AudioLevel, DiagnosticsSnapshot, DownloadProgress, EngineObserver,
     EngineStatus, FailureReason, HistoryEntry, HistoryId, HotkeyArmState, HotkeyEvent,
@@ -53,6 +54,11 @@ pub(crate) enum EngineMsg {
     },
     LogHotkeyArmState {
         state: HotkeyArmState,
+        reason: Option<FailureReason>,
+    },
+    LogUpdate {
+        step: UpdateStep,
+        version: Option<String>,
         reason: Option<FailureReason>,
     },
     SpeechModelFailed {

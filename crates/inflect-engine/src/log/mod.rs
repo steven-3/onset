@@ -144,6 +144,52 @@ pub struct ArmStateLogPayload {
     pub reason: Option<FailureReason>,
 }
 
+/// One step of the app's updater, as named in the log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateStep {
+    Waiting,
+    Checking,
+    UpToDate,
+    CheckFailed,
+    NewerFormat,
+    Downloading,
+    DownloadFailed,
+    Ready,
+    Installing,
+    Refused,
+    InstallFailed,
+    Installed,
+    Done,
+}
+
+impl UpdateStep {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Waiting => "waiting",
+            Self::Checking => "checking",
+            Self::UpToDate => "up_to_date",
+            Self::CheckFailed => "check_failed",
+            Self::NewerFormat => "newer_format",
+            Self::Downloading => "downloading",
+            Self::DownloadFailed => "download_failed",
+            Self::Ready => "ready",
+            Self::Installing => "installing",
+            Self::Refused => "refused",
+            Self::InstallFailed => "install_failed",
+            Self::Installed => "installed",
+            Self::Done => "done",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct UpdateLogPayload {
+    pub at_ms: u64,
+    pub step: UpdateStep,
+    pub version: Option<String>,
+    pub reason: Option<FailureReason>,
+}
+
 /// The style an app rule chose, or the selected mode. Names the app by its bundle id only.
 #[derive(Debug, Clone)]
 pub struct StyleLogPayload {
@@ -190,6 +236,7 @@ pub enum LogEvent {
         action: HotkeyLogAction,
     },
     HotkeyArmTransition(Box<ArmStateLogPayload>),
+    Update(Box<UpdateLogPayload>),
     DictationStarted {
         at_ms: u64,
         session: u64,
@@ -621,6 +668,28 @@ mod tests {
     // 1. Leap-day / epoch timestamp math drifts by a day or formats invalid ISO-8601.
     // 2. Multiline failure detail splits into multiple lines and breaks line-oriented parsing.
     // 3. Invalid latency prints a bogus number (like u32::MAX) instead of `invalid`.
+
+    #[test]
+    fn an_update_step_is_one_line_without_the_home_folder() {
+        let mut out = String::new();
+        format_log_event(
+            &LogEvent::Update(Box::new(UpdateLogPayload {
+                at_ms: 0,
+                step: UpdateStep::InstallFailed,
+                version: Some("0.2.0-nightly.20261222".to_owned()),
+                reason: Some(FailureReason::new_with_homes(
+                    inflect_core::FailureKind::Other,
+                    "/Users/someone/Applications\nis not writable",
+                    &[Path::new("/Users/someone")],
+                )),
+            })),
+            &mut out,
+        );
+        assert!(out.contains(
+            " event=update step=install_failed version=0.2.0-nightly.20261222 reason_kind=other reason="
+        ));
+        assert!(!out.contains("someone") && !out.contains('\n'), "{out}");
+    }
 
     #[test]
     fn formats_iso_utc_timestamps_single_line_reasons_and_invalid_latencies() {
