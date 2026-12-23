@@ -69,6 +69,7 @@ extension BarModel {
         let app = !parts.field.isPrivate && parts.isAppReady() ? parts.app : nil
         let take = newTake(app ?? parts.inPlace())
         state = .opening(Talk(wordsInBar: !take.live.writesLive))
+        tap = (now, nil, false)
         alarms[.slowStart] = now + Tokens.Seconds.slowStart
         // The dictation before this one still holds the microphone.
         if leaving == nil { begin(take) }
@@ -99,9 +100,16 @@ extension BarModel {
 
     func begin(_ take: Take) {
         alarms[.giveUpStarting] = now + Limit.startingMicrophone
+        if let tap { self.tap = (tap.at, now, take.session === parts.app) }
         connect(take)
         take.session.start(mode: mode)
         watch(take)
+    }
+
+    func noteStart(_ end: StartNote.End) {
+        guard let tap else { return }
+        self.tap = nil
+        parts.started(Start(total: now - tap.at, waited: (tap.asked ?? now) - tap.at, end: end, isApp: tap.isApp))
     }
 
     /// Shows a dictation that runs already, with the words it has.
@@ -281,6 +289,7 @@ extension BarModel {
             // It ended by itself: a call, or a microphone that broke.
             take.ending = .stopped
             take.wasInterrupted = result.problem != nil && !take.words.isEmpty
+            if case .opening = state { noteStart(.failed) }
             isPressed = false
             isChoosingMode = false
             slide = 0

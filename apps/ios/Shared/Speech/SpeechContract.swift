@@ -20,6 +20,7 @@ struct HeardWords: Equatable, Sendable {
 /// Speech to text. One recognizer serves one dictation.
 protocol Recognizer: AnyObject {
     func start(language: Locale, hints: [String]) async throws -> AsyncThrowingStream<HeardWords, any Error>
+    /// Sound may come before `start` has returned. The recognizer keeps it and hears it first.
     func feed(_ samples: Samples) async
     /// No more sound will come. Returns every word heard.
     func finish() async throws -> String

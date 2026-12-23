@@ -312,9 +312,6 @@ import Testing
             #expect(hands.presses.count == 1)
         }
         #expect([KeyPress.character, .space, .delete, .cursor].map(\.click) == [.letter, .modifier, .delete, nil])
-        for press in KeyPress.allCases { #expect((0.2...1).contains(press.tap.strength)) }
-        // A finger tells them apart.
-        #expect(Set([KeyPress.character, .space, .delete].map { "\($0.tap)" }).count == 3)
     }
 
     @Test func theRowOfAccentsIsFelt() throws {

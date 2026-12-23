@@ -3,7 +3,7 @@ import SwiftUI
 
 enum Place: Hashable { case history, notes, modes, vocabulary, dictate }
 
-enum SettingsPage: Hashable { case all, keyboard, microphone, speech, about, licenses }
+enum SettingsPage: Hashable { case all, keyboard, microphone, speech, about, licenses, compare, starts }
 
 /// What the whole app shares: the data, the dictation, and where the user is.
 @Observable
@@ -35,6 +35,9 @@ final class AppModel {
 
     /// How long Undo stays. VoiceOver users get longer.
     @ObservationIgnored var undoSeconds = Tokens.Seconds.undo
+
+    /// The app’s microphone for the page that compares keyboards. Nothing while somebody dictates.
+    @ObservationIgnored var soundForMeasuring: () -> (any AudioSource)? = { nil }
 
     private var tab = Place.history
     @ObservationIgnored private var toastEnd: Task<Void, Never>?

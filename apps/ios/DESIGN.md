@@ -188,6 +188,15 @@ Secure fields: iOS shows its own keyboard. Not for a password that is shown, a o
 
 **Order when Dictate is touched:** live app session, then in-place capture, then `cannotRecord`. Load the capture page when the keyboard appears; open the microphone only on touch.
 
+**The start is instant.** The user waits for the microphone alone, so nothing else may stand before it:
+- The page is there before the tap. It outlives its keyboard by up to five minutes, because some apps open and close the keyboard with every comment (`KeptMicrophone`). When iOS ends its process, a new one is loaded at once (one that keeps ending waits longer each time, and after four for the next tap), and when that happens while the microphone opens, the new page is asked without a second tap.
+- A memory warning takes the emoji and the swipe model (2 MB, read again at the next swipe), and never the page on screen: it lives in WebKit's process, and letting go of it gave the keyboard under 1 MB back on a Mac.
+- The microphone and the recognizer start together. The recognizer keeps the sound that comes before it is ready. The language model for rewriting loads after the first sound.
+- From the second dictation on the page asks for the iPhone's own microphone, unless a wired headset is in. WebKit would take the one of a Bluetooth headset, and changing a headset to its call profile takes a second or more. A page may not ask for a certain microphone before it has had one.
+- How each start went is in Settings, About Onset, Dictation starts (`StartNote`): the last 20, with the seconds after the tap for each step.
+
+**The sound goes back at the end.** iOS turns other apps' sound off while the keyboard records, and WebKit gives it back when the page closes its audio context. So every end closes the microphone and then the context, also when the keyboard leaves the screen or iOS is still opening the microphone. A page is loaded anew only when it does not answer. WebKit does not tell the other app that it may play again: each app notices by itself.
+
 ## 8. Live words in the field
 
 1. At start keep `documentContextBeforeInput`, `documentContextAfterInput`, `selectedText`, `documentIdentifier`.
@@ -250,7 +259,7 @@ Opened from History, as the app has no place for a fifth tab. No symbols in fron
   - **Speech**: language, its download, "Rewrite with Apple Intelligence" where available, for Professional and Prompt.
   - Smart formatting.
 - **History**: Save history. Keep dictations for. Foot: "Your history is stored on this iPhone."
-- **About Onset**: version, privacy, credits, and the licenses, read from `LICENSE` and `THIRD_PARTY.md`: a card for each heading, a row for each line of a table.
+- **About Onset**: version, privacy, the page that compares the keyboard with Apple's (12), Dictation starts (how fast the last 20 in the keyboard began, with Copy), credits, and the licenses, read from `LICENSE` and `THIRD_PARTY.md`: a card for each heading, a row for each line of a table.
 
 Labels and help come from `settings_schema.rs`; add an `Ios` platform and tag settings one by one. Hide the shortcut, paste, launch and update settings.
 
@@ -335,9 +344,20 @@ The times are Apple's, measured in the iOS 27.2 simulator (`KeyTiming`):
 
 Space, return and an apostrophe after a mark or a digit go back to the letters. `--` becomes a dash and `...` an ellipsis where the field has smart dashes on. The typed word always stands first among the suggestions, in quotes.
 
-**Feel.** Every key gives a haptic when the finger lands: letters, space, return, delete and each of its repeats, shift, `123`, emoji. So do the row of accents when it opens and at each choice, and space when it begins to move the cursor. The switch is "Haptics", on by default. Letters are iOS's light impact. Space and return are rounder (the soft impact), delete a little crisper but weak (the rigid one at 0.4), and shift, `123` and emoji lighter (`KeyPress.tap`). No key is harder than a letter: taps of our own made with Core Haptics felt too hard on a phone. The first haptic wakes the Taptic Engine ahead of the next, and 2 s after the last key it rests (`KeyboardFeel`).
+**Feel.** Every key gives a haptic when the finger lands: letters, space, return, delete and each of its repeats, shift, `123`, emoji. So do the row of accents when it opens and at each choice, and space when it begins to move the cursor. The switch is "Haptics", on by default. Every key is the same soft tap, and space the same tap, weaker. All numbers are in `KeyFeel`:
 
-**Clicks.** Apple's three: letters, delete, and one for space, return, shift and the rest. Letters use `playInputClick()`, which follows the iPhone's switch for keyboard sounds. The other two are system sounds 1155 and 1156, which need Full Access and may not follow it; without Full Access all keys have the first one.
+| | Strength | Sharpness | Apple's file |
+|---|---|---|---|
+| Every key but space | 0.51 | 0.31 | letter 0.51 and 0.31, delete 0.45 and 0.313, held delete 0.35 to 0.4 and 0.313, the rest 0.49 and 0.229 |
+| Space, and the cursor on it | 0.43 | 0.31 | 0.43 and 0.64. That sharp a tap felt hard on an iPhone |
+
+Apple's keyboard plays one Core Haptics tap a key, varied by 5 percent, from files in `/Library/Audio/Tunings/Generic/Haptics/Patterns` of an iPhone. Its numbers were read there and published by the projects iikb (iOS 27.0 and 27.2.1) and hackios-redmi-k90-annibale (iOS 26.6.2, letters only). Facts, no file and no code of either is in here. Ours are made with Core Haptics too (`KeyTaps`), without its sound, so the microphone is left alone. The first haptic wakes the Taptic Engine ahead of the next, and 2 s after the last key it rests.
+
+Not known without an iPhone: Apple's taps play in a range (`FullGamut`) that apps do not get, and on one iPhone 17 it is 3 dB stronger. If so, ours are too weak, and feel B on the page below makes up for it.
+
+**Clicks.** Apple's three: 1104 for letters, 1155 for delete, 1156 for space, return, shift and the rest. All are played the same way, as system sounds (`KeyClicks`): silent when the phone is, as loud as its ringer allows, never through the audio of a dictation. They follow the iPhone's switch for keyboard sounds, which the keyboard reads the way `playInputClick()` does. That call is 1104 as a plain system sound and no louder. Apple's keyboard, with its haptics on, plays the same three files through Core Haptics at a volume of its own: 0.18 with the ringer at its lowest and 0.45 at its highest, times 0.73 to 1 with the pace of typing. iOS gives a system sound no volume and a keyboard no ringer volume, so ours play a copy that is 4 dB louder, made on the iPhone from the file iOS has there. 4 dB is a guess until it is measured. Without Full Access all keys have the plain click.
+
+**Compare with Apple's keyboard** (Settings > About Onset). For testing, and says so. It reads Apple's numbers from the iPhone's own files, lets the user try feel A (the one above) and B (3 dB stronger) until the page is left, and measures both keyboards on a table with the microphone and the motion sensor: loudness of the click, strength and length of the tap, strength of the shake. All of it are numbers to copy. Nothing is stored or sent. While somebody dictates it does not measure.
 
 **Correction.** Space and marks that end a word settle it. A word in our list changes only when the touches nearly hit another one, a word nobody knows when another is likelier than a name or a foreign word would be (`LetterModel`). A thumb that hit a letter for space, or space for a letter, or landed below the space bar, is undone too, and the word before may change once the next one is known (`PhraseReader`). The bar shows what space will do, except to the word before: half a word would keep changing it. Delete brings back what was typed, and it stays. Words of the vocabulary and names are never taken apart, joined or changed.
 
@@ -394,9 +414,9 @@ SF Symbols: `mic.fill`, `mic.slash`, `xmark`, `checkmark`, `arrow.uturn.backward
 
 ## 16. Settle on a device first
 
-1. Does in-place capture work with the real speech model, inside the memory limit, on iOS 26 and 27? How long from touch to first sound? Over 300 ms, consider keeping the last start warm.
+1. Does in-place capture work with the real speech model, inside the memory limit, on iOS 26 and 27? How long from touch to first sound, also beside an app that plays a video, and with a Bluetooth headset? Dictation starts in About Onset has the answer. Does the page live through a minute in which the keyboard is hidden?
 2. Glass in the extension: does it render, what does it cost, does the dark capsule cover the glass to its edge?
-3. The keys beside Apple’s on the phone itself: rows, letters, popover, and taps between two keys. The 17 pt strip. Which of the three feels is closest to Apple's, whether Detailed plays in a keyboard at all, and whether delete still clicks with keyboard sounds off in Settings.
+3. The keys beside Apple’s on the phone itself: rows, letters, popover, and taps between two keys. The 17 pt strip. The numbers of "Compare with Apple's keyboard", and whether the clicks stop with keyboard sounds off in Settings.
 4. Height animation in Messages, Mail, Notes, Safari and WhatsApp. Use the instant change where it jumps.
 5. Live words and replacement in the same five apps, with a long text.
 6. Opening Settings and opening Onset from the keyboard, with and without Full Access, and App Review's view of both.

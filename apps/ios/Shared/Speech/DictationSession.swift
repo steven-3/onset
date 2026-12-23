@@ -29,6 +29,9 @@ final class DictationSession {
         /// The longest wait after Stop for a word that is still being spoken. Of a word that is cut
         /// 100 ms short the recognizer still makes the word, and from 200 ms on it is missing.
         var tail: Duration = .milliseconds(300)
+        /// The microphone is heard. What the end of the dictation needs can be loaded now, without
+        /// holding up its start.
+        var onSound: () -> Void = {}
     }
 
     private(set) var phase = Phase.idle
@@ -40,6 +43,9 @@ final class DictationSession {
     @ObservationIgnored var onWords: ((String) -> Void)?
     @ObservationIgnored var onFinish: ((DictationResult) -> Void)?
 
+    /// How long the recognizer of the last dictation took to start.
+    @ObservationIgnored private(set) var recognizerReady: Duration?
+
     @ObservationIgnored private let parts: Parts
     @ObservationIgnored private var run: Run?
     /// The dictation before this one giving back the microphone. There is only one to open.
@@ -49,7 +55,10 @@ final class DictationSession {
         var mode: String
         let source: any AudioSource
         let recognizer: any Recognizer
+        let began = ContinuousClock.now
         var pump: Task<Void, Never>?
+        /// The start of the recognizer.
+        var recognition: Task<Void, Never>?
         var reader: Task<Void, Never>?
         var ending = false
         var meter = LoudnessMeter()
@@ -71,6 +80,7 @@ final class DictationSession {
         words = HeardWords()
         levels = []
         seconds = 0
+        recognizerReady = nil
         phase = .starting
         run.pump = Task { await self.listen(run) }
     }
@@ -109,27 +119,39 @@ final class DictationSession {
         do {
             if let closing { await Self.within(.seconds(1)) { await closing.value } }
             guard self.run === run, !run.ending else { return }
-            let heard = try await run.recognizer.start(language: parts.language(), hints: parts.hints())
-            guard self.run === run else { return await run.recognizer.cancel() }
-            guard !run.ending else { return }
-            run.reader = Task { await self.read(heard, run) }
-
+            // Both at once. The user waits for the microphone alone: the recognizer keeps the sound that
+            // comes before it is ready.
+            run.recognition = Task { await self.startRecognizer(run) }
             let sound = try await run.source.start()
             guard self.run === run, !run.ending else { return await run.source.stop() }
 
             var isSilent = true
             for try await samples in sound {
                 guard self.run === run else { return }
-                if phase == .starting { phase = .listening }
+                let isFirst = phase == .starting
+                if isFirst { phase = .listening }
                 seconds += Double(samples.count) / 16_000
                 append(run.meter.levels(of: samples))
                 await run.recognizer.feed(run.leveler.level(samples))
+                if isFirst { parts.onSound() }
                 if isSilent, samples.contains(where: { $0 != 0 }) { isSilent = false }
                 if isSilent, seconds > parts.silenceBudget { throw ListeningProblem.silent }
                 if seconds > parts.longest, !run.ending { end(run, problem: nil) }
             }
             // The microphone closed and nobody asked for it.
             if self.run === run, !run.ending { end(run, problem: .interrupted) }
+        } catch is CancellationError {
+        } catch {
+            fail(run, error)
+        }
+    }
+
+    private func startRecognizer(_ run: Run) async {
+        do {
+            let heard = try await run.recognizer.start(language: parts.language(), hints: parts.hints())
+            guard self.run === run else { return await run.recognizer.cancel() }
+            recognizerReady = .now - run.began
+            run.reader = Task { await self.read(heard, run) }
         } catch is CancellationError {
         } catch {
             fail(run, error)
@@ -166,7 +188,16 @@ final class DictationSession {
                 await run.source.stop()
                 await run.pump?.value
             }
-            let last = await Self.within(budget) { try? await run.recognizer.finish() } ?? nil
+            var last: String?
+            if self.seconds > 0 {
+                last = await Self.within(budget) {
+                    await run.recognition?.value
+                    return try? await run.recognizer.finish()
+                } ?? nil
+            } else {
+                // It heard nothing, and may still be loading its model.
+                Task { await run.recognizer.cancel() }
+            }
             guard self.run === run else { return }
 
             // A recognizer that fails at the end still showed its words along the way.

@@ -63,7 +63,7 @@ Then run it with `ONSET_IOS_TEAM` and `ONSET_ASC_DIR` set.
 iOS does not let a keyboard open the microphone the usual way. Apple's audio engine fails to start in a keyboard, with or without Full Access. So Onset tries this, in order:
 
 1. **The Onset app, if it is already listening for the keyboard.** It keeps the microphone open for the time you chose, iOS shows the orange dot, and the keyboard shows its words.
-2. **In the keyboard, through a hidden web view.** The web view loads a page that is part of Onset, never one from the internet. The page asks for the microphone the way a website does, and hands the sound to the keyboard. This needs Full Access, and the microphone allowed once in the app. It ends when you leave the app you are in or lock the iPhone. It does not work in Lockdown Mode.
+2. **In the keyboard, through a hidden web view.** The web view loads a page that is part of Onset, never one from the internet. The page asks for the microphone the way a website does, and hands the sound to the keyboard. This needs Full Access, and the microphone allowed once in the app. It ends when you leave the app you are in or lock the iPhone. The page is loaded before you tap and waits a few minutes for the next text field, with the microphone closed. It does not work in Lockdown Mode.
 3. **Opening the app, when neither works.** The keyboard says so and has a button that opens Onset. The app starts listening and you go back yourself. iOS has no public way to take you back, and Onset uses no private one.
 
 Apple's on-device recognizer turns the sound into text. Onset brings no speech model. iOS downloads the files for your language from Apple once.

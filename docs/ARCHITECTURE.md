@@ -409,7 +409,7 @@ The iPhone app is a second composition of the same rules, not a shell over `infl
 
 **Stop in the middle of a word.** Of a word that is cut 200 ms short the recognizer often makes nothing. So `DictationSession` keeps the microphone open after Stop while the user is still talking, until a tenth of a second without a voice, and for 300 ms at most (`Parts.tail`). Whoever has stopped talking waits for nothing. In the app the sound that is on its way at Stop comes on top (`Listener.Limits.tail`), as before.
 
-**Where the sound comes from.** iOS refuses a keyboard's own audio input. The keyboard records through a hidden web view, with the Onset app as the fallback: it listens in the background and the keyboard shows its words. The risks are in `apps/ios/README.md`.
+**Where the sound comes from.** iOS refuses a keyboard's own audio input. The keyboard records through a hidden web view, with the Onset app as the fallback: it listens in the background and the keyboard shows its words. The risks are in `apps/ios/README.md`. `KeptMicrophone` keeps the web view ready from one keyboard to the next, and `StartNotes` (`Link/starts.json`) how each of the last 20 starts went, which the app shows under About Onset.
 
 **Words in the field.** `LiveField` writes the words while the user talks and swaps them for the clean text at the end. It deletes a character only when the character is visible before the cursor and this dictation wrote it. Otherwise it stops and deletes nothing.
 

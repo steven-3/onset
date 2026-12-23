@@ -68,7 +68,7 @@ final class TypingEngine: Typing {
         words = data?.words
         reader = words.map { TapReader(words: $0) }
         phrases = data.map { PhraseReader(words: $0.words, letters: $0.letters) }
-        swipes = data.map { SwipeDecoder(words: $0.words, model: $0.swipes) }
+        swipes = data.map { data in SwipeDecoder(words: data.words, model: data.swipes) }
         learnOwnWords()
         settle(before: "", after: "")
     }

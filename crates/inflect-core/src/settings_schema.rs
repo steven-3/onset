@@ -201,7 +201,7 @@ pub const IOS_SETTINGS: &[IosSetting] = &[
     IosSetting {
         id: "key_clicks",
         label: "Key clicks",
-        help: "Apple's sounds for the keys. Turn this off if you turned off keyboard sounds in Settings.",
+        help: "Apple's sounds for the keys. They are silent while your iPhone's own keyboard sounds are off.",
     },
     IosSetting {
         id: "haptics",
