@@ -984,16 +984,30 @@ impl FakeFrontApp {
         }
     }
 
-    /// The looks cannot tell whether the field takes passwords, because 1Password keeps typing
-    /// private in the background.
+    /// The looks cannot tell whether the field takes passwords, because some app keeps typing
+    /// private and macOS does not say which.
     fn set_in_doubt(&self) {
         if let Some(ctx) = self.ctx.lock().unwrap().as_mut() {
             ctx.is_secure_field = true;
             ctx.secret = Some(SecretField {
                 certain: false,
                 why: SecretWhy::ElementUnknown,
-                holder: InputHolder::OtherApp,
+                holder: InputHolder::Unknown,
                 role: Some("AXScrollArea".to_owned()),
+                blocked_by: Some(copy::BLOCKED_BY_UNKNOWN.to_owned()),
+            });
+        }
+    }
+
+    /// A panel of 1Password has the keyboard.
+    fn set_under_a_panel(&self) {
+        if let Some(ctx) = self.ctx.lock().unwrap().as_mut() {
+            ctx.is_secure_field = true;
+            ctx.secret = Some(SecretField {
+                certain: true,
+                why: SecretWhy::OtherWindow,
+                holder: InputHolder::OtherApp,
+                role: Some("AXTextField".to_owned()),
                 blocked_by: Some("1Password".to_owned()),
             });
         }
@@ -4177,10 +4191,10 @@ fn a_moment_of_doubt_at_key_down_costs_a_chat_box_nothing() {
     );
     rig.engine.shutdown().unwrap();
     let log = rig.log();
-    let doubt = "look=key_down field=unsure why=element_unknown holder=other_app role=AXScrollArea";
+    let doubt = "look=key_down field=unsure why=element_unknown holder=unknown role=AXScrollArea";
     assert!(log.contains(doubt), "{log}");
     assert!(log.contains("look=release field=ordinary"), "{log}");
-    for kept_out in ["1Password", "report", "friday"] {
+    for kept_out in ["report", "friday"] {
         assert!(!log.contains(kept_out), "the log holds {kept_out:?}");
     }
 }
@@ -4241,15 +4255,23 @@ fn a_doubt_the_paste_takes_back_lets_the_words_through_without_the_language_mode
 }
 
 #[test]
-fn a_doubt_to_the_end_pastes_nothing_and_says_who_blocks_typing() {
+fn a_field_that_is_not_ordinary_to_the_end_gets_nothing_and_the_app_says_why() {
     // It does not matter that an earlier look found an ordinary field: the last one is about the
     // field that gets the words.
-    for ordinary_first in [false, true] {
+    let doubt: (fn(&FakeFrontApp), _, _) = (FakeFrontApp::set_in_doubt, "An app", "field=unsure");
+    let panel: (fn(&FakeFrontApp), _, _) = (
+        FakeFrontApp::set_under_a_panel,
+        "1Password",
+        "field=password why=other_window holder=other_app",
+    );
+    for (ordinary_first, (set, blocked_by, logged)) in
+        [(false, doubt), (true, doubt), (false, panel), (true, panel)]
+    {
         let rig = rig_with_a_chat_box("doubt-stays");
         if !ordinary_first {
-            rig.front_app.set_in_doubt();
+            set(&rig.front_app);
         }
-        hold_through_the_looks(&rig, || rig.front_app.set_in_doubt(), || {});
+        hold_through_the_looks(&rig, || set(&rig.front_app), || {});
 
         assert!(rig.injector.pasted.lock().unwrap().is_empty());
         assert_eq!(*rig.injector.clipboard.lock().unwrap(), None);
@@ -4257,7 +4279,7 @@ fn a_doubt_to_the_end_pastes_nothing_and_says_who_blocks_typing() {
         assert!(wait_count(&rig, 1, |e| matches!(
             e,
             ObservedEvent::Error(InflectError::Deliver(said))
-                if said == "1Password is blocking typing."
+                if *said == format!("{blocked_by} is blocking typing.")
         )));
         let history = rig.engine.history().unwrap();
         assert_eq!(history[0].final_text, "Send the report on friday.");
@@ -4265,24 +4287,29 @@ fn a_doubt_to_the_end_pastes_nothing_and_says_who_blocks_typing() {
             history[0].status,
             HistoryStatus::NotPasted(NotPastedReason::SecureField)
         );
-        assert_eq!(history[0].blocked_by.as_deref(), Some("1Password"));
+        assert_eq!(history[0].blocked_by.as_deref(), Some(blocked_by));
         assert!(history[0].sensitive);
         rig.engine.shutdown().unwrap();
         let log = rig.log();
-        assert!(log.contains("field=unsure"), "{log}");
+        assert!(log.contains(logged), "{log}");
         assert!(!log.contains("1Password"), "{log}");
     }
 }
 
 #[test]
 fn a_password_field_seen_once_is_not_taken_back_by_an_ordinary_one() {
-    let rig = rig_with_a_chat_box("doubt-certain");
-    rig.front_app.set_secure(true);
-    hold_through_the_looks(&rig, || rig.front_app.set_secure(false), || {});
+    for set in [
+        (|app| app.set_secure(true)) as fn(&FakeFrontApp),
+        FakeFrontApp::set_under_a_panel,
+    ] {
+        let rig = rig_with_a_chat_box("doubt-certain");
+        set(&rig.front_app);
+        hold_through_the_looks(&rig, || rig.front_app.set_secure(false), || {});
 
-    assert_eq!(rig.injector.pasted.lock().unwrap().len(), 1);
-    assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
-    assert!(rig.engine.history().unwrap()[0].sensitive);
+        assert_eq!(rig.injector.pasted.lock().unwrap().len(), 1);
+        assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
+        assert!(rig.engine.history().unwrap()[0].sensitive);
+    }
 }
 
 #[test]
@@ -4302,7 +4329,10 @@ fn refused_words_reach_the_app_when_history_does_not_keep_them() {
         .collect();
     assert_eq!(unsaved.len(), 1);
     assert_eq!(unsaved[0].final_text, "Send the report on friday.");
-    assert_eq!(unsaved[0].blocked_by.as_deref(), Some("1Password"));
+    assert_eq!(
+        unsaved[0].blocked_by.as_deref(),
+        Some(copy::BLOCKED_BY_UNKNOWN)
+    );
     assert!(!events.iter().any(is_saved));
 }
 

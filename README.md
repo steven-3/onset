@@ -65,7 +65,7 @@ History holds the text of your dictations until you delete it or the retention s
 
 The name of the app in front and the title of its window, to choose a style for it. Beyond that Onset looks only at the text field you dictate into:
 
-- While you dictate, the character or two before the cursor, to know whether a space is needed, and whether the field is a password field. While macOS keeps typing private, Onset also asks macOS which app wants that.
+- While you dictate, the character or two before the cursor, to know whether a space is needed, and whether the field is a password field. While macOS keeps typing private, Onset also asks macOS which app has the keyboard, and if it gets no answer, whether a password window of macOS is open.
 - For about a minute after it types your words, those words and up to about 100 characters on either side, to see whether you correct the spelling of a name. It stops when you leave the app, and takes one last look when you go to another field of the same app or start the next dictation.
 
 What it reads there stays in memory and is gone after that minute. It is never written to a file, to History or to the log, and never sent anywhere. All that is kept is the pair it learned, such as "Katelyn" and "Kaitlyn", in `vocab.json`, as a word in your Vocabulary. After Undo that pair stays in the same file, so that Onset does not learn it over and over.

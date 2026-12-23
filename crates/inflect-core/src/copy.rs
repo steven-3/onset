@@ -67,7 +67,8 @@ pub fn not_pasted_line(reason: NotPastedReason, blocked_by: Option<&str>, saved:
 }
 /// Names in `not_pasted_line` for what has none the user knows.
 pub const BLOCKED_BY_SYSTEM: &str = "A macOS password window";
-pub const BLOCKED_BY_UNKNOWN: &str = "Another app";
+/// It may be the app in front as well as one behind it.
+pub const BLOCKED_BY_UNKNOWN: &str = "An app";
 
 pub const HISTORY_STATUS_CANCELLED: &str = "Cancelled";
 pub const HISTORY_OFF: &str = "History is off";

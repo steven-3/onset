@@ -45,6 +45,13 @@ pub fn frontmost_app_info() -> Option<FrontAppInfo> {
     })
 }
 
+pub(super) fn frontmost_pid() -> Option<libc::pid_t> {
+    autoreleasepool(|_| {
+        let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;
+        Some(app.processIdentifier())
+    })
+}
+
 /// Why the focused field counts as one for secret text: what `current` decides, without the
 /// window title.
 pub fn secret_field() -> Option<SecretField> {
