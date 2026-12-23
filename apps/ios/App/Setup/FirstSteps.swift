@@ -38,6 +38,7 @@ struct MicrophoneStep: View {
 struct SpeechStep: View {
     let setup: SetupProgress
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let speech = model.speech
@@ -51,10 +52,16 @@ struct SpeechStep: View {
             second: canDownload ? SetupChoice(title: "Not now", action: setup.next) : nil
         ) {
             VStack(spacing: 0) {
-                HStack {
-                    Text(SettingWords.label("language"))
-                    Spacer()
-                    LanguagePicker().labelsHidden().fixedSize()
+                Group {
+                    if typeSize.isAccessibilitySize {
+                        LanguagePicker().padding(.vertical, Tokens.Space.gap)
+                    } else {
+                        HStack {
+                            Text(SettingWords.label("language"))
+                            Spacer()
+                            LanguagePicker().labelsHidden().fixedSize()
+                        }
+                    }
                 }
                 .frame(minHeight: Tokens.Size.setupRow)
                 .padding(.leading, Tokens.Space.row)
@@ -63,7 +70,7 @@ struct SpeechStep: View {
                 Status(state: speech.state, name: name)
                     .frame(maxWidth: .infinity, minHeight: Tokens.Size.setupRow, alignment: .leading)
                     .padding(.horizontal, Tokens.Space.row)
-                    .padding(.vertical, Tokens.Space.unit)
+                    .padding(.vertical, Tokens.Space.small)
             }
             .font(.words)
             .foregroundStyle(Palette.text)

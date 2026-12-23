@@ -12,7 +12,7 @@ struct WordEditor: View {
         NavigationStack {
             CardList {
                 Section {
-                    TextField("Preferred spelling", text: $draft.term)
+                    TextField("Preferred spelling", text: $draft.term, prompt: Text("Word or name"))
                         .font(.name)
                         .focused($focus, equals: .word)
                         .submitLabel(.next)
@@ -29,8 +29,10 @@ struct WordEditor: View {
                             .submitLabel(.done)
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
+                            .swipeActions(edge: .trailing) {
+                                SwipeDelete { withAnimation { draft.mishearings.removeAll { $0.id == mishearing.id } } }
+                            }
                     }
-                    .onDelete { draft.mishearings.remove(atOffsets: $0) }
                     Button("Add another mishearing", systemImage: "plus") {
                         let next = WordDraft.Mishearing(text: "")
                         withAnimation { draft.mishearings.append(next) }

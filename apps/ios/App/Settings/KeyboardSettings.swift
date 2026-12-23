@@ -18,17 +18,17 @@ struct KeyboardSettings: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                Picker(selection: $settings.openingSize) {
+                Picker(SettingWords.label("keyboard_opens_as"), selection: $settings.openingSize) {
                     Text("Last used").tag(AppSettings.OpeningSize.last)
                     Text("Compact").tag(AppSettings.OpeningSize.compact)
                     Text("Full").tag(AppSettings.OpeningSize.full)
-                } label: {
-                    TwoLines(name: SettingWords.label("keyboard_opens_as"), line: SettingWords.help("keyboard_opens_as"))
                 }
                 .tint(Palette.muted)
-                SettingSwitch("live_words_in_field", isOn: $settings.liveWordsInField)
+            } footer: {
+                Footnote(SettingWords.help("keyboard_opens_as"))
             }
             Section {
+                SettingSwitch("live_words_in_field", isOn: $settings.liveWordsInField)
                 SettingSwitch("auto_capitalization", isOn: $settings.autoCapitalization)
                 SettingSwitch("key_clicks", isOn: $settings.keyClicks)
                 SettingSwitch("haptics", isOn: $settings.haptics)

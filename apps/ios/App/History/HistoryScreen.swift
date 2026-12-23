@@ -74,21 +74,21 @@ struct HistoryScreen: View {
             toggle: isNewest ? nil : { withAnimation(Moves.change) { opened = isOpen ? nil : dictation.id } },
             fix: { model.fixWord(in: dictation) })
             .swipeActions(edge: .trailing) {
-                Button(said.delete, systemImage: "trash", role: .destructive) { delete(dictation) }
+                SwipeDelete { delete(dictation) }
             }
             .swipeActions(edge: .leading) {
-                Button(said.copy, systemImage: "doc.on.doc") { Phone.copy(shown(dictation)) }.tint(Palette.muted)
+                Button(said.copy, systemImage: "doc.on.doc") { Phone.copy(shown(dictation)) }.tint(Palette.swipeCopy)
             }
             .contextMenu {
                 Button(said.copy, systemImage: "doc.on.doc") { Phone.copy(shown(dictation)) }
                 ShareLink(item: shown(dictation))
                 Button(said.fixWord, systemImage: "pencil") { model.fixWord(in: dictation) }
-                Toggle(said.whatYouSaid, systemImage: "text.alignleft", isOn: Binding(get: { showsSpoken.wrappedValue }) { isOn in
+                Button(said.whatYouSaid, systemImage: showsSpoken.wrappedValue ? "checkmark" : "text.alignleft") {
                     withAnimation(Moves.change) {
                         if !isNewest { opened = dictation.id }
-                        showsSpoken.wrappedValue = isOn
+                        showsSpoken.wrappedValue.toggle()
                     }
-                })
+                }
                 Divider()
                 Button(said.delete, systemImage: "trash", role: .destructive) { delete(dictation) }
             }

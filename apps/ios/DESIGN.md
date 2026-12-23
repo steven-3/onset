@@ -29,6 +29,7 @@ Values are in `design/tokens.toml`: the shared tables, and `[ios_colors]`, `[ios
 | `Moves`, `PressStyle` | `Shared/Design` | How things move, with Reduce Motion |
 | `recordingBar()`, `RecordingWave`, `RecordingButtonLabel` | `Shared/Design` | The dark capsule, the dot with the waveform, X and Stop. Used by the keyboard, the app and the handoff |
 | `CardList`, `CardTitle`, `Footnote`, `EmptyPage` | `App/Look` | The system's grouped list, section header, footer and `ContentUnavailableView`, in our colours |
+| `TwoLines`, `ReadyLabel`, `SwipeDelete` | `App/Look/CardList.swift` | A name over a quiet line, a green check with words, Delete behind a swiped row |
 | `.main`, `.mainInRow`, `.inRow`, `.quiet`, `.floating` | `App/Look/ButtonStyles.swift` | Button styles: the one main button of a page, a main and another button on a card or a bar, text only, a round one over the page |
 
 What stands on the recording bar takes the dark colours, so `action` there is near-white in both appearances.
@@ -183,12 +184,13 @@ Lists are the system's inset groups: `canvas` behind, `panel` for rows, `divider
 
 **Navigation.** `TabView` with History, Notes, Modes, Vocabulary and Dictate as `Tab(role: .prominent)` (iOS 27), tinted `action`. On iOS 26 use the separate trailing slot of `Tab(role: .search)` with `mic.circle.fill`, which fills the round button in `action`, and intercept the selection. One bar at the bottom, never two: do not use `tabViewBottomAccessory`. `tabBarMinimizeBehavior(.onScrollDown)`. Lists scroll under the bar with a soft scroll edge effect, so no row is cut by it.
 
-### 9.1 History (`07-history`)
-Toolbar: search, settings, in one glass group. Sections Today, Yesterday, then dates.
-The newest dictation is an open card: text in `words`, then `9:41 · Clean · 0:08` in `help`, `muted`, then three buttons: Copy (main), Fix a word, What you said. "What you said" swaps the text in place for the exact spoken words. Copy shows "Copied" with a check for 0.9 s.
-Older rows: text in `words`, two lines, `help` line in `muted`, copy button 44 x 44. Tap opens the row as the newest card looks. Long press: Copy, Share, What you said, Fix a word, Delete. Swipe left: Delete, with Undo in a bar for 8 s.
-Undelivered: `tray.and.arrow.down` and **Not pasted** in `warning` before the time. Cancelled ones say "Cancelled".
-Do not show the name of the host app. iOS does not tell a keyboard which app it is in.
+### 9.1 History
+Toolbar: settings. The search field is always under the title. One card for each day: Today, Yesterday, then dates.
+A row: text in `words`, two lines, the time at its right and the mode under it, both in `help`, `muted`. A dictation made in the app says "Onset · Clean".
+The newest dictation is open, and a tap opens another: the whole text and three buttons, Copy (main), Fix a word, What you said. "What you said" swaps the text in place for the exact spoken words, gets a check, and adds how long they took to the quiet line. Copy says "Copied" for 0.9 s. The buttons have no symbols, so all three fit on one line.
+Swipe right: Copy. Swipe left: Delete, with Undo in a bar for 8 s. Long press: Copy, Share, Fix a word, What you said, Delete.
+Undelivered: **Not pasted** in `warning` in place of the mode.
+No app name and no app symbol for what the keyboard wrote: iOS does not tell a keyboard which app it is in.
 Search: "Search history", results replace the list, none: the system's own page for a search without results.
 Empty: `clock`, "No dictations yet", "Your first dictation will appear here." History off: "History is off", "Onset won’t save new dictations.", button "Turn on History".
 
@@ -203,38 +205,43 @@ Dictate in the app makes a note, so Notes is where the talk screen's words live.
 
 ### 9.2 Dictating (`08-dictating`)
 The Dictate tab grows into the recording bar; the other tabs fade. Full screen on `canvas`.
-Top left: mode button, glass, 44 high (native `Menu` with the five modes). Top right: time in `name`, `muted`, tabular digits.
-Words: `liveWords`, left aligned, 24 margins, growing upward from 120 above the bottom edge, fading out under the top buttons. Settled words `text`; words that may still change `muted`. Caret 3 wide in `text`.
-Bar: 360 x 62, radius 31, 21 from the sides and bottom: X 50, red dot, waveform, Stop 50. The mode is already at the top.
+Top left: mode button, glass, 44 high (native `Menu` with the modes).
+Words: `liveWords`, left aligned, 24 margins, growing upward from 24 above the bar, fading out over 24 before they reach the top buttons. Settled words `text`; words that may still change `muted`. Caret 3 wide in `text`.
+Bar: 360 x 62, radius 31, 21 from the sides and bottom: X 50, red dot, waveform, time, Stop 50. The mode is already at the top.
 Silence, interruption and permission use the same words as section 7, shown in the bar.
 
 ### 9.3 After Stop (`08b-result`)
-Clean text replaces the live words. It is already copied: check and "Copied to clipboard" in `button`, `muted`, above the bar. Bottom: What you said, Share (glass, 62 high), Dictate 62. Close at the top right. Dictate starts a new one. If writing to the clipboard fails, the line becomes a Copy button.
+Clean text replaces the live words. It is already copied: a check in `success` and "Copied to clipboard" in `button`, `muted`, above the bar. Bottom: What you said, Share (glass, 62 high), Dictate 62. Close at the top right. Dictate starts a new one. If writing to the clipboard fails, the line becomes a Copy button.
 
-### 9.4 Modes (`09-modes`)
-"You say", then the example sentence in `words` with the words this mode drops struck through in `muted`. "Onset writes", then a card with five rows: mode name, and under it the result from `mode_example`. Selected: a check. Tap selects; the struck words update in 180 ms. Long press or the row's detail opens the mode: `mode_summary`, Try it, and Rewriting source for Professional and Prompt. Plus adds a custom mode: name and instructions, as on the Mac.
+### 9.4 Modes
+One card of modes: the name, `mode_summary` under it, a check on the chosen one. Tap selects, long press offers Try it.
+A second card, "Example": under "You say" a sentence with the words the chosen mode drops struck through in `muted`, under "Onset writes" its `mode_example`, then Try it. It follows the choice in 180 ms. For Professional and Prompt the switch for Apple Intelligence follows, where the iPhone has it. No modes of one's own yet.
 
 ### 9.5 Vocabulary (`12-vocabulary`)
-Toolbar: search, plus. Rows: word in `name`, "Heard as …" in `help`, `muted`. Tap to edit in a sheet: Preferred spelling, Mishearing 1…, Add another mishearing, Delete word. Empty: `character.book.closed`, "Add your first word", "Add a name or phrase, then enter the ways Onset hears it. You can also fix a word in History.", button "Add word".
+Toolbar: plus. The search field is always under the title. Rows: the word, "Heard as …" in `help`, `muted`. Swipe left: Delete, with Undo. Long press: Edit, Delete. Tap to edit in a sheet: Preferred spelling, Mishearing 1…, Add another mishearing, Delete word. Empty: `character.book.closed`, "Add your first word", "Add a name or phrase, then enter the ways Onset hears it. You can also fix a word in History.", button "Add a word".
 
-### 9.6 Settings (`13-settings`)
-- **Keyboard** (On or Off): Turn on the keyboard (goes to setup), Size when it opens (Last used, Compact, Full), Auto-capitalization, Key clicks, Haptics, Swipe to type.
-- **Microphone**: Stay ready after a dictation (Off, 5 minutes, 15 minutes, 1 hour; default 5 minutes). Help: "While it is ready, iOS shows the orange dot. Nothing is recorded until you tap Dictate." Another choice counts at once. The app listens through the iPhone's own microphone, also with a Bluetooth headset, so music keeps its quality.
-- **Speech**: language, model state and size, "Rewrite with Apple Intelligence" where available, for Professional and Prompt.
-- Smart formatting. Save history. Keep dictations for. Foot: "Your history is stored on this iPhone."
-- **About Onset**: version, licences and model credits, privacy.
+### 9.6 Settings
+Opened from History, as the app has no place for a fifth tab. No symbols in front of the rows. A switch has its help line under its label, in the same row.
+- **Dictation**
+  - **Keyboard** (On or Off): Keyboard (goes to setup), Size when it opens (Last used, Compact, Full). Then Words appear while you talk, Auto-capitalization, Key clicks, Haptics, Swipe to type.
+  - **Microphone**: Stay ready after a dictation (Off, 5 minutes, 15 minutes, 1 hour; default 5 minutes). Help: "While it is ready, iOS shows the orange dot. Nothing is recorded until you tap Dictate." Another choice counts at once. The app listens through the iPhone's own microphone, also with a Bluetooth headset, so music keeps its quality.
+  - **Speech**: language, its download, "Rewrite with Apple Intelligence" where available, for Professional and Prompt.
+  - Smart formatting.
+- **History**: Save history. Keep dictations for. Foot: "Your history is stored on this iPhone."
+- **About Onset**: version, licences, privacy, credits.
+
 Labels and help come from `settings_schema.rs`; add an `Ios` platform and tag settings one by one. Hide the shortcut, paste, launch and update settings.
 
 ### 9.7 Setup
-Five steps, progress as five 24 x 5 segments. Back is a glass circle. One main button at the bottom, "Not now" as a quiet one below it.
+Five steps, progress as five 24 x 4 segments. Back is a glass circle. The title, one sentence and one control stand in the middle of the page. One main button at the bottom, "Not now" as a quiet one below it. With accessibility text sizes the buttons end the page instead.
 1. **Welcome.** App icon, "Talk. Onset writes it.", "Your speech becomes text on this iPhone." Continue.
 2. **Microphone.** "Onset needs to hear you". Allow Microphone, then the system question. Refused: "Microphone is off", Open Settings.
 3. **Speech.** "Get the speech model", size from `size_label`. Download, progress with percent, Continue is available while it runs.
-4. **Keyboard** (`10-setup`). Three rows drawn as in Settings, why Full Access is needed, what stays on the phone. Open Settings. The step completes itself when the keyboard first runs with Full Access and writes to the App Group. "Not now" ends setup: without the keyboard there is nothing to try.
+4. **Keyboard** (`10-setup`). Three rows drawn as in Settings, and under them, in `help`, why Full Access is needed and what stays on the phone. Open Settings. The step completes itself when the keyboard first runs with Full Access and writes to the App Group. "Not now" ends setup: without the keyboard there is nothing to try.
 5. **Try it.** A real text field with the Onset keyboard, "Tap Dictate and say something". After the first insert: "That’s it." Then practise hold, slide and Undo, each with a check. Done.
 
 ### 9.8 Handoff (`16-handoff`)
-Opened by "Open Onset". Recording starts before the first frame finishes. "Listening." and "Swipe back to your app." in `pageTitle`, "Keep talking. Your words will be there." in `muted`. Live words in `liveWords`. The bar 142 above the bottom. Below it a swipe cue on the bottom edge: a 40 thumb travels right over 1.2 s, rests 0.8 s, three times, then stays still at the right.
+Opened by "Open Onset". Recording starts before the first frame finishes. "Listening." and "Swipe back to your app." in `pageTitle`, "Keep talking. Your words will be there." in `muted`. Live words in `liveWords`, the bar as in 9.2, and under it "Swipe right along the bottom edge." in `help`, `muted`. Ready: Copy as the main button in place of the bar.
 Back in the host app the keyboard opens in `listening(handsFree)` with the words so far. If iOS ends the session on the way, use `wordsSafe`.
 Only the first keyboard that shows a handoff gets its words. Those of a dictation that a keyboard started, showed or stopped are never typed by another one, or into another field: they are in History. While the keyboard is behind the app the dictation goes on without it.
 
@@ -321,7 +328,7 @@ Haptics (need Full Access in the keyboard; none without it):
 **Dynamic Type.** App: every text style scales to AX5. At AX sizes the buttons of a card stack full width (`18-large-type`); meta wraps; two-line limits go. Live words stop growing at 53.
 Keyboard: keys do not scale. Bar text follows up to `xxxLarge`: bar 60 high, keyboard 12 taller, Dictate 166 x 52 (`st-xl`). Above that it stays, and buttons show the large content viewer on a long press.
 
-**Reduce Motion.** Every move is a 140 ms fade. The waveform becomes 12 bars that change height in place ten times a second. The swipe cue is still. Haptics stay.
+**Reduce Motion.** Every move is a 140 ms fade. The waveform becomes 12 bars that change height in place ten times a second. Haptics stay.
 
 **Bold Text, right to left.** Weights follow the system. The bar mirrors; the waveform and Stop do not.
 
@@ -342,7 +349,7 @@ Add to `copy.rs`, not to Swift: every other string in sections 4 to 10 and 13. A
 Change for iOS: strings that say "this Mac" or "this PC". `MIC_BUSY` and `MIC_NONE` stay for the app.
 "Onset never sends what you type" is true only while no iOS mode uses an online provider. If one is added, change this line first.
 
-SF Symbols: `mic.fill`, `mic.slash`, `xmark`, `checkmark`, `arrow.uturn.backward`, `chevron.up.chevron.down`, `chevron.left`, `delete.left`, `return`, `shift`, `shift.fill`, `capslock.fill`, `globe`, `rectangle.compress.vertical`, `clock`, `clock.fill`, `slider.horizontal.3`, `character.book.closed`, `doc.on.doc`, `arrow.left.arrow.right`, `pencil`, `magnifyingglass`, `gearshape`, `plus`, `square.and.arrow.up`, `tray.and.arrow.down`, `checkmark.shield`, `phone.down`, `waveform`, `keyboard`, `info.circle`. Icons on the board are stand-ins drawn by hand.
+SF Symbols: `mic.fill`, `mic.slash`, `xmark`, `checkmark`, `arrow.uturn.backward`, `chevron.up.chevron.down`, `chevron.left`, `delete.left`, `return`, `shift`, `shift.fill`, `capslock.fill`, `globe`, `rectangle.compress.vertical`, `clock`, `clock.fill`, `slider.horizontal.3`, `character.book.closed`, `doc.on.doc`, `text.alignleft`, `trash`, `checkmark.shield`, `pencil`, `magnifyingglass`, `gearshape`, `plus`, `square.and.arrow.up`, `phone.down`, `waveform`. Icons on the board are stand-ins drawn by hand.
 
 ## 16. Settle on a device first
 

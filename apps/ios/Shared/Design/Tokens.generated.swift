@@ -54,6 +54,8 @@ enum Tokens {
         static let key = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.8, darkAlpha: 0.164)
         static let keyPressed = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 1, darkAlpha: 0.34)
         static let restControl = ColorPair(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.07, darkAlpha: 0.13)
+        static let swipeDelete = ColorPair(light: 0xB3261E, dark: 0xB3261E, lightAlpha: 1, darkAlpha: 1)
+        static let swipeCopy = ColorPair(light: 0x62666E, dark: 0x62666E, lightAlpha: 1, darkAlpha: 1)
     }
 
     enum Space {

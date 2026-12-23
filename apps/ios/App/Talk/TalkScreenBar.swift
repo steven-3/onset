@@ -201,6 +201,7 @@ private struct ResultButtonStyle: ButtonStyle {
             .font(.button)
             .foregroundStyle(Palette.text)
             .multilineTextAlignment(.center)
+            .padding(.horizontal, Tokens.Space.small)
             .frame(maxWidth: .infinity)
             .frame(height: Tokens.Size.appBar)
             .contentShape(.capsule)

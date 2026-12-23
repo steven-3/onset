@@ -344,7 +344,7 @@ group = "ui"
 title = "History window"
 mac = { status = "done", note = "", checked = "Live dictation check (History data). Behavior check: paging, a dictation saved while a row is open, deleting a search hit, pictures of the page. The open window: unchecked" }
 windows = { status = "not-started", note = "", checked = "" }
-ios = { status = "partial", note = "the History tab, with search, Copy, Original and Fix a word", checked = "Tests on the Mac: `LibraryTests.swift`, and drawings made on the Mac" }
+ios = { status = "partial", note = "the History tab, a card for each day, with search, Copy, Fix a word and What you said. A row shows the mode and the time, and no app, which iOS does not tell a keyboard", checked = "Tests on the Mac: `LibraryTests.swift`. Looked at in the iOS 26.5 simulator with invented dictations, dark, light and with large text" }
 
 [[features]]
 id = "notes"
@@ -360,7 +360,7 @@ group = "ui"
 title = "Settings window"
 mac = { status = "done", note = "", checked = "unchecked" }
 windows = { status = "partial", note = "no window. A Settings submenu in the tray menu, built from the shared setting list (`settings_schema.rs`), so a new setting shows up in it by itself: check items, and submenus for choices, microphones, speech models, days and minutes. The shortcut is shown and cannot be changed there. App style rules, vocabulary and cloud providers: `inflect` or the settings file. Settings cannot be changed during a dictation. Help lines are not shown", checked = "Settings menu tests (`settings_menu.rs`), and Wine step 6c changes three settings in it and reads each back from `settings.json`. Wine step 2 for `inflect config`" }
-ios = { status = "partial", note = "the names and help lines come from the shared list (`setting_labels` in `inflect-mobile`), worded for an iPhone", checked = "Rust tests (`inflect-core`, `inflect-mobile`), and drawings made on the Mac" }
+ios = { status = "partial", note = "the names and help lines come from the shared list (`setting_labels` in `inflect-mobile`), worded for an iPhone. Groups: Dictation, History, About", checked = "Rust tests (`inflect-core`, `inflect-mobile`). Looked at in the iOS 26.5 simulator" }
 
 [[features]]
 id = "first-run-setup"
@@ -368,7 +368,7 @@ group = "ui"
 title = "First-run setup and permissions"
 mac = { status = "done", note = "", checked = "Walkthrough check" }
 windows = { status = "partial", note = "no window of its own: a standard dialog asks before the speech model is downloaded, and one says how to dictate when it is ready, each once. The menu has what is still to do: the download, its progress, a cancel item, why it stopped, and the microphone switch that is off, by its name in Windows 11. A PC without AVX2, FMA or F16C is told so and downloads nothing", checked = "Decision and text tests (`model_setup.rs`, `presenter_setup_tests.rs`, `first_run.rs`). Wine step 6e, on an empty profile with a local server in place of the real address: setup, a No, the menu item, a quit and a lost connection midway, the first dictation, no internet, a full disk, a simulated old processor. Nothing on real Windows" }
-ios = { status = "partial", note = "microphone, language, keyboard and a page to practise on", checked = "Tests on the Mac: `SetupTests.swift`" }
+ios = { status = "partial", note = "microphone, language, keyboard and a page to practise on", checked = "Tests on the Mac: `SetupTests.swift`. The steps looked at in the iOS 26.5 simulator" }
 
 [[features]]
 id = "manage-models"
@@ -386,7 +386,7 @@ title = "Manage modes"
 settings = ["mode"]
 mac = { status = "done", note = "", checked = "Live check (custom mode)" }
 windows = { status = "partial", note = "`inflect modes` only", checked = "" }
-ios = { status = "partial", note = "the built-in modes, their examples and a way to try them. No modes of your own yet", checked = "Rust tests (`inflect-mobile`)" }
+ios = { status = "partial", note = "the built-in modes with a line on each, an example of the chosen one and a way to try them. No modes of your own yet", checked = "Rust tests (`inflect-mobile`). Looked at in the iOS 26.5 simulator" }
 
 [[features]]
 id = "sounds"

@@ -51,10 +51,10 @@ struct NotesScreen: View {
     private func row(_ note: Note) -> some View {
         NavigationLink(value: note.id) { NoteRow(note: note) }
             .swipeActions(edge: .trailing) {
-                Button(said.delete, systemImage: "trash", role: .destructive) { delete(note) }
+                SwipeDelete { delete(note) }
             }
             .swipeActions(edge: .leading) {
-                Button(said.copy, systemImage: "doc.on.doc") { Phone.copy(note.text) }.tint(Palette.muted)
+                Button(said.copy, systemImage: "doc.on.doc") { Phone.copy(note.text) }.tint(Palette.swipeCopy)
             }
             .contextMenu {
                 Button(said.copy, systemImage: "doc.on.doc") { Phone.copy(note.text) }

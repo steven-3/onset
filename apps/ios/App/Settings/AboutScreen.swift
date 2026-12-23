@@ -11,7 +11,7 @@ struct AboutScreen: View {
     var body: some View {
         CardList {
             Section {
-                LabeledContent("Version", value: version)
+                LabeledContent("Version") { Text(version).foregroundStyle(Palette.muted) }
                 NavigationLink("Licences", value: SettingsPage.licences)
             }
             Section {
