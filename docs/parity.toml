@@ -376,7 +376,7 @@ id = "manage-modes"
 group = "ui"
 title = "Manage modes"
 settings = ["mode"]
-mac = { status = "done", note = "a click on a mode uses it. Pointing at one shows Try and Edit. A mode of your own has a name and instructions, and every mode but Raw a choice of what rewrites it", checked = "Live check (custom mode)" }
+mac = { status = "done", note = "a click on a mode uses it. Pointing at one shows Try and Edit. A mode of your own has a name and instructions, and every mode but Raw a choice of what rewrites it", checked = "Behavior check (a click uses a mode, both buttons, the app style menu). Live check (custom mode)" }
 windows = { status = "partial", note = "`inflect modes` only", checked = "" }
 ios = { status = "partial", note = "the built-in modes, their examples and a way to try them. No modes of your own yet", checked = "Rust tests (`inflect-mobile`)" }
 

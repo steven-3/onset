@@ -162,7 +162,7 @@ struct ServiceSheet: View {
 
     var body: some View {
         SheetPage(preset.rawValue) {
-            Text("When a mode uses \(preset.rawValue), Onset sends the transcript to that service. Your audio stays on this Mac. \(serviceUsedFor(name: preset.rawValue))")
+            Text(serviceUsedFor(name: preset == .custom ? "this service" : preset.rawValue))
                 .muted().fixedSize(horizontal: false, vertical: true)
             if preset.local || preset == .custom {
                 LineField("Base URL", text: $endpoint).labeled("Base URL")

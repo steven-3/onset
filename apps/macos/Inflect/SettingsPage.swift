@@ -110,7 +110,7 @@ struct ShortcutRow: View {
             Button { recording = true } label: {
                 HStack(spacing: Space.small) {
                     Text(store.settings.hotkey.display)
-                    Image(systemName: "pencil").imageScale(.small).muted()
+                    Image(systemName: "pencil").muted()
                 }
             }.accessibilityLabel("Record shortcut").accessibilityValue(store.settings.hotkey.display)
                 .accessibilityIdentifier("hotkey").help("Record shortcut")
@@ -121,6 +121,7 @@ struct ShortcutRow: View {
 struct SettingsPage: View {
     @Environment(Store.self) private var store
     @State private var license = false
+    @State private var hover: PermissionKind?
     private var repository: URL? { Links.repository }
     var body: some View {
         @Bindable var store = store
@@ -243,12 +244,18 @@ struct SettingsPage: View {
                 SettingRow(kind.rawValue, help: kind == .microphone ? "Lets Onset hear you while you dictate." :
                         kind == .accessibility ? "Lets Onset insert text into the active app." : "Allows shortcuts without Accessibility.") {
                     if store.permissions[kind] == .granted {
+                        let open = "Open \(kind.rawValue) in System Settings"
+                        Button(open, systemImage: "arrow.up.forward.square") { store.perform { try $0.openSettings(kind) } }
+                            .buttonStyle(.icon).help(open).revealed(hover == kind)
                         Label("Allowed", systemImage: "checkmark").foregroundStyle(Onset.secondary)
                     } else {
                         Button(store.permissionAction(kind)) { Task { await store.request(kind) } }
                             .accessibilityLabel(store.permissionAction(kind, includeName: true))
                     }
-                }
+                }.contentShape(Rectangle())
+                    .onHover { inside in
+                        if inside { hover = kind } else if hover == kind { hover = nil }
+                    }
             }
         }
         CardGroup(SettingMeta.groupLabel("history.retention_days")) {
@@ -266,15 +273,7 @@ struct SettingsPage: View {
                 }.accessibilityIdentifier("history.retention_days")
             }.accessibilityElement(children: .contain).accessibilityIdentifier("history.enabled")
         }
-        HStack {
-            Label("Audio never leaves this Mac.", systemImage: "lock").muted()
-            Spacer()
-            MenuButton("Open System Settings", value: "Open System Settings") {
-                ForEach(PermissionKind.allCases, id: \.self) { kind in
-                    Button(kind.rawValue) { store.perform { try $0.openSettings(kind) } }
-                }
-            }
-        }
+        Label("Audio never leaves this Mac.", systemImage: "lock").muted()
     }
 
     /// Days a dictation is kept: none, a number, or for ever as 0.

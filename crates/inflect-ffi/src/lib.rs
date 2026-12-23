@@ -616,7 +616,6 @@ pub fn shared_copy() -> FfiSharedCopy {
         models_speech: copy::MODELS_SPEECH.to_owned(),
         models_rewriting: copy::MODELS_REWRITING.to_owned(),
         models_services: copy::MODELS_SERVICES.to_owned(),
-        update_check: copy::UPDATE_CHECK.to_owned(),
         update_restart: copy::UPDATE_RESTART.to_owned(),
         update_open_releases: copy::UPDATE_OPEN_RELEASES.to_owned(),
     }

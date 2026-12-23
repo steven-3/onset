@@ -16,6 +16,8 @@ extension View {
         font(Type.control).foregroundStyle(Onset.secondary).padding(.vertical, Space.hairline)
             .accessibilityAddTraits(.isHeader)
     }
+    /// A pill beside the name of a row, which keeps the height of the name.
+    func besideName() -> some View { padding(.vertical, -Space.unit) }
     /// A word about a row, such as Learned or Nightly.
     func pill() -> some View {
         font(Type.control).foregroundStyle(Onset.secondary).lineLimit(1).fixedSize()

@@ -137,8 +137,8 @@ pub fn models_rewriting_about(installed: bool) -> &'static str {
 
 pub fn models_services_about(connected: bool) -> &'static str {
     if connected {
-        "Rewrite with a service you have, in the modes you choose. Connected. Without it, word \
-         rules do the work there."
+        "Rewrite with a service you have, in the modes you choose. Connected. Without one, \
+         word rules do the work."
     } else {
         "Rewrite with a service you have, in the modes you choose. None is connected, and Onset \
          works without one."
@@ -148,13 +148,13 @@ pub fn models_services_about(connected: bool) -> &'static str {
 /// Under a connected service: when Onset uses it.
 pub fn service_used_for(name: &str) -> String {
     format!(
-        "Onset uses {name} only in the modes you pick it for. Styles chosen by app use only the \
-         built-in model."
+        "Onset sends your words to {name} only in the modes you pick it for, and never your audio. \
+         Styles chosen by app use only the built-in model."
     )
 }
 
 pub fn language_model_keeps_text() -> String {
-    format!("Text stays on {THIS_COMPUTER} with the built-in model.")
+    format!("Text stays on {THIS_COMPUTER}.")
 }
 
 /// How a dictation's rewrite went, in a few words for History.

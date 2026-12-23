@@ -41,7 +41,7 @@ extension View {
     /// Text of several lines to type in.
     func fieldArea() -> some View {
         textFieldStyle(.plain).font(Type.label).lineSpacing(Space.unit).scrollContentBackground(.hidden)
-            .padding(Space.inset).modifier(FieldOutline())
+            .padding(.horizontal, Space.gap).padding(.vertical, Space.inset).modifier(FieldOutline())
     }
     /// The name of a field, above it.
     func labeled(_ label: String, group: Bool = false) -> some View {

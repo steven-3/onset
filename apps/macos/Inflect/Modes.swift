@@ -57,7 +57,7 @@ struct ModesPage: View {
                     Button("Edit \(mode.name)", systemImage: "pencil") { edit = mode }.help("Edit \(mode.name)")
                 }
             }.buttonStyle(.icon).revealed(over)
-            Image(systemName: "checkmark").font(Type.control).frame(width: LayoutSize.control)
+            Image(systemName: "checkmark").font(Type.control)
                 .opacity(active ? 1 : 0).accessibilityHidden(true)
         }.cardRow().contentShape(Rectangle())
             .onTapGesture(perform: use)
@@ -151,7 +151,7 @@ struct ModeEditor: View {
     /// Where the text goes with the chosen way to rewrite.
     private var note: String? {
         switch mode.polish {
-        case .rules: return "Text stays on this Mac."
+        case .rules: return CoreCopy.languageModelKeepsText
         case .llm("local"): return store.languageModels.isEmpty ? nil : CoreCopy.languageModelKeepsText
         case let .llm(id):
             let name = store.settings.providers.first { $0.id == id }?.name ?? id.value

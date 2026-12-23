@@ -27,7 +27,7 @@ struct Setup: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: Space.section) {
-                Brand(size: LayoutSize.appIcon)
+                if step == .welcome { Brand(size: Space.block) }
                 switch step {
                 case .welcome: welcome
                 case .access: access
@@ -41,11 +41,11 @@ struct Setup: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             HStack {
                 if step == .model && downloading && !installed {
-                    Button("Choose another model", systemImage: "chevron.left") { cancel() }.buttonStyle(.quiet)
+                    Button("Choose another model", systemImage: "chevron.left") { cancel() }.buttonStyle(.quiet).padding(.leading, -Space.gap)
                 } else if step != .welcome {
                     Button("Back", systemImage: "chevron.left") {
                         step = SetupStep(rawValue: step.rawValue - 1) ?? .welcome
-                    }.buttonStyle(.quiet)
+                    }.buttonStyle(.quiet).padding(.leading, -Space.gap)
                 }
                 Spacer()
                 Text("Step \(step.rawValue) of 4").muted()
@@ -150,8 +150,8 @@ struct Setup: View {
 
     @ViewBuilder private var welcome: some View {
         heading("Dictate anywhere on your Mac",
-                store.settings.paste.pasteAtCursor ? "Hold your shortcut and speak. Release it to put the words at your cursor." :
-                    "Hold your shortcut and speak. Release it to copy the words to your clipboard.")
+                store.settings.paste.pasteAtCursor ? "Hold your shortcut, speak, and let go to insert the words." :
+                    "Hold your shortcut, speak, and let go to copy the words.")
         Card {
             SettingItem("paste.paste_at_cursor", plain: true) {
                 Segments(items: DeliveryChoice.allCases, selection: store.deliveryChoice, label: SettingMeta.label("paste.paste_at_cursor"))
@@ -198,8 +198,7 @@ struct Setup: View {
                 failed ? "Try again or choose another speech model." :
                 downloading && installed ? "Continue to try your shortcut." :
                 downloading ? "Once the download finishes, you can try your dictation shortcut." :
-                installed ? "Choose a model to use for dictation. You can switch models later." :
-                    "It turns your voice into text on this Mac. You can switch later in Models.")
+                    "It turns your voice into text on this Mac. You can switch later.")
         if downloading, let model {
             Card {
                 VStack(alignment: .leading, spacing: Space.gap) {
@@ -221,14 +220,19 @@ struct Setup: View {
         } else if models.isEmpty {
             Text("No speech models available").muted()
         } else {
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(models) { item in
-                        if item.id != models.first?.id { Rule() }
-                        choice(item)
-                    }
-                }.card()
-            }.scrollerInMargin(Space.menu).scrollBounceBehavior(.basedOnSize)
+            ViewThatFits(in: .vertical) {
+                choices
+                ScrollView { choices }.scrollerInMargin(Space.menu)
+            }
+        }
+    }
+
+    private var choices: some View {
+        Card {
+            ForEach(models) { item in
+                if item.id != models.first?.id { Rule() }
+                choice(item)
+            }
         }
     }
 
@@ -240,7 +244,7 @@ struct Setup: View {
                     HStack(spacing: Space.small) {
                         Text(item.name).lineLimit(1).truncationMode(.tail).help(item.name)
                             .font(Type.label.weight(chosen ? DesignTokens.TypeWeight.medium : DesignTokens.TypeWeight.regular))
-                        if item.recommended { Text("Recommended").pill() }
+                        if item.recommended { Text("Recommended").pill().besideName() }
                     }
                     Text(item.facts).font(Type.body).muted().lineLimit(1)
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -250,18 +254,16 @@ struct Setup: View {
     }
 
     @ViewBuilder private var test: some View {
-        heading("Try your shortcut", "Hold the shortcut, say a sentence and release it to see your words below.")
-        VStack(alignment: .leading, spacing: Space.small) {
-            TextEditor(text: $text).editorNavigation().focused($trialFocused).onAppear { trialFocused = true }
-                .accessibilityLabel("Test dictation").fieldArea().frame(height: LayoutSize.textArea)
-            HStack {
-                if !text.isEmpty && text == store.lastEntry?.finalText {
-                    Label("You’re ready to dictate.", systemImage: "checkmark").foregroundStyle(Onset.secondary)
+        let heard = !text.isEmpty && text == store.lastEntry?.finalText
+        heading(heard ? "You’re ready to dictate" : "Try your shortcut",
+                heard ? "Use the shortcut in any app." : "Hold the shortcut, say a sentence, then let go.")
+        TextEditor(text: $text).editorNavigation().focused($trialFocused).onAppear { trialFocused = true }
+            .accessibilityLabel("Test dictation").fieldArea().frame(height: LayoutSize.textArea)
+            .overlay(alignment: .bottomTrailing) {
+                if !text.isEmpty {
+                    Button("Clear field", systemImage: "xmark") { text = "" }.buttonStyle(.icon).help("Clear field").padding(Space.unit)
                 }
-                Spacer()
-                Button("Clear field") { text = "" }.buttonStyle(.quiet).padding(.trailing, -Space.gap).disabled(text.isEmpty)
             }
-        }
         Card {
             ShortcutRow()
             Rule()

@@ -344,6 +344,47 @@ struct Behavior {
         print("PASS the app says when Prompt and Professional have no language model, offers it, and stops once it is there")
     }
 
+    /// A click on a mode uses it, its two buttons are there for VoiceOver without the pointer, and the menu
+    /// of an app rule can hand its apps back to the selected mode.
+    private static func checkModes() async throws {
+        let store = Store(MockEngineClient())
+        let panel = NSPanel(contentRect: CGRect(origin: .zero, size: CGSize(width: LayoutSize.window.width, height: 1200)),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let page = NSHostingView(rootView: ModesPage().onset(store))
+        panel.contentView = page
+        panel.orderFrontRegardless()
+        defer { panel.orderOut(nil) }
+        await Task.detached {
+            var windows: CFTypeRef?
+            _ = AXUIElementCopyAttributeValue(AXUIElementCreateApplication(getpid()), kAXWindowsAttribute as CFString, &windows)
+        }.value
+        try await Task.sleep(for: .milliseconds(250))
+        func button(_ name: String) throws -> CGRect {
+            guard let node = elements(page).first(where: {
+                $0.value(forKey: "accessibilityRole") as? String == "AXButton" && $0.value(forKey: "accessibilityLabel") as? String == name
+            }), let frame = node.value(forKey: "accessibilityFrame") as? CGRect, !frame.isEmpty else {
+                throw EngineFailure(message: "Modes has no button " + name)
+            }
+            return frame
+        }
+        for name in ["Prompt", "Clean"] {
+            _ = try (button("Try " + name), button("Edit " + name))
+            let frame = try button(name)
+            click(panel.convertPoint(fromScreen: CGPoint(x: frame.midX, y: frame.midY)), in: panel)
+            try await Task.sleep(for: .milliseconds(250))
+            guard store.currentMode == name else { throw EngineFailure(message: "A click on \(name) left \(store.currentMode)") }
+        }
+
+        func rule() -> StyleRule { store.settings.appStyles.rules.first { $0.builtIn }! }
+        let style = rule().style
+        store.ruleStyle(rule()).wrappedValue = nil
+        precondition(!rule().enabled && rule().style == style && store.ruleStyle(rule()).wrappedValue == nil,
+                     "Selected mode did not turn the rule off")
+        store.ruleStyle(rule()).wrappedValue = .casual
+        precondition(rule().enabled && rule().style == .casual, "A style did not turn the rule on again")
+        print("PASS a click on a mode uses it, and an app rule can go back to the selected mode")
+    }
+
     private static func checkHistory() async throws {
         let engine = MockEngineClient()
         let start = UInt64(Date().timeIntervalSince1970 * 1000)
@@ -1221,6 +1262,7 @@ struct Behavior {
         try await checkSettingsCoverage()
         try await checkHistory()
         try await checkLanguageModel()
+        try await checkModes()
         checkTranscript()
         precondition(Shortcut.parse(key: "a", flags: []) == nil)
         precondition(Shortcut.parse(key: "\u{1b}", flags: .option) == nil)

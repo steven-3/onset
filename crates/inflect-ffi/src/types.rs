@@ -1954,7 +1954,6 @@ pub struct FfiSharedCopy {
     pub models_speech: String,
     pub models_rewriting: String,
     pub models_services: String,
-    pub update_check: String,
     pub update_restart: String,
     pub update_open_releases: String,
 }

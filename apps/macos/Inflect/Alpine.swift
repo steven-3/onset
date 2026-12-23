@@ -185,6 +185,8 @@ enum Type {
     static let key = NSFont.systemFont(ofSize: TypeSize.control, weight: DesignTokens.TypeWeight.AppKit.medium)
 
     private static let entryFont = NSFont.systemFont(ofSize: TypeSize.entry)
+    /// The space AppKit leaves beside the text of an editor.
+    static let editorInset = NSTextContainer().lineFragmentPadding
     /// What a line of `entry` needs on top of its own height.
     static let entryLeading = DesignTokens.TypeSize.entryLine
         - ceil(entryFont.ascender - entryFont.descender + entryFont.leading)
@@ -253,8 +255,9 @@ extension View {
     func oneLine(_ full: String) -> some View {
         lineLimit(1).truncationMode(.tail).help(full)
     }
+    /// For a `TextEditor`: Tab leaves it, and its text starts where that of other fields does.
     func editorNavigation() -> some View {
-        onKeyPress(keys: [.tab, KeyEquivalent("\u{19}")]) { press in
+        padding(.horizontal, -Type.editorInset).onKeyPress(keys: [.tab, KeyEquivalent("\u{19}")]) { press in
             guard press.modifiers.subtracting(.shift).isEmpty, let window = NSApp.keyWindow else { return .ignored }
             if press.modifiers.contains(.shift) { window.selectPreviousKeyView(nil) }
             else { window.selectNextKeyView(nil) }

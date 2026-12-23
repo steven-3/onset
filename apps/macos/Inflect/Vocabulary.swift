@@ -54,10 +54,12 @@ struct VocabularyPage: View {
         let over = hover == word.id
         return HStack(spacing: Space.small) {
             VStack(alignment: .leading, spacing: Space.unit) {
-                Text(word.term).font(Type.label).lineLimit(3).help(word.term)
+                HStack(spacing: Space.small) {
+                    Text(word.term).font(Type.label).lineLimit(2).help(word.term)
+                    if word.source == .learned { Text(word.source.rawValue).pill().besideName() }
+                }
                 Text("Heard as \(heard)").font(Type.body).muted().lineLimit(2).help(heard)
             }.frame(maxWidth: .infinity, alignment: .leading)
-            if word.source == .learned { Text(word.source.rawValue).pill() }
             HStack(spacing: 0) {
                 Button("Edit \(word.term)", systemImage: "pencil") { editing = word }
                 Button("Delete \(word.term)", systemImage: "trash") { removing = word }

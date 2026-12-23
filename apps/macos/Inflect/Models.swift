@@ -14,7 +14,7 @@ extension ModelSpec {
         return "\(languages.count) languages"
     }
     var details: String { [size, language, license].filter { !$0.isEmpty }.joined(separator: " · ") }
-    var facts: String { [language, capabilities.vocabularyHints ? "custom vocabulary" : "", size].filter { !$0.isEmpty }.joined(separator: ", ") }
+    var facts: String { [language, size].filter { !$0.isEmpty }.joined(separator: ", ") }
     /// What it is good at, then its size.
     var about: String { [description, facts].compactMap { $0 }.joined(separator: " ") }
 }
@@ -58,7 +58,7 @@ struct ModelsPage: View {
                         HStack {
                             Text("\(ModelSpec.format(store.diskBytes)) on this Mac").muted()
                             Spacer()
-                            Button("Manage storage") { storage = true }.buttonStyle(.quiet).padding(.trailing, -Space.gap)
+                            Button("Manage storage") { storage = true }
                         }
                     }.padding(.top, Space.inset).padding(.bottom, Space.section)
                 }.scrollerInMargin()
@@ -127,7 +127,7 @@ private struct ModelRow: View {
                 VStack(alignment: .leading, spacing: Space.unit) {
                     HStack(spacing: Space.small) {
                         Text(model.name).font(Type.label).lineLimit(2).help(model.license)
-                        if recommend { Text("Recommended").pill() }
+                        if recommend { Text("Recommended").pill().besideName() }
                     }
                     Text(model.about).font(Type.body).muted().lineLimit(2).help(model.about)
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -140,7 +140,7 @@ private struct ModelRow: View {
     @ViewBuilder private var control: some View {
         let speech = model.kind == .speech
         if model.id == (speech ? store.activeModel : store.languageModel)?.id {
-            Image(systemName: "checkmark").font(Type.control).frame(width: LayoutSize.control)
+            Image(systemName: "checkmark").font(Type.control)
                 .accessibilityLabel("\(model.name) is in use")
         } else if store.installed.contains(where: { $0.spec.id == model.id }) {
             Button("Use") {
