@@ -228,6 +228,131 @@ impl<'t> Place<'t, '_> {
             || self.before_object(p, next)
             || self.after_joiner(p, next)
             || self.before_degree(p, next)
+            || self.leaves_no_room(p, next)
+    }
+
+    /// What stands before waits for a thing, a verb or a clause and gets it right after "like",
+    /// so nothing is left for "like" to compare.
+    fn leaves_no_room(&self, p: usize, next: usize) -> bool {
+        let prev = self.word(p);
+        let word = self.word(next);
+        let after = self.word_after(next);
+        let names = ARTICLES.contains(&word)
+            || self.is_name(next)
+            || self.is_content(next)
+            || matches!(word, "these" | "those" | "this") && !after.is_empty();
+        let stands_as_one = matches!(
+            word,
+            "that" | "it" | "him" | "her" | "them" | "me" | "us" | "crazy" | "hell" | "mad" | "new"
+        );
+        if AFTER_THE_NOUN_LIKE.contains(&word) || stands_as_one && word != "that" {
+            return false;
+        }
+        // "Make like some variations", "use like warm water". Not "it is used like a brush",
+        // and not "tools I use like the saw", where the verb has its thing before it.
+        // "Changes" and "uses" are things too, unless somebody does them.
+        let someone_does = matches!(
+            self.word_before(p),
+            "it" | "he" | "she" | "that" | "this" | "which" | "who"
+        );
+        if TAKES_A_THING.contains(&prev)
+            || (someone_does
+                && prev
+                    .strip_suffix('s')
+                    .is_some_and(|base| TAKES_A_THING.contains(&base) || base == "change"))
+        {
+            return names && !self.is_left_open(p);
+        }
+        // "Send it", "tell me how like": what is asked follows.
+        if matches!(prev, "how" | "why") {
+            return !matches!(word, "a" | "an" | "the" | "her" | "his" | "my") || !after.is_empty();
+        }
+        if matches!(prev, "versus" | "vs" | "than") {
+            return names;
+        }
+        // "Sat in on like the first lesson", "the button on like my jacket", "as in like how tall".
+        if matches!(prev, "in" | "on" | "at") {
+            let before = self.word_before(p);
+            let noun_before = self.before(p).is_some_and(|b| {
+                (self.is_name(b) && self.before(b).is_some())
+                    || (self.is_content(b)
+                        && self.before(b).is_some_and(|d| {
+                            BEFORE_A_NOUN.contains(&self.word(d))
+                                || ATTRIBUTES.contains(&self.word(d))
+                        }))
+            });
+            return before == "as"
+                || (names && (matches!(before, "about" | "up" | "over") || noun_before));
+        }
+        // "Access to like a garden", "next to like the door".
+        if prev == "to" && ARTICLES.contains(&word) {
+            return matches!(
+                self.word_before(p),
+                "access"
+                    | "close"
+                    | "next"
+                    | "similar"
+                    | "compared"
+                    | "according"
+                    | "related"
+                    | "connected"
+                    | "due"
+                    | "back"
+                    | "over"
+                    | "it"
+                    | "them"
+            ) && {
+                // "I want it to like the photo" holds the verb.
+                let mover = self
+                    .before(p)
+                    .and_then(|b| self.before(b))
+                    .map_or("", |m| self.word(m));
+                !matches!(self.word_before(p), "it" | "them")
+                    || matches!(
+                        mover,
+                        "turn" | "change" | "transform" | "compare" | "convert"
+                    )
+            };
+        }
+        // "It means that like if it rains", "make sure like the oven is off".
+        let leads_to_a_clause = (prev == "that" && TELLS_THAT.contains(&self.word_before(p)))
+            || (prev == "that" && matches!(self.word_before(p), "mean" | "means" | "realized"))
+            || matches!(prev, "sure" | "mean" | "means" | "think");
+        // "I think like the customer does" says how.
+        if leads_to_a_clause && !(prev == "think" && ARTICLES.contains(&word)) {
+            return self.is_a_clause(next)
+                || (matches!(word, "if" | "when" | "everything" | "everyone" | "there's")
+                    && !after.is_empty())
+                || (prev == "that"
+                    && matches!(word, "that" | "the" | "this")
+                    && !after.is_empty())
+                || (SUBJECTS.contains(&word)
+                    && matches!(after, "should" | "can" | "will" | "could" | "need" | "have")
+                    && !REPORTED_AFTER_LIKE.contains(&after));
+        }
+        // "Also like where is my hat": a question.
+        if prev == "also" {
+            return self.asks(next);
+        }
+        // "It said like wet paint", "you could say like happy birthday".
+        if matches!(prev, "say" | "says" | "said" | "saying") {
+            return self.is_content(next)
+                && !self.names_words()
+                && !matches!(
+                    self.word_before(p),
+                    "people" | "don't" | "never" | "always" | "not"
+                );
+        }
+        // "And this like yellow chair, it wobbles": "this" would like, not "this like".
+        let opens = matches!(self.word_before(p), "" | "and" | "but" | "so");
+        if matches!(prev, "this" | "that") && opens {
+            return ATTRIBUTES.contains(&word) || is_quality(word) || {
+                self.is_content(next)
+                    && self.after(next).is_some_and(|a| self.is_content(a))
+                    && !is_finite_verb(after)
+            };
+        }
+        false
     }
 
     /// "Follow, like, and share": one verb in a row of them.
@@ -357,10 +482,8 @@ impl<'t> Place<'t, '_> {
             || self.opens_a_clause(next)
             || self.is_verb(next)
             || (matches!(self.word(next), "i" | "we")
-                && matches!(
-                    self.word_after(next),
-                    "think" | "guess" | "feel" | "mean" | "don't" | "can't"
-                ))
+                && (CLAUSE_VERBS.contains(&self.word_after(next))
+                    || matches!(self.word_after(next), "also" | "still" | "are" | "am")))
     }
 
     /// "Like he, he keeps ringing": the subject said twice opens a clause of its own.
@@ -579,6 +702,10 @@ impl<'t> Place<'t, '_> {
             return false;
         };
         let head_word = self.word(head);
+        // "I want you to make": the one who does it, unless it is "a thing for you to make".
+        if subject_word == "to" && SUBJECTS.contains(&head_word) {
+            return self.word_before(head) == "for";
+        }
         matches!(
             head_word,
             "what" | "that" | "which" | "whatever" | "ones" | "one"
@@ -741,6 +868,19 @@ impl<'t> Place<'t, '_> {
             return false;
         };
         let after = self.word_after(object);
+        // "To like borrow a tent": a noun has no article right behind it.
+        let takes_a_thing = ARTICLES.contains(&self.word(object))
+            && !matches!(
+                after,
+                "" | "lot" | "bit" | "little" | "ton" | "most" | "best" | "least" | "more"
+            );
+        if takes_a_thing {
+            return self.is_content(at)
+                && self.word(at).len() > 2
+                && !self.word(at).ends_with('s')
+                && !is_ing_form(self.word(at))
+                && !is_quality(self.word(at));
+        }
         self.is_content(at)
             && !self.word(at).ends_with('s')
             && matches!(self.word(object), "it" | "them" | "him" | "me" | "us")
@@ -776,7 +916,7 @@ impl<'t> Place<'t, '_> {
         ) {
             return true;
         }
-        if PLAIN_VERBS.contains(&word) || MORE_PLAIN_VERBS.contains(&word) {
+        if is_plain_verb(word) {
             return true;
         }
         let Some(object) = self.after(at) else {
@@ -816,6 +956,12 @@ impl<'t> Place<'t, '_> {
             )
             || (matches!(object_word, "this" | "that" | "these" | "those")
                 && !is_finite_verb(self.word_after(object)))
+            || self.is_name(object)
+            || object_word.starts_with(|c: char| c.is_ascii_digit())
+            || matches!(
+                object_word,
+                "what" | "how" | "off" | "away" | "down" | "along"
+            )
             || (matches!(word, "start" | "stop" | "keep" | "try") && is_ing_form(object_word))
             || (word == "go" && matches!(object_word, "to" | "on" | "through"));
         takes
@@ -1292,6 +1438,14 @@ pub(super) fn starts_a_noun_phrase(word: &str) -> bool {
     ARTICLES.contains(&word) || ATTRIBUTES.contains(&word)
 }
 
+/// A verb in its plain form that is no noun.
+pub(super) fn is_plain_verb(word: &str) -> bool {
+    PLAIN_VERBS.contains(&word)
+        || MORE_PLAIN_VERBS.contains(&word)
+        // "Optimize", "simplify".
+        || (word.len() > 6 && (word.ends_with("ize") || word.ends_with("ify")))
+}
+
 /// A verb, or an adjective before its noun: what comes next completes it.
 pub(super) fn may_take_an_object(word: &str) -> bool {
     word.ends_with("ed")
@@ -1357,7 +1511,7 @@ fn is_finite_verb(word: &str) -> bool {
 }
 
 /// An adjective that says what something is: "weird", "careful", "nervous".
-fn is_quality(word: &str) -> bool {
+pub(super) fn is_quality(word: &str) -> bool {
     QUALITIES.contains(&word)
         || (word.len() > 6
             && ["ful", "ous", "able", "ible", "less"]
@@ -1367,7 +1521,7 @@ fn is_quality(word: &str) -> bool {
 }
 
 /// "Weirdly", "slowly": an adverb of manner, not "family" or "daily".
-fn is_ly_adverb(word: &str) -> bool {
+pub(super) fn is_ly_adverb(word: &str) -> bool {
     word.len() > 4
         && word.ends_with("ly")
         && !matches!(
@@ -1418,7 +1572,7 @@ fn is_ly_adverb(word: &str) -> bool {
         )
 }
 
-fn is_ing_form(word: &str) -> bool {
+pub(super) fn is_ing_form(word: &str) -> bool {
     word.len() > 4
         && word.ends_with("ing")
         && !matches!(
@@ -1935,6 +2089,20 @@ const CLAUSE_VERBS: &[&str] = &[
     "won't",
 ];
 
+/// Verbs, in the forms that no passive has, that say nothing without the thing they are done to.
+const TAKES_A_THING: &[&str] = &[
+    "bring",
+    "buy",
+    "include",
+    "make",
+    "making",
+    "take",
+    "taking",
+    "understand",
+    "use",
+    "using",
+];
+
 const NEEDS_AN_OBJECT: &[&str] = &[
     "add", "added", "adding", "adds", "create", "created", "creates", "creating", "find", "gave",
     "get", "gets", "getting", "give", "gives", "giving", "got", "had", "has", "have", "having",
@@ -1944,9 +2112,11 @@ const NEEDS_AN_OBJECT: &[&str] = &[
 /// Verbs in their plain form, besides `PLAIN_VERBS`, that are no noun either.
 const MORE_PLAIN_VERBS: &[&str] = &[
     "allow",
+    "arrive",
     "ask",
     "avoid",
     "begin",
+    "borrow",
     "buy",
     "choose",
     "consider",
@@ -1975,7 +2145,9 @@ const MORE_PLAIN_VERBS: &[&str] = &[
     "maintain",
     "pick",
     "prevent",
+    "provide",
     "receive",
+    "recommend",
     "remember",
     "remind",
     "remove",
@@ -1985,6 +2157,7 @@ const MORE_PLAIN_VERBS: &[&str] = &[
     "send",
     "speak",
     "spend",
+    "suggest",
     "teach",
     "throw",
     "write",

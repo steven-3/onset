@@ -1,0 +1,205 @@
+# Spoken to written: what someone says, as a recognizer writes it, and what they would write. Every sentence is invented.
+# Rows of half "dev" were read while the rules were written. Rows of half "hold" were only counted at first and read afterwards.
+# Columns: id, half, kind, input, Clean ('=' means the input), Prompt and Professional ('=' means as Clean).
+# Written before the rules. Do not edit to fit an output.
+id	half	kind	input	clean	deep
+s001	dev	restart	We keep running into boxes, into smaller boxes with the pump on cold days.	We keep running into smaller boxes with the pump on cold days.	=
+s002	hold	restart	She walked through the garden, through the old garden to get here.	She walked through the old garden to get here.	=
+s003	dev	restart	Are you, do you want to come along on Sunday?	Do you want to come along on Sunday?	=
+s004	hold	restart	Is it, does it still leak when it rains?	Does it still leak when it rains?	=
+s005	dev	restart	So we can, so I can hang the coats up before dinner.	So I can hang the coats up before dinner.	=
+s006	hold	restart	And they should, and we should tell the neighbors first.	And we should tell the neighbors first.	=
+s007	dev	restart	The plants that don't, that you can't leave outside go in the shed.	The plants that you can't leave outside go in the shed.	=
+s008	hold	restart	I need a jacket that isn't, that doesn't soak through.	I need a jacket that doesn't soak through.	=
+s009	dev	restart	It could honestly just be, it could just be a plain wooden door.	It could just be a plain wooden door.	=
+s010	hold	restart	They could maybe still be, they could still be at the station.	They could still be at the station.	=
+s011	dev	restart	It just we have three rooms and only one heater.	We have three rooms and only one heater.	=
+s012	hold	restart	They just I think the bus was late.	I think the bus was late.	=
+s013	dev	restart	They're we're only trying to fix the gate before winter.	We're only trying to fix the gate before winter.	=
+s014	hold	restart	I'm we're painting the hall tomorrow morning.	We're painting the hall tomorrow morning.	=
+s015	dev	restart	Because the because it's a holiday, the shops close early.	Because it's a holiday, the shops close early.	=
+s016	hold	restart	Because the because it's raining, we moved it indoors.	Because it's raining, we moved it indoors.	=
+s017	dev	restart	How do we lift how do we make sure the shelf stays level?	How do we make sure the shelf stays level?	=
+s018	hold	restart	Why do they close why do they lock the park so early?	Why do they lock the park so early?	=
+s019	dev	restart	Is the oven, is the big oven free after lunch?	Is the big oven free after lunch?	=
+s020	hold	restart	Was the letter, was the second letter ever opened?	Was the second letter ever opened?	=
+s021	dev	restart	I called the, I called my sister about the tickets.	I called my sister about the tickets.	=
+s022	hold	restart	We left the, we left our bags at the front desk.	We left our bags at the front desk.	=
+s023	dev	restart	Everyone gets a the same key for the front door.	Everyone gets the same key for the front door.	=
+s024	hold	restart	He put it on a the top shelf next to the jars.	He put it on the top shelf next to the jars.	=
+s025	dev	restart	Can you send me the pho the photos from the trip?	Can you send me the photos from the trip?	=
+s026	hold	restart	We need more scre screws for the second cabinet.	We need more screws for the second cabinet.	=
+s027	dev	restart	I want every everyone to bring their own cup.	I want everyone to bring their own cup.	=
+s028	hold	restart	There isn't any anything left in the fridge.	There isn't anything left in the fridge.	=
+s029	dev	restart	They only will only charge for the days you were here.	They will only charge for the days you were here.	=
+s030	hold	restart	They just will just knock when they arrive.	They will just knock when they arrive.	=
+s031	dev	restart	There's a button for specifically for the night light.	There's a button specifically for the night light.	=
+s032	hold	restart	The bench is made for mostly for children.	The bench is made mostly for children.	=
+s033	dev	restart	If you instead of driving, if you take the train, it's faster.	If you take the train, it's faster.	=
+s034	hold	restart	You instead of waiting outside, you can sit in the kitchen.	Instead of waiting outside, you can sit in the kitchen.	=
+s035	dev	restart	But if you're still coming, but if you're late, call me first.	But if you're late, call me first.	=
+s036	hold	restart	And when the tank is, and when the tank is full, stop the pump.	And when the tank is full, stop the pump.	=
+s037	dev	restart	I'm not sure they, I don't think they have enough chairs.	I don't think they have enough chairs.	=
+s038	hold	restart	I don't know if, I'm not sure if the lamp works.	I'm not sure if the lamp works.	=
+s039	dev	restart	I want you to, I need you to water the plants while I'm gone.	I need you to water the plants while I'm gone.	=
+s040	hold	restart	I'd like you to, I want you to check the smoke alarm.	I want you to check the smoke alarm.	=
+s041	dev	restart	The soup was, the soup is still too salty for me.	The soup is still too salty for me.	=
+s042	hold	restart	The guests were, the guests are already at the door.	The guests are already at the door.	=
+s043	dev	restart	Let's meet at the, at my place around six.	Let's meet at my place around six.	=
+s044	hold	restart	Put the box in the, in our garage for now.	Put the box in our garage for now.	=
+s045	dev	restart	When it the engine starts, the light goes green.	When the engine starts, the light goes green.	=
+s046	hold	restart	Tell me if it the door sticks again.	Tell me if the door sticks again.	=
+s047	dev	restart	I notice that's I think the lock is broken.	I think the lock is broken.	=
+s048	hold	restart	It's they never answer the phone on Mondays.	They never answer the phone on Mondays.	=
+s049	dev	restart	Do you have the, do you know the code for the gate?	Do you know the code for the gate?	=
+s050	hold	restart	Did you see the, did you get the message I left?	Did you get the message I left?	=
+s051	dev	filler	Basically, we need two more tables for the party.	We need two more tables for the party.	=
+s052	hold	filler	And basically, every room has its own switch.	And every room has its own switch.	=
+s053	dev	filler	What we do is, basically, soak the beans overnight.	What we do is soak the beans overnight.	=
+s054	hold	filler	What he does is, basically, call everyone twice.	What he does is call everyone twice.	=
+s055	dev	filler	We save money by basically cooking at home.	We save money by cooking at home.	=
+s056	hold	filler	They fixed it by basically turning it upside down.	They fixed it by turning it upside down.	=
+s057	dev	filler	The film was, honestly, a bit long for the kids.	The film was a bit long for the kids.	=
+s058	hold	filler	If anything, honestly, I'd rather stay home.	If anything, I'd rather stay home.	=
+s059	dev	filler	So the first train is full, right? And the next one leaves at noon.	So the first train is full. And the next one leaves at noon.	=
+s060	hold	filler	We already paid for the hall, right? So let's use it.	We already paid for the hall. So let's use it.	=
+s061	dev	filler	If I water them every day, right? They grow twice as fast.	If I water them every day, they grow twice as fast.	=
+s062	hold	filler	When the bell rings, right? Everybody has to stand up.	When the bell rings, everybody has to stand up.	=
+s063	dev	filler	The stairs are wet, you know what I mean? Someone could fall.	The stairs are wet. Someone could fall.	=
+s064	hold	filler	It feels smaller now, you know what I mean? Like a hotel room.	It feels smaller now. Like a hotel room.	=
+s065	dev	filler	It's a quiet street, you see what I mean? Nobody drives there.	It's a quiet street. Nobody drives there.	=
+s066	hold	filler	But yeah, the paint needs another day to dry.	But the paint needs another day to dry.	=
+s067	dev	filler	And yeah, we should ask the landlord about it.	And we should ask the landlord about it.	=
+s068	hold	filler	So we moved the couch and, yeah, it fits now.	So we moved the couch and it fits now.	=
+s069	dev	filler	I kind of moved the meeting to Thursday.	I moved the meeting to Thursday.	=
+s070	hold	filler	We sort of started without them.	We started without them.	=
+s071	dev	filler	She's kind of running the whole shop on her own.	She's running the whole shop on her own.	=
+s072	hold	filler	He was sort of hiding behind the curtain.	He was hiding behind the curtain.	=
+s073	dev	filler	The hallway is kind of narrow for a piano.	=	The hallway is narrow for a piano.
+s074	hold	filler	The sauce tastes sort of sweet.	=	The sauce tastes sweet.
+s075	dev	filler	Can you pick up milk or whatever on the way?	=	Can you pick up milk on the way?
+s076	hold	filler	They sell nails, screws or whatever, and it's cheap.	=	They sell nails, screws, and it's cheap.
+s077	dev	filler	I put the, like, you know, the blue towels in the dryer.	I put the blue towels in the dryer.	=
+s078	hold	filler	We bought, um, like, you know, a second ladder.	We bought a second ladder.	=
+s079	dev	filler	You know, my brother is a, you know, a nurse.	My brother is a nurse.	=
+s080	hold	filler	You know, the shop has, you know, a new owner.	The shop has a new owner.	=
+s081	dev	filler	I mean, we could just take the bus.	We could just take the bus.	=
+s082	hold	filler	I mean, the bread is still warm.	The bread is still warm.	=
+s083	dev	filler	Well, I mean, the light was red.	Well, the light was red.	=
+s084	hold	filler	It's like really hard to find parking there.	It's really hard to find parking there.	=
+s085	dev	filler	We were like totally lost in the woods.	We were totally lost in the woods.	=
+s086	hold	filler	There's like a hole in the fence behind the barn.	There's a hole in the fence behind the barn.	=
+s087	dev	filler	Obviously, the shop is closed on Sunday.	=	=
+s088	hold	filler	The bridge is, um, basically closed.	The bridge is basically closed.	=
+s089	dev	mixed	Um, so like, can you, can you move the, the ladder a bit to the left?	So can you move the ladder a bit to the left?	Move the ladder a bit to the left.
+s090	hold	mixed	So, um, I was, I was gonna ask if you, if you want the old lamp.	So I was gonna ask if you want the old lamp.	I was gonna ask if you want the old lamp.
+s091	dev	mixed	The, uh, the thing is that we, we don't have, you know, enough hot water.	The thing is that we don't have enough hot water.	=
+s092	hold	mixed	And then, uh, and then the baby woke up, you know, and we had to leave.	And then the baby woke up, and we had to leave.	=
+s093	dev	mixed	I think we should, we should probably, like, call ahead.	I think we should probably call ahead.	=
+s094	hold	mixed	Maybe we can, um, maybe we can like borrow a tent.	Maybe we can borrow a tent.	=
+s095	dev	mixed	He said that, that he, he would bring the keys, um, tomorrow.	He said that he would bring the keys tomorrow.	=
+s096	hold	mixed	She asked if, if we, if we could turn it down.	She asked if we could turn it down.	=
+s097	dev	marks	It was. Really good soup for a cold day.	It was really good soup for a cold day.	=
+s098	hold	marks	The view is. Much better from the roof.	The view is much better from the roof.	=
+s099	dev	marks	We painted the. Kitchen last weekend.	We painted the kitchen last weekend.	=
+s100	hold	marks	I left my coat in the. Back of the car.	I left my coat in the back of the car.	=
+s101	dev	marks	I want to. Move the bed under the window.	I want to move the bed under the window.	=
+s102	hold	marks	They asked us to. Bring our own plates.	They asked us to bring our own plates.	=
+s103	dev	marks	The keys are on the hook and. The bike is in the shed.	The keys are on the hook and the bike is in the shed.	=
+s104	hold	marks	We can stay because. The rain stopped an hour ago.	We can stay because the rain stopped an hour ago.	=
+s105	dev	marks	So. We need a bigger pan.	So we need a bigger pan.	=
+s106	hold	marks	But. Nobody told the driver.	But nobody told the driver.	=
+s107	dev	marks	How could he? Fit this into one suitcase?	How could he fit this into one suitcase?	=
+s108	hold	marks	Should we? Take the coats with us?	Should we take the coats with us?	=
+s109	dev	marks	The lid goes on the, blue pot.	The lid goes on the blue pot.	=
+s110	hold	marks	Leave the shoes in the, front hall.	Leave the shoes in the front hall.	=
+s111	dev	marks	But, I don't hear the bell from upstairs.	But I don't hear the bell from upstairs.	=
+s112	hold	marks	And, we never got the second letter.	And we never got the second letter.	=
+s113	dev	marks	I want to, fix the tap this week.	I want to fix the tap this week.	=
+s114	hold	marks	She was going to, ask about the rent.	She was going to ask about the rent.	=
+s115	dev	marks	I think, that we should wait a day.	I think that we should wait a day.	=
+s116	hold	marks	He said, that the shop moved.	He said that the shop moved.	=
+s117	dev	marks	The heater makes noise. But only at night. So	The heater makes noise. But only at night.	=
+s118	hold	marks	The window sticks when it's hot. And	The window sticks when it's hot.	=
+s119	dev	marks	We walked to The river after lunch.	We walked to the river after lunch.	=
+s120	hold	marks	She lives near The old mill.	She lives near the old mill.	=
+s121	dev	broken	It just, you know, make sure the lid is closed.	Make sure the lid is closed.	=
+s122	hold	broken	It just, um, keep the door shut at night.	Keep the door shut at night.	=
+s123	dev	broken	That just, like, put the cups on the top shelf.	Put the cups on the top shelf.	=
+s124	hold	broken	It's just, you know, let me know when you're home.	Let me know when you're home.	=
+s125	dev	keep	So it doesn't tip over, we screwed it to the wall.	=	=
+s126	hold	keep	So we can see the stage, we came early.	=	=
+s127	dev	keep	I like the red one, not the blue one.	=	=
+s128	hold	keep	Call me unless it's after ten.	=	=
+s129	dev	keep	We went in, the door was open.	=	=
+s130	hold	keep	If you want to, we can leave now.	=	=
+s131	dev	keep	I'd love to, but I have to work.	=	=
+s132	hold	keep	Why can't I, do I need a ticket?	=	=
+s133	dev	keep	He knows what it's for, what it costs and who made it.	=	=
+s134	hold	keep	We have to stop, we have no more paint.	=	=
+s135	dev	keep	Is it fixed? It was. Then the rain came back.	=	=
+s136	hold	keep	She said she was. I believe her.	=	=
+s137	dev	keep	The bus is full, is that the last one?	=	=
+s138	hold	keep	We washed the car, we dried the car, and we went home.	=	=
+s139	dev	keep	The key is under the mat, right?	=	=
+s140	hold	keep	You're coming tonight, right? I already set the table for six.	=	=
+s141	dev	keep	Do you know what I mean by that?	=	=
+s142	hold	keep	He basically lives at the gym.	=	=
+s143	dev	keep	The two plans are basically the same.	=	=
+s144	hold	keep	She answered honestly, and he didn't like it.	=	=
+s145	dev	keep	What kind of wood is this?	=	=
+s146	hold	keep	That sort of paint never dries.	=	=
+s147	dev	keep	They were kind to the dog.	=	=
+s148	hold	keep	Turn right at the church, then left.	=	=
+s149	dev	keep	The A team plays at noon and the B team after that.	=	=
+s150	hold	keep	Give her the keys when she gets here.	=	=
+s151	dev	keep	Everything everyone needs is in the red bag.	=	=
+s152	hold	keep	The people we met there, they were lovely.	=	=
+s153	dev	keep	It's I who should apologize.	=	=
+s154	hold	keep	What it really is is a storage problem.	=	=
+s155	dev	keep	In the morning, in the cold, nothing starts.	=	=
+s156	hold	keep	She was tired, she was hungry, and she was late.	=	=
+s157	dev	keep	It is better, I think, to wait for the doctor.	=	=
+s158	hold	keep	Do it slowly, do it well.	=	=
+s159	dev	keep	We tried to help, to listen and to stay calm.	=	=
+s160	hold	keep	They ate, drank, and sang until two.	=	=
+s161	dev	keep	The one you gave me, the green one, broke.	=	=
+s162	hold	keep	My mother, my aunt and I drove up together.	=	=
+s163	dev	keep	You can take the car, you can take the bike, I don't mind.	=	=
+s164	hold	keep	If it's cold, if it rains, we stay in.	=	=
+s165	dev	keep	They saw what we did, what we said and what we wrote.	=	=
+s166	hold	keep	Was it the wind, or was it the cat?	=	=
+s167	dev	keep	I saw him. Really nice guy.	=	=
+s168	hold	keep	The room is ready. Beautiful light in there.	=	=
+s169	dev	keep	Don't lift it, slide it.	=	=
+s170	hold	keep	Some of us walked, some of us took the bus.	=	=
+s171	dev	keep	Let it just run for an hour.	=	=
+s172	hold	keep	He made it just fit under the sink.	=	=
+s173	dev	keep	Where are you, are you still at the shop?	=	=
+s174	hold	keep	I know where it is, it is behind the oven.	=	=
+s175	dev	keep	Take only what you need, only what you can carry.	=	=
+s176	hold	keep	The bigger it is, the harder it is to park.	=	=
+s177	dev	long	So the plan is, um, we take the, the early train, and then like, when we get there, we, we drop the bags at the, at the hotel, right? And then we can, you know, walk around for a bit.	So the plan is we take the early train, and then when we get there, we drop the bags at the hotel. And then we can walk around for a bit.	The plan is we take the early train, and then when we get there, we drop the bags at the hotel. And then we can walk around for a bit.
+s178	hold	long	Okay, so my neighbor, he, uh, he has this huge tree, you know, and it's, it's kind of leaning over our, our roof, right? So I think we should, we should talk to him before, before the winter.	Okay, so my neighbor, he has this huge tree, and it's leaning over our roof. So I think we should talk to him before the winter.	My neighbor, he has this huge tree, and it's leaning over our roof. So I think we should talk to him before the winter.
+s179	dev	long	The dishwasher is, like, making this weird noise, and I, I opened it up, and basically, there was a spoon stuck in the, in the filter. So now it's, um, it's fine again.	The dishwasher is making this weird noise, and I opened it up, and there was a spoon stuck in the filter. So now it's fine again.	=
+s180	hold	long	I mean, the course is good, but the, the teacher talks so fast, you know, and there's like no time to, to ask questions. Maybe we could, maybe we could record it.	The course is good, but the teacher talks so fast, and there's no time to ask questions. Maybe we could record it.	=
+s181	dev	long	We should plant the, the tomatoes on the south side because, because that's where the sun is, and then the, um, the beans go in the, in the back.	We should plant the tomatoes on the south side because that's where the sun is, and then the beans go in the back.	=
+s182	hold	long	He told me that the, that the part won't come until, uh, until Friday, so we, so we can't really start before that.	He told me that the part won't come until Friday, so we can't really start before that.	=
+s183	dev	long	I was thinking, we could, like, put the desk by the window, and then the, the shelf goes where the, where the bed was. You know, so there's more light.	I was thinking, we could put the desk by the window, and then the shelf goes where the bed was. So there's more light.	=
+s184	hold	long	The dog, he, he was fine all day, and then, you know, at like six he just, he just started barking at the, at the wall.	The dog, he was fine all day, and then at like six he just started barking at the wall.	=
+s185	dev	long	If you go to the market, right? You can get the good cheese, but if you're, but if you're late, it's gone.	If you go to the market, you can get the good cheese, but if you're late, it's gone.	=
+s186	hold	long	Our boiler is old, right? And it keeps, it keeps shutting off, so we're, we're basically heating the place with, with the oven.	Our boiler is old. And it keeps shutting off, so we're heating the place with the oven.	=
+s187	dev	long	Can you maybe, can you maybe ask them if the, if the blue one is still there? Because the, uh, the green one is kind of ugly.	Can you maybe ask them if the blue one is still there? Because the green one is kind of ugly.	Ask them if the blue one is still there. Because the green one is ugly.
+s188	hold	long	I'd like the, the small table, not the, not the big one, because the, you know, the big one doesn't fit.	I'd like the small table, not the big one, because the big one doesn't fit.	=
+s189	dev	long	There's this, there's this bakery on the corner, and they, they make, um, the best rolls, but you have to, you have to get there before eight.	There's this bakery on the corner, and they make the best rolls, but you have to get there before eight.	=
+s190	hold	long	We could paint it white, or, or maybe like a, a light gray, I don't, I don't know, whatever is cheaper.	We could paint it white, or maybe like a light gray, I don't know, whatever is cheaper.	We could paint it white, or maybe a light gray, I don't know, whatever is cheaper.
+s191	dev	long	The kids want to, they want to sleep in the tent, but I'm, I'm not sure it's, it's warm enough.	The kids want to sleep in the tent, but I'm not sure it's warm enough.	=
+s192	hold	long	My phone, it, it just died in the middle of the, of the call, so I, I didn't hear the, the last part.	My phone, it just died in the middle of the call, so I didn't hear the last part.	=
+s193	dev	long	So yeah, I think, I think the best way is to, is to take the stairs, because the lift is, is always full.	So I think the best way is to take the stairs, because the lift is always full.	I think the best way is to take the stairs, because the lift is always full.
+s194	hold	long	You have to turn it, you have to turn it twice, and then, and then it opens, unless, unless it's frozen.	You have to turn it twice, and then it opens, unless it's frozen.	=
+s195	dev	long	It's not that I don't, that I don't like it, it's that, that it doesn't, you know, go with the floor.	It's not that I don't like it, it's that it doesn't go with the floor.	=
+s196	hold	long	We didn't, we didn't book anything, so if the, if the hotel is full, we, we need a plan.	We didn't book anything, so if the hotel is full, we need a plan.	=
+s197	dev	long	Then the, then the printer jams, right? And I have to, like, pull the whole tray out, and, and it just, it takes forever.	Then the printer jams. And I have to pull the whole tray out, and it takes forever.	=
+s198	hold	long	He's, he's coming at, at nine, and he's, um, he's bringing the, the ladder, so don't, don't lock the gate.	He's coming at nine, and he's bringing the ladder, so don't lock the gate.	=
+s199	dev	long	Whatever you do, do it before the rain, because, um, because the roof isn't, it isn't finished yet.	Whatever you do, do it before the rain, because the roof isn't finished yet.	=
+s200	hold	long	I wrote down the, the address, but I don't, I don't think it's, it's right, so can you, can you check it?	I wrote down the address, but I don't think it's right, so can you check it?	=

@@ -6,9 +6,10 @@
 use super::own_words::changes_what_was_said;
 use super::tidy::cut;
 use super::{
-    AcceptanceDecision, RejectReason, added_content, dropped_name, expanded_words, extract_numbers,
-    has_added_markup, has_preamble_or_meta, length_drifted, list_item_changed, literals_changed,
-    looks_like_answered_input, lost_layout, negations_changed, numbers_changed, same_word_family,
+    AcceptanceDecision, RejectReason, added_content, dropped_conclusion, dropped_name,
+    expanded_words, extract_numbers, has_added_markup, has_preamble_or_meta, length_drifted,
+    list_item_changed, literals_changed, looks_like_answered_input, lost_layout, negations_changed,
+    numbers_changed, same_word_family,
 };
 use crate::fillers::{drops_a_named_word, remove_fillers};
 use crate::smart::Formatting;
@@ -91,6 +92,9 @@ pub(super) fn check_prompt_edit(
         return reject(RejectReason::AddedContent);
     }
     if drops_a_named_word(raw, cand) {
+        return reject(RejectReason::DroppedContent);
+    }
+    if dropped_conclusion(raw, cand) {
         return reject(RejectReason::DroppedContent);
     }
     if stated_a_hedged_claim(raw, cand) {
@@ -853,7 +857,7 @@ fn inflected_family(a: &str, b: &str) -> bool {
 
 /// `word` without "ing", "ed", "es", "s" or "e", and without the doubled consonant before it
 /// ("running" is "run", "moving" is "move"), when at least three letters remain.
-pub(super) fn word_stem(word: &str) -> &str {
+pub(crate) fn word_stem(word: &str) -> &str {
     for ending in ["ing", "ed", "es", "s", "e"] {
         if let Some(stem) = word.strip_suffix(ending)
             && stem.len() >= 3
@@ -972,12 +976,42 @@ fn leading_opener(text: &str) -> Option<(usize, bool)> {
         // "Hi there" alone is one greeting, not "hi" and more.
         let half = next == "there" && matches!(phrase[..], ["hi" | "hey"]);
         let rest = &words[phrase.len()..];
+        // "So it doesn't tip over": without "so" the aim becomes a claim.
+        let aims = phrase == ["so"] && so_says_what_for(rest);
         (matches
             && !half
+            && !aims
             && !wishes_an_ability(rest)
             && !KEEP_OPENER_BEFORE.contains(&next.as_str()))
         .then(|| (spans[phrase.len() - 1].1, frame))
     })
+}
+
+/// The words after "so" say what something is for: "so it doesn't tip over", "so we can see it".
+/// "So I don't know" and "so we have two lists" only begin.
+pub(crate) fn so_says_what_for(rest: &[String]) -> bool {
+    let word = |at: usize| rest.get(at).map_or("", String::as_str);
+    let someone = matches!(
+        word(0),
+        "it" | "we" | "they" | "you" | "he" | "she" | "i" | "nobody" | "everyone" | "people"
+    );
+    let begins = matches!(word(2), "think" | "know" | "guess" | "really" | "believe")
+        || (word(1) == "don't" && matches!(word(2), "see" | "want" | "like"));
+    someone
+        && !begins
+        && matches!(
+            word(1),
+            "can"
+                | "can't"
+                | "could"
+                | "couldn't"
+                | "doesn't"
+                | "don't"
+                | "won't"
+                | "will"
+                | "would"
+                | "wouldn't"
+        )
 }
 
 /// "I want you to be able to read it" is a wish; "be able to read it" is no order.

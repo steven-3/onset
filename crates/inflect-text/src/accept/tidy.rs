@@ -5,26 +5,21 @@
 
 use super::prompt::{
     check_prompt_edit, corrects_itself, empty_tag, list_marker_len, lower_words, sentence_len,
-    word_spans,
+    so_says_what_for, word_spans,
 };
 use super::{AcceptanceDecision, Formatting};
 use crate::fillers::{is_auxiliary, is_mention_word, joins_with_a_comma, opens_with_a_verb};
 
 /// `rules` without its spoken fluff, or `None` when nothing goes or the edit would not pass the
-/// check a model's edit of the same dictation must pass. `raw` is the dictation the check reads,
-/// asked for only when there is something to cut.
-pub(crate) fn cut_spoken_fluff(
-    rules: &str,
-    formatting: Formatting,
-    raw: impl FnOnce() -> String,
-) -> Option<String> {
+/// check a model's edit of the same text must pass. What the word rules cut before is no part of
+/// it: a "right?" they took out is no question this lost.
+pub(crate) fn cut_spoken_fluff(rules: &str, formatting: Formatting) -> Option<String> {
     let sentences = split_sentences(rules);
     let cuts = cut_each(&sentences);
     if cuts.iter().all(Option::is_none) {
         return None;
     }
-    let raw = raw();
-    if corrects_itself(&raw) {
+    if corrects_itself(rules) {
         return None;
     }
     // `check_prompt_output` without its search for a tidier text, which this is. A dictation of
@@ -37,7 +32,7 @@ pub(crate) fn cut_spoken_fluff(
             )
     };
     let whole = join(&sentences, &cuts);
-    if passes(&raw, &whole) {
+    if passes(rules, &whole) {
         return Some(whole);
     }
     let cuts: Vec<Option<String>> = sentences
@@ -46,7 +41,7 @@ pub(crate) fn cut_spoken_fluff(
         .map(|(sentence, cut)| cut.filter(|cut| cut.is_empty() || passes(sentence.text, cut)))
         .collect();
     let some = join(&sentences, &cuts);
-    (some != rules && passes(&raw, &some)).then_some(some)
+    (some != rules && passes(rules, &some)).then_some(some)
 }
 
 /// `text` with every cut the rules would make, for a caller that checks the result.
@@ -319,7 +314,8 @@ fn opener_len(
                 After::Space => clause_at(1),
                 After::End => false,
             };
-            ((first || at > 0) && goes).then_some((1, false))
+            let aims = so_says_what_for(&words[at + 1..]);
+            ((first || at > 0) && goes && !aims).then_some((1, false))
         }
         ("honestly" | "basically", _)
             if after(1) != After::End && !has_a_subject(&words[at + 1..]) =>

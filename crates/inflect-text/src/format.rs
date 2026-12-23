@@ -165,7 +165,12 @@ fn apply_spoken_commands(text: &str) -> String {
     while i < tokens.len() {
         let tok = &tokens[i];
 
-        if !tok.protected && i + 1 < tokens.len() && !tokens[i + 1].protected && !tok.ends_terminal
+        // "When the tank is full, stop the pump" is no "full stop".
+        if !tok.protected
+            && i + 1 < tokens.len()
+            && !tokens[i + 1].protected
+            && !tok.ends_terminal
+            && !tok.ends_comma
         {
             let pair = (tok.lower_str(&arena), tokens[i + 1].lower_str(&arena));
             let prev = if i > 0 { Some(&tokens[i - 1]) } else { None };

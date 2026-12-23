@@ -224,7 +224,9 @@ fn cut_sentence(text: &str, words: &[String], gone: &[bool], mode: &ModeKind) ->
         };
         // The model took it for an order only when it kept what is asked.
         let ordered = text.ends_with('?') && !ask.ends_with('?');
-        if frame > 0 && (!ordered || kept * 4 >= opened.len() * 3) && passes() {
+        // The rules cut a "so" that only begins. One they left says what follows from what.
+        let concludes = frame == 1 && words[0] == "so" && !text.ends_with('?');
+        if frame > 0 && !concludes && (!ordered || kept * 4 >= opened.len() * 3) && passes() {
             let rest = cut_sentence(&ask, &opened, &gone[frame..], mode);
             return Some(rest.unwrap_or(ask));
         }
@@ -322,6 +324,10 @@ fn abandoned(line: &Line<'_>, from: usize, to: usize) -> bool {
     let joins =
         |word: &String| ["and", "but", "so", "or", "then", "because"].contains(&word.as_str());
     if (joins(&after[0]) && after[0] != dropped[0]) || dropped.last().is_some_and(joins) {
+        return false;
+    }
+    // "It's late, so we, we stop": the word that says why goes with the first try.
+    if matches!(dropped[0].as_str(), "so" | "because") && after[0] != dropped[0] {
         return false;
     }
     if let [word] = dropped {
