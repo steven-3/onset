@@ -711,11 +711,17 @@ impl<'t> Place<'t, '_> {
             return false;
         }
         let word = self.word(next);
-        // "I don't like text that jumps around": the noun, not a verb with its object.
+        // "I don't like text that jumps around", "I paint and like work that pays": the noun, not
+        // a verb with its object.
+        let needs_a_verb = MODALS.contains(&helper)
+            || HELPS_A_VERB.contains(&helper)
+            || helper == "may"
+            || helper.ends_with("'ll");
         if matches!(
             helper,
             "don't" | "didn't" | "doesn't" | "would" | "wouldn't" | "do" | "does" | "did"
-        ) {
+        ) || (!needs_a_verb && self.may_be_a_second_verb(p))
+        {
             return self.is_surely_a_verb(next);
         }
         if INTENSIFIERS.contains(&word) && matches!(prev, "can" | "could" | "can't" | "won't") {
@@ -1210,7 +1216,7 @@ impl<'t> Place<'t, '_> {
                 && (is_finite_verb(after) || matches!(after, "are" | "am" | "were" | "have")))
     }
 
-    /// Someone who can like a thing stands before the joiner at `p`, with a verb of doing.
+    /// Someone who can like a thing stands in the sentence before the word at `p`.
     fn may_be_a_second_verb(&self, p: usize) -> bool {
         (0..p)
             .rev()
@@ -1218,11 +1224,14 @@ impl<'t> Place<'t, '_> {
             .filter(|&k| !self.tokens[k].removed)
             .any(|k| {
                 let word = self.word(k);
+                let who = word
+                    .strip_suffix("'ve")
+                    .or_else(|| word.strip_suffix("'d"))
+                    .unwrap_or(word);
                 matches!(
-                    word,
+                    who,
                     "i" | "we" | "you" | "they" | "people" | "users" | "everyone"
-                ) || matches!(word, "i've" | "we've" | "you've" | "they've")
-                    || matches!(word, "i'd" | "we'd" | "you'd" | "they'd")
+                )
             })
     }
 
