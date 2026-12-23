@@ -17,8 +17,9 @@ use swaps::SWAPS;
 use words::WORDS;
 
 /// How much better another word must fit, as the logarithm of the odds. For a word that is more
-/// common than the other one it is more, by half the logarithm of how much more common.
-const SURE: f32 = 4.0;
+/// common than the other one it is more, by half the logarithm of how much more common. At 4 it
+/// broke nearly four times as many right words in ordinary text and fixed a quarter more wrong ones.
+const SURE: f32 = 6.0;
 
 /// In a sentence with one of these, the speaker may be talking about the words themselves.
 const ABOUT_WORDS: &[&str] = &[
@@ -96,6 +97,11 @@ pub(super) fn right_words(text: &str, keep: impl Fn(&str) -> bool) -> Option<Str
         let Some(right) = meant(&tokens, at, found) else {
             continue;
         };
+        // "The difference between a tale and a tail": both were said, so both were heard right.
+        let (from, to) = sentence(&tokens, at);
+        if tokens[from..to].iter().any(|token| token.text == right) {
+            continue;
+        }
         if let Some(tokens) = &without_like {
             let at = tokens.iter().position(|other| other.word == token.word);
             if at.and_then(|at| meant(tokens, at, found)) != Some(right) {
