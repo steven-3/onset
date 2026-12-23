@@ -5,7 +5,7 @@ use super::{
 };
 use crate::engine::TranscriptionRun;
 use crate::log::ModelLoadKind;
-use inflect_audio::{VadEvent, VoiceActivityDetector, read_wav_16k_mono};
+use inflect_audio::{SpeechGate, read_wav_16k_mono, trim_to_speech};
 use inflect_core::{
     AudioLevel, AudioSource, InflectError, LiveText, Mode, ModeId, ModelCapabilities, ModelId,
     Result, SessionEvent, SessionId, SessionState, SttEngine, SttOptions, SttStream, Timings,
@@ -422,8 +422,7 @@ impl EngineActor {
             .spawn(move || {
                 let res = (|| -> Result<TranscriptionRun> {
                     let samples = read_wav_16k_mono(&wav_path)?;
-                    let vad = VoiceActivityDetector::new();
-                    let trimmed = vad.trim_silence(&samples);
+                    let trimmed = trim_to_speech(&samples);
                     let audio_for_stt = if trimmed.is_empty() {
                         &samples[..]
                     } else {
@@ -492,47 +491,6 @@ impl EngineActor {
     }
 }
 
-fn advance_vad_gate(
-    chunk: &[f32],
-    samples: &mut Vec<f32>,
-    vad: &mut VoiceActivityDetector,
-    in_speech: &mut bool,
-    had_speech: &mut bool,
-    stream_fed_up_to: &mut usize,
-    gated_out: &mut Vec<f32>,
-) {
-    if chunk.is_empty() {
-        return;
-    }
-    samples.extend_from_slice(chunk);
-    let events = vad.process_chunk(chunk);
-    for event in events {
-        match event {
-            VadEvent::SpeechStart { sample_index } => {
-                *had_speech = true;
-                *in_speech = true;
-                *stream_fed_up_to = sample_index.max(*stream_fed_up_to).min(samples.len());
-            }
-            VadEvent::PauseBoundary { sample_index } => {
-                // Feed through the frame that confirmed the pause. Stopping wherever the last
-                // drain happened to end would make the fed audio depend on thread timing.
-                let end = sample_index
-                    .saturating_add(vad.config().pause_settle_samples())
-                    .min(samples.len());
-                if end > *stream_fed_up_to {
-                    gated_out.extend_from_slice(&samples[*stream_fed_up_to..end]);
-                    *stream_fed_up_to = end;
-                }
-                *in_speech = false;
-            }
-        }
-    }
-    if *in_speech && *stream_fed_up_to < samples.len() {
-        gated_out.extend_from_slice(&samples[*stream_fed_up_to..]);
-        *stream_fed_up_to = samples.len();
-    }
-}
-
 fn run_audio_pump(
     session: SessionId,
     mut audio: Box<dyn AudioSource>,
@@ -557,10 +515,7 @@ fn run_audio_pump(
     let mut drain_buf = Vec::new();
     let mut gated_buf = Vec::new();
     let mut stream_backlog = Vec::new();
-    let mut vad = VoiceActivityDetector::new();
-    let mut in_speech = false;
-    let mut had_speech = false;
-    let mut stream_fed_up_to = 0usize;
+    let mut gate = SpeechGate::new();
     let mut stream: Option<Box<dyn SttStream>> = None;
     let mut stream_lost = false;
     let mut sent_first_sample = false;
@@ -593,15 +548,8 @@ fn run_audio_pump(
                     });
                 }
                 gated_buf.clear();
-                advance_vad_gate(
-                    &drain_buf,
-                    &mut samples,
-                    &mut vad,
-                    &mut in_speech,
-                    &mut had_speech,
-                    &mut stream_fed_up_to,
-                    &mut gated_buf,
-                );
+                samples.extend_from_slice(&drain_buf);
+                gate.pass(&samples, &mut gated_buf);
                 if !gated_buf.is_empty() {
                     if let Some(s) = stream.as_mut() {
                         if fed.is_ok() {
@@ -635,7 +583,7 @@ fn run_audio_pump(
                     audio,
                     samples,
                     stream: None,
-                    had_speech,
+                    had_speech: gate.had_speech(),
                     stream_lost: false,
                 };
             }
@@ -701,15 +649,8 @@ fn run_audio_pump(
 
     if !tail.is_empty() {
         gated_buf.clear();
-        advance_vad_gate(
-            &tail,
-            &mut samples,
-            &mut vad,
-            &mut in_speech,
-            &mut had_speech,
-            &mut stream_fed_up_to,
-            &mut gated_buf,
-        );
+        samples.extend_from_slice(&tail);
+        gate.pass(&samples, &mut gated_buf);
         if !gated_buf.is_empty()
             && let Some(s) = stream.as_mut()
             && let Err(error) = s.feed(&gated_buf)
@@ -724,7 +665,7 @@ fn run_audio_pump(
         audio,
         samples,
         stream,
-        had_speech,
+        had_speech: gate.had_speech(),
         stream_lost,
     }
 }
@@ -760,8 +701,7 @@ fn run_transcribe_job(
     }
 
     let heard = {
-        let vad = VoiceActivityDetector::new();
-        let trimmed = vad.trim_silence(&samples);
+        let trimmed = trim_to_speech(&samples);
         if trimmed.is_empty() {
             return (Ok(empty_transcript()), None);
         }

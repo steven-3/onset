@@ -20,7 +20,7 @@
 use super::field::SecureField;
 use super::{EngineMsg, epoch_ms, next_unique_id};
 use crate::log::{LogEvent, LogSender};
-use inflect_audio::VoiceActivityDetector;
+use inflect_audio::trim_to_speech;
 use inflect_core::{
     AppContext, AppliedStyle, CancelledDictation, CancelledStage, HistoryEntry, HistoryId,
     HistoryStatus, InflectError, Mode, ModelId, Rewrite, SessionId, SessionState, SttEngine,
@@ -507,8 +507,7 @@ impl Worker {
         opts: &SttOptions,
         turn: u64,
     ) -> inflect_core::Result<Option<Transcript>> {
-        let vad = VoiceActivityDetector::new();
-        let speech = vad.trim_silence(samples);
+        let speech = trim_to_speech(samples);
         if speech.is_empty() {
             return Ok(Some(Transcript {
                 text: String::new(),

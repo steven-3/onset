@@ -1,4 +1,5 @@
 use inflect_core::SAMPLE_RATE;
+use inflect_core::voice::{VoiceTracker, speech_range};
 
 /// Analysis frame duration in milliseconds (20 ms = 320 samples at 16 kHz).
 pub const FRAME_MS: u32 = 20;
@@ -9,9 +10,7 @@ const TRIM_ALIGN_SAMPLES: usize = (SAMPLE_RATE as usize * 80) / 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrimConfig {
-    /// Minimum per-frame RMS to consider a 20 ms frame active speech.
-    pub rms_threshold: f32,
-    /// Padding retained before the first active frame and after the last active frame.
+    /// Sound kept before the first speech and after the last.
     pub pad_ms: u32,
     /// Minimum total silence removed (leading + trailing) before slicing the buffer.
     /// Avoids perturbing short natural lead-ins while still trimming long push-to-talk pauses.
@@ -21,7 +20,6 @@ pub struct TrimConfig {
 impl Default for TrimConfig {
     fn default() -> Self {
         Self {
-            rms_threshold: 0.008,
             pad_ms: 300,
             min_trim_ms: 400,
         }
@@ -42,31 +40,14 @@ impl TrimmedAudio<'_> {
 
 /// Trim leading and trailing silence while retaining `cfg.pad_ms` around active speech.
 ///
-/// Returns `None` when the buffer is empty or contains no frame above `cfg.rms_threshold`.
+/// Returns `None` when nobody speaks in the buffer.
 /// Leaves the buffer untouched when fewer than `cfg.min_trim_ms` of outer silence would be removed.
 pub fn trim_silence<'a>(samples: &'a [f32], cfg: &TrimConfig) -> Option<TrimmedAudio<'a>> {
-    if samples.is_empty() {
-        return None;
-    }
-
-    let mut first_active_sample = None;
-    let mut last_active_end = 0usize;
-
-    for (idx, frame) in samples.chunks(FRAME_SAMPLES).enumerate() {
-        if frame_rms(frame) >= cfg.rms_threshold {
-            let start = idx * FRAME_SAMPLES;
-            if first_active_sample.is_none() {
-                first_active_sample = Some(start);
-            }
-            last_active_end = start + frame.len();
-        }
-    }
-
-    let first = first_active_sample?;
+    let speech = speech_range(samples)?;
     let pad_samples = ms_to_samples(cfg.pad_ms);
-    let raw_start = first.saturating_sub(pad_samples);
+    let raw_start = speech.start.saturating_sub(pad_samples);
     let start = (raw_start / TRIM_ALIGN_SAMPLES) * TRIM_ALIGN_SAMPLES;
-    let end = (last_active_end + pad_samples).min(samples.len());
+    let end = (speech.end + pad_samples).min(samples.len());
     let saved_samples = start + samples.len().saturating_sub(end);
 
     if saved_samples < ms_to_samples(cfg.min_trim_ms) {
@@ -392,52 +373,30 @@ pub struct TailCut {
     pub settled: bool,
 }
 
-/// Follows a stream in 20 ms frames and remembers where speech last ended.
-#[derive(Debug)]
+/// Follows a stream and remembers where speech last ended.
+#[derive(Debug, Default)]
 pub struct SpeechEndTracker {
-    rms_threshold: f32,
-    frame: Vec<f32>,
-    scanned: usize,
-    speech_end: Option<usize>,
+    voice: VoiceTracker,
 }
 
 impl SpeechEndTracker {
-    pub fn new(rms_threshold: f32) -> Self {
-        Self {
-            rms_threshold,
-            frame: Vec::with_capacity(FRAME_SAMPLES),
-            scanned: 0,
-            speech_end: None,
-        }
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    /// Absolute sample index just past the last frame that held speech.
+    /// Absolute sample index just past the last speech.
     pub fn speech_end(&self) -> Option<usize> {
-        self.speech_end
+        self.voice.end()
     }
 
-    /// Quiet since the last frame that held speech, in samples of whole frames.
+    /// Quiet since the last speech, in samples of whole frames.
     pub fn quiet_samples(&self) -> Option<usize> {
-        self.speech_end.map(|end| self.scanned - end)
+        self.voice.quiet()
     }
 
-    /// Returns `true` when these samples completed a frame that holds speech.
-    pub fn push(&mut self, mut samples: &[f32]) -> bool {
-        let mut heard_speech = false;
-        while !samples.is_empty() {
-            let take = (FRAME_SAMPLES - self.frame.len()).min(samples.len());
-            self.frame.extend_from_slice(&samples[..take]);
-            samples = &samples[take..];
-            if self.frame.len() == FRAME_SAMPLES {
-                self.scanned += FRAME_SAMPLES;
-                if frame_rms(&self.frame) >= self.rms_threshold {
-                    self.speech_end = Some(self.scanned);
-                    heard_speech = true;
-                }
-                self.frame.clear();
-            }
-        }
-        heard_speech
+    /// Returns `true` when these samples revealed speech.
+    pub fn push(&mut self, samples: &[f32]) -> bool {
+        self.voice.push(samples).is_some()
     }
 }
 

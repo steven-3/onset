@@ -1717,6 +1717,29 @@ fn audio_sent_to_the_recognizer_does_not_depend_on_how_capture_was_chunked() {
 }
 
 #[test]
+fn words_spoken_softly_reach_the_recognizer() {
+    let rig = Rig::new("soft-voice", "bring the ladder back");
+    // An ordinary voice that drops by 30 dB, and after a pause goes on as softly.
+    for (count, amplitude) in [(8_000, 0.1), (4_800, 0.003), (24_000, 0.0), (4_800, 0.003)] {
+        rig.audio.push_chunk(voice(count, amplitude));
+    }
+    rig.audio.push_chunk(silence_samples(8_000));
+    rig.hotkey.emit(HotkeyEventKind::Down, 100);
+    wait_until("all sound read", || {
+        rig.audio.chunks.lock().unwrap().is_empty()
+    });
+    rig.hotkey.emit(HotkeyEventKind::Up, 2_100);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
+    }));
+    let fed = *rig.stt.fed_sample_counts.lock().unwrap().last().unwrap();
+    assert!(
+        fed >= 8_000 + 4_800 + 4_800,
+        "only {fed} samples were heard"
+    );
+}
+
+#[test]
 fn release_before_any_audio_discards_without_transcribing() {
     let rig = Rig::new("no-audio", "should not transcribe");
     rig.hotkey.emit(HotkeyEventKind::Down, 100);

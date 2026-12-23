@@ -11,7 +11,7 @@ Model inference runs outside the app. Two helper processes, `inflect-stt-worker`
 | Crate | Role | Dependencies |
 | --- | --- | --- |
 | `crates/inflect-core` | Domain types, port traits, `DataPaths`, and the pure session reducer | `serde`, `thiserror` |
-| `crates/inflect-audio` | Microphone capture, 16 kHz mono resampling, lock-free ring buffer, voice activity, level meter | `inflect-core` |
+| `crates/inflect-audio` | Microphone capture, 16 kHz mono resampling, lock-free ring buffer, leaving out silence (`SpeechGate`), level meter | `inflect-core` |
 | `crates/inflect-stt` | Speech-to-text engines implementing `SttEngine` and `SttStream` | `inflect-core` |
 | `crates/inflect-text` | Pure functions for vocabulary matching, filler removal, smart formatting, formatting, mode prompts, correction learning | `inflect-core` |
 | `crates/inflect-llm` | Language-model clients implementing `LlmProvider` with hard request deadlines | `inflect-core` |
@@ -107,7 +107,7 @@ Model files live under `<models_dir>` (default `<local_root>/models`) and are im
 1. One `inflect-engine` thread owns all mutable engine and session state and executes `transition` plus effect dispatch from a single channel.
 2. When idle with no pending deadline, `inflect-engine` blocks indefinitely in `Receiver::recv`; when a speech model is loaded with an idle unload timeout or an LLM polish deadline is active, it blocks in a single `Receiver::recv_timeout` until that exact deadline.
 3. One `inflect-observer` thread receives observer notifications over a channel and invokes `EngineObserver` callbacks with no locks held, so observers may safely call back into `Engine` without deadlocking.
-4. A short-lived `inflect-audio-pump` thread exists only while recording; it drains audio, trims leading silence and long pauses, feeds the live `SttStream` of every model that opens one, and sends throttled audio levels and each new live text (`SttStream::live`). What it feeds does not depend on how capture happened to be chunked.
+4. A short-lived `inflect-audio-pump` thread exists only while recording; it drains audio, leaves out the silence before the first word and the rest of long pauses (see What the recognizer hears), feeds the live `SttStream` of every model that opens one, and sends throttled audio levels and each new live text (`SttStream::live`). What it feeds does not depend on how capture happened to be chunked.
 5. Blocking work (model load, stream finish/transcribe, LLM polish/test, text delivery, model downloads, and `transcribe_file`) runs on bounded task threads and returns results tagged by `SessionId` so stale results are dropped.
 6. One `inflect-history` thread owns the History store. The engine thread hands it saves, reads, deletes and policy changes over a channel and never touches the file, so a slow disk or a long search never sits between a key press and the microphone or between release and paste. A save reports back with `HistorySaved`. A save that fails is reported to the app and kept in memory to be tried again: before the next save, once 10 s later, and when History stops at quit, oldest first. At most 32 wait; a 33rd failure gives up the oldest, whose failure was already reported. Quit waits up to 2 s for History to finish.
 7. One `inflect-kept` thread turns cancelled and failed dictations into History entries (see Delivery and cancel).
@@ -129,7 +129,7 @@ Live text and `Interrupt` share the helper's pipes. The helper pushes `StreamLiv
 
 The recognizer makes one pass over the whole utterance, and that pass takes about 15 ms per second of speech on an M4. Waiting for the key to come up before starting it would put the whole pass after release.
 
-Capture starts first. Opening the recognizer stream is a round trip to the helper, and finding the local language model reads the models folder, so the engine queues both behind capture start and the recording status. The audio pump holds the audio until the stream arrives. The pump then sends audio to the helper while the key is held. The helper watches for the end of speech in 20 ms frames. When the speaker has been quiet for 60 ms it decodes everything it holds. If speech resumes, it cancels that decode. If the key comes up and no speech followed, the finished decode is the answer, and a decode still running only has its remainder left to wait for.
+Capture starts first. Opening the recognizer stream is a round trip to the helper, and finding the local language model reads the models folder, so the engine queues both behind capture start and the recording status. The audio pump holds the audio until the stream arrives. The pump then sends audio to the helper while the key is held. The helper watches for the end of speech (`VoiceTracker`). When the speaker has been quiet for 60 ms it decodes everything it holds. If speech resumes, it cancels that decode. If the key comes up and no speech followed, the finished decode is the answer, and a decode still running only has its remainder left to wait for.
 
 The recognizer's punctuation depends on how much silence follows the last word and settles at about 300 ms. A decode made 60 ms after the last word and one made at release would hear different tails and could punctuate differently. So every decode that can reach the transcript hears the same thing: the recording up to 60 ms past the last speech, then digital silence up to 300 ms. Previews, which are only shown, hear less (see below). The two numbers are `QUIET_BEFORE_DECODE_MS` and `TAIL_SILENCE_MS` in `inflect-stt/src/native/stream.rs`.
 
@@ -141,6 +141,14 @@ Not every model takes this path.
 Long dictations commit finished sentences early. Once the audio not yet committed passes 11.5 s, a decode ahead also asks for word timings. If the recognizer ended a sentence there, and at least four more words and 1.5 s of speech follow it in the same pass, the text up to that sentence end is kept and the audio before a quiet point between the two words is dropped. Later decodes cover only what is left, so the work at release is the last sentence instead of the whole dictation. Past 13.5 s such a decode runs to its end even if speech resumes. The thresholds are `SentenceCommitConfig` in `inflect-stt/src/vad.rs` and `UNINTERRUPTIBLE_COMMIT_MS` in `native/stream.rs`. The boundary test reads a full stop followed by a capital, so text without them never commits and keeps the single pass. A committed dictation can punctuate differently from a single pass. On eight held-out passages of 22 to 47 s, four came out the same and four differed in commas, hyphens, one sentence break, one quote mark and one misspelt word that was misspelt both ways. `INFLECT_STT_NO_PAUSE_CHUNKING=1` turns the commits off.
 
 The helper can still commit a clause at each long pause for a model that accepts a context prompt. No catalog model reaches that code now. On Cohere and on Whisper it put a full stop where the speaker only breathed. `INFLECT_STT_NO_DECODE_AHEAD=1` turns decoding ahead off for comparison runs.
+
+### What the recognizer hears
+
+Everything somebody says, however softly. `inflect_core::voice` decides what is speech, and every place that leaves sound out asks it: the pump's `SpeechGate`, the trim before a decode, and the end of speech that decode ahead waits for. A frame of 10 ms is speech when it stands 6 dB over the quietest 60 ms of the last 3 s, without the rumble under 150 Hz. When a pause shows how quiet the room is, the second before it is judged again. In doubt sound counts as speech.
+
+Until 2026-12 a frame had to reach a fixed 0.008 RMS (-42 dBFS). Cohere and Parakeet read speech 30 dB softer than an ordinary voice without losing a word, but such speech never reached them: a sentence whose last words dropped by 20 dB lost those words, and a dictation 20 dB softer than an ordinary voice came out empty.
+
+The pump leaves out what lies more than 800 ms after speech and more than 400 ms before the next.
 
 ### Words on screen while speaking
 

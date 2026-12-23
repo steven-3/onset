@@ -512,9 +512,9 @@ impl SttEngine for NativeSttEngine {
             })
         };
         let speech_end = match &strategy {
-            StreamStrategy::PauseChunked(ClausePlan {
-                trim: Some(trim), ..
-            }) => Some(SpeechEndTracker::new(trim.rms_threshold)),
+            StreamStrategy::PauseChunked(ClausePlan { trim: Some(_), .. }) => {
+                Some(SpeechEndTracker::new())
+            }
             _ => None,
         };
 

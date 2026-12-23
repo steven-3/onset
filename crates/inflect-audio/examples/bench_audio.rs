@@ -1,6 +1,5 @@
 use inflect_audio::{
-    LevelMeter, MicAudioSource, PushedAudioSource, StreamingResampler, VoiceActivityDetector,
-    spsc_ring,
+    LevelMeter, MicAudioSource, PushedAudioSource, StreamingResampler, spsc_ring, trim_to_speech,
 };
 use inflect_core::{AudioLevel, AudioSource, SAMPLE_RATE, WarmPolicy};
 use std::f32::consts::PI;
@@ -607,19 +606,18 @@ fn benchmark_start_latency_and_idle_threads() {
         "  Software preroll start -> first sample (250ms pre-roll, n=9): median {h_med:.1} us [{h_min:.1}..{h_max:.1}]"
     );
 
-    let vad = VoiceActivityDetector::new();
     let audio_10s = make_stereo_sine(SAMPLE_RATE, 10)[..SAMPLE_RATE as usize * 10].to_vec();
     let mut vad_ms = Vec::new();
     for _ in 0..9 {
         let t0 = Instant::now();
-        let bounds = vad.speech_bounds(&audio_10s);
+        let bounds = trim_to_speech(&audio_10s);
         let elapsed_ms = t0.elapsed().as_secs_f64() * 1_000.0;
         black_box(bounds);
         vad_ms.push(elapsed_ms);
     }
     let (v_med, v_min, v_max) = summarize(vad_ms);
     println!(
-        "  VAD speech_bounds on 10s 16k mono (n=9): median {v_med:.3} ms [{v_min:.3}..{v_max:.3}]"
+        "  trim_to_speech on 10s 16k mono (n=9): median {v_med:.3} ms [{v_min:.3}..{v_max:.3}]"
     );
 }
 

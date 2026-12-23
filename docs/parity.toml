@@ -107,6 +107,14 @@ windows = { status = "partial", note = "capture code builds for Windows and has 
 ios = { status = "partial", note = "in the keyboard through a hidden web view (`WebMicrophone.swift`), in the app with Apple's audio engine (`AppMicrophone.swift`). A microphone that is refused, silent or taken away is said", checked = "Tests on the Mac: `WebMicrophoneTests.swift` with a real web view and made-up sound, `DictationSessionTests.swift`. No real microphone" }
 
 [[features]]
+id = "soft-speech"
+group = "dictation"
+title = "Words spoken softly are written"
+mac = { status = "done", note = "a voice that drops at the end of a sentence, a whole soft dictation, a microphone with its input volume turned down. Down to about 30 dB under an ordinary voice in a quiet room", checked = "Tests of what counts as speech (`inflect-core/src/voice.rs`, `inflect-audio/src/vad.rs`) and an engine test. Recordings made with macOS voices and of people reading, at many loudnesses, through the real recognizer. No live microphone" }
+windows = { status = "shared", note = "", checked = "The same tests" }
+ios = { status = "partial", note = "Apple's recognizer hears all sound the microphone sends. What it does with soft speech is its own", checked = "Not checked in this row" }
+
+[[features]]
 id = "mic-closes-on-end"
 group = "dictation"
 title = "Microphone closes when the dictation ends"
