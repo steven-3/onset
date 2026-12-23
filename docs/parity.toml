@@ -507,7 +507,7 @@ title = "The keyboard, compact or full, with Dictate on top"
 settings = ["keyboard_opens_as", "auto_capitalization", "key_clicks", "haptics"]
 mac = { status = "not-applicable", note = "", checked = "" }
 windows = { status = "not-applicable", note = "", checked = "" }
-ios = { status = "partial", note = "both sizes, with typing correction and suggestions in English", checked = "Tests on the Mac: `Tests/Keys`, `KeyboardShapeTests.swift`, with recorded and made-up taps" }
+ios = { status = "partial", note = "both sizes, with typing correction and suggestions in English. A tap between two keys counts for the likelier one", checked = "Tests on the Mac: `Tests/Keys`, `KeyboardShapeTests.swift`, with recorded and made-up taps. That iOS hands over taps between keys: measured by hand in the iOS 27.2 simulator on 2026-12-23, not on an iPhone" }
 
 [[features]]
 id = "iphone-without-full-access"

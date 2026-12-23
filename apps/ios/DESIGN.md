@@ -40,7 +40,7 @@ Font: system font only, tracking left to the system. In the app every text has a
 
 ## 3. Keyboard geometry
 
-Root view: clear, `UIInputView(inputViewStyle: .keyboard)`, `allowsSelfSizing = true`, one height constraint. Do not paint a background or round corners. Set `hasDictationKey = true` in `init`. Show our own globe (long-press list through `handleInputModeList(from:with:)`) only when `needsInputModeSwitchKey` is true at layout time; it then takes the place left of space.
+Root view: white at alpha 0.004, `UIInputView(inputViewStyle: .keyboard)`, `allowsSelfSizing = true`, one height constraint. iOS gives a keyboard no touch where all of it is fully clear, so with a clear root every tap between two keys is lost: a third of the letter area. Paint nothing anyone could see and do not round corners. Set `hasDictationKey = true` in `init`. Show our own globe (long-press list through `handleInputModeList(from:with:)`) only when `needsInputModeSwitchKey` is true at layout time; it then takes the place left of space.
 
 For any width `W`: `key_width = (W - 2 x 6.8 - 9 x 6.7) / 10`. Everything below follows from it. Sizes are never hard-coded to 402.
 
