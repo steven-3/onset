@@ -13,7 +13,7 @@ rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 make check-ios
 ```
 
-`make check-ios` builds the Rust text engine, runs the tests of the shared Swift code on the Mac, compiles the app, the keyboard and the widgets for a device and for the simulator without signing, and checks their privacy manifests. It launches nothing.
+`make check-ios` builds the Rust text engine, runs the tests of the shared Swift code on the Mac, compiles the app, the keyboard and the widgets for a device and for the simulator without signing, and checks their privacy manifests. It launches nothing. `scripts/ios-keyboard-taps.sh` then taps between the keys of the real keyboard in a simulator, which no test on the Mac can see.
 
 While you work:
 

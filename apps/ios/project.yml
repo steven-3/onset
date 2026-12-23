@@ -133,7 +133,25 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+  OnsetUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Onset
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
 schemes:
+  # By hand, in a simulator: scripts/ios-keyboard-taps.sh
+  KeyboardTaps:
+    build:
+      targets:
+        Onset: all
+        OnsetUITests: [test]
+    test:
+      debugEnabled: false
+      targets: [OnsetUITests]
   Onset:
     build:
       targets:
