@@ -1,0 +1,265 @@
+# Word rules: what the cleanup without a model cuts, and what it must leave. Every sentence is invented.
+# Columns: id, rule, input as a recognizer writes it, expected in Clean ('=' means the input).
+id	rule	input	expected
+like-go01	like	Move the like main panel to the left.	Move the main panel to the left.
+like-go02	like	I want this like odd color gone.	I want this odd color gone.
+like-go03	like	There's this like odd color on the header.	There's this odd color on the header.
+like-go04	like	The cup has a strange like purple rim.	The cup has a strange purple rim.
+like-go05	like	We painted the whole like upper wall again.	We painted the whole upper wall again.
+like-go06	like	That was the second like attempt.	That was the second attempt.
+like-go07	like	I then like opened the drawer again.	I then opened the drawer again.
+like-go08	like	We can like move it to the footer.	We can move it to the footer.
+like-go09	like	Can you like rename my folder?	Can you rename my folder?
+like-go10	like	So they like tap on it twice.	So they tap on it twice.
+like-go11	like	The card opens, but it like has two tabs.	The card opens, but it has two tabs.
+like-go12	like	The new menu like keeps closing.	The new menu keeps closing.
+like-go13	like	Even like rename the old chart.	Even rename the old chart.
+like-go14	like	Please like bring two chairs.	Please bring two chairs.
+like-go15	like	But like please check it first.	But please check it first.
+like-go16	like	It's slow because like the server is far away.	It's slow because the server is far away.
+like-go17	like	If like we ship on Monday we can rest.	If we ship on Monday we can rest.
+like-go18	like	Like, we never tested it.	We never tested it.
+like-go19	like	Like where are my files?	Where are my files?
+like-go20	like	Like please check the footer.	Please check the footer.
+like-go21	like	Like I think the cache is stale.	I think the cache is stale.
+like-go22	like	Is it like, like a timer?	Is it like a timer?
+like-go23	like	We should like, like move the logo.	We should move the logo.
+like-go24	like	So like the user taps the card and then like it flips over.	So the user taps the card and then it flips over.
+like-go25	like	There was like this weird sound from the fan.	There was this weird sound from the fan.
+like-go26	like	Tell me like what happened.	Tell me what happened.
+like-go27	like	Send it to like the whole team.	Send it to the whole team.
+like-go28	like	I was thinking like maybe we could try blue.	I was thinking maybe we could try blue.
+like-go29	like	Are you like okay with that?	Are you okay with that?
+like-go30	like	It just like sits there and like does nothing.	It just sits there and does nothing.
+like-go31	like	He's not like helping anyone.	He's not helping anyone.
+like-go32	like	We talked about like how people read.	We talked about how people read.
+like-go33	like	I'm like on the train right now.	I'm on the train right now.
+like-go34	like	We have like delays every morning.	We have delays every morning.
+like-go35	like	They get like paper reports.	They get paper reports.
+like-go36	like	They need like a new folder for icons.	They need a new folder for icons.
+like-go37	like	We talked about like one screen for both.	We talked about one screen for both.
+like-go38	like	Use it for like quick notes.	Use it for quick notes.
+like-go39	like	She's like trying to fix the build.	She's trying to fix the build.
+like-go40	like	We're not like totally packed, but close.	We're not totally packed, but close.
+like-go41	like	The lid should be like invisible.	The lid should be invisible.
+like-go42	like	Those are like broken.	Those are broken.
+like-go43	like	The top bar is weirdly like super thick.	The top bar is weirdly super thick.
+like-go44	like	The problem is like when the list is empty.	The problem is when the list is empty.
+like-go45	like	She says like a name, and it finds the card.	She says a name, and it finds the card.
+like-go46	like	The dog is called like Biscuit.	The dog is called Biscuit.
+like-go47	like	Where's like the export button?	Where's the export button?
+like-go48	like	It looks cheap and like really old.	It looks cheap and really old.
+like-go49	like	The header is too like bright.	The header is too bright.
+like-go50	like	Make it dark, and like, move the logo up.	Make it dark, and move the logo up.
+like-go51	like	The lid can be like, the lid can be flat.	The lid can be flat.
+like-go52	like	Leave a note, like, a short one.	Leave a note, a short one.
+like-stay01	like	I like the new menu.	=
+like-stay02	like	We really like short names.	=
+like-stay03	like	Do you like the green one?	=
+like-stay04	like	She doesn't like how it scrolls.	=
+like-stay05	like	I don't like change for no reason.	=
+like-stay06	like	They'd like to join.	=
+like-stay07	like	What would you like for lunch?	=
+like-stay08	like	She didn't like the color.	=
+like-stay09	like	Users like seeing their own photos.	=
+like-stay10	like	People like to skip the tour.	=
+like-stay11	like	The ones I like are gone.	=
+like-stay12	like	The songs you like keep playing.	=
+like-stay13	like	If you like keep the old one.	=
+like-stay14	like	If you like, we can wait.	=
+like-stay15	like	I tried it and like it more.	=
+like-stay16	like	You'd maybe like it better.	=
+like-stay17	like	I also like the footer.	=
+like-stay18	like	I like my coffee strong.	=
+like-stay19	like	Can you like my post?	=
+like-stay20	like	He might like it.	=
+like-stay21	like	Kids like big trucks.	=
+like-stay22	like	It looks like rain.	=
+like-stay23	like	It feels like the old site.	=
+like-stay24	like	It sounds like a plan.	=
+like-stay25	like	That seems like too much work.	=
+like-stay26	like	Nothing like the first draft.	=
+like-stay27	like	Fold it like that.	=
+like-stay28	like	It should work just like the web version.	=
+like-stay29	like	It's like a map of the project.	=
+like-stay30	like	It's like slowly walking uphill.	=
+like-stay31	like	He swims like a fish.	=
+like-stay32	like	Build it like a bridge.	=
+like-stay33	like	Treat this like garbage.	=
+like-stay34	like	Use these like coasters.	=
+like-stay35	like	It gets like an oven in here.	=
+like-stay36	like	The room we have like that one is taken.	=
+like-stay37	like	It works like magic.	=
+like-stay38	like	It runs like new.	=
+like-stay39	like	It's like new.	=
+like-stay40	like	They ate like there's no tomorrow.	=
+like-stay41	like	Make it like it was before.	=
+like-stay42	like	Set it back or like it was yesterday.	=
+like-stay43	like	Like a glove.	=
+like-stay44	like	Like I said, keep the tests.	=
+like-stay45	like	Like it matters.	=
+like-stay46	like	Like you asked, I moved the logo.	=
+like-stay47	like	And like you said, it's slow.	=
+like-stay48	like	Apps like Figma and Sketch are fine.	=
+like-stay49	like	Colors like red and blue pop.	=
+like-stay50	like	Do small jobs, like wash the dishes.	=
+like-stay51	like	Look for things to fix like typos.	=
+like-stay52	like	Some tools I work with like Figma have this.	=
+like-stay53	like	Add something like a banner.	=
+like-stay54	like	Pick a day like Monday.	=
+like-stay55	like	Anything like the old one works.	=
+like-stay56	like	It takes like 20 minutes.	=
+like-stay57	like	We waited for like an hour.	=
+like-stay58	like	I have like three left.	=
+like-stay59	like	There are like a hundred files.	=
+like-stay60	like	Come by at like noon.	=
+like-stay61	like	I've said it like a thousand times.	=
+like-stay62	like	She was like, hold on, that's wrong.	=
+like-stay63	like	And they're like, okay, sure.	=
+like-stay64	like	She was like I can't believe it.	=
+like-stay65	like	Add a like button to the card.	=
+like-stay66	like	The like count is wrong.	=
+like-stay67	like	Every like counts.	=
+like-stay68	like	She gave it a like, and then left.	=
+like-stay69	like	I need crayons, paper, and the like.	=
+like-stay70	like	We are of like mind.	=
+like-stay71	like	And like a fool I agreed.	=
+like-stay72	like	Then like a flash it was gone.	=
+like-stay73	like	We must like what we do.	=
+like-stay74	like	Combine like terms first.	=
+like-stay75	like	If you like maybe we can meet.	=
+like-stay76	like	The guy I like just left.	=
+like-stay77	like	It's more like broken than slow.	=
+like-stay78	like	He was dressed like a pirate.	=
+like-stay79	like	It's fast like the old one.	=
+like-stay80	like	I just like making things.	=
+like-stay81	like	The problem is like a knot.	=
+like-stay82	like	Leave it like is.	=
+like-stay83	like	A group is created like a limiter.	=
+like-stay84	like	Show the posts they like first.	=
+like-stay85	like	A user can like and share a post.	=
+like-stay86	like	She sings like an angel and dances like a robot.	=
+like-stay87	like	I love this like crazy.	=
+like-stay88	like	It's not like we have a choice.	=
+like-stay89	like	I want it to like the photo.	=
+like-stay90	like	Take the word like out of the title.	=
+like-stay91	like	People say like a lot.	=
+like-stay92	like	What is it like?	=
+like-stay93	like	What's the weather like, and is it cold?	=
+commas-go01	commas	The page was empty, um, I checked it twice.	The page was empty, I checked it twice.
+commas-go02	commas	The build is red, you know, we never fixed it.	The build is red, we never fixed it.
+commas-go03	commas	Paint the fence, you know, and call me.	Paint the fence, and call me.
+commas-go04	commas	After the lunch break, um, we want a dark theme.	After the lunch break, we want a dark theme.
+commas-go05	commas	Also, um, what about the footer?	Also, what about the footer?
+commas-go06	commas	The tests pass, um, the build is still red.	The tests pass, the build is still red.
+commas-go07	commas	It's in the, um, shared folder.	It's in the shared folder.
+commas-go08	commas	We should, you know, wait.	We should wait.
+commas-go09	commas	Can you, um, send it again?	Can you send it again?
+commas-go10	commas	I think, um, we should wait.	I think we should wait.
+commas-go11	commas	And, um, the menu is broken.	And the menu is broken.
+commas-go12	commas	Actually, um, you know, she wants a list.	Actually, she wants a list.
+commas-go13	commas	So, um, like, you know, we can wait.	So we can wait.
+commas-go14	commas	I opened the, uh, Lantern app and it froze.	I opened the Lantern app and it froze.
+commas-go15	commas	They wrote back saying, like, Hello, it works.	They wrote back saying, Hello, it works.
+commas-go16	commas	It broke, um, because the key expired.	It broke because the key expired.
+commas-go17	commas	What happens, um, when the list is empty?	What happens when the list is empty?
+commas-go18	commas	We need eggs, um, milk, and bread.	We need eggs, milk, and bread.
+commas-go19	commas	I talked to Dana, um, my neighbor, about it.	I talked to Dana, my neighbor, about it.
+commas-go20	commas	The part, um, that breaks is the hinge.	The part that breaks is the hinge.
+commas-go21	commas	I don't know, um, maybe we should wait.	I don't know, maybe we should wait.
+commas-go22	commas	Open the settings, um, page.	Open the settings page.
+commas-go23	commas	There were no gaps, like, good photos.	There were no gaps, good photos.
+commas-go24	commas	Bring some fruit, you know, things for lunch.	Bring some fruit, things for lunch.
+commas-go25	commas	We drove to, uh, Portland, you know, and slept.	We drove to Portland, and slept.
+commas-stay01	commas	Well, I tried.	=
+commas-stay02	commas	I checked it, and it works.	=
+commas-stay03	commas	If it fails, tell me.	=
+kind-of-go01	kind-of	I kind of want to move the logo.	I want to move the logo.
+kind-of-go02	kind-of	They just kind of left it outside.	They just left it outside.
+kind-of-go03	kind-of	We, sort of, need a plan.	We need a plan.
+kind-of-stay01	kind-of	He's kind of slow today.	=
+kind-of-stay02	kind-of	The bread is kind of hard.	=
+kind-of-stay03	kind-of	I kind of agree with her.	=
+kind-of-stay04	kind-of	They sort of understand it.	=
+kind-of-stay05	kind-of	The soup is kind of like yours.	=
+kind-of-stay06	kind-of	What kind of file is it?	=
+kind-of-stay07	kind-of	The food was sort of bland.	=
+kind-of-stay08	kind-of	I kind of like it.	=
+doubles-go01	doubles	I, I want the other one.	I want the other one.
+doubles-go02	doubles	Open the, the drawer.	Open the drawer.
+doubles-go03	doubles	We need to, to wait.	We need to wait.
+doubles-go04	doubles	It's, it's done.	It's done.
+doubles-go05	doubles	And, and then we left.	And then we left.
+doubles-go06	doubles	I, I'm not sure.	I'm not sure.
+doubles-go07	doubles	So we, we're done here.	So we're done here.
+doubles-go08	doubles	I want to, I want to add a filter.	I want to add a filter.
+doubles-go09	doubles	Could she, could she check the log?	Could she check the log?
+doubles-go10	doubles	What if we, what if we moved it?	What if we moved it?
+doubles-go11	doubles	When they, when they've left, call me.	When they've left, call me.
+doubles-go12	doubles	I don't, I don't know why.	I don't know why.
+doubles-go13	doubles	I'm not sure if the, I'm not sure if we need it.	I'm not sure if we need it.
+doubles-go14	doubles	We need the key, we need the key to log in.	We need the key to log in.
+doubles-go15	doubles	I lost the card, the card for the gate.	I lost the card for the gate.
+doubles-go16	doubles	We moved to lantern Lantern last week.	We moved to Lantern last week.
+doubles-go17	doubles	The, um, the list is long.	The list is long.
+doubles-go18	doubles	Was there, was there any milk?	Was there any milk?
+doubles-stay01	doubles	He has a big big dog.	=
+doubles-stay02	doubles	If you have it, it helps.	=
+doubles-stay03	doubles	Step by step by step.	=
+doubles-stay04	doubles	We sat there, there was no one.	=
+doubles-stay05	doubles	I told you, you're right.	=
+doubles-stay06	doubles	No, no, no, leave it.	=
+doubles-stay07	doubles	Test test test.	=
+doubles-stay08	doubles	This is just a test test test for the mic.	=
+doubles-stay09	doubles	It's very very slow.	=
+doubles-stay10	doubles	Again and again and again it failed.	=
+doubles-stay11	doubles	It goes on and on and on.	=
+doubles-stay12	doubles	She wants red and red and red.	=
+doubles-stay13	doubles	When you open it, it crashes.	=
+doubles-stay14	doubles	I told you, you can wait.	=
+doubles-stay15	doubles	If you do, you don't need a key.	=
+doubles-stay16	doubles	If you want to, you can leave.	=
+doubles-stay17	doubles	If it can, it will.	=
+doubles-stay18	doubles	Do push the tag, don't push the branch.	=
+doubles-stay19	doubles	I want this, I don't want that.	=
+doubles-stay20	doubles	We can ship it, we can't sell it.	=
+doubles-stay21	doubles	Should we, we could just wait.	=
+doubles-stay22	doubles	Why can't I, do I need a key?	=
+doubles-stay23	doubles	Yes it is, it just needs a push.	=
+doubles-stay24	doubles	I want to, I just can't.	=
+doubles-stay25	doubles	I want, I need to go.	=
+doubles-stay26	doubles	Whatever you do, do it soon.	=
+doubles-stay27	doubles	So do I, I think.	=
+doubles-stay28	doubles	Check the logs, the logs will show it.	=
+doubles-stay29	doubles	The doctor said she is, she says she isn't.	=
+doubles-stay30	doubles	If this is it, this is great.	=
+doubles-stay31	doubles	Run the test, run the test again.	=
+doubles-stay32	doubles	It's her, her brother called.	=
+prices-go01	prices	It costs $14 50 cents.	It costs $14.50.
+prices-go02	prices	It costs $14 and 50 cents.	It costs $14.50.
+prices-go03	prices	It costs fourteen dollars fifty cents.	It costs $14.50.
+prices-go04	prices	It costs $1,200 5 cents.	It costs $1,200.05.
+prices-go05	prices	The new one is ten x faster.	The new one is 10x faster.
+prices-go06	prices	We want a 10 x improvement.	We want a 10x improvement.
+prices-go07	prices	She has two K followers.	She has 2K followers.
+prices-go08	prices	Record it in four K resolution.	Record it in 4K resolution.
+prices-go09	prices	We used $50 K dollars.	We used $50K dollars.
+prices-stay01	prices	It was 50 cents.	=
+prices-stay02	prices	The small one is $14 50 cents less than that.	=
+prices-stay03	prices	Solve two x plus three.	=
+prices-stay04	prices	Print two x values.	=
+prices-stay05	prices	Sit in row two K.	=
+prices-stay06	prices	The $14 one is fine.	=
+prices-stay07	prices	We made two passes.	=
+names-go01	names	I opened it in clawed code.	I opened it in Claude Code.
+names-go02	names	Start a session in cloud code and wait.	Start a session in Claude Code and wait.
+names-go03	names	Send the event to post hog.	Send the event to PostHog.
+names-go04	names	Push it to git hub.	Push it to GitHub.
+names-go05	names	Ask chat GPT about it.	Ask ChatGPT about it.
+names-go06	names	The app is in type script.	The app is in TypeScript.
+names-stay01	names	The cloud code runs on our server.	=
+names-stay02	names	Type script names into the box.	=
+names-stay03	names	Post hoc checks are fine.	=
+names-stay04	names	The cat clawed the sofa.	=
+names-stay05	names	Store the photos in the cloud.	=
+names-stay06	names	Get hub caps for the car.	=

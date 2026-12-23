@@ -1,6 +1,14 @@
 use inflect_core::Result;
 use std::ops::Range;
 
+mod commas;
+mod like;
+mod repeats;
+
+use commas::{is_auxiliary, settle_commas};
+use like::is_filler_like;
+use repeats::remove_stutters_and_repeats;
+
 pub fn remove_fillers(text: &str) -> Result<String> {
     if text.trim().is_empty() {
         return Ok(String::new());
@@ -19,9 +27,11 @@ pub fn remove_fillers(text: &str) -> Result<String> {
 
     remove_filler_phrases_and_like(&mut tokens, &lower_arena);
     compact(&mut tokens);
+    settle_commas(&mut tokens, &lower_arena);
 
     remove_stutters_and_repeats(&mut tokens, &lower_arena);
     compact(&mut tokens);
+    settle_commas(&mut tokens, &lower_arena);
 
     remove_false_starts(&mut tokens, &lower_arena);
     compact(&mut tokens);
@@ -40,6 +50,10 @@ struct Token<'a> {
     protected: bool,
     removed: bool,
     had_hesitation_after: bool,
+    /// The speaker paused after the filler that was cut here.
+    paused_after_cut: bool,
+    /// The last word of a phrase said more than once.
+    repeated: bool,
     transfer_cap: bool,
 }
 
@@ -55,6 +69,11 @@ impl<'a> Token<'a> {
 
     fn ends_comma(&self) -> bool {
         self.extra_terminal.is_none() && self.trailing.ends_with(',')
+    }
+
+    /// A pause follows: a comma, or the comma of a filler that was cut.
+    fn pauses(&self) -> bool {
+        self.ends_comma() || (self.paused_after_cut && !self.ends_sentence())
     }
 
     fn has_newline_before(&self) -> bool {
@@ -200,6 +219,8 @@ fn tokenize(text: &str) -> (Vec<Token<'_>>, String) {
             protected,
             removed: false,
             had_hesitation_after: false,
+            paused_after_cut: false,
+            repeated: false,
             transfer_cap: false,
         });
     }
@@ -212,7 +233,7 @@ fn mark_removed<'a>(tokens: &mut [Token<'a>], start: usize, end: usize) {
     let starts_boundary = is_sentence_start(tokens, start);
     let had_newline = tokens[start].has_newline_before();
     let saved_gap = tokens[start].gap_before;
-    let end_comma = tokens[end - 1].ends_comma();
+    let end_comma = tokens[end - 1].pauses();
     let end_terminal = tokens[end - 1].terminal_punct();
 
     let prev_idx = (0..start).rev().find(|&k| !tokens[k].removed);
@@ -224,7 +245,8 @@ fn mark_removed<'a>(tokens: &mut [Token<'a>], start: usize, end: usize) {
 
     if let Some(p) = prev_idx {
         tokens[p].had_hesitation_after = true;
-        if tokens[p].ends_comma() && (end_comma || end_terminal.is_some() || next_idx.is_none()) {
+        tokens[p].paused_after_cut |= end_comma;
+        if tokens[p].ends_comma() && (end_terminal.is_some() || next_idx.is_none()) {
             tokens[p].strip_trailing_comma();
         }
         if let Some(term) = end_terminal
@@ -653,7 +675,15 @@ fn remove_filler_phrases_and_like(tokens: &mut [Token<'_>], arena: &str) {
         }
 
         if tokens[i].lower_str(arena) == "like" && is_filler_like(tokens, i, arena) {
+            let before = prev_active(tokens, i);
+            let paused = before.is_some_and(|p| tokens[p].paused_after_cut);
             mark_removed(tokens, i, i + 1);
+            // The pause inside "like, like" is no pause before what follows.
+            if let Some(p) = before
+                && next_active(tokens, i).is_some_and(|n| tokens[n].lower_str(arena) == "like")
+            {
+                tokens[p].paused_after_cut = paused;
+            }
             i += 1;
             continue;
         }
@@ -678,12 +708,12 @@ fn is_filler_you_know(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
     let prev = prev_active(tokens, i);
     let next = next_active(tokens, i + 1);
 
-    let prev_comma = prev.is_some_and(|p| tokens[p].ends_comma());
-    let second_comma = second.ends_comma();
+    let prev_comma = prev.is_some_and(|p| tokens[p].pauses());
+    let second_comma = second.pauses();
     if prev_comma && (second_comma || second.ends_sentence() || next.is_none()) {
         return true;
     }
-    if is_sentence_start(tokens, i) && second_comma {
+    if second_comma && (is_sentence_start(tokens, i) || follows_a_joiner(tokens, i, arena)) {
         return true;
     }
 
@@ -744,12 +774,12 @@ fn is_filler_i_mean(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
         return false;
     }
 
-    let prev_comma = prev.is_some_and(|p| tokens[p].ends_comma());
-    if prev_comma && second.ends_comma() {
+    let prev_comma = prev.is_some_and(|p| tokens[p].pauses());
+    if second.pauses() && (prev_comma || follows_a_joiner(tokens, i, arena)) {
         return true;
     }
     if is_sentence_start(tokens, i) {
-        if second.ends_comma() {
+        if second.pauses() {
             return true;
         }
         if let Some(n) = next
@@ -761,194 +791,44 @@ fn is_filler_i_mean(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
     false
 }
 
+/// "And you know, it works": the filler comes right after the word that joins the clauses.
+fn follows_a_joiner(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
+    prev_active(tokens, i).is_some_and(|p| {
+        !tokens[p].ends_sentence()
+            && matches!(
+                tokens[p].lower_str(arena),
+                "and" | "but" | "because" | "well" | "yeah"
+            )
+    })
+}
+
+/// "Kind of" goes between two pauses and before a plain action ("I kind of want to"). Before an
+/// adjective or a verb of judgement ("he's kind of slow", "I kind of agree") it is a hedge the
+/// speaker means, and so is one before a word these lists do not know.
 fn is_filler_sort_or_kind_of(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
     let second = &tokens[i + 1];
-    let prev = prev_active(tokens, i);
-    let next = next_active(tokens, i + 1);
-
-    let Some(n) = next else {
+    let Some(n) = next_active(tokens, i + 1) else {
         return false;
     };
     if second.ends_sentence() || tokens[n].has_newline_before() {
         return false;
     }
-
-    if let Some(p) = prev
-        && !tokens[p].ends_sentence()
-        && !tokens[p].ends_comma()
-        && KIND_OF_TAXONOMIC_PREV.contains(&tokens[p].lower_str(arena))
-    {
+    let prev = prev_active(tokens, i).filter(|&p| !tokens[p].ends_sentence());
+    if prev.is_some_and(|p| {
+        !tokens[p].pauses() && KIND_OF_TAXONOMIC_PREV.contains(&tokens[p].lower_str(arena))
+    }) {
         return false;
     }
-
-    let prev_comma = prev.is_some_and(|p| tokens[p].ends_comma());
-    if prev_comma && second.ends_comma() {
-        return true;
+    if second.pauses() {
+        return prev.is_some_and(|p| tokens[p].pauses());
     }
-    if tokens[n].lower_str(arena) == "like" {
-        return true;
-    }
-
-    if let Some(p) = prev
-        && !tokens[p].ends_sentence()
-        && KIND_OF_FILLER_PREV.contains(&tokens[p].lower_str(arena))
-    {
-        return true;
-    }
-    false
-}
-
-fn is_filler_like(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
-    let tok = &tokens[i];
-    let prev = prev_active(tokens, i);
-    let next = next_active(tokens, i);
-
-    let Some(n) = next else {
-        return false;
-    };
-    if tok.ends_sentence() || tokens[n].has_newline_before() || is_mentioned_like(tokens, i, arena)
-    {
-        return false;
-    }
-
-    let prev_comma = prev.is_some_and(|p| tokens[p].ends_comma());
-    if prev_comma && tok.ends_comma() {
-        return true;
-    }
-
-    if is_sentence_start(tokens, i) && tok.ends_comma() {
-        return true;
-    }
-
-    let Some(p) = prev.filter(|&p| !tokens[p].ends_sentence()) else {
-        return false;
-    };
-    let p_word = tokens[p].lower_str(arena);
-    let n_word = tokens[n].lower_str(arena);
-    let after_next = next_active(tokens, n)
-        .filter(|&a| {
-            !tokens[n].ends_sentence() && !tokens[n].ends_comma() && !tokens[a].has_newline_before()
-        })
-        .map(|a| tokens[a].lower_str(arena));
-
-    // "So like I said" and "and like we did last time" compare: "like" means "as".
-    let as_someone_did = after_next.is_some_and(|word| REPORTED_AFTER_LIKE.contains(&word));
-    if matches!(p_word, "so" | "well" | "and" | "but" | "or")
-        && (CLAUSE_STARTERS.contains(&n_word) || IMPERATIVE_STARTERS.contains(&n_word))
-    {
-        // "But like this page, it scrolls" compares; "but like this is broken" does not.
-        let points = matches!(n_word, "this" | "that") && !after_next.is_some_and(is_finite_verb);
-        return !as_someone_did && !points;
-    }
-
-    // "We just like really simple tools" holds the verb.
-    let just_like_it = p_word == "just"
-        && prev_active(tokens, p).is_some_and(|s| SUBJECTS.contains(&tokens[s].lower_str(arena)));
-    if INTENSIFIERS.contains(&n_word)
-        && LIKE_BEFORE_DEGREE.contains(&p_word)
-        && !just_like_it
-        && !(n_word == "so" && matches!(after_next, Some("many" | "much" | "what")))
-        && !(n_word == "way" && matches!(after_next, Some("back" | "the" | "they" | "we" | "you")))
-    {
-        return true;
-    }
-
-    // "Can like posts", "will like seeing it" and "can like photo albums" hold the verb: a verb
-    // of its own must follow. Nobody "must like" a thing, so there only a plural speaks for it.
-    match p_word {
-        "can" | "will" => {
-            is_like_no_grammar_allows(tokens, p, n, after_next, arena)
-                || (!n_word.ends_with("ing")
-                    && !LIKE_OBJECT_FOLLOWERS.contains(&n_word)
-                    && after_next.is_some_and(|word| LIKE_OBJECT_FOLLOWERS.contains(&word)))
-        }
-        "should" | "must" => {
-            !LIKE_OBJECT_FOLLOWERS.contains(&n_word)
-                && !n_word.ends_with("ing")
-                && (!n_word.ends_with('s') || n_word.ends_with("ss"))
-        }
-        _ => is_like_no_grammar_allows(tokens, p, n, after_next, arena),
-    }
-}
-
-/// "Like" between two words that neither the verb, a comparison nor an example can join:
-/// "gonna like have", "as like the", "that's like could be", "takes like forever". Each shape names
-/// the word before and the word after, so a "like" it does not know stays.
-fn is_like_no_grammar_allows(
-    tokens: &[Token<'_>],
-    p: usize,
-    n: usize,
-    after_next: Option<&str>,
-    arena: &str,
-) -> bool {
-    let prev = tokens[p].lower_str(arena);
     let next = tokens[n].lower_str(arena);
-    if tokens[n].starts_uppercase() && !is_pronoun_i(next) {
-        return false;
+    let prev = prev.map_or("", |p| tokens[p].lower_str(arena));
+    if prev == "just" {
+        return next != "like";
     }
-    let before_prev = prev_active(tokens, p)
-        .filter(|&b| !tokens[b].ends_sentence() && !tokens[b].ends_comma())
-        .map(|b| tokens[b].lower_str(arena));
-    let opens_a_clause = matches!(
-        before_prev,
-        None | Some("and" | "but" | "so" | "because" | "then")
-    );
-    let after_a_subject = after_next.is_some_and(|word| SUBJECTS.contains(&word));
-    match prev {
-        "gonna" | "wanna" | "gotta" | "to" | "just" | "could" | "might" | "may" | "can"
-        | "will" => {
-            // "Gonna like basically have it run": the verb may follow a word of manner.
-            if INTENSIFIERS.contains(&next) || matches!(next, "just" | "maybe" | "honestly") {
-                next_active(tokens, n).is_some_and(|verb| {
-                    let object = next_active(tokens, verb).map(|o| tokens[o].lower_str(arena));
-                    after_next.is_some() && opens_with_a_verb(tokens[verb].lower_str(arena), object)
-                })
-            } else {
-                opens_with_a_verb(next, after_next)
-            }
-        }
-        "as" => LIKE_AFTER_AS.contains(&next),
-        "that's" | "it's" | "that" | "which" if MODALS.contains(&next) => !after_a_subject,
-        "it" | "he" | "she" | "they" | "we" | "i" | "you" | "this"
-            if opens_a_clause && MODALS.contains(&next) =>
-        {
-            !after_a_subject
-        }
-        "it" | "he" | "she" | "this" => {
-            opens_a_clause
-                && matches!(
-                    next,
-                    "just" | "never" | "always" | "keeps" | "gets" | "takes" | "says" | "goes"
-                )
-        }
-        "takes" | "take" | "took" | "taking" => matches!(next, "forever" | "ages"),
-        "there's" => matches!(next, "a" | "an" | "some" | "no"),
-        "there" => {
-            matches!(before_prev, Some("is" | "was" | "are" | "were"))
-                && matches!(next, "a" | "an" | "some" | "any")
-        }
-        "with" | "of" | "has" | "have" | "had" | "need" | "needs" | "got" | "getting" => {
-            matches!(next, "a" | "an")
-        }
-        "because" | "then" | "if" | "when" | "until" | "since" => {
-            SUBJECTS.contains(&next)
-                && !after_next.is_some_and(|word| {
-                    REPORTED_AFTER_LIKE.contains(&word) || matches!(word, "was" | "were")
-                })
-        }
-        "i'm" | "we're" | "they're" | "you're" => {
-            matches!(next, "trying" | "gonna" | "still" | "already" | "almost")
-        }
-        _ => false,
-    }
-}
-
-fn is_finite_verb(word: &str) -> bool {
-    MODALS.contains(&word)
-        || matches!(
-            word,
-            "is" | "isn't" | "was" | "wasn't" | "has" | "needs" | "works" | "looks" | "breaks"
-        )
+    KIND_OF_ACTIONS.contains(&next)
+        && (KIND_OF_FILLER_PREV.contains(&prev) || matches!(prev, "to" | "can" | "could" | "gonna"))
 }
 
 /// `word` is a verb in its plain form. One that is also a noun or an adjective ("push",
@@ -975,119 +855,6 @@ pub(crate) fn opens_with_a_verb(word: &str, after: Option<&str>) -> bool {
                             | "on"
                     )
             }))
-}
-
-fn remove_stutters_and_repeats(tokens: &mut [Token<'_>], arena: &str) {
-    let len = tokens.len();
-    let mut i = 0;
-
-    while i < len {
-        if tokens[i].removed || tokens[i].protected {
-            i += 1;
-            continue;
-        }
-
-        let cur_lower = tokens[i].lower_str(arena);
-        if let Some(stem) = cur_lower.strip_suffix('-')
-            && !stem.is_empty()
-            && stem.bytes().all(|b| b.is_ascii_alphabetic())
-            && tokens[i].trailing.is_empty()
-            && i + 1 < len
-            && !tokens[i + 1].protected
-            && !tokens[i + 1].has_newline_before()
-            && tokens[i + 1].lower_str(arena).starts_with(stem)
-            && tokens[i + 1].lower_str(arena).len() > stem.len()
-        {
-            let was_cap = tokens[i].starts_uppercase();
-            tokens[i].removed = true;
-            if was_cap {
-                tokens[i + 1].transfer_cap = true;
-            }
-            i += 1;
-            continue;
-        }
-
-        let cur_base = stutter_base_lower(cur_lower, tokens[i].trailing);
-        if !cur_base.is_empty()
-            && (is_stutter_trailing_sep(tokens[i].trailing) || cur_lower.ends_with('-'))
-        {
-            let mut last = i;
-            let mut copies = 1usize;
-            let mut has_comma = false;
-            let mut has_dash = false;
-            while last + 1 < len {
-                let cur = &tokens[last];
-                let cur_step_lower = cur.lower_str(arena);
-                let has_attached_dash = cur.trailing.is_empty() && cur_step_lower.ends_with('-');
-                if cur.ends_sentence()
-                    || !(is_stutter_trailing_sep(cur.trailing) || has_attached_dash)
-                {
-                    break;
-                }
-                let standalone_dash = cur.trailing.is_empty()
-                    && !has_attached_dash
-                    && last + 2 < len
-                    && is_dash_separator_token(&tokens[last + 1]);
-                let next_idx = if standalone_dash { last + 2 } else { last + 1 };
-                let next = &tokens[next_idx];
-                let next_base = stutter_base_lower(next.lower_str(arena), next.trailing);
-                if next.removed
-                    || next.protected
-                    || next.has_newline_before()
-                    || !next.leading.is_empty()
-                    || next_base != cur_base
-                {
-                    break;
-                }
-                if cur.ends_comma() {
-                    has_comma = true;
-                }
-                if has_attached_dash || standalone_dash || matches!(cur.trailing, "—" | "–") {
-                    has_dash = true;
-                }
-                last = next_idx;
-                copies += 1;
-            }
-            if copies >= 2
-                && !should_keep_single_repeat(
-                    tokens, i, last, copies, has_comma, has_dash, cur_base, arena,
-                )
-            {
-                if let Some(stripped) = tokens[i].word.strip_suffix('-') {
-                    tokens[i].word = stripped;
-                }
-                tokens[i].trailing = tokens[last].trailing;
-                tokens[i].extra_terminal = tokens[last].extra_terminal;
-                for tok in &mut tokens[i + 1..=last] {
-                    tok.removed = true;
-                }
-                i = last + 1;
-                continue;
-            }
-        }
-
-        let mut matched_phrase = false;
-        for span in [3usize, 2] {
-            if let Some(run_end) = phrase_repeat_end(tokens, i, span, arena) {
-                if let Some(stripped) = tokens[i + span - 1].word.strip_suffix('-') {
-                    tokens[i + span - 1].word = stripped;
-                }
-                tokens[i + span - 1].trailing = tokens[run_end - 1].trailing;
-                tokens[i + span - 1].extra_terminal = tokens[run_end - 1].extra_terminal;
-                for tok in &mut tokens[i + span..run_end] {
-                    tok.removed = true;
-                }
-                i = run_end;
-                matched_phrase = true;
-                break;
-            }
-        }
-        if matched_phrase {
-            continue;
-        }
-
-        i += 1;
-    }
 }
 
 fn is_pronoun_i(lower: &str) -> bool {
@@ -1134,104 +901,6 @@ fn is_proper_name_repeat(tokens: &[Token<'_>], i: usize, j: usize, base: &str) -
         return false;
     }
     !is_sentence_start(tokens, i) || !is_function_stutter_word(base)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn should_keep_single_repeat(
-    tokens: &[Token<'_>],
-    start: usize,
-    last: usize,
-    copies: usize,
-    has_comma: bool,
-    has_dash: bool,
-    w: &str,
-    arena: &str,
-) -> bool {
-    if w.is_empty() || tokens[start].is_numeric() {
-        return true;
-    }
-    if NUMBER_WORDS.binary_search(&w).is_ok() {
-        return true;
-    }
-    if w == "that" {
-        let next_w = next_active(tokens, last)
-            .filter(|_| !tokens[last].ends_sentence())
-            .map(|n| tokens[n].lower_str(arena));
-        let clearly_stutter =
-            has_dash || next_w.is_some_and(|nw| THAT_STUTTER_FOLLOWERS.binary_search(&nw).is_ok());
-        return !clearly_stutter;
-    } else if w == "so" {
-        let next_w = next_active(tokens, last)
-            .filter(|_| !tokens[last].ends_sentence())
-            .map(|n| tokens[n].lower_str(arena));
-        let clearly_opener_stutter = is_sentence_start(tokens, start)
-            && next_w.is_some_and(|nw| SO_OPENER_FOLLOWERS.binary_search(&nw).is_ok());
-        return !clearly_opener_stutter;
-    } else if KEEP_DOUBLES.binary_search(&w).is_ok() {
-        return true;
-    }
-    if is_proper_name_repeat(tokens, start, last, w) {
-        return true;
-    }
-
-    // Single letters being listed or spelled ("A, A, B", "X, X, Y", "H, I, I, J").
-    if is_single_ascii_letter(w) {
-        let prev_is_letter = prev_active(tokens, start)
-            .is_some_and(|p| !tokens[p].ends_sentence() && is_single_ascii_letter(tokens[p].word));
-        let next_is_letter = next_active(tokens, last).is_some_and(|n| {
-            !tokens[last].ends_sentence() && is_single_ascii_letter(tokens[n].word)
-        });
-        if prev_is_letter || next_is_letter {
-            return true;
-        }
-        if w != "i" && tokens[start].starts_uppercase() && tokens[last].starts_uppercase() {
-            return true;
-        }
-    }
-
-    // Grammatical double "is" ("What it is is a caching bug", "The thing is, is that...").
-    if w == "is" && has_double_is_opener(tokens, start, arena) {
-        return true;
-    }
-
-    // Idiomatic three-part countdown ("It's going, going, gone.").
-    if w == "going"
-        && next_active(tokens, last)
-            .filter(|_| !tokens[last].ends_sentence())
-            .is_some_and(|n| tokens[n].lower_str(arena) == "gone")
-    {
-        return true;
-    }
-
-    // Content words (not function words) are kept when standalone, sentence-final, or introduced
-    // as a mentioned/code word ("Banana banana", "The code word is banana banana.").
-    // When comma-joined, only collapse a content word in a clear mid-clause verb/adverb slot
-    // (never at sentence start, never 3+ emphatic copies, and never when the first copy could be
-    // the head of a noun phrase after a determiner, possessive, or adjective).
-    if !is_function_stutter_word(w) {
-        let prev = prev_active(tokens, start);
-        let next = next_active(tokens, last);
-        if prev.is_none() && next.is_none() {
-            return true;
-        }
-        if next.is_none() || tokens[last].ends_sentence() {
-            return true;
-        }
-        if has_repeat_mention_introducer(tokens, start, arena) {
-            return true;
-        }
-        if has_comma
-            && (is_sentence_start(tokens, start)
-                || copies >= 3
-                || has_subordinate_or_relative_opener(tokens, start, arena)
-                || !has_safe_clause_opener_for_comma_content(tokens, start, arena)
-                || !has_safe_verb_slot_prev(tokens, start, arena))
-        {
-            return true;
-        }
-    }
-
-    false
 }
 
 fn has_safe_clause_opener_for_comma_content(
@@ -1403,179 +1072,6 @@ fn has_repeat_mention_introducer(tokens: &[Token<'_>], start: usize, arena: &str
     false
 }
 
-fn phrase_repeat_end(
-    tokens: &[Token<'_>],
-    start: usize,
-    span: usize,
-    arena: &str,
-) -> Option<usize> {
-    let len = tokens.len();
-    if start + span * 2 > len {
-        return None;
-    }
-
-    let mut all_keep_or_num = true;
-    let mut all_function = true;
-    let mut first_lower = "";
-    let mut last_lower = "";
-    for k in 0..span {
-        let a = &tokens[start + k];
-        if a.removed || a.protected || a.is_numeric() || a.word.is_empty() {
-            return None;
-        }
-        let a_lower = if k + 1 == span {
-            stutter_base_lower(a.lower_str(arena), a.trailing)
-        } else {
-            a.lower_str(arena)
-        };
-        if a_lower.is_empty() {
-            return None;
-        }
-        if k == 0 {
-            first_lower = a_lower;
-        }
-        if k + 1 == span {
-            last_lower = a_lower;
-        }
-        if k > 0 && a.starts_uppercase() && !is_pronoun_i(a_lower) {
-            return None;
-        }
-        if k + 1 < span
-            && (a.ends_sentence()
-                || a.ends_comma()
-                || tokens[start + k + 1].has_newline_before()
-                || !tokens[start + k + 1].leading.is_empty())
-        {
-            return None;
-        }
-        if KEEP_DOUBLES.binary_search(&a_lower).is_err()
-            && NUMBER_WORDS.binary_search(&a_lower).is_err()
-        {
-            all_keep_or_num = false;
-        }
-        if !is_function_stutter_word(a_lower) {
-            all_function = false;
-        }
-    }
-    if all_keep_or_num {
-        return None;
-    }
-
-    // Only collapse a repeated 2- or 3-word phrase when its form cannot be a comma-spliced noun
-    // phrase ("Check the logs, the logs will tell you."), an emphatic clause ("I love you, I love
-    // you, I love you."), or coordinated emphasis ("She waited, and waited, and waited.").
-    let is_incomplete_tail = INCOMPLETE_PHRASE_TAILS.binary_search(&last_lower).is_ok();
-    let is_let_opener = span == 2
-        && first_lower == "let"
-        && matches!(last_lower, "me" | "us" | "him" | "her" | "them");
-    let is_epistemic_opener = span == 2
-        && matches!(first_lower, "i" | "we" | "you" | "he" | "she" | "they")
-        && matches!(last_lower, "think" | "guess" | "suppose" | "mean");
-    let is_coord_emphatic = matches!(first_lower, "and" | "or") && !is_incomplete_tail;
-    if is_coord_emphatic {
-        return None;
-    }
-    if !(all_function || is_incomplete_tail || is_let_opener || is_epistemic_opener) {
-        return None;
-    }
-    // Keep sentence-final or standalone complete phrases like "I love you, I love you." or
-    // "I think, I think."
-    let safe_clause_opener = all_function || is_incomplete_tail || is_let_opener;
-
-    let mut copies = 1usize;
-    let mut run_end = start + span;
-    while run_end < len {
-        let boundary = &tokens[run_end - 1];
-        let boundary_has_dash =
-            boundary.trailing.is_empty() && boundary.lower_str(arena).ends_with('-');
-        if boundary.ends_sentence()
-            || !(is_stutter_trailing_sep(boundary.trailing) || boundary_has_dash)
-        {
-            break;
-        }
-        let next_start = if boundary.trailing.is_empty()
-            && !boundary_has_dash
-            && run_end + span < len
-            && is_dash_separator_token(&tokens[run_end])
-        {
-            run_end + 1
-        } else {
-            run_end
-        };
-        if next_start + span > len {
-            break;
-        }
-        if tokens[next_start].has_newline_before() || !tokens[next_start].leading.is_empty() {
-            break;
-        }
-
-        let mut matches = true;
-        for k in 0..span {
-            let a = &tokens[start + k];
-            let b = &tokens[next_start + k];
-            if b.removed || b.protected || b.is_numeric() {
-                matches = false;
-                break;
-            }
-            let a_lower = if k + 1 == span {
-                stutter_base_lower(a.lower_str(arena), a.trailing)
-            } else {
-                a.lower_str(arena)
-            };
-            let b_lower = if k + 1 == span {
-                stutter_base_lower(b.lower_str(arena), b.trailing)
-            } else {
-                b.lower_str(arena)
-            };
-            if a_lower != b_lower {
-                matches = false;
-                break;
-            }
-            if k == 0 && is_proper_name_repeat(tokens, start, next_start, a_lower) {
-                matches = false;
-                break;
-            }
-            if k + 1 < span
-                && (b.ends_sentence()
-                    || b.ends_comma()
-                    || tokens[next_start + k + 1].has_newline_before()
-                    || !tokens[next_start + k + 1].leading.is_empty())
-            {
-                matches = false;
-                break;
-            }
-        }
-        if !matches {
-            break;
-        }
-        copies += 1;
-        run_end = next_start + span;
-    }
-
-    if copies < 2 {
-        return None;
-    }
-    // A repeated short phrase at the start of a sentence followed by a comma is emphasis
-    // ("Come on, come on, we're late.", "Hold on, hold on, let me check.").
-    if is_sentence_start(tokens, start) && tokens[run_end - 1].ends_comma() {
-        return None;
-    }
-    if span == 2
-        && matches!(
-            (first_lower, last_lower),
-            ("come", "on") | ("hold", "on") | ("go", "on") | ("hang", "on") | ("come", "in")
-        )
-    {
-        return None;
-    }
-    if !safe_clause_opener
-        && (next_active(tokens, run_end - 1).is_none() || tokens[run_end - 1].ends_sentence())
-    {
-        return None;
-    }
-    Some(run_end)
-}
-
 fn remove_false_starts(tokens: &mut [Token<'_>], arena: &str) {
     let len = tokens.len();
     let mut i = 0;
@@ -1609,26 +1105,38 @@ fn remove_false_starts(tokens: &mut [Token<'_>], arena: &str) {
                 continue;
             }
 
-            let had_break = tokens[j - 1].had_hesitation_after
+            let hesitated = tokens[j - 1].had_hesitation_after;
+            let had_break = hesitated
                 || tokens[j - 1].ends_comma()
                 || tokens[j - 1].trailing.contains('—')
                 || tokens[j - 1].trailing.contains('-');
+            let second = tokens[i + 1].lower_str(arena);
+            let retry = tokens.get(j + 1).map_or("", |t| t.lower_str(arena));
 
             let aborted_shape = match span {
                 1 => is_subject_contraction(tokens[i].lower_str(arena)) && had_break,
+                // "It is, it just needs a push" answers, so a comma alone is no sign.
                 2 => {
-                    let second = tokens[i + 1].lower_str(arena);
                     DANGLING_AUX.contains(&second)
-                        || (had_break && matches!(second, "think" | "know" | "want" | "need"))
+                        && !tokens[i].pauses()
+                        && (hesitated || !had_break)
                 }
                 3 => {
                     matches!(
-                        tokens[i + 1].lower_str(arena),
+                        second,
                         "want" | "need" | "have" | "had" | "used" | "going" | "try" | "trying"
                     ) && tokens[i + 2].lower_str(arena) == "to"
+                        && RETRIES.contains(&retry)
                 }
                 _ => false,
             };
+            // "If you do, you don't need it" and "can I, do I": two clauses, not one said again.
+            let aborted_shape = aborted_shape
+                && !is_negated(retry)
+                && !has_subordinate_or_relative_opener(tokens, i, arena)
+                && !prev_active(tokens, i).is_some_and(|p| {
+                    !tokens[p].ends_sentence() && is_auxiliary(tokens[p].lower_str(arena))
+                });
 
             if aborted_shape {
                 let was_cap = tokens[i].starts_uppercase();
@@ -1653,6 +1161,10 @@ fn remove_false_starts(tokens: &mut [Token<'_>], arena: &str) {
             i += 1;
         }
     }
+}
+
+fn is_negated(word: &str) -> bool {
+    word.ends_with("n't") || matches!(word, "not" | "never" | "cannot" | "no")
 }
 
 fn subject_root(lower: &str) -> Option<&'static str> {
@@ -1888,6 +1400,41 @@ const KIND_OF_FILLER_PREV: &[&str] = &[
     "you're",
 ];
 
+/// Actions a speaker does not mean to soften with "kind of".
+const KIND_OF_ACTIONS: &[&str] = &[
+    "did",
+    "do",
+    "get",
+    "go",
+    "going",
+    "gonna",
+    "got",
+    "had",
+    "have",
+    "hoping",
+    "just",
+    "made",
+    "make",
+    "move",
+    "moved",
+    "need",
+    "needed",
+    "realized",
+    "said",
+    "saying",
+    "start",
+    "started",
+    "stop",
+    "thinking",
+    "took",
+    "trying",
+    "wanna",
+    "want",
+    "wanted",
+    "went",
+    "wondering",
+];
+
 const INTENSIFIERS: &[&str] = &[
     "actually",
     "basically",
@@ -1907,14 +1454,6 @@ const INTENSIFIERS: &[&str] = &[
 const LIKE_OBJECT_FOLLOWERS: &[&str] = &[
     "a", "an", "her", "him", "his", "it", "me", "my", "our", "that", "the", "their", "them",
     "these", "this", "those", "to", "us", "your",
-];
-
-/// Words before "like" and a word of degree ("is like really slow"). "Looks" and "feels" are left
-/// out: "it looks like really old code" compares.
-const LIKE_BEFORE_DEGREE: &[&str] = &[
-    "should", "can", "could", "will", "won't", "can't", "must", "was", "were", "is", "it's",
-    "that's", "just", "are", "i'm", "we're", "they're", "you're", "he's", "she's", "be", "been",
-    "being", "gets", "getting", "take", "takes", "took", "taking",
 ];
 
 /// A verb of saying or doing right after "like" and its subject: "like I said".
@@ -2032,10 +1571,11 @@ const LEADS_TO_A_WORD: &[&str] = &[
 ];
 
 const KEEP_DOUBLES: &[&str] = &[
-    "again", "blah", "bye", "done", "down", "etc", "far", "go", "gone", "ha", "had", "hello",
-    "help", "hey", "knock", "la", "long", "love", "many", "more", "much", "never", "no", "now",
-    "oh", "ok", "okay", "please", "ready", "really", "so", "sorry", "stop", "sure", "that", "too",
-    "up", "very", "wait", "way", "well", "yes",
+    "again", "bad", "big", "blah", "bye", "deep", "done", "down", "etc", "far", "fast", "go",
+    "gone", "good", "great", "ha", "had", "hard", "hello", "help", "hey", "high", "hot", "huge",
+    "knock", "la", "long", "love", "many", "more", "much", "never", "nice", "no", "now", "oh",
+    "ok", "okay", "old", "please", "ready", "really", "right", "slow", "small", "so", "sorry",
+    "stop", "sure", "that", "tiny", "too", "up", "very", "wait", "way", "well", "yeah", "yes",
 ];
 
 const THAT_STUTTER_FOLLOWERS: &[&str] = &[
@@ -2526,6 +2066,11 @@ const FUNCTION_STUTTER_WORDS: &[&str] = &[
     "you're",
     "you've",
     "your",
+];
+
+/// Verbs that say "I want to" another way: "I want to, I need to".
+const RETRIES: &[&str] = &[
+    "am", "gotta", "had", "have", "need", "should", "wanna", "want", "wanted", "will", "would",
 ];
 
 const DANGLING_AUX: &[&str] = &[
