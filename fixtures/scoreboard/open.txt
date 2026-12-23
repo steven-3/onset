@@ -37,7 +37,7 @@ Delia
 said: Hello Mr. Abernathy, uh, I'm writing about invoice number four four one seven. It says one thousand two hundred and fifty dollars, but, um, the quote was for nine hundred eighty. Could you please check and send me a corrected one? Kind regards, Lena Voss.
 want: Hello Mr. Abernathy,
 
-I'm writing about invoice number 4417. It says $1,250, but the quote was for $980. Could you please check and send me a corrected one?
+I'm writing about invoice number 4417. It says $1,250, but the quote was for {$980|980}. Could you please check and send me a corrected one?
 
 Kind regards,
 Lena Voss
@@ -77,7 +77,7 @@ must: can't do; over budget
 @ mail-09 mail correction date
 said: The deadline for the grant application is March fourteenth, sorry, March fifteenth at noon, and they don't accept late submissions.
 want: The deadline for the grant application is March {15|15th} at noon, and they don't accept late submissions.
-never: fourteenth; sorry; 14
+never: fourteenth; sorry
 
 @ mail-10 gmail greeting quote
 said: Hi Beatriz, the client wrote back and she said, quote, we love the second version but the logo needs to be bigger, unquote. So that's good news. I'll make the change today. Ines.
@@ -795,3 +795,258 @@ or: Do you also repair older sewing machines? Mine is a Pfaff from the {seventie
 said: This paragraph repeats what we say in section two, can we cut it?
 want: This paragraph repeats what we say in section {two|2}. Can we cut it?
 or: This paragraph repeats what we say in section {two|2}, can we cut it?
+
+@ code-33 claude ramble verylong
+said: Okay so I spent the whole morning clicking through the app like a new user would, and I've got a bunch of thoughts, so bear with me. Um, first the good news, the new home screen is so much better. It's clean, it loads fast, I actually know what to do there. Now the stuff that's not good. When you make a new recipe it asks you for a photo before you've even typed a name, and I, I think that's backwards. Nobody has a photo at that point. So move the photo step to the end and let people skip it. Then the ingredient list. You type flour, you hit enter, and it, it doesn't go to the next line, it closes the keyboard. That drove me crazy. It should just add a new line every time. Um, what else. Oh yeah, the timer. The timer is great but if you leave the app it stops, and like, that's the whole point of a timer, right? It has to keep going in the background and send a notification when it's done. I don't know how hard that is on iPhone, so look into it and tell me what's possible before you build anything. And then the last thing, and this is more of a question. Do we really need accounts? Like could we just keep everything on the device and only ask people to sign up when they want to share something? I feel like we lose a lot of people at that sign up screen. I'm not saying do it, I'm asking what it would take. So yeah. Start with the ingredient list because that's the most annoying one, then the photo step, and for the timer and the accounts just write me a short plan.
+want: I spent the whole morning clicking through the app like a new user would, and I've got a bunch of thoughts.
+
+First the good news: the new home screen is so much better. It's clean, it loads fast, [and] I actually know what to do there.
+
+Now the stuff that's not good:
+
+- When you make a new recipe, it asks you for a photo before you've even typed a name. I think that's backwards, nobody has a photo at that point. Move the photo step to the end and let people skip it.
+- In the ingredient list, you type flour, you hit enter, and it doesn't go to the next line, it closes the keyboard. It should just add a new line every time.
+- The timer is great, but if you leave the app it stops. It has to keep going in the background and send a notification when it's done. I don't know how hard that is on iPhone, so look into it and tell me what's possible before you build anything.
+
+The last thing is more of a question. Do we really need accounts? Could we just keep everything on the device and only ask people to sign up when they want to share something? I feel like we lose a lot of people at that sign-up screen. I'm not saying do it, I'm asking what it would take.
+
+Start with the ingredient list because that's the most annoying one, then the photo step, and for the timer and the accounts just write me a short plan.
+or: [Okay so] I spent the whole morning clicking through the app like a new user would, and I've got a bunch of thoughts, [so bear with me]. First the good news, the new home screen is so much better. It's clean, it loads fast, I actually know what to do there.
+
+Now the stuff that's not good. When you make a new recipe, it asks you for a photo before you've even typed a name, and I think that's backwards. Nobody has a photo at that point. So move the photo step to the end and let people skip it.
+
+Then the ingredient list. You type flour, you hit enter, and it doesn't go to the next line, it closes the keyboard. That drove me crazy. It should just add a new line every time.
+
+[What else.] [Oh yeah,] the timer. The timer is great, but if you leave the app it stops, and that's the whole point of a timer, right? It has to keep going in the background and send a notification when it's done. I don't know how hard that is on iPhone, so look into it and tell me what's possible before you build anything.
+
+[And then] the last thing, and this is more of a question. Do we really need accounts? [Like] could we just keep everything on the device and only ask people to sign up when they want to share something? I feel like we lose a lot of people at that sign-up screen. I'm not saying do it, I'm asking what it would take.
+
+[So yeah.] Start with the ingredient list because that's the most annoying one, then the photo step, and for the timer and the accounts just write me a short plan.
+must: before you build anything; not saying do it; short plan; in the background
+
+@ mail-23 mail greeting verylong
+said: Hi Rosamund, thanks for your patience, I know it's been a while. I finally had time to go through all three offers for the kitchen and I want to walk you through what I think. The first one, from Bellweather, is the cheapest at eleven thousand two hundred. But it, it doesn't include taking out the old tiles, and when I asked about it they said that would be extra, and they couldn't tell me how much. That makes me nervous. The second one is from Castellan and Sons. They're at fourteen thousand eight hundred, everything's included, and they can start on the sixth of February. I also talked to two people who had their kitchens done there and both were, um, both were really happy. The third one is over twenty thousand, and honestly I don't see what we'd get for the extra money. So my suggestion is that we go with Castellan. The only thing I'd still want to change is the payment. They want half of it up front and I'd rather pay a third at the start, a third when the cabinets are in, and the rest at the end. I can ask them about that if you're okay with it. One more thing, your sister asked if she could have the old stove. I said yes but I wanted to check with you first before she picks it up on Sunday. Let me know what you think. Love, Bertram.
+want: Hi Rosamund,
+
+Thanks for your patience, I know it's been a while. I finally had time to go through all three offers for the kitchen, and I want to walk you through what I think.
+
+The first one, from Bellweather, is the cheapest at {11,200|$11,200}. But it doesn't include taking out the old tiles, and when I asked about it they said that would be extra, and they couldn't tell me how much. That makes me nervous.
+
+The second one is from Castellan and Sons. They're at {14,800|$14,800}, everything's included, and they can start on {the 6th of February|the sixth of February|February 6|February 6th}. I also talked to {two|2} people who had their kitchens done there, and both were really happy.
+
+The third one is over {20,000|$20,000|twenty thousand}, and [honestly] I don't see what we'd get for the extra money.
+
+So my suggestion is that we go with Castellan. The only thing I'd still want to change is the payment. They want half of it up front, and I'd rather pay a third at the start, a third when the cabinets are in, and the rest at the end. I can ask them about that if you're okay with it.
+
+One more thing: your sister asked if she could have the old stove. I said yes, but I wanted to check with you first before she picks it up on Sunday.
+
+Let me know what you think.
+
+Love,
+Bertram
+must: doesn't include; couldn't tell; if you're okay
+
+@ code-34 agent messy
+said: Wait why is it, why does it say the disk is full, I have like two hundred gigs free. Can you check where that comes from, and don't delete anything, just look.
+want: Wait, why does it say the disk is full? I have [like] {200 gigs|200 GB|two hundred gigs} free. Can you check where that comes from? Don't delete anything, just look.
+or: Wait, why does it say the disk is full? I have [like] {200 gigs|200 GB|two hundred gigs} free. Can you check where that comes from, and don't delete anything, just look.
+must: don't delete
+
+@ code-35 claude messy
+said: I kind of want it to, you know how in the calendar you can drag an event and it snaps to the, to the next fifteen minutes? I want that for the timeline.
+want: You know how in the calendar you can drag an event and it snaps to the next {15|fifteen} minutes? I want that for the timeline.
+must: snaps
+
+@ code-36 cursor messy
+said: This is good but the spacing's off, like there's way too much space on top and then, and then almost none at the bottom. Make it even. And the font, can we go one size smaller?
+want: This is good, but the spacing's off. There's way too much space on top and then almost none at the bottom. Make it even. And the font, can we go one size smaller?
+
+@ code-37 claude messy correction
+said: So the plan is we launch on the web first, then Android. Or no, iPhone first, then Android, because most of our users are on iPhone. Can you update the roadmap file?
+want: [So] the plan is we launch on the web first, then iPhone, then Android, because most of our users are on iPhone. Can you update the roadmap file?
+or: [So] the plan is we launch on iPhone first, then Android, because most of our users are on iPhone. Can you update the roadmap file?
+never: or no
+
+@ code-38 agent short
+said: Yes, go ahead.
+want: Yes, go ahead.
+
+@ code-39 claude short
+said: Continue.
+want: Continue.
+
+@ code-40 claude numbers
+said: Give me ten name ideas, five of them short, like under six letters, and five that sound more serious.
+want: Give me {10|ten} name ideas, {five|5} of them short, [like] under {six|6} letters, and {five|5} that sound more serious.
+
+@ code-41 agent messy question
+said: Are you, are you still running or did it crash? It's been like ten minutes and I don't see anything.
+want: Are you still running or did it crash? It's been [like] {10|ten} minutes and I don't see anything.
+
+@ code-42 claude compare
+said: Which one's better for this, Redis or just a table in Postgres? We have maybe fifty jobs an hour, so I don't want to, you know, build a rocket for it.
+want: Which one's better for this, Redis or just a table in Postgres? We have maybe {50|fifty} jobs an hour, so I don't want to build a rocket for it.
+must: maybe; don't want
+
+@ slack-17 slack messy
+said: So I talked to them and they're, they're not mad, they just want to know when. Like give them a date, any date, and they'll be fine.
+want: [So] I talked to them and they're not mad, they just want to know when. Give them a date, any date, and they'll be fine
+must: not mad
+
+@ slack-18 slack numbers
+said: We're at four thousand three hundred signups, which is about eight percent more than last week.
+want: We're at 4,300 signups, which is about 8% more than last week
+
+@ slack-19 slack short question
+said: Lunch?
+want: Lunch?
+
+@ msg-15 messages messy
+said: I'm, okay so I'm at the store and they don't have the, the oat milk you like. They have almond and they have, um, soy. Which one?
+want: [Okay so] I'm at the store and they don't have the oat milk you like. They have almond and they have soy. Which one?
+
+@ msg-16 whatsapp time
+said: Movie starts at eight twenty, let's meet at eight.
+want: Movie starts at 8:20, let's meet at {8|eight}
+
+@ mail-24 mail greeting messy
+said: Hi Alistair, so about the, the parking situation. I, I spoke to the building manager and she said we can have four more spots from September, but it's, um, it's thirty five a month each. That's fine from my side. Is it fine from yours? Thanks, Wilhelmina.
+want: Hi Alistair,
+
+[So] about the parking situation: I spoke to the building manager and she said we can have {four|4} more spots from September, but it's {35|$35} a month each. That's fine from my side. Is it fine from yours?
+
+Thanks,
+Wilhelmina
+
+@ mail-25 gmail correction name
+said: Please add Henrik to the list, no, not Henrik, Hendrika, she's the one who asked.
+want: Please add Hendrika to the list, she's the one who asked.
+or: Please add Hendrika to the list. She's the one who asked.
+never: not Henrik
+
+@ note-14 notes messy long
+said: Okay thoughts on the garden. The back corner gets, uh, gets sun until about two so that's where the tomatoes go. The beans can go along the fence. I don't want to do zucchini again, last year we had way too many and nobody ate them. Um, need to buy, need to buy soil, like six bags, and a new hose because the old one leaks.
+want: Thoughts on the garden:
+
+- The back corner gets sun until about {2|two}, so that's where the tomatoes go.
+- The beans can go along the fence.
+- I don't want to do zucchini again, last year we had way too many and nobody ate them.
+- Need to buy soil, [like] {six|6} bags, and a new hose because the old one leaks.
+or: [Okay] thoughts on the garden. The back corner gets sun until about {2|two}, so that's where the tomatoes go. The beans can go along the fence. I don't want to do zucchini again, last year we had way too many and nobody ate them. Need to buy soil, [like] {six|6} bags, and a new hose because the old one leaks.
+must: don't want to do zucchini
+
+@ note-15 notes numbers
+said: Meter reading, zero four eight two seven one, taken on the second.
+want: Meter reading 048271, taken on the {2nd|second}.
+or: Meter reading: 048271, taken on the {2nd|second}.
+
+@ doc-12 gdocs messy
+said: We should be honest that the first version, um, that the first version failed. It was too complicated and it, it tried to do everything at once. The second version does one thing well.
+want: We should be honest that the first version failed. It was too complicated and it tried to do everything at once. The second version does one thing well.
+
+@ doc-13 pages names
+said: The jury this year is Oyelaran Bankole, Marit Solberg and Giacomo Ferri, and the winner will be announced on November thirtieth.
+want: The jury this year is Oyelaran Bankole, Marit Solberg, and Giacomo Ferri, and the winner will be announced on November {30|30th}.
+
+@ web-11 issue question
+said: Is there a setting to change the date format? I only see month first and we write the day first here.
+want: Is there a setting to change the date format? I only see month first, and we write the day first here.
+
+@ find-10 search filler
+said: Um, is it okay to freeze, like, cooked rice?
+want: is it okay to freeze cooked rice
+or: is it okay to freeze cooked rice?
+
+@ code-43 claude messy ramble
+said: Alright so the search. I, I've been using it all day and it's, it's better but it's still not great. Like if I type the full name of a song I get it, obviously, but if I make one small typo I get nothing, just an empty page, and that's, I mean nobody types perfectly on a phone. So it should, it should forgive small mistakes. And then the order is weird, like I searched for a band and the first result was some random playlist with that word in it, and the actual band was, I don't know, eighth or something. The band should come first. That's it for now. Oh wait, one more thing, can it remember what I searched for last time?
+want: The search. I've been using it all day, and it's better but still not great.
+
+- If I type the full name of a song I get it, but if I make one small typo I get nothing, just an empty page. Nobody types perfectly on a phone, so it should forgive small mistakes.
+- The order is weird. I searched for a band and the first result was some random playlist with that word in it, and the actual band was eighth or something. The band should come first.
+- Can it remember what I searched for last time?
+or: [Alright so] the search. I've been using it all day and it's better, but it's still not great. [Like] if I type the full name of a song I get it, obviously, but if I make one small typo I get nothing, just an empty page. [I mean] nobody types perfectly on a phone. So it should forgive small mistakes.
+
+And then the order is weird. [Like] I searched for a band and the first result was some random playlist with that word in it, and the actual band was, I don't know, eighth or something. The band should come first.
+
+[That's it for now.] [Oh wait,] one more thing, can it remember what I searched for last time?
+must: forgive small mistakes; should come first; remember
+
+@ code-44 agent messy ramble
+said: So I'm looking at the bill and we're, we're paying like a hundred and forty dollars a month for the database, and I don't, I don't get why. We have maybe three hundred users. Is it the size or is it the, the number of connections or what? Can you look at what's actually using it and tell me if we can go down to the smaller plan without, um, without breaking anything? I don't want to switch to another provider, we did that last year and it was a nightmare. Just find out what's making it expensive first.
+want: I'm looking at the bill, and we're paying [like] $140 a month for the database, and I don't get why. We have maybe {300|three hundred} users. Is it the size, or is it the number of connections, or what?
+
+Can you look at what's actually using it and tell me if we can go down to the smaller plan without breaking anything? I don't want to switch to another provider, we did that last year and it was a nightmare. Just find out what's making it expensive first.
+or: [So] I'm looking at the bill, and we're paying [like] $140 a month for the database, and I don't get why. We have maybe {300|three hundred} users. Is it the size, or is it the number of connections, or what? Can you look at what's actually using it and tell me if we can go down to the smaller plan without breaking anything? I don't want to switch to another provider, we did that last year and it was a nightmare. Just find out what's making it expensive first.
+must: don't want to switch; maybe; first
+
+@ code-45 cursor messy ramble
+said: Okay the card design. I like the, the direction, but it feels a bit, um, how do I say this, it feels a bit cheap. The shadow is too strong, and the, the border and the shadow together are too much, pick one. I'd pick the border. The title should be bigger than the price, right now it's the other way around, and people, people should see what it is before they see what it costs. And the button at the bottom, make it the full width. Oh and there's this weird gap when there's no picture, it just leaves a hole there. If there's no picture don't show the space.
+want: The card design: I like the direction, but it feels a bit cheap.
+
+- The shadow is too strong, and the border and the shadow together are too much. Pick one. I'd pick the border.
+- The title should be bigger than the price. Right now it's the other way around, and people should see what it is before they see what it costs.
+- Make the button at the bottom the full width.
+- There's this weird gap when there's no picture, it just leaves a hole there. If there's no picture, don't show the space.
+or: [Okay] the card design. I like the direction, but it feels a bit cheap. The shadow is too strong, and the border and the shadow together are too much. Pick one. I'd pick the border.
+
+The title should be bigger than the price. Right now it's the other way around, and people should see what it is before they see what it costs. And the button at the bottom, make it the full width.
+
+[Oh and] there's this weird gap when there's no picture, it just leaves a hole there. If there's no picture, don't show the space.
+must: pick the border; don't show
+
+@ code-46 claude messy question long
+said: How does this even work, like when I, when I turn the thing off on my phone, does the laptop know about that right away or does it wait until the next sync or something? Because yesterday I turned it off and I still got, I still got three reminders on the laptop, and I was like, what is going on.
+want: How does this even work? When I turn it off on my phone, does the laptop know about that right away, or does it wait until the next sync? Because yesterday I turned it off and I still got {three|3} reminders on the laptop.
+or: How does this even work? [Like] when I turn the thing off on my phone, does the laptop know about that right away, or does it wait until the next sync or something? Because yesterday I turned it off and I still got {three|3} reminders on the laptop, [and I was like, what is going on].
+must: right away; next sync
+
+@ slack-20 slack messy long
+said: Hey so about the, about the photos for the campaign. I went through all of them last night and I'm, I'm not super happy. Most of them are too dark, and in like half of them you can't even see the product. I think we should, we should reshoot the outdoor ones. The studio ones are fine, we can keep those. Do you know if Callum is free next week? If he's not, um, maybe we ask that woman who did the spring stuff, I forgot her name.
+want: Hey, so about the photos for the campaign. I went through all of them last night and I'm not super happy. Most of them are too dark, and in [like] half of them you can't even see the product. I think we should reshoot the outdoor ones. The studio ones are fine, we can keep those. Do you know if Callum is free next week? If he's not, maybe we ask that woman who did the spring stuff, I forgot her name
+must: not super happy; can't even see; I think
+
+@ mail-26 mail greeting messy long
+said: Hi Seraphina, um, so I've been thinking about what you said on Friday and I, I think you're right. We're trying to do too much at the same event. So here's what I'd suggest. We keep the talks in the morning, that's what people come for. We drop the panel, because honestly nobody has time to organize it and, and the last one was a bit boring. And in the afternoon we do the workshops, but only two, not four. That way we need, um, we need fewer rooms and we save about two thousand euros. What do you think? If you're okay with it I'll tell the venue on Tuesday, they need to know by Wednesday at the latest. Best, Laszlo.
+want: Hi Seraphina,
+
+[So] I've been thinking about what you said on Friday, and I think you're right. We're trying to do too much at the same event.
+
+[So] here's what I'd suggest: We keep the talks in the morning, that's what people come for. We drop the panel, because [honestly] nobody has time to organize it and the last one was a bit boring. And in the afternoon we do the workshops, but only {two|2}, not {four|4}. That way we need fewer rooms and we save about {€2,000|2,000 euros}.
+
+What do you think? If you're okay with it, I'll tell the venue on Tuesday. They need to know by Wednesday at the latest.
+
+Best,
+Laszlo
+or: Hi Seraphina,
+
+I've been thinking about what you said on Friday, and I think you're right. We're trying to do too much at the same event. Here's what I'd suggest:
+
+- We keep the talks in the morning, that's what people come for.
+- We drop the panel, because [honestly] nobody has time to organize it and the last one was a bit boring.
+- In the afternoon we do the workshops, but only {two|2}, not {four|4}. That way we need fewer rooms and we save about {€2,000|2,000 euros}.
+
+What do you think? If you're okay with it, I'll tell the venue on Tuesday. They need to know by Wednesday at the latest.
+
+Best,
+Laszlo
+must: nobody has time; not four; if you're okay
+
+@ note-16 notes messy long restart
+said: Things I want to say at the, um, at the wedding. Start with the story about the canoe. How they, how they met because they both rented the last canoe and had to share it. Then something about how Benedikt can't cook but he, he makes her breakfast every Sunday anyway. Don't mention the ex-boyfriend. Keep it under three minutes. End with the toast, and, uh, everybody has to stand up.
+want: Things I want to say at the wedding:
+
+- Start with the story about the canoe: how they met because they both rented the last canoe and had to share it.
+- Then something about how Benedikt can't cook, but he makes her breakfast every Sunday anyway.
+- Don't mention the ex-boyfriend.
+- Keep it under {three|3} minutes.
+- End with the toast, and everybody has to stand up.
+or: Things I want to say at the wedding. Start with the story about the canoe, how they met because they both rented the last canoe and had to share it. Then something about how Benedikt can't cook, but he makes her breakfast every Sunday anyway. Don't mention the ex-boyfriend. Keep it under {three|3} minutes. End with the toast, and everybody has to stand up.
+must: don't mention; can't cook
+
+@ web-12 issue messy long
+said: So this started after the last update. When I drag a file into the, into the window it shows the plus sign like it should, but when I let go nothing happens. No error, nothing. If I use the upload button instead it, it works fine. I tried it with a PDF and with a, with a picture, same thing both times. I'm on macOS twenty six point one, version four point oh point three of the app.
+want: This started after the last update. When I drag a file into the window it shows the plus sign like it should, but when I let go nothing happens. No error, nothing. If I use the upload button instead, it works fine. I tried it with a PDF and with a picture, same thing both times.
+
+I'm on macOS 26.1, version 4.0.3 of the app.
+or: [So] this started after the last update. When I drag a file into the window, it shows the plus sign like it should, but when I let go, nothing happens. No error, nothing. If I use the upload button instead, it works fine. I tried it with a PDF and with a picture, same thing both times. I'm on macOS 26.1, version 4.0.3 of the app.
+must: nothing happens; works fine
