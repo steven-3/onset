@@ -217,6 +217,14 @@ mac = { status = "done", note = "", checked = "Live and walkthrough checks (word
 windows = { status = "partial", note = "`inflect vocab` works. No screen, no correction prompt", checked = "Wine step 2" }
 ios = { status = "partial", note = "words are taught in Vocabulary or with Fix a word in History, and the shared rules apply them in the app and the keyboard", checked = "Rust tests (`inflect-mobile`) and tests on the Mac (`AppTests`)" }
 
+[[features]]
+id = "learn-from-edits"
+group = "dictation"
+title = "Learn a name's spelling when it is corrected right after a dictation"
+mac = { status = "not-started", note = ". The shared rules are there, and nothing uses them yet", checked = "Rule tests with invented edits (`inflect-text/tests/noticed_corrections.rs`)" }
+windows = { status = "not-started", note = "", checked = "" }
+ios = { status = "not-started", note = "", checked = "" }
+
 # --- Delivering the text ---
 
 [[features]]

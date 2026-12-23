@@ -516,6 +516,7 @@ fn vocab_store_roundtrip_unknown_fields_and_corrupt_json() {
         source: VocabSource::Manual,
         enabled: true,
         hits: 3,
+        in_names: Vec::new(),
     }];
     store.save(&entries).expect("save vocab");
     let raw = fs::read_to_string(&path).expect("read vocab json");

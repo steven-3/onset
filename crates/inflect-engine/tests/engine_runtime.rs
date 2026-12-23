@@ -3986,6 +3986,7 @@ fn management_apis_modes_vocab_learn_providers_models_permissions_and_transcribe
             source: VocabSource::Manual,
             enabled: true,
             hits: 0,
+            in_names: Vec::new(),
         })
         .unwrap();
     assert!(!v.id.as_str().is_empty());
@@ -4205,6 +4206,7 @@ fn local_llm_warms_on_key_down_runs_vocab_before_and_after_llm_records_hits_and_
             source: VocabSource::Manual,
             enabled: true,
             hits: 0,
+            in_names: Vec::new(),
         })
         .unwrap();
     assert_eq!(vocab.hits, 0);
@@ -4698,6 +4700,7 @@ fn professional_mode_falls_back_to_rules_when_no_local_llm_is_installed() {
             source: VocabSource::Manual,
             enabled: true,
             hits: 0,
+            in_names: Vec::new(),
         })
         .unwrap();
 
@@ -5335,6 +5338,7 @@ fn stt_options_receive_enabled_vocab_hints_and_capabilities_come_from_loaded_mod
             source: VocabSource::Manual,
             enabled: true,
             hits: 0,
+            in_names: Vec::new(),
         })
         .unwrap();
     rig.engine
@@ -5345,6 +5349,7 @@ fn stt_options_receive_enabled_vocab_hints_and_capabilities_come_from_loaded_mod
             source: VocabSource::Manual,
             enabled: false,
             hits: 0,
+            in_names: Vec::new(),
         })
         .unwrap();
 

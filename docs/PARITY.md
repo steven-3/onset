@@ -46,6 +46,7 @@ One row per thing a user can see or do. Each side says how far it is and how tha
 | App-aware formatting | partial: in progress | | not started. The focused app is known: executable name, app name, window title | Unit tests on the lookup | not applicable: iOS does not tell a keyboard which app it is in | |
 | Smart formatting: spoken lists, numbers, quotes and spelled-out words written as meant | done, off by default. A "Smart formatting" switch in Settings | unchecked | partial: the shared engine does it. A switch for it in the tray menu's Settings | Shared tests, also run as Windows programs under Wine. Not run through the app | partial: the shared text rules, on by default here (`Preferences.swift`), off on the desktop | Rust tests (`inflect-mobile`) |
 | Vocabulary and "Fix a word" | done | Live and walkthrough checks (word editor) and the live dictation check. "Fix a word": unchecked | partial: `inflect vocab` works. No screen, no correction prompt | Wine step 2 | partial: words are taught in Vocabulary or with Fix a word in History, and the shared rules apply them in the app and the keyboard | Rust tests (`inflect-mobile`) and tests on the Mac (`AppTests`) |
+| Learn a name's spelling when it is corrected right after a dictation | not started. The shared rules are there, and nothing uses them yet | Rule tests with invented edits (`inflect-text/tests/noticed_corrections.rs`) | not started | | not started | |
 
 ## Delivering the text
 

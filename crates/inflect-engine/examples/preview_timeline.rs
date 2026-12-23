@@ -201,6 +201,7 @@ fn run(args: &[String]) -> Result<()> {
             source: VocabSource::Manual,
             enabled: true,
             hits: 0,
+            in_names: Vec::new(),
         })?;
     }
     let mut settings = engine.settings();

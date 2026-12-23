@@ -9,6 +9,7 @@ fn entry(id: &str, term: &str, heard_as: &[&str]) -> VocabEntry {
         source: VocabSource::Manual,
         enabled: true,
         hits: 0,
+        in_names: Vec::new(),
     }
 }
 

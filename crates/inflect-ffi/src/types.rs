@@ -1117,6 +1117,7 @@ impl From<FfiVocabEntry> for VocabEntry {
             source: value.source.into(),
             enabled: value.enabled,
             hits: value.hits,
+            in_names: Vec::new(),
         }
     }
 }

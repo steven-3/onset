@@ -6,6 +6,8 @@ pub(crate) enum ContextGuard {
     SecretAlias,
     SingleSecretAlias,
     CloudAlias,
+    /// An ordinary word too. Only where the text shows a name.
+    InNames,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +62,9 @@ pub(crate) struct TokenSpan {
     pub(crate) possessive: PossessiveKind,
     pub(crate) ends_clause: bool,
     pub(crate) has_newline_before: bool,
+    /// Written with a capital, and not only capitals.
+    pub(crate) capital: bool,
+    pub(crate) ends_sentence: bool,
 }
 
 pub(crate) fn can_bridge(prev: &TokenSpan, next: &TokenSpan) -> bool {
@@ -204,7 +209,12 @@ fn push_token(
     let ends_clause = text[trailing.clone()]
         .chars()
         .any(|c| matches!(c, '.' | ',' | '!' | '?' | ';' | ':' | '—' | '–' | '…'));
+    let ends_sentence = text[trailing.clone()]
+        .chars()
+        .any(|c| matches!(c, '.' | '!' | '?' | ':' | '…'));
     let has_newline_before = text[gap_before.clone()].contains('\n');
+    let capital = core.chars().next().is_some_and(char::is_uppercase)
+        && (core.chars().any(char::is_lowercase) || core.chars().count() == 1);
 
     tokens.push(TokenSpan {
         gap_before,
@@ -215,6 +225,8 @@ fn push_token(
         possessive,
         ends_clause,
         has_newline_before,
+        capital,
+        ends_sentence,
     });
 }
 
@@ -310,6 +322,7 @@ pub(crate) fn guard_allows(
         ContextGuard::SecretAlias => secret_context_allows(tokens, arena, start, end, false),
         ContextGuard::SingleSecretAlias => secret_context_allows(tokens, arena, start, end, true),
         ContextGuard::CloudAlias => cloud_context_allows(tokens, arena, start, end),
+        ContextGuard::InNames => shows_a_name(tokens, arena, start, end),
     }
 }
 
@@ -387,6 +400,115 @@ fn cloud_context_allows(tokens: &[TokenSpan], arena: &str, start: usize, end: us
 
     true
 }
+
+/// Whether the text around an ordinary word shows that a name was said there: "ask Mark" and
+/// "Mark said", not "mark the date". Says no unless something plainly speaks for a name, because a
+/// name in its other spelling is a small mistake and a wrong name in place of a word is a big one.
+fn shows_a_name(tokens: &[TokenSpan], arena: &str, start: usize, end: usize) -> bool {
+    let word = &arena[tokens[start].base_lower.clone()];
+    let (first, last) = (&tokens[start], &tokens[end - 1]);
+    let left = left_word(tokens, arena, start);
+    let next = right_word(tokens, arena, end);
+    if left.is_some_and(|left| BEFORE_A_NOUN.contains(&left)) {
+        return false;
+    }
+    let starts_sentence = start == 0
+        || first.has_newline_before
+        || tokens[start - 1].ends_sentence
+        || !first.leading.is_empty();
+
+    // The recognizer writes a name with a capital. A month has one too.
+    if first.capital && !starts_sentence && !crate::learn::is_calendar_word(word) {
+        return true;
+    }
+    if let Some(left) = left {
+        if GREETINGS.contains(&left) {
+            return next.is_none_or(|next| !BEFORE_A_NOUN.contains(&next));
+        }
+        let is_noun = start >= 2
+            && left_word(tokens, arena, start - 1).is_some_and(|w| BEFORE_A_NOUN.contains(&w));
+        if BEFORE_A_PERSON.contains(&left) && !is_noun {
+            return true;
+        }
+    }
+    if !first.capital || !starts_sentence {
+        return false;
+    }
+    if last.possessive != PossessiveKind::None {
+        return true;
+    }
+    // "Mark, can you …"
+    if last.ends_clause {
+        let after = tokens.get(end).map(|t| &arena[t.base_lower.clone()]);
+        return !last.ends_sentence && after.is_some_and(|w| AFTER_AN_ADDRESS.contains(&w));
+    }
+    let Some(next) = next else {
+        return false;
+    };
+    // "Mark Olsen", "Mark said", "Mark is coming"
+    let person_does =
+        || right_word(tokens, arena, end + 1).is_some_and(|w| PEOPLE_ARE.contains(&w));
+    (tokens[end].capital && next != "i" && !next.starts_with("i'"))
+        || PEOPLE_DO.contains(&next)
+        || (matches!(next, "is" | "was" | "will" | "isn't" | "wasn't" | "has") && person_does())
+}
+
+/// What stands before a noun or an object, and not before a person's name.
+const BEFORE_A_NOUN: &[&str] = &[
+    "a", "an", "any", "each", "every", "her", "his", "its", "my", "no", "our", "some", "that",
+    "the", "their", "these", "this", "those", "what", "which", "your",
+];
+
+const GREETINGS: &[&str] = &["dear", "hello", "hey", "hi", "thanks"];
+
+const BEFORE_A_PERSON: &[&str] = &[
+    "ask", "asked", "asking", "email", "emailed", "invite", "invited", "meet", "met", "remind",
+    "tell", "telling", "told",
+];
+
+const AFTER_AN_ADDRESS: &[&str] = &[
+    "are", "can", "could", "did", "do", "have", "how", "please", "thank", "thanks", "what", "when",
+    "where", "why", "will", "would", "you", "your",
+];
+
+const PEOPLE_DO: &[&str] = &[
+    "agreed",
+    "agrees",
+    "asked",
+    "asks",
+    "called",
+    "came",
+    "emailed",
+    "forgot",
+    "joined",
+    "knew",
+    "knows",
+    "left",
+    "liked",
+    "likes",
+    "loved",
+    "loves",
+    "mentioned",
+    "replied",
+    "said",
+    "says",
+    "sent",
+    "suggested",
+    "texted",
+    "thinks",
+    "thought",
+    "told",
+    "wanted",
+    "wants",
+    "went",
+    "wrote",
+];
+
+const PEOPLE_ARE: &[&str] = &[
+    "also", "asked", "asking", "away", "bringing", "calling", "coming", "getting", "going", "here",
+    "joining", "late", "leaving", "looking", "never", "not", "out", "probably", "running", "sick",
+    "still", "taking", "talking", "trying", "waiting", "working",
+];
 
 const SECRET_FOLLOW_NOUNS: &[&str] = &[
     "agent",

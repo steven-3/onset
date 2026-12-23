@@ -1,0 +1,392 @@
+//! Follows the text Onset inserted while the user goes on in the field, and says when they have
+//! corrected a name in it. The platform reads the text around the insertion and tells when the
+//! field is gone (`inflect_core::PastedField`); everything that has to be decided is here, and
+//! none of it needs a real field.
+//!
+//! People type before and after the insertion, change other words, and send the message. So the
+//! insertion is found again by its own words and by the ones around it, each change is looked at
+//! by itself, and one that could be read in two ways teaches nothing.
+
+use super::CorrectionCandidate;
+use super::judge::{Word, judge, words};
+use inflect_core::FieldText;
+use std::ops::Range;
+use std::time::{Duration, Instant};
+
+/// How much is read on each side of the insertion, in UTF-16 units.
+const REACH: usize = 48;
+/// The longest insertion that is followed, in UTF-16 units.
+const LONGEST: usize = 4_000;
+/// How long a changed word stays the same, with the cursor still in it, before it counts as
+/// finished. People stop in the middle of a name to think how it goes on.
+const SETTLED: Duration = Duration::from_secs(3);
+/// How long ago the last change must be when the field is lost, as by sending the message, in an
+/// app that tells about every change. A shorter time could mean that the last letters of the word
+/// were never seen.
+const SEEN_WHOLE: Duration = Duration::from_millis(150);
+/// How long a word must have been seen the same when the app does not tell, and letters could have
+/// been typed since the last look.
+const SEEN_TWICE: Duration = Duration::from_millis(900);
+
+/// A correction somebody made in the field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Noticed {
+    pub correction: CorrectionCandidate,
+    /// The user went on changing the word that taught something last. This is what it should have
+    /// taught.
+    pub replaces_last: bool,
+}
+
+/// What a look at the field found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Look {
+    /// The insertion is still there. Corrections that are finished, if any.
+    There(Vec<Noticed>),
+    /// The insertion is not there any more, or cannot be told from other text. Corrections that
+    /// were finished when it went. Nothing more will come.
+    Gone(Vec<Noticed>),
+}
+
+/// The insertion, and what has been seen of it.
+pub struct Watched {
+    inserted: String,
+    /// The words of the insertion and around it, as they were when it was new.
+    old: Vec<Word>,
+    /// `old` as it reads now that some words were corrected, for finding it again.
+    current: Vec<String>,
+    /// Which of `old` are the insertion's, and where each starts in it, in UTF-16 units.
+    ours: Range<usize>,
+    offsets: Vec<usize>,
+    /// Where the insertion starts and how long it was, in UTF-16 units.
+    start: usize,
+    length: usize,
+    changes: Vec<Change>,
+    taught: Vec<(Range<usize>, CorrectionCandidate)>,
+    is_told: bool,
+}
+
+/// A change that will teach something once it is finished.
+struct Change {
+    /// The words of `old` that were changed.
+    at: Range<usize>,
+    correction: CorrectionCandidate,
+    since: Instant,
+    last_seen: Instant,
+    /// The cursor is not at the word any more.
+    left: bool,
+}
+
+/// A change in one look, with the bytes of the field's text that hold it now.
+type Judged = (Range<usize>, CorrectionCandidate, Range<usize>);
+
+impl Watched {
+    /// Where to look for `inserted` just after the paste, when the cursor stands behind it.
+    /// `None` when it is too long to follow.
+    pub fn first_range(inserted: &str, cursor: usize) -> Option<Range<usize>> {
+        let length = utf16(inserted);
+        (length <= LONGEST).then(|| cursor.saturating_sub(length + REACH)..cursor + REACH)
+    }
+
+    /// Finds `inserted` in what the field holds. `None` while it is not there.
+    pub fn find(inserted: &str, field: &FieldText) -> Option<Self> {
+        let wanted = words(inserted);
+        let old = whole_words(field);
+        if wanted.is_empty() || wanted.len() > old.len() {
+            return None;
+        }
+        let cursor = cursor_byte(field);
+        let is_here = |at: &usize| {
+            wanted
+                .iter()
+                .zip(&old[*at..])
+                .all(|(wanted, word)| wanted.text == word.text)
+        };
+        // The same words can stand there twice. The new ones end at the cursor.
+        let from = (0..=old.len() - wanted.len())
+            .filter(is_here)
+            .min_by_key(|at| {
+                let end = old[at + wanted.len() - 1].end;
+                cursor.map_or(0, |cursor| end.abs_diff(cursor))
+            })?;
+        let ours = from..from + wanted.len();
+        let (first, last) = (&old[ours.start], &old[ours.end - 1]);
+        let offset = |byte: usize| utf16(&field.text[first.start..byte]);
+        Some(Self {
+            inserted: inserted.trim().to_owned(),
+            offsets: old[ours.clone()].iter().map(|w| offset(w.start)).collect(),
+            start: field.start + utf16(&field.text[..first.start]),
+            length: offset(last.end),
+            current: old.iter().map(|w| w.text.clone()).collect(),
+            old,
+            ours,
+            changes: Vec::new(),
+            taught: Vec::new(),
+            is_told: false,
+        })
+    }
+
+    /// The app tells about changes as they happen, and each is followed by a look at once.
+    pub fn app_tells(&mut self) {
+        self.is_told = true;
+    }
+
+    /// What to read of the field next: the insertion, and a little on each side.
+    pub fn range(&self) -> Range<usize> {
+        self.start.saturating_sub(REACH)..self.start + self.length + 2 * REACH
+    }
+
+    /// Whether a change waits to be finished, so the next look should come soon.
+    pub fn is_waiting(&self) -> bool {
+        !self.changes.is_empty()
+    }
+
+    pub fn look(&mut self, field: &FieldText, now: Instant) -> Look {
+        let new = whole_words(field);
+        let same = same_words(&self.current, &new);
+        let ours_kept = same
+            .iter()
+            .filter(|(old, _)| self.ours.contains(old))
+            .count();
+        // A word or two alone in a field have nothing around them to be found by.
+        let alone = self.ours.len() <= 2 && self.old.len() == self.ours.len();
+        if new.is_empty() || (ours_kept * 3 < self.ours.len() && ours_kept == same.len() && !alone)
+        {
+            return Look::Gone(self.lost(now));
+        }
+        self.follow(&same, &new, field);
+
+        let hunks = hunks(&same, self.old.len(), new.len());
+        let ours_changed: usize = hunks
+            .iter()
+            .filter(|(old, _)| self.is_ours(old))
+            .map(|(old, _)| old.len())
+            .sum();
+        // Somebody writes it anew.
+        if self.ours.len() >= 6 && ours_changed * 2 > self.ours.len() {
+            self.changes.clear();
+            return Look::There(Vec::new());
+        }
+
+        let cursor = cursor_byte(field);
+        let mut changes = Vec::new();
+        for (old, now_at) in hunks {
+            if old.is_empty() || !self.is_ours(&old) {
+                continue;
+            }
+            for (at, correction, bytes) in self.judged(old, &new[now_at]) {
+                if self
+                    .taught
+                    .iter()
+                    .any(|(was, taught)| *was == at && *taught == correction)
+                {
+                    continue;
+                }
+                let since = self
+                    .changes
+                    .iter()
+                    .find(|c| c.at == at && c.correction == correction)
+                    .map_or(now, |c| c.since);
+                changes.push(Change {
+                    at,
+                    correction,
+                    since,
+                    last_seen: now,
+                    // At either end of the word somebody may still be typing it.
+                    left: cursor.is_some_and(|at| at < bytes.start || at > bytes.end),
+                });
+            }
+        }
+        self.changes = changes;
+        Look::There(self.finished(|change| {
+            change.left || now.saturating_duration_since(change.since) >= SETTLED
+        }))
+    }
+
+    /// The user left the field, and the last look saw it as they left it.
+    pub fn left(&mut self) -> Vec<Noticed> {
+        self.finished(|_| true)
+    }
+
+    /// The field is lost, and could not be read as it went. A word counts unless its last letters
+    /// may have been typed after the last look.
+    pub fn lost(&mut self, now: Instant) -> Vec<Noticed> {
+        let told = self.is_told;
+        self.finished(|change| {
+            change.left
+                || change.last_seen.saturating_duration_since(change.since) >= SEEN_TWICE
+                || (told && now.saturating_duration_since(change.since) >= SEEN_WHOLE)
+        })
+    }
+
+    fn is_ours(&self, old: &Range<usize>) -> bool {
+        old.start >= self.ours.start && old.end <= self.ours.end
+    }
+
+    /// What the words `new` in place of `old` teach.
+    fn judged(&self, old: Range<usize>, new: &[Word]) -> Vec<Judged> {
+        let judge = |old: Range<usize>, new: &[Word]| -> Option<Judged> {
+            let correction = judge(&self.old[old.clone()], new, &self.inserted)?;
+            let bytes = new.first()?.start..new.last()?.end;
+            Some((old, correction, bytes))
+        };
+        if let Some(found) = judge(old.clone(), new) {
+            return vec![found];
+        }
+        // Two words next to each other were changed, and one of them is a name.
+        if old.len() == new.len() {
+            return old
+                .zip(new)
+                .filter_map(|(at, word)| judge(at..at + 1, std::slice::from_ref(word)))
+                .collect();
+        }
+        // Text typed right behind the insertion, or right before it, is not a part of it.
+        if new.len() > 1 {
+            let counts = [old.len(), 1, 2, 3].into_iter().filter(|&n| n < new.len());
+            for count in counts {
+                let behind = (old.end == self.ours.end).then(|| &new[..count]);
+                let before = (old.start == self.ours.start).then(|| &new[new.len() - count..]);
+                if let Some(found) = [behind, before]
+                    .into_iter()
+                    .flatten()
+                    .find_map(|new| judge(old.clone(), new))
+                {
+                    return vec![found];
+                }
+            }
+        }
+        Vec::new()
+    }
+
+    /// Keeps up with text typed before the insertion, which moves it.
+    fn follow(&mut self, same: &[(usize, usize)], new: &[Word], field: &FieldText) {
+        if let Some((old, now)) = same.iter().find(|(old, _)| self.ours.contains(old)) {
+            let at = field.start + utf16(&field.text[..new[*now].start]);
+            self.start = at.saturating_sub(self.offsets[old - self.ours.start]);
+        }
+    }
+
+    fn finished(&mut self, is_finished: impl Fn(&Change) -> bool) -> Vec<Noticed> {
+        let mut out = Vec::new();
+        for change in std::mem::take(&mut self.changes) {
+            if !is_finished(&change) {
+                self.changes.push(change);
+                continue;
+            }
+            let Change { at, correction, .. } = change;
+            let replaces_last = self.taught.last().is_some_and(|(last, _)| *last == at);
+            if replaces_last {
+                self.taught.pop();
+            }
+            // Later looks find the word by its new spelling.
+            if at.len() == 1 && !correction.replacement.contains(' ') {
+                self.current[at.start] = with_new_spelling(&self.old[at.start].text, &correction);
+            }
+            self.taught.push((at, correction.clone()));
+            out.push(Noticed {
+                correction,
+                replaces_last,
+            });
+        }
+        out
+    }
+}
+
+/// The word as it stands in the field after `correction`: "Katelyn's" is "Kaitlyn's" now.
+fn with_new_spelling(old: &str, correction: &CorrectionCandidate) -> String {
+    match old.strip_prefix(correction.heard.as_str()) {
+        Some("s") => format!("{}'s", correction.replacement),
+        Some(rest) => format!("{}{rest}", correction.replacement),
+        None => correction.replacement.clone(),
+    }
+}
+
+fn utf16(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+/// Where the cursor is in the text that was read.
+fn cursor_byte(field: &FieldText) -> Option<usize> {
+    let mut left = field.cursor?.checked_sub(field.start)?;
+    for (byte, c) in field.text.char_indices() {
+        if left == 0 {
+            return Some(byte);
+        }
+        left = left.saturating_sub(c.len_utf16());
+    }
+    (left == 0).then_some(field.text.len())
+}
+
+/// The words of what was read, without the ones cut at its ends.
+fn whole_words(field: &FieldText) -> Vec<Word> {
+    let mut found = words(&field.text);
+    if field.start > 0 {
+        if field.text.starts_with(|c: char| !c.is_whitespace()) && !found.is_empty() {
+            found.remove(0);
+        } else if let Some(first) = found.first_mut() {
+            first.starts_sentence = field.text.starts_with('\n');
+        }
+    }
+    if !field.at_end && field.text.ends_with(|c: char| !c.is_whitespace()) {
+        found.pop();
+    }
+    found
+}
+
+/// The longest run of words both have in the same order, as pairs of places.
+fn same_words(old: &[String], new: &[Word]) -> Vec<(usize, usize)> {
+    let is_same = |(old, new): &(&String, &Word)| **old == new.text;
+    let head = old.iter().zip(new).take_while(is_same).count();
+    let (old_rest, new_rest) = (&old[head..], &new[head..]);
+    let tail = old_rest
+        .iter()
+        .rev()
+        .zip(new_rest.iter().rev())
+        .take_while(is_same)
+        .count();
+    let old_mid = &old_rest[..old_rest.len() - tail];
+    let new_mid = &new_rest[..new_rest.len() - tail];
+
+    let mut pairs: Vec<(usize, usize)> = (0..head).map(|i| (i, i)).collect();
+    let width = new_mid.len() + 1;
+    let mut best = vec![0u16; (old_mid.len() + 1) * width];
+    for i in (0..old_mid.len()).rev() {
+        for j in (0..new_mid.len()).rev() {
+            best[i * width + j] = if old_mid[i] == new_mid[j].text {
+                best[(i + 1) * width + j + 1] + 1
+            } else {
+                best[(i + 1) * width + j].max(best[i * width + j + 1])
+            };
+        }
+    }
+    let (mut i, mut j) = (0, 0);
+    while i < old_mid.len() && j < new_mid.len() {
+        if old_mid[i] == new_mid[j].text {
+            pairs.push((head + i, head + j));
+            i += 1;
+            j += 1;
+        } else if best[(i + 1) * width + j] >= best[i * width + j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    pairs.extend((0..tail).map(|k| (old.len() - tail + k, new.len() - tail + k)));
+    pairs
+}
+
+/// The stretches between the words that stayed.
+fn hunks(
+    same: &[(usize, usize)],
+    old_len: usize,
+    new_len: usize,
+) -> Vec<(Range<usize>, Range<usize>)> {
+    let mut out = Vec::new();
+    let (mut old_at, mut new_at) = (0, 0);
+    for &(old, new) in same.iter().chain([&(old_len, new_len)]) {
+        if old > old_at || new > new_at {
+            out.push((old_at..old, new_at..new));
+        }
+        (old_at, new_at) = (old + 1, new + 1);
+    }
+    out
+}

@@ -59,6 +59,7 @@ fn run(mode: &ModeId, path: &PathBuf) -> Result<(), String> {
             source: VocabSource::Manual,
             enabled: true,
             hits: 0,
+            in_names: Vec::new(),
         })
         .map_err(|e| e.to_string())?;
 
