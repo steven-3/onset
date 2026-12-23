@@ -7,7 +7,7 @@ use super::node::MenuLine;
 use super::place::Area;
 use super::text_field::colorref;
 use crate::Theme;
-use crate::process::{read_windows_themes, to_wide};
+use crate::process::{read_app_theme, to_wide};
 use crate::recent::escape_mnemonics;
 use crate::tray::{format_local_time, local_time};
 use inflect_core::tokens::colors;
@@ -54,7 +54,7 @@ impl Look {
             SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut animated).cast(), 0);
         }
         Self {
-            dark: read_windows_themes().0 == Theme::Dark,
+            dark: read_app_theme() == Theme::Dark,
             text: text_size(),
             still: animated == 0,
         }

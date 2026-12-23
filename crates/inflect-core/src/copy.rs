@@ -12,11 +12,17 @@ pub const STATUS_PAUSED: &str = "Paused";
 pub const STATUS_LISTENING: &str = "Listening";
 pub const STATUS_LISTENING_ELLIPSIS: &str = "Listening…";
 pub const STATUS_TRANSCRIBING: &str = "Transcribing…";
-pub const STATUS_REWRITING: &str = "Rewriting…";
+pub const STATUS_REWRITING: &str = "Cleaning up";
 pub const STATUS_INSERTING: &str = "Inserting…";
 pub const STATUS_COPYING: &str = "Copying…";
 pub const STATUS_NO_SPEECH_MODEL: &str = "No speech model";
 pub const STATUS_NO_SPEECH_MODEL_SELECTED: &str = "No speech model selected";
+
+pub const MICROPHONE_ACCESS_OFF: &str = "Microphone access is off";
+
+// The button beside a sentence about trouble.
+pub const OPEN_SETTINGS: &str = "Open Settings";
+pub const DOWNLOAD: &str = "Download";
 
 pub const CONFIRM_TEXT_INSERTED: &str = "Text inserted";
 pub const CONFIRM_COPIED_TO_CLIPBOARD: &str = "Copied to clipboard";
@@ -507,7 +513,7 @@ pub fn format_delivery_confirmation(
 ) -> String {
     let base = if pasted {
         match app_name.map(str::trim).filter(|name| !name.is_empty()) {
-            Some(name) => format!("Inserted in {name}"),
+            Some(name) => format!("Added to {name}"),
             None => CONFIRM_TEXT_INSERTED.to_owned(),
         }
     } else {
@@ -617,7 +623,7 @@ mod tests {
     fn delivery_confirmations_and_history_labels_match_expected_copy() {
         assert_eq!(
             format_delivery_confirmation(true, Some("Notes"), None),
-            "Inserted in Notes"
+            "Added to Notes"
         );
         assert_eq!(
             format_delivery_confirmation(true, None, None),
@@ -629,7 +635,7 @@ mod tests {
         );
         assert_eq!(
             format_delivery_confirmation(true, Some("Terminal"), Some(Style::Prompt)),
-            "Prompt · Inserted in Terminal"
+            "Prompt · Added to Terminal"
         );
         assert_eq!(history_status_label(HistoryStatus::Delivered), None);
         assert_eq!(

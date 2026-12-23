@@ -1279,7 +1279,7 @@ struct Behavior {
         precondition(store.status == .ready && store.history.count == count + 1)
         precondition(pill.state == .inserted(.app("Notes")))
         let confirmation = NSApp.windows.first { $0.isVisible && $0.contentView is PillView }
-        precondition(confirmation?.contentView?.accessibilityLabel() == "Inserted in Notes")
+        precondition(confirmation?.contentView?.accessibilityLabel() == "Added to Notes")
         try engine.beginDictation(.hold)
         try await Task.sleep(for: .seconds(1.2))
         precondition(pill.state == .listening(.hold, "Clean"))
@@ -1332,7 +1332,7 @@ struct Behavior {
         entry.mode = "prompt"
         entry.style = AppliedStyle(style: .prompt, ruleId: "assistants", appChanged: false)
         pill.receive(.dictationFinished(entry))
-        precondition(view.accessibilityLabel() == "Prompt · Inserted in T3 Code")
+        precondition(view.accessibilityLabel() == "Prompt · Added to T3 Code")
         if let state = pill.state {
             let pictures = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appending(path: ".build/Checks")
             try SnapshotRenderer.writePair(to: pictures, name: "prompt-confirmation", size: CGSize(width: 544, height: 96)) {
@@ -1343,7 +1343,7 @@ struct Behavior {
         entry.mode = "clean"
         entry.style = AppliedStyle(style: .prompt, ruleId: "assistants", appChanged: true)
         pill.receive(.dictationFinished(entry))
-        precondition(view.accessibilityLabel() == "Inserted in Notes")
+        precondition(view.accessibilityLabel() == "Added to Notes")
         print("PASS the confirmation names the app style only when it applied")
 
         let message = "Microphone disconnected. Choose another input in Settings."

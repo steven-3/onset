@@ -5,8 +5,8 @@
 use crate::recent::{escape_mnemonics, one_line, one_line_preview};
 use crate::tray_model::windows_hotkey_label;
 use inflect_core::{
-    HotkeyBinding, InflectError, ModeId, Result, SettingDescriptor, SettingKind, SettingListSource,
-    SettingValue, Settings, set_setting,
+    HotkeyBinding, InflectError, Mode, ModeId, Result, SettingDescriptor, SettingKind,
+    SettingListSource, SettingValue, Settings, set_setting,
 };
 use inflect_engine::Engine;
 use std::ops::RangeInclusive;
@@ -62,6 +62,8 @@ pub struct MenuMode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuSettings {
     pub mode: ModeId,
+    /// The selected mode's name in one line, for the bar.
+    pub mode_name: String,
     pub modes: Vec<MenuMode>,
 }
 
@@ -77,19 +79,18 @@ impl MenuSettings {
             .modes
             .iter()
             .take(MAX_MENU_MODES)
-            .map(|mode| {
-                let name = match one_line_preview(&mode.name) {
-                    name if name.is_empty() => one_line_preview(mode.id.as_str()),
-                    name => name,
-                };
-                MenuMode {
-                    id: mode.id.clone(),
-                    label: escape_mnemonics(&name),
-                }
+            .map(|mode| MenuMode {
+                id: mode.id.clone(),
+                label: escape_mnemonics(&shown_name(mode)),
             })
             .collect();
+        // The menu does not list Raw, and the engine falls back to Clean.
+        let selected = settings
+            .find_mode(&settings.mode)
+            .unwrap_or_else(Mode::clean);
         Self {
             mode: settings.mode.clone(),
+            mode_name: shown_name(&selected),
             modes,
         }
     }
@@ -100,6 +101,13 @@ impl MenuSettings {
 
     pub fn selected_mode_slot(&self) -> Option<usize> {
         self.modes.iter().position(|mode| mode.id == self.mode)
+    }
+}
+
+fn shown_name(mode: &Mode) -> String {
+    match one_line_preview(&mode.name) {
+        name if name.is_empty() => one_line_preview(mode.id.as_str()),
+        name => name,
     }
 }
 
@@ -482,6 +490,7 @@ mod tests {
             ]
         );
         assert_eq!(menu.selected_mode_slot(), Some(4));
+        assert_eq!(menu.mode_name, "Q&A Notes draft");
         assert_eq!(menu.mode_id_at(4), Some(&ModeId::new("qa-notes")));
         assert_eq!(menu.mode_id_at(6), None);
     }
@@ -495,6 +504,7 @@ mod tests {
         let menu = MenuSettings::from_settings(&settings);
         assert_eq!(menu.selected_mode_slot(), None);
         assert_eq!(menu.modes.len(), 4);
+        assert_eq!(menu.mode_name, "Raw", "the bar still names it");
     }
 
     #[test]

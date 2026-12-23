@@ -1815,8 +1815,8 @@ def step_6c_onset_dictation(
        class Onset.RecordingBar) so FindWindowW succeeds even when the bar never displayed.
        -> Before key down, enumerate all Onset.RecordingBar windows for Onset.exe's Win32 PID and
           assert 0 are visible. During recording, require IsWindowVisible==1 AND realistic size
-          (body >= 100x20, plus owned stop window >= 16x16). After dictation, wait and assert all
-          Onset.RecordingBar windows return to IsWindowVisible==0.
+          (body >= 100x20), and no button window while the key is held. After dictation, wait and
+          assert all Onset.RecordingBar windows return to IsWindowVisible==0.
     4. WavAudioSource hitting EOF (AudioSourceExhausted) auto-ends the dictation at 4.14s even if
        HotkeyUp / release handling is broken, and corrupts key-up-to-text timing.
        -> Feed a temporary copy of the fixture WAV padded with +8s of trailing digital silence
@@ -1887,7 +1887,7 @@ def step_6c_onset_dictation(
        -> Time the hold from event=dictation.first_audio (not Popen start), hold speech_secs + 0.7s
           with +8s silence padding, and allow generous post-release timeouts (120s cold, 60s warm).
     3. Checking that the bar hid immediately after paste lands races with CONFIRMATION_DURATION
-       (900ms "Inserted in ..." confirmation banner).
+       (900ms "Added to ..." confirmation banner).
        -> Poll win-probe WAIT_HIDDEN up to 8s after paste lands before asserting hidden and before
           starting Dictation 2.
     4. Clipboard restore (~180ms after paste) overwrites Dictation 2's pre-seeded clipboard sentinel
@@ -2710,32 +2710,22 @@ def step_6c_onset_dictation(
                     f"{label}: bar visibility wait (key_down_to_bar_ms={key_down_to_bar_ms}, key_down_tick={key_down_tick}, bar_vis_tick={bar_vis_tick})",
                     "\n".join(vis_lines),
                 )
-                # A visible body (>=100x20) and a visible stop window (>=16x16) that it owns,
-                # both in one sample.
-                def body_and_stop(wins: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-                    shown = [w for w in wins if w["visible"]]
-                    bodies = [w for w in shown if w["w"] >= 100 and w["h"] >= 20]
-                    owners = {w["hwnd"].lower() for w in bodies}
-                    stops = [w for w in shown if w["owner"].lower() in owners and w["w"] >= 16 and w["h"] >= 16]
-                    return bodies, stops
-
-                body_wins, stop_wins = body_and_stop(bar_wins)
-                # The app shows the body, then the stop button, in one frame. The probe above
-                # returns at the first visible window and can land between the two. The time
-                # to the bar is still taken from that first sample.
-                stop_deadline = time.monotonic() + 0.5
-                while body_wins and not stop_wins and time.monotonic() < stop_deadline:
-                    bar_wins, _ = parse_probe_windows(probe_cmd(f"LIST Onset.RecordingBar {onset_win_pid}"))
-                    if time.monotonic() < stop_deadline:
-                        body_wins, stop_wins = body_and_stop(bar_wins)
+                # The app shows the body, then a button if there is one, in one frame. The probe
+                # above can land between the two, so look again. Only the body may be there: letting
+                # go of the key ends this recording, and a button would take clicks meant for the
+                # app behind the bar.
+                time.sleep(0.2)
+                bar_wins, _ = parse_probe_windows(probe_cmd(f"LIST Onset.RecordingBar {onset_win_pid}"))
                 visible_bars = [w for w in bar_wins if w["visible"] and w["w"] >= 16 and w["h"] >= 16]
+                body_wins = [w for w in visible_bars if w["w"] >= 100 and w["h"] >= 20]
+                button_wins = [w for w in visible_bars if w not in body_wins]
                 result["visible_bar_count"] = len(visible_bars)
                 result["body_wins"] = body_wins
-                result["stop_wins"] = stop_wins
+                result["button_wins"] = button_wins
                 if not body_wins:
                     failures.append(f"{label}: no visible Onset.RecordingBar body (>=100x20): {bar_wins}")
-                if not stop_wins:
-                    failures.append(f"{label}: no visible owned stop window alongside bar body: {bar_wins}")
+                if button_wins:
+                    failures.append(f"{label}: the bar has a button while the key is held: {bar_wins}")
             else:
                 append_log(logs, f"{label}: bar visibility wait (TIMEOUT)", "\n".join(vis_lines))
                 failures.append(

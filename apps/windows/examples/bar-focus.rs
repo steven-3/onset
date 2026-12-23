@@ -1,7 +1,7 @@
 //! Exercise the actual Windows popup without recording, typing or touching the clipboard.
 #[cfg(windows)]
 fn main() -> std::io::Result<()> {
-    use inflect_windows::{BarState, Levels, RecordingBar, RecordingTrigger, Theme};
+    use inflect_windows::{BarState, Levels, RecordingBar, RecordingTrigger};
     use std::{io, ptr::null_mut, thread, time::Duration};
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -32,14 +32,12 @@ fn main() -> std::io::Result<()> {
     for sample in [0.0, 0.04, 0.35, 0.12, 0.65, 0.22, 0.03, 0.0].repeat(4) {
         levels.push(sample);
     }
-    bar.show(
-        BarState::Recording {
-            trigger: RecordingTrigger::Hold,
-            seconds: 5,
-            levels,
-        },
-        Theme::Light,
-    )?;
+    bar.show(BarState::Recording {
+        trigger: RecordingTrigger::HandsFree,
+        seconds: 5,
+        levels,
+        mode: "Prompt".to_owned(),
+    })?;
     if focus()? != before {
         return Err(io::Error::other("Focus changed when showing the bar"));
     }
@@ -57,7 +55,7 @@ fn main() -> std::io::Result<()> {
         if focus()? != before {
             return Err(io::Error::other("Active window or focused control changed"));
         }
-        if stop {
+        if stop.is_some() {
             bar.hide();
             if focus()? != before {
                 return Err(io::Error::other("Focus changed when hiding the bar"));

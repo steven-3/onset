@@ -4,7 +4,7 @@
 use crate::dialogs;
 use crate::first_run::{PROCESSOR_TOO_OLD, Processor};
 use crate::menu_reader::{MenuReader, MenuSource};
-use crate::model_setup::{Msg, Setup, load_memory};
+use crate::model_setup::{ModelRole, Msg, Setup, load_memory};
 use crate::model_thread::ModelThread;
 use crate::model_work::WindowsModelWork;
 use crate::observer::{HostSignals, QueuedEvent, UiMailbox, WM_APP_OBSERVER, WindowObserver};
@@ -14,7 +14,7 @@ use crate::presenter::{
 use crate::process::{
     InstanceAcquire, SHOW_EXISTING_ACK, acquire_or_notify_existing, append_shell_log,
     disable_power_throttling, enable_per_monitor_dpi_v2, install_panic_hook,
-    open_folder_in_explorer, open_page, read_windows_themes, suppress_error_dialogs, to_wide,
+    open_folder_in_explorer, open_page, read_tray_theme, suppress_error_dialogs, to_wide,
 };
 use crate::recent::{RecentList, menu_read_wait, recent_menu_items, text_to_copy};
 use crate::recent_source::{EngineRecentSource, copy_to_clipboard};
@@ -35,7 +35,7 @@ use crate::update_model::{INITIAL_DELAY, UpdateState, update_menu_items};
 use crate::update_work::{UpdateSource, WindowsUpdateWork};
 use crate::updater::Updater;
 use crate::win_sounds::spawn_windows_sound_worker;
-use crate::{BarState, RecordingBar, Theme};
+use crate::{BarButton, BarState, RecordingBar, Theme};
 use inflect_core::{
     DataPaths, EngineObserver, HotkeyArmState, PermissionKind, SettingValue, Settings,
 };
@@ -372,7 +372,6 @@ struct AppHost {
     shutdown: Arc<ShutdownController>,
     drain_buf: VecDeque<QueuedEvent>,
     origin: Instant,
-    bar_theme: Theme,
     tray_theme: Theme,
     timer_error_logged: bool,
     bar_error_logged: bool,
@@ -470,7 +469,7 @@ impl AppHost {
         let Some(bar) = self.bar.as_mut() else {
             return;
         };
-        match bar.show(state, self.bar_theme) {
+        match bar.show(state) {
             Ok(()) => self.note_bar_presented(),
             Err(err) => {
                 bar.hide();
@@ -506,8 +505,8 @@ impl AppHost {
             None => return,
         };
         match outcome {
-            Ok(true) => self.handle_stop_clicked(),
-            Ok(false) => self.note_bar_presented(),
+            Ok(Some(button)) => self.handle_bar_button(button),
+            Ok(None) => self.note_bar_presented(),
             Err(err) => {
                 if let Some(bar) = self.bar.as_mut() {
                     bar.hide();
@@ -551,7 +550,9 @@ impl AppHost {
                     }
                 }
                 // Both may pump messages. What they recorded is handled by the loop this is in.
-                WindowCommand::OpenMicrophoneSettings => self.open_microphone_settings(),
+                WindowCommand::OpenMicrophoneSettings => {
+                    self.open_microphone_settings();
+                }
                 WindowCommand::OpenLogFolder => self.open_log_folder(),
             }
         }
@@ -570,7 +571,7 @@ impl AppHost {
                 self.tray.reinstall();
             }
             if drained.theme_changed {
-                self.refresh_themes();
+                self.refresh_theme();
             } else if drained.dpi_changed {
                 self.tray.refresh_icon(self.tray_theme);
             }
@@ -604,6 +605,21 @@ impl AppHost {
     fn handle_timer(&mut self, id: usize) {
         let now = self.origin.elapsed();
         self.dispatch_event(AppEvent::TimerFired(TimerId(id)), now);
+    }
+
+    fn handle_bar_button(&mut self, button: BarButton) {
+        let now = self.origin.elapsed();
+        match button {
+            BarButton::Stop => self.handle_stop_clicked(),
+            BarButton::OpenMicrophoneSettings => {
+                if self.open_microphone_settings() {
+                    self.dispatch_event(AppEvent::NoticeAnswered, now);
+                }
+            }
+            BarButton::GetSpeechModel => {
+                self.dispatch_event(AppEvent::ModelChosen(ModelRole::Speech), now);
+            }
+        }
     }
 
     fn handle_stop_clicked(&mut self) {
@@ -832,9 +848,9 @@ impl AppHost {
         }
     }
 
-    fn open_microphone_settings(&mut self) {
+    fn open_microphone_settings(&mut self) -> bool {
         let Some(engine) = &self.engine else {
-            return;
+            return false;
         };
         if let Err(err) = engine.open_permission_settings(PermissionKind::Microphone) {
             append_shell_log(self.logs_dir.as_deref(), "action", &err.to_string());
@@ -843,7 +859,9 @@ impl AppHost {
                 AppEvent::ActionError("Could not open Windows Settings".to_owned()),
                 now,
             );
+            return false;
         }
+        true
     }
 
     /// Changes one setting of the running engine, which saves it. Asked after the catch-up above:
@@ -1005,15 +1023,9 @@ impl AppHost {
         }
     }
 
-    fn refresh_themes(&mut self) {
-        let (bar_theme, tray_theme) = read_windows_themes();
-        let bar_changed = bar_theme != self.bar_theme;
-        self.bar_theme = bar_theme;
-        self.tray_theme = tray_theme;
-        self.tray.refresh_icon(tray_theme);
-        if bar_changed && let Some(state) = self.presenter.visible_bar().cloned() {
-            self.show_bar_state(state);
-        }
+    fn refresh_theme(&mut self) {
+        self.tray_theme = read_tray_theme();
+        self.tray.refresh_icon(self.tray_theme);
     }
 
     fn cancel_all_timers(&self) {
@@ -1258,7 +1270,7 @@ fn run_inner(
     };
 
     // 5. Create the tray icon and recording bar after the shortcut is armed.
-    let (bar_theme, tray_theme) = read_windows_themes();
+    let tray_theme = read_tray_theme();
     let presenter = AppPresenter::default();
     let (tray, tray_icon_err) = TrayIcon::new(
         tray_window.hwnd(),
@@ -1304,7 +1316,6 @@ fn run_inner(
         shutdown: Arc::clone(&shutdown),
         drain_buf: VecDeque::new(),
         origin,
-        bar_theme,
         tray_theme,
         timer_error_logged: false,
         bar_error_logged: false,
@@ -1402,7 +1413,7 @@ fn run_inner(
     // 6. Warm the system font into memory once at the end of startup so the first key press
     //    does not pay a cold disk read on the GUI thread.
     if host.bar.is_some()
-        && let Err(err) = crate::text::system_font()
+        && let Err(err) = crate::text::Fonts::system()
     {
         host.record_bar_failure(&format!("System font load failed: {err}"));
     }

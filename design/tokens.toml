@@ -56,6 +56,7 @@ bar_control = { light = 0x323438, dark = 0x323438 }
 bar_recording = { light = 0xFF5A52, dark = 0xFF5A52 }
 bar_success = { light = 0x6CC892, dark = 0x6CC892 }
 bar_shadow = { light = 0x000000, dark = 0x000000 }
+bar_warning = { light = 0xF0B95A, dark = 0xF0B95A } # the symbol of trouble
 
 # Window traffic-light controls (macOS proof chrome)
 close = { light = 0xFF5F57, dark = 0xFF5F57 }
@@ -156,9 +157,9 @@ width = 544.0
 height = 64.0
 compact_width = 352.0
 compact_height = 48.0
-windows_width = 320.0
+windows_width = 480.0    # the most it takes: the bar is as wide as what it shows
 windows_height = 48.0
-windows_pad = 16.0
+windows_pad = 24.0      # around the bar, for its shadow
 control = 32.0
 stop_glyph = 12.0
 stop_glyph_radius = 2.0
@@ -167,6 +168,16 @@ recovery_width = 126.0
 waveform_step = 6.0
 waveform_stroke_mac = 3.0
 waveform_stroke_windows = 3.0
+waveform_count = 28.0      # bars while listening
+waveform_rest_count = 18.0 # bars while the words are cleaned up
+inset = 18.0               # from the round end to what it shows
+gap = 14.0                 # between two things it shows
+dot = 8.0
+symbol = 16.0
+symbol_stroke = 1.75
+shadow_drop = 6.0
+shadow_blur = 18.0
+shadow_alpha = 0.32
 
 [layout]
 page_margin = 36.0

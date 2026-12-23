@@ -85,7 +85,7 @@ pub(super) fn ready_presenter() -> AppPresenter {
 // 2. Slow (>150 ms) dictation fails to show Working(Transcribing -> Rewriting -> Inserting/Copying).
 // 3. Clipboard fallback during Delivering (Deliver error followed by DictationFinished) wrongly
 //    shows Inserted instead of Copied.
-// 4. Secure field or blank app name leaks into "Inserted in <app>" instead of "Text inserted".
+// 4. Secure field or blank app name leaks into "Added to <app>" instead of "Text inserted".
 // 5. Cancelling during Recording or before the 150 ms processing delay leaves the bar stuck open
 //    or lets a stale ProcessingDelay timer re-open Working after Idle.
 // 6. Double-tap upgrade (Hold -> HandsFree) resets elapsed seconds or wipes waveform levels.
@@ -178,7 +178,7 @@ fn fast_dictation_skips_working_flash_and_survives_trailing_ready_until_dismiss(
         BarAction::Show(BarState::Inserted(Some("Notepad".to_owned())))
     );
     assert!(done.timers.contains(&TimerAction::Cancel(proc_id)));
-    assert_eq!(p.tray_snapshot().status_label, "Inserted in Notepad");
+    assert_eq!(p.tray_snapshot().status_label, "Added to Notepad");
 
     // Engine immediately emits Ready after DictationFinished -> MUST NOT hide confirmation.
     let ready = p.handle(
@@ -418,8 +418,10 @@ fn hold_to_handsfree_preserves_levels_and_clock_and_skips_tray_rebuilds_on_level
             trigger,
             seconds,
             levels,
+            mode,
         }) => {
             assert_eq!(trigger, RecordingTrigger::HandsFree);
+            assert_eq!(mode, "Clean");
             assert_eq!(seconds, 1);
             assert_ne!(levels, Levels::default(), "levels must be preserved");
         }

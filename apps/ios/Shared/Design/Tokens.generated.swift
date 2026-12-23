@@ -51,6 +51,7 @@ enum Tokens {
         static let barRecording = ColorPair(light: 0xFF5A52, dark: 0xFF5A52)
         static let barSuccess = ColorPair(light: 0x6CC892, dark: 0x6CC892)
         static let barShadow = ColorPair(light: 0x000000, dark: 0x000000)
+        static let barWarning = ColorPair(light: 0xF0B95A, dark: 0xF0B95A)
         static let key = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.8, darkAlpha: 0.164)
         static let keyPressed = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 1, darkAlpha: 0.34)
         static let restControl = ColorPair(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.07, darkAlpha: 0.13)
@@ -101,6 +102,8 @@ enum Tokens {
         static let waveformStep: CGFloat = 6
         static let waveformStrokeMac: CGFloat = 3
         static let waveformStrokeWindows: CGFloat = 3
+        static let waveformCount: CGFloat = 28
+        static let waveformRestCount: CGFloat = 18
     }
 
     enum Size {

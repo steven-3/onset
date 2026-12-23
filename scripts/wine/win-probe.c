@@ -349,6 +349,22 @@ static void cmd_menu_key(DWORD filter_pid, const char *key) {
     fflush(stdout);
 }
 
+/* Clicks the button on the bar of `filter_pid`: the visible bar window that another one owns. */
+static void cmd_bar_click(DWORD filter_pid) {
+    HWND hwnd = NULL;
+    BOOL ok = FALSE;
+    while (!ok && (hwnd = FindWindowExW(NULL, hwnd, L"Onset.RecordingBar", NULL)) != NULL) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(hwnd, &pid);
+        if (pid == filter_pid && IsWindowVisible(hwnd) && GetWindow(hwnd, GW_OWNER)) {
+            ok = PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(16, 16))
+                && PostMessageW(hwnd, WM_LBUTTONUP, 0, MAKELPARAM(16, 16));
+        }
+    }
+    fprintf(stdout, "END ok=%d\n", ok ? 1 : 0);
+    fflush(stdout);
+}
+
 static BOOL CALLBACK print_child_cb(HWND hwnd, LPARAM lparam) {
     (void)lparam;
     static wchar_t text[4096];
@@ -435,6 +451,8 @@ int wmain(int argc, wchar_t **argv) {
                 cmd_window_key((DWORD)pid, cmd);
             } else if (sscanf(line, "WINDOW_TEXT %lu %63[^\r\n]", &pid, cmd) == 2) {
                 cmd_window_text((DWORD)pid, cmd);
+            } else if (sscanf(line, "BAR_CLICK %lu", &pid) == 1) {
+                cmd_bar_click((DWORD)pid);
             } else if (sscanf(line, "MENU_KEY %lu %63s", &pid, cmd) == 2) {
                 cmd_menu_key((DWORD)pid, cmd);
             } else {

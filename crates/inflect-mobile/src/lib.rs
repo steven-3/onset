@@ -354,7 +354,7 @@ mod tests {
     fn shared_words_read_as_on_the_mac() {
         let words = words();
         assert_eq!(words.listening, "Listening…");
-        assert_eq!(words.rewriting, "Rewriting…");
+        assert_eq!(words.rewriting, "Cleaning up");
         assert_eq!(words.text_inserted, "Text inserted");
         assert_eq!(words.copied_to_clipboard, "Copied to clipboard");
         assert_eq!(words.not_pasted, "Not pasted");

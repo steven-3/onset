@@ -527,14 +527,21 @@ def step_6e_fresh_pc(
              r'cmd.exe /c echo %1> C:\onset-fresh\opened.txt', "/f"], env=env, timeout=30.0
         )
         checks.check(rc == 0, "7: Windows' microphone switch is off", err)
+        def settings_page_opened(what: str) -> None:
+            wait_until(opened.is_file, 15.0)
+            page = opened.read_text(errors="replace") if opened.is_file() else ""
+            checks.check("ms-settings:privacy-microphone" in page, f"7: {what} opens Windows' microphone page", page)
+
         tap_and_shot("16-microphone-off", "the shortcut with the microphone switched off")
+        clicked = probe_cmd(f"BAR_CLICK {onset_pid()}")
+        checks.check("END ok=1" in clicked, "7: the bar has a button when the microphone is off", str(clicked))
+        settings_page_opened("the button on the bar")
+        gone = probe_cmd(f"WAIT_HIDDEN Onset.RecordingBar {onset_pid()} 2000")
+        checks.check(any(ln.startswith("HIDDEN") for ln in gone), "7: the bar leaves when its button was used", str(gone))
+        opened.unlink(missing_ok=True)
         # Above the dictations are 6, the search, and 7, the button of the notice.
         window(1, "17-window-microphone-off", "the window with the microphone switched off", lambda w: w.press(7))
-        wait_until(opened.is_file, 15.0)
-        checks.check(
-            opened.is_file() and "ms-settings:privacy-microphone" in opened.read_text(errors="replace"),
-            "7: the button in the window opens Windows' microphone page",
-        )
+        settings_page_opened("the button in the window")
         tools.run_cmd(["wine", "reg", "delete", tools.MIC_NONPACKAGED_REG_KEY, "/v", "Value", "/f"], env=env, timeout=30.0)
         menu("the menu after the switch is on again", [], "18-menu-microphone-on")
         quit_onset()

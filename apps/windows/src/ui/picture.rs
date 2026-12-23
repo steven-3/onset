@@ -8,13 +8,13 @@ use tiny_skia::{
     FillRule, FilterQuality, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pixmap,
     PixmapPaint, PixmapRef, Stroke, Transform,
 };
-use ttf_parser::{Face, GlyphId, OutlineBuilder, Tag};
+use ttf_parser::{Face, GlyphId, OutlineBuilder};
 
 pub struct PictureCanvas {
     pub pixels: Pixmap,
     scale: f32,
     text_scale: f32,
-    fonts: HashMap<u16, Face<'static>>,
+    fonts: HashMap<(u16, u32), Face<'static>>,
     clips: Vec<Rect>,
     transform: Transform,
 }
@@ -34,11 +34,12 @@ impl PictureCanvas {
     }
 
     fn face(&mut self, role: Type) -> &Face<'static> {
-        self.fonts.entry(role.weight()).or_insert_with(|| {
-            let mut face = crate::text::system_font().expect("this system has a font");
-            face.set_variation(Tag::from_bytes(b"wght"), f32::from(role.weight()));
-            face
-        })
+        self.fonts
+            .entry((role.weight(), role.size() as u32))
+            .or_insert_with(|| {
+                crate::text::system_font(role.weight(), role.size())
+                    .expect("this system has a font")
+            })
     }
 
     /// Splits `words` into lines, each with its width.
