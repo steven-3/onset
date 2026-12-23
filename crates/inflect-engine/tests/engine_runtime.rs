@@ -6677,7 +6677,7 @@ fn the_app_in_front_at_release_decides_the_style() {
 /// out, and what was cut for the first app does not.
 #[test]
 fn words_that_move_to_a_coding_assistant_are_rewritten_for_it() {
-    let said = "Can you open the report? It has 40 rows.";
+    let said = "Can you open the report? It basically has 40 rows.";
     let wrote = "Open the report. It has 40 rows.";
     let rig = rig_in_front_of("style-into-prompt", said, "com.apple.Notes", "Notes");
     *rig.llm.response.lock().unwrap() = Ok(wrote.to_owned());
@@ -6900,11 +6900,30 @@ fn history_and_the_log_know_what_a_dictation_was_made_with() {
     assert!(!log.contains("quarterly"), "{log}");
 }
 
+/// Where no answer could change a word, the model is not asked, and a dictation waits for
+/// nothing: not for the rewrite, and not for a model that still has to load.
+#[test]
+fn a_prompt_with_nothing_to_leave_out_goes_out_without_the_model() {
+    let rig = rig_with_a_model(
+        "prompt-tidy",
+        "Can you open the report? It has 40 rows.",
+        ModeId::prompt(),
+    );
+    let loading = Gate::closed();
+    *rig.llm.warm_gate.lock().unwrap() = Some(loading.clone());
+    *rig.llm.gate.lock().unwrap() = Some(loading.clone());
+    hold_and_release(&rig);
+    loading.open();
+    assert_eq!(pasted(&rig), ["Open the report. It has 40 rows."]);
+    assert!(asked(&rig).is_empty(), "{:?}", asked(&rig));
+    assert_eq!(newest_rewrite(&rig), None);
+}
+
 /// A Prompt rewrite that is wrong in one sentence gives its other sentences, the same way for a
 /// dictation and for a text polished in Settings, and both say what was refused.
 #[test]
 fn a_prompt_rewrite_wrong_in_one_sentence_is_used_for_the_others() {
-    let said = "Can you open the report? It has 40 rows. Could you check the footer?";
+    let said = "Can you open the report? It basically has 40 rows. Could you check the footer?";
     let models = FakeModelRepo::with_installed("cohere-nano");
     models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
     let rig = Rig::build(temp_paths("prompt-part"), said, models, true, LogMode::File);

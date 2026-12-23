@@ -19,7 +19,7 @@ use inflect_core::{
 };
 use inflect_text::{
     Formatting, ModelRewrite, RejectReason, VocabMatchResult, VocabMatcher, build_mode_prompt,
-    build_piece_prompt, cuts_from_model, fit_between, is_messy, pieces,
+    build_piece_prompt, cuts_from_model, fit_between, model_may_cut, pieces,
     polish_with_matcher_with_hits, prepare_for_model, rewrite_from_model,
 };
 use std::collections::{HashMap, VecDeque};
@@ -69,7 +69,7 @@ struct Ask {
     /// The rules' own text for it.
     rules: String,
     gap: String,
-    /// The rules left nothing here for Clean to ask about.
+    /// No edit could change anything here, so the model is not asked.
     skip: bool,
 }
 
@@ -106,6 +106,11 @@ fn in_pieces(mode: &Mode, local: bool) -> bool {
         )
 }
 
+/// The built-in model is asked only to leave words out, so nothing else of its edit is used.
+fn takes_cuts(mode: &Mode) -> bool {
+    matches!(mode.kind, ModeKind::Clean | ModeKind::Prompt)
+}
+
 /// Clean asks for no rewrite: the model may only leave out words, and History says nothing
 /// about one that did not.
 fn only_cuts(mode: &Mode) -> bool {
@@ -130,7 +135,7 @@ impl Draft {
                     source: piece.text.to_owned(),
                     rules: piece.text.to_owned(),
                     gap: piece.gap.to_owned(),
-                    skip: only_cuts(mode) && !is_messy(piece.text),
+                    skip: takes_cuts(mode) && !model_may_cut(piece.text, &mode.kind),
                 })
                 .collect()
         } else {
@@ -150,9 +155,8 @@ impl Draft {
         })
     }
 
-    /// The model was asked only to leave words out, so nothing else of its edit is used.
     fn leaves_out(&self) -> bool {
-        self.split && matches!(self.mode.kind, ModeKind::Clean | ModeKind::Prompt)
+        self.split && takes_cuts(&self.mode)
     }
 
     /// The texts to ask about, in order.
@@ -191,12 +195,20 @@ impl Draft {
 
     fn finish(self, answers: &HashMap<String, Answer>, matcher: &VocabMatcher) -> Finished {
         let mut text = String::with_capacity(self.rules.text.len());
-        let (mut asked, mut used) = (false, false);
+        let (mut asked, mut used, mut changed) = (false, false, false);
         let mut rejected: Option<(RejectReason, &'static str)> = None;
         let mut miss: Option<Miss> = None;
         for ask in &self.asks {
             let mut out = None;
-            if !ask.skip {
+            if ask.skip {
+                // What any answer would have given, "Can you check it?" as "Check it." included.
+                if let ModelRewrite::Whole(edit) =
+                    cuts_from_model(&ask.rules, &ask.rules, &self.mode.kind)
+                {
+                    changed |= edit != ask.rules;
+                    out = Some(edit);
+                }
+            } else {
                 asked = true;
                 match answers.get(&ask.source).unwrap_or(&Err(Miss::TooSlow)) {
                     Ok(wrote) => {
@@ -263,7 +275,7 @@ impl Draft {
             (None, Some(Miss::TooSlow)) => Some(RewriteOutcome::TooSlow),
             (None, Some(Miss::Failed(_))) => Some(RewriteOutcome::ModelError),
         };
-        let (text, hits) = if used {
+        let (text, hits) = if used || changed {
             let after = matcher.apply_with_hits(&text);
             let hits = merge_vocab_hits(&self.rules.matched_ids, &after.matched_ids);
             (after.text, hits)
