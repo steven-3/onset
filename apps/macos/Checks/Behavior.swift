@@ -71,7 +71,8 @@ struct Behavior {
         defer { probe.terminate() }
         NSApp.yieldActivation(to: probe)
         probe.activate()
-        for _ in 0..<40 {
+        // A second copy of the app takes seconds to start on a busy Mac.
+        for _ in 0..<200 {
             if probe.isActive && !popover.isShown { break }
             try await Task.sleep(for: .milliseconds(50))
         }

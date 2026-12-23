@@ -774,6 +774,15 @@ fn is_filler_you_know(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
 
     let prev_comma = prev.is_some_and(|p| tokens[p].pauses());
     let second_comma = second.pauses();
+    // "If you know, you know".
+    let word = |at: Option<usize>| at.map_or("", |at| tokens[at].lower_str(arena));
+    let subject = prev.and_then(|p| prev_active(tokens, p));
+    if word(prev) == "know"
+        && word(subject) == "you"
+        && is_subordinate_opener_word(word(subject.and_then(|s| prev_active(tokens, s))))
+    {
+        return false;
+    }
     if prev_comma && (second_comma || second.ends_sentence() || next.is_none()) {
         return true;
     }

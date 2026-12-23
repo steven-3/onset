@@ -497,12 +497,13 @@ fn normalize_spacing(text: &str) -> String {
                             .count();
                         digits_after == 2
                     }
+                    // "1 , 000" is one number, "200, 300" are two.
                     ',' => {
                         let digits_after = chars[j..]
                             .iter()
                             .take_while(|ch| ch.is_ascii_digit())
                             .count();
-                        digits_after == 3
+                        digits_after == 3 && chars[i - 1] == ' '
                     }
                     _ => false,
                 };
