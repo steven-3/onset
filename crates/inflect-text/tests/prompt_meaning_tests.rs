@@ -48,6 +48,18 @@ fn an_edit_that_changes_what_was_meant_is_not_used() {
             "Remove stains with vinegar.",
         ),
         ("Would you sell the boat?", "Sell the boat."),
+        // An unfinished question became an order.
+        (
+            "Can you close the gate instead of?",
+            "Close the gate instead of.",
+        ),
+        ("Could you open the box and?", "Open the box and."),
+        ("Can you move the?", "Move the."),
+        // A wish became an order that says nothing.
+        (
+            "I want you to be able to fetch my notes.",
+            "Be able to fetch my notes.",
+        ),
         // A word moved or a pointer went.
         (
             "She took the sticker off that box.",
@@ -189,6 +201,15 @@ fn an_edit_that_only_tightens_is_used() {
             "Can you tell me why the pump is loud?",
             "Tell me why the pump is loud.",
         ),
+        (
+            "Can you tell me what the lid is made of?",
+            "Tell me what the lid is made of.",
+        ),
+        (
+            "Can you open the box and close the gate?",
+            "Open the box and close the gate.",
+        ),
+        ("I want you to fetch my notes.", "Fetch my notes."),
         (
             "Could you take a look at the pump?",
             "Take a look at the pump.",
@@ -393,6 +414,44 @@ fn the_built_in_model_cuts_only_what_says_nothing() {
             "Ask the neighbours, like, Pat and Lee.",
             "Ask the neighbours Pat and Lee.",
             "Ask the neighbours, Pat and Lee.",
+        ),
+        // Two sides that do not read on keep the comma or the dash that stood there.
+        (
+            &clean,
+            "It rained, basically, the match was off.",
+            "It rained the match was off.",
+            "It rained, the match was off.",
+        ),
+        (
+            &clean,
+            "He left — you know — we stayed.",
+            "He left we stayed.",
+            "He left — we stayed.",
+        ),
+        (
+            &clean,
+            "The gate opened, honestly, with a loud noise.",
+            "The gate opened with a loud noise.",
+            "The gate opened with a loud noise.",
+        ),
+        // And with no mark there, the filler stays.
+        (
+            &prompt,
+            "It breaks when obviously with the lid open it can work.",
+            "It breaks when with the lid open it can work.",
+            "It breaks when obviously with the lid open it can work.",
+        ),
+        (
+            &prompt,
+            "We need obviously they want a roof.",
+            "We need they want a roof.",
+            "We need obviously they want a roof.",
+        ),
+        (
+            &prompt,
+            "The lid is obviously loose.",
+            "The lid is loose.",
+            "The lid is loose.",
         ),
         // The word that would be left alone keeps its filler.
         (

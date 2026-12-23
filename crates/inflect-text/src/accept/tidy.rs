@@ -8,7 +8,7 @@ use super::prompt::{
     word_spans,
 };
 use super::{AcceptanceDecision, Formatting};
-use crate::fillers::{is_mention_word, opens_with_a_verb};
+use crate::fillers::{is_auxiliary, is_mention_word, joins_with_a_comma, opens_with_a_verb};
 
 /// `rules` without its spoken fluff, or `None` when nothing goes or the edit would not pass the
 /// check a model's edit of the same dictation must pass. `raw` is the dictation the check reads,
@@ -27,12 +27,14 @@ pub(crate) fn cut_spoken_fluff(
     if corrects_itself(&raw) {
         return None;
     }
-    // `check_prompt_output` without its search for a tidier text, which this is.
+    // `check_prompt_output` without its search for a tidier text, which this is. A dictation of
+    // greetings only ("Hello. Hi there.") goes out as it was said.
     let passes = |said: &str, wrote: &str| {
-        matches!(
-            check_prompt_edit(said.trim(), wrote.trim(), formatting),
-            AcceptanceDecision::Accept(_)
-        )
+        wrote.contains(char::is_alphanumeric)
+            && matches!(
+                check_prompt_edit(said.trim(), wrote.trim(), formatting),
+                AcceptanceDecision::Accept(_)
+            )
     };
     let whole = join(&sentences, &cuts);
     if passes(&raw, &whole) {
@@ -143,11 +145,50 @@ fn cut_sentence(
     if !about_words {
         text = cut_softeners(&text);
         text = cut_tail(&text, next);
+        // "And yeah, you know what I mean?" leaves "And yeah."
+        if text != sentence && only_leads_in(&text) {
+            return Some(String::new());
+        }
     }
     if next.is_none() {
         text = cut_sign_off(&text);
     }
     (text != sentence).then_some(text)
+}
+
+/// Nothing is left of a sentence but the words that joined it to the one before: "And yeah."
+/// A "yeah" alone may be an answer.
+pub(super) fn only_leads_in(text: &str) -> bool {
+    let words = lower_words(text);
+    words.len() > 1
+        && matches!(words[0].as_str(), "and" | "but" | "so")
+        && words[1..]
+            .iter()
+            .all(|word| matches!(word.as_str(), "yeah" | "okay" | "right" | "so" | "like"))
+}
+
+/// A clause with its own subject starts with these words, so an adverb before it says how the
+/// speaker takes it. Without one ("obviously, bring another chair") the adverb is the only sign
+/// that the words are no order.
+pub(super) fn has_a_subject(words: &[String]) -> bool {
+    let word = |at: usize| words.get(at).map_or("", String::as_str);
+    if opens_with_a_verb(word(0), words.get(1).map(String::as_str)) {
+        return false;
+    }
+    let opens = starts_a_clause(word(0), false)
+        && !matches!(word(0), "for" | "here" | "in" | "on" | "please");
+    opens
+        || words
+            .iter()
+            .take(5)
+            .skip(1)
+            .take_while(|word| {
+                !matches!(
+                    word.as_str(),
+                    "that" | "which" | "who" | "what" | "how" | "where" | "if" | "when"
+                )
+            })
+            .any(|word| is_auxiliary(word))
 }
 
 /// What stands between an opener and the next word.
@@ -280,6 +321,11 @@ fn opener_len(
             };
             ((first || at > 0) && goes).then_some((1, false))
         }
+        ("honestly" | "basically", _)
+            if after(1) != After::End && !has_a_subject(&words[at + 1..]) =>
+        {
+            None
+        }
         ("anyway" | "anyways" | "honestly" | "basically", _) => (after(1) == After::Comma
             || (at > 0 && word(0) == "basically" && after(1) == After::Space && clause_at(1)))
         .then_some((1, false)),
@@ -320,7 +366,7 @@ fn cut_softeners(text: &str) -> String {
         else {
             return text;
         };
-        text = without_words(&text, &spans, &words, at, len);
+        text = without_words(&text, &spans, at, len);
         from = at;
     }
 }
@@ -377,36 +423,16 @@ const NOUN_OPENERS: &[&str] = &[
     "our", "their", "his", "me", "us", "about",
 ];
 
-/// `text` without the `len` words at `at`. The comma before them stays only when they stood
-/// between an opening clause and the main one ("If it stays, honestly, we should").
-fn without_words(
-    text: &str,
-    spans: &[(usize, usize)],
-    words: &[String],
-    at: usize,
-    len: usize,
-) -> String {
-    let before = spans[at - 1].1;
-    let end = spans[at + len - 1].1;
+/// `text` without the `len` words at `at`, joined as the word rules join two sides of a cut.
+fn without_words(text: &str, spans: &[(usize, usize)], at: usize, len: usize) -> String {
+    let (left, end) = (&text[..spans[at - 1].1], spans[at + len - 1].1);
     let Some(&(next, _)) = spans.get(at + len) else {
-        return format!("{}{}", &text[..before], &text[end..]);
+        return format!("{left}{}", &text[end..]);
     };
-    let had_comma = text[before..].starts_with(',');
-    let opened = matches!(
-        words[0].as_str(),
-        "if" | "when" | "while" | "after" | "before" | "once"
-    );
-    let clause = starts_a_clause(&words[at + len], false);
-    let joined = matches!(
-        words[at - 1].as_str(),
-        "and" | "but" | "so" | "because" | "that"
-    );
-    let gap = if had_comma && opened && clause && !joined {
-        ", "
-    } else {
-        " "
-    };
-    format!("{}{gap}{}", &text[..before], &text[next..])
+    let right = &text[next..];
+    let paused = |from: usize| text[from..].starts_with(',');
+    let comma = joins_with_a_comma(left, right, paused(left.len()), paused(end));
+    format!("{left}{}{right}", if comma { ", " } else { " " })
 }
 
 /// `text` without the words at its end that ask or add nothing: "it's big, you know what I

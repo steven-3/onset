@@ -34,7 +34,7 @@ fn clean_leaves_out_filler_and_starts_that_were_dropped() {
         ),
         (
             "The report opens, you know, when it wants to.",
-            "The report opens, when it wants to.",
+            "The report opens when it wants to.",
         ),
         (
             "If I open the, if I open it twice the timer stops.",

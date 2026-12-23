@@ -67,9 +67,18 @@ fn name_at(words: &[Word<'_>], i: usize) -> Option<&'static str> {
         When::Always => true,
         When::Language => {
             before.is_some_and(|w| w.is_any(BEFORE_A_LANGUAGE))
+                || (before.is_some_and(|w| w.is("to"))
+                    && words[..i - 1]
+                        .iter()
+                        .rev()
+                        .take_while(|w| !w.ends_clause())
+                        .any(|w| w.is_any(TURNS_INTO)))
                 || after.is_some_and(|w| w.is_any(AFTER_A_LANGUAGE))
         }
-        When::Place => before.is_some_and(|w| w.is_any(&["on", "to", "from", "in", "my", "our"])),
+        When::Place => before.is_some_and(|w| {
+            w.is_any(&["on", "from", "in", "my", "our"])
+                || (w.is("to") && i > 1 && !words[i - 2].is_any(BEFORE_AN_INFINITIVE))
+        }),
         When::CodingTool => {
             before.is_some_and(|w| w.is_any(BEFORE_A_TOOL))
                 && !after.is_some_and(|w| w.is_any(&["that", "which", "base", "review", "reviews"]))
@@ -81,7 +90,34 @@ fn name_at(words: &[Word<'_>], i: usize) -> Option<&'static str> {
 }
 
 const BEFORE_A_LANGUAGE: &[&str] = &[
-    "and", "in", "into", "of", "or", "our", "strict", "to", "use", "uses", "using", "with",
+    "and", "in", "into", "of", "or", "our", "strict", "use", "uses", "using", "with",
+];
+
+/// Verbs that change what something is written in, so "to" after them leads to a language.
+const TURNS_INTO: &[&str] = &[
+    "change",
+    "convert",
+    "converted",
+    "converting",
+    "migrate",
+    "migrated",
+    "migrating",
+    "move",
+    "moved",
+    "moving",
+    "port",
+    "ported",
+    "porting",
+    "rewrite",
+    "switch",
+    "switched",
+    "switching",
+];
+
+/// Words before "to" and a verb: "I need to get hub caps", "I want you to type script tags".
+const BEFORE_AN_INFINITIVE: &[&str] = &[
+    "need", "needs", "want", "wants", "have", "has", "had", "going", "trying", "try", "like",
+    "used", "you", "me", "us", "him", "her", "them", "how", "able", "about", "time",
 ];
 
 const AFTER_A_LANGUAGE: &[&str] = &[

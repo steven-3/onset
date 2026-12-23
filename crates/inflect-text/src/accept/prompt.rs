@@ -31,6 +31,7 @@ pub(super) fn check_prompt_output(
         AcceptanceDecision::Accept(edit) => {
             let passes = |text: &String| {
                 *text != edit
+                    && text.contains(char::is_alphanumeric)
                     && matches!(
                         check_prompt_edit(raw, text, formatting),
                         AcceptanceDecision::Accept(_)
@@ -171,6 +172,9 @@ fn fluff_in(raw: &str, listed: bool) -> Vec<bool> {
                 if ordinal && !raw[end..].starts_with(',') {
                     continue;
                 }
+                if wishes_an_ability(&lower[at + phrase.len()..]) {
+                    continue;
+                }
                 cut[start..end].iter_mut().for_each(|c| *c = true);
             }
         }
@@ -294,12 +298,35 @@ fn requests_an_action(words: &[String]) -> bool {
             let Some(verb) = rest.first().filter(|verb| *verb != "be" && *verb != "not") else {
                 return false;
             };
+            if is_unfinished(rest) {
+                return false;
+            }
             let begs = ALWAYS_ASKS.contains(frame)
                 || words.iter().any(|word| word == "please")
                 || (verb == "go" && rest.get(1).is_some_and(|word| word == "ahead"));
             begs || is_a_task(rest)
         })
     })
+}
+
+/// The request stops before what its last word waits for: "shut the gate instead of". After a
+/// question word or a second subject a preposition may end it: "tell me what it is for".
+fn is_unfinished(rest: &[String]) -> bool {
+    let Some(last) = rest.last().map(String::as_str) else {
+        return false;
+    };
+    match last {
+        "a" | "an" | "the" | "my" | "our" | "your" | "their" | "every" | "and" | "or" | "but"
+        | "because" | "if" | "than" | "without" | "gonna" => true,
+        "of" | "from" | "into" => !rest.iter().any(|word| {
+            WH_WORDS.contains(&word.as_str())
+                || matches!(
+                    word.as_str(),
+                    "that" | "i" | "we" | "you" | "they" | "he" | "she"
+                )
+        }),
+        _ => false,
+    }
 }
 
 /// Frames that ask for the action itself, whatever the verb.
@@ -942,9 +969,20 @@ fn leading_opener(text: &str) -> Option<(usize, bool)> {
         let phrase: Vec<&str> = phrase.split(' ').collect();
         let next = words.get(phrase.len())?;
         let matches = phrase.iter().zip(&words).all(|(want, got)| want == got);
-        (matches && !KEEP_OPENER_BEFORE.contains(&next.as_str()))
-            .then(|| (spans[phrase.len() - 1].1, frame))
+        // "Hi there" alone is one greeting, not "hi" and more.
+        let half = next == "there" && matches!(phrase[..], ["hi" | "hey"]);
+        let rest = &words[phrase.len()..];
+        (matches
+            && !half
+            && !wishes_an_ability(rest)
+            && !KEEP_OPENER_BEFORE.contains(&next.as_str()))
+        .then(|| (spans[phrase.len() - 1].1, frame))
     })
+}
+
+/// "I want you to be able to read it" is a wish; "be able to read it" is no order.
+fn wishes_an_ability(rest: &[String]) -> bool {
+    matches!(rest, [be, able, ..] if be == "be" && able == "able")
 }
 
 /// Sentence openers, longest first, and whether each frames an ask as a question.

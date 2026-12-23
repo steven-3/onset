@@ -7,6 +7,7 @@ use super::{
     INCOMPLETE_PHRASE_TAILS, SUBJECTS, Token, is_function_stutter_word, is_negated,
     is_sentence_start, is_subject_contraction, subject_root,
 };
+use crate::common_words::is_common_english_word;
 
 /// Runs on compacted tokens, so the word after another is the next token.
 pub(super) fn remove_restarts(tokens: &mut [Token<'_>], arena: &str) {
@@ -14,6 +15,9 @@ pub(super) fn remove_restarts(tokens: &mut [Token<'_>], arena: &str) {
     while i + 1 < tokens.len() {
         let end = dropped_subject(tokens, i, arena)
             .or_else(|| tried_again(tokens, i, arena))
+            .or_else(|| broken_off_word(tokens, i, arena))
+            .or_else(|| half_said_word(tokens, i, arena))
+            .or_else(|| asked_with_another_word(tokens, i, arena))
             .or_else(|| opened_before_a_condition(tokens, i, arena))
             .or_else(|| takes_the_other_one(tokens, i, arena));
         if let Some(end) = end {
@@ -109,6 +113,73 @@ pub(super) fn gives_up_a_denial(tokens: &[Token<'_>], at: usize, arena: &str) ->
             .take(6)
             .take_while(|&k| !tokens[k].ends_sentence() && !tokens[k].ends_comma())
             .any(|k| is_negated(tokens[k].lower_str(arena)))
+}
+
+/// "What fo- I saw": the recognizer writes a word that broke off with a dash, and a clause goes on
+/// after it. "Pre- and post-war" and "pre- combined" are whole.
+fn broken_off_word(tokens: &[Token<'_>], i: usize, arena: &str) -> Option<usize> {
+    let next = tokens.get(i + 1)?.lower_str(arena);
+    let half = tokens[i].lower_str(arena).strip_suffix('-')?;
+    let is_half = half.len() > 1 && half.bytes().all(|b| b.is_ascii_lowercase());
+    (is_half
+        && !is_known_word(half)
+        && !tokens[i].starts_uppercase()
+        && tokens[i].trailing.is_empty()
+        && SUBJECTS.contains(&next)
+        && in_one_go(tokens, i, i + 1))
+    .then_some(i + 1)
+}
+
+/// "I think, rem I remember the shop": the start of a word at the start of a clause, and the
+/// whole word right after its subject or after a hesitation.
+fn half_said_word(tokens: &[Token<'_>], i: usize, arena: &str) -> Option<usize> {
+    let said = tokens[i].lower_str(arena);
+    let half = said.trim_end_matches('-');
+    if !(2..=5).contains(&half.len())
+        || !half.bytes().all(|b| b.is_ascii_lowercase())
+        || tokens[i].starts_uppercase()
+        || is_known_word(half)
+        || !opens_a_clause(tokens, i, arena)
+    {
+        return None;
+    }
+    let next = tokens.get(i + 1)?;
+    let whole = if SUBJECTS.contains(&next.lower_str(arena)) {
+        i + 2
+    } else if tokens[i].had_hesitation_after {
+        i + 1
+    } else {
+        return None;
+    };
+    let word = tokens.get(whole)?.lower_str(arena);
+    (in_one_go(tokens, i, whole) && word.len() > half.len() + 1 && word.starts_with(half))
+        .then_some(i + 1)
+}
+
+fn is_known_word(word: &str) -> bool {
+    is_common_english_word(word) || crate::smart::is_spoken_english_word(word)
+}
+
+/// "What is where is the nearest shop?": the question begins again with another question word
+/// and the same verb.
+fn asked_with_another_word(tokens: &[Token<'_>], i: usize, arena: &str) -> Option<usize> {
+    let word = |k: usize| tokens.get(k).map_or("", |t| t.lower_str(arena));
+    let asks = |word: &str| matches!(word, "what" | "where" | "when" | "who" | "why" | "how");
+    let ends_as_one = tokens[i..]
+        .iter()
+        .find(|t| t.ends_sentence())
+        .is_some_and(|t| t.terminal_punct() == Some('?'));
+    (asks(word(i))
+        && asks(word(i + 2))
+        && word(i) != word(i + 2)
+        && is_auxiliary(word(i + 1))
+        && word(i + 1) == word(i + 3)
+        && !word(i + 4).is_empty()
+        && !is_auxiliary(word(i + 4))
+        && ends_as_one
+        && in_one_go(tokens, i, i + 4)
+        && opens_a_clause(tokens, i, arena))
+    .then_some(i + 2)
 }
 
 /// "What's the, if we're taking the van, what's the best road?": an opening that stops short,
