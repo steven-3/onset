@@ -7,6 +7,7 @@ struct TalkBar: View {
     /// Pulled up or down by a finger: distance and speed upwards. Returns whether that was enough.
     var onPull: (CGFloat, CGFloat) -> Bool = { _, _ in false }
     var onChoose: (Suggestion) -> Void = { _ in }
+    var onCompact: () -> Void = {}
 
     @Environment(\.accessibilityReduceMotion) private var reducesMotion
 
@@ -17,7 +18,7 @@ struct TalkBar: View {
                 SideButton(side: side, metrics: metrics, onRead: model.readText) { model.handle(.sideTapped) }
                     .transition(.opacity)
             }
-            BarBody(model: model, metrics: metrics, onPull: onPull, onChoose: onChoose)
+            BarBody(model: model, metrics: metrics, onPull: onPull, onChoose: onChoose, onCompact: onCompact)
         }
         .background { BarGlass(side: side, isTall: model.state.isTall, metrics: metrics) }
         .animation(Moves.grow(reducesMotion), value: side)
@@ -116,6 +117,7 @@ struct BarBody: View {
     let metrics: BarMetrics
     var onPull: (CGFloat, CGFloat) -> Bool
     var onChoose: (Suggestion) -> Void
+    var onCompact: () -> Void
     @State private var isPullSpent = false
     @Environment(\.accessibilityReduceMotion) private var reducesMotion
 
@@ -165,7 +167,9 @@ struct BarBody: View {
     @ViewBuilder private var content: some View {
         switch face {
         case .rest: BarRest(
-            model: model, metrics: metrics, suggestions: showsSuggestions ? model.shownSuggestions : [], onChoose: onChoose)
+            model: model, metrics: metrics, suggestions: showsSuggestions ? model.shownSuggestions : [],
+            // Beside a long name or Undo there is no room for it.
+            onCompact: metrics.size == .full && model.state.side == nil ? onCompact : nil, onChoose: onChoose)
             .transition(.opacity)
         case .live, .finishing: BarLive(model: model, metrics: metrics).transition(.opacity)
         case .held: BarHeld(model: model, metrics: metrics).transition(.opacity)

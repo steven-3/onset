@@ -19,14 +19,18 @@ enum KeyEvent: Equatable, Sendable {
     case deleteWord
     /// The finger moved along the space bar.
     case moveCursor(by: Int)
+    /// It moved up or down from there: so many lines.
+    case moveLines(Int)
     /// Shift was tapped, or tapped twice to stay on.
     case shift(isOn: Bool, isLocked: Bool)
     /// A swipe across the letters, in keys, so it means the same at every width and lying down.
     /// `isFinal` when the finger lifts. Before that it only changes the suggestions.
     case swipe([SwipePoint], isFinal: Bool)
     case show(KeyLayer)
-    /// The Compact key, or ABC in the compact keyboard.
+    /// ABC in the compact keyboard.
     case resize(KeyboardSize)
+    /// The emoji should take the place of the keys.
+    case emoji
 }
 
 /// One change to the text before the cursor.

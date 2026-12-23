@@ -7,6 +7,7 @@ enum KeyKind: Hashable, Sendable {
     /// 123, #+= and ABC in the full keyboard.
     case layer(KeyLayer)
     case resize(KeyboardSize)
+    case emoji
     case globe
 
     var letter: Int? {
@@ -208,15 +209,15 @@ private extension KeyLayout {
             return [letters("qwertyuiop", from: 0, m), letters("asdfghjkl", from: 0.5, m),
                     [Item(kind: .shift, x: m.margin, width: m.side)] + letters("zxcvbnm", from: 1.5, m)
                         + [Item(kind: .delete, x: m.right - m.side, width: m.side)],
-                    bottom(m, showsGlobe: showsGlobe, leading: [(.layer(.numbers), m.small), (.resize(.compact), m.small)])]
+                    bottom(m, showsGlobe: showsGlobe, leading: [(.layer(.numbers), m.small), (.emoji, m.small)])]
         case .numbers:
             return [letters("1234567890", from: 0, m), letters("-/:;()$&@”", from: 0, m),
                     punctuation(m, leading: .layer(.symbols)),
-                    bottom(m, showsGlobe: showsGlobe, leading: [(.layer(.letters), m.small), (.resize(.compact), m.small)])]
+                    bottom(m, showsGlobe: showsGlobe, leading: [(.layer(.letters), m.small), (.emoji, m.small)])]
         case .symbols:
             return [letters("[]{}#%^*+=", from: 0, m), letters("_\\|~<>€£¥•", from: 0, m),
                     punctuation(m, leading: .layer(.numbers)),
-                    bottom(m, showsGlobe: showsGlobe, leading: [(.layer(.letters), m.small), (.resize(.compact), m.small)])]
+                    bottom(m, showsGlobe: showsGlobe, leading: [(.layer(.letters), m.small), (.emoji, m.small)])]
         }
     }
 

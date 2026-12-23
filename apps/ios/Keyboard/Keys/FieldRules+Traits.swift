@@ -16,6 +16,8 @@ extension FieldRules {
         if isAddress { capitals = .none }
         corrects = traits.autocorrectionType != .no && !isAddress
         curlsQuotes = traits.smartQuotesType != .no && !isAddress
+        joinsDashes = traits.smartDashesType != .no && !isAddress
+        joinsDots = joinsDashes
     }
 }
 

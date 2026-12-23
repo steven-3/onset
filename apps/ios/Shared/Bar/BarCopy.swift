@@ -81,6 +81,7 @@ enum BarCopy {
         static let restore = "Restore words"
         static let liveWords = "Live words"
         static let readText = "Read text"
+        static let compact = "Compact keyboard"
         static let resize = "Change keyboard size"
         static func spoken(_ seconds: Int) -> String {
             Duration.seconds(seconds).formatted(.units(allowed: [.minutes, .seconds], width: .wide))

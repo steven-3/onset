@@ -10,7 +10,7 @@ final class KeyboardController: UIInputViewController {
         isFieldPrivate: { [weak self] in self?.field.isPrivate ?? false })
     private let spelling = SystemSpelling()
     private let keys = KeySurface()
-    private let feel = KeyboardFeel()
+    private lazy var feel = KeyboardFeel(view)
     private lazy var field = ProxyField(self)
     private lazy var typing = KeyTyping(
         field: field, engine: TypingEngine(vocabulary: Vocabulary().load(), spelling: spelling),
@@ -57,6 +57,7 @@ final class KeyboardController: UIInputViewController {
 
         keys.shown = shape.size == .compact ? .compact : .letters
         keys.onEvent = { [weak self] in self?.handle($0) }
+        keys.onPress = { [weak self] in self?.feel.play($0) }
         keys.onKeyboardList = { [weak self] in self?.handleInputModeList(from: $0, with: $1) }
         keys.onNextKeyboard = { [weak self] in self?.advanceToNextInputMode() }
         keys.globe.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
@@ -114,6 +115,9 @@ final class KeyboardController: UIInputViewController {
         keys.allowsSwiping = preferences.swipeToType
         typing.capitalizes = preferences.autoCapitalization
         (view as? KeyboardView)?.enableInputClicksWhenVisible = preferences.keyClicks
+        feel.playsClicks = preferences.keyClicks
+        feel.hasFullAccess = hasFullAccess
+        feel.keys = hasFullAccess && preferences.haptics ? preferences.keyFeel : nil
         readTraits()
         readField()
         typing.fieldChanged()
@@ -147,6 +151,7 @@ final class KeyboardController: UIInputViewController {
     private func arrive() {
         guard !isShown else { return }
         isShown = true
+        feel.wake()
         bar.isVoiceOverRunning = UIAccessibility.isVoiceOverRunning
         askApp()
         guard hasFullAccess else { return }
@@ -164,6 +169,7 @@ final class KeyboardController: UIInputViewController {
     private func leave() {
         guard isShown else { return }
         isShown = false
+        feel.rest()
         bar.handle(.hidden)
         // iOS suspends a hidden keyboard at once unless it says that it still has work to do.
         let isDone = DispatchSemaphore(value: 0)

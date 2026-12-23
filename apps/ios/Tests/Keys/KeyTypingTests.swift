@@ -64,6 +64,22 @@ extension HostTextField: TypingField {
         }
     }
 
+    /// Apple’s keyboard: 0.4 seconds between them still, 0.5 no more.
+    @Test(arguments: [(0.4, "Well. "), (0.5, "Well  ")])
+    func twoSpacesMakeAFullStopOnlyWhenTheyComeQuickly(pause: Double, result: String) async {
+        let field = SearchField("Well")
+        var now = 100.0
+        let typing = KeyTyping(field: field, engine: TypingEngine(vocabulary: [], spelling: nil, data: Desk.data), bar: bench.bar) { now }
+        field.onReport = { typing.fieldChanged() }
+        typing.fieldChanged()
+        for _ in 0..<2 {
+            typing.press(.space)
+            await turns()
+            now += pause
+        }
+        #expect(field.text == result)
+    }
+
     @Test(arguments: [("we saw teh", "we saw the"), ("cats", "cats")])
     func returnSearchesAlsoWhenItCorrectsTheLastWord(typed: String, searched: String) async {
         let field = SearchField()

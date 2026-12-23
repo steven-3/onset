@@ -12,6 +12,8 @@ struct BarRest: View {
     let model: BarModel
     let metrics: BarMetrics
     let suggestions: [Suggestion]
+    /// To the small keyboard. Nil where there is no room for the button.
+    let onCompact: (() -> Void)?
     let onChoose: (Suggestion) -> Void
 
     var body: some View {
@@ -35,12 +37,36 @@ struct BarRest: View {
             .modeSpeech(model.mode)
             if suggestions.isEmpty {
                 Spacer(minLength: 0)
+                if let onCompact {
+                    CompactButton(metrics: metrics, action: onCompact)
+                        .padding(.trailing, metrics.dictateWidth + metrics.inset + Tokens.Space.unit)
+                }
             } else {
                 BarDivider()
                 SuggestionRow(suggestions: suggestions, metrics: metrics, onChoose: onChoose)
                     .padding(.trailing, metrics.microphoneWidth + metrics.inset + Tokens.Space.unit)
             }
         }
+    }
+}
+
+/// Leaves the letters for the talk bar and a few keys. It stands in the bar because Apple’s last row
+/// has no place for it, and goes while suggestions need its room.
+private struct CompactButton: View {
+    let metrics: BarMetrics
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "rectangle.compress.vertical").font(.system(size: metrics.text))
+                .foregroundStyle(.secondary)
+                .frame(width: Tokens.Size.touch).frame(maxHeight: .infinity)
+                .touchArea(0, metrics.top)
+        }
+        .buttonStyle(PressStyle())
+        .largeContent(BarCopy.Spoken.compact, symbol: "rectangle.compress.vertical")
+        .accessibilityLabel(BarCopy.Spoken.compact)
+        .accessibilityIdentifier("compact").accessibilitySortPriority(2)
     }
 }
 

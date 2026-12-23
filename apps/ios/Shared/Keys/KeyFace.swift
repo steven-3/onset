@@ -79,9 +79,11 @@ struct KeyFace: Hashable {
             content = .text("ABC")
             size = 19
             baseline = isLandscape ? 21.67 : 27
-        case .resize(.compact):
-            content = .symbol("rectangle.compress.vertical")
+        case .emoji:
+            content = .symbol("face.smiling")
             drop = isLandscape ? -0.65 : 1.35
+        case .resize(.compact):
+            break
         case .globe:
             content = .symbol("globe")
         }
@@ -158,6 +160,7 @@ extension KeyKind {
         case .layer: "Letters"
         case .resize(.compact): "Compact keyboard"
         case .resize(.full): "Letters, full keyboard"
+        case .emoji: "Emoji"
         case .globe: "Next keyboard"
         }
     }

@@ -46,6 +46,11 @@ struct Preferences {
         get { flag("haptics") }
         nonmutating set { store.set(newValue, forKey: "haptics") }
     }
+    /// To compare on a phone: all but one go once the user has chosen.
+    var keyFeel: KeyFeel {
+        get { store.string(forKey: "key_feel").flatMap(KeyFeel.init) ?? .light }
+        nonmutating set { store.set(newValue.rawValue, forKey: "key_feel") }
+    }
     var keyClicks: Bool {
         get { flag("key_clicks") }
         nonmutating set { store.set(newValue, forKey: "key_clicks") }
