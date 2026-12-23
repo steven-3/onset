@@ -201,6 +201,8 @@ private struct ResultButtonStyle: ButtonStyle {
             .font(.button)
             .foregroundStyle(Palette.text)
             .multilineTextAlignment(.center)
+            // On its side iOS rounds the width down and would cut the last word.
+            .minimumScaleFactor(0.9)
             .padding(.horizontal, Tokens.Space.small)
             .frame(maxWidth: .infinity)
             .frame(height: Tokens.Size.appBar)
