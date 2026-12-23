@@ -85,7 +85,7 @@ final class LinkWorld {
                     self.map { $0.wasAwakeWhileCleaning = $0.awake > 0 }
                     return heard == "um" ? "" : "\(mode):\(heard)"
                 },
-                finishBudget: .milliseconds(200), silenceBudget: 0.5, longest: 60),
+                finishBudget: .milliseconds(200), silenceBudget: 0.5, longest: 60, tail: .milliseconds(20)),
             folder: folder, signals: signals, timing: timing, limits: limits, history: history,
             savesHistory: { [weak self] in self?.savesHistory ?? false },
             stayReady: { [weak self] in self?.stay },

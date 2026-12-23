@@ -19,10 +19,15 @@ nonisolated struct Leveler {
     private static let toQuieter: Float = 1, forgetting: Float = 0.01, noiseUp: Float = 0.04
     private static let frame = 160
 
+    /// For how many frames nobody has talked.
+    private var quietFrames = Int.max
     private var noise: Float?
     private var voice: Float?
     private var loudest: Float = -90
     private var gain: Float = 1
+
+    /// Whether somebody talked just now. The gaps inside a word are shorter than a tenth of a second.
+    var hearsVoice: Bool { quietFrames < 10 }
 
     mutating func level(_ samples: Samples) -> Samples {
         guard !samples.isEmpty else { return samples }
@@ -56,7 +61,11 @@ nonisolated struct Leveler {
         noise = loudness < noise ? noise + (loudness - noise) * 0.3 : min(noise + Self.noiseUp, -35)
         self.noise = noise
         // Nothing changes in a pause, so that its noise does not grow.
-        guard loudness > noise + Self.overNoise else { return }
+        guard loudness > noise + Self.overNoise else {
+            if quietFrames < .max { quietFrames += 1 }
+            return
+        }
+        quietFrames = 0
         voice = max(loudness, (voice ?? loudness) - Self.toQuieter)
         loudest = max(loudness, loudest - Self.forgetting)
     }

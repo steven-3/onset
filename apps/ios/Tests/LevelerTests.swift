@@ -62,6 +62,17 @@ nonisolated struct LevelerTests {
         #expect(leveled(sound) == sound)
     }
 
+    /// A car. Otherwise every dictation in it would wait at Stop for a word that is never over.
+    @Test func aLoudRoomIsNotAVoice() {
+        var leveler = Leveler()
+        _ = leveler.level(room(4, -40))
+        #expect(!leveler.hearsVoice)
+        _ = leveler.level(mix(voice(0.3, -20), room(0.3, -40)))
+        #expect(leveler.hearsVoice)
+        _ = leveler.level(room(0.2, -40))
+        #expect(!leveler.hearsVoice)
+    }
+
     @Test func zerosStayZeros() {
         #expect(leveled(Samples(repeating: 0, count: 16_000)).allSatisfy { $0 == 0 })
         #expect(leveled([]).isEmpty)
