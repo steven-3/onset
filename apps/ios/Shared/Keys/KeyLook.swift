@@ -9,11 +9,30 @@ struct KeyLook: Equatable {
     var options: KeyOptions?
     var isMovingCursor = false
     var isSwiping = false
+
+    /// A finger that only slipped keeps its letter up, and no line flashes behind it.
+    func whileSlipping(_ path: [SwipePoint], in layout: KeyLayout) -> KeyLook {
+        guard isSwiping, let first = path.first else { return self }
+        let start = layout.viewPoint(CGPoint(x: first.x, y: first.y))
+        let isFar = path.contains {
+            let point = layout.viewPoint(CGPoint(x: $0.x, y: $0.y))
+            return hypot(point.x - start.x, point.y - start.y) > KeyTiming.swipeShows
+        }
+        guard !isFar, let key = layout.index(at: start) else { return self }
+        var look = self
+        look.isSwiping = false
+        look.popover = key
+        look.pressed.insert(key)
+        return look
+    }
 }
 
 /// How long and how far a finger goes before it means something else. Seconds and points.
 enum KeyTiming {
     static let swipeStart: CGFloat = 12
+    /// Until a swipe is this far from its start it still looks like a tap: about where Apple’s
+    /// keyboard lets go of the letter.
+    static let swipeShows: CGFloat = 30
     /// A popover stays this long after its finger, so that a fast tap shows it too.
     static let popoverStays: TimeInterval = 0.05
     static let optionsAfter: TimeInterval = 0.45

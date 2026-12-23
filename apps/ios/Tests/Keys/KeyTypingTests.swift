@@ -64,6 +64,14 @@ extension HostTextField: TypingField {
         }
     }
 
+    @Test func aSwipeInAnEmptyFieldShowsItsGuesses() {
+        let typing = typing(in: SearchField())
+        typing.press(.swipe(Desk.path("hello"), isFinal: false))
+        #expect(bench.bar.suggestions.first(where: \.isNext)?.text == "Hello")
+        typing.press(.swipe([], isFinal: true))
+        #expect(bench.bar.suggestions.isEmpty)
+    }
+
     @Test(arguments: [("we saw teh", "we saw the"), ("cats", "cats")])
     func returnSearchesAlsoWhenItCorrectsTheLastWord(typed: String, searched: String) async {
         let field = SearchField()

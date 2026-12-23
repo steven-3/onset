@@ -288,7 +288,7 @@ import Testing
         let desk = Desk()
         desk.swipe("hello"); desk.swipe("there")
         #expect(desk.before == "Hello there ")
-        #expect(desk.offered.count == 2, "the other two stay to swap it")
+        #expect(desk.offered.count == 3, "three others stay to swap it")
     }
 
     @Test func aSwipeAfterALetterStartsAWordOfItsOwn() {
@@ -303,7 +303,9 @@ import Testing
     @Test func guessesShowWhileTheFingerMoves() {
         let desk = Desk("Come to the ")
         desk.swipe("house", isFinal: false)
-        #expect(desk.before == "Come to the " && desk.offered.first == "house" && desk.offered.count == 3)
+        #expect(desk.before == "Come to the " && desk.offered.count == 3)
+        // Where the word that space puts in stands too.
+        #expect(desk.offered[1] == "house" && desk.engine.suggestions.map(\.isNext) == [false, true, false])
     }
 
     @Test func swappingASwipedWordKeepsTheChoiceOpen() throws {

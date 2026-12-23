@@ -64,6 +64,7 @@ nonisolated enum Tokens {
         static let symbolOff = ColorPair(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.1, darkAlpha: 0.1)
         static let suggestion = ColorPair(light: 0x4A4A4C, dark: 0xA2A2A2, lightAlpha: 1, darkAlpha: 1)
         static let suggestionNext = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.6, darkAlpha: 0.37)
+        static let swipeTrail = ColorPair(light: 0x999EA8, dark: 0x999EA8, lightAlpha: 0.4, darkAlpha: 0.5)
         static let tile = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.8, darkAlpha: 0.164)
         static let tileChosen = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 1, darkAlpha: 0.34)
         static let restControl = ColorPair(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.07, darkAlpha: 0.13)
@@ -174,9 +175,7 @@ nonisolated enum Tokens {
         static let suggestion: CGFloat = 68
         static let suggestionMode: CGFloat = 110
         static let keyboardWidth: CGFloat = 620
-        static let trail: CGFloat = 7
-        static let trailTip: CGFloat = 18
-        static let trailLength: CGFloat = 420
+        static let trail: CGFloat = 20
         static let glanceMark: CGFloat = 16
         static let glanceClock: CGFloat = 40
         static let glanceCancel: CGFloat = 112
@@ -188,6 +187,7 @@ nonisolated enum Tokens {
         static let pointer: Double = 0.12
         static let processingDelay: Double = 0.15
         static let confirmation: Double = 0.9
+        static let trail: Double = 0.36
         static let grow: Double = 0.3
         static let undo: Double = 8
         static let holdThreshold: Double = 0.25
@@ -210,6 +210,5 @@ nonisolated enum Tokens {
         static let pointerC2Y: Double = 1
         static let scrimOpacity: Double = 0.32
         static let pressedOpacity: Double = 0.82
-        static let trailOpacity: Double = 0.15
     }
 }

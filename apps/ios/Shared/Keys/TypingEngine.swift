@@ -194,9 +194,12 @@ final class TypingEngine: Typing {
         let context = TypingContext(before: before)
         let previous = context.word.isEmpty ? self.previous(in: context)
             : words.word(context.word).map { .word($0) } ?? .unknown
-        let guesses = swipes.guesses(for: path, after: previous, own: ownWords(in: before), limit: 3).map { shaped($0.text) }
+        let guesses = swipes.guesses(for: path, after: previous, own: ownWords(in: before), limit: 4).map { shaped($0.text) }
         guard isFinal else {
-            suggestions = guesses.map { Suggestion(text: $0) }
+            suggestions = guesses.prefix(3).map { Suggestion(text: $0) }
+            // The likeliest in the middle, where the word that space puts in stands too.
+            if !suggestions.isEmpty { suggestions[0].isNext = true }
+            if suggestions.count > 1 { suggestions.swapAt(0, 1) }
             return TextEdit()
         }
         guard let first = guesses.first else {

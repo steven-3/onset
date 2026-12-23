@@ -116,7 +116,7 @@ final class KeySurface: UIView {
             drawnLayout = layout
         }
         plates.show(layout, faces: faces, pressed: pressed, style: style)
-        trail.color = Tokens.Colors.muted.uiColor.resolvedColor(with: traitCollection)
+        trail.color = Tokens.Colors.swipeTrail.uiColor.resolvedColor(with: traitCollection)
         let globeKey = layout.index(of: .globe).map { layout.keys[$0] }
         globe.isHidden = globeKey == nil
         globe.frame = globeKey?.touchArea ?? .zero
@@ -126,8 +126,8 @@ final class KeySurface: UIView {
 
     /// Draws only what a touch changed. `again` when the keys below it did.
     private func drawLook(again: Bool = false) {
-        let look = touches.look
-        if touches.look.isSwiping { trail.show(touches.path, in: layout) } else if drawn.isSwiping { trail.vanish() }
+        let look = shownLook
+        if look.isSwiping { trail.show(touches.path, in: layout) }
         guard again || look != drawn else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -150,7 +150,8 @@ final class KeySurface: UIView {
         drawn = look
     }
 
-    private var pressed: Set<Int> { touches.look.pressed.union(leaving.map { [$0] } ?? []) }
+    private var shownLook: KeyLook { touches.look.whileSlipping(touches.path, in: layout) }
+    private var pressed: Set<Int> { shownLook.pressed.union(leaving.map { [$0] } ?? []) }
 
     /// A fast finger is gone after 30 ms, and nobody would have seen its letter.
     private func leavePopover(_ key: Int) {

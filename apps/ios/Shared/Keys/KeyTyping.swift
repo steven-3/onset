@@ -16,6 +16,7 @@ final class KeyTyping {
     private var context = TypedContext()
     /// Changes that wait for a turn of their own.
     private var waiting: [() -> Void] = []
+    private var isSwiping = false
     /// Off in the setting "Auto-capitalization": a capital only when the user asks for one.
     var capitalizes = true
     /// The keys follow what the engine expects next.
@@ -33,6 +34,7 @@ final class KeyTyping {
     func press(_ event: KeyEvent) {
         // First: a running dictation lets go of the field before the key changes it. Shift never does.
         if case .shift = event {} else { bar.handle(.typed) }
+        isSwiping = if case .swipe(_, isFinal: false) = event { true } else { false }
         if case .moveCursor(let offset) = event {
             write([{ [field] in field.moveCursor(by: offset) }])
             context.forget()
@@ -90,7 +92,7 @@ final class KeyTyping {
     }
 
     private func show() {
-        bar.suggestions = engine.rules.corrects && hasTextBefore ? engine.suggestions : []
+        bar.suggestions = engine.rules.corrects && (hasTextBefore || isSwiping) ? engine.suggestions : []
         onChange(engine)
     }
 }
