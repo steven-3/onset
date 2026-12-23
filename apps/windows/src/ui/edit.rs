@@ -344,31 +344,44 @@ mod tests {
 
     #[test]
     fn a_change_in_the_menu_and_one_in_the_window_both_stay() {
-        use crate::settings_menu::{SettingChange, apply_setting_change};
+        use crate::settings_menu::{RunningSettings, SettingChange, apply_setting_change};
         use inflect_core::SettingValue;
-        with_engine(|engine| {
-            let before = engine.settings().modes.len();
-            std::thread::scope(|scope| {
-                scope.spawn(|| {
-                    for at in 0..12 {
-                        let change = SettingChange {
-                            id: "sounds",
-                            value: SettingValue::Bool(at % 2 == 0),
-                        };
-                        apply_setting_change(engine, &change, false).unwrap();
-                    }
+        use std::time::Duration;
+
+        /// The window adds an app right after the menu has read the settings.
+        struct Meanwhile<'a>(&'a Engine, std::sync::mpsc::Sender<()>);
+
+        impl RunningSettings for Meanwhile<'_> {
+            fn current(&self) -> Settings {
+                let settings = self.0.settings();
+                let (engine, done) = (self.0.clone(), self.1.clone());
+                std::thread::spawn(move || {
+                    let (app, name) = ("notepad.exe".to_owned(), "Notepad".to_owned());
+                    apply(&engine, Edit::AddApp { app, name }).unwrap();
+                    done.send(()).unwrap();
                 });
-                for at in 0..8 {
-                    let id = format!("app-{at}.exe");
-                    let name = id.clone();
-                    apply(engine, Edit::AddApp { app: id, name }).unwrap();
-                }
-            });
+                std::thread::sleep(Duration::from_millis(200));
+                settings
+            }
+
+            fn update(&self, settings: Settings) -> Result<()> {
+                self.0.update_settings(settings)
+            }
+        }
+
+        with_engine(|engine| {
+            let (done, added) = std::sync::mpsc::channel();
+            let sounds = !engine.settings().sounds;
+            let change = SettingChange {
+                id: "sounds",
+                value: SettingValue::Bool(sounds),
+            };
+            apply_setting_change(&Meanwhile(engine, done), &change, false).unwrap();
+            added.recv_timeout(Duration::from_secs(60)).unwrap();
             let settings = engine.settings();
+            assert_eq!(settings.sounds, sounds);
             let rules = settings.app_styles.rules();
-            assert_eq!(rules.iter().filter(|rule| !rule.built_in).count(), 8);
-            assert!(!settings.sounds);
-            assert_eq!(settings.modes.len(), before);
+            assert!(rules.iter().any(|rule| rule.id == "app-notepad.exe"));
         });
     }
 
