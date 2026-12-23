@@ -134,35 +134,6 @@ impl LocalLlamaProvider {
         }
     }
 
-    pub fn is_primed_now(&self, system_prompt: &str) -> bool {
-        #[cfg(feature = "local-llama")]
-        {
-            let dead = {
-                let mut state = self.worker.state.lock().unwrap_or_else(|e| e.into_inner());
-                if state.busy || state.unloading > 0 {
-                    return false;
-                }
-                if let Some(proc) = state.worker.as_mut() {
-                    if proc.is_alive() {
-                        return proc.held_instructions.as_deref() == Some(system_prompt);
-                    }
-                    state.live_pid = None;
-                    state.live_stdin = None;
-                    state.worker.take()
-                } else {
-                    None
-                }
-            };
-            drop(dead);
-            false
-        }
-        #[cfg(not(feature = "local-llama"))]
-        {
-            let _ = system_prompt;
-            false
-        }
-    }
-
     pub fn worker_pid(&self) -> Option<u32> {
         #[cfg(feature = "local-llama")]
         {
@@ -275,10 +246,6 @@ impl LlmProvider for LocalLlamaProvider {
 
     fn is_ready_now(&self) -> bool {
         LocalLlamaProvider::is_ready_now(self)
-    }
-
-    fn is_primed_now(&self, system_prompt: &str) -> bool {
-        LocalLlamaProvider::is_primed_now(self, system_prompt)
     }
 
     /// The helper keeps the state of the last prompt and reuses the part a new prompt shares

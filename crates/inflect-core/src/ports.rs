@@ -176,12 +176,6 @@ pub trait LlmProvider: Send + Sync {
     fn is_ready_now(&self) -> bool {
         true
     }
-    /// Whether this provider is already loaded, idle, and primed with `system_prompt` so a
-    /// latency-sensitive pass can run without cold-loading, waiting on a busy worker, or
-    /// re-prefilling a different system prompt.
-    fn is_primed_now(&self, _system_prompt: &str) -> bool {
-        self.is_ready_now()
-    }
     /// Reads the start of a request that is about to come, so the request itself has less to
     /// read. `req` holds the instructions and no transcript. A provider that keeps nothing
     /// between requests has nothing to do here.

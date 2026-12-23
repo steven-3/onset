@@ -19,8 +19,7 @@ pub use accept::{
 };
 pub use false_starts::{
     FalseStartCandidate, FalseStartKind, accept_clean_false_start_output,
-    build_clean_false_start_prompt, detect_false_start_candidates, has_false_start_candidate,
-    remove_safe_false_starts,
+    detect_false_start_candidates, has_false_start_candidate, remove_safe_false_starts,
 };
 pub use fillers::remove_fillers;
 pub use format::apply_formatting;

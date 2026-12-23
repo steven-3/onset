@@ -14,7 +14,6 @@
 //!    fragment-only whole-sentence cuts, and epistemic verb splices, and reconstructs the output
 //!    directly from the rules text's own tokens so nothing outside that fragment can change.
 
-use crate::prompts::PromptPair;
 use std::borrow::Cow;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,14 +190,6 @@ fn may_contain_false_start_candidate(text: &str) -> bool {
     }
 
     false
-}
-
-/// Builds the focused false-start-only prompt for Clean mode's on-demand local model pass.
-pub fn build_clean_false_start_prompt(rules_text: &str) -> PromptPair {
-    PromptPair {
-        system: CLEAN_FALSE_START_PROMPT.to_owned(),
-        user: format!("<transcript>\n{}\n</transcript>", rules_text.trim()),
-    }
 }
 
 /// Accepts `candidate` only when its words equal `rules_text`'s words minus one contiguous
@@ -1283,43 +1274,6 @@ const DITRANSITIVE_VERBS: &[&str] = &[
     "write",
     "wrote",
 ];
-
-const CLEAN_FALSE_START_PROMPT: &str = "You remove ONLY accidental false starts, self-corrections, or single-clause stutters from a speech transcript.\n\
-Edit ONLY when the speaker:\n\
-1. Abandons a partial phrase and immediately restarts with the same determiner or preposition \
-(e.g. 'the staging the production cluster' -> 'the production cluster', 'the alpha, the beta build' -> 'the beta build'), OR\n\
-2. Retracts what they just said using a correction cue (scratch that, never mind, wait no, no wait, \
-oh wait, I mean, I meant, sorry, no actually, or rather) and says the replacement, OR\n\
-3. Accidentally stutters the exact same word twice across a comma inside ONE clause \
-(e.g. 'The server, server restarted.' -> 'The server restarted.', 'Check, check the battery.' -> 'Check the battery.').\n\
-Rules:\n\
-- Delete ONLY the abandoned words (and cue) or accidental repeated word. Keep every other word verbatim.\n\
-- NEVER delete a word that ends one clause and starts the next clause (noun then verb across a comma). Return UNCHANGED.\n\
-- NEVER delete poetic/emphatic repeats, relative clauses, double objects, appositions, lists, or narrative contrasts. Return UNCHANGED.\n\
-- Output ONLY the transcript text.\n\
-Examples:\n\
-<transcript>\nDeploy those temp those prod workers now\n</transcript>\n\
-Deploy those prod workers now\n\
-<transcript>\nCheck the alpha, the beta build.\n</transcript>\n\
-Check the beta build.\n\
-<transcript>\nThe server, server restarted twice.\n</transcript>\n\
-The server restarted twice.\n\
-<transcript>\nCheck, check the battery level.\n</transcript>\n\
-Check the battery level.\n\
-<transcript>\nIf you need a copy, copy the template.\n</transcript>\n\
-If you need a copy, copy the template.\n\
-<transcript>\nPick a lock, lock the door behind you.\n</transcript>\n\
-Pick a lock, lock the door behind you.\n\
-<transcript>\nFire, fire everywhere.\n</transcript>\n\
-Fire, fire everywhere.\n\
-<transcript>\nSet the mode to red, sorry, blue.\n</transcript>\n\
-Set the mode to blue.\n\
-<transcript>\nWait for 5, no wait, 15 minutes.\n</transcript>\n\
-Wait for 15 minutes.\n\
-<transcript>\nThe fee is ten dollars, or rather, twelve dollars.\n</transcript>\n\
-The fee is twelve dollars.\n\
-<transcript>\nI assumed it was closed, no, actually it is open.\n</transcript>\n\
-I assumed it was closed, no, actually it is open.\n";
 
 #[cfg(test)]
 mod tests {
