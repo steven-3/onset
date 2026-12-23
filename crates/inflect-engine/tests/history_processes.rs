@@ -48,6 +48,7 @@ fn entry(id: &str, created_at: u64, words: &str) -> HistoryEntry {
         status: HistoryStatus::Delivered,
         sensitive: false,
         style: None,
+        rewrite: None,
     }
 }
 

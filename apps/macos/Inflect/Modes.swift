@@ -44,6 +44,10 @@ struct ModesPage: View {
                 if let example = mode.example {
                     Text(example).font(Type.entry).foregroundStyle(Onset.secondary)
                 }
+                if mode.polish == .llm("local") && store.missingLanguageModel != nil {
+                    Button(CoreCopy.languageModelNeeded, systemImage: "arrow.up.right") { store.section = .providers }
+                        .link().font(Type.small)
+                }
             }.frame(maxWidth: .infinity, alignment: .leading)
             if mode.custom {
                 Button("Edit \(mode.name)", systemImage: "pencil") { edit = mode }
@@ -121,8 +125,15 @@ private struct ModeEditor: View {
                         let name = store.settings.providers.first { $0.id == id }?.name ?? id.value
                         Label("This mode sends text to \(name). Audio stays on this Mac.", systemImage: "arrow.up.right")
                             .muted().padding(.vertical, Space.row)
+                    } else if mode.polish == .rules {
+                        Label("Text stays on this Mac.", systemImage: "lock").muted().padding(.vertical, Space.row)
+                    } else if store.languageModels.isEmpty {
+                        VStack(alignment: .leading, spacing: Space.gap) {
+                            Text(CoreCopy.languageModelNeeded).fontWeight(.medium)
+                            LanguageModelMissing()
+                        }.padding(.vertical, Space.row)
                     } else {
-                        Label("Text stays on this Mac with the built-in model.", systemImage: "lock").muted().padding(.vertical, Space.row)
+                        Label(CoreCopy.languageModelKeepsText, systemImage: "lock").muted().padding(.vertical, Space.row)
                     }
                     Rule()
                     HStack {

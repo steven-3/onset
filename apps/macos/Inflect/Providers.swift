@@ -49,22 +49,19 @@ extension ConnectionVerdict {
 
 struct ProvidersPage: View {
     @Environment(Store.self) private var store
-    @State var preset = ProviderPreset.openai
+    @State var preset = ProviderPreset.builtin
     var example: ConnectionVerdict? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PageHeader(title: "Providers") {
                 Label("Speech stays on this Mac", systemImage: "lock").muted()
-                let selected = store.settings.modes.first { $0.id == store.settings.mode }
-                if case .llm(let id) = selected?.polish {
-                    let name = store.settings.providers.first { $0.id == id }?.name ?? "Built-in"
-                    HStack(spacing: Space.bar) {
-                        Text(name).lineLimit(1).truncationMode(.tail)
-                        Text("is active").fixedSize()
-                    }.pill().help(name).accessibilityElement(children: .combine)
+                if let mode = store.settings.modes.first(where: { $0.id == store.settings.mode }),
+                   case .llm(let id) = mode.polish, id != "local" || !store.languageModels.isEmpty {
+                    let use = "\(mode.name) uses \(store.settings.providers.first { $0.id == id }?.name ?? "Built-in")"
+                    Text(use).oneLine(use).pill()
                 }
             }
-            Text("Choose which services your rewrite modes can use.").font(Type.label).foregroundStyle(Onset.secondary).padding(.top, Space.menu)
+            Text("Choose what rewrites your words in Prompt, Professional and your own modes.").font(Type.label).foregroundStyle(Onset.secondary).padding(.top, Space.menu)
             ScrollView {
                 HStack(alignment: .top, spacing: WorkspaceSize.providerGap) {
                     VStack(alignment: .leading, spacing: 0) {
@@ -79,7 +76,7 @@ struct ProvidersPage: View {
                                 HStack {
                                     Text(item.rawValue).font(.system(size: TypeSize.label, weight: item == preset ? .semibold : .regular))
                                     Spacer()
-                                    if item == .builtin || store.settings.providers.contains(where: { $0.id == item.id }) {
+                                    if item == .builtin ? !store.languageModels.isEmpty : store.settings.providers.contains(where: { $0.id == item.id }) {
                                         Image(systemName: "checkmark").foregroundStyle(Onset.secondary)
                                     }
                                 }.padding(.horizontal, Space.gap).frame(height: Space.page).contentShape(Rectangle())
@@ -150,11 +147,19 @@ private struct ProviderForm: View {
             }.frame(height: LayoutSize.target)
             Rule()
             if preset == .builtin {
-                Text("Text stays on this Mac with the built-in model.").muted()
-                let installed = store.installed.map(\.spec).filter { $0.kind == .llm }
+                Text(CoreCopy.languageModelAbout).lineSpacing(Space.bar).fixedSize(horizontal: false, vertical: true)
+                let installed = store.languageModels
                 if installed.isEmpty {
-                    Button("Choose a language model") { store.modelKind = .llm; store.section = .models }.link()
+                    VStack(alignment: .leading, spacing: Space.gap) {
+                        Label(CoreCopy.languageModelNotInstalled, systemImage: "exclamationmark.circle").fontWeight(.semibold)
+                        LanguageModelMissing()
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(Space.row).card()
+                    Button("See all language models") { store.modelKind = .llm; store.section = .models }.link()
                 } else {
+                    // As the engine picks one when none is chosen.
+                    if let used = installed.first(where: { $0.id.value == model }) ?? installed.first(where: \.recommended) ?? installed.first {
+                        Label("\(CoreCopy.languageModelInstalled): \(used.name)", systemImage: "checkmark.circle").fontWeight(.semibold)
+                    }
                     Picker("Language model", selection: Binding(get: { model }, set: chooseModel)) {
                         Text("Automatic").tag("")
                         ForEach(installed) { item in Text(item.name).tag(item.id.value) }
@@ -186,6 +191,7 @@ private struct ProviderForm: View {
                     Text("When a mode uses \(preset.rawValue), Onset sends the transcript to that service. Your audio stays on this Mac.")
                         .lineSpacing(Space.bar).fixedSize(horizontal: false, vertical: true)
                 }.muted()
+                Text(serviceUsedFor(name: preset.rawValue)).muted().fixedSize(horizontal: false, vertical: true)
                 connectionTest
             }
         }.frame(maxWidth: .infinity, alignment: .leading)

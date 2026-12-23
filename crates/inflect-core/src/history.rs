@@ -1,6 +1,7 @@
 use crate::ids::{HistoryId, ModeId, ModelId};
 use crate::style::AppliedStyle;
-use serde::{Deserialize, Serialize};
+use serde::de::IgnoredAny;
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// Any latency duration above 10 minutes indicates a clock mismatch or jump,
 /// not a real key-down-to-audio or release-to-insert duration.
@@ -58,6 +59,68 @@ pub enum NotPastedReason {
     SecureField,
 }
 
+/// How the rewrite a dictation's mode asks a language model for went. Holds none of its words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rewrite {
+    pub outcome: RewriteOutcome,
+    /// A connected service was asked, not the model on this computer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub service: bool,
+}
+
+impl Rewrite {
+    /// A rewrite that was up to the model on this computer.
+    pub const fn here(outcome: RewriteOutcome) -> Self {
+        Self {
+            outcome,
+            service: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RewriteOutcome {
+    /// The model's text went out.
+    Used,
+    /// Parts of the model's text went out, and the rules' text for the rest.
+    PartlyUsed,
+    /// No language model was there to ask.
+    NoModel,
+    /// The model's text was turned down, with the short reason the log gives.
+    Refused(String),
+    TooSlow,
+    ModelError,
+}
+
+impl RewriteOutcome {
+    /// Why the rules' text went out instead, as the log says it. `None` when the model's did.
+    pub fn fell_back(&self) -> Option<&str> {
+        match self {
+            Self::Used | Self::PartlyUsed => None,
+            Self::NoModel => Some("no_model"),
+            Self::Refused(reason) => Some(reason),
+            Self::TooSlow => Some("too_slow"),
+            Self::ModelError => Some("model_error"),
+        }
+    }
+}
+
+/// A later version may say something about a rewrite this one does not know. The entry still
+/// loads, without it.
+fn known_rewrite<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Rewrite>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Read {
+        Known(Rewrite),
+        Unknown(IgnoredAny),
+    }
+    Ok(match Read::deserialize(from)? {
+        Read::Known(rewrite) => Some(rewrite),
+        Read::Unknown(_) => None,
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryEntry {
     pub id: HistoryId,
@@ -81,6 +144,14 @@ pub struct HistoryEntry {
     /// mode applied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<AppliedStyle>,
+    /// How the language model's rewrite went. Absent in a mode that rules alone write, in a
+    /// dictation cancelled before its rewrite ended, and in entries written before this field.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "known_rewrite"
+    )]
+    pub rewrite: Option<Rewrite>,
 }
 
 #[cfg(test)]
@@ -108,5 +179,53 @@ mod tests {
         assert_eq!(checked_latency_ms(999, 1_000), None);
         // Wall-clock epoch (~2026) minus uptime clock (~2 min) must be absent, never u32::MAX.
         assert_eq!(checked_latency_ms(1_766_142_485_000, 120_000), None);
+    }
+
+    const OLD_ENTRY: &str = r#""id":"h1","created_at":1,"raw_text":"um hi","final_text":"Hi","mode":"prompt","model":"nano","app":null,"audio_ms":900,"timings":{}"#;
+
+    #[test]
+    fn an_entry_loads_whatever_it_says_about_its_rewrite() {
+        // Written before the field existed, and by a later version that knows more outcomes.
+        for (extra, expected) in [
+            ("", None),
+            (r#","rewrite":{"outcome":"asked_twice"}"#, None),
+            (r#","rewrite":7"#, None),
+            (
+                r#","rewrite":{"outcome":"no_model","later":true}"#,
+                Some(Rewrite::here(RewriteOutcome::NoModel)),
+            ),
+        ] {
+            let entry: HistoryEntry = serde_json::from_str(&format!("{{{OLD_ENTRY}{extra}}}"))
+                .unwrap_or_else(|err| panic!("{extra}: {err}"));
+            assert_eq!(entry.final_text, "Hi");
+            assert_eq!(entry.rewrite, expected, "{extra}");
+        }
+    }
+
+    #[test]
+    fn an_entry_keeps_how_its_rewrite_went() {
+        let mut entry: HistoryEntry = serde_json::from_str(&format!("{{{OLD_ENTRY}}}")).unwrap();
+        assert!(!serde_json::to_string(&entry).unwrap().contains("rewrite"));
+        for outcome in [
+            RewriteOutcome::Used,
+            RewriteOutcome::PartlyUsed,
+            RewriteOutcome::NoModel,
+            RewriteOutcome::Refused("dropped_content".to_owned()),
+            RewriteOutcome::TooSlow,
+            RewriteOutcome::ModelError,
+        ] {
+            for service in [false, true] {
+                entry.rewrite = Some(Rewrite {
+                    outcome: outcome.clone(),
+                    service,
+                });
+                let line = serde_json::to_string(&entry).unwrap();
+                assert_eq!(
+                    serde_json::from_str::<HistoryEntry>(&line).unwrap(),
+                    entry,
+                    "{line}"
+                );
+            }
+        }
     }
 }

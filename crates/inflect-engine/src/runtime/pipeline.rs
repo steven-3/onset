@@ -10,8 +10,8 @@ use inflect_audio::{VadEvent, VoiceActivityDetector, read_wav_16k_mono};
 use inflect_core::{
     AudioLevel, AudioSource, InflectError, LiveText, LlmCancel, LlmProvider, LlmRequest,
     LlmResponse, Mode, ModeId, ModeKind, ModelCapabilities, ModelId, PolishBackend, ProviderConfig,
-    ProviderId, ProviderKind, Result, SessionEvent, SessionId, SessionState, SttEngine, SttOptions,
-    SttStream, Timings, Transcript, VocabEntry, VocabId, copy,
+    ProviderId, ProviderKind, Result, Rewrite, RewriteOutcome, SessionEvent, SessionId,
+    SessionState, SttEngine, SttOptions, SttStream, Timings, Transcript, VocabEntry, VocabId, copy,
 };
 use inflect_text::{
     AcceptanceDecision, Formatting, VocabMatchResult, VocabMatcher,
@@ -39,6 +39,8 @@ pub(super) const CLEAN_FALSE_START_TIMEOUT_MS: u32 = 200;
 const CLEAN_CANCEL_GRACE: Duration = Duration::from_millis(1_000);
 /// Why a rewrite was skipped. The rules' text is used instead.
 const SECRET_FIELD: &str = "the words go to a field that takes secret text";
+/// How the log and History name a rewrite that stopped for one.
+const PASSWORD_FIELD: &str = "password_field";
 
 impl EngineActor {
     pub(super) fn execute_warm_model(&mut self) {
@@ -754,6 +756,7 @@ impl EngineActor {
 
         let Some(provider_cfg) = self.rewrite_provider(session, provider_id) else {
             self.cancel_ahead_polish();
+            self.rewrite_ended(session, &mode, RewriteOutcome::NoModel);
             self.finish_polish_with_rules(session, rules, started_at);
             return;
         };
@@ -762,6 +765,7 @@ impl EngineActor {
             Ok(provider) => provider,
             Err(_) => {
                 self.cancel_ahead_polish();
+                self.rewrite_ended(session, &mode, RewriteOutcome::ModelError);
                 self.finish_polish_with_rules(session, rules, started_at);
                 return;
             }
@@ -838,6 +842,7 @@ impl EngineActor {
         ) {
             Ok(prompt) => prompt,
             Err(_) => {
+                self.rewrite_ended(session, &mode, RewriteOutcome::ModelError);
                 self.finish_polish_with_rules(session, rules, started_at);
                 return;
             }
@@ -1014,14 +1019,25 @@ impl EngineActor {
                 self.prompt_formatting(),
             ) {
                 AcceptanceDecision::Accept(accepted) => Ok(accepted),
-                AcceptanceDecision::Reject(reason) => Err(reason.as_str()),
+                AcceptanceDecision::Reject(reason) => {
+                    Err(RewriteOutcome::Refused(reason.as_str().to_owned()))
+                }
             },
-            Err(InflectError::Llm(message)) if message == SECRET_FIELD => Err("password_field"),
-            Err(_) => Err("model_error"),
+            Err(InflectError::Llm(message)) if message == SECRET_FIELD => {
+                Err(RewriteOutcome::Refused(PASSWORD_FIELD.to_owned()))
+            }
+            Err(error) if missed_its_time(&error, pending.deadline) => Err(RewriteOutcome::TooSlow),
+            Err(_) => Err(RewriteOutcome::ModelError),
         };
+        let outcome = match &decision {
+            Ok(_) => RewriteOutcome::Used,
+            Err(outcome) => outcome.clone(),
+        };
+        let password_field = outcome.fell_back() == Some(PASSWORD_FIELD);
+        self.rewrite_ended(session, &pending.mode, outcome);
         // A password field found while a rule's style was being written: the selected mode's
         // text goes out instead, as it would with styles off.
-        let selected = if decision == Err("password_field") {
+        let selected = if password_field {
             self.set_style_aside(session, SetAside::PasswordField)
         } else {
             None
@@ -1032,19 +1048,10 @@ impl EngineActor {
                 let merged = merge_vocab_hits(&pending.pre_vocab_hits, &post_vocab.matched_ids);
                 (post_vocab.text, merged)
             }
-            Err(reason) => {
-                self.log
-                    .emit(LogEvent::RewriteFellBack(Box::new(FallbackLogPayload {
-                        at_ms: epoch_ms(),
-                        session: session.0,
-                        mode: pending.mode.id.to_string(),
-                        reason,
-                    })));
-                match selected {
-                    Some(text) => (text, Vec::new()),
-                    None => (pending.rules_text, pending.rules_hits),
-                }
-            }
+            Err(_) => match selected {
+                Some(text) => (text, Vec::new()),
+                None => (pending.rules_text, pending.rules_hits),
+            },
         };
 
         self.record_vocab_hits_later(hit_ids);
@@ -1053,6 +1060,31 @@ impl EngineActor {
             text: chosen_text,
             polish_ms: elapsed_ms(pending.started_at),
         });
+    }
+
+    /// Keeps how the rewrite of `session` in `mode` went for History, and logs why its text was
+    /// not used. Reads nothing from the disk: the text has yet to go out.
+    pub(super) fn rewrite_ended(
+        &mut self,
+        session: SessionId,
+        mode: &Mode,
+        outcome: RewriteOutcome,
+    ) {
+        if let Some(reason) = outcome.fell_back() {
+            self.log
+                .emit(LogEvent::RewriteFellBack(Box::new(FallbackLogPayload {
+                    at_ms: epoch_ms(),
+                    session: session.0,
+                    mode: mode.id.to_string(),
+                    reason: reason.to_owned(),
+                })));
+        }
+        let service = outcome != RewriteOutcome::NoModel
+            && matches!(&mode.polish, PolishBackend::Llm(id) if self.settings.providers.iter()
+                .any(|p| &p.id == id && !matches!(p.kind, ProviderKind::LocalLlama { .. })));
+        if let Some(meta) = self.active_meta.as_mut().filter(|m| m.session == session) {
+            meta.rewrite = Some(Rewrite { outcome, service });
+        }
     }
 
     pub(super) fn spawn_transcribe_file(
@@ -1581,6 +1613,13 @@ fn run_polish_pipeline(
             rules.matched_ids,
         )),
     }
+}
+
+/// Whether a request failed because its time was up. One started ahead of release has less time
+/// than `deadline`, and every provider then says that its deadline expired.
+fn missed_its_time(error: &InflectError, deadline: Instant) -> bool {
+    Instant::now() >= deadline
+        || matches!(error, InflectError::Network(message) if message.contains("deadline expired"))
 }
 
 /// A Prompt rewrite copies the request with cuts; any sampling only invites rewording.

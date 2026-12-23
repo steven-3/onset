@@ -346,6 +346,7 @@ mod tests {
             status: HistoryStatus::Delivered,
             sensitive: false,
             style: None,
+            rewrite: None,
         }
     }
 

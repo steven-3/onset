@@ -5,7 +5,7 @@ struct HistoryPage: View {
     @State private var query = ""
     @State private var disclosure: Disclosure
     @State private var copied: HistoryId?
-    @State private var raw = false
+    @State private var raw: Bool
     @State private var clearing = false
     @State var correcting = false
     @State private var heard = ""
@@ -40,6 +40,7 @@ struct HistoryPage: View {
             PageHeader(title: "History") {
                 if !store.history.isEmpty { SearchField(title: "Search history", query: $query) }
             }
+            if let model = store.languageModelOffer { LanguageModelOffer(model: model).padding(.bottom, Space.small) }
             if store.history.isEmpty {
                 if !store.settings.history.enabled {
                     EmptyPage(symbol: "clock.arrow.circlepath", title: "History is off",
@@ -89,6 +90,7 @@ struct HistoryPage: View {
         }
         .motion(entries.map(\.id))
         .motion(disclosure)
+        .motion(store.languageModelOffer?.id)
         .confirmationDialog("Clear all dictations?", isPresented: $clearing) {
             Button("Clear history", role: .destructive) {
                 select(.newest)
@@ -240,6 +242,7 @@ struct HistoryPage: View {
                     Rule()
                     Text(entry.rawText).font(Type.label).muted().textSelection(.enabled)
                         .accessibilityHidden(entry.keptFromPasswordField)
+                    if let rewrite = entry.rewrite { Text(rewrite).font(Type.small).muted() }
                 }
             }
         }
@@ -250,7 +253,8 @@ struct HistoryPage: View {
         return value
     }
 
-    init(fix: Bool = false, query: String = "", disclosure: Disclosure = .newest, copied: HistoryId? = nil) {
+    init(fix: Bool = false, query: String = "", disclosure: Disclosure = .newest, copied: HistoryId? = nil, raw: Bool = false) {
+        _raw = State(initialValue: raw)
         _disclosure = State(initialValue: disclosure)
         _copied = State(initialValue: copied)
         _query = State(initialValue: query)

@@ -2,7 +2,7 @@
 //! shells). Platform-specific phrasing stays in each shell; identical cross-platform labels,
 //! mode descriptions, status words, and delivery confirmations live here.
 
-use crate::history::HistoryStatus;
+use crate::history::{HistoryStatus, Rewrite, RewriteOutcome};
 use crate::mode::ModeKind;
 use crate::style::Style;
 
@@ -89,6 +89,61 @@ pub fn model_rewrite_question(bytes: u64) -> String {
          Download it now?",
         size_label(bytes)
     )
+}
+
+const THIS_COMPUTER: &str = if cfg!(target_os = "windows") {
+    "this PC"
+} else {
+    "this Mac"
+};
+
+// The language model that rewrites, for a person who has not heard of one.
+pub const LANGUAGE_MODEL_OFFER: &str =
+    "Prompt and Professional need the language model to rewrite your words.";
+pub const LANGUAGE_MODEL_NEEDED: &str = "Needs the language model";
+pub const LANGUAGE_MODEL_NOT_INSTALLED: &str = "Not installed";
+pub const LANGUAGE_MODEL_INSTALLED: &str = "Installed";
+pub const LANGUAGE_MODEL_WITHOUT: &str = "Until you download it, simple word rules do the work. \
+     They take out fillers and false starts, and reword nothing.";
+
+pub fn language_model_about() -> String {
+    format!(
+        "Rewrites what you say in Prompt and Professional, right on {THIS_COMPUTER}. You need no \
+         account, and your text stays here."
+    )
+}
+
+/// Under a connected service: when Onset uses it.
+pub fn service_used_for(name: &str) -> String {
+    format!(
+        "Onset uses {name} only in the modes you pick it for. Styles chosen by app use only the \
+         built-in model."
+    )
+}
+
+pub fn language_model_keeps_text() -> String {
+    format!("Text stays on {THIS_COMPUTER} with the built-in model.")
+}
+
+/// How a dictation's rewrite went, in a few words for History.
+pub fn rewrite_label(rewrite: &Rewrite) -> String {
+    let by = if rewrite.service {
+        "by a connected service".to_owned()
+    } else {
+        format!("on {THIS_COMPUTER}")
+    };
+    let why = match &rewrite.outcome {
+        RewriteOutcome::Used => return format!("Rewritten {by}"),
+        RewriteOutcome::PartlyUsed => return format!("Partly rewritten {by}"),
+        RewriteOutcome::NoModel => "no language model",
+        RewriteOutcome::Refused(reason) if reason == "password_field" => {
+            "a password field was open"
+        }
+        RewriteOutcome::Refused(_) => "the rewrite did not match your words",
+        RewriteOutcome::TooSlow => "the rewrite took too long",
+        RewriteOutcome::ModelError => "the rewrite failed",
+    };
+    format!("Word rules only: {why}")
 }
 
 // Why the microphone cannot be used. The recording bar shows only the first sentence.
@@ -228,6 +283,36 @@ mod tests {
         };
         assert_eq!(mode_summary(&custom), "Be concise.");
         assert_eq!(mode_example(&custom), None);
+    }
+
+    #[test]
+    fn history_says_how_a_rewrite_went() {
+        for (outcome, here, service) in [
+            (
+                RewriteOutcome::Used,
+                format!("Rewritten on {THIS_COMPUTER}"),
+                "Rewritten by a connected service",
+            ),
+            (
+                RewriteOutcome::PartlyUsed,
+                format!("Partly rewritten on {THIS_COMPUTER}"),
+                "Partly rewritten by a connected service",
+            ),
+            (
+                RewriteOutcome::Refused("dropped_content".to_owned()),
+                "Word rules only: the rewrite did not match your words".to_owned(),
+                "Word rules only: the rewrite did not match your words",
+            ),
+        ] {
+            let mut rewrite = Rewrite::here(outcome);
+            assert_eq!(rewrite_label(&rewrite), here);
+            rewrite.service = true;
+            assert_eq!(rewrite_label(&rewrite), service);
+        }
+        assert_eq!(
+            rewrite_label(&Rewrite::here(RewriteOutcome::NoModel)),
+            "Word rules only: no language model"
+        );
     }
 
     #[test]

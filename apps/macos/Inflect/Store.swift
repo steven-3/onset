@@ -1,4 +1,5 @@
 import Foundation
+import InflectCore
 import Observation
 import ServiceManagement
 
@@ -35,6 +36,8 @@ enum Correction: Equatable {
     private(set) var lastEntry: HistoryEntry?
     let buildInfo: BuildInfo
     private(set) var updateState: UpdateState
+    private var languageModelOfferDismissed = false
+    private static let offerDismissedKey = "DismissedLanguageModelOffer"
     var signal: TakeSignal?
     func showHint() {
         do { try (engine as? PanelClient)?.connection.perform(.showHint) }
@@ -54,6 +57,7 @@ enum Correction: Equatable {
         status = engine.status
         buildInfo = engine.buildInfo
         updateState = engine.updateState
+        languageModelOfferDismissed = usesOwnAccount && UserDefaults.standard.bool(forKey: Self.offerDismissedKey)
         engine.observer = { [weak self] event in self?.receive(event) }
         refreshPermissions()
         reload()
@@ -61,6 +65,29 @@ enum Correction: Equatable {
 
     var currentMode: String { modeName(settings.mode) }
     var activeModel: ModelSpec? { installed.first { $0.spec.id == settings.speechModel }?.spec }
+    var languageModels: [ModelSpec] { installed.map(\.spec).filter { $0.kind == .llm } }
+    /// The language model to download when there is none.
+    var missingLanguageModel: ModelSpec? {
+        languageModels.isEmpty ? catalog.first { $0.kind == .llm && $0.recommended } : nil
+    }
+    /// The model to offer where the user did not ask for one: none is installed, and the selected
+    /// mode or an app style that is on would use it.
+    var languageModelOffer: ModelSpec? {
+        guard !languageModelOfferDismissed, dictationBlocker == nil, let model = missingLanguageModel,
+              let mode = settings.modes.first(where: { $0.id == settings.mode }),
+              wantsLocalModel(selected: mode.record, styles: settings.appStyles) else { return nil }
+        return model
+    }
+    func isDownloading(_ id: ModelId) -> Bool {
+        switch progress[id]?.phase {
+        case .none, .failed: false
+        default: true
+        }
+    }
+    func dismissLanguageModelOffer() {
+        languageModelOfferDismissed = true
+        if usesOwnAccount { UserDefaults.standard.set(true, forKey: Self.offerDismissedKey) }
+    }
     var currentMic: String {
         let devices = microphones
         return (devices.first { $0.id == settings.micDevice } ?? devices.first { $0.isDefault })?.name ?? "System Default"
@@ -87,7 +114,7 @@ enum Correction: Equatable {
         return [.microphone, .inputMonitoring]
     }
     func refreshPermissions() {
-        if usesLoginService { settings.launchAtLogin = SMAppService.mainApp.status == .enabled }
+        if usesOwnAccount { settings.launchAtLogin = SMAppService.mainApp.status == .enabled }
         for kind in PermissionKind.allCases { permissions[kind] = engine.check(kind) }
         do {
             microphones = try engine.microphones
@@ -129,7 +156,7 @@ enum Correction: Equatable {
     }
     func reload() {
         settings = engine.settings
-        if usesLoginService { settings.launchAtLogin = SMAppService.mainApp.status == .enabled }
+        if usesOwnAccount { settings.launchAtLogin = SMAppService.mainApp.status == .enabled }
         do {
             vocabulary = try engine.vocabulary
             try loadHistory()
@@ -224,11 +251,13 @@ enum Correction: Equatable {
         }
         return perform { try $0.updateSettings(value) }
     }
-    private var usesLoginService: Bool {
+    /// Not in the demo, nor with a home of its own: those leave the login item and the defaults of
+    /// the user's Onset alone.
+    private var usesOwnAccount: Bool {
         !engine.isDemo && ProcessInfo.processInfo.environment["INFLECT_HOME"] == nil
     }
     func login(_ enabled: Bool) async {
-        guard usesLoginService else { update { $0.launchAtLogin = enabled }; return }
+        guard usesOwnAccount else { update { $0.launchAtLogin = enabled }; return }
         let service = SMAppService.mainApp
         do {
             if enabled { try service.register() } else { try await service.unregister() }

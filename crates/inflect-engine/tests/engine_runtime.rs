@@ -6,9 +6,9 @@ use inflect_core::{
     InflectError, InstalledModel, LiveText, LlmProvider, LlmRequest, LlmResponse, Mode, ModeId,
     ModeKind, ModelCapabilities, ModelId, ModelKind, ModelSource, ModelSpec, NotPastedReason,
     PasteBehavior, PermissionKind, PermissionState, Permissions, PolishBackend, ProviderConfig,
-    ProviderId, ProviderKind, RecordingTrigger, Result, SecretRef, SecretStore, SttEngine,
-    SttInterrupt, SttOptions, SttStream, Style, StyleChoice, TextInjector, Transcript, VocabEntry,
-    VocabId, VocabSource, WarmPolicy, copy,
+    ProviderId, ProviderKind, RecordingTrigger, Result, Rewrite, RewriteOutcome, SecretRef,
+    SecretStore, SttEngine, SttInterrupt, SttOptions, SttStream, Style, StyleChoice, TextInjector,
+    Transcript, VocabEntry, VocabId, VocabSource, WarmPolicy, copy,
 };
 use inflect_engine::{
     ClassificationConfidence, ClassificationKind, ConnectionVerdict, DiskUsage, DownloadCancel,
@@ -3599,6 +3599,9 @@ fn a_dictation_released_over_a_password_field_stays_out_of_sight_when_focus_move
         let history = rig.engine.history().unwrap();
         assert_eq!(history.len(), 1, "{mode}");
         assert_eq!(history[0].status, HistoryStatus::Delivered, "{mode}");
+        let refused = Rewrite::here(RewriteOutcome::Refused("password_field".to_owned()));
+        let expected = (mode == ModeId::professional()).then_some(refused);
+        assert_eq!(history[0].rewrite, expected, "{mode}");
         assert!(
             history[0].sensitive,
             "{mode}: the words of a password field show in the menu"
@@ -4547,6 +4550,180 @@ fn professional_mode_falls_back_to_rules_when_no_local_llm_is_installed() {
     assert_eq!(rig.engine.list_vocab().unwrap()[0].hits, 1);
 }
 
+/// What the newest History entry says about its rewrite.
+fn newest_rewrite(rig: &Rig) -> Option<Rewrite> {
+    rig.engine.history().unwrap()[0].rewrite.clone()
+}
+
+fn select_mode(rig: &Rig, mode: ModeId) {
+    let mut settings = rig.engine.settings();
+    settings.mode = mode;
+    rig.engine.update_settings(settings).unwrap();
+}
+
+fn fell_back_lines(rig: &Rig) -> Vec<String> {
+    rig.log()
+        .lines()
+        .filter(|line| line.contains("event=dictation.rewrite_fell_back"))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn a_rewrite_with_no_language_model_installed_says_so_in_history_and_in_the_log() {
+    for (label, selected, app) in [
+        ("no-llm-selected", ModeId::professional(), "com.apple.Notes"),
+        ("no-llm-rule", ModeId::clean(), "com.apple.Terminal"),
+    ] {
+        let rig = Rig::logged(label, "um the harbour tour starts at nine");
+        select_mode(&rig, selected);
+        turn_app_styles_on(&rig);
+        rig.front_app.set_app(app, "An app", None);
+        hold_and_release(&rig);
+
+        assert_eq!(
+            newest_rewrite(&rig),
+            Some(Rewrite::here(RewriteOutcome::NoModel)),
+            "{label}"
+        );
+        rig.engine.shutdown().unwrap();
+        let lines = fell_back_lines(&rig);
+        assert_eq!(lines.len(), 1, "{label}: {lines:?}");
+        assert!(lines[0].ends_with(" reason=no_model"), "{}", lines[0]);
+        assert!(!rig.log().contains("harbour"), "the log holds the words");
+    }
+}
+
+#[test]
+fn a_mode_written_by_rules_alone_says_nothing_about_a_rewrite() {
+    let rig = Rig::logged("rules-only-rewrite", "um the harbour tour starts at nine");
+    hold_and_release(&rig);
+    assert_eq!(newest_rewrite(&rig), None);
+    rig.engine.shutdown().unwrap();
+    assert_eq!(fell_back_lines(&rig), Vec::<String>::new());
+}
+
+#[test]
+fn history_keeps_how_the_rewrite_on_this_computer_went() {
+    for (label, answer, outcome) in [
+        (
+            "rewrite-used",
+            Ok("The harbour tour starts at nine."),
+            RewriteOutcome::Used,
+        ),
+        (
+            "rewrite-refused",
+            Ok("Sure! Here is the edited text: The harbour tour starts at nine."),
+            RewriteOutcome::Refused("preamble_or_meta".to_owned()),
+        ),
+        (
+            "rewrite-error",
+            Err(InflectError::Llm("helper went away".to_owned())),
+            RewriteOutcome::ModelError,
+        ),
+    ] {
+        let models = FakeModelRepo::with_installed("cohere-nano");
+        models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
+        let rig = Rig::with_models(label, "um the harbour tour starts at nine", models, true);
+        select_mode(&rig, ModeId::professional());
+        *rig.llm.response.lock().unwrap() = answer.map(str::to_owned);
+        hold_and_release(&rig);
+        assert_eq!(
+            newest_rewrite(&rig),
+            Some(Rewrite::here(outcome)),
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn a_rewrite_that_misses_its_time_is_kept_as_too_slow_and_logged() {
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
+    let rig = Rig::build(
+        temp_paths("rewrite-slow"),
+        "um the harbour tour starts at nine",
+        models,
+        true,
+        LogMode::File,
+    );
+    let mut settings = rig.engine.settings();
+    settings.mode = ModeId::professional();
+    settings.llm_timeout_ms = 60;
+    rig.engine.update_settings(settings).unwrap();
+    *rig.llm.delay.lock().unwrap() = Duration::from_millis(500);
+    hold_and_release(&rig);
+
+    assert_eq!(
+        newest_rewrite(&rig),
+        Some(Rewrite::here(RewriteOutcome::TooSlow))
+    );
+    rig.engine.shutdown().unwrap();
+    let lines = fell_back_lines(&rig);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].ends_with(" reason=too_slow"), "{}", lines[0]);
+}
+
+#[test]
+fn history_tells_a_rewrite_by_a_connected_service_from_one_on_this_computer() {
+    let rig = Rig::new("rewrite-service", "um the harbour tour starts at nine");
+    rig.engine
+        .create_provider(ProviderConfig {
+            id: ProviderId::new("service"),
+            name: "Service".to_owned(),
+            kind: ProviderKind::OpenAiCompatible {
+                base_url: "https://invalid.invalid".to_owned(),
+                model: "remote".to_owned(),
+                key: None,
+            },
+        })
+        .unwrap();
+    let mode = ModeId::new("pro-service");
+    rig.engine
+        .create_mode(Mode {
+            id: mode.clone(),
+            name: "Pro service".to_owned(),
+            kind: ModeKind::Professional,
+            polish: PolishBackend::Llm(ProviderId::new("service")),
+        })
+        .unwrap();
+    select_mode(&rig, mode);
+    *rig.llm.response.lock().unwrap() = Ok("The harbour tour starts at nine.".to_owned());
+    hold_and_release(&rig);
+    assert_eq!(
+        newest_rewrite(&rig),
+        Some(Rewrite {
+            outcome: RewriteOutcome::Used,
+            service: true,
+        })
+    );
+}
+
+/// The words of a style a rule chose give way to the selected mode's, which rules wrote.
+#[test]
+fn a_style_set_aside_at_the_paste_leaves_nothing_about_its_rewrite() {
+    let rig = Rig::new("rewrite-set-aside", "um can you send the report");
+    turn_app_styles_on(&rig);
+    rig.front_app
+        .set_app("com.apple.Terminal", "Terminal", None);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Style(_)
+    )));
+    assert!(wait_count(&rig, 1, is_level));
+    rig.front_app.set_app("com.apple.Notes", "Notes", None);
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+    let history = rig.engine.history().unwrap();
+    assert!(history[0].style.as_ref().is_some_and(|s| s.app_changed));
+    assert_eq!(history[0].rewrite, None);
+}
+
 #[test]
 fn recommended_speech_model_is_used_when_none_selected() {
     let models = FakeModelRepo::with_installed("cohere-transcribe-2.0-nano");
@@ -4947,6 +5124,7 @@ fn history_line(id: &str, created_at: u64, words: &str) -> String {
         status: HistoryStatus::Delivered,
         sensitive: false,
         style: None,
+        rewrite: None,
     };
     serde_json::to_string(&entry).unwrap()
 }

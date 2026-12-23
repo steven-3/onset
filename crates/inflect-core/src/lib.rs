@@ -40,8 +40,8 @@ pub use fs_ops::{
     rename_replacing_short, retry_windows_sharing, retry_windows_sharing_with_delays,
 };
 pub use history::{
-    AppContext, HistoryEntry, HistoryStatus, MAX_VALID_LATENCY_MS, NotPastedReason, Timings,
-    checked_latency_ms,
+    AppContext, HistoryEntry, HistoryStatus, MAX_VALID_LATENCY_MS, NotPastedReason, Rewrite,
+    RewriteOutcome, Timings, checked_latency_ms,
 };
 pub use ids::{HistoryId, ModeId, ModelId, ProviderId, SecretRef, SessionId, VocabId, unique_id};
 pub use mode::{Mode, ModeKind, PolishBackend};

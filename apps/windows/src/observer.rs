@@ -527,6 +527,7 @@ mod tests {
             status: HistoryStatus::Cancelled,
             sensitive: false,
             style: None,
+            rewrite: None,
         });
 
         let mut buf = VecDeque::new();

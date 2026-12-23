@@ -16,6 +16,7 @@ fn sample_entry(app: Option<AppContext>) -> HistoryEntry {
         status: HistoryStatus::Delivered,
         sensitive: false,
         style: None,
+        rewrite: None,
     }
 }
 

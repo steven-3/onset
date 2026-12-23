@@ -7,7 +7,7 @@ use inflect_core::{
     ProviderConfig, ProviderId, ProviderKind, ProviderPreset, ProviderProtocol, RecordingTrigger,
     SecretRef, SettingChoice, SettingDescriptor, SettingGroup, SettingKind, SettingListSource,
     SettingPlatform, SettingValue, Settings, Style, StyleChoice, StyleRule, Timings, UpdateChannel,
-    UpdateSettings, VocabEntry, VocabId, VocabSource, WarmPolicy,
+    UpdateSettings, VocabEntry, VocabId, VocabSource, WarmPolicy, copy,
 };
 use inflect_engine::{
     ClassificationConfidence, ClassificationKind, ConnectionVerdict, DiskUsage, GgufInspection,
@@ -1178,6 +1178,9 @@ pub struct FfiHistoryEntry {
     /// The style an app rule chose. `mode_id` is then that style's mode. `None` when the
     /// selected mode applied.
     pub style: Option<FfiAppliedStyle>,
+    /// How the language model's rewrite went, in words for the user. `None` when the mode asks
+    /// for none.
+    pub rewrite: Option<String>,
 }
 
 /// Whether the text reached the app the user dictated into, and if not, why.
@@ -1224,6 +1227,7 @@ impl From<HistoryEntry> for FfiHistoryEntry {
             status: value.status.into(),
             sensitive: value.sensitive,
             style: value.style.map(Into::into),
+            rewrite: value.rewrite.as_ref().map(copy::rewrite_label),
         }
     }
 }
@@ -1941,6 +1945,13 @@ pub struct FfiSharedCopy {
     pub history_off: String,
     pub history_empty_paste: String,
     pub history_empty_copy: String,
+    pub language_model_offer: String,
+    pub language_model_needed: String,
+    pub language_model_not_installed: String,
+    pub language_model_installed: String,
+    pub language_model_without: String,
+    pub language_model_about: String,
+    pub language_model_keeps_text: String,
 }
 
 impl From<SettingDescriptor> for FfiSettingDescriptor {

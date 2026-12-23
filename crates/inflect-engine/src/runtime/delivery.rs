@@ -4,7 +4,8 @@ use crate::log::{DeliveredLogPayload, LogEvent};
 use inflect_core::{
     AppContext, AppliedStyle, DeliveryOutcome, DictationOutcome, FailureKind, FailureReason,
     HistoryEntry, HistoryId, HistoryStatus, InflectError, LastDelivery, LastDictation, Mode,
-    ModelId, NotPastedReason, PasteBehavior, PendingHistory, Result, SessionId, needs_space_before,
+    ModelId, NotPastedReason, PasteBehavior, PendingHistory, Result, Rewrite, SessionId,
+    needs_space_before,
 };
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -12,12 +13,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Instant;
 
-/// The mode, speech model, target app and app style of a dictation.
+/// The mode, speech model, target app and app style of a dictation, and how its rewrite went.
 pub(super) struct SessionContext {
     pub(super) mode: Mode,
     pub(super) model: ModelId,
     pub(super) app: Option<AppContext>,
     pub(super) style: Option<AppliedStyle>,
+    pub(super) rewrite: Option<Rewrite>,
 }
 
 impl EngineActor {
@@ -188,6 +190,7 @@ impl EngineActor {
             model,
             app,
             style,
+            rewrite,
         } = self.session_context(pending.session);
         if pending.status == HistoryStatus::Delivered {
             self.record_dictation_delivered(&pending, now);
@@ -208,6 +211,7 @@ impl EngineActor {
             status: pending.status,
             sensitive,
             style,
+            rewrite,
         });
     }
 
@@ -219,6 +223,7 @@ impl EngineActor {
                 model: m.model.clone(),
                 app: m.app.clone(),
                 style: m.style.applied().cloned(),
+                rewrite: m.rewrite.clone(),
             },
             None => SessionContext {
                 mode: self.resolve_mode(&self.settings.mode),
@@ -229,6 +234,7 @@ impl EngineActor {
                     .unwrap_or_else(|| ModelId::new("unknown")),
                 app: None,
                 style: None,
+                rewrite: None,
             },
         }
     }

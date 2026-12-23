@@ -23,9 +23,9 @@ use inflect_core::{
     Effect, EngineObserver, EngineStatus, FrontApp, HotkeyListener, HotkeyState, HotkeyTapHooks,
     InflectError, LastDelivery, LastDictation, LlmCancel, LlmProvider, LlmResponse, Mode, ModeId,
     ModelCapabilities, ModelId, PermissionKind, PermissionState, Permissions, ProviderConfig,
-    ReadinessSnapshot, RecordingTrigger, Result, SecretStore, SessionEvent, SessionId,
-    SessionNotification, SessionState, Settings, SttEngine, SttInterrupt, SttOptions, SttStream,
-    TextInjector, VocabEntry, VocabId, transition,
+    ReadinessSnapshot, RecordingTrigger, Result, Rewrite, RewriteOutcome, SecretStore,
+    SessionEvent, SessionId, SessionNotification, SessionState, Settings, SttEngine, SttInterrupt,
+    SttOptions, SttStream, TextInjector, VocabEntry, VocabId, transition,
 };
 use inflect_models::DownloadCancel;
 use inflect_text::VocabMatcher;
@@ -67,6 +67,8 @@ pub(super) struct ActiveSessionMeta {
     /// Beside a rule's style, the selected mode's text, made by rules at release, for a paste
     /// the rule no longer holds for.
     pub(super) selected_text: Option<String>,
+    /// How the rewrite went, for History. `None` until it ends, and in a mode rules alone write.
+    pub(super) rewrite: Option<Rewrite>,
     pub(super) model: ModelId,
     pub(super) app: Option<AppContext>,
     pub(super) last_delivery: Option<LastDelivery>,
@@ -462,6 +464,9 @@ impl EngineActor {
             if let Some((cancel, provider)) = pending.cancel {
                 cancel.cancel();
                 provider.cancel_in_flight();
+            }
+            if matches!(pending.pass, PolishPass::ModeRewrite) {
+                self.rewrite_ended(pending.session, &pending.mode, RewriteOutcome::TooSlow);
             }
             let polish_ms = elapsed_ms(pending.started_at);
             self.record_vocab_hits_later(pending.rules_hits);
@@ -1163,6 +1168,7 @@ impl EngineActor {
             selected,
             style,
             selected_text: None,
+            rewrite: None,
             model,
             app: None,
             last_delivery: None,

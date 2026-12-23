@@ -251,6 +251,88 @@ struct Behavior {
     }
 
     /// A long History, paged, while dictations are saved.
+    /// What the app says about the language model that rewrites: while none is installed, while it
+    /// downloads, and once it is there.
+    private static func checkLanguageModel() async throws {
+        let engine = MockEngineClient()
+        let model = ModelSpec(id: "rewriter", kind: .llm, name: "Rewriter 1.5B",
+                              source: .huggingFace(repo: "example/rewriter", revision: "main", filename: "model.gguf"),
+                              sizeBytes: 1_120_000_000, license: "MIT", languages: ["en"], recommended: true)
+        engine.catalog.append(model)
+        engine.settings.modes = engine.settings.modes.map { mode in
+            var mode = mode
+            if mode.kind == .clean { mode.polish = .rules }
+            return mode
+        }
+        let store = Store(engine)
+
+        // Clean is selected. A style that is on wants the model, and so does Prompt.
+        precondition(store.settings.appStyles.enabled && store.languageModelOffer?.id == model.id)
+        store.update { $0.appStyles.enabled = false }
+        precondition(store.languageModelOffer == nil, "Clean alone needs no language model")
+        store.update { $0.mode = "prompt" }
+        precondition(store.languageModelOffer?.id == model.id, "Prompt without a language model went unmentioned")
+        engine.status = .noModel
+        precondition(store.languageModelOffer == nil, "The offer stands beside a dictation that cannot start")
+        engine.status = .ready
+
+        let panel = NSPanel(contentRect: CGRect(origin: .zero, size: LayoutSize.window),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.orderFrontRegardless()
+        defer { panel.orderOut(nil) }
+        func words(_ view: some View) async throws -> String {
+            let page = NSHostingView(rootView: view.onset(store))
+            panel.contentView = page
+            await Task.detached {
+                var windows: CFTypeRef?
+                _ = AXUIElementCopyAttributeValue(AXUIElementCreateApplication(getpid()), kAXWindowsAttribute as CFString, &windows)
+            }.value
+            try await Task.sleep(for: .milliseconds(250))
+            return elements(page).flatMap { element in
+                ["accessibilityLabel", "accessibilityValue"].compactMap { element.value(forKey: $0) as? String }
+            }.joined(separator: "\n")
+        }
+        func expect(_ page: String, shows shown: [String] = [], hides hidden: [String] = [], _ when: String) throws {
+            for text in shown where !page.contains(text) { throw EngineFailure(message: "\(when): missing \(text) in\n\(page)") }
+            for text in hidden where page.contains(text) { throw EngineFailure(message: "\(when): shows \(text) in\n\(page)") }
+        }
+        let download = "Download " + model.name
+        let keepsText = CoreCopy.languageModelKeepsText
+        let custom = store.settings.modes.last(where: \.custom)
+
+        try expect(await words(ProvidersPage()), shows: [CoreCopy.languageModelNotInstalled, download],
+                   hides: ["uses Built-in", "is active", keepsText], "Providers without a model")
+        try expect(await words(ModesPage(edit: custom)), shows: [CoreCopy.languageModelNeeded, download],
+                   hides: [keepsText], "Mode editor without a model")
+        try expect(await words(ModesPage()), shows: [CoreCopy.languageModelNeeded], "Modes without a model")
+        try expect(await words(HistoryPage()), shows: [CoreCopy.languageModelOffer, download], "History without a model")
+
+        store.languageModelOffer.map { offered in _ = store.perform { try $0.download(offered) } }
+        try await Task.sleep(for: .milliseconds(300))
+        try expect(await words(HistoryPage()), shows: ["Cancel download of " + model.name],
+                   hides: ["Don’t show this again"], "History during the download")
+        store.cancelDownload(model.id)
+        try expect(await words(HistoryPage()), shows: [download], "History after a cancelled download")
+
+        let other = Store(engine)
+        other.dismissLanguageModelOffer()
+        precondition(other.languageModelOffer == nil && other.missingLanguageModel != nil)
+
+        engine.install(model)
+        store.reload()
+        precondition(store.languageModelOffer == nil)
+        try expect(await words(HistoryPage()), hides: [CoreCopy.languageModelOffer], "History with the model")
+        try expect(await words(ProvidersPage()), shows: ["Prompt uses Built-in", "\(CoreCopy.languageModelInstalled): \(model.name)"],
+                   hides: [CoreCopy.languageModelNotInstalled, download], "Providers with the model")
+        try expect(await words(ModesPage(edit: custom)), shows: [keepsText], "Mode editor with the model")
+
+        engine.entries[0].rewrite = "Word rules only: no language model"
+        store.reload()
+        try expect(await words(HistoryPage()), hides: ["Word rules only"], "A History row before Show raw")
+        try expect(await words(HistoryPage(raw: true)), shows: ["Word rules only: no language model"], "A History row with its raw words")
+        print("PASS the app says when Prompt and Professional have no language model, offers it, and stops once it is there")
+    }
+
     private static func checkHistory() async throws {
         let engine = MockEngineClient()
         let start = UInt64(Date().timeIntervalSince1970 * 1000)
@@ -979,6 +1061,7 @@ struct Behavior {
         try await checkUpdates()
         try await checkSettingsCoverage()
         try await checkHistory()
+        try await checkLanguageModel()
         checkTranscript()
         precondition(Shortcut.parse(key: "a", flags: []) == nil)
         precondition(Shortcut.parse(key: "\u{1b}", flags: .option) == nil)

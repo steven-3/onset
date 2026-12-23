@@ -60,6 +60,9 @@ struct MenuPopover: View {
                 modes(store)
                 selectors
                 recent
+                if let model = store.languageModelOffer {
+                    LanguageModelOffer(model: model, compact: true).padding(.bottom, Space.small)
+                }
             }
             if case .ready(let update) = store.updateState {
                 updateNotice(update)
@@ -69,6 +72,7 @@ struct MenuPopover: View {
             .background(Onset.canvas, in: .rect(cornerRadius: Radius.menu))
             .motion(store.paused)
             .motion(missing)
+            .motion(store.languageModelOffer?.id)
     }
 
     private var header: some View {
