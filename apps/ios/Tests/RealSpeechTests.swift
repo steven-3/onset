@@ -77,6 +77,32 @@ struct RealSpeechTests {
         _ = try await shown.value
     }
 
+    /// Without `Leveler` the ending is missing.
+    @Test(arguments: [
+        ("Tessa", "The train was late again, so I walked to the office and", "nobody noticed that I missed the start"),
+        ("Daniel", "The new version is much faster, but it still crashes when", "you open a large file on the old laptop"),
+    ])
+    func aVoiceThatTrailsOffIsWrittenToTheEnd(_ voice: String, _ start: String, _ end: String) async throws {
+        // 30 dB quieter.
+        let volume: Float = 0.032
+        let clip = try await SpokenClip.say(start, voice: voice)
+            + SpokenClip.say(end, voice: voice).map { $0 * volume }
+        let microphone = ClipMicrophone(clip)
+        let session = DictationSession(.init(
+            source: { microphone }, recognizer: { AppleRecognizer() }, language: { english },
+            clean: { heard, _ in heard }))
+        var result: DictationResult?
+        session.onFinish = { result = $0 }
+        session.start(mode: "raw")
+        while !microphone.isDone { try await Task.sleep(for: .milliseconds(10)) }
+        session.stop()
+        while result == nil { try await Task.sleep(for: .milliseconds(5)) }
+        let heard = try #require(result).heard
+        // A quiet word may be written wrong. It may not vanish.
+        #expect(heard.split(separator: " ").count >= (start + " " + end).split(separator: " ").count - 2, "\(heard)")
+        #expect(heard.contains(end.split(separator: " ").last!), "\(heard)")
+    }
+
     @Test func stoppingBeforeAWordIsQuickAndEmpty() async throws {
         let recognizer = AppleRecognizer()
         _ = try await recognizer.start(language: english, hints: [])

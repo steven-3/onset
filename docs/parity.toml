@@ -129,7 +129,7 @@ group = "dictation"
 title = "Speech to text on this machine"
 mac = { status = "done", note = "", checked = "Benchmarks (`scripts/hillclimb`) and the live dictation check" }
 windows = { status = "partial", note = "CPU only, needs AVX2", checked = "Wine step 5 with the real model, and step 6c" }
-ios = { status = "partial", note = "Apple's on-device recognizer (`AppleRecognizer.swift`). iOS downloads the language. No speech model of Onset's", checked = "Tests on the Mac: `RealSpeechTests.swift`, Apple's recognizer with computer voices" }
+ios = { status = "partial", note = "Apple's on-device recognizer (`AppleRecognizer.swift`). iOS downloads the language. No speech model of Onset's. Speech that is much quieter than the rest is made louder first (`Leveler.swift`), because the recognizer drops it otherwise", checked = "Tests on the Mac: `RealSpeechTests.swift`, Apple's recognizer with computer voices, also trailing off, and `LevelerTests.swift`. No real voice and no iPhone's microphone" }
 
 [[features]]
 id = "rewrite-modes"

@@ -49,6 +49,7 @@ final class DictationSession {
         var pump: Task<Void, Never>?
         var reader: Task<Void, Never>?
         var ending = false
+        var leveler = Leveler()
         init(mode: String, source: any AudioSource, recognizer: any Recognizer) {
             (self.mode, self.source, self.recognizer) = (mode, source, recognizer)
         }
@@ -118,7 +119,7 @@ final class DictationSession {
                 if phase == .starting { phase = .listening }
                 seconds += Double(samples.count) / 16_000
                 append(level: Self.level(of: samples))
-                await run.recognizer.feed(samples)
+                await run.recognizer.feed(run.leveler.level(samples))
                 if isSilent, samples.contains(where: { $0 != 0 }) { isSilent = false }
                 if isSilent, seconds > parts.silenceBudget { throw ListeningProblem.silent }
                 if seconds > parts.longest, !run.ending { end(run, problem: nil) }
