@@ -190,6 +190,7 @@ import Testing
         let quoted = try #require(desk.engine.suggestions.first)
         #expect(quoted == Suggestion(text: "teh", isVerbatim: true))
         #expect(desk.offered.dropFirst().first == "the")
+        #expect(desk.engine.suggestions.map(\.isNext) == [false, true, false], "space puts in the second one")
         desk.apply(desk.engine.edit(choosing: quoted, before: desk.before))
         desk.type("teh ")
         #expect(desk.before == "Meet at teh teh ")

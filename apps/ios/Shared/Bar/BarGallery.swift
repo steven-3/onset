@@ -67,8 +67,8 @@ struct SampleKeyboard: View {
                 }
             }
         }
-        .padding(.horizontal, Tokens.Size.keyMargin)
-        .padding(.top, 3).padding(.bottom, 4)
+        .padding(.horizontal, metrics.margin)
+        .padding(.top, 8)
         .frame(height: metrics.keysHeight)
     }
 }
@@ -139,6 +139,7 @@ private extension BarModel {
         suggestions = sample.suggestions.map {
             $0.hasPrefix("=") ? Suggestion(text: String($0.dropFirst()), isVerbatim: true) : Suggestion(text: $0)
         }
+        if suggestions.count > 1 { suggestions[1].isNext = true }
         mode = sample.mode
         hasFullAccess = sample.hasFullAccess
         lastText = sample.isChoosingMode ? "Hey, are we still on for Saturday?" : nil
