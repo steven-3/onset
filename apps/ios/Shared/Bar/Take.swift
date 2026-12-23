@@ -33,13 +33,16 @@ final class Take {
     /// The field has shown our words. Empty after that, somebody took them out.
     private(set) var wasSeen = false
 
+    /// Spoken into a password or the like. No file and no other field gets these words.
+    let isPrivate: Bool
     private let history: Dictations?
     private var entry: Dictation
     private var savedAt: TimeInterval?
 
     init(session: any Dictating, field: any HostField, allowsLive: Bool, history: Dictations?) {
         self.session = session
-        self.history = field.isPrivate ? nil : history
+        isPrivate = field.isPrivate
+        self.history = isPrivate ? nil : history
         fieldID = field.fieldID
         live = LiveField(field: field, allowsLive: allowsLive && field.takesLiveWords)
         entry = Dictation(heard: "", text: "", mode: "", seconds: 0, origin: .keyboard, delivered: false)

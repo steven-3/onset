@@ -259,7 +259,7 @@ group = "delivery"
 title = "Refuse to paste into a password field"
 mac = { status = "done", note = "", checked = "Engine tests with a faked secure field (`engine_runtime.rs`). The macOS detection: unchecked" }
 windows = { status = "partial", note = "classic password boxes only. Browsers and modern apps need UI Automation", checked = "Unit tests" }
-ios = { status = "not-applicable", note = "iOS shows its own keyboard there", checked = "" }
+ios = { status = "not-applicable", note = "iOS shows its own keyboard there. In a password that is shown, a one-time code or a card number the keyboard does insert, and keeps nothing of it", checked = "Tests on the Mac: `BarWordsSafeTests.swift`. Which fields count (`ProxyField.swift`): tried once in the iOS 26.5 simulator with made-up fields" }
 
 [[features]]
 id = "refuse-non-text-target"

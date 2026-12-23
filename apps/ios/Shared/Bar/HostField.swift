@@ -5,7 +5,7 @@ protocol HostField: FieldAccess {
     /// Words may be written and rewritten while the user talks. Not in one-time codes, card
     /// numbers, or a field that does not show the keyboard its text.
     var takesLiveWords: Bool { get }
-    /// Passwords and the like. Nothing said here is saved.
+    /// Passwords, one-time codes and card numbers. Nothing said here is saved, or offered elsewhere.
     var isPrivate: Bool { get }
 }
 

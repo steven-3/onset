@@ -65,7 +65,8 @@ extension BarModel {
         guard hasFullAccess else { return show(.needsFullAccess) }
         prepare()
         if leaving == nil, let app = parts.app, app.isActive { return adopt(app) }
-        let app = parts.isAppReady() ? parts.app : nil
+        // The app writes down what it hears, and does not know that a field is private.
+        let app = !parts.field.isPrivate && parts.isAppReady() ? parts.app : nil
         let take = newTake(app ?? parts.inPlace())
         state = .opening(Talk(wordsInBar: !take.live.writesLive))
         alarms[.slowStart] = now + Tokens.Seconds.slowStart

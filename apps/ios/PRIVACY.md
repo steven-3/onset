@@ -13,11 +13,11 @@ What Onset for iPhone does with what you say and type. The app is in development
 
 ## What you type
 
-The keyboard does not record what you type. It reads the few words around the cursor that iOS shows to every keyboard, to put your dictation in the right place and to suggest words. It does not keep them. iOS does not tell Onset which app you are in, and it shows its own keyboard for passwords.
+The keyboard does not record what you type. It reads the few words around the cursor that iOS shows to every keyboard, to put your dictation in the right place and to suggest words. It does not keep them. iOS does not tell Onset which app you are in, and it shows its own keyboard for hidden passwords.
 
 ## What is kept, on your iPhone
 
-- **History:** the words you said, the text Onset wrote, the mode, the time and how long you talked. Until you delete it. You can turn History off in Settings.
+- **History:** the words you said, the text Onset wrote, the mode, the time and how long you talked. Until you delete it. You can turn History off in Settings. What you dictate into a password, a one-time code or a card number is never kept, when the app you are in tells iOS that the field is one.
 - **Notes:** what you dictate in the Onset app or type into a note, and when you made it. Text only. Until you delete the note, also when History is off. What you dictate into a note is not in History too.
 - **Vocabulary:** the words you taught Onset.
 - **Your settings.**

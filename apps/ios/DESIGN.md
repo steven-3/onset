@@ -164,7 +164,7 @@ One layout: icon in `bar_warning` (`bar_muted` for `wordsSafe`), title 15 medium
 
 An interruption (call, Siri, alarm, route change) is not a notice: finish with the words so far, then show `inserted` with "Interrupted" and `phone.down` in place of "Text inserted". Without words, use `nothingHeard`.
 
-Secure fields: iOS shows its own keyboard. Phone pads: iOS may do the same.
+Secure fields: iOS shows its own keyboard. Not for a password that is shown, a one-time code or a card number. What is said there is not saved, not offered in another field, and heard by the keyboard itself, never by the app. Phone pads: iOS may do the same.
 
 **Order when Dictate is touched:** live app session, then in-place capture, then `cannotRecord`. Load the capture page when the keyboard appears; open the microphone only on touch.
 

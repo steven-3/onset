@@ -242,6 +242,42 @@ struct BarWordsSafeTests {
         #expect(bench.saved == nil)
     }
 
+    @Test func aPrivateFieldIsNotTheAppsBusiness() {
+        (field.isPrivate, bench.isAppReady) = (true, true)
+        bench.tapDictate()
+        #expect(bench.app.starts == 0 && bench.voice.starts == 1)
+    }
+
+    enum Leaving: CaseIterable { case cancel, key, hiding }
+
+    @Test(arguments: Leaving.allCases) func privateWordsAreOfferedOnlyWhereTheyWereSpoken(_ leaving: Leaving) async {
+        (field.isPrivate, field.takesLiveWords) = (true, false)
+        talk("um four two")
+        switch leaving {
+        case .cancel: bar.handle(.cancelTapped)
+        case .key: bar.handle(.typed)
+        case .hiding: bar.handle(.hidden)
+        }
+        if leaving != .cancel { bench.voice.finish("um four two") }
+        await bench.settle()
+        bench.clock.pass(25)
+
+        let secret = field.fieldID
+        (field.fieldID, field.isPrivate) = (UUID(), false)
+        bar.handle(.hidden)
+        bar.handle(.appeared(hasFullAccess: true))
+        bar.handle(.modeTapped)
+        #expect(bar.lastText == nil && bench.saved == nil)
+        bar.handle(.modeTapped)
+
+        (field.fieldID, field.isPrivate) = (secret, true)
+        bar.handle(.hidden)
+        bar.handle(.appeared(hasFullAccess: true))
+        bar.handle(.typed)
+        bar.handle(.modeTapped)
+        #expect(bar.lastText == "Four two.")
+    }
+
     @Test func wordsInFrontOfAWordKeepTheirDistance() async {
         (field.before, field.after) = ("Hi ", "there")
         await bench.dictate("um see you")

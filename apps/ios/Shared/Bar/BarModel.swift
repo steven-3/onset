@@ -165,7 +165,13 @@ final class BarModel {
         isChoosingMode.toggle()
         guard isChoosingMode else { return }
         isTyping = false
-        lastText = state.talk == nil ? newestText ?? unplaced?.text : nil
+        lastText = state.talk == nil ? textToOffer : nil
+    }
+
+    private var textToOffer: String? {
+        guard let unplaced, unplaced.isPrivate else { return newestText ?? unplaced?.text }
+        // Kept nowhere else, and offered nowhere else.
+        return unplaced.fieldID == parts.field.fieldID ? unplaced.text : newestText
     }
 
     private var newestText: String? {
