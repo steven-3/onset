@@ -131,6 +131,17 @@ nonisolated final class KeyboardTaps: XCTestCase {
         }
     }
 
+    @MainActor func testTheEmojiLyingDown() throws {
+        _ = openField()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCTAssert(emojiKey.waitForExistence(timeout: 5))
+        emojiKey.tap()
+        let laugh = key("face with tears of joy")
+        XCTAssert(laugh.waitForExistence(timeout: 5) && laugh.isHittable)
+        look("emoji-lying")
+    }
+
     /// Up to every key, back down with the button in the bar.
     @MainActor func testTheCompactSizeIsInTheBar() throws {
         _ = openField()

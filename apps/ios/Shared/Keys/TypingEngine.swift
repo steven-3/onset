@@ -256,6 +256,9 @@ final class TypingEngine: Typing {
         settle(before: before, after: after)
     }
 
+    /// The next space is a second one too late to make a full stop.
+    func forgetSpace() { if last == .space { last = .nothing } }
+
     private func forgetWord() {
         taps = []
         last = .nothing

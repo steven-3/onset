@@ -328,7 +328,7 @@ The times are Apple's, measured in the iOS 27.2 simulator (`KeyTiming`):
 | Space, 340 ms | the letters fade and the finger moves the cursor: 5 pt a character, 16 pt a line up or down. iOS does not tell where a line wraps, so in a long paragraph a line is 40 characters (`CursorPath`) |
 | Letter, 370 ms | its accents |
 | Shift twice within 300 ms, nothing typed between | caps lock |
-| Space twice, with nothing between and however slowly | a full stop |
+| Space twice within 1.22 s | a full stop |
 
 Space, return and an apostrophe after a mark or a digit go back to the letters. `--` becomes a dash and `...` an ellipsis where the field has smart dashes on. The typed word always stands first among the suggestions, in quotes.
 

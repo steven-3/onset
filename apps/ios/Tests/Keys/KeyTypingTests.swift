@@ -64,9 +64,9 @@ extension HostTextField: TypingField {
         }
     }
 
-    /// Apple’s keyboard has no hurry here: 1.2 seconds between them still make one.
-    @Test(arguments: [0.1, 0.5, 1.2])
-    func twoSpacesMakeAFullStopAlsoSlowly(pause: Double) async {
+    /// Apple’s keyboard: 1.2 seconds between them still, 1.26 no more.
+    @Test(arguments: [(0.1, "Well. "), (0.6, "Well. "), (1.2, "Well. "), (1.26, "Well  ")])
+    func twoSpacesMakeAFullStopUnlessTheSecondComesLate(pause: Double, result: String) async {
         let field = SearchField("Well")
         var now = 100.0
         let typing = KeyTyping(field: field, engine: TypingEngine(vocabulary: [], spelling: nil, data: Desk.data), bar: bench.bar) { now }
@@ -77,7 +77,7 @@ extension HostTextField: TypingField {
             await turns()
             now += pause
         }
-        #expect(field.text == "Well. ")
+        #expect(field.text == result)
     }
 
     @Test(arguments: [("we saw teh", "we saw the"), ("cats", "cats")])
