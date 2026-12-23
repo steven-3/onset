@@ -17,7 +17,7 @@
 //! first gives what waits `KEPT_WAIT` to finish and be saved, or `CUT_OFF_WAIT` when it cut a
 //! dictation off, then gives up the rest the same way.
 
-use super::field::SecureField;
+use super::field::{Moment, SecureField};
 use super::{EngineMsg, epoch_ms, next_unique_id};
 use crate::log::{LogEvent, LogSender};
 use inflect_audio::trim_to_speech;
@@ -565,6 +565,7 @@ fn entry(
         },
         status: context.status,
         sensitive,
+        blocked_by: None,
         style: context.style,
         rewrite: context.rewrite,
     })
@@ -578,7 +579,7 @@ impl super::EngineActor {
             stage,
             timings,
         } = cancelled;
-        self.look_at_field(session);
+        self.look_at_field(session, Moment::Cancel);
         let context = self.kept_context(session, timings);
         let text = match stage {
             CancelledStage::Recording => match self.captured_for_transcribe.take() {

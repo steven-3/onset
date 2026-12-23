@@ -77,6 +77,7 @@ A dark capsule, 48 high, the same in light and dark, wherever it shows.
 - **Done:** a check in `bar_success` and "Added to Notes". It leaves after 0.9 s.
 - **Learned (Mac):** a check in `bar_success`, "Learned Kaitlyn", and Undo as the button. It comes after "Added to Notes" has gone, never while a dictation runs, and leaves after 4 s.
 - **Trouble:** a symbol, one sentence, and one button when there is something to do. It stays until it is dealt with or 4 s have passed.
+- **Not pasted (Mac):** a lock for a field that must stay private, a tray otherwise, one line that says why and where the words are ("1Password is blocking typing. Your words are in History."), and Copy as the button. It stays for 8 s, and "Copied to clipboard" takes its place after a click.
 - **Hands-free:** Cancel at the left end and Stop at the right end, round and 32 wide. Stop is the white one. While the shortcut is held, Cancel shows in place of the mode name when the pointer comes to the right end.
 - **Live words (Mac):** the red dot, the words in 14/20 regular, and five bars of the waveform at the right. One line in a bar of 352, then up to two lines in one of 544, 64 high. When the microphone closes the words turn `bar_muted` and the bars lie still.
 - On Mac it hangs 8 below the menu bar, under the notch when there is one.

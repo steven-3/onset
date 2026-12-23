@@ -106,11 +106,8 @@ pub fn read_later(app: &AppContext) -> Option<WebPage> {
 }
 
 fn of_app(info: &FrontAppInfo, budget: Duration) -> Option<WebPage> {
-    if ax::is_secure_event_input_enabled() {
-        return None;
-    }
-    let focused = ax::focused_element_for_app(info.pid, info.is_electron);
-    if focused.as_deref().is_some_and(ax::is_element_secure) {
+    let (secret, focused) = front_app::focused_field(info, false);
+    if secret.is_some() {
         return None;
     }
     let window = ax::focused_window(info.pid, focused.as_deref()).map(|(window, _)| window);

@@ -242,6 +242,7 @@ impl FrontApp for PlainField {
             app_name: "Notes".to_owned(),
             window_title: None,
             is_secure_field: false,
+            secret: None,
             page: None,
         }))
     }

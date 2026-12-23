@@ -1,5 +1,6 @@
 use crate::ids::{HistoryId, ModeId, ModelId};
 use crate::page::WebPage;
+use crate::secret_field::SecretField;
 use crate::style::AppliedStyle;
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -24,10 +25,21 @@ pub struct AppContext {
     pub app_name: String,
     pub window_title: Option<String>,
     pub is_secure_field: bool,
+    /// Why `is_secure_field` is set, where the platform can say. It is never saved.
+    #[serde(skip)]
+    pub secret: Option<SecretField>,
     /// The web page the cursor is in, for the style. `None` in an app that shows none. It is
     /// never saved.
     #[serde(skip)]
     pub page: Option<WebPage>,
+}
+
+impl AppContext {
+    /// Why the words may not go into the focused field. `None` for an ordinary one.
+    pub fn secret_field(&self) -> Option<SecretField> {
+        self.is_secure_field
+            .then(|| self.secret.clone().unwrap_or(SecretField::password()))
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,7 +72,8 @@ pub enum NotPastedReason {
     /// The text never reached the app or the clipboard. Pasting and copying failed, or the
     /// dictation did, and its recording was turned into text afterwards.
     DeliveryFailed,
-    /// The focused field takes passwords, so nothing was pasted into it.
+    /// The focused field takes passwords, or Onset could not tell whether it does
+    /// (`HistoryEntry::blocked_by`), so nothing was pasted into it.
     SecureField,
 }
 
@@ -142,9 +155,13 @@ pub struct HistoryEntry {
     pub status: HistoryStatus,
     /// A password field was focused at some point of the dictation: at key down, at release,
     /// at cancel or at the paste. Its words reach no language model, and the menu never shows
-    /// them, wherever they were pasted.
+    /// them, wherever they were pasted. Also set when Onset could not tell to the end.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sensitive: bool,
+    /// The app that kept typing private when the words were not pasted, in words for the user.
+    /// Absent when the field itself takes passwords.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_by: Option<String>,
     /// The style an app rule chose. `mode` is then that style's mode. Absent when the selected
     /// mode applied.
     #[serde(default, skip_serializing_if = "Option::is_none")]

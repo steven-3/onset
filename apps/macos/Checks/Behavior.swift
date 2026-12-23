@@ -1652,14 +1652,38 @@ struct Behavior {
             pill.receive(.statusChanged(.ready))
             precondition(pill.state == .error("Paste unavailable"), "The bar promised a save before confirmation")
             pill.receive(.dictationSaved(entry))
-            precondition(pill.state == .saved(reason))
-            let saved = PillView.Face(state: .saved(reason))
+            precondition(pill.state == .notPasted(reason))
+            let saved = PillView.Face(state: .notPasted(reason))
             precondition(saved.width < 422 && saved.height == 48 && saved.label.contains("Saved in History"))
             precondition(view.accessibilityLabel() == saved.label && view.toolTip == saved.label)
-            try press("Dismiss")
+            try press(CoreCopy.copy)
+            precondition(deliveryBoard.string(forType: .string) == entry.finalText)
+            let concealed = deliveryBoard.types?.contains(.init("org.nspasteboard.ConcealedType")) == true
+            precondition(concealed == entry.keptFromPasswordField)
+            precondition(pill.state == .inserted(.clipboard))
             pill.receive(.dictationSaved(entry))
-            precondition(pill.state == nil, "A late save reopened the bar")
+            precondition(pill.state == .inserted(.clipboard), "A late save reopened the bar")
         }
+
+        // Another app keeps typing private: the bar names it, and has the words even without History.
+        entry.status = .notPasted(.secureField)
+        entry.blockedBy = "1Password"
+        for saved in [true, false] {
+            deliveryBoard.clearContents()
+            pill.receive(.statusChanged(.delivering))
+            pill.receive(.error("1Password is blocking typing."))
+            pill.receive(saved ? .dictationSaved(entry) : .dictationUnsaved(entry))
+            pill.receive(.statusChanged(.ready))
+            precondition(view.accessibilityLabel() == "1Password is blocking typing."
+                         + (saved ? " Your words are in History." : ""))
+            let face = PillView.Face(state: .notPasted(.secureField, blockedBy: "1Password", saved: saved))
+            precondition(face.width <= LayoutSize.strip.width && face.height == 48)
+            try press(CoreCopy.copy)
+            precondition(deliveryBoard.string(forType: .string) == entry.finalText)
+        }
+        precondition(entry.undeliveredReason == "1Password was blocking typing")
+        entry.blockedBy = nil
+        print("PASS words that were not pasted are one click away, and the bar says who blocks typing")
         pill.receive(.statusChanged(.delivering))
         pill.receive(.error("Paste unavailable"))
         pill.receive(.statusChanged(.recording(.hold)))

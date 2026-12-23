@@ -137,12 +137,14 @@ pub(super) fn entry(at: u64, words: &str) -> HistoryEntry {
             app_name: "Notepad".to_owned(),
             window_title: None,
             is_secure_field: false,
+            secret: None,
             page: None,
         }),
         audio_ms: 1000,
         timings: Timings::default(),
         status: HistoryStatus::Delivered,
         sensitive: false,
+        blocked_by: None,
         style: None,
         rewrite: None,
     }
@@ -702,6 +704,7 @@ fn an_app_gets_a_style_and_loses_it_again() {
         app_name: name.to_owned(),
         window_title: None,
         is_secure_field: false,
+        secret: None,
         page: None,
     };
     model.update(Msg::Apps(vec![

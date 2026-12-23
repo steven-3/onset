@@ -9,6 +9,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const AX_TIMEOUT_SECS: f32 = 0.12;
+const MIN_FOCUS_TIMEOUT_SECS: f32 = 0.02;
 const MENU_SEARCH_BUDGET: Duration = Duration::from_millis(180);
 
 static SECURE_INPUT_LOCK: Mutex<()> = Mutex::new(());
@@ -170,6 +171,27 @@ fn query_focused(app: &AXUIElement, pid: libc::pid_t) -> Option<CFRetained<AXUIE
         }
     }
     None
+}
+
+/// The process that has the keyboard, and its focused element when it tells: asked of the system,
+/// because a floating panel can have the keyboard without its app being the one in front.
+pub fn keyboard_focus(at_most: Duration) -> (Option<libc::pid_t>, Option<CFRetained<AXUIElement>>) {
+    if !is_accessibility_trusted() {
+        return (None, None);
+    }
+    // Zero would mean the system's own wait, which is seconds.
+    let wait = at_most
+        .as_secs_f32()
+        .clamp(MIN_FOCUS_TIMEOUT_SECS, AX_TIMEOUT_SECS);
+    // SAFETY: Standard AX system-wide handle.
+    let system = unsafe { AXUIElement::new_system_wide() };
+    set_messaging_timeout(&system, wait);
+    if let Some(element) = copy_element_attribute(&system, "AXFocusedUIElement") {
+        set_messaging_timeout(&element, wait);
+        return (element_pid(&element), Some(element));
+    }
+    let app = copy_element_attribute(&system, "AXFocusedApplication");
+    (app.and_then(|app| element_pid(&app)), None)
 }
 
 pub fn is_element_secure(element: &AXUIElement) -> bool {

@@ -2,7 +2,7 @@
 //! shells). Platform-specific phrasing stays in each shell; identical cross-platform labels,
 //! mode descriptions, status words, and delivery confirmations live here.
 
-use crate::history::{HistoryStatus, Rewrite, RewriteOutcome};
+use crate::history::{HistoryStatus, NotPastedReason, Rewrite, RewriteOutcome};
 use crate::mode::ModeKind;
 use crate::settings::Activation;
 use crate::style::Style;
@@ -33,6 +33,42 @@ pub const CONFIRM_TEXT_INSERTED: &str = "Text inserted";
 pub const CONFIRM_COPIED_TO_CLIPBOARD: &str = "Copied to clipboard";
 
 pub const HISTORY_STATUS_NOT_PASTED: &str = "Not pasted";
+/// Over "Not pasted" in History, why.
+pub fn not_pasted_reason(reason: NotPastedReason, blocked_by: Option<&str>) -> String {
+    match (reason, blocked_by) {
+        (NotPastedReason::DeliveryFailed, _) => {
+            "Onset could not paste or copy this text".to_owned()
+        }
+        (NotPastedReason::SecureField, Some(app)) => format!("{app} was blocking typing"),
+        (NotPastedReason::SecureField, None) => {
+            "Onset does not paste into password fields".to_owned()
+        }
+    }
+}
+
+/// In the bar, beside Copy: what became of words that were not pasted. `saved` once History
+/// holds them.
+pub fn not_pasted_line(reason: NotPastedReason, blocked_by: Option<&str>, saved: bool) -> String {
+    let what = match (reason, blocked_by) {
+        (NotPastedReason::SecureField, Some(app)) if saved => {
+            return format!("{app} is blocking typing. Your words are in History.");
+        }
+        (NotPastedReason::SecureField, Some(app)) => {
+            return format!("{app} is blocking typing.");
+        }
+        (NotPastedReason::SecureField, None) => "Password field",
+        (NotPastedReason::DeliveryFailed, _) => "Not pasted",
+    };
+    if saved {
+        format!("{what} · Saved in History")
+    } else {
+        what.to_owned()
+    }
+}
+/// Names in `not_pasted_line` for what has none the user knows.
+pub const BLOCKED_BY_SYSTEM: &str = "A macOS password window";
+pub const BLOCKED_BY_UNKNOWN: &str = "Another app";
+
 pub const HISTORY_STATUS_CANCELLED: &str = "Cancelled";
 pub const HISTORY_OFF: &str = "History is off";
 pub const HISTORY_EMPTY_PASTE: &str = "Your first dictation will appear here.";
@@ -536,7 +572,6 @@ pub fn format_delivery_confirmation(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history::NotPastedReason;
 
     #[test]
     fn mode_descriptions_and_examples_cover_every_built_in_kind() {
@@ -625,6 +660,36 @@ mod tests {
         ] {
             assert_eq!(size_label(bytes), expected, "{bytes}");
         }
+    }
+
+    #[test]
+    fn words_that_were_not_pasted_say_why_and_where_they_are() {
+        use NotPastedReason::{DeliveryFailed, SecureField};
+        let line = |reason, by, saved| not_pasted_line(reason, by, saved);
+        assert_eq!(
+            line(SecureField, Some("1Password"), true),
+            "1Password is blocking typing. Your words are in History."
+        );
+        assert_eq!(
+            line(SecureField, None, true),
+            "Password field · Saved in History"
+        );
+        assert_eq!(
+            line(DeliveryFailed, None, true),
+            "Not pasted · Saved in History"
+        );
+        // Nothing is promised before the words are saved, or while History is off.
+        for (reason, by) in [
+            (SecureField, Some("1Password")),
+            (SecureField, None),
+            (DeliveryFailed, None),
+        ] {
+            assert!(!line(reason, by, false).contains("History"));
+        }
+        assert_eq!(
+            not_pasted_reason(SecureField, Some("1Password")),
+            "1Password was blocking typing"
+        );
     }
 
     #[test]

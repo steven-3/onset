@@ -366,6 +366,8 @@ import ServiceManagement
             lastEntry = entry
             reload()
         case .dictationSaved, .wordLearned, .learnedWordUndone: reload()
+        // The recording bar has the words. History does not.
+        case .dictationUnsaved: break
         case let .downloadProgress(value):
             switch value.phase {
             case .completed:

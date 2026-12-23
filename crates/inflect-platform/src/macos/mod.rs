@@ -8,6 +8,7 @@ pub mod page;
 pub mod pasted_field;
 pub mod permissions;
 pub mod secrets;
+mod secure_input;
 
 use inflect_core::{InflectError, PermissionKind, PermissionState, Result};
 

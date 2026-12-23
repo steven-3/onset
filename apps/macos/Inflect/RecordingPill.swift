@@ -28,7 +28,8 @@ enum PillState: Equatable {
     case inserted(Destination, style: Style? = nil)
     /// A name the user corrected in the pasted text.
     case learned(LearnedWord)
-    case saved(NotPastedReason)
+    /// Words that were not pasted, who kept typing private, and whether History has them yet.
+    case notPasted(NotPastedReason, blockedBy: String? = nil, saved: Bool = true)
     case permission(PermissionKind), noModel, error(String)
 
     var completed: Bool {
@@ -43,8 +44,8 @@ enum PillState: Equatable {
         case .working(let stage): stage
         case .inserted(let destination, let style): destination.title(style: style)
         case .learned(let word): learnedWord(term: word.term)
-        case .saved(.deliveryFailed): "Not pasted · Saved in History"
-        case .saved(.secureField): "Password field · Saved in History"
+        case let .notPasted(reason, blockedBy, saved):
+            notPastedLine(reason: reason.record, blockedBy: blockedBy, saved: saved)
         case .permission(let kind): "\(kind.rawValue) is off"
         case .noModel: CoreCopy.statusNoSpeechModel
         case .error(let error): error
@@ -75,6 +76,8 @@ final class RecordingPill {
     private enum Delivery { case pending, delivering, fallback }
     private var delivery = Delivery.pending
     private(set) var state: PillState?
+    /// The dictation the bar offers to copy, only while it does.
+    private var notPasted: HistoryEntry?
     /// Learned words the bar has not told yet, because it was showing something else.
     private var learned: [LearnedWord] = []
     var onCompletionChange: (() -> Void)?
@@ -178,9 +181,9 @@ final class RecordingPill {
             show(.inserted(pasted ? .app(entry.destinationName) : .clipboard, style: style), for: .milliseconds(DesignTokens.DurationMs.confirmation))
         case .dictationSaved(let entry):
             // A save can arrive during a later take. Only update a pending delivery failure.
-            guard case .notPasted(let reason) = entry.status, delivery == .fallback else { return }
-            delivery = .pending
-            trouble(.saved(reason))
+            refused(entry, saved: true)
+        case .dictationUnsaved(let entry):
+            refused(entry, saved: false)
         case .wordLearned(let word):
             learned.append(word)
             tellLearned()
@@ -189,6 +192,14 @@ final class RecordingPill {
             trouble(.error(message))
         default: break
         }
+    }
+
+    private func refused(_ entry: HistoryEntry, saved: Bool) {
+        guard case .notPasted(let reason) = entry.status, delivery == .fallback else { return }
+        delivery = .pending
+        show(.notPasted(reason, blockedBy: entry.blockedBy, saved: saved),
+             for: .milliseconds(DesignTokens.DurationMs.notPasted))
+        notPasted = entry
     }
 
     private func trouble(_ value: PillState) { show(value, for: .milliseconds(DesignTokens.DurationMs.notice)) }
@@ -205,6 +216,7 @@ final class RecordingPill {
         dismissal?.cancel()
         let wasComplete = state?.completed == true
         state = value
+        notPasted = nil
         switch value {
         case .listening: stage = nil
         case .working: break
@@ -228,6 +240,7 @@ final class RecordingPill {
         dismissal?.cancel()
         let wasComplete = state?.completed == true
         state = nil
+        notPasted = nil
         delivery = .pending
         words = ""
         stage = nil
@@ -250,6 +263,9 @@ final class RecordingPill {
                 if case .learned(let word) = state { try engine.undoLearned(word) }
                 hide()
                 onUndo?()
+            case .copy:
+                guard let entry = notPasted, copyText(entry.finalText, concealed: entry.keptFromPasswordField) else { return }
+                show(.inserted(.clipboard), for: .milliseconds(DesignTokens.DurationMs.confirmation))
             case .stop: try engine.endDictation()
             case .cancel: try engine.cancelDictation()
             case .settings(let kind):

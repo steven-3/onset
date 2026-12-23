@@ -46,6 +46,7 @@ fn sample_entry(
             app_name: "CodeEditor".to_owned(),
             window_title: Some("README.md".to_owned()),
             is_secure_field: false,
+            secret: None,
             page: None,
         }),
         audio_ms: 1_200,
@@ -58,6 +59,7 @@ fn sample_entry(
         },
         status: HistoryStatus::Delivered,
         sensitive: false,
+        blocked_by: None,
         style: None,
         rewrite: None,
     }

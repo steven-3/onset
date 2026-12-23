@@ -23,6 +23,9 @@ private nonisolated final class LiveObserver: FfiEngineObserver {
     func onDictationFinished(entry: FfiHistoryEntry) {
         DispatchQueue.main.async { [receive] in receive(.dictationFinished(HistoryEntry(entry))) }
     }
+    func onDictationUnsaved(entry: FfiHistoryEntry) {
+        DispatchQueue.main.async { [receive] in receive(.dictationUnsaved(HistoryEntry(entry))) }
+    }
     func onDictationSaved(entry: FfiHistoryEntry) {
         DispatchQueue.main.async { [receive] in receive(.dictationSaved(HistoryEntry(entry))) }
     }

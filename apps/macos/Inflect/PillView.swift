@@ -3,7 +3,7 @@ import AppKit
 
 // The window stays prewarmed at the available size. Only the ink inside it moves.
 final class PillView: NSView {
-    enum Action: Equatable { case stop, cancel, settings(PermissionKind), models, undo, dismiss }
+    enum Action: Equatable { case stop, cancel, settings(PermissionKind), models, undo, copy, dismiss }
     struct Control: Equatable {
         let name: String
         let action: Action
@@ -100,15 +100,15 @@ final class PillView: NSView {
             case .listening(_, let mode): [.dot, .wave(Waveform.count), .clock, .mode(mode)]
             case .working(let stage): [.wave(Waveform.restCount), .text(stage)]
             case .inserted, .learned: [.symbol("checkmark"), .text(state.message)]
-            case .saved(.secureField): [.symbol("lock"), .text(state.message)]
-            case .saved: [.symbol("tray.and.arrow.down"), .text(state.message)]
+            case .notPasted(.secureField, _, _): [.symbol("lock"), .text(state.message)]
+            case .notPasted: [.symbol("tray.and.arrow.down"), .text(state.message)]
             // The tooltip and VoiceOver have the rest of a longer message.
             case .permission, .noModel, .error:
                 [.symbol("exclamationmark.circle"), .text(state.message.components(separatedBy: ". ").first ?? state.message)]
             }
             let right: CGFloat = switch state {
             case .listening: end
-            case .learned, .permission, .noModel, .error, .saved: StripLayout.gap + Self.buttonWidth(state) + Space.small
+            case .learned, .permission, .noModel, .error, .notPasted: StripLayout.gap + Self.buttonWidth(state) + Space.small
             default: StripLayout.inset
             }
             (parts, width) = Self.place(shown, clock: clock, left: end, right: right, limit: limit)
@@ -197,6 +197,7 @@ final class PillView: NSView {
             case .permission(let kind): ("Open Settings", .settings(kind))
             case .noModel: ("Choose model", .models)
             case .learned: (CoreCopy.undo, .undo)
+            case .notPasted: (CoreCopy.copy, .copy)
             default: ("Dismiss", .dismiss)
             }
         }
@@ -216,7 +217,7 @@ final class PillView: NSView {
             case .listening:
                 let cancel = button("Cancel", .cancel, left: locked)
                 return locked ? [cancel, button("Stop", .stop)] : [cancel]
-            case .learned, .permission, .noModel, .error, .saved:
+            case .learned, .permission, .noModel, .error, .notPasted:
                 let (name, action) = Self.recovery(state)
                 return [button(name, action, width: Self.buttonWidth(state))]
             default: return []
@@ -639,7 +640,7 @@ private final class PillButton: NSView {
                          xRadius: StripLayout.stopGlyphRadius, yRadius: StripLayout.stopGlyphRadius).fill()
         case .cancel, .dismiss:
             Glyphs.draw("xmark", color: Ink.barText, at: CGPoint(x: bounds.midX, y: bounds.midY))
-        case .settings, .models, .undo:
+        case .settings, .models, .undo, .copy:
             let text = NSAttributedString(string: control.name, attributes: [.font: Type.key, .foregroundColor: Ink.barText])
             let size = text.size()
             text.draw(at: CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))

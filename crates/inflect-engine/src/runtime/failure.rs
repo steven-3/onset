@@ -136,7 +136,7 @@ impl EngineActor {
     fn take_recording(&mut self, session: SessionId, keep: bool) -> Option<Vec<f32>> {
         if matches!(self.session, SessionState::Recording { .. }) {
             // No look at release will come.
-            self.look_at_field(session);
+            self.look_at_field(session, super::field::Moment::Release);
             self.execute_stop_capture(session, !keep);
         }
         let waiting = self.pending_transcribe.take().map(|p| p.captured);

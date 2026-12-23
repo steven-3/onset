@@ -29,6 +29,13 @@ final class SmokeObserver: FfiEngineObserver, @unchecked Sendable {
         print("observer.finished_chars=\(entry.finalText.count)")
     }
 
+    func onDictationUnsaved(entry: FfiHistoryEntry) {
+        print("observer.unsaved=\(entry.status) chars=\(entry.finalText.count)")
+    }
+
+    func onStyleChosen(choice: FfiStyleChoice) {}
+    func onWordLearned(word: FfiLearnedWord) {}
+
     func onDictationSaved(entry: FfiHistoryEntry) {
         print("observer.saved=\(entry.status) chars=\(entry.finalText.count)")
     }

@@ -25,6 +25,8 @@ pub trait FfiEngineObserver: Send + Sync {
     fn on_dictation_finished(&self, entry: FfiHistoryEntry);
     /// A dictation that was not pasted (see `entry.status`) was saved to History.
     fn on_dictation_saved(&self, entry: FfiHistoryEntry);
+    /// A dictation was not pasted and is not in History: `entry` has the last copy of its words.
+    fn on_dictation_unsaved(&self, entry: FfiHistoryEntry);
     /// The style of the dictation under way is known. Once per dictation while app styles are
     /// on, shortly after the key goes down.
     fn on_style_chosen(&self, choice: FfiStyleChoice);
@@ -61,6 +63,10 @@ impl EngineObserver for ObserverBridge {
 
     fn on_dictation_saved(&self, entry: HistoryEntry) {
         self.0.on_dictation_saved(entry.into());
+    }
+
+    fn on_dictation_unsaved(&self, entry: HistoryEntry) {
+        self.0.on_dictation_unsaved(entry.into());
     }
 
     fn on_style_chosen(&self, choice: StyleChoice) {
@@ -629,6 +635,7 @@ pub fn shared_copy() -> FfiSharedCopy {
         status_no_speech_model_selected: copy::STATUS_NO_SPEECH_MODEL_SELECTED.to_owned(),
         confirm_text_inserted: copy::CONFIRM_TEXT_INSERTED.to_owned(),
         confirm_copied_to_clipboard: copy::CONFIRM_COPIED_TO_CLIPBOARD.to_owned(),
+        copy: copy::COPY.to_owned(),
         history_status_not_pasted: copy::HISTORY_STATUS_NOT_PASTED.to_owned(),
         history_status_cancelled: copy::HISTORY_STATUS_CANCELLED.to_owned(),
         history_off: copy::HISTORY_OFF.to_owned(),
@@ -674,6 +681,22 @@ pub fn update_line(line: FfiUpdateLine) -> String {
 pub fn mode_summary(kind: FfiModeKind) -> String {
     let core: ModeKind = kind.into();
     copy::mode_summary(&core).to_owned()
+}
+
+/// What became of words that were not pasted, for the bar.
+#[uniffi::export]
+pub fn not_pasted_line(
+    reason: FfiNotPastedReason,
+    blocked_by: Option<String>,
+    saved: bool,
+) -> String {
+    copy::not_pasted_line(reason.into(), blocked_by.as_deref(), saved)
+}
+
+/// Why words were not pasted, for History.
+#[uniffi::export]
+pub fn not_pasted_reason(reason: FfiNotPastedReason, blocked_by: Option<String>) -> String {
+    copy::not_pasted_reason(reason.into(), blocked_by.as_deref())
 }
 
 #[uniffi::export]

@@ -4,7 +4,8 @@ pub use format::format_log_event;
 
 use inflect_core::{
     CancelReason, DiagnosticsProcess, DictationOutcome, FailureReason, HotkeyArmState,
-    HotkeyTapKind, HotkeyTimestampUnit, LastDelivery, ReadinessSnapshot, RecordingTrigger, Style,
+    HotkeyTapKind, HotkeyTimestampUnit, LastDelivery, ReadinessSnapshot, RecordingTrigger,
+    SecretField, Style,
 };
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
@@ -201,6 +202,16 @@ pub struct StyleLogPayload {
     pub bundle_id: Option<String>,
 }
 
+/// Why the words of a dictation count as meant for a password field, or that they no longer do.
+#[derive(Debug, Clone)]
+pub struct SecretFieldLogPayload {
+    pub at_ms: u64,
+    pub session: u64,
+    /// The look that found it.
+    pub moment: &'static str,
+    pub field: Option<SecretField>,
+}
+
 /// A rewrite by a language model was not used and the rules' text went out instead.
 #[derive(Debug, Clone)]
 pub struct FallbackLogPayload {
@@ -265,6 +276,7 @@ pub enum LogEvent {
         char_count: u32,
     },
     DictationStyle(Box<StyleLogPayload>),
+    DictationSecretField(Box<SecretFieldLogPayload>),
     RewriteFellBack(Box<FallbackLogPayload>),
     DictationDelivered(Box<DeliveredLogPayload>),
     DictationCancelled {

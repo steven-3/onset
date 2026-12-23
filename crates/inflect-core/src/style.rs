@@ -147,6 +147,14 @@ fn enabled_by_default() -> bool {
     true
 }
 
+/// Whether the app `id` is a terminal this list knows.
+pub fn is_terminal(id: &str) -> bool {
+    BUILT_IN_RULES
+        .iter()
+        .filter(|rule| rule.id == "terminals")
+        .any(|rule| rule.apps.iter().any(|pattern| app_matches(pattern, id)))
+}
+
 impl AppStyles {
     /// The rules as Settings lists them: the built-in ones in table order, then the added ones.
     pub fn rules(&self) -> Vec<StyleRule> {
@@ -668,6 +676,7 @@ mod tests {
             app_name: id.to_owned(),
             window_title: title.map(str::to_owned),
             is_secure_field: false,
+            secret: None,
             page: None,
         }
     }

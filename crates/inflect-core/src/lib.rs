@@ -14,6 +14,7 @@ pub mod paths;
 pub mod ports;
 pub mod provider;
 pub mod recording_sounds;
+pub mod secret_field;
 pub mod session;
 pub mod settings;
 pub mod settings_schema;
@@ -64,6 +65,7 @@ pub use provider::{
     find_provider_preset,
 };
 pub use recording_sounds::{RecordingCue, RecordingSoundEvent, RecordingSounds};
+pub use secret_field::{InputHolder, SecretField, SecretWhy};
 pub use session::{
     CancelReason, CancelledDictation, CancelledStage, Effect, Effects, EngineStatus,
     PendingHistory, RecordingTrigger, SessionEvent, SessionNotification, SessionPhase,

@@ -225,6 +225,7 @@ pub fn build_app_context(
         app_name,
         window_title,
         is_secure_field,
+        secret: None,
         page: None,
     })
 }
