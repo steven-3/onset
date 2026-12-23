@@ -140,6 +140,15 @@ windows = { status = "partial", note = "CPU only, needs AVX2", checked = "Wine s
 ios = { status = "partial", note = "Apple's on-device recognizer (`AppleRecognizer.swift`). iOS downloads the language. No speech model of Onset's. Speech that is much quieter than the rest is made louder first (`Leveler.swift`), because the recognizer drops it otherwise", checked = "Tests on the Mac: `RealSpeechTests.swift`, Apple's recognizer with computer voices, also trailing off, and `LevelerTests.swift`. No real voice and no iPhone's microphone" }
 
 [[features]]
+id = "spoken-language"
+group = "dictation"
+title = "Onset writes the language you speak"
+settings = ["spoken_language"]
+mac = { status = "done", note = "the Mac's first language when the speech model knows it, English otherwise, until another one is chosen under Language in Settings. The recognizer is told it for every dictation, also a cancelled one and a sound file. A text that comes out in another script is decoded once more. For people who mix languages there is Any language: the model guesses then", checked = "Tests of the choice and of what each model is told (`inflect-core/src/language.rs`, `inflect-stt/src/native/language.rs`), and an engine test. Short phrases with macOS voices and of people in meetings, also soft, noisy and fast, through Cohere Nano and Whisper with and without the language. Picture of Settings. The menu itself was not clicked" }
+windows = { status = "shared", note = "the PC's first language. The list in Settings holds every language, also ones the chosen model does not know, and English is used for those", checked = "The same tests. Reading the PC's language, and the list: not run on Windows" }
+ios = { status = "not-applicable", note = "the iPhone app tells Apple's recognizer the language you choose, see below", checked = "" }
+
+[[features]]
 id = "rewrite-modes"
 group = "dictation"
 title = "Rewrite modes with the built-in language model. It edits a dictation in pieces, most of them while the key is held. An edit that is wrong in places still gives the cuts that are safe, and the pieces that are done go out when the time is up"

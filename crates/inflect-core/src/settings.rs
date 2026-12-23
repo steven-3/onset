@@ -477,6 +477,10 @@ pub struct Settings {
     pub activation: Activation,
     pub mic_device: Option<String>,
     pub speech_model: Option<ModelId>,
+    /// The language the user speaks: a code such as `en`, or [`crate::ANY_LANGUAGE`]. `None` is
+    /// this computer's first language, or English when the speech model does not know it. A
+    /// file written before this existed loads with `None`.
+    pub spoken_language: Option<String>,
     pub mode: ModeId,
     pub modes: Vec<Mode>,
     pub providers: Vec<ProviderConfig>,
@@ -517,6 +521,7 @@ impl Default for Settings {
             activation: Activation::default(),
             mic_device: None,
             speech_model: None,
+            spoken_language: None,
             mode: ModeId::clean(),
             modes: Mode::built_in(),
             providers: Vec::new(),

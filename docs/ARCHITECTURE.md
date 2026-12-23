@@ -160,6 +160,12 @@ Before a decode the helper raises a recording under -40 dBFS to an ordinary loud
 
 Cohere and Parakeet write nothing for a noise. Whisper writes "Thank you." for nearly every one, so for Whisper alone the helper first looks for a voice in the recording (`voice::holds_voice`): sound that repeats itself as often as vocal cords open, or that is loud and stands out from the room.
 
+### The language spoken
+
+A model that is not told the language guesses it from the sound, and a short or fast phrase is too little to guess from. So every pass is told (`Settings::spoken_language`, `inflect-core/src/language.rs`): the user's choice, or this computer's first language while there is none. The helper knows the languages the loaded model lists (`inflect-stt/src/native/language.rs`). It names the language as the model does, takes English for one the model does not list, and tells a model of one language nothing. `any` tells no model anything.
+
+A text with letters of a script the language is not written in is decoded once more: without the vocabulary and the words before it if there were any, else without the language. The text with less of the other script is used. A name in its own script inside a sentence stays, and so does a text both passes wrote in the other script: somebody spoke that language.
+
 ### Words on screen while speaking
 
 The recording bar shows the speaker their words while they talk. A stream's live text (`LiveText`) has two parts. `shown` is the newest transcript of everything heard, for the bar. `settled` is the decode made at a pause, the text a release would deliver now, and the only text the speculative rewrite starts from. Neither is ever delivered.

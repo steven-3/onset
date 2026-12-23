@@ -7,6 +7,7 @@ pub mod failure;
 pub mod fs_ops;
 pub mod history;
 pub mod ids;
+pub mod language;
 pub mod mode;
 pub mod model;
 pub mod paths;
@@ -45,6 +46,10 @@ pub use history::{
     RewriteOutcome, Timings, checked_latency_ms,
 };
 pub use ids::{HistoryId, ModeId, ModelId, ProviderId, SecretRef, SessionId, VocabId, unique_id};
+pub use language::{
+    ANY_LANGUAGE, ForeignScript, LanguageMenu, is_language_choice, language_menu, language_name,
+    model_language, wanted_language,
+};
 pub use mode::{Mode, ModeKind, PolishBackend};
 pub use model::{
     DownloadPhase, DownloadProgress, InstalledModel, ModelBenchmarks, ModelCapabilities, ModelKind,

@@ -5667,6 +5667,51 @@ fn stt_options_receive_enabled_vocab_hints_and_capabilities_come_from_loaded_mod
     assert_eq!(opts[0].hints, vec!["NoteSector".to_owned()]);
 }
 
+/// A recognizer that has to guess the language writes a short phrase in the wrong one.
+#[test]
+fn the_recognizer_is_told_the_language_on_every_path() {
+    let rig = Rig::new("spoken-language", "hello world");
+    let wav = rig.engine.paths().root().join("spoken.wav");
+    write_wav_16k_mono(&wav, &speech_samples(3_200)).unwrap();
+    let told = |finished: usize| {
+        rig.stt.seen_opts.lock().unwrap().clear();
+        let levels = |evs: &[ObservedEvent]| {
+            let level = |e: &&ObservedEvent| matches!(e, ObservedEvent::Level(_));
+            evs.iter().filter(level).count()
+        };
+        let before = levels(&rig.observer.events.lock().unwrap());
+        let down = now_ms();
+        rig.audio.push_chunk(speech_samples(3_200));
+        rig.hotkey.emit(HotkeyEventKind::Down, down);
+        assert!(
+            rig.observer
+                .wait_for(Duration::from_secs(2), |evs| levels(evs) > before)
+        );
+        rig.hotkey.emit(HotkeyEventKind::Up, down + 600);
+        assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+            let done = |e: &&ObservedEvent| matches!(e, ObservedEvent::Finished(_));
+            evs.iter().filter(done).count() == finished
+        }));
+        rig.engine.transcribe_file(&wav, None, None).unwrap();
+        let opts = rig.stt.seen_opts.lock().unwrap();
+        assert!(opts.len() >= 2, "a dictation and a file: {opts:?}");
+        let languages: Vec<_> = opts.iter().map(|o| o.language.clone()).collect();
+        assert!(languages.windows(2).all(|pair| pair[0] == pair[1]));
+        languages[0].clone()
+    };
+
+    // A settings file from before the setting: some language, whatever this computer's is.
+    assert_eq!(rig.engine.settings().spoken_language, None);
+    assert!(told(1).is_some());
+
+    for (finished, choice, expected) in [(2, "de", Some("de")), (3, "any", None)] {
+        let mut settings = rig.engine.settings();
+        settings.spoken_language = Some(choice.to_owned());
+        rig.engine.update_settings(settings).unwrap();
+        assert_eq!(told(finished).as_deref(), expected);
+    }
+}
+
 /// Previews make a release in the middle of speech wait a little longer, so they are the
 /// user's choice, and a bar that ignores live words never asks for them.
 #[test]

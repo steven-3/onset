@@ -7,6 +7,7 @@ extension Settings {
         activation = value.activation
         micDevice = value.micDevice
         speechModel = value.speechModel.map { ModelId($0) }
+        spokenLanguage = value.spokenLanguage
         mode = ModeId(value.mode)
         modes = value.modes.map(Mode.init)
         providers = value.providers.map(ProviderConfig.init)
@@ -29,6 +30,7 @@ extension Settings {
         value.activation = activation
         value.micDevice = micDevice
         value.speechModel = speechModel?.value
+        value.spokenLanguage = spokenLanguage
         value.mode = mode.value
         value.providers = providers.map(\.record)
         value.paste = FfiPasteBehavior(pasteAtCursor: paste.pasteAtCursor, restoreClipboard: paste.restoreClipboard)

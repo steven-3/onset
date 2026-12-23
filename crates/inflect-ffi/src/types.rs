@@ -1,13 +1,14 @@
 use inflect_core::{
     Activation, AppContext, AppStyles, AppliedStyle, AudioDevice, AudioLevel, BuildChannel,
     BuildInfo, DownloadPhase, DownloadProgress, EngineStatus, HistoryEntry, HistoryId,
-    HistoryPolicy, HistoryStatus, HotkeyBinding, InflectError, InstalledModel, LearnedWord, Mode,
-    ModeId, ModeKind, ModelBenchmarks, ModelCapabilities, ModelId, ModelKind, ModelSource,
-    ModelSpec, Modifier, NotPastedReason, PasteBehavior, PermissionKind, PermissionState,
-    PolishBackend, ProviderConfig, ProviderId, ProviderKind, ProviderPreset, ProviderProtocol,
-    RecordingTrigger, SecretRef, SettingChoice, SettingDescriptor, SettingGroup, SettingKind,
-    SettingListSource, SettingPlatform, SettingValue, Settings, Style, StyleChoice, StyleRule,
-    Timings, UpdateChannel, UpdateSettings, VocabEntry, VocabId, VocabSource, WarmPolicy, copy,
+    HistoryPolicy, HistoryStatus, HotkeyBinding, InflectError, InstalledModel, LanguageMenu,
+    LearnedWord, Mode, ModeId, ModeKind, ModelBenchmarks, ModelCapabilities, ModelId, ModelKind,
+    ModelSource, ModelSpec, Modifier, NotPastedReason, PasteBehavior, PermissionKind,
+    PermissionState, PolishBackend, ProviderConfig, ProviderId, ProviderKind, ProviderPreset,
+    ProviderProtocol, RecordingTrigger, SecretRef, SettingChoice, SettingDescriptor, SettingGroup,
+    SettingKind, SettingListSource, SettingPlatform, SettingValue, Settings, Style, StyleChoice,
+    StyleRule, Timings, UpdateChannel, UpdateSettings, VocabEntry, VocabId, VocabSource,
+    WarmPolicy, copy,
 };
 use inflect_engine::{
     ClassificationConfidence, ClassificationKind, ConnectionVerdict, DiskUsage, GgufInspection,
@@ -1027,6 +1028,7 @@ pub struct FfiSettings {
     pub activation: FfiActivation,
     pub mic_device: Option<String>,
     pub speech_model: Option<String>,
+    pub spoken_language: Option<String>,
     pub mode: String,
     pub modes: Vec<FfiMode>,
     pub providers: Vec<FfiProviderConfig>,
@@ -1050,6 +1052,7 @@ impl From<Settings> for FfiSettings {
             activation: value.activation.into(),
             mic_device: value.mic_device,
             speech_model: value.speech_model.map(|m| m.0),
+            spoken_language: value.spoken_language,
             mode: value.mode.0,
             modes: value.modes.into_iter().map(Into::into).collect(),
             providers: value.providers.into_iter().map(Into::into).collect(),
@@ -1075,6 +1078,7 @@ impl From<FfiSettings> for Settings {
             activation: value.activation.into(),
             mic_device: value.mic_device,
             speech_model: value.speech_model.map(ModelId::new),
+            spoken_language: value.spoken_language,
             mode: ModeId::new(value.mode),
             modes: value.modes.into_iter().map(Into::into).collect(),
             providers: value.providers.into_iter().map(Into::into).collect(),
@@ -1838,6 +1842,7 @@ impl From<SettingGroup> for FfiSettingGroup {
 pub enum FfiSettingListSource {
     Microphones,
     SpeechModels,
+    Languages,
     Modes,
 }
 
@@ -1846,6 +1851,7 @@ impl From<SettingListSource> for FfiSettingListSource {
         match value {
             SettingListSource::Microphones => Self::Microphones,
             SettingListSource::SpeechModels => Self::SpeechModels,
+            SettingListSource::Languages => Self::Languages,
             SettingListSource::Modes => Self::Modes,
         }
     }
@@ -1862,6 +1868,28 @@ impl From<&SettingChoice> for FfiSettingChoice {
         Self {
             id: value.id.to_owned(),
             label: value.label.to_owned(),
+        }
+    }
+}
+
+/// What the menu "Language" shows for one speech model.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiLanguageMenu {
+    pub choices: Vec<FfiSettingChoice>,
+    pub current: String,
+    pub note: Option<String>,
+}
+
+impl From<LanguageMenu> for FfiLanguageMenu {
+    fn from(value: LanguageMenu) -> Self {
+        let choice = |(id, label): (&str, &str)| FfiSettingChoice {
+            id: id.to_owned(),
+            label: label.to_owned(),
+        };
+        Self {
+            choices: value.choices.into_iter().map(choice).collect(),
+            current: value.current,
+            note: value.note,
         }
     }
 }

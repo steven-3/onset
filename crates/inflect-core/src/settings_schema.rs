@@ -4,6 +4,7 @@
 use crate::build_info::UpdateChannel;
 use crate::error::{InflectError, Result};
 use crate::ids::{ModeId, ModelId};
+use crate::language::{ANY_LANGUAGE, is_language_choice};
 use crate::settings::{Activation, HotkeyBinding, Settings};
 use serde::{Deserialize, Serialize};
 
@@ -52,6 +53,7 @@ impl SettingGroup {
 pub enum SettingListSource {
     Microphones,
     SpeechModels,
+    Languages,
     Modes,
 }
 
@@ -60,6 +62,7 @@ impl SettingListSource {
         match self {
             Self::Microphones => "microphones",
             Self::SpeechModels => "speech_models",
+            Self::Languages => "languages",
             Self::Modes => "modes",
         }
     }
@@ -384,6 +387,18 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             platforms: SettingPlatform::DESKTOP,
         },
         SettingDescriptor {
+            id: "spoken_language",
+            group: SettingGroup::Dictation,
+            label: "Language",
+            help: "The language you speak, so Onset does not have to guess it.",
+            kind: SettingKind::PlatformList {
+                source: SettingListSource::Languages,
+                nullable: true,
+            },
+            default: SettingValue::ListItem(defaults.spoken_language),
+            platforms: SettingPlatform::DESKTOP,
+        },
+        SettingDescriptor {
             id: "mode",
             group: SettingGroup::Dictation,
             label: "Mode",
@@ -519,6 +534,7 @@ pub fn get_setting(settings: &Settings, id: &str) -> Result<SettingValue> {
         "speech_model" => {
             SettingValue::ListItem(settings.speech_model.as_ref().map(|m| m.0.clone()))
         }
+        "spoken_language" => SettingValue::ListItem(settings.spoken_language.clone()),
         "mode" => SettingValue::ListItem(Some(settings.mode.0.clone())),
         "app_styles.enabled" => SettingValue::Bool(settings.app_styles.enabled),
         "paste.paste_at_cursor" => SettingValue::Choice(settings.paste.paste_at_cursor.to_string()),
@@ -599,6 +615,14 @@ pub fn set_setting(settings: &mut Settings, id: &str, value: SettingValue) -> Re
         ("mic_device", SettingValue::ListItem(v)) => settings.mic_device = v,
         ("speech_model", SettingValue::ListItem(v)) => {
             settings.speech_model = v.map(ModelId::new);
+        }
+        ("spoken_language", SettingValue::ListItem(v)) => {
+            if let Some(v) = v.as_deref().filter(|v| !is_language_choice(v)) {
+                return Err(InflectError::Io(format!(
+                    "unknown language '{v}' (expected a code such as en, or {ANY_LANGUAGE})"
+                )));
+            }
+            settings.spoken_language = v;
         }
         ("mode", SettingValue::ListItem(Some(v))) => {
             let mode_id = ModeId::new(v.clone());
@@ -781,6 +805,7 @@ mod tests {
                     SettingListSource::SpeechModels => {
                         SettingValue::ListItem(Some("nano".to_owned()))
                     }
+                    SettingListSource::Languages => SettingValue::ListItem(Some("es".to_owned())),
                 },
             };
 
@@ -826,6 +851,14 @@ mod tests {
             .is_err()
         );
         assert!(set_setting(&mut settings, "mode", SettingValue::ListItem(None)).is_err());
+        assert!(
+            set_setting(
+                &mut settings,
+                "spoken_language",
+                SettingValue::ListItem(Some("klingon".to_owned()))
+            )
+            .is_err()
+        );
     }
 
     /// What the iPhone app may offer of the desktop's settings. The rest would do nothing there: no

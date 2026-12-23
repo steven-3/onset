@@ -414,7 +414,7 @@ fn cmd_lifecycle(args: &[String]) -> Result<(), String> {
 fn cmd_batch(args: &[String]) -> Result<(), String> {
     if args.len() < 2 {
         return Err(
-            "usage: bench_proxy batch <model> [--language L] [--hint H]... [--stream] [--realtime] <wav>..."
+            "usage: bench_proxy batch <model> [--language L] [--hint H]... [--stream] [--realtime] [--list FILE] <wav>..."
                 .to_owned(),
         );
     }
@@ -441,6 +441,11 @@ fn cmd_batch(args: &[String]) -> Result<(), String> {
                 use_stream = true;
                 realtime = true;
             }
+            "--list" => {
+                i += 1;
+                let list = std::fs::read_to_string(&args[i]).map_err(|e| e.to_string())?;
+                wavs.extend(list.lines().map(PathBuf::from));
+            }
             other if other.starts_with("--") => return Err(format!("unknown flag {other}")),
             path => wavs.push(PathBuf::from(path)),
         }
@@ -459,14 +464,21 @@ fn cmd_batch(args: &[String]) -> Result<(), String> {
     for wav in wavs {
         let samples = read_wav(&wav)?;
         let audio_s = samples.len() as f64 / f64::from(SAMPLE_RATE);
-        let (tx, wall_ms, partials) = if use_stream {
-            stream_once(&mut engine, &samples, &opts, realtime, 100)?
+        let t = Instant::now();
+        let heard = if use_stream {
+            stream_once(&mut engine, &samples, &opts, realtime, 100)
         } else {
-            let t = Instant::now();
-            let tx = engine
+            engine
                 .transcribe(&samples, &opts)
-                .map_err(|e| e.to_string())?;
-            (tx, t.elapsed().as_secs_f64() * 1000.0, 0)
+                .map(|tx| (tx, t.elapsed().as_secs_f64() * 1000.0, 0))
+                .map_err(|e| e.to_string())
+        };
+        let (tx, wall_ms, partials) = match heard {
+            Ok(heard) => heard,
+            Err(error) => {
+                println!("{}", serde_json::json!({ "wav": wav, "error": error }));
+                continue;
+            }
         };
         let row = serde_json::json!({
             "wav": wav,
@@ -475,6 +487,7 @@ fn cmd_batch(args: &[String]) -> Result<(), String> {
             "infer_ms": tx.infer_ms,
             "partials": partials,
             "text": tx.text,
+            "language": tx.language,
         });
         println!("{}", serde_json::to_string(&row).unwrap());
     }

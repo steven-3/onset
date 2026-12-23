@@ -118,6 +118,31 @@ struct ShortcutRow: View {
     }
 }
 
+/// The language the user speaks, of those the speech model knows.
+struct LanguageRow: View {
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        let id = "spoken_language"
+        let menu = languageMenu(choice: store.settings.spokenLanguage, modelLanguages: store.activeModel?.languages ?? [])
+        let name = menu.choices.first { $0.id == menu.current }?.label ?? menu.current
+        SettingItem(id, help: menu.note) {
+            if menu.note != nil {
+                Text(name).muted().accessibilityIdentifier(id)
+            } else {
+                MenuButton(SettingMeta.label(id), value: name) {
+                    Picker(SettingMeta.label(id), selection: Binding(
+                        get: { menu.current },
+                        set: { chosen in store.update { $0.spokenLanguage = chosen } }
+                    )) {
+                        ForEach(menu.choices, id: \.id) { Text($0.label).tag($0.id) }
+                    }.pickerStyle(.inline)
+                }.accessibilityIdentifier(id)
+            }
+        }
+    }
+}
+
 struct SettingsPage: View {
     @Environment(Store.self) private var store
     @State private var license = false
@@ -174,6 +199,8 @@ struct SettingsPage: View {
                     }.accessibilityIdentifier("mic_device")
                 }
             }
+            Rule()
+            LanguageRow()
             Rule()
             AppStyleSwitch()
             Rule()
