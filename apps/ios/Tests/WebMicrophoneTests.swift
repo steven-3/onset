@@ -305,6 +305,26 @@ struct WebMicrophoneTests {
         #expect(microphone.isReady)
     }
 
+    @Test func aPageThatEndsAgainAndAgainWaitsForSomebodyToAsk() async throws {
+        let microphone = WebMicrophone(rests: [.zero, .milliseconds(20)])
+        microphone.pretendInEveryPage()
+        window.contentView?.addSubview(microphone.view)
+        try await microphone.prepare()
+        for ending in 1...3 {
+            try microphone.endPage()
+            await until { microphone.endings == ending && (microphone.isReady || ending == 3) }
+        }
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(!microphone.isReady)
+        #expect(try await listen(microphone.start()).count == 8)
+        await microphone.stop()
+        // The keyboard is back, and with it all the tries.
+        try await microphone.wake()
+        try microphone.endPage()
+        await until { microphone.endings == 4 && microphone.isReady }
+        #expect(microphone.isReady)
+    }
+
     @Test func aTapWhileThePageLoadsWaitsForIt() async throws {
         let microphone = WebMicrophone()
         microphone.pretendInEveryPage()
@@ -343,13 +363,14 @@ struct WebMicrophoneTests {
     }
 
     /// Changing a Bluetooth headset to its call profile takes a second.
-    @Test func fromTheSecondDictationOnTheIPhonesOwnMicrophoneIsAskedFor() async throws {
+    @Test(arguments: ["iPhone Microphone", "iPhone-Mikrofon", "Micro de l’iPhone", "Microfono iPhone"])
+    func fromTheSecondDictationOnTheIPhonesOwnMicrophoneIsAskedFor(_ name: String) async throws {
         let microphone = try await microphone()
         try await microphone.run("""
             navigator.mediaDevices.enumerateDevices = async () => [
               { kind: "audioinput", label: "Headset", deviceId: "a" },
-              { kind: "audioinput", label: "iPhone Mikrofon", deviceId: "b" }]
-            """)
+              { kind: "audioinput", label: name, deviceId: "b" }]
+            """, ["name": name])
         _ = try await microphone.start()
         try await microphone.run("await findOwn()")
         await microphone.stop()

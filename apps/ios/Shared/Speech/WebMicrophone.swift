@@ -74,14 +74,18 @@ final class WebMicrophone: NSObject, AudioSource {
     /// The page is loaded, as far as anybody knows.
     private(set) var isReady = false
     private var reviving: Task<Void, Never>?
-    private var lastEnding: ContinuousClock.Instant?
-    private var rest = Duration.zero
+    private var readySince: ContinuousClock.Instant?
+    /// The waits before a page that iOS ended is loaded again, one for each that did not live long.
+    private let rests: [Duration]
+    private var shortLives = 0
 
     init(
         hasFullAccess: @escaping () -> Bool = { true },
-        heartbeat: Duration = .milliseconds(250), openingBudget: Duration = .seconds(3)
+        heartbeat: Duration = .milliseconds(250), openingBudget: Duration = .seconds(3),
+        rests: [Duration] = [.zero, .milliseconds(500), .seconds(2), .seconds(8)]
     ) {
         (self.hasFullAccess, self.heartbeat, self.openingBudget) = (hasFullAccess, heartbeat, openingBudget)
+        self.rests = rests
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = Self.store
         configuration.mediaTypesRequiringUserActionForPlayback = []
@@ -120,6 +124,7 @@ final class WebMicrophone: NSObject, AudioSource {
     /// The keyboard is back on screen. Like `prepare`, and a page that no longer answers is replaced:
     /// iOS may have had it and the keyboard stopped for hours.
     func wake() async throws {
+        shortLives = 0
         if isReady, run == nil {
             let page = loading
             let isAwake = await DictationSession.within(.seconds(1)) { [view] in
@@ -288,15 +293,16 @@ final class WebMicrophone: NSObject, AudioSource {
 
     /// iOS ends the page of a keyboard beside a heavy app before anything else. A new one is loaded at
     /// once, or the next dictation would wait for it. One that keeps ending gets longer and longer
-    /// rests, and off screen there is none: the keyboard asks for it when it is back.
+    /// rests, and then none is loaded before the next tap or the next keyboard asks: each costs memory
+    /// the phone does not have. Off screen there is none either.
     private func revive() {
-        guard view.window != nil else { return }
-        let now = ContinuousClock.now
-        let isAgain = lastEnding.map { now - $0 < .seconds(10) } ?? false
-        rest = isAgain ? min(max(rest * 2, .milliseconds(500)), .seconds(8)) : .zero
-        lastEnding = now
+        if let readySince, .now - readySince > .seconds(60) { shortLives = 0 }
+        readySince = nil
+        guard view.window != nil, shortLives < rests.count else { return }
+        let rest = rests[shortLives]
+        shortLives += 1
         reviving?.cancel()
-        reviving = Task { [weak self, rest] in
+        reviving = Task { [weak self] in
             try? await Task.sleep(for: rest)
             guard !Task.isCancelled else { return }
             try? await self?.prepare()
@@ -306,7 +312,7 @@ final class WebMicrophone: NSObject, AudioSource {
     private func arrive(throwing problem: (any Error)? = nil) {
         let arrival = arrival
         self.arrival = nil
-        if arrival != nil, problem == nil { isReady = true }
+        if arrival != nil, problem == nil { (isReady, readySince) = (true, .now) }
         if let problem { arrival?.resume(throwing: problem) } else { arrival?.resume() }
     }
 

@@ -105,8 +105,8 @@ nonisolated enum WebMicrophonePage {
     const within = (time, work) =>
       Promise.race([Promise.resolve(work).catch(() => {}), new Promise(done => setTimeout(done, time))])
 
-    // The iPhone's own microphone goes by the name of the device in every language.
-    const isOwn = label => /^(iPhone|iPad)/.test(label)
+    // The iPhone's own microphone has the name of the device in it: "iPhone-Mikrofon", "Micro de l’iPhone".
+    const isOwn = label => /iPhone|iPad/.test(label)
 
     // Returns when each part was ready, in milliseconds, or the name of what went wrong. `own` is what
     // `findOwn` found.

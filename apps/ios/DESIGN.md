@@ -189,7 +189,7 @@ Secure fields: iOS shows its own keyboard. Not for a password that is shown, a o
 **Order when Dictate is touched:** live app session, then in-place capture, then `cannotRecord`. Load the capture page when the keyboard appears; open the microphone only on touch.
 
 **The start is instant.** The user waits for the microphone alone, so nothing else may stand before it:
-- The page is there before the tap. It outlives its keyboard by up to five minutes, because some apps open and close the keyboard with every comment (`KeptMicrophone`). When iOS ends its process, a new one is loaded at once, and when that happens while the microphone opens, the new page is asked without a second tap.
+- The page is there before the tap. It outlives its keyboard by up to five minutes, because some apps open and close the keyboard with every comment (`KeptMicrophone`). When iOS ends its process, a new one is loaded at once (one that keeps ending waits longer each time, and after four for the next tap), and when that happens while the microphone opens, the new page is asked without a second tap.
 - A memory warning takes the emoji and the swipe model (2 MB, read again at the next swipe), and never the page on screen: it lives in WebKit's process, and letting go of it gave the keyboard under 1 MB back on a Mac.
 - The microphone and the recognizer start together. The recognizer keeps the sound that comes before it is ready. The language model for rewriting loads after the first sound.
 - From the second dictation on the page asks for the iPhone's own microphone, unless a wired headset is in. WebKit would take the one of a Bluetooth headset, and changing a headset to its call profile takes a second or more. A page may not ask for a certain microphone before it has had one.
