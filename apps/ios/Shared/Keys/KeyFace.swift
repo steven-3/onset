@@ -62,10 +62,10 @@ struct KeyFace: Hashable {
             if returnKey.isMain { plate = isOff ? .off : .main }
         case .delete:
             content = .symbol("delete.left")
-            (nudge, drop, stretch) = isLandscape ? (0.34, 0, 1.035) : (0.25, 0.6, 1)
+            (nudge, drop, stretch) = isLandscape ? (0.2, 0, 1.02) : (0.2, 0.9, 1.012)
         case .shift:
             content = .symbol(isCapsLocked ? "capslock.fill" : isShifted ? "shift.fill" : "shift")
-            if !isLandscape { (nudge, drop) = (-0.33, 0.55) }
+            (nudge, drop) = isLandscape ? (0, -0.33) : (-0.33, 0.55)
         case .layer(.symbols):
             content = .marks
         case .layer(.numbers):
