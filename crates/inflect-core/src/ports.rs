@@ -298,6 +298,15 @@ pub trait FrontApp: Send + Sync {
     fn is_secure_field(&self) -> Result<bool> {
         Ok(self.current()?.is_some_and(|app| app.is_secure_field))
     }
+
+    /// `current`, and the character right before the cursor in the focused field, for the space
+    /// between that text and a dictation. No character when there is none, when text is selected,
+    /// in a field that takes secret text, or when the app does not tell in time. Read while a
+    /// dictation waits to be pasted, so a platform answers fast or not at all. The character
+    /// belongs to the user's text: never log it or keep it.
+    fn current_and_char_before_cursor(&self) -> Result<(Option<AppContext>, Option<char>)> {
+        Ok((self.current()?, None))
+    }
 }
 
 pub trait SecretStore: Send + Sync {

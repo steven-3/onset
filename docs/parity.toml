@@ -194,6 +194,13 @@ mac = { status = "done", note = "", checked = "unchecked. The focus check keeps 
 windows = { status = "partial", note = "pastes into test windows under Wine", checked = "Wine steps 6a and 6c. No real app yet" }
 
 [[features]]
+id = "space-between-dictations"
+group = "delivery"
+title = "A space before a dictation that follows text"
+mac = { status = "done", note = "reads the last character or two before the cursor through Accessibility, for at most 30 ms. A field that does not tell gets the text as it is, and so does the start of a line. A password field is never read. History and a copy hold the words without the space", checked = "Rule tests (`inflect-core/src/spacing.rs`), engine tests with a faked field (`engine_runtime.rs`), and real AppKit fields (`inflect-platform/tests/macos_char_before_cursor.rs`). By hand inside an Electron of our own: a textarea, contenteditable, Lexical, ProseMirror and Slate. Unchecked from another app with the Accessibility permission" }
+windows = { status = "not-started", note = "the rule is in the shared engine, but what stands before the cursor is not read yet, so the text is pasted as it is", checked = "" }
+
+[[features]]
 id = "restore-clipboard"
 group = "delivery"
 title = "Put the old clipboard back"

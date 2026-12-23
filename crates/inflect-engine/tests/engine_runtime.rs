@@ -797,6 +797,10 @@ struct FakeFrontApp {
     saw_secure: Arc<AtomicBool>,
     /// Lookups that have ended.
     lookups: Arc<AtomicUsize>,
+    /// The character right before the cursor, when the app tells.
+    before_cursor: Arc<Mutex<Option<char>>>,
+    /// Times that character was read.
+    cursor_reads: Arc<AtomicUsize>,
 }
 
 impl FakeFrontApp {
@@ -812,6 +816,8 @@ impl FakeFrontApp {
             lookup_started: Arc::new(Mutex::new(None)),
             saw_secure: Arc::new(AtomicBool::new(false)),
             lookups: Arc::new(AtomicUsize::new(0)),
+            before_cursor: Arc::new(Mutex::new(None)),
+            cursor_reads: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -868,6 +874,11 @@ impl FrontApp for FakeFrontApp {
         }
         self.lookups.fetch_add(1, Ordering::SeqCst);
         Ok(ctx)
+    }
+
+    fn current_and_char_before_cursor(&self) -> Result<(Option<AppContext>, Option<char>)> {
+        self.cursor_reads.fetch_add(1, Ordering::SeqCst);
+        Ok((self.current()?, *self.before_cursor.lock().unwrap()))
     }
 }
 
@@ -3281,6 +3292,70 @@ fn injector_failure_leaves_text_on_clipboard_and_notifies_observer() {
         rig.injector.clipboard.lock().unwrap().as_deref(),
         Some("Fallback clipboard text")
     );
+}
+
+/// Dictates once and waits until `count` dictations have been delivered.
+fn dictate_again(rig: &Rig, count: usize) {
+    let levels = self::count(rig, is_level);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(rig, levels + 1, is_level));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(rig, count, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+}
+
+#[test]
+fn a_second_dictation_in_a_row_is_pasted_with_a_space_that_history_does_not_keep() {
+    let rig = Rig::new("space-between", "the lamp is on.");
+    dictate_again(&rig, 1);
+    // The cursor now stands behind the first dictation.
+    *rig.front_app.before_cursor.lock().unwrap() = Some('.');
+    dictate_again(&rig, 2);
+
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["The lamp is on.", " The lamp is on."]
+    );
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history.len(), 2);
+    for entry in &history {
+        assert_eq!(entry.final_text, "The lamp is on.");
+    }
+    let events = rig.observer.events.lock().unwrap();
+    assert!(
+        events
+            .iter()
+            .all(|e| !matches!(e, ObservedEvent::Finished(h) if h.final_text != "The lamp is on.")),
+        "the app is told the words without the space"
+    );
+}
+
+#[test]
+fn text_that_ends_up_on_the_clipboard_gets_no_space() {
+    // The paste fails, so the words are left on the clipboard instead.
+    let rig = Rig::new("space-paste-fails", "the lamp is on.");
+    *rig.front_app.before_cursor.lock().unwrap() = Some('.');
+    rig.injector.fail_paste.store(true, Ordering::SeqCst);
+    dictate_again(&rig, 1);
+    assert_eq!(
+        rig.injector.clipboard.lock().unwrap().as_deref(),
+        Some("The lamp is on.")
+    );
+
+    // Pasting is off. The field is not even read.
+    let reads = rig.front_app.cursor_reads.load(Ordering::SeqCst);
+    let mut settings = rig.engine.settings();
+    settings.paste.paste_at_cursor = false;
+    rig.engine.update_settings(settings).unwrap();
+    dictate_again(&rig, 2);
+    assert_eq!(
+        rig.injector.clipboard.lock().unwrap().as_deref(),
+        Some("The lamp is on.")
+    );
+    assert_eq!(rig.front_app.cursor_reads.load(Ordering::SeqCst), reads);
 }
 
 #[test]

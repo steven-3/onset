@@ -1,5 +1,9 @@
-use objc2_application_services::{AXError, AXIsProcessTrusted, AXUIElement};
-use objc2_core_foundation::{CFArray, CFBoolean, CFNumber, CFRetained, CFString, CFType, Type};
+use objc2_application_services::{
+    AXError, AXIsProcessTrusted, AXTextMarkerRange, AXUIElement, AXValue, AXValueType,
+};
+use objc2_core_foundation::{
+    CFArray, CFBoolean, CFNumber, CFRange, CFRetained, CFString, CFType, Type,
+};
 use std::ptr::{self, NonNull};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -175,6 +179,97 @@ pub fn is_element_secure(element: &AXUIElement) -> bool {
     }
     let role = copy_string_attribute(element, "AXRole");
     role.as_deref() == Some("AXSecureTextField")
+}
+
+/// The character right before the cursor in `element`. `None` when nothing is there on that line,
+/// when text is selected, or when the app has not told within `budget`. Reads at most two UTF-16
+/// units of the user's text, the most one character takes. The caller has made sure that the field
+/// takes no secret text.
+pub fn char_before_cursor(element: &AXUIElement, budget: Duration) -> Option<char> {
+    let deadline = Instant::now() + budget;
+    // Zero would mean the system's own wait, which is seconds.
+    let may_wait = || {
+        let left = deadline.saturating_duration_since(Instant::now());
+        (!left.is_zero()).then(|| set_messaging_timeout(element, left.as_secs_f32()))
+    };
+
+    may_wait()?;
+    let selected = copy_attribute_value(element, "AXSelectedTextRange")?
+        .downcast::<AXValue>()
+        .ok()?;
+    let mut cursor = CFRange {
+        location: 0,
+        length: 0,
+    };
+    // SAFETY: `cursor` is a `CFRange`, the type asked for.
+    let is_range =
+        unsafe { selected.value(AXValueType::CFRange, NonNull::from(&mut cursor).cast()) };
+    if !is_range || cursor.length != 0 || cursor.location <= 0 {
+        return None;
+    }
+
+    may_wait()?;
+    let length = cursor.location.min(2);
+    let mut before = CFRange {
+        location: cursor.location - length,
+        length,
+    };
+    // SAFETY: `before` is a `CFRange`, the type named.
+    let before = unsafe { AXValue::new(AXValueType::CFRange, NonNull::from(&mut before).cast()) }?;
+    let last = copy_parameterized_string(element, "AXStringForRange", &before)?
+        .chars()
+        .last()?;
+
+    // At the start of a paragraph Chromium's range can point at the end of an earlier one. Its text
+    // markers tell the start of the line. Fields that have none count their characters right.
+    may_wait()?;
+    let selected = copy_attribute_value(element, "AXSelectedTextMarkerRange")
+        .and_then(|value| value.downcast::<AXTextMarkerRange>().ok());
+    // Out of time is not the same as having none.
+    may_wait()?;
+    let Some(selected) = selected else {
+        return Some(last);
+    };
+    // SAFETY: `selected` is a valid marker range.
+    let cursor = unsafe { selected.start_marker() };
+    let line = copy_parameterized_value(element, "AXLineTextMarkerRangeForTextMarker", &cursor)?
+        .downcast::<AXTextMarkerRange>()
+        .ok()?;
+    // SAFETY: Both markers come from the same element.
+    let on_line = unsafe { AXTextMarkerRange::new(None, &line.start_marker(), &cursor) };
+    may_wait()?;
+    let length = copy_parameterized_value(element, "AXLengthForTextMarkerRange", &on_line)?
+        .downcast::<CFNumber>()
+        .ok()?
+        .as_i32()?;
+    (length > 0).then_some(last)
+}
+
+fn copy_parameterized_value(
+    element: &AXUIElement,
+    attr: &str,
+    parameter: &CFType,
+) -> Option<CFRetained<CFType>> {
+    let key = CFString::from_str(attr);
+    let mut raw: *const CFType = ptr::null();
+    let out = NonNull::from(&mut raw);
+    // SAFETY: `out` points to initialized stack storage; on success CoreFoundation transfers a +1 ref.
+    let err = unsafe { element.copy_parameterized_attribute_value(&key, parameter, out) };
+    if err != AXError::Success {
+        return None;
+    }
+    let non_null = NonNull::new(raw.cast_mut())?;
+    // SAFETY: Copy rule grants ownership of one retain count.
+    Some(unsafe { CFRetained::from_raw(non_null) })
+}
+
+fn copy_parameterized_string(
+    element: &AXUIElement,
+    attr: &str,
+    parameter: &CFType,
+) -> Option<String> {
+    let value = copy_parameterized_value(element, attr, parameter)?;
+    Some(value.downcast::<CFString>().ok()?.to_string())
 }
 
 pub fn focused_window_title(pid: libc::pid_t, focused: Option<&AXUIElement>) -> Option<String> {

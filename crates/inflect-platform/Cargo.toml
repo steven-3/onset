@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[[test]]
+name = "macos_char_before_cursor"
+harness = false
+
 [dependencies]
 inflect-core.workspace = true
 
@@ -30,6 +34,7 @@ objc2-application-services = { version = "0.3.2", default-features = false, feat
     "AXError",
     "AXRoleConstants",
     "AXUIElement",
+    "AXValue",
 ] }
 objc2-av-foundation = { version = "0.3.2", default-features = false, features = [
     "std",

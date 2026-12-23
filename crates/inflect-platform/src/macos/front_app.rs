@@ -3,6 +3,11 @@ use inflect_core::{AppContext, Result};
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::NSWorkspace;
 use std::path::Path;
+use std::time::Duration;
+
+/// The most a paste waits to learn what stands before the cursor. An app that takes longer gets
+/// the text as it is.
+const CURSOR_BUDGET: Duration = Duration::from_millis(30);
 
 #[derive(Debug, Clone)]
 pub struct FrontAppInfo {
@@ -50,17 +55,27 @@ pub fn is_secure_field() -> bool {
 }
 
 pub fn current() -> Result<Option<AppContext>> {
+    Ok(look(false).0)
+}
+
+/// `current`, and the character right before the cursor, both from one lookup of the field.
+pub fn current_and_char_before_cursor() -> Result<(Option<AppContext>, Option<char>)> {
+    Ok(look(true))
+}
+
+fn look(at_cursor: bool) -> (Option<AppContext>, Option<char>) {
     let Some(info) = frontmost_app_info() else {
-        return Ok(None);
+        return (None, None);
     };
 
     if ax::is_secure_event_input_enabled() {
-        return Ok(Some(AppContext {
+        let app = AppContext {
             bundle_id: info.bundle_id,
             app_name: info.app_name,
             window_title: None,
             is_secure_field: true,
-        }));
+        };
+        return (Some(app), None);
     }
 
     let focused = ax::focused_element_for_app(info.pid, info.is_electron);
@@ -71,10 +86,16 @@ pub fn current() -> Result<Option<AppContext>> {
         ax::focused_window_title(info.pid, focused.as_deref())
     };
 
-    Ok(Some(AppContext {
+    let before_cursor = focused
+        .as_deref()
+        .filter(|_| at_cursor && !is_secure_field)
+        .and_then(|field| ax::char_before_cursor(field, CURSOR_BUDGET));
+
+    let app = AppContext {
         bundle_id: info.bundle_id,
         app_name: info.app_name,
         window_title,
         is_secure_field,
-    }))
+    };
+    (Some(app), before_cursor)
 }

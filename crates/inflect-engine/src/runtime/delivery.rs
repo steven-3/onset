@@ -4,8 +4,9 @@ use crate::log::{DeliveredLogPayload, LogEvent};
 use inflect_core::{
     AppContext, AppliedStyle, DeliveryOutcome, DictationOutcome, FailureKind, FailureReason,
     HistoryEntry, HistoryId, HistoryStatus, InflectError, LastDelivery, LastDictation, Mode,
-    ModelId, NotPastedReason, PasteBehavior, PendingHistory, Result, SessionId,
+    ModelId, NotPastedReason, PasteBehavior, PendingHistory, Result, SessionId, needs_space_before,
 };
+use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -48,10 +49,12 @@ impl EngineActor {
                     return;
                 }
                 let started = Instant::now();
-                let app = match front_app.current() {
-                    Ok(app) => app,
-                    Err(InflectError::NotImplemented(_)) | Err(_) => None,
+                let looked = if paste.paste_at_cursor {
+                    front_app.current_and_char_before_cursor()
+                } else {
+                    front_app.current().map(|app| (app, None))
                 };
+                let (app, before_cursor) = looked.unwrap_or_default();
                 // A rule's style that no longer holds gives way to the selected mode's text.
                 let set_aside = rule.as_ref().and_then(|rule| rule.set_aside(app.as_ref()));
                 let text = match (set_aside, rule) {
@@ -84,7 +87,13 @@ impl EngineActor {
                     return;
                 }
 
-                let (result, delivery, fallback_error) = match injector.deliver(&text, &paste) {
+                // Only the paste gets the space. History and a copy keep the words as they are.
+                let pasted = if needs_space_before(before_cursor, &text) {
+                    Cow::Owned(format!(" {text}"))
+                } else {
+                    Cow::Borrowed(text.as_str())
+                };
+                let (result, delivery, fallback_error) = match injector.deliver(&pasted, &paste) {
                     Ok(DeliveryOutcome::Pasted) => (Ok(()), LastDelivery::Pasted, None),
                     // Found at the paste itself. The words stay out of the clipboard too.
                     Ok(DeliveryOutcome::RefusedSecureInput) => {

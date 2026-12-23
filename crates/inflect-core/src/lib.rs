@@ -16,6 +16,7 @@ pub mod recording_sounds;
 pub mod session;
 pub mod settings;
 pub mod settings_schema;
+pub mod spacing;
 pub mod style;
 pub mod tokens;
 pub mod transcript;
@@ -73,6 +74,7 @@ pub use settings_schema::{
     SettingKind, SettingListSource, SettingPlatform, SettingValue, get_setting, set_setting,
     setting_descriptor, setting_descriptors,
 };
+pub use spacing::needs_space_before;
 pub use style::{AddedRule, AppStyles, AppliedStyle, RuleChange, Style, StyleChoice, StyleRule};
 pub use transcript::{Segment, Transcript};
 pub use vocab::{VocabEntry, VocabSource};
