@@ -79,6 +79,7 @@ page = 32.0
 group = 36.0
 setup = 40.0
 block = 48.0
+card = 14.0             # above and below a row of a card
 
 [radius]
 card = 12.0
@@ -112,6 +113,7 @@ line_label = 20.0
 line_entry = 22.0
 line_page = 32.0
 tracking_page = -0.015  # of the size
+line_section = 26.0
 
 [type_weight]
 regular = 400
@@ -200,6 +202,8 @@ progress = 5.0
 icon = 16.0
 window_min_width = 720.0
 window_min_height = 480.0
+sheet = 480.0           # every sheet
+text_area = 112.0       # a field of several lines
 
 # iPhone app and keyboard, in points at a 402 wide screen. `*_alpha` is the opacity over what iOS draws.
 [ios_colors]

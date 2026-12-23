@@ -72,6 +72,7 @@ enum DesignTokens {
         static let group: CGFloat = 36
         static let setup: CGFloat = 40
         static let block: CGFloat = 48
+        static let card: CGFloat = 14
     }
 
     enum Radius {
@@ -106,6 +107,7 @@ enum DesignTokens {
         static let lineEntry: CGFloat = 22
         static let linePage: CGFloat = 32
         static let trackingPage: CGFloat = -0.015
+        static let lineSection: CGFloat = 26
     }
 
     enum TypeWeight {
@@ -221,5 +223,7 @@ enum DesignTokens {
         static let icon: CGFloat = 16
         static let windowMinWidth: CGFloat = 720
         static let windowMinHeight: CGFloat = 480
+        static let sheet: CGFloat = 480
+        static let textArea: CGFloat = 112
     }
 }

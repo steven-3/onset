@@ -67,6 +67,7 @@ pub mod space {
     pub const GROUP: f32 = 36.0;
     pub const SETUP: f32 = 40.0;
     pub const BLOCK: f32 = 48.0;
+    pub const CARD: f32 = 14.0;
 }
 
 pub mod radius {
@@ -101,6 +102,7 @@ pub mod type_size {
     pub const LINE_ENTRY: f32 = 22.0;
     pub const LINE_PAGE: f32 = 32.0;
     pub const TRACKING_PAGE: f32 = -0.015;
+    pub const LINE_SECTION: f32 = 26.0;
 }
 
 pub mod type_weight {
@@ -194,4 +196,6 @@ pub mod layout {
     pub const ICON: f32 = 16.0;
     pub const WINDOW_MIN_WIDTH: f32 = 720.0;
     pub const WINDOW_MIN_HEIGHT: f32 = 480.0;
+    pub const SHEET: f32 = 480.0;
+    pub const TEXT_AREA: f32 = 112.0;
 }
