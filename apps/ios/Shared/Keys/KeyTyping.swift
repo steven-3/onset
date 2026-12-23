@@ -18,7 +18,6 @@ final class KeyTyping {
     private var waiting: [() -> Void] = []
     /// While a finger moves the cursor.
     private var cursor: (path: CursorPath, time: TimeInterval)?
-    private var lastSpace = -TimeInterval.infinity
     /// Off in the setting "Auto-capitalization": a capital only when the user asks for one.
     var capitalizes = true
     /// The keys follow what the engine expects next.
@@ -40,10 +39,6 @@ final class KeyTyping {
         case .moveCursor(let steps): return move { $0.move(by: steps) }
         case .moveLines(let lines): return move { $0.move(lines: lines) }
         default: cursor = nil
-        }
-        if event == .space {
-            if now - lastSpace > KeyTiming.doubleSpace { engine.forgetSpace() }
-            lastSpace = now
         }
         let before = context.before(field.textBeforeCursor, at: now)
         let edit = engine.edit(for: event, before: before, after: field.textAfterCursor ?? "")

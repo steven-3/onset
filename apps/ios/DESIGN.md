@@ -86,7 +86,7 @@ The emoji key swaps the keys for a panel of the same height; the bar stays. Grou
 - **Skin tones.** Hold a hand or a person: yellow and five tones in a row above it, the finger slides to one. That emoji keeps its tone from then on.
 - **Search.** The bar has "Search Emoji" in the place of the mode, and Dictate as a microphone. Tapped, the letters come back and write into it; what they find stands beside it, one row that scrolls. Return or X goes back to the panel. English words only.
 - **Used last.** 40 at most, newest first, in the keyboard's own settings. None from a private field. The order changes when the panel opens next, not under the finger.
-- The list is `emoji.txt`, from Unicode's files (`scripts/ios-words/emoji.py`). Versions this iOS cannot draw are left out. Only cells in sight exist, and the panel goes with the keyboard.
+- The list is `emoji.txt`, from Unicode's files (`scripts/ios-words/emoji.py`). Versions this iOS cannot draw are left out. Only cells in sight exist, and the panel goes when the letters come back. `EmojiPainter` draws them with a font it opens anew after every hundred: with labels iOS kept every picture, 114 MB after all groups.
 
 ## 4. The bar at rest
 
@@ -327,8 +327,8 @@ The times are Apple's, measured in the iOS 27.2 simulator (`KeyTiming`):
 | Delete | again after 500 ms, then every 100 ms. After 2.5 s two words every 350 ms, no faster later |
 | Space, 340 ms | the letters fade and the finger moves the cursor: 5 pt a character, 16 pt a line up or down. iOS does not tell where a line wraps, so in a long paragraph a line is 40 characters (`CursorPath`) |
 | Letter, 370 ms | its accents |
-| Shift twice within 600 ms, nothing typed between | caps lock |
-| Space twice within 450 ms | a full stop |
+| Shift twice within 300 ms, nothing typed between | caps lock |
+| Space twice, with nothing between and however slowly | a full stop |
 
 Space, return and an apostrophe after a mark or a digit go back to the letters. `--` becomes a dash and `...` an ellipsis where the field has smart dashes on. The typed word always stands first among the suggestions, in quotes.
 

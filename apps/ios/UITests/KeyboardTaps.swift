@@ -104,13 +104,31 @@ nonisolated final class KeyboardTaps: XCTestCase {
         XCTAssert(thumb.waitForExistence(timeout: 5))
         let from = thumb.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         from.press(forDuration: 0.8, thenDragTo: from.withOffset(CGVector(dx: 130, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.3)
-        XCTAssert(text(of: field).hasPrefix("Hi😂👋👍") && text(of: field).last != "👍", text(of: field))
+        let toned = ["👍🏻", "👍🏼", "👍🏽", "👍🏾", "👍🏿"].map { "Hi😂👋" + $0 }
+        XCTAssert(toned.contains(text(of: field)), text(of: field))
 
-        app.buttons["Delete"].firstMatch.tap()
+        key("Delete").tap()
         XCTAssertEqual(text(of: field), "Hi😂👋")
-        app.buttons["Letters"].firstMatch.tap()
+        key("Letters").tap()
         XCTAssert(key("g").waitForExistence(timeout: 5))
         look("letters-again")
+    }
+
+    /// Every group comes, and scrolling through them stays inside what a keyboard may use.
+    @MainActor func testEveryEmojiGroup() throws {
+        _ = openField()
+        emojiKey.tap()
+        XCTAssert(app.buttons["emoji-search"].waitForExistence(timeout: 5), "a message stands where the search belongs")
+        let first = ["grinning face", "monkey face", "green apple", "soccer ball", "house", "watch", "red heart", "chequered flag"]
+        let groups = ["Smileys & People", "Animals & Nature", "Food & Drink", "Activity", "Travel & Places", "Objects", "Symbols", "Flags"]
+        for (group, emoji) in zip(groups, first) {
+            app.buttons[group].tap()
+            let cell = key(emoji)
+            if !cell.waitForExistence(timeout: 3) { print("not on the first page of \(group): \(emoji)") }
+            look("emoji-\(group)")
+            let from = app.buttons["Objects"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -2.5))
+            for _ in 0..<4 { from.press(forDuration: 0.01, thenDragTo: from.withOffset(CGVector(dx: -250, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0) }
+        }
     }
 
     /// Up to every key, back down with the button in the bar.

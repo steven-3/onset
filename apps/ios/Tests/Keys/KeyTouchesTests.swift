@@ -319,8 +319,11 @@ import Testing
 
     @Test func shiftLocksWhenItIsTappedTwiceButNotWithALetterBetween() {
         let hands = Hands()
-        hands.tap(.shift); hands.now += 0.35; hands.tap(.shift)
+        hands.tap(.shift); hands.now += 0.1; hands.tap(.shift)
         #expect(hands.touches.isCapsLocked)
+        let slow = Hands()
+        slow.tap(.shift); slow.now += 0.35; slow.tap(.shift)
+        #expect(!slow.touches.isCapsLocked && !slow.touches.isShifted)
         let other = Hands()
         other.tap(.shift); other.tap(letter("a")); other.tap(.shift)
         #expect(!other.touches.isCapsLocked && other.touches.isShifted)
@@ -381,7 +384,7 @@ import Testing
         #expect(hands.touches.layout.layer == .compact)
     }
 
-    @Test func holdingTheCompactKeyOpensTheKeyboardList() {
+    @Test func holdingTheEmojiKeyOpensTheKeyboardList() {
         let hands = Hands()
         hands.down(.emoji); hands.wait(0.6); hands.up(.emoji)
         #expect(hands.lists == 1 && hands.events.isEmpty)

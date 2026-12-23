@@ -270,6 +270,8 @@ final class KeyboardController: UIInputViewController {
         switch event {
         case .emoji:
             keys.shown = .letters
+            // A message makes room for the search, as it does for a letter. A dictation goes on.
+            if bar.state.talk == nil, !bar.state.isFinishing { bar.handle(.typed) }
             desk.open()
         case .show(let layer):
             // Numbers need more rows than the compact keyboard has.
@@ -320,21 +322,21 @@ final class KeyboardController: UIInputViewController {
 
     // MARK: Emoji
 
-    /// Made when it is first wanted, and kept while the keyboard is open.
+    /// Made each time, in about 50 ms: kept, its pictures would take 6 MB that a dictation may need.
     private func showPanel(_ isOn: Bool) {
-        guard isOn != (panel.map { !$0.isHidden } ?? false) else { return }
-        if isOn {
-            if let panel { panel.refresh() } else {
-                let made = EmojiPanel(desk)
-                made.onLetters = { [weak self] in self?.desk.close() }
-                made.onEvent = { [weak self] in self?.handle($0) }
-                made.onPress = { [weak self] in self?.feel.play($0) }
-                view.insertSubview(made, belowSubview: keys)
-                panel = made
-            }
-            placePanel()
+        guard isOn != (panel != nil) else { return }
+        guard isOn else {
+            panel?.removeFromSuperview()
+            panel = nil
+            return
         }
-        panel?.isHidden = !isOn
+        let made = EmojiPanel(desk)
+        made.onLetters = { [weak self] in self?.desk.close() }
+        made.onEvent = { [weak self] in self?.handle($0) }
+        made.onPress = { [weak self] in self?.feel.play($0) }
+        view.insertSubview(made, belowSubview: keys)
+        panel = made
+        placePanel()
     }
 
     private func placePanel() {
@@ -343,8 +345,7 @@ final class KeyboardController: UIInputViewController {
     }
 
     private func dropPanel() {
-        panel?.removeFromSuperview()
-        panel = nil
+        showPanel(false)
         desk.release()
     }
 

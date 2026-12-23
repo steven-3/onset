@@ -29,11 +29,9 @@ enum KeyTiming {
     static let wordsAfter: TimeInterval = 2.45
     static let wordsEvery: TimeInterval = 0.35
     /// Shift tapped twice within this stays on.
-    static let doubleTap: TimeInterval = 0.6
+    static let doubleTap: TimeInterval = 0.3
     /// Shift held longer than this was not tapped.
     static let heldShift: TimeInterval = 0.3
-    /// Two spaces within this make a full stop.
-    static let doubleSpace: TimeInterval = 0.45
     /// Guesses while the finger still moves.
     static let guessEvery: TimeInterval = 0.07
     static let longestPath = 2048

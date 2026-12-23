@@ -4,8 +4,8 @@ import UIKit
 /// The emoji in the place of the letters, as on Apple’s keyboard: groups that scroll sideways, a row
 /// of symbols to jump to one, ABC and delete.
 ///
-/// A picture for each of the 1900 would not fit into a keyboard’s memory. The collection view keeps
-/// only the ones on screen, and all of this goes when the keyboard does.
+/// Pictures of all 1900 would not fit into a keyboard’s memory. The collection view keeps only the
+/// ones on screen, `EmojiPainter` keeps none, and all of this goes when the keyboard does.
 final class EmojiPanel: UIView {
     var onLetters: () -> Void = {}
     var onEvent: (KeyEvent) -> Void = { _ in }
@@ -24,6 +24,7 @@ final class EmojiPanel: UIView {
     private var group = 0
     private var tones: EmojiTones?
     private var laidOut = CGSize.zero
+    private lazy var painter = EmojiPainter(size: Tokens.Size.emoji, side: EmojiCell.side, scale: max(1, traitCollection.displayScale))
     private var repeats: Timer?
 
     private static let symbols = [
@@ -40,6 +41,8 @@ final class EmojiPanel: UIView {
         flow.minimumInteritemSpacing = 0
         grid.backgroundColor = .clear
         grid.showsHorizontalScrollIndicator = false
+        // Pages drawn ahead cost memory and are quick to draw.
+        grid.isPrefetchingEnabled = false
         // iOS would draw a pale edge below the bar.
         grid.topEdgeEffect.isHidden = true
         grid.dataSource = self
@@ -81,16 +84,6 @@ final class EmojiPanel: UIView {
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("made in code only") }
-
-    /// The first group as it is now. Not while the panel is open, or the emoji would move under the finger.
-    func refresh() {
-        groups[0].items = desk.recent
-        grid.reloadData()
-        laidOut = .zero
-        setNeedsLayout()
-        grid.contentOffset = .zero
-        mark(0)
-    }
 
     // MARK: Layout
 
@@ -196,7 +189,7 @@ final class EmojiPanel: UIView {
             if chosen.tones == .none { chosen = desk.list.plain(chosen.text) ?? chosen }
             guard chosen.tones != .none else { return }
             onPress(.accent)
-            let row = EmojiTones(chosen, over: cell.convert(cell.bounds, to: self), in: bounds)
+            let row = EmojiTones(chosen, over: cell.convert(cell.bounds, to: self), in: bounds, painter: painter)
             addSubview(row)
             tones = row
         case .changed:
@@ -225,7 +218,7 @@ extension EmojiPanel: UICollectionViewDataSource, UICollectionViewDelegate {
     func collectionView(_ collectionView: UICollectionView, cellForItemAt path: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "emoji", for: path) as! EmojiCell
         let emoji = emoji(at: path)
-        cell.show(path.section == 0 ? emoji.text : desk.shown(emoji), name: String(emoji.name))
+        cell.show(painter.picture(of: path.section == 0 ? emoji.text : desk.shown(emoji)), name: String(emoji.name))
         return cell
     }
 
@@ -243,13 +236,12 @@ extension EmojiPanel: UICollectionViewDataSource, UICollectionViewDelegate {
 }
 
 private final class EmojiCell: UICollectionViewCell {
-    private let label = UILabel()
+    static let side: CGFloat = 44
+    private let picture = CALayer()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        label.font = .systemFont(ofSize: Tokens.Size.emoji)
-        label.textAlignment = .center
-        contentView.addSubview(label)
+        contentView.layer.addSublayer(picture)
         isAccessibilityElement = true
         accessibilityTraits = .keyboardKey
     }
@@ -257,12 +249,23 @@ private final class EmojiCell: UICollectionViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        label.frame = bounds
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        picture.frame = CGRect(x: (bounds.width - Self.side) / 2, y: (bounds.height - Self.side) / 2, width: Self.side, height: Self.side)
+        CATransaction.commit()
     }
 
-    func show(_ text: String, name: String) {
-        label.text = text
+    func show(_ image: CGImage?, name: String) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        picture.contents = image
+        CATransaction.commit()
         accessibilityLabel = name
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        picture.contents = nil
     }
 
     override var isHighlighted: Bool { didSet { alpha = isHighlighted ? 0.5 : 1 } }
@@ -285,12 +288,12 @@ private final class PanelKey: UIButton {
 private final class EmojiTones: UIView {
     let emoji: Emoji
     private(set) var chosen = 0
-    private var cells: [UILabel] = []
+    private var cells: [CALayer] = []
     private let mark = UIView()
 
-    init(_ emoji: Emoji, over cell: CGRect, in area: CGRect) {
+    init(_ emoji: Emoji, over cell: CGRect, in area: CGRect, painter: EmojiPainter) {
         self.emoji = emoji
-        let texts = [emoji.text] + emoji.toned, side: CGFloat = 44, inset: CGFloat = 6
+        let texts = [emoji.text] + emoji.toned, side = EmojiCell.side, inset: CGFloat = 6
         let size = CGSize(width: side * CGFloat(texts.count) + 2 * inset, height: side + 2 * inset)
         // Above the finger, or below it in the first row: iOS cuts off what leaves the keyboard.
         let above = cell.minY - size.height - 4
@@ -306,12 +309,11 @@ private final class EmojiTones: UIView {
         mark.layer.cornerRadius = Tokens.Size.accentRadius
         addSubview(mark)
         for (index, text) in texts.enumerated() {
-            let label = UILabel(frame: CGRect(x: inset + CGFloat(index) * side, y: inset, width: side, height: side))
-            label.text = text
-            label.font = .systemFont(ofSize: Tokens.Size.emoji)
-            label.textAlignment = .center
-            addSubview(label)
-            cells.append(label)
+            let cell = CALayer()
+            cell.frame = CGRect(x: inset + CGFloat(index) * side, y: inset, width: side, height: side)
+            cell.contents = painter.picture(of: text)
+            layer.addSublayer(cell)
+            cells.append(cell)
         }
         mark.frame = cells[0].frame
     }
