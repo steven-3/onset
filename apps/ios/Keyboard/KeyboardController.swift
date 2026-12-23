@@ -56,6 +56,7 @@ final class KeyboardController: UIInputViewController {
         view.addSubview(keys)
 
         keys.shown = shape.size == .compact ? .compact : .letters
+        keys.thumbs = KeyboardMemory().thumbs
         keys.onEvent = { [weak self] in self?.handle($0) }
         keys.onKeyboardList = { [weak self] in self?.handleInputModeList(from: $0, with: $1) }
         keys.onNextKeyboard = { [weak self] in self?.advanceToNextInputMode() }
@@ -164,6 +165,7 @@ final class KeyboardController: UIInputViewController {
     private func leave() {
         guard isShown else { return }
         isShown = false
+        KeyboardMemory().thumbs = keys.thumbs
         bar.handle(.hidden)
         // iOS suspends a hidden keyboard at once unless it says that it still has work to do.
         let isDone = DispatchSemaphore(value: 0)

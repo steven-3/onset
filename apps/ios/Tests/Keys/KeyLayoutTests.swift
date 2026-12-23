@@ -87,11 +87,12 @@ import Testing
             for (upper, lower) in [("t", "g"), ("g", "v")] {
                 let above = try frame(.character(upper), in: keys), below = try frame(.character(lower), in: keys)
                 let x = min(above.maxX, below.maxX) - 5
-                #expect(keys.index(at: CGPoint(x: x, y: below.minY - 2.1)).map { keys.keys[$0].kind } == .character(upper))
-                #expect(keys.index(at: CGPoint(x: x, y: below.minY - 1.9)).map { keys.keys[$0].kind } == .character(lower))
+                let line = below.minY - (landscape ? 2 : 4.5)
+                #expect(keys.index(at: CGPoint(x: x, y: line - 0.1)).map { keys.keys[$0].kind } == .character(upper))
+                #expect(keys.index(at: CGPoint(x: x, y: line + 0.1)).map { keys.keys[$0].kind } == .character(lower))
             }
             let q = try frame(.character("q"), in: keys)
-            #expect(keys.top == q.minY - 8)
+            #expect(keys.top == q.minY - (landscape ? 8 : 19), "up to the bar")
             let bottom = CGPoint(x: q.midX, y: keys.keys.map(\.touchArea.maxY).max()! - 0.1)
             #expect(keys.index(at: bottom).map { keys.keys[$0].kind } == .layer(.numbers))
         }

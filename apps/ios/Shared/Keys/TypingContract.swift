@@ -10,8 +10,8 @@ enum KeyLayer: Hashable, Sendable {
 
 /// What a touch on the keys meant. The key surface decides which key; it never edits text.
 enum KeyEvent: Equatable, Sendable {
-    /// `candidates` are the letters near the touch with how likely each is, best first, for
-    /// autocorrection.
+    /// `candidates` are the letters near the touch, and " " when space is, with how likely each is,
+    /// for autocorrection. A space close to letters comes this way too.
     case character(String, candidates: [String: Double])
     case space
     case returnKey
@@ -60,6 +60,11 @@ protocol Typing: AnyObject {
     /// How likely each letter is to come next, 0 for a. Lets a key reach a little into its
     /// neighbour. Empty when nothing is known.
     var nextLetters: [Float] { get }
+    /// How likely the word is over, so that space comes next.
+    var nextSpace: Float { get }
+    /// The letters of the word that space just ended, as they were meant, one for each tap. Empty
+    /// after anything else, and when the taps were too many or too few. Tells how the thumbs miss.
+    var meantLetters: [Int] { get }
 
     func edit(for event: KeyEvent, before: String, after: String) -> TextEdit
     func edit(choosing suggestion: Suggestion, before: String) -> TextEdit
@@ -69,4 +74,6 @@ protocol Typing: AnyObject {
 
 extension Typing {
     var nextLetters: [Float] { [] }
+    var nextSpace: Float { 0 }
+    var meantLetters: [Int] { [] }
 }

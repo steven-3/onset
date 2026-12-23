@@ -13,4 +13,10 @@ struct KeyboardMemory {
         get { store.string(forKey: "size").flatMap(KeyboardSize.init) ?? .compact }
         nonmutating set { store.set(newValue.rawValue, forKey: "size") }
     }
+
+    /// Numbers only: see `ThumbMiss`.
+    var thumbs: ThumbMiss {
+        get { (store.array(forKey: "thumbs") as? [Float]).flatMap(ThumbMiss.init) ?? ThumbMiss() }
+        nonmutating set { store.set(newValue.numbers, forKey: "thumbs") }
+    }
 }

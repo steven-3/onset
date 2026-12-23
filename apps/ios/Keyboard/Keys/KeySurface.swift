@@ -83,6 +83,11 @@ final class KeySurface: UIView {
     }
 
     var layout: KeyLayout { touches.layout }
+    /// How the user’s thumbs miss. The controller keeps it.
+    var thumbs: ThumbMiss {
+        get { touches.thumbs }
+        set { touches.thumbs = newValue }
+    }
 
     // MARK: Drawing
 

@@ -9,7 +9,10 @@ final class TypingEngine: Typing {
     private(set) var suggestions: [Suggestion] = []
     private(set) var isShifted = true
     private(set) var isCapsLocked = false
-    private(set) var nextLetters: [Float] = []
+    var nextLetters: [Float] { next.letters }
+    var nextSpace: Float { next.space }
+    private var next = TapReader.Next()
+    private(set) var meantLetters: [Int] = []
 
     /// What the field asks for. Set it when the field changes.
     var rules = FieldRules() {
@@ -18,6 +21,7 @@ final class TypingEngine: Typing {
 
     private let words: WordList?
     private let reader: TapReader?
+    private let phrases: PhraseReader?
     private let swipes: SwipeDecoder?
     private let spelling: Spelling?
     private var own = OwnWords()
@@ -26,6 +30,8 @@ final class TypingEngine: Typing {
 
     /// The taps behind the word being written, in step with its letters or empty.
     private var taps: [Tap] = []
+    /// The word before the last space.
+    private var earlier: PhraseReader.Earlier?
     /// What the field shows before the cursor, as far as we know.
     private var known = ""
     private var knownAfter = ""
@@ -51,6 +57,7 @@ final class TypingEngine: Typing {
         self.spelling = spelling
         words = data?.words
         reader = words.map(TapReader.init)
+        phrases = data.map { PhraseReader(words: $0.words, letters: $0.letters) }
         swipes = data.map { SwipeDecoder(words: $0.words, model: $0.swipes) }
         learnOwnWords()
         settle(before: "", after: "")
@@ -68,6 +75,7 @@ final class TypingEngine: Typing {
 
     func edit(for event: KeyEvent, before: String, after: String) -> TextEdit {
         if !before.isEmpty { fieldShowsText = true }
+        meantLetters = []
         let lastBefore = last
         let edit = answer(event, before: before, after: after)
         if edit != TextEdit() || last != lastBefore {
@@ -104,6 +112,7 @@ final class TypingEngine: Typing {
     }
 
     private func type(_ text: String, candidates: [String: Double], before: String, after: String) -> TextEdit {
+        if text == " " { return space(before: before, after: after, letters: candidates) }
         if let tap = Tap(text, candidates: candidates) {
             if case .word(_, true, _) = last { taps = [] }
             taps = tapsInStep(with: TypingContext(before: before).word) + [tap]
@@ -129,7 +138,7 @@ final class TypingEngine: Typing {
         return finish(with: mark, before: before, after: after)
     }
 
-    private func space(before: String, after: String) -> TextEdit {
+    private func space(before: String, after: String, letters: [String: Double] = [:]) -> TextEdit {
         if case .word = last, before.last == " " {
             // Ours is there already.
             last = .space
@@ -140,30 +149,43 @@ final class TypingEngine: Typing {
             last = .nothing
             return TextEdit(delete: 1, insert: ". ")
         }
+        let context = TypingContext(before: before, after: after)
+        let taps = tapsInStep(with: context.word), previous = previous(in: context), mayChange = mayChange(in: context)
         let edit = finish(with: " ", before: before, after: after)
         if edit.delete == 0 { last = .space }
+        // After two words became one, or one two, the taps are not those of the word that stands there.
+        if case .correction(let typed, let written, _) = last, typed.contains(" ") != written.contains(" ") { return edit }
+        if !taps.isEmpty {
+            let now = String(before.dropLast(edit.delete)) + edit.insert.dropLast()
+            let word = TypingContext(before: now).word
+            if mayChange, isKnown(word), let letters = Letters.of(word), letters.count == taps.count { meantLetters = letters }
+            earlier = .init(written: word, taps: taps, gap: Tap(space: letters), previous: previous,
+                            mayChange: mayChange)
+        }
         return edit
     }
 
     /// Ends the word being written, corrected if it needs to be.
     private func finish(with tail: String, before: String, after: String) -> TextEdit {
-        let context = TypingContext(before: before, after: after)
-        guard let written = correction(in: context) else {
+        let change = change(in: TypingContext(before: before, after: after))
+        earlier = nil
+        guard let change else {
             last = .nothing
             return TextEdit(insert: tail)
         }
-        last = .correction(typed: context.word, written: written, tail: tail)
-        let same = zip(context.word, written).prefix { $0 == $1 }.count
-        return TextEdit(delete: context.word.count - same, insert: String(written.dropFirst(same)) + tail)
+        last = .correction(typed: change.typed, written: change.written, tail: tail)
+        let same = zip(change.typed, change.written).prefix { $0 == $1 }.count
+        return TextEdit(delete: change.typed.count - same, insert: String(change.written.dropFirst(same)) + tail)
     }
 
     // MARK: Deleting
 
     private func deleteOne(before: String) -> TextEdit {
         defer { last = .nothing }
+        earlier = nil
         switch last {
         case .correction(let typed, let written, let tail) where before.hasSuffix(written + tail):
-            kept.insert(typed.lowercased())
+            keep(typed)
             taps = []
             return TextEdit(delete: written.count + tail.count, insert: typed)
         case .word(let written, true, _) where before.hasSuffix(written):
@@ -176,8 +198,15 @@ final class TypingEngine: Typing {
         }
     }
 
+    /// The user wants it as typed.
+    private func keep(_ typed: String) {
+        kept.insert(typed.lowercased())
+        typed.lowercased().split(separator: " ").forEach { kept.insert(String($0)) }
+    }
+
     private func deleteWord(before: String) -> TextEdit {
         last = .nothing
+        earlier = nil
         taps = []
         let spaces = before.reversed().prefix(while: \.isWhitespace).count
         let rest = before.dropLast(spaces)
@@ -224,13 +253,15 @@ final class TypingEngine: Typing {
             last = .word(written: new, isSwipe: true, others: others.map { $0 == suggestion.text ? old : $0 })
             edit = TextEdit(delete: written.count, insert: new)
         } else {
-            let typed = TypingContext(before: before).word
-            if suggestion.isVerbatim { kept.insert(typed.lowercased()) }
+            let context = TypingContext(before: before)
+            let typed = suggestion.isNext || suggestion.isVerbatim ? change(in: context)?.typed ?? context.word : context.word
+            if suggestion.isVerbatim { keep(typed) }
             let new = suggestion.text + " "
             last = .word(written: new, isSwipe: false, others: [])
             edit = TextEdit(delete: typed.count, insert: new)
         }
         taps = []
+        earlier = nil
         settle(before: String(before.dropLast(edit.delete)) + edit.insert, after: "")
         return edit
     }
@@ -250,6 +281,7 @@ final class TypingEngine: Typing {
 
     private func forgetWord() {
         taps = []
+        earlier = nil
         last = .nothing
     }
 
@@ -261,7 +293,7 @@ final class TypingEngine: Typing {
         let context = TypingContext(before: before, after: after)
         isShifted = isCapsLocked || context.wantsCapital(rules.capitals)
         suggestions = suggested(in: context)
-        nextLetters = reader?.nextLetters(after: tapsInStep(with: context.word), previous: previous(in: context)) ?? []
+        next = reader?.next(after: tapsInStep(with: context.word), previous: previous(in: context)) ?? .init()
     }
 
     private func suggested(in context: TypingContext) -> [Suggestion] {
@@ -274,8 +306,8 @@ final class TypingEngine: Typing {
                 .map { Suggestion(text: shaped(words.text(of: $0))) }
         }
         var result: [Suggestion] = []
-        if let written = correction(in: context) {
-            result = [Suggestion(text: context.word, isVerbatim: true), Suggestion(text: written, isNext: true)]
+        if let change = change(in: context) {
+            result = [Suggestion(text: change.typed, isVerbatim: true), Suggestion(text: change.written, isNext: true)]
         } else if isKnown(context.word) || kept.contains(context.word.lowercased()) {
             result = [Suggestion(text: context.word)]
         }
@@ -291,10 +323,54 @@ final class TypingEngine: Typing {
 
     // MARK: Correcting
 
-    /// What space would write instead of the word being written, or nil to leave it.
-    private func correction(in context: TypingContext) -> String? {
+    /// `typed` stands before the cursor, and space would write `written` in its place.
+    private struct Change: Equatable { var typed: String, written: String }
+
+    private func change(in context: TypingContext) -> Change? {
         let typed = context.word
         guard rules.corrects, !context.isSpecial, !typed.isEmpty, !kept.contains(typed.lowercased()) else { return nil }
+        let found = readings(in: context, goingOn: false, limit: 8)
+        let written = correction(in: context, readings: found)
+        let one = written.map { Change(typed: typed, written: $0) }
+        guard let phrases, mayChange(in: context), let letters = Letters.of(typed) else { return one }
+
+        let taps = tapsInStep(with: typed), now = written ?? typed
+        if written != nil || !isKnown(typed),
+           let parts = phrases.split(taps, written: now, readings: found, after: previous(in: context), own: own) {
+            return Change(typed: typed, written: Capitals.apply(of: typed, to: parts))
+        }
+        guard let earlier, letters.count == taps.count else { return one }
+        let both = earlier.written + " " + typed
+        guard context.before.hasSuffix(both), !kept.contains(both.lowercased()) else { return one }
+        if let joined = phrases.joined(earlier, taps, written: now, readings: found, own: own) {
+            return Change(typed: both, written: Capitals.apply(of: earlier.written, to: joined))
+        }
+        if let revised = phrases.revised(earlier, before: now, own: own) {
+            return Change(typed: both, written: Capitals.apply(of: earlier.written, to: revised) + " " + now)
+        }
+        return one
+    }
+
+    /// A word that may be taken apart, joined to the one before, or changed once the next is known.
+    /// Not a name, a word of the vocabulary, or one the user put back.
+    private func mayChange(in context: TypingContext) -> Bool {
+        let typed = context.word
+        guard rules.corrects, !context.isSpecial, let letters = Letters.of(typed), let end = typed.last, !TypingContext.isApostrophe(end),
+              !kept.contains(typed.lowercased()), spelling?.replacements[typed.lowercased()] == nil else { return false }
+        return own.word(typedAs: letters) == nil && !isName(context) && (isShouting || typed.dropFirst().allSatisfy(\.isLowercase))
+    }
+
+    /// Everything is written in capitals, so they say nothing.
+    private var isShouting: Bool { isCapsLocked || rules.capitals == .all }
+
+    /// A capital in the middle of a sentence was asked for.
+    private func isName(_ context: TypingContext) -> Bool {
+        context.word.first?.isUppercase == true && !isShouting && !context.isSentenceStart && rules.capitals != .words
+    }
+
+    /// What the word being written should be, on its own, or nil to leave it.
+    private func correction(in context: TypingContext, readings: [TapReader.Reading]) -> String? {
+        let typed = context.word
         if let replacement = spelling?.replacements[typed.lowercased()] {
             return Capitals.apply(of: typed, to: replacement)
         }
@@ -304,24 +380,24 @@ final class TypingEngine: Typing {
             return term.text == Letters.straightened(typed) || typed.contains(where: \.isUppercase) && term.text == typed
                 ? nil : Capitals.apply(of: typed, to: term.text)
         }
-        let isKnown = isKnown(typed)
+        let isKnown = isKnown(typed), isName = isName(context)
         // NLRB. Not when caps lock writes everything that way.
-        let isShouted = isCapsLocked || rules.capitals == .all
-        if !isKnown, !isShouted, typed.count > 1, typed == typed.uppercased() { return nil }
-        // A capital in the middle of a sentence was asked for.
-        let isName = typed.first?.isUppercase == true && !isShouted && !context.isSentenceStart && rules.capitals != .words
-        guard let best = TapCorrection.choose(
-            typed: typed, readings: readings(in: context, goingOn: false, limit: 8), isKnown: isKnown,
-            isName: isName && !isKnown, words: words, after: previous(in: context))
-            ?? (isKnown || isName ? nil : phoneGuess(for: typed, letters: letters)) else { return nil }
+        if !isKnown, !isShouting, typed.count > 1, typed == typed.uppercased() { return nil }
+        let word = TapCorrection.Typed(
+            text: typed, cost: Tap.cost(of: letters, tapsInStep(with: typed)), unknown: phrases?.unknown(letters) ?? 0,
+            isKnown: isKnown, isName: isName && !isKnown)
+        guard let best = TapCorrection.choose(word, readings: readings, words: words, after: previous(in: context))
+            ?? (isKnown || isName ? nil : phoneGuess(for: word, letters: letters)) else { return nil }
         let written = Capitals.apply(of: typed, to: best)
         return written == typed ? nil : written
     }
 
     /// The phone’s dictionary is larger than our list. Its guess counts if the taps could mean it.
-    private func phoneGuess(for typed: String, letters: [Int]) -> String? {
-        let taps = tapsInStep(with: typed), limit = TapCorrection.limit(letters: letters.count, isName: false)
-        return spelling?.guesses(for: typed).first { guess in
+    private func phoneGuess(for typed: TapCorrection.Typed, letters: [Int]) -> String? {
+        let taps = tapsInStep(with: typed.text)
+        let limit = min(TapCorrection.limit(letters: letters.count, isName: false),
+                        TapCorrection.phoneGuess - typed.unknown + typed.cost)
+        return spelling?.guesses(for: typed.text).first { guess in
             guard let letters = Letters.of(guess), words?.word(guess).map({ words?.isHidden($0) == true }) != true else { return false }
             return TapReader.cost(of: letters, taps: taps, goingOn: false).map { $0 <= limit } ?? false
         }

@@ -21,7 +21,7 @@ nonisolated final class TapReader {
     /// One l where two belong, or two where one does.
     private static let doubled: Float = 3.5
     private static let swapped: Float = 3.6
-    private static let costLimit: Float = 13
+    private static let costLimit: Float = 18
     private static let width = 220
     private static let perLetterToCome: Float = 0.35
 
@@ -74,20 +74,35 @@ nonisolated final class TapReader {
         return best
     }
 
-    /// How likely each letter is to be the next one, given the word so far.
-    func nextLetters(after taps: [Tap], previous: WordList.Previous) -> [Float] {
-        var chances = [Float](repeating: 0, count: 26)
+    /// What comes after the word so far: how likely each letter is, and that the word is over.
+    struct Next: Equatable {
+        var letters: [Float] = []
+        var space: Float = unknownEnd
+        /// For words nobody knows.
+        static let unknownEnd: Float = 0.2
+    }
+
+    func next(after taps: [Tap], previous: WordList.Previous) -> Next {
+        var chances = [Float](repeating: 0, count: 26), end: Float = 0
         if taps.isEmpty {
             for word in words.followers(of: previous, limit: 400) {
                 guard let first = words.text(of: word).first, let letter = Letters.of(String(first))?.first else { continue }
                 chances[letter] += exp(words.logLikelihood(of: word, after: previous))
             }
             for child in words.children(WordList.root) { chances[words.letter(child)] += exp(words.logBestShare(child)) * 0.5 }
-        } else if let node = words.node(for: taps.map(\.letter)) {
-            for child in words.children(node) { chances[words.letter(child)] += exp(words.logBestShare(child)) }
+        } else {
+            // Over all words the taps could be the beginning of, not only over what was typed.
+            let ends = walk(taps)
+            let nearest = ends.lazy.map(\.cost).min() ?? 0
+            for state in ends where state.cost < nearest + Self.far {
+                let node = Int(state.node), chance = exp(nearest - state.cost)
+                for child in words.children(node) { chances[words.letter(child)] += chance * exp(words.logBestShare(child)) }
+                end += chance * (words.words(at: node).lazy.map { exp(self.words.logShare($0)) }.max() ?? 0)
+            }
         }
         let sum = chances.reduce(0, +)
-        return sum > 0 ? chances.map { $0 / sum } : []
+        guard sum + end > 0 else { return Next() }
+        return Next(letters: sum > 0 ? chances.map { $0 / sum } : [], space: end / (sum + end))
     }
 
     private func reading(_ word: Int, cost: Float, previous: WordList.Previous) -> Reading {

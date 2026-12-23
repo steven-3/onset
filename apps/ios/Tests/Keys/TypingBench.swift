@@ -74,6 +74,56 @@ final class Desk {
     }
 }
 
+/// The keys and the engine together, with thumbs that land where they are told to.
+final class Typist {
+    let desk: Desk
+    let touches: KeyTouches
+    private var time = 0.0, finger = 0
+    var text: String { desk.before }
+
+    init(vocabulary: [String] = [], capitals: FieldRules.Capitals = .none) {
+        desk = Desk(vocabulary: vocabulary, rules: FieldRules(capitals: capitals))
+        touches = KeyTouches(.letters, in: .init(size: CGSize(width: 402, height: 270)))
+        touches.onEvent = { [desk, unowned touches] event in
+            if case .show = event { return }
+            desk.send(event)
+            touches.follow(desk.engine)
+        }
+        clear()
+    }
+
+    func clear() {
+        desk.before = ""
+        // The first text tells the engine that this field shows what is in it.
+        desk.engine.contextChanged(before: "So", after: "")
+        desk.engine.contextChanged(before: "", after: "")
+        touches.show(.letters)
+        touches.follow(desk.engine)
+    }
+
+    func middle(of key: Character) -> CGPoint {
+        let kind: KeyKind = switch key {
+        case " ": .space
+        case "\n": .returnKey
+        case "⌫": .delete
+        default: .character(String(key))
+        }
+        // From the letters, also when 123 was hit by mistake.
+        let layout = KeyLayout(.letters, in: touches.place), frame = layout.keys[layout.index(of: kind)!].frame
+        // The last row is drawn shorter than the others.
+        return CGPoint(x: frame.midX, y: frame.minY + 21.5)
+    }
+
+    func tap(_ key: Character, missing: CGPoint = .zero) {
+        let middle = middle(of: key), point = CGPoint(x: middle.x + missing.x, y: middle.y + missing.y)
+        (finger, time) = (finger + 1, time + 0.6)
+        touches.began(finger, at: point, time: time)
+        touches.ended(finger, at: point, time: time + 0.05)
+    }
+
+    func type(_ text: String) { for key in text { tap(key) } }
+}
+
 /// What a phone would know, for the tests.
 final class PhoneWords: Spelling {
     var known: Set<String> = []

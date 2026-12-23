@@ -1,12 +1,14 @@
 import Foundation
 
-/// The two files the keyboard ships with: its words and its swipe model.
+/// The files the keyboard ships with: its words, how English a row of letters looks, and its swipe model.
 struct TypingData {
     let words: WordList
+    let letters: LetterModel
     let swipes: SwipeModel
 
     init(folder: URL) throws {
         words = try WordList(contentsOf: folder.appending(path: "words.bin"))
+        letters = try LetterModel(contentsOf: folder.appending(path: "letters.bin"))
         swipes = try SwipeModel(contentsOf: folder.appending(path: "swipes.bin"))
     }
 

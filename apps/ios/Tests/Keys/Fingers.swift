@@ -37,6 +37,11 @@ struct SloppyFinger {
         return CGPoint(x: centre.x + scatter * dice.normal(), y: centre.y + scatter * 0.8 * dice.normal())
     }
 
+    /// How far a thumb lands from the middle of a key, in points. `across` and `down` are the hand’s own.
+    mutating func miss(scatter: Double, across: Double, down: Double) -> CGPoint {
+        CGPoint(x: across + scatter * 39.6 * dice.normal(), y: down + scatter * 0.8 * 54 * dice.normal())
+    }
+
     mutating func swipe(_ word: String) -> [SwipePoint] {
         // The whole hand sits a little off, and each key is missed on its own.
         let shift = CGPoint(x: 0.12 * sloppiness * dice.normal(), y: 0.10 * sloppiness * dice.normal())

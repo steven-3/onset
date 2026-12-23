@@ -27,6 +27,7 @@ struct KeyRows: Equatable, Sendable {
     let below: CGFloat
     /// Thumbs land low, so a row listens from this far above it to this far above the next one.
     let reach: CGFloat
+    /// The first row listens up to the bar: a thumb that missed q to p by a lot still typed.
     let firstReach: CGFloat
 
     init(_ layer: KeyLayer, isLandscape: Bool, isPad: Bool = false) {
@@ -35,8 +36,8 @@ struct KeyRows: Equatable, Sendable {
         gap = isLandscape ? 8 : Tokens.Size.rowGap
         last = isLandscape || isPad ? height : 39
         below = isLandscape ? 2 : isPad ? 4 : 0
-        reach = isPad ? gap / 2 : 2
-        firstReach = isPad ? gap / 2 : isLandscape && layer == .compact ? 3 : 8
+        reach = isPad ? gap / 2 : isLandscape ? 2 : 4.5
+        firstReach = isPad ? gap / 2 : isLandscape ? (layer == .compact ? 3 : 8) : layer == .compact ? 8 : 19
     }
 
     /// From one row to the next.
@@ -82,7 +83,7 @@ struct KeyLayout: Equatable, Sendable {
     /// The middle of the top left letter.
     private let letterOrigin: CGPoint
     /// How far below its middle a row is listening.
-    private let lowerTouch: CGFloat
+    let lowerTouch: CGFloat
 
     init(_ layer: KeyLayer, in place: Place) {
         let metrics = Metrics(place)

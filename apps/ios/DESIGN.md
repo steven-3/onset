@@ -55,7 +55,9 @@ The keys stand where Apple’s stand, to a third of a point, upright and lying d
 | Row 4 | 39: `ABC` space return | 39: `123`, Compact key, space, return |
 
 - Rows 1 to 3 are 43 high, 11 apart. iOS ends our view 4 above the bottom of Apple’s last row, so the last row is 39 high, begins where Apple’s does, and has nothing below it.
-- A row listens from 2 above its keys to 9 below them, the first one from 8 above, the last one to the end of the view. Thumbs land low, and Apple’s keyboard does the same. `tapPoint` reads a tap by these areas.
+- A row listens from 4.5 above its keys to 6.5 below them (2 and 6 lying down), where Apple’s lines are when no letter is likelier. The first row listens up to the bar, so a thumb that misses q to p by a lot still types. The last one listens to the end of the view. `tapPoint` reads a tap by these areas.
+- **Which key a tap is for** (`KeyAim`): the line between two keys moves towards the less likely one, as far as Apple’s do (measured in the iOS 27.2 simulator) and no further: 6.5 points between letters side by side, 10.5 between rows, 9 at space and return, 7.5 at shift and delete. The chances come from all words the taps so far could begin, and space counts as the end of the word. The middle of a key is always that key.
+- **How the thumbs miss** (`ThumbMiss`): on an upright iPhone the keyboard learns how far from the keys the thumbs land, once a word is finished. It keeps 24 numbers for eight areas in its own store, no letter and no text, and takes at most 7 points across and 11 down off a tap.
 - The bar’s sides line up with the outer keys. In Full it stands 19 above the first row, because the popover of that row has to fit into our view: 65.67 and the 3 below it.
 - `ABC` in Compact is as wide as return. The five punctuation keys share the place of z to m.
 - **Letters:** SF Compact, as on Apple’s keyboard. Lower case 25, between light and regular, capitals and digits 23 regular, on a baseline 28 below the top of the key. Lying down 22 and 20. A few marks have a size and a place of their own (`KeyFace`). iOS has no public name for the font: `KeyFont` is the one place that asks for it, and draws SF Pro when iOS has none.
@@ -308,9 +310,11 @@ Haptics (need Full Access in the keyboard; none without it):
 | Size change | impact soft, 0.4 |
 | Keys | none by default. Clicks through `playInputClick()` and `UIInputViewAudioFeedback` |
 
-**Keys.** One multi-touch surface with no gaps between areas. Popover on touch down, gone 50 ms after the lift, letter on lift, a second finger commits the first. Hold space 300 ms: cursor mode, letters fade, as on Apple's keyboard; space never starts a dictation. Hold delete: repeat after 400 ms, whole words after 2 s. Hold a letter: accents. Double space: full stop.
+**Keys.** One multi-touch surface with no gaps between areas. Popover on touch down, gone 50 ms after the lift, letter on lift, a second finger commits the first. Hold space 500 ms: cursor mode, letters fade, as on Apple's keyboard; space never starts a dictation, and a slow tap still types it. Hold delete: repeat after 500 ms, whole words after 2 s. Hold a letter: accents. Double space: full stop.
 
-**Swipe typing** (`04b-swipe`). Starts when a finger moves over 12 pt from a letter key. Trail 7 wide, `muted`, fading to 15% at the tail and gone 180 ms after lift. The best three words show in the bar while swiping; the first is inserted on lift with a space. The other two stay to swap it; delete removes the whole word. A swipe that starts on a letter keeps the touch even over the bar. A touch that starts on the bar is never a swipe. Ship Full only with swipe typing working.
+**Correction.** Space and marks that end a word settle it. A word in our list changes only when the touches nearly hit another one, a word nobody knows when another is likelier than a name or a foreign word would be (`LetterModel`). A thumb that hit a letter for space, or space for a letter, is undone too, and the word before may change once the next one is known (`PhraseReader`). The bar shows what space will do. Delete brings back what was typed, and it stays. Words of the vocabulary and names are never taken apart, joined or changed.
+
+**Swipe typing** (`04b-swipe`). Starts when a finger moves over 20 pt from a letter key. It was a tap after all when the finger stayed within 0.9 of a key, or within 1.9 less than a second after another tapped letter. Trail 7 wide, `muted`, fading to 15% at the tail and gone 180 ms after lift. The best three words show in the bar while swiping; the first is inserted on lift with a space. The other two stay to swap it; delete removes the whole word. A swipe that starts on a letter keeps the touch even over the bar. A touch that starts on the bar is never a swipe. Ship Full only with swipe typing working.
 
 ## 13. Accessibility
 

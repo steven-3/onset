@@ -239,7 +239,7 @@ import Testing
         let hands = Hands()
         hands.down(.delete)
         #expect(hands.events == [.deleteCharacter])
-        hands.wait(0.39)
+        hands.wait(0.49)
         #expect(hands.events.count == 1)
         hands.wait(1.5)
         let letters = hands.events.count
@@ -255,7 +255,9 @@ import Testing
     @Test func holdingSpaceMovesTheCursorAndTypesNothing() {
         let hands = Hands()
         hands.down(.space)
-        hands.wait(0.31)
+        hands.wait(0.49)
+        #expect(!hands.touches.look.isMovingCursor, "a slow thumb still types a space, as on Apple’s keyboard")
+        hands.wait(0.02)
         #expect(hands.touches.look.isMovingCursor)
         let start = hands.middle(.space)
         hands.move(to: CGPoint(x: start.x + 30, y: start.y))
@@ -349,6 +351,110 @@ import Testing
         hands.move(to: CGPoint(x: k.x + 14, y: k.y + 6))
         hands.up(CGPoint(x: k.x + 15, y: k.y + 6))
         #expect(hands.typed == "k")
+    }
+
+    /// A hasty thumb slides on while it lifts: a real swipe over two letters is 0.9 of a key and more.
+    @Test(arguments: [CGFloat(-34), -26, 26, 34]) func aHastyThumbSlidesAndStillTypesItsKey(_ slip: CGFloat) {
+        let hands = Hands(), h = hands.middle(letter("h"))
+        hands.down(letter("h"))
+        for step in 1...3 { hands.now += 0.016; hands.move(to: CGPoint(x: h.x + slip * CGFloat(step) / 3, y: h.y)) }
+        hands.up(CGPoint(x: h.x + slip, y: h.y))
+        #expect(hands.typed == "h" && hands.events.count == 1, "no guess on the way either: \(hands.events.count)")
+    }
+
+    /// Nobody swipes a word behind a letter they have just tapped. Apple’s keyboard waits 60 to 80 points.
+    @Test func inTheMiddleOfAWordAThumbMaySlideFarther() {
+        for (pause, isTap) in [(0.1, true), (2.0, false)] {
+            let hands = Hands(), h = hands.middle(letter("h"))
+            hands.tap(letter("t"))
+            hands.now += pause
+            hands.events = []
+            hands.down(letter("h"))
+            for step in 1...4 { hands.now += 0.02; hands.move(to: CGPoint(x: h.x + CGFloat(step) * 15, y: h.y)) }
+            hands.up(CGPoint(x: h.x + 60, y: h.y))
+            #expect((hands.typed == "h") == isTap)
+        }
+        let hands = Hands()
+        hands.tap(letter("t")); hands.tap(.space)
+        hands.swipe("we")
+        guard case .swipe(_, true) = hands.events.last else { Issue.record("a short word after a space is swiped"); return }
+    }
+
+    /// The second thumb slides a little too, and the first one is still down.
+    @Test func overlappingThumbsMaySlideAndKeepTheirLetters() {
+        let hands = Hands(), i = hands.middle(letter("i"))
+        hands.down(letter("t"), finger: 1)
+        hands.now += 0.03
+        hands.down(letter("i"), finger: 2)
+        hands.move(to: CGPoint(x: i.x + 18, y: i.y), finger: 2)
+        hands.up(letter("t"), finger: 1)
+        hands.up(CGPoint(x: i.x + 19, y: i.y), finger: 2)
+        #expect(hands.typed == "ti")
+    }
+
+    /// A likely letter got the tap though another key lies there. A slide within that key changes nothing.
+    @Test func aSlideDoesNotTakeALikelyLetterBack() throws {
+        let hands = Hands()
+        hands.touches.allowsSwiping = false
+        hands.touches.nextLetters = (0..<26).map { $0 == 19 ? 0.9 : 0.004 }
+        let r = hands.middle(letter("r")), t = hands.middle(letter("t"))
+        let inR = CGPoint(x: (r.x + t.x) / 2 - 4, y: r.y - 13)
+        hands.touches.began(1, at: inR, time: 0)
+        hands.move(to: CGPoint(x: inR.x, y: inR.y + 24)); hands.up(CGPoint(x: inR.x, y: inR.y + 24))
+        guard case .character(let text, let candidates) = try #require(hands.events.last) else { return }
+        #expect(text == "t" && candidates["t"] != nil)
+    }
+
+    /// Where Apple’s lines were found in the iOS 27.2 simulator, in points from the middle of the letter.
+    @Test func theLinesToOtherKeysMoveAsFarAsApplesDo() {
+        func line(_ from: String, to kind: KeyKind, down: CGFloat = 0, across: CGFloat = 0, next: [String: Float], space: Float) -> CGFloat {
+            for step in stride(from: CGFloat(0), to: 54, by: 0.5) {
+                let hands = Hands(), start = hands.middle(letter(from))
+                hands.touches.nextLetters = (0..<26).map { next[Letters.character($0)] ?? 0 }
+                hands.touches.nextSpace = space
+                let point = CGPoint(x: start.x + across * step, y: start.y + down * step)
+                hands.touches.began(1, at: point, time: 0)
+                if hands.touches.layout.layer != .letters || hands.touches.look.pressed.contains(hands.touches.layout.index(of: kind)!) { return step }
+            }
+            return 99
+        }
+        // "have" goes on, "the" is over.
+        let goesOn = line("v", to: .space, down: 1, next: ["v": 0.9], space: 0), isOver = line("v", to: .space, down: 1, next: ["m": 0.5], space: 0.9)
+        #expect(abs(goesOn - 36) < 1.5 && abs(isOver - 19) < 1.5, "\(goesOn) \(isOver)")
+        // Return sends a message, so m keeps the most.
+        #expect(line("m", to: .returnKey, down: 1, next: ["m": 0.04], space: 0.2) > 34)
+        let likely = line("m", to: .delete, across: 1, next: ["m": 0.9], space: 0), never = line("m", to: .delete, across: 1, next: ["u": 1], space: 0)
+        #expect(likely > 30 && likely < 34 && never > 17 && never < 24, "\(likely) \(never)")
+        #expect(line("a", to: .shift, down: 1, next: ["a": 0.04], space: 0) > 29)
+    }
+
+    /// The middle half of a drawn key is that key, whatever is likely.
+    @Test func theMiddleOfAKeyAlwaysTypesThatKey() {
+        for wanted in 0..<27 {
+            for space in [Float(0), 0.98] {
+                let hands = Hands()
+                hands.touches.nextLetters = (0..<26).map { $0 == wanted ? 1 : 0 }
+                hands.touches.nextSpace = space
+                for (index, key) in hands.touches.layout.keys.enumerated() where key.kind != .globe {
+                    let middle = CGRect(x: key.frame.midX - 8, y: key.frame.minY + 21.5 - 10, width: 16, height: 20)
+                    for point in [CGPoint(x: middle.minX, y: middle.minY), CGPoint(x: middle.maxX, y: middle.maxY), CGPoint(x: middle.midX, y: middle.midY)] {
+                        let aim = KeyAim(layout: hands.touches.layout, letters: hands.touches.nextLetters, space: space)
+                        #expect(aim.key(at: point)?.key == index, "\(key.kind) at \(point)")
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func aSpaceCloseToALetterNamesIt() throws {
+        let hands = Hands(), v = hands.middle(letter("v"))
+        hands.touches.nextSpace = 0.9
+        hands.touches.began(1, at: CGPoint(x: v.x, y: v.y + 26), time: 0); hands.up(v)
+        guard case .character(" ", let letters) = try #require(hands.events.last) else { Issue.record("no space"); return }
+        #expect(try #require(letters["v"]) > 0.5)
+        hands.tap(.space)
+        guard case .character(" ", let far) = try #require(hands.events.last) else { return }
+        #expect(far.values.allSatisfy { $0 < 0.02 })
     }
 
     @Test func aSwipeMayPassOverTheBarButNotStartThere() {

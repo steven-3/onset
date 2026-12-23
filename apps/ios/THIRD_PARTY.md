@@ -38,6 +38,8 @@ Built by `scripts/ios-words/build.py`. The file holds words, how common they are
 | SODA, https://huggingface.co/datasets/allenai/soda | how common words and pairs are | CC BY 4.0. Hyunwoo Kim and others, Allen Institute for AI |
 | OpenAssistant Conversations (OASST1), https://huggingface.co/datasets/OpenAssistant/oasst1 | how common words and pairs are | Apache License 2.0. Copyright the OpenAssistant contributors |
 
+`Keyboard/Keys/letters.bin` is made from this file by `scripts/ios-words/letters.py`: how likely each letter is after two others.
+
 Changes: words that need keys other than letters are left out, counts from the sources are mixed, words are marked hidden, and some newer words were added by hand (`scripts/ios-words/modern.txt`).
 
 ## The swipe model, `Keyboard/Keys/swipes.bin`, and `Tests/Keys/human-swipes.bin`
