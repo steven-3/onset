@@ -610,7 +610,10 @@ fn run_audio_pump(
             && last_level_at.is_none_or(|t| now.duration_since(t) >= LEVEL_THROTTLE)
         {
             last_level_at = Some(now);
-            let level = audio.level();
+            let mut level = audio.level();
+            if is_talking(&gate) {
+                level = level.shown_while_talking();
+            }
             let _ = engine_tx.send(EngineMsg::PumpAudioLevel { session, level });
         }
 

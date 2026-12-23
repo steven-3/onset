@@ -1739,6 +1739,37 @@ fn words_spoken_softly_reach_the_recognizer() {
     );
 }
 
+#[test]
+fn the_bar_shows_a_soft_voice_and_not_the_room() {
+    let soft = AudioLevel {
+        rms: 0.002,
+        peak: 0.004,
+    };
+    let shown = |label: &str, sound: Vec<f32>| {
+        let rig = Rig::new(label, "soft");
+        *rig.audio.level.lock().unwrap() = soft;
+        rig.audio.push_chunk(sound);
+        rig.hotkey.emit(HotkeyEventKind::Down, 100);
+        assert!(wait_count(&rig, 1, is_level));
+        let events = rig.observer.events.lock().unwrap();
+        events.iter().find_map(|e| match e {
+            ObservedEvent::Level(level) => Some(level.rms),
+            _ => None,
+        })
+    };
+    let talking = [
+        voice(3_200, 0.003),
+        silence_samples(1_600),
+        voice(1_600, 0.003),
+    ]
+    .concat();
+    assert_eq!(
+        shown("level-soft", talking),
+        Some(soft.shown_while_talking().rms)
+    );
+    assert_eq!(shown("level-room", silence_samples(6_400)), Some(soft.rms));
+}
+
 /// Holds the key through `before`, lets go, and goes on sending `after` in pieces of 10 ms at
 /// speaking pace, `late` after the release. Returns how many samples the recognizer heard, and how long after the release
 /// the microphone closed.

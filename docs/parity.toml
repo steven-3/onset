@@ -301,8 +301,8 @@ ios = { status = "partial", note = "the app applies it when it opens or comes ba
 id = "recording-bar"
 group = "ui"
 title = "Recording bar"
-mac = { status = "done", note = "a dark capsule below the menu bar, the same in light and dark: red dot, waveform, time and mode name. Hands-free adds Cancel and Stop. Holding the shortcut, Cancel shows under the pointer. Trouble leaves by itself after 4 s", checked = "Behavior check (`apps/macos/Checks/Behavior.swift`). Every state drawn with `--render-motion`" }
-windows = { status = "partial", note = "waveform, timer, Stop. No Cancel button. The user approved its look on 2026-12-21", checked = "Rendered on the Mac. Shown and hidden under Wine (step 6c)" }
+mac = { status = "done", note = "a dark capsule below the menu bar, the same in light and dark: red dot, waveform, time and mode name. The waveform moves for a soft voice too. Hands-free adds Cancel and Stop. Holding the shortcut, Cancel shows under the pointer. Trouble leaves by itself after 4 s", checked = "Behavior check (`apps/macos/Checks/Behavior.swift`). Every state drawn with `--render-motion`" }
+windows = { status = "partial", note = "waveform, which moves for a soft voice too, timer, Stop. No Cancel button. The user approved its look on 2026-12-21", checked = "Rendered on the Mac. Shown and hidden under Wine (step 6c)" }
 ios = { status = "partial", note = "a dark capsule with a red dot, the waveform, the time, the mode, Cancel and Stop, in the keyboard's top row. In the app the mode stands above it", checked = "Tests on the Mac: `BarModelTests.swift`, `WaveformTests.swift`, `WaveformDrawingTests.swift` (drawn off the main thread). Looked at in the iOS 26.5 simulator with made-up sound: the real keyboard in both sizes, dark and light, upright and on its side, and a gallery of every state of its bar" }
 
 [[features]]
