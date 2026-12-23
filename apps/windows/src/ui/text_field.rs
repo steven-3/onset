@@ -28,7 +28,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_PASSWORD, GWLP_USERDATA, GWLP_WNDPROC,
     GetClientRect, GetParent, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
     SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SendMessageW, SetWindowLongPtrW, SetWindowPos,
-    SetWindowTextW, WM_APP, WM_CHAR, WM_KEYDOWN, WM_PAINT, WM_SETFONT, WNDPROC, WS_CHILD,
+    SetWindowTextW, WM_APP, WM_CHAR, WM_KEYDOWN, WM_KILLFOCUS, WM_PAINT, WM_PASTE, WM_SETFOCUS,
+    WM_SETFONT, WM_SETTEXT, WM_UNDO, WNDPROC, WS_CHILD,
 };
 use windows_sys::core::w;
 
@@ -282,28 +283,40 @@ unsafe extern "system" fn field_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
         WM_CHAR if matches!(key, 0x01 | 0x09 | 0x0D | 0x1B) => return 0,
         _ => {}
     }
+    // SAFETY: Asks our own control.
+    let is_empty = || unsafe { GetWindowTextLengthW(hwnd) } == 0;
+    let shows_placeholder = !extra.placeholder.is_empty();
+    let changes = shows_placeholder
+        && matches!(
+            msg,
+            WM_SETFOCUS | WM_KILLFOCUS | WM_SETTEXT | WM_CHAR | WM_KEYDOWN | WM_PASTE | WM_UNDO
+        );
+    let was_empty = changes && is_empty();
     // SAFETY: Hands the message to the control's own procedure.
     let result = unsafe { CallWindowProcW(extra.proc, hwnd, msg, w, l) };
-    if msg == WM_PAINT && !extra.placeholder.is_empty() {
+    // The control draws over the placeholder at once here, without a WM_PAINT.
+    if changes && (was_empty || is_empty()) {
+        // SAFETY: Our own control.
+        unsafe { InvalidateRect(hwnd, null(), 1) };
+    }
+    if msg == WM_PAINT && shows_placeholder && is_empty() {
         // SAFETY: Draws over what the control has just painted, while it is empty.
         unsafe {
-            if GetWindowTextLengthW(hwnd) == 0 {
-                let dc = GetDC(hwnd);
-                let before = SelectObject(dc, extra.font);
-                SetBkMode(dc, TRANSPARENT as i32);
-                SetTextColor(dc, extra.muted);
-                let mut place = RECT::default();
-                GetClientRect(hwnd, &mut place);
-                DrawTextW(
-                    dc,
-                    extra.placeholder.as_ptr(),
-                    extra.placeholder.len() as i32,
-                    &mut place,
-                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-                );
-                SelectObject(dc, before);
-                ReleaseDC(hwnd, dc);
-            }
+            let dc = GetDC(hwnd);
+            let before = SelectObject(dc, extra.font);
+            SetBkMode(dc, TRANSPARENT as i32);
+            SetTextColor(dc, extra.muted);
+            let mut place = RECT::default();
+            GetClientRect(hwnd, &mut place);
+            DrawTextW(
+                dc,
+                extra.placeholder.as_ptr(),
+                extra.placeholder.len() as i32,
+                &mut place,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            );
+            SelectObject(dc, before);
+            ReleaseDC(hwnd, dc);
         }
     }
     result

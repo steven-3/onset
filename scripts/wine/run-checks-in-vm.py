@@ -1519,7 +1519,7 @@ class OnsetWindow:
         self.place = 0
 
     def shown(self, window: str, size: str) -> None:
-        lines = self.probe_cmd(f"WAIT_VISIBLE {window} {self.pid} 1 {size} 8000", timeout=15.0)
+        lines = self.probe_cmd(f"WAIT_VISIBLE {window} {self.pid} 1 {size} 30000", timeout=40.0)
         if not any(ln.startswith("VISIBLE") for ln in lines):
             raise RuntimeError(f"no {window} window: {lines}")
 

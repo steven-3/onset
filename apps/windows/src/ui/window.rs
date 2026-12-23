@@ -316,7 +316,11 @@ fn stay_open(
     // SAFETY: The message loop of this thread.
     unsafe {
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            TranslateMessage(&msg);
+            // The window takes keys, not characters. The character of the key that opens a menu
+            // would go to that menu and close it.
+            if msg.hwnd != hwnd || msg.message != WM_KEYDOWN {
+                TranslateMessage(&msg);
+            }
             DispatchMessageW(&msg);
         }
     }
@@ -1666,13 +1670,13 @@ mod tests {
         until("open", || is_up(&window));
         assert!(window.0.send(Mail::Fault));
         until("closed", || !window.is_open());
-        let mut events = VecDeque::new();
-        until("told", || !mailbox.is_empty());
-        mailbox.drain_into(&mut events);
-        let told = events.iter().any(
-            |it| matches!(&it.event, AppEvent::ActionError(why) if why.as_str() == WINDOW_BROKE),
-        );
-        assert!(told);
+        until("told", || {
+            let mut events = VecDeque::new();
+            mailbox.drain_into(&mut events);
+            events.iter().any(|it| {
+                matches!(&it.event, AppEvent::ActionError(why) if why.as_str() == WINDOW_BROKE)
+            })
+        });
 
         let (window, _) = open();
         until("open again", || is_up(&window));

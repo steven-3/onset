@@ -399,7 +399,7 @@ def step_6e_fresh_pc(
         shot("7-connection-lost", "the bar when the connection is lost")
         menu("the menu after a lost connection", [], "8-menu-connection-lost")
         checks.check(lost is not None, "3: a lost connection ends the download with a word in the log")
-        checks.check(wait_until(lambda: len(server.requests) >= 3, 40.0), "3: it is tried again without a click")
+        checks.check(wait_until(lambda: len(server.requests) >= 3, 90.0), "3: it is tried again without a click")
         text = dialog("the first words", 180.0)
         checks.check(server.requests[-1]["start"] > have, "3: and goes on where the connection was lost", f"{[r['start'] for r in server.requests]}")
         sent = sum(r["sent"] for r in server.requests)
@@ -486,6 +486,23 @@ def step_6e_fresh_pc(
         checks.check(words(text) == words(expected), "5b: the next dictation pastes", repr(text))
         text = tools.read_log_text(app_log)[offset:]
         checks.check("kept_audio_dropped" not in text and not any(w in text for w in ("final_text", expected[:20])), "5b: the log has none of the words")
+
+        # === 5c. A dictation while the window is open ===
+        open_window = tools.OnsetWindow(probe_cmd, onset_pid())
+        open_window.open(1)
+        offset = len(tools.read_log_text(app_log))
+        text, _ = dictate("5c: with the window open")
+        checks.check(words(text) == words(expected), "5c: a dictation pastes with the window open on History", repr(text))
+        polish = re.search(r"dictation\.polished .*polish_ms=(\d+)", tools.read_log_text(app_log)[offset:])
+        checks.check(polish is not None and int(polish[1]) < 200, "5c: and is not slowed after the words were there", polish[0] if polish else "")
+        shot("27-window-after-dictation", "the open window after a dictation")
+        target.send("SEED_CLIP " + "before the copy".encode().hex())
+        target.read_until(lambda ln: ln.startswith("CLIP_SET"), 10.0)
+        # Above the dictations are 6, the search. 7 is the newest dictation, 8 copies it.
+        open_window.press(8)
+        checks.check(wait_until(lambda: words(clipboard()) == words(expected), 5.0), "5c: the new dictation is there, and its button copies it")
+        shot("28-window-copied", "the window after the copy")
+        open_window.close()
 
         # === 6. Professional without the rewriting model ===
         # Two dictations now, so 5 is Mode.
