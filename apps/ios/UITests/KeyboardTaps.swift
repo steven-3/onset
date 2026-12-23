@@ -182,6 +182,29 @@ nonisolated final class KeyboardTaps: XCTestCase {
         look("compact")
     }
 
+    /// The bar is dragged down from a suggestion or from the mode. That is no tap on them.
+    @MainActor func testDraggingTheBarChoosesNothing() throws {
+        let field = openField()
+        for letter in "see" { key(String(letter)).tap() }
+        let typed = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '“'")).firstMatch
+        let small = key("Letters, full keyboard")
+        for (start, speed) in [(typed, 60), (typed, 900), (app.buttons["mode"].firstMatch, 60)] as [(XCUIElement, CGFloat)] {
+            XCTAssert(start.waitForExistence(timeout: 5))
+            let from = start.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+            from.press(forDuration: 0.02, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 50)), withVelocity: .init(speed), thenHoldForDuration: 0)
+            XCTAssert(small.waitForExistence(timeout: 5), "the keyboard did not get small")
+            XCTAssertEqual(text(of: field), "See")
+            XCTAssert(!app.buttons["Prompt"].exists, "the modes opened")
+            small.tap()
+            // The words come back with the next letter.
+            key("Delete").tap(); key("e").tap()
+        }
+        XCTAssert(typed.waitForExistence(timeout: 5))
+        typed.tap()
+        let chosen = NSPredicate { [self] _, _ in text(of: field) == "See " }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: chosen, object: nil)], timeout: 3), .completed)
+    }
+
     /// Goes with `KeyFeel`.
     @MainActor func testTheFeelsAreInSettings() throws {
         app.launchArguments = ["-stage", "settings"]

@@ -62,7 +62,7 @@ The keys stand where Apple’s stand, to a third of a point, upright and lying d
 - The bar’s sides line up with the outer keys. In Full it stands 19 above the first row, because the popover of that row has to fit into our view: 65.67 and the 3 below it.
 - `ABC` in Compact is as wide as return. The five punctuation keys share the place of z to m.
 - **Letters:** SF Compact, as on Apple’s keyboard. Lower case 25, between light and regular, capitals and digits 23 regular, on a baseline 28 below the top of the key. Lying down 22 and 20. A few marks have a size and a place of their own (`KeyFace`). iOS has no public name for the font: `KeyFont` is the one place that asks for it, and draws SF Pro when iOS has none.
-- **Symbols:** 19 regular, 18 lying down. Delete is filled while it is held. The space bar is blank. Keys do not scale with Dynamic Type.
+- **Symbols:** 19 regular, 18 lying down. Delete is filled while it is held. The space bar is blank. The laughing face of the emoji key is a drawing of ours (`KeyFace`), an outline in light and filled in dark, because SF Symbols has none like Apple’s. Keys do not scale with Dynamic Type.
 - **Fills:** `key`, radius 8, no shadow. A held key gets darker in light and brighter in dark (`key_pressed`), a letter below its popover pale (`letter_pressed`).
 - **Popover:** a rounded rectangle that floats free, 3 above the key, 24 wider than it and 65.67 high (lying down 64.33), radius 13.5, `key_popover`, a wide soft shadow. The letter is 38 (37), and stays on the key too. It is there at once and stays 50 ms after the finger. At the edges it moves inwards. Lying down the first row has 48 above it, so its popovers are 45 high and their letters smaller.
 - **Held letter:** the accents in Apple’s order, with the key’s own letter where it stands there. Cells as wide as a key and 4 more, 47.67 high, 10 around them, radius 20. The chosen cell is `accent_chosen`, radius 10. “a” has two rows: the finger goes up for the second. They move closer where our view ends.
@@ -77,7 +77,7 @@ The keys stand where Apple’s stand, to a third of a point, upright and lying d
 | `123` in Compact | Full height, numbers layer. Its third row is Compact's punctuation row in the same place |
 | The Compact button in the bar (`rectangle.compress.vertical`, label "Compact keyboard"), see section 4 | Compact |
 | Hold the emoji key 500 ms | The system's list of keyboards. No change of size |
-| Drag the bar up or down, not starting on Dictate | Follows the finger, settles after 40 pt or a flick over 300 pt/s |
+| Drag the bar up or down, not starting on Dictate | Follows the finger, settles after 40 pt or a flick over 300 pt/s. A suggestion or the mode under that finger is not tapped |
 
 Remember the last size in the extension's own `UserDefaults`; it works without Full Access. First launch opens Compact.
 

@@ -143,7 +143,8 @@ struct BarBody: View {
         ZStack(alignment: .leading) {
             Color.clear.contentShape(Rectangle()).onTapGesture { model.handle(.toggled) }
                 .accessibilityHidden(true)
-            content
+            // Under a finger that has pulled the bar to another size a button is no longer meant.
+            content.disabled(isPullSpent)
         }
         .overlay(alignment: .trailing) {
             if face.hasDictate && !(face == .rest && emoji == .search) || face.isOpen {
@@ -194,8 +195,9 @@ struct BarBody: View {
                 isPullSpent = onPull(-value.translation.height, 0)
             }
             .onEnded { value in
-                if !isPullSpent, isVertical(value) { _ = onPull(-value.translation.height, -value.velocity.height) }
-                isPullSpent = false
+                if !isPullSpent, isVertical(value) { isPullSpent = onPull(-value.translation.height, -value.velocity.height) }
+                // The button below the finger hears of the lift after this.
+                DispatchQueue.main.async { isPullSpent = false }
             }
     }
     /// A finger that began on Dictate holds or cancels.
