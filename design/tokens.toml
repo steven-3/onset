@@ -197,6 +197,9 @@ progress = 5.0
 key          = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 0.80, dark_alpha = 0.164 } # (measure)
 key_pressed  = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 1.00, dark_alpha = 0.34 }
 rest_control = { light = 0x000000, dark = 0xFFFFFF, light_alpha = 0.07, dark_alpha = 0.13 }  # plain buttons in a resting bar
+# Behind the white symbol of a swipe action.
+swipe_delete = { light = 0xB3261E, dark = 0xB3261E, light_alpha = 1.00, dark_alpha = 1.00 }
+swipe_copy   = { light = 0x62666E, dark = 0x62666E, light_alpha = 1.00, dark_alpha = 1.00 }
 
 [ios]
 key_width = 32.8        # at 402 wide; formula in section 3

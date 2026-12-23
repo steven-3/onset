@@ -38,6 +38,19 @@ extension View {
     }
 }
 
+extension View {
+    /// The words that scroll away fade out before they reach what stands above them.
+    func fadesAtTop() -> some View {
+        mask {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, Palette.canvas], startPoint: .top, endPoint: .bottom)
+                    .frame(height: Tokens.Space.section)
+                Palette.canvas
+            }
+        }
+    }
+}
+
 /// Draws the text with its last characters fading in, and the caret after them. At rest `shown` is
 /// `length` and every glyph is solid, whatever number of glyphs the script needs for a character.
 private struct WordsRenderer: TextRenderer {

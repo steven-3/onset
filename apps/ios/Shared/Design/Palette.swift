@@ -60,6 +60,9 @@ enum Palette {
     static let warning = Tokens.Colors.warning.color
     static let danger = Tokens.Colors.danger.color
 
+    static let swipeDelete = Tokens.Colors.swipeDelete.color
+    static let swipeCopy = Tokens.Colors.swipeCopy.color
+
     // The recording bar, the same in light and dark.
     static let barSurface = Tokens.Colors.barSurface.color
     static let barEdge = Tokens.Colors.barEdge.color

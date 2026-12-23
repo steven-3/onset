@@ -59,14 +59,14 @@ struct VocabularyScreen: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint("Edits the word")
-        .swipeActions(edge: .trailing) { deleteButton(term) }
+        .swipeActions(edge: .trailing) { SwipeDelete { delete(term) } }
         .contextMenu {
             Button("Edit", systemImage: "pencil") { model.editWord(term) }
-            deleteButton(term)
+            Button(said.delete, systemImage: "trash", role: .destructive) { delete(term) }
         }
     }
 
-    private func deleteButton(_ term: Term) -> some View {
-        Button(said.delete, systemImage: "trash", role: .destructive) { withAnimation { model.delete(term) } }
+    private func delete(_ term: Term) {
+        withAnimation { model.delete(term) }
     }
 }

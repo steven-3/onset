@@ -19,13 +19,13 @@ private struct ToastBar: ViewModifier {
     }
 
     private func bar(_ toast: Toast) -> some View {
-        let (title, symbol, button) = switch toast.kind {
-        case .cancelled: (said.cancelled, "xmark", "Restore")
-        case .dictationDeleted: ("Dictation deleted", "trash", "Undo")
-        case .wordDeleted: ("Word deleted", "trash", "Undo")
+        let (title, button) = switch toast.kind {
+        case .cancelled: (said.cancelled, "Restore")
+        case .dictationDeleted: ("Dictation deleted", "Undo")
+        case .wordDeleted: ("Word deleted", "Undo")
         }
         return HStack(spacing: Tokens.Space.gap) {
-            Label(title, systemImage: symbol)
+            Text(title)
                 .font(.button)
                 .foregroundStyle(Palette.text)
             Spacer(minLength: 0)

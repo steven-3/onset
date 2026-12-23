@@ -64,6 +64,15 @@ struct ReadyLabel: View {
     }
 }
 
+/// Delete behind a row that is swiped. The tint of the app would hide its symbol.
+struct SwipeDelete: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(said.delete, systemImage: "trash", role: .destructive, action: action).tint(Palette.swipeDelete)
+    }
+}
+
 /// The help under a group.
 struct Footnote: View {
     let text: String

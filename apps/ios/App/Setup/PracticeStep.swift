@@ -17,7 +17,7 @@ struct PracticeStep: View {
                     title: hasSpoken ? "That’s it." : "Try it",
                     message: hasSpoken ? "Now the rest, if you like." : "Tap Dictate and say something.")
 
-                TextField("Your words appear here", text: $text, axis: .vertical)
+                TextField("Your words", text: $text, axis: .vertical)
                     .font(.words)
                     .foregroundStyle(Palette.text)
                     .lineLimit(2...5)

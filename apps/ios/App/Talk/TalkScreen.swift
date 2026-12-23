@@ -30,8 +30,8 @@ struct TalkScreen: View {
 
     var body: some View {
         words
-            .safeAreaBar(edge: .bottom, spacing: Tokens.Space.section) { bottom }
-            .safeAreaBar(edge: .top) { top }
+            .safeAreaInset(edge: .bottom, spacing: Tokens.Space.section) { bottom }
+            .safeAreaInset(edge: .top, spacing: 0) { top }
             .ignoresSafeArea(.container, edges: .bottom)
             .background { Palette.canvas.ignoresSafeArea() }
             .modifier(TalkFeel(talk: talk))
@@ -55,12 +55,13 @@ struct TalkScreen: View {
             }
             .transition(.opacity)
             .frame(maxWidth: Tokens.Size.readableWidth)
-            .padding(.horizontal, Tokens.Space.section)
+            .padding([.horizontal, .top], Tokens.Space.section)
             .frame(maxWidth: .infinity)
         }
         .defaultScrollAnchor(.bottom)
         .scrollBounceBehavior(.basedOnSize)
         .scrollIndicators(.hidden)
+        .fadesAtTop()
         .offset(y: isGrown || reduceMotion ? 0 : Tokens.Space.section)
         .animation(Moves.change, value: talk.outcome?.shown)
     }

@@ -19,12 +19,14 @@ struct HandoffView: View {
             TalkWords(words: words, isListening: listener.isActive)
                 .accessibilityHidden(words.text.isEmpty)
                 .handoffMargins()
+                .padding(.top, Tokens.Space.section)
         }
         .defaultScrollAnchor(.bottom)
         .scrollIndicators(.hidden)
+        .fadesAtTop()
         .scrollBounceBehavior(.basedOnSize)
-        .safeAreaBar(edge: .top) { header.handoffMargins() }
-        .safeAreaBar(edge: .bottom, spacing: Tokens.Space.section) { bottom }
+        .safeAreaInset(edge: .top, spacing: 0) { header.handoffMargins() }
+        .safeAreaInset(edge: .bottom, spacing: Tokens.Space.section) { bottom }
         .overlay(alignment: .topTrailing) { if !listener.isActive { closeButton } }
         .background(Palette.canvas.ignoresSafeArea())
         .animation(Moves.change(reduceMotion), value: scene)
