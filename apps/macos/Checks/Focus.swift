@@ -42,9 +42,10 @@ final class FocusProbe: NSObject, NSApplicationDelegate {
                 panel.close()
                 try await checkReturn()
                 try await checkCrashAndQuit()
-                try await checkRepeatedCrash()
                 try await checkLogin()
                 try await checkQuietRestart()
+                // It leaves the focus with whatever comes after Onset, so nothing follows it.
+                try await checkRepeatedCrash()
                 NSApp.terminate(nil)
             } catch {
                 print("FAIL", error)
