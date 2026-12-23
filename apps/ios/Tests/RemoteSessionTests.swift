@@ -133,7 +133,8 @@ struct RemoteSessionTests {
         world.killApp()
 
         world.launchApp()
-        await until("kept") { world.history.all().first?.heard == "remember this" }
+        #expect(world.history.all().map(\.heard) == ["remember this"], "at once, as spoken")
+        await until("cleaned") { world.history.all().first?.text == "casual:remember this" }
         #expect(world.history.all().map(\.delivered) == [false])
         let next = world.keyboard()
         let results = collect(next)

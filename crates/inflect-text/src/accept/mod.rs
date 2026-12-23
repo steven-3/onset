@@ -1,5 +1,5 @@
 use crate::common_words::is_common_english_word;
-use crate::fillers::drops_a_named_word;
+use crate::fillers::{drops_a_hesitation_word, drops_a_named_word};
 use crate::smart::Formatting;
 use inflect_core::ModeKind;
 
@@ -109,6 +109,11 @@ pub fn check_model_output(
 
     if raw_trim.is_empty() || cand.is_empty() {
         return AcceptanceDecision::Reject(RejectReason::Empty);
+    }
+
+    // They are words in other languages, and the checks below let an edit drop them.
+    if formatting == Formatting::Foreign && drops_a_hesitation_word(raw_trim, cand) {
+        return AcceptanceDecision::Reject(RejectReason::DroppedContent);
     }
 
     if matches!(mode, ModeKind::Prompt) {

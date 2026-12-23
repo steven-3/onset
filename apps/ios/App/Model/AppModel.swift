@@ -193,7 +193,7 @@ final class AppModel {
         switch Destination(url) {
         case .microphone: openSetup(at: .microphone)
         case .language: openSetup(at: .speech)
-        case .dictation, .settings, nil: break
+        case .dictation, .privateDictation, .settings, nil: break
         }
     }
 

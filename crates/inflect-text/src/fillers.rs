@@ -523,6 +523,18 @@ pub(crate) fn is_mention_word(word: &str) -> bool {
     MENTION_NOUNS.contains(&word) || MENTION_VERBS.contains(&word)
 }
 
+/// `wrote` has fewer words than `said` that are hesitation sounds in English ("um", "er").
+pub(crate) fn drops_a_hesitation_word(said: &str, wrote: &str) -> bool {
+    let count = |text: &str| {
+        let (tokens, arena) = tokenize(text);
+        tokens
+            .iter()
+            .filter(|tok| is_hesitation_word(tok.lower_str(&arena)))
+            .count()
+    };
+    count(wrote) < count(said)
+}
+
 /// `wrote`, an edit of `said`, leaves out a word the dictation talks about: a hesitation sound
 /// the rules keep because the speaker names it, or the filler of "the word like" and "don't say
 /// you know", which an edit may cut anywhere else.

@@ -28,6 +28,10 @@ final class Take {
     var ending: Ending?
     var wasHeld = false
     var wasInterrupted = false
+    /// The words that our text in the field, or in the message that was sent, stands for.
+    var wordsInField = ""
+    /// The keyboard that shows it. Another one than began it, when iOS made a new keyboard meanwhile.
+    weak var bar: BarModel?
     /// The final text went where the ending says.
     var isPlaced = false
     /// The field has shown our words. Empty after that, somebody took them out.
@@ -96,6 +100,12 @@ final class Take {
         let (ours, shown) = (Self.plain(live.typed), Self.plain(field.textBeforeCursor ?? ""))
         guard field.fieldID == fieldID, !ours.isEmpty, !shown.isEmpty else { return false }
         return shown.hasSuffix(ours) || ours.hasSuffix(shown)
+    }
+
+    /// Whether no word came after the text that is in the field. Capitals and marks are no words.
+    var isAllInField: Bool {
+        func letters(_ text: String) -> String { text.lowercased().filter { $0.isLetter || $0.isNumber } }
+        return !live.isCut && letters(wordsInField) == letters(heard ?? words)
     }
 
     func look(at field: any HostField) {

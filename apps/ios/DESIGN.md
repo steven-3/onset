@@ -123,8 +123,8 @@ Rules:
 - Starting from `inserted` or `undoable` closes the earlier Undo. Only the newest dictation can be undone.
 - Shift, `123`, `ABC`, the Compact key and the mode button are not typing keys. They never end a dictation. The size can change while listening.
 - A key pressed during a dictation inserts at once. The words stay as spoken. The cleaned text goes to History.
-- If the host field is emptied while our words are in it, treat it as sent: stop, save, insert nothing.
-- The keyboard being hidden or the app switching ends the recording, saves to History, and removes nothing. If the same document returns, show `notice(wordsSafe)`. In any other field the words are under Insert last, also with History off.
+- If the host field is emptied while our words are in it, treat it as sent: stop, save, insert nothing. If words come after that, Insert last has the whole text, also with History off.
+- The keyboard being hidden or the app switching ends the recording, saves to History, and removes nothing. If the same document returns, show `notice(wordsSafe)`. In any other field the words are under Insert last, also with History off. Words that come after Insert was tapped go into the same field, and under Insert last once a key was pressed.
 - iOS may end the keyboard at any moment. The words are saved while the user talks, two seconds behind at most: in History, or with History off in a file (`Drafts`) that goes when they are in the field, or after a minute.
 - If the page or process stops answering for 1 s, close the microphone, finish with the words we have.
 - The text is rewritten once, by whoever listened. The keyboard inserts what the app wrote, and rewrites the words itself only when the mode was changed meanwhile or the app ended before it wrote.
@@ -165,7 +165,7 @@ One layout: icon in `bar_warning` (`bar_muted` for `wordsSafe`), title 15 medium
 
 An interruption (call, Siri, alarm, route change) is not a notice: finish with the words so far, then show `inserted` with "Interrupted" and `phone.down` in place of "Text inserted". Without words, use `nothingHeard`.
 
-Secure fields: iOS shows its own keyboard. Not for a password that is shown, a one-time code or a card number. What is said there is not saved, not offered in another field, and heard by the keyboard itself, never by the app. Phone pads: iOS may do the same.
+Secure fields: iOS shows its own keyboard. Not for a password that is shown, a one-time code or a card number. What is said there is not saved, not offered in another field, and heard by the keyboard itself. When it cannot listen, its button opens Onset with the mark `private`: the app keeps the words for the keyboard alone, a minute at most, says so under "Your words are ready.", and hides them when it leaves the screen. Phone pads: iOS may do the same.
 
 **Order when Dictate is touched:** live app session, then in-place capture, then `cannotRecord`. Load the capture page when the keyboard appears; open the microphone only on touch.
 
@@ -253,7 +253,7 @@ Start: Action Button, Control Center control or Shortcut, through one `AudioReco
 - **Collapsed:** logo 16 leading, timer trailing (`Text(timerInterval:)`, `button`, tabular digits). About 30 and 44 pt beside the camera, so time and status icons stay clear. Minimal: the logo. Finishing: `ProgressView`. No waveform: updates are too slow to be true.
 - **Expanded and Lock Screen:** `bar_surface` on the Lock Screen, the colours of the recording bar on both. Logo, "Listening…", red dot, timer; last two lines of words 17 medium; Cancel 112 x 44, Stop 44 high in `bar_text`. iOS cuts the open Island at 160 high, so while it runs the title stays beside the camera. Update the words once a second at most.
 - Done: check in `bar_success`, "Copied to clipboard", "Hold the text field, then tap Paste." for 4 s. If the background copy fails: "Tap to copy", which opens the result.
-- iOS ended the app while the user talked: "Onset stopped", "Tap to see your words in Onset." The words are in History. With History off the app opens on them, under "Onset stopped", with Copy and Done. Nothing is copied by itself. Copy or Done forgets them.
+- iOS ended the app while the user talked: "Onset stopped", "Tap to see your words in Onset." The words are in History. With History off the app opens on them, under "Onset stopped", with Copy and Done. Nothing is copied by itself. Copy or Done forgets them. Words that waited for the keyboard when the next dictation began are there too, with History off.
 
 ## 11. Glass
 

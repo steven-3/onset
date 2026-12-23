@@ -2,8 +2,9 @@ import Foundation
 
 /// The addresses that open Onset at the right place.
 enum OutsideLink: Equatable {
-    /// From the keyboard: listen at once, and hand the words back to it.
-    case listen(mode: String?)
+    /// From the keyboard: listen at once, and hand the words back to it. `isPrivate`: they are for a
+    /// password, a one-time code or a card number.
+    case listen(mode: String?, isPrivate: Bool = false)
     /// From the Live Activity: show the dictation that runs.
     case show
     /// From the Live Activity: copy what iOS refused to copy in the background.
@@ -15,7 +16,10 @@ enum OutsideLink: Equatable {
         guard url.scheme?.lowercased() == Self.scheme else { return nil }
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
         switch url.host()?.lowercased() {
-        case "listen": self = .listen(mode: items?.first { $0.name == "mode" }?.value.flatMap { $0.isEmpty ? nil : $0 })
+        case "listen":
+            self = .listen(
+                mode: items?.first { $0.name == "mode" }?.value.flatMap { $0.isEmpty ? nil : $0 },
+                isPrivate: items?.contains { $0.name == "private" } == true)
         case "show": self = .show
         case "copy": self = .copy
         default: return nil
@@ -26,9 +30,11 @@ enum OutsideLink: Equatable {
         var parts = URLComponents()
         parts.scheme = Self.scheme
         switch self {
-        case .listen(let mode):
+        case .listen(let mode, let isPrivate):
             parts.host = "listen"
-            if let mode { parts.queryItems = [URLQueryItem(name: "mode", value: mode)] }
+            let items = [mode.map { URLQueryItem(name: "mode", value: $0) }, isPrivate ? URLQueryItem(name: "private", value: "1") : nil]
+                .compactMap { $0 }
+            if !items.isEmpty { parts.queryItems = items }
         case .show: parts.host = "show"
         case .copy: parts.host = "copy"
         }

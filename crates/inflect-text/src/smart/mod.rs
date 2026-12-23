@@ -16,9 +16,12 @@ use cues::{Cues, cues};
 pub(crate) use english::{is_foreign_word, is_spoken_english_word, looks_english};
 use std::borrow::Cow;
 
-/// Whether the rules format what the speaker dictated, or only clean it up.
+/// How much the rules do with what the speaker dictated.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Formatting {
+    /// The vocabulary, and the mode's spacing, sentence capitals and end mark. For a dictation in
+    /// another language than English, where "um" and "er" are words.
+    Foreign,
     /// Filler removal, vocabulary and the mode's spacing, capitals and punctuation.
     Plain,
     /// Plain, plus lists, numbers, formatting commands and spelled-out words.
@@ -27,14 +30,16 @@ pub enum Formatting {
 }
 
 impl Formatting {
-    /// The formatting for a dictation in `language`, a tag such as `en-US`. The rules read English
-    /// cues, so another language gets plain formatting. No language means nobody said.
+    /// The formatting for a dictation in `language`, a tag such as `en-US`. No language means
+    /// nobody said, and then the rules guess from the words.
     pub fn for_language(smart_formatting: bool, language: Option<&str>) -> Self {
         let english = language.is_none_or(|lang| {
             lang.get(..2)
                 .is_some_and(|code| code.eq_ignore_ascii_case("en"))
         });
-        if smart_formatting && english {
+        if !english {
+            Self::Foreign
+        } else if smart_formatting {
             Self::Smart
         } else {
             Self::Plain
@@ -57,10 +62,10 @@ const SHAPERS: &[Rule] = &[
 /// The formatting a dictation gets. The rules read English cues, so a dictation that does not
 /// read as English gets plain formatting. Decided once, on the transcript.
 pub(crate) fn for_text(text: &str, formatting: Formatting) -> Formatting {
-    if formatting == Formatting::Smart && english::looks_english(text) {
-        Formatting::Smart
-    } else {
+    if formatting == Formatting::Smart && !english::looks_english(text) {
         Formatting::Plain
+    } else {
+        formatting
     }
 }
 
@@ -107,7 +112,7 @@ pub(crate) fn respell<'a>(
     fired: &mut Vec<&'static str>,
 ) -> Respelled<'a> {
     let mut spelled = Vec::new();
-    if formatting == Formatting::Plain {
+    if formatting != Formatting::Smart {
         return Respelled {
             text: Cow::Borrowed(text),
             spelled,
@@ -165,7 +170,7 @@ fn run<'a>(
     rules: &[Rule],
     fired: &mut Vec<&'static str>,
 ) -> Cow<'a, str> {
-    if formatting == Formatting::Plain {
+    if formatting != Formatting::Smart {
         return Cow::Borrowed(text);
     }
     // The rules make no cue word another rule reads, so the cues of the input hold for all.
