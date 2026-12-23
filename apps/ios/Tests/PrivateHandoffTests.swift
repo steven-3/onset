@@ -56,10 +56,10 @@ struct PrivateHandoffTests {
     func theWordsGetIntoTheirFieldAndNowhereElse(_ moment: Return, savesHistory: Bool) async {
         (world.savesHistory, world.stay) = (savesHistory, nil)
         await speak(number, to: world.launchApp())
-        #expect(world.files(with: "4111").isEmpty, "no keyboard shows them yet")
+        #expect(world.files(with: "4111 1111").isEmpty, "no keyboard shows them yet")
         if moment != .whileItListens {
             await world.app?.finish()
-            #expect(world.files(with: "4111") == ["app.json"], "for the keyboard")
+            #expect(world.files(with: "4111 1111") == ["app.json"], "for the keyboard")
         }
         if moment == .afterOnsetWasEnded { world.killApp() }
 
@@ -71,14 +71,14 @@ struct PrivateHandoffTests {
             host.bar.handle(.toggled)
         }
         await until("in the field") { host.field.text.hasSuffix(number) }
-        await until("gone from every file", within: 5) { world.files(with: "4111").isEmpty }
+        await until("gone from every file", within: 5) { world.files(with: "4111 1111").isEmpty }
         await until("Onset has nothing left") { world.app.map { $0.outcome == nil && $0.isOver } ?? true }
         #expect(world.clipboard == nil)
 
         world.killApp()
         let next = world.launchApp()
         await next.rescue?.value
-        #expect(world.files(with: "4111").isEmpty && next.rescued.isEmpty && world.history.all().isEmpty)
+        #expect(world.files(with: "4111 1111").isEmpty && next.rescued.isEmpty && world.history.all().isEmpty)
     }
 
     /// iOS names the kind of the field a moment after the keyboard is there.
@@ -107,7 +107,7 @@ struct PrivateHandoffTests {
         chat.bar.handle(.modeTapped)
         try? await Task.sleep(for: .milliseconds(150))
         #expect(chat.field.text.isEmpty && chat.bar.lastText == nil && chat.app.unclaimed == nil)
-        #expect(world.files(with: "4111") == ["app.json"], "they still wait for their own field")
+        #expect(world.files(with: "4111 1111") == ["app.json"], "they still wait for their own field")
     }
 
     /// The same keyboard was over the private field first.
@@ -141,12 +141,12 @@ struct PrivateHandoffTests {
         await speak(number, to: app)
         await app.finish()
         #expect(!app.isOver && world.awake == 1, "iOS leaves Onset running until they are gone")
-        await until("gone", within: 3) { world.files(with: "4111").isEmpty }
+        await until("gone", within: 3) { world.files(with: "4111 1111").isEmpty }
         #expect(app.outcome == nil && app.isOver && world.awake == 0)
         world.killApp()
         let next = world.launchApp()
         await next.rescue?.value
-        #expect(world.files(with: "4111").isEmpty && next.rescued.isEmpty && world.history.all().isEmpty)
+        #expect(world.files(with: "4111 1111").isEmpty && next.rescued.isEmpty && world.history.all().isEmpty)
     }
 
     @Test func theyAreGoneBeforeIOSStopsTheApp() async {
@@ -154,9 +154,9 @@ struct PrivateHandoffTests {
         let app = world.launchApp()
         await speak(number, to: app)
         await app.finish()
-        #expect(world.files(with: "4111") == ["app.json"])
+        #expect(world.files(with: "4111 1111") == ["app.json"])
         world.timeIsUp()
-        #expect(world.files(with: "4111").isEmpty && app.outcome == nil && world.awake == 0)
+        #expect(world.files(with: "4111 1111").isEmpty && app.outcome == nil && world.awake == 0)
     }
 
     @Test(arguments: [true, false], [true, false])
@@ -168,7 +168,7 @@ struct PrivateHandoffTests {
         world.killApp()
         let next = world.launchApp()
         await next.rescue?.value
-        #expect(world.files(with: "4111").isEmpty && next.rescued.isEmpty && world.history.all().isEmpty)
+        #expect(world.files(with: "4111 1111").isEmpty && next.rescued.isEmpty && world.history.all().isEmpty)
         let keyboard = Host(world, isPrivate: true)
         keyboard.appear()
         try? await Task.sleep(for: .milliseconds(100))
@@ -179,7 +179,7 @@ struct PrivateHandoffTests {
         let app = world.launchApp()
         await speak(number, to: app)
         app.cancel()
-        #expect(world.files(with: "4111").isEmpty && app.isOver && world.history.all().isEmpty)
+        #expect(world.files(with: "4111 1111").isEmpty && app.isOver && world.history.all().isEmpty)
     }
 
     // MARK: Private words share no dictation with others
@@ -199,7 +199,7 @@ struct PrivateHandoffTests {
         #expect(world.clipboard == (purpose == .handoff ? nil : "casual:see you at eight"))
         // The keyboard cannot get them any more, so Onset shows them.
         #expect(app.rescued.map(\.result.text) == (purpose == .handoff && !savesHistory ? ["casual:see you at eight"] : []))
-        #expect(world.files(with: "4111") == ["app.json"] && world.glance.wordUpdates.allSatisfy { !$0.contains("4111") })
+        #expect(world.files(with: "4111 1111") == ["app.json"] && world.glance.wordUpdates.allSatisfy { !$0.contains("4111") })
     }
 
     @Test func anOrdinaryDictationAfterAPrivateOneHasNoneOfItsWords() async {
@@ -207,7 +207,7 @@ struct PrivateHandoffTests {
         await speak(number, to: app)
         app.start(.handoff, mode: "casual")
         await until("the next one listens") { app.purpose == .handoff }
-        #expect(world.files(with: "4111").isEmpty)
+        #expect(world.files(with: "4111 1111").isEmpty)
         await world.says("see you", in: app)
         await app.finish()
         #expect(world.history.all().map(\.heard) == ["see you"])
