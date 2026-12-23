@@ -8,6 +8,7 @@
 pub const INPUT_MARKER: usize = 0x4F4E_5354;
 
 pub mod clipboard_logic;
+pub mod cursor_logic;
 pub mod front_app_logic;
 pub mod hotkey_logic;
 pub mod input_logic;
@@ -17,6 +18,8 @@ pub mod secrets_logic;
 
 #[cfg(target_os = "windows")]
 pub mod clipboard;
+#[cfg(target_os = "windows")]
+pub mod cursor;
 #[cfg(target_os = "windows")]
 pub mod front_app;
 #[cfg(target_os = "windows")]
@@ -29,7 +32,7 @@ pub mod permissions;
 pub mod secrets;
 
 #[cfg(target_os = "windows")]
-pub use front_app::front_app_current;
+pub use front_app::{front_app_current, front_app_current_and_char_before_cursor};
 #[cfg(target_os = "windows")]
 pub use hotkey::{WindowsHotkeyListener, active_layout_has_altgr};
 pub use hotkey_logic::WindowsHotkeyHealth;
