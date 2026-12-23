@@ -214,8 +214,17 @@ id = "vocab-fix-word"
 group = "dictation"
 title = "Vocabulary and \"Fix a word\""
 mac = { status = "done", note = "", checked = "Live and walkthrough checks (word editor) and the live dictation check. \"Fix a word\": unchecked" }
-windows = { status = "partial", note = "`inflect vocab` works. \"Fix a word\" in the window's History teaches a spelling. The Vocabulary page of the window lists, finds, adds, edits and deletes words with the ways each is heard. No import, no correction prompt", checked = "Wine step 2. \"Fix a word\": page tests and by hand under Wine on 2026-12-23: the spelling is in `vocab.json`. Vocabulary page: page tests, tests of each change against the engine (`ui/edit.rs`), pictures of the page, and Wine step 6c adds a word with the keyboard and reads it back from `vocab.json`. The Wine steps were changed for the new pages and have not run since" }
+windows = { status = "partial", note = "`inflect vocab` works. \"Fix a word\" in the window's History teaches a spelling. The Vocabulary page of the window lists, finds, adds, edits and deletes words with the ways each is heard. No import", checked = "Wine step 2. \"Fix a word\": page tests and by hand under Wine on 2026-12-23: the spelling is in `vocab.json`. Vocabulary page: page tests, tests of each change against the engine (`ui/edit.rs`), pictures of the page, and Wine step 6c adds a word with the keyboard and reads it back from `vocab.json`. The Wine steps were changed for the new pages and have not run since" }
 ios = { status = "partial", note = "words are taught in Vocabulary or with Fix a word in History, and the shared rules apply them in the app and the keyboard", checked = "Rust tests (`inflect-mobile`) and tests on the Mac (`AppTests`)" }
+
+[[features]]
+id = "learn-from-edits"
+group = "dictation"
+title = "Learn a name's spelling when it is corrected right after a dictation"
+settings = ["learn_from_edits"]
+mac = { status = "done", note = ", on by default. The bar says \"Learned Kaitlyn\" with Undo. Looks at the field for up to a minute through Accessibility, only around the dictated words. Off while dictations are not saved. A name that is an ordinary word too (\"Mark\") is replaced only where the text shows a name. In other languages than English it learns only names inside a sentence", checked = "Rule tests with invented edits (`inflect-text/tests/noticed_corrections.rs`), engine tests with a faked field (`engine_runtime.rs`), real AppKit fields (`inflect-platform/tests/macos_pasted_field.rs`), by hand inside an Electron of our own (a textarea, an input, contenteditable with paragraphs), and the bar and the switch (`apps/macos/Checks/Behavior.swift`). Unchecked by hand in other apps" }
+windows = { status = "not-started", note = ". The rules and the engine are shared. Missing: `FrontApp::pasted_field`, the notice, and Windows in the setting's platforms", checked = "" }
+ios = { status = "not-started", note = ". The rules are shared (`inflect_text::Watched` and `teach`). Missing: the keyboard's look at the text around the cursor, and the notice", checked = "" }
 
 # --- Delivering the text ---
 

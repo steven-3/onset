@@ -1,0 +1,189 @@
+# What Onset wrote | what somebody made of it | what is learned, "-" for nothing.
+# Every sentence and name is made up.
+
+# The spelling of a name or a term.
+Could you forward this to Alysa when you are done?|Could you forward this to Alyssa when you are done?|Alysa>Alyssa
+Lunch with Jeffrey went well.|Lunch with Geoffrey went well.|Jeffrey>Geoffrey
+I met Karl at the bakery.|I met Carl at the bakery.|Karl>Carl
+Give Zoe a call later.|Give Zoey a call later.|Zoe>Zoey
+Book a room for Nicholas and me.|Book a room for Nicolas and me.|Nicholas>Nicolas
+The plumber is called Smithe.|The plumber is called Smythe.|Smithe>Smythe
+My neighbor Elliott fixed it.|My neighbor Eliot fixed it.|Elliott>Eliot
+I sent it to Grayson yesterday.|I sent it to Greyson yesterday.|Grayson>Greyson
+Please add super base to the stack.|Please add Supabase to the stack.|super base>Supabase
+We host it on versel.|We host it on Vercel.|versel>Vercel
+We host it on Versel.|We host it on Vercel.|Versel>Vercel
+I wrote it in type script.|I wrote it in TypeScript.|type script>TypeScript
+Install pie torch first.|Install PyTorch first.|pie torch>PyTorch
+Open fig ma and check the frame.|Open Figma and check the frame.|fig ma>Figma
+We use post gress for that.|We use Postgres for that.|post gress>Postgres
+We use post grass for that.|We use Postgres for that.|post grass>Postgres
+Read the lang chain docs.|Read the LangChain docs.|lang chain>LangChain
+I talked to Mr. Peterson.|I talked to Mr. Petersen.|Peterson>Petersen
+We drove through Worster.|We drove through Worcester.|Worster>Worcester
+The seminar is in Gent.|The seminar is in Ghent.|Gent>Ghent
+Send it to Julian.|Send it to Julien.|Julian>Julien
+Send it to Victor.|Send it to Viktor.|Victor>Viktor
+Send it to Mr. Lee.|Send it to Mr. Li.|Lee>Li
+The api is down.|The API is down.|api>API
+Send the pdf today.|Send the PDF today.|pdf>PDF
+I work at nasa.|I work at NASA.|nasa>NASA
+Tell Rosalind hello.|Tell Rosalynd hello.|Rosalind>Rosalynd
+Ask bee for the recipe.|Ask Bea for the recipe.|bee>Bea
+Ask rice for the recipe.|Ask Reese for the recipe.|rice>Reese
+Dear Kristin, thank you.|Dear Kristen, thank you.|Kristin>Kristen
+Lunch with Brittany is at one.|Lunch with Britney is at one.|Brittany>Britney
+I gave the drill to Eric yesterday.|I gave the drill to Erik yesterday.|Eric>Erik
+Philip wants the blue one.|Phillip wants the blue one.|Philip>Phillip
+Tell Carl the van is full.|Tell Karl the van is full.|Carl>Karl
+Greg paid for the seats.|Gregg paid for the seats.|Greg>Gregg
+I will call Alison after lunch.|I will call Allison after lunch.|Alison>Allison
+Can you ask Jeffrey to sign it?|Can you ask Geoffrey to sign it?|Jeffrey>Geoffrey
+Is Nicholas on the list?|Is Nicolas on the list?|Nicholas>Nicolas
+Pack the boxes for Teresa.|Pack the boxes for Theresa.|Teresa>Theresa
+We should thank Lindsay too.|We should thank Lindsey too.|Lindsay>Lindsey
+The invoice is from Grayson Tools.|The invoice is from Greyson Tools.|Grayson>Greyson
+The board uses a raspberry pie.|The board uses a Raspberry Pi.|raspberry pie>Raspberry Pi
+Open fig ma and look.|Open Figma and look.|fig ma>Figma
+Run web pack again.|Run webpack again.|web pack>webpack
+
+# Another name that sounds the same is taken for its spelling. Undo is there for it.
+Alan and Bryce are painting the hall.|Allen and Bryce are painting the hall.|Alan>Allen
+The Hendersons are coming.|The Hendersens are coming.|Hendersons>Hendersens
+The hotel is in Leeds.|The hotel is in Leads.|Leeds>Leads
+
+# Would be right to learn, and is not: the rules would rather miss one than learn a wrong one.
+Rhea is on vacation.|Ria is on vacation.|-
+Start the engine x server.|Start the nginx server.|-
+Meet me at Warick station.|Meet me at Warwick station.|-
+Turn on wifi.|Turn on Wi-Fi.|-
+We met Isabel at the station.|We met Isabelle at the station.|-
+Push it to get lab tonight.|Push it to GitLab tonight.|-
+We moved to post man for testing.|We moved to Postman for testing.|-
+We use red is as a cache.|We use Redis as a cache.|-
+
+# Not a spelling.
+Her name is Izabel.|Her name is Isabelle.|-
+Ask Isabel for the code.|Ask Isabelle for the code.|-
+I sent it to grace yesterday.|I sent it to Grace yesterday.|-
+We flew to Lisbon in spring.|We flew to Porto in spring.|-
+I like the new sofa.|I like the new couch.|-
+He runs fast.|He runs quickly.|-
+I think we should wait.|We should wait.|-
+There are three dogs.|There are four dogs.|-
+She was very happy.|She was really happy.|-
+The shop opens at nine.|The shop opens at ten.|-
+Let me know if that works.|Let me know if this works.|-
+Its a nice day.|It's a nice day.|-
+I have went there.|I have gone there.|-
+Me and Lena went home.|Lena and I went home.|-
+He don't like it.|He doesn't like it.|-
+Bring your coat.|Bring your jacket.|-
+Can you sea the boat?|Can you see the boat?|-
+I need a brake.|I need a break.|-
+The son is bright.|The sun is bright.|-
+Pass me the flower.|Pass me the flour.|-
+We ate desert late.|We ate dessert late.|-
+Take the stares.|Take the stairs.|-
+The principle called me.|The principal called me.|-
+I ordered a latte.|I ordered a Latte.|-
+Send it to John.|Send it to Joan.|-
+Send it to Erin.|Send it to Aaron.|-
+Send it to Harry.|Send it to Henry.|-
+Send it to Marcus.|Send it to Martin.|-
+Send it to Julia.|Send it to Julie.|-
+Send it to Alex.|Send it to Alexandra.|-
+Send it to Nina.|Send it to Nino.|-
+Send it to Bella.|Send it to Della.|-
+Send it to Anna.|Send it to Anne.|-
+Send it to Carla.|Send it to Clara.|-
+Send it to Lea.|Send it to Leo.|-
+Send it to Sam.|Send it to Pam.|-
+Send it to Beth.|Send it to Bess.|-
+Send it to Will.|Send it to Bill.|-
+Send it to Max.|Send it to the team.|-
+The Acme order is late.|The Apex order is late.|-
+We use Notion daily.|We use Linear daily.|-
+We use Chrome daily.|We use Safari daily.|-
+I read it on Twitter.|I read it on X.|-
+Open Windows settings.|Open the Windows settings.|-
+Meet at Main street.|Meet at Main Street.|-
+Happy birthday mom.|Happy birthday Mom.|-
+Version two is out.|Version 2 is out.|-
+Ship version 1.2 now.|Ship version 1.3 now.|-
+Bob's car broke.|Bobs car broke.|-
+We saw Hamlet.|We saw Macbeth.|-
+Tell Rob the plan.|Tell Bob the plan.|-
+The cat's bowl is empty.|The cats bowl is empty.|-
+I'm at the see side.|I'm at the seaside.|-
+This is a peace of cake.|This is a piece of cake.|-
+I like rice with beans.|I like Reese with beans.|-
+The report by Pat is good.|The report by Matt is good.|-
+Take highway 9 north.|Take Highway 9 north.|-
+Ask Kristen for the code.|Ask Kirsten for the code.|-
+Tell Carl the van is full.|Tell Carla the van is full.|-
+Greg paid for the seats.|Craig paid for the seats.|-
+Is Nicholas on the list?|Is Nick on the list?|-
+Will Aaron be there?|Will Erin be there?|-
+Sue painted the shed.|Sioux painted the shed.|-
+Ask rose about the garden.|Ask Rose about the garden.|-
+I think bill has the keys.|I think Bill has the keys.|-
+Start doctor compose first.|Start docker compose first.|-
+I like this plan.|I love this plan.|-
+They was late again.|They were late again.|-
+She didn't call.|She doesn't call.|-
+We could of won.|We could have won.|-
+It's to cold outside.|It's too cold outside.|-
+He can't come.|He won't come.|-
+Who's jacket is this?|Whose jacket is this?|-
+The affect was small.|The effect was small.|-
+Put the principle on the list.|Put the principal on the list.|-
+Bring the blue folder.|Bring the Blue folder.|-
+We leave in March.|We leave in May.|-
+Meet at 10 on Friday.|Meet at 11 on Friday.|-
+Order three pizzas.|Order four pizzas.|-
+Lets eat outside.|Let's eat outside.|-
+The Smiths are here.|The Smith's are here.|-
+Send the file to accounting.|Send the file to Acounting.|-
+We flew to Lisbon.|We flew to Porto.|-
+The Boston office is closed.|The Austin office is closed.|-
+I met her in Berlin.|I met her in Bern.|-
+Please review the draft|Please review the draft, thanks|-
+Ask Hugo.|Ask Hugo and Mila.|-
+Ask Hugo and Mila.|Ask Hugo.|-
+Give it to Hugo tonight.|Give it to her tonight.|-
+
+# Two people whose names only look alike.
+Tell Dennis the door is open.|Tell Denise the door is open.|-
+I met Colin at the gym.|I met Colleen at the gym.|-
+Give the box to Justin.|Give the box to Justine.|-
+Send it to Simon today.|Send it to Simone today.|-
+We asked Helen to cook.|We asked Helene to cook.|-
+Lunch with Ellen was fun.|Lunch with Elaine was fun.|-
+Lunch with Allen was fun.|Lunch with Eileen was fun.|-
+I called Louis at noon.|I called Louise at noon.|-
+I called Louis at noon.|I called Lois at noon.|-
+I called Kelly at noon.|I called Kylie at noon.|-
+I called Judy at noon.|I called Jodie at noon.|-
+I called Robbie at noon.|I called Ruby at noon.|-
+I called Robin at noon.|I called Ruben at noon.|-
+I called Ivan at noon.|I called Evan at noon.|-
+I called Elsa at noon.|I called Elisa at noon.|-
+I called Len at noon.|I called Lynn at noon.|-
+I called Oliver at noon.|I called Olivier at noon.|-
+
+# Another language: only a name inside a sentence, never a word of the language.
+Il parle avec Katelyn.|Il parle avec Kaitlyn.|Katelyn>Kaitlyn
+Hablo con Katelyn esta tarde.|Hablo con Kaitlyn esta tarde.|Katelyn>Kaitlyn
+Je pense que ses livres sont ici.|Je pense que ces livres sont ici.|-
+Nous avons mange avec des amis.|Nous avons mangé avec des amis.|-
+Je ne sais pas ou il est.|Je ne sais pas où il est.|-
+C'est la fete chez nous.|C'est la fête chez nous.|-
+Creo que esta en la casa.|Creo que está en la casa.|-
+Gracias por la informacion.|Gracias por la información.|-
+Esta en la casa.|Está en la casa.|-
+Esta|Está|-
+Non so se il libro e qui, pero vengo.|Non so se il libro e qui, però vengo.|-
+Eu acho que ele esta em casa.|Eu acho que ele está em casa.|-
+Hij vind dat een goed idee.|Hij vindt dat een goed idee.|-
+Wer kommt heute.|Wehr kommt heute.|-

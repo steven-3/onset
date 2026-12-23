@@ -70,6 +70,9 @@ impl EngineActor {
             self.unload_cached_llm("settings_changed");
         }
         self.settings = settings;
+        if !self.settings.learn_from_edits || !self.settings.history.enabled {
+            self.learning.stop();
+        }
 
         if model_changed
             && self.session == SessionState::Idle
@@ -168,7 +171,7 @@ impl EngineActor {
         self.update_settings(next)
     }
 
-    fn set_vocab_cache(&mut self, entries: Vec<VocabEntry>) {
+    pub(super) fn set_vocab_cache(&mut self, entries: Vec<VocabEntry>) {
         self.vocab_matcher = Arc::new(VocabMatcher::compile(&entries));
         self.vocab_entries = entries;
     }
@@ -195,7 +198,7 @@ impl EngineActor {
         Ok(entry)
     }
 
-    pub(super) fn update_vocab(&mut self, entry: VocabEntry) -> Result<VocabEntry> {
+    pub(super) fn update_vocab(&mut self, mut entry: VocabEntry) -> Result<VocabEntry> {
         if entry.term.trim().is_empty() {
             return Err(InflectError::Io(
                 "vocabulary term cannot be empty".to_owned(),
@@ -208,6 +211,11 @@ impl EngineActor {
                 entry.id
             )));
         };
+        // The apps do not know which words are replaced only in names.
+        entry.in_names = std::mem::take(&mut existing.in_names);
+        entry
+            .in_names
+            .retain(|word| *word == entry.term || entry.heard_as.contains(word));
         *existing = entry.clone();
         self.vocab_store.save(&entries)?;
         self.set_vocab_cache(entries);

@@ -532,6 +532,7 @@ fn word(term: &str, heard: &[&str]) -> VocabEntry {
         source: VocabSource::Learned,
         enabled: true,
         hits: 3,
+        in_names: Vec::new(),
     }
 }
 

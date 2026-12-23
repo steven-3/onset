@@ -266,10 +266,6 @@ pub const NON_USER_FACING_SETTINGS: &[NonUserFacingSetting] = &[
         id: "history.max_entries",
         reason: "Advanced history entry cap, exposed only through `inflect config`; History defaults to no limit.",
     },
-    NonUserFacingSetting {
-        id: "learn_from_corrections",
-        reason: "Reserved switch for automatic correction suggestions, not wired outside demo mode.",
-    },
 ];
 
 const ACTIVATION_CHOICES: &[SettingChoice] = &[
@@ -342,6 +338,16 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.smart_formatting),
             platforms: SettingPlatform::ALL,
+        },
+        SettingDescriptor {
+            id: "learn_from_edits",
+            group: SettingGroup::Dictation,
+            label: "Learn from your corrections",
+            help: "Fix a name right after Onset types it, and Onset spells it your way from then on.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.learn_from_edits),
+            // The others follow once they read the text field after a paste.
+            platforms: &[SettingPlatform::MacOs],
         },
         SettingDescriptor {
             id: "live_words",
@@ -507,6 +513,7 @@ pub fn get_setting(settings: &Settings, id: &str) -> Result<SettingValue> {
         "hotkey" => SettingValue::Shortcut(settings.hotkey.clone()),
         "activation" => SettingValue::Choice(activation_to_id(settings.activation).to_owned()),
         "smart_formatting" => SettingValue::Bool(settings.smart_formatting),
+        "learn_from_edits" => SettingValue::Bool(settings.learn_from_edits),
         "live_words" => SettingValue::Bool(settings.live_words),
         "mic_device" => SettingValue::ListItem(settings.mic_device.clone()),
         "speech_model" => {
@@ -587,6 +594,7 @@ pub fn set_setting(settings: &mut Settings, id: &str, value: SettingValue) -> Re
             };
         }
         ("smart_formatting", SettingValue::Bool(v)) => settings.smart_formatting = v,
+        ("learn_from_edits", SettingValue::Bool(v)) => settings.learn_from_edits = v,
         ("live_words", SettingValue::Bool(v)) => settings.live_words = v,
         ("mic_device", SettingValue::ListItem(v)) => settings.mic_device = v,
         ("speech_model", SettingValue::ListItem(v)) => {

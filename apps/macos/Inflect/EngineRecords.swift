@@ -16,7 +16,7 @@ extension Settings {
                                 retentionDays: value.history.retentionDays)
         sounds = value.sounds
         launchAtLogin = value.launchAtLogin
-        learnFromCorrections = value.learnFromCorrections
+        learnFromEdits = value.learnFromEdits
         smartFormatting = value.smartFormatting
         appStyles = value.appStyles
         liveWords = value.liveWords
@@ -36,7 +36,7 @@ extension Settings {
         value.history = FfiHistoryPolicy(enabled: history.enabled, maxEntries: history.maxEntries, retentionDays: history.retentionDays)
         value.sounds = sounds
         value.launchAtLogin = launchAtLogin
-        value.learnFromCorrections = learnFromCorrections
+        value.learnFromEdits = learnFromEdits
         value.smartFormatting = smartFormatting
         value.appStyles = appStyles
         value.liveWords = liveWords

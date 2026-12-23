@@ -62,6 +62,7 @@ fn diagnostics_snapshot_and_log_observe_lifecycle_dedup_cancel_and_latency() {
             source: VocabSource::Manual,
             enabled: true,
             hits: 0,
+            in_names: Vec::new(),
         })
         .expect("create vocab");
 

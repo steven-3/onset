@@ -6,10 +6,10 @@ pub use types::*;
 
 use inflect_core::{
     APP_BUNDLE_ID, AppStyles, AudioLevel, BuildInfo, DataPaths, DownloadProgress, EngineObserver,
-    EngineStatus, HistoryEntry, HistoryId, HotkeyBinding, InflectError, ModeId, ModeKind, ModelId,
-    PROVIDER_PRESETS, ProviderId, SecretRef, Settings, StyleChoice, UpdateSettings, VocabId, copy,
-    get_setting as core_get_setting, set_setting as core_set_setting,
-    setting_descriptors as core_setting_descriptors,
+    EngineStatus, HistoryEntry, HistoryId, HotkeyBinding, InflectError, LearnedWord, ModeId,
+    ModeKind, ModelId, PROVIDER_PRESETS, ProviderId, SecretRef, Settings, StyleChoice,
+    UpdateSettings, VocabId, copy, get_setting as core_get_setting,
+    set_setting as core_set_setting, setting_descriptors as core_setting_descriptors,
 };
 use inflect_engine::{Engine, LogMode};
 use std::path::Path;
@@ -28,6 +28,9 @@ pub trait FfiEngineObserver: Send + Sync {
     /// The style of the dictation under way is known. Once per dictation while app styles are
     /// on, shortly after the key goes down.
     fn on_style_chosen(&self, choice: FfiStyleChoice);
+    /// Somebody corrected a name in the text Onset had just pasted, and Onset spells it that way
+    /// from now on. Never sent while a dictation runs.
+    fn on_word_learned(&self, word: FfiLearnedWord);
     fn on_download_progress(&self, progress: FfiDownloadProgress);
     fn on_error(&self, error: FfiError);
 }
@@ -62,6 +65,10 @@ impl EngineObserver for ObserverBridge {
 
     fn on_style_chosen(&self, choice: StyleChoice) {
         self.0.on_style_chosen(choice.into());
+    }
+
+    fn on_word_learned(&self, word: LearnedWord) {
+        self.0.on_word_learned(word.into());
     }
 
     fn on_download_progress(&self, progress: DownloadProgress) {
@@ -231,6 +238,11 @@ impl InflectHandle {
             .engine
             .learn_from_correction(&HistoryId::new(history_id), &edited_text)?
             .map(Into::into))
+    }
+
+    /// Takes back exactly what `on_word_learned` told. Returns whether it was still there.
+    pub fn undo_learned(&self, word: FfiLearnedWord) -> Result<bool, FfiError> {
+        Ok(self.engine.undo_learned(&word.into())?)
     }
 
     pub fn query_history(&self, query: FfiHistoryQuery) -> Result<Vec<FfiHistoryEntry>, FfiError> {
@@ -622,6 +634,8 @@ pub fn shared_copy() -> FfiSharedCopy {
         history_off: copy::HISTORY_OFF.to_owned(),
         history_empty_paste: copy::HISTORY_EMPTY_PASTE.to_owned(),
         history_empty_copy: copy::HISTORY_EMPTY_COPY.to_owned(),
+        undo: copy::UNDO.to_owned(),
+        learn_needs_history: copy::LEARN_NEEDS_HISTORY.to_owned(),
         language_model_offer: copy::LANGUAGE_MODEL_OFFER.to_owned(),
         language_model_needed: copy::LANGUAGE_MODEL_NEEDED.to_owned(),
         language_model_without: copy::LANGUAGE_MODEL_WITHOUT.to_owned(),
@@ -660,6 +674,11 @@ pub fn update_line(line: FfiUpdateLine) -> String {
 pub fn mode_summary(kind: FfiModeKind) -> String {
     let core: ModeKind = kind.into();
     copy::mode_summary(&core).to_owned()
+}
+
+#[uniffi::export]
+pub fn learned_word(term: String) -> String {
+    copy::learned_word(&term)
 }
 
 #[uniffi::export]

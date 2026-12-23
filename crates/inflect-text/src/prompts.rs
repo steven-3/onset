@@ -82,7 +82,7 @@ pub fn build_mode_prompt(
                 .heard_as
                 .iter()
                 .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
+                .filter(|s| !s.is_empty() && !entry.in_names.iter().any(|word| word == s))
                 .take(3)
                 .collect();
             if aliases.is_empty() {
@@ -199,6 +199,9 @@ fn select_prompt_vocab<'a>(
         .iter()
         .enumerate()
         .filter(|(_, e)| e.enabled && !e.term.trim().is_empty())
+        // An ordinary word too: the matcher has put the name where the text shows one, and the
+        // model must not put it anywhere else.
+        .filter(|(_, e)| e.in_names.is_empty() || transcript.contains(e.term.trim()))
         .map(|(idx, e)| {
             let relevant = is_entry_relevant(e, &words, &transcript_phonetics);
             (relevant, e.hits, idx, e)

@@ -5,10 +5,10 @@ use crate::log::UpdateStep;
 use inflect_core::{
     AppContext, AudioDevice, AudioLevel, DiagnosticsSnapshot, DownloadProgress, EngineObserver,
     EngineStatus, FailureReason, HistoryEntry, HistoryId, HotkeyArmState, HotkeyEvent,
-    InflectError, InstalledModel, LastDelivery, Mode, ModeId, ModelCapabilities, ModelId,
-    ModelKind, ModelSpec, NotPastedReason, PermissionKind, PermissionState, ProviderConfig,
-    ProviderId, RecordingTrigger, Result, SecretRef, SessionId, Settings, StyleChoice, Transcript,
-    VocabEntry, VocabId,
+    InflectError, InstalledModel, LastDelivery, LearnedWord, Mode, ModeId, ModelCapabilities,
+    ModelId, ModelKind, ModelSpec, NotPastedReason, PermissionKind, PermissionState,
+    ProviderConfig, ProviderId, RecordingTrigger, Result, SecretRef, SessionId, Settings,
+    StyleChoice, Transcript, VocabEntry, VocabId,
 };
 use inflect_llm::ConnectionVerdict;
 use inflect_models::{
@@ -24,6 +24,7 @@ pub(crate) enum ObserverEvent {
     DictationFinished(HistoryEntry),
     DictationSaved(HistoryEntry),
     StyleChosen(StyleChoice),
+    WordLearned(LearnedWord),
     DownloadProgress(DownloadProgress),
     Error(InflectError),
 }
@@ -128,6 +129,12 @@ pub(crate) enum EngineMsg {
         final_text: String,
         edited_text: String,
         reply: Reply<Result<Option<VocabEntry>>>,
+    },
+    /// The user corrected a word in the field a dictation was pasted into.
+    CorrectionNoticed(super::learning::Correction),
+    UndoLearned {
+        word: LearnedWord,
+        reply: Reply<Result<bool>>,
     },
     GetHistoryEntry {
         id: HistoryId,
@@ -350,6 +357,8 @@ pub(crate) enum EngineMsg {
         /// Why the text did not reach the app, and the error to report.
         result: std::result::Result<(), (NotPastedReason, InflectError)>,
         delivery: LastDelivery,
+        /// What went into the app, and not onto the clipboard.
+        pasted: Option<String>,
         app: Option<AppContext>,
         /// Why the rule's style gave way to the selected mode's text at the paste, if it did.
         set_aside: Option<super::style::SetAside>,
