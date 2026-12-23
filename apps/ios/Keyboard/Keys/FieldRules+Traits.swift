@@ -21,6 +21,17 @@ extension FieldRules {
     }
 }
 
+extension FieldKind {
+    init(_ traits: UITextInputTraits) {
+        self = switch traits.keyboardType ?? .default {
+        case .emailAddress: .email
+        case .URL: .address
+        case .webSearch: .webSearch
+        default: .text
+        }
+    }
+}
+
 extension ReturnKey {
     init(_ traits: UITextInputTraits, hasText: Bool) {
         (symbol, name, isMain) = switch traits.returnKeyType ?? .default {

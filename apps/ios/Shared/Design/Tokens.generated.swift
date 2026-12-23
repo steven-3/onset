@@ -175,7 +175,9 @@ nonisolated enum Tokens {
         static let suggestionMode: CGFloat = 110
         static let emojiQuery: CGFloat = 124
         static let emoji: CGFloat = 32
-        static let emojiGroup: CGFloat = 20
+        static let emojiCell: CGFloat = 46
+        static let emojiGroup: CGFloat = 14
+        static let emojiMark: CGFloat = 29
         static let keyboardWidth: CGFloat = 620
         static let trail: CGFloat = 7
         static let trailTip: CGFloat = 18

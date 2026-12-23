@@ -42,7 +42,7 @@ Font: system font only, tracking left to the system. In the app every text has a
 
 Root view: white at alpha 0.004, `UIInputView(inputViewStyle: .keyboard)`, `allowsSelfSizing = true`, one height constraint. iOS gives a keyboard no touch where all of it is fully clear, so with a clear root every tap between two keys is lost: a third of the letter area. Paint nothing anyone could see and do not round corners. Set `hasDictationKey = true` in `init`. Show our own globe (long-press list through `handleInputModeList(from:with:)`) only when `needsInputModeSwitchKey` is true at layout time; it then takes the place left of space.
 
-The keys stand where Apple’s stand, to a third of a point, upright and lying down. `KeyRows` has the heights, `KeyLayout` the columns. For any width `W` the row is `W - 13 + 6` wide (upright: 6.5 at each side, gaps of 6). A letter has a tenth of it, shift and delete 13%, `123` and the key beside it 12.5% each, return 25%, space the rest, each less the gap. Edges snap to whole pixels. Sizes are never hard-coded to 402.
+The keys stand where Apple’s stand, to a third of a point, upright and lying down. `KeyRows` has the heights, `KeyLayout` the columns. For any width `W` the row is `W - 13 + 6` wide (upright: 6.5 at each side, gaps of 6). A letter has a tenth of it, shift and delete 13%, `123` and the emoji key 12.5% each, return 25%, space the rest, each less the gap. Edges snap to whole pixels. Sizes are never hard-coded to 402.
 
 ### Rows, measured from the bottom of our view
 
@@ -52,7 +52,7 @@ The keys stand where Apple’s stand, to a third of a point, upright and lying d
 | Row 1 | none | key tops at 201: q to p |
 | Row 2 | none | 147: a to l, inset half a key |
 | Row 3 | 93: `123` `.` `,` `?` `!` `’` delete | 93: shift, z to m, delete |
-| Row 4 | 39: `ABC` space return | 39: `123`, Compact key, space, return |
+| Row 4 | 39: `ABC` space return | 39: `123`, emoji, space, return |
 
 - Rows 1 to 3 are 43 high, 11 apart. iOS ends our view 4 above the bottom of Apple’s last row, so the last row is 39 high, begins where Apple’s does, and has nothing below it.
 - A row listens from 2 above its keys to 9 below them, the first one from 8 above, the last one to the end of the view. Thumbs land low, and Apple’s keyboard does the same. `tapPoint` reads a tap by these areas.
@@ -72,13 +72,21 @@ The keys stand where Apple’s stand, to a third of a point, upright and lying d
 |---|---|
 | `ABC` in Compact | Full, letters |
 | `123` in Compact | Full height, numbers layer. Its third row is Compact's punctuation row in the same place |
-| Compact key in Full (`rectangle.compress.vertical`, label "Compact keyboard") | Compact |
-| Hold the Compact key 500 ms | System keyboard list, so Emoji is one tap away |
+| The Compact button in the bar (`rectangle.compress.vertical`, label "Compact keyboard"), see section 4 | Compact |
+| Hold the emoji key 500 ms | The system's list of keyboards. No change of size |
 | Drag the bar up or down, not starting on Dictate | Follows the finger, settles after 40 pt or a flick over 300 pt/s |
 
 Remember the last size in the extension's own `UserDefaults`; it works without Full Access. First launch opens Compact.
 
-Letters layer is standard QWERTY. Numbers: `1`-`0`; `- / : ; ( ) $ & @ ”`; `#+=` `. , ? ! ’` delete; `ABC`, Compact key, space, return. Symbols: as on Apple's keyboard. Return shows a symbol: `magnifyingglass`, `arrow.up`, `arrow.right` and `checkmark` for search, send, go and done, white on `return_main` and a plain key under a finger, a chevron for next and the arrow for everything else. While a field that wants text first is empty the key is grey (`return_off`), its symbol faint, and it types nothing.
+Letters layer is standard QWERTY. Numbers: `1`-`0`; `- / : ; ( ) $ & @ ”`; `#+=` `. , ? ! ’` delete; `ABC`, emoji, space, return. Symbols: as on Apple's keyboard. In a field for an email address `@` and `.` stand between a shorter space and return, in one for a web address `.` `/` `.com` take the place of space, and in one for both addresses and searches a `.` stands before a narrower return, at Apple's widths. Return shows a symbol: `magnifyingglass`, `arrow.up`, `arrow.right` and `checkmark` for search, send, go and done, white on `return_main` and a plain key under a finger, a chevron for next and the arrow for everything else. While a field that wants text first is empty the key is grey (`return_off`), its symbol faint, and it types nothing.
+
+### Emoji
+
+The emoji key swaps the keys for a panel of the same height; the bar stays. Groups scroll sideways, filled from the top down, 46 from one to the next: Frequently Used, then Apple's eight. Emoji are 32, the title of each group is 13 semibold in `tertiaryLabel` above its first column. The row at the bottom has `ABC`, a symbol for each group (on a disc of 29 for the one in sight) and delete, which repeats like the key.
+- **Skin tones.** Hold a hand or a person: yellow and five tones in a row above it, the finger slides to one. That emoji keeps its tone from then on.
+- **Search.** The bar has "Search Emoji" in the place of the mode, and Dictate as a microphone. Tapped, the letters come back and write into it; what they find stands beside it, one row that scrolls. Return or X goes back to the panel. English words only.
+- **Used last.** 40 at most, newest first, in the keyboard's own settings. None from a private field. The order changes when the panel opens next, not under the finger.
+- The list is `emoji.txt`, from Unicode's files (`scripts/ios-words/emoji.py`). Versions this iOS cannot draw are left out. Only cells in sight exist, and the panel goes with the keyboard.
 
 ## 4. The bar at rest
 
@@ -94,6 +102,8 @@ Full while there is text to suggest from (`04-full-rest`):
 - Three suggestions share the middle, 17 regular in `suggestion`, centred, separators between them. The word that space will put in is in `label` on a capsule, `suggestion_next`. The typed word in quotes comes first when autocorrect would change it. If a suggestion would get less than 68 pt (long mode names), show two.
 - Dictate narrows to 56 x 34 with only the microphone.
 - Suggestions go when the field is empty or after 5 s without a key; the full Dictate button returns.
+
+**Compact button.** In Full, left of Dictate: `rectangle.compress.vertical` in `secondaryLabel`, 44 wide, no fill. It is there whenever the keyboard opens, and goes while suggestions or Undo need its room; dragging the bar down works then too. It stands here because the last row is Apple's, key for key. Holding a key would hide it, and the mode panel has nothing to do with sizes.
 
 Touch areas (never drawn): the bar owns the whole strip from the top of our view to where the first row begins to listen: 55 high in Compact, 61 in Full. X and Stop get 56 wide in Compact and 52 in Full. Dictate reaches the screen edge. Nothing overlaps the top letter row, so O and P keep their full area.
 
@@ -126,7 +136,7 @@ Rules:
 
 - **Tap and hold are one gesture.** Capture opens at touch down. Lift before 250 ms: hands-free. Later: lifting finishes.
 - Starting from `inserted` or `undoable` closes the earlier Undo. Only the newest dictation can be undone.
-- Shift, `123`, `ABC`, the Compact key and the mode button are not typing keys. They never end a dictation. The size can change while listening.
+- Shift, `123`, `ABC`, the emoji key, the Compact button and the mode button are not typing keys. They never end a dictation. The size can change while listening.
 - A key pressed during a dictation inserts at once. The words stay as spoken. The cleaned text goes to History.
 - If the host field is emptied while our words are in it, treat it as sent: stop, save, insert nothing. If words come after that, Insert last has the whole text, also with History off.
 - The keyboard being hidden or the app switching ends the recording, saves to History, and removes nothing. If the same document returns, show `notice(wordsSafe)`. In any other field the words are under Insert last, also with History off. Words that come after Insert was tapped go into the same field, and under Insert last once a key was pressed.
@@ -232,7 +242,7 @@ Toolbar: plus. The search field is always under the title. Rows: the word, "Hear
 ### 9.6 Settings
 Opened from History, as the app has no place for a fifth tab. No symbols in front of the rows. A switch has its help line under its label, in the same row.
 - **Dictation**
-  - **Keyboard** (On or Off): Onset keyboard (goes to setup), Size when it opens (Last used, Compact, Full). Then Words appear while you talk, Auto-capitalization, Key clicks, Haptics, Swipe to type.
+  - **Keyboard** (On or Off): Onset keyboard (goes to setup), Size when it opens (Last used, Compact, Full). Then Words appear while you talk, Auto-capitalization, Key clicks, Haptics, Swipe to type, and with Haptics on a card "Feel of the keys".
   - **Microphone**: Stay ready after a dictation (Off, 5 minutes, 15 minutes, 1 hour; default 5 minutes). Help: "While it is ready, iOS shows the orange dot. Nothing is recorded until you tap Dictate." Another choice counts at once. The app listens through the iPhone's own microphone, also with a Bluetooth headset, so music keeps its quality.
   - **Speech**: language, its download, "Rewrite with Apple Intelligence" where available, for Professional and Prompt.
   - Smart formatting.
@@ -306,9 +316,25 @@ Haptics (need Full Access in the keyboard; none without it):
 | Slide reaches the cancel point | selection |
 | Nothing heard, words not inserted | notification warning |
 | Size change | impact soft, 0.4 |
-| Keys | none by default. Clicks through `playInputClick()` and `UIInputViewAudioFeedback` |
+| Keys | with the finger, see below |
 
-**Keys.** One multi-touch surface with no gaps between areas. Popover on touch down, gone 50 ms after the lift, letter on lift, a second finger commits the first. Hold space 300 ms: cursor mode, letters fade, as on Apple's keyboard; space never starts a dictation. Hold delete: repeat after 400 ms, whole words after 2 s. Hold a letter: accents. Double space: full stop.
+**Keys.** One multi-touch surface with no gaps between areas. Popover on touch down, gone 50 ms after the lift, letter on lift, a second finger commits the first. Space never starts a dictation.
+
+The times are Apple's, measured in the iOS 27.2 simulator (`KeyTiming`):
+
+| Hold or double tap | What happens |
+|---|---|
+| Delete | again after 500 ms, then every 100 ms. After 2.5 s two words every 350 ms, no faster later |
+| Space, 340 ms | the letters fade and the finger moves the cursor: 5 pt a character, 16 pt a line up or down. iOS does not tell where a line wraps, so in a long paragraph a line is 40 characters (`CursorPath`) |
+| Letter, 370 ms | its accents |
+| Shift twice within 600 ms, nothing typed between | caps lock |
+| Space twice within 450 ms | a full stop |
+
+Space, return and an apostrophe after a mark or a digit go back to the letters. `--` becomes a dash and `...` an ellipsis where the field has smart dashes on. The typed word always stands first among the suggestions, in quotes.
+
+**Feel.** Every key gives a haptic when the finger lands: letters, space, return, delete and each of its repeats, shift, `123`, emoji. So do the row of accents when it opens and at each choice, and space when it begins to move the cursor. The switch is "Haptics", on by default. Three feels are in Settings to compare on a phone (`KeyFeel`): **Light**, the light impact; **Crisp**, the rigid one at half strength; **Detailed**, Core Haptics with letters, space and delete each on their own, which is how Apple's keyboard is built. All but the chosen one go. The first haptic wakes the Taptic Engine ahead of the next, and 2 s after the last key it rests (`KeyboardFeel`).
+
+**Clicks.** Apple's three: letters, delete, and one for space, return, shift and the rest. Letters use `playInputClick()`, which follows the iPhone's switch for keyboard sounds. The other two are system sounds 1155 and 1156, which need Full Access and may not follow it; without Full Access all keys have the first one.
 
 **Swipe typing** (`04b-swipe`). Starts when a finger moves over 12 pt from a letter key. Trail 7 wide, `muted`, fading to 15% at the tail and gone 180 ms after lift. The best three words show in the bar while swiping; the first is inserted on lift with a space. The other two stay to swap it; delete removes the whole word. A swipe that starts on a letter keeps the touch even over the bar. A touch that starts on the bar is never a swipe. Ship Full only with swipe typing working.
 
@@ -325,7 +351,7 @@ Haptics (need Full Access in the keyboard; none without it):
 | X | "Cancel", hint "Removes these words. You can restore them" |
 | Keep as spoken | "Keep as spoken", hint "Skips rewriting" |
 | Undo, Restore | "Undo cleanup", hint "Puts back your exact words"; "Restore words" |
-| Compact key, ABC | "Compact keyboard"; "Letters, full keyboard" |
+| Compact button, ABC in Compact, emoji | "Compact keyboard"; "Letters, full keyboard"; "Emoji" |
 | Live words in the bar | "Live words", value read on focus only, never announced |
 | Island Stop | "Stop and copy" |
 
@@ -345,7 +371,7 @@ Keyboard: keys do not scale. Bar text follows up to `xxxLarge`: bar 60 high, key
 ## 14. Landscape and other sizes
 
 Landscape (`17-landscape-*`): the mode tiles have names in 15, all in one row in Compact, two lines of the example in Full. The keys have Apple’s places: 4 inside the safe area that iOS gives a keyboard, which is 79 from each side on a 874 wide phone, and no limit to their width. The bar is as wide as they are. Bar 36 high, 4 from the top, controls 30, text 15.
-- **Full:** rows 32 high, 8 apart, column gap 6, 2 below the last one. `123` and the Compact key are as wide as a letter, return as two. Ours 202, about 222 in all.
+- **Full:** rows 32 high, 8 apart, column gap 6, 2 below the last one. `123` and the emoji key are as wide as a letter, return as two. Ours 202, about 222 in all.
 - **Compact:** one row 32 high: ABC, 123, `. , ? ! ’`, space, delete, return. Ours 80, about 100 in all.
 - Notices use one line: the title, then the button. The tall bar is 60 with two lines of 15.
 - The app stays in portrait layout, with a 600 maximum text width.
@@ -365,7 +391,7 @@ SF Symbols: `mic.fill`, `mic.slash`, `xmark`, `checkmark`, `arrow.uturn.backward
 
 1. Does in-place capture work with the real speech model, inside the memory limit, on iOS 26 and 27? How long from touch to first sound? Over 300 ms, consider keeping the last start warm.
 2. Glass in the extension: does it render, what does it cost, does the dark capsule cover the glass to its edge?
-3. The keys beside Apple’s on the phone itself: rows, letters, popover, and taps between two keys. The 17 pt strip.
+3. The keys beside Apple’s on the phone itself: rows, letters, popover, and taps between two keys. The 17 pt strip. Which of the three feels is closest to Apple's, whether Detailed plays in a keyboard at all, and whether delete still clicks with keyboard sounds off in Settings.
 4. Height animation in Messages, Mail, Notes, Safari and WhatsApp. Use the instant change where it jumps.
 5. Live words and replacement in the same five apps, with a long text.
 6. Opening Settings and opening Onset from the keyboard, with and without Full Access, and App Review's view of both.

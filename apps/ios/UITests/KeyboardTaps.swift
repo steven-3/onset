@@ -81,7 +81,7 @@ nonisolated final class KeyboardTaps: XCTestCase {
         let search = app.buttons["emoji-search"]
         XCTAssert(search.waitForExistence(timeout: 5), "the emoji did not come")
         look("emoji")
-        let laugh = app.cells.matching(NSPredicate(format: "label == 'face with tears of joy'")).firstMatch
+        let laugh = key("face with tears of joy")
         XCTAssert(laugh.waitForExistence(timeout: 5))
         laugh.tap()
         XCTAssertEqual(text(of: field), "Hi😂")
@@ -100,7 +100,7 @@ nonisolated final class KeyboardTaps: XCTestCase {
         app.buttons["Close search"].tap()
 
         // Held, a hand offers its skin tones: the finger slides from the yellow one to the fourth.
-        let thumb = app.cells.matching(NSPredicate(format: "label == 'thumbs up'")).firstMatch
+        let thumb = key("thumbs up")
         XCTAssert(thumb.waitForExistence(timeout: 5))
         let from = thumb.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         from.press(forDuration: 0.8, thenDragTo: from.withOffset(CGVector(dx: 130, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.3)

@@ -74,6 +74,22 @@ import Testing
         ].map(rounded), in: layout(.numbers, width: 874, landscape: true))
     }
 
+    /// 123 and emoji share the place that 123 has alone when no other keyboard is switched on.
+    @Test func fieldsForAddressesHaveTheirMarksWhereAppleHasThem() throws {
+        let height = KeyRows(.letters, isLandscape: false).touchHeight
+        for (field, keys) in [
+            (FieldKind.email, [Apple(.space, 105.33, 92.67), .init("@", 204, 43.33), .init(".", 253.33, 43.33), .init(.returnKey, 302.67, 93)]),
+            (.address, [.init(".", 105.33, 59.67), .init("/", 171, 60), .init(".com", 237, 59.67), .init(.returnKey, 302.67, 93)]),
+            (.webSearch, [.init(.space, 105.33, 181.67), .init(".", 293, 33.33), .init(.returnKey, 332.33, 63.33)]),
+        ] {
+            let layout = KeyLayout(.letters, in: .init(size: CGSize(width: 402, height: height), field: field))
+            for key in keys {
+                let ours = try frame(key.kind, in: layout)
+                #expect(abs(ours.minX - key.x) < 0.7 && abs(ours.width - key.width) < 0.7, "\(field) \(key.kind) \(ours)")
+            }
+        }
+    }
+
     /// The table has two digits, the screen thirds of a point.
     private func rounded(_ row: (up: CGFloat, height: CGFloat, keys: [Apple])) -> (up: CGFloat, height: CGFloat, keys: [Apple]) {
         func third(_ value: CGFloat) -> CGFloat { (value * 3).rounded() / 3 }

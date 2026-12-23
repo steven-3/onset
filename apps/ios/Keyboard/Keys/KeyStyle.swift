@@ -80,6 +80,8 @@ struct KeyStyle {
         case .symbol(let name):
             let weight = look.isBold ? UIImage.SymbolWeight.semibold : face.isLight ? .light : .regular
             let configuration = UIImage.SymbolConfiguration(pointSize: face.size, weight: weight)
+            // Apple’s face is an outline on a light key and filled on a dark one.
+            let name = name == "face.smiling" && look.isDark ? "face.smiling.inverse" : name
             guard let symbol = UIImage(systemName: name, withConfiguration: configuration)?
                 .withTintColor(ink, renderingMode: .alwaysOriginal) else { return nil }
             let width = symbol.size.width * face.stretch, height = symbol.size.height

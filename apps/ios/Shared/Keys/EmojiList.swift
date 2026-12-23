@@ -107,9 +107,11 @@ struct EmojiList: Sendable {
 struct EmojiMemory {
     /// As many as Apple’s keyboard keeps in its first group.
     static let most = 40
-    /// So that the first group is not empty on the first day.
-    static let starters = ["😂", "❤️", "👍", "😭", "🙏", "😘", "🥰", "😍", "😊", "🎉", "😁", "💕", "🥺", "😅", "🔥", "😆", "🤦", "🤷", "🙄", "😉",
-                           "👏", "🤔", "😢", "👌"]
+    /// What a new iPhone has there, so that the first group is not empty on the first day.
+    static let starters = [
+        "😂", "❤️", "😍", "😒", "👌", "☺️", "😊", "😘", "😭", "😩", "💕", "😔", "😏", "😁", "😳",
+        "👍", "✌️", "😉", "😌", "💁", "🙈", "😎", "🎶", "👀", "😑", "😴", "😄", "😜", "😋", "👏",
+    ]
 
     private let store: UserDefaults
     init(_ store: UserDefaults = .standard) { self.store = store }

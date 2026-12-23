@@ -106,6 +106,7 @@ struct KeyFace: Hashable {
         case ":", "#": (size, baseline) = (size + 4, line + 1)
         case ".", ",", "_": (size, baseline) = (size + 4, line + 3)
         case "*": (size, baseline) = (size * 1.4, line + 9 * scale)
+        case ".com": (size, baseline) = (19, line - 1)
         case "/", "\\", "|": (size, baseline, stretch) = (size * 0.88, line - 2.05 * scale, 1.18)
         default: break
         }
@@ -114,7 +115,9 @@ struct KeyFace: Hashable {
     /// The letter in the popover above a key, `scale` smaller where there is less room.
     func inPopover(baseline: CGFloat, isLandscape: Bool, scale: CGFloat) -> Self {
         var large = self
-        large.size = (isLandscape ? 37 : 38) * scale
+        // “.com” is as wide as three letters.
+        let isWord = if case .text(let text) = content { text.count > 1 } else { false }
+        large.size = (isWord ? 26 : isLandscape ? 37 : 38) * scale
         large.baseline = baseline
         (large.stretch, large.nudge) = (1, 0)
         return large

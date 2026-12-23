@@ -32,7 +32,10 @@ final class KeyboardController: UIInputViewController {
     private lazy var face = UIHostingController(rootView: KeyboardFace(
         model: bar, shape: shape, desk: desk,
         onPull: { [weak self] in self?.pull(up: $0, speed: $1) ?? false },
-        onChoose: { [weak self] in self?.typing.choose($0) },
+        onChoose: { [weak self] in
+            self?.feel.play(.character)
+            self?.typing.choose($0)
+        },
         onCompact: { [weak self] in self?.handle(.resize(.compact)) }))
     private lazy var height = view.heightAnchor.constraint(equalToConstant: Tokens.Size.compactHeight)
 
@@ -376,6 +379,7 @@ final class KeyboardController: UIInputViewController {
     private func readField() {
         typing.readRules()
         readReturnKey()
+        keys.field = field.proxy.map { FieldKind($0) } ?? .text
         guard field.wantsNumbers else {
             if numbersFor != nil {
                 numbersFor = nil

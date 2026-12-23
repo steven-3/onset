@@ -19,12 +19,17 @@ final class EmojiPanel: UIView {
     private let letters = PanelKey()
     private let delete = PanelKey()
     private var jumps: [UIButton] = []
+    /// Behind the symbol of the group in sight.
+    private let mark = CALayer()
+    private var group = 0
     private var tones: EmojiTones?
     private var laidOut = CGSize.zero
     private var repeats: Timer?
 
-    private static let symbols = ["clock", "face.smiling", "pawprint", "fork.knife", "basketball", "car", "lightbulb", "heart", "flag"]
-    private static let titleHeight: CGFloat = 20
+    private static let symbols = [
+        "clock", "face.smiling", "teddybear", "takeoutbag.and.cup.and.straw", "soccerball", "building.2", "lightbulb", "music.note", "flag",
+    ]
+    private static let titleHeight: CGFloat = 22
 
     init(_ desk: EmojiDesk) {
         self.desk = desk
@@ -35,6 +40,8 @@ final class EmojiPanel: UIView {
         flow.minimumInteritemSpacing = 0
         grid.backgroundColor = .clear
         grid.showsHorizontalScrollIndicator = false
+        // iOS would draw a pale edge below the bar.
+        grid.topEdgeEffect.isHidden = true
         grid.dataSource = self
         grid.delegate = self
         grid.register(EmojiCell.self, forCellWithReuseIdentifier: "emoji")
@@ -43,7 +50,7 @@ final class EmojiPanel: UIView {
             let title = UILabel()
             title.text = group.title.uppercased()
             title.font = .systemFont(ofSize: Tokens.Size.barSmallText, weight: .semibold)
-            title.textColor = .secondaryLabel
+            title.textColor = .tertiaryLabel
             title.accessibilityTraits = .header
             grid.addSubview(title)
             titles.append(title)
@@ -67,6 +74,8 @@ final class EmojiPanel: UIView {
             jump.addAction(UIAction { [weak self] _ in self?.go(to: index) }, for: .touchDown)
             jumps.append(jump)
         }
+        mark.cornerRadius = Tokens.Size.emojiMark / 2
+        layer.addSublayer(mark)
         ([letters, delete] + jumps).forEach(addSubview)
         mark(0)
     }
@@ -89,7 +98,7 @@ final class EmojiPanel: UIView {
         super.layoutSubviews()
         let isLow = bounds.height < 180
         let bar: CGFloat = isLow ? 34 : 42, margin = isLow ? Tokens.Size.keyMarginLandscape : Tokens.Size.keyMargin
-        let side: CGFloat = isLow ? 56 : 44
+        let side: CGFloat = isLow ? 56 : 42
         letters.frame = CGRect(x: margin, y: bounds.maxY - bar, width: side, height: bar)
         delete.frame = CGRect(x: bounds.maxX - margin - side, y: bounds.maxY - bar, width: side, height: bar)
         let room = delete.frame.minX - letters.frame.maxX, each = room / CGFloat(jumps.count)
@@ -97,17 +106,18 @@ final class EmojiPanel: UIView {
             jump.frame = CGRect(x: letters.frame.maxX + CGFloat(index) * each, y: bounds.maxY - bar, width: each, height: bar)
         }
         grid.frame = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height - bar)
+        placeMark()
         guard grid.bounds.size != laidOut else { return }
         laidOut = grid.bounds.size
-        let rows = max(2, ((laidOut.height - Self.titleHeight) / 40).rounded(.down))
+        let rows = max(2, ((laidOut.height - Self.titleHeight) / 36).rounded(.down))
         let high = ((laidOut.height - Self.titleHeight) / rows).rounded(.down)
-        flow.itemSize = CGSize(width: ((bounds.width - 2 * margin) / (bounds.width > 500 ? 14 : 8)).rounded(.down), height: high)
-        flow.sectionInset = UIEdgeInsets(top: Self.titleHeight, left: margin, bottom: 0, right: Tokens.Size.emojiGroup)
+        flow.itemSize = CGSize(width: Tokens.Size.emojiCell, height: high)
+        flow.sectionInset = UIEdgeInsets(top: Self.titleHeight, left: 3, bottom: 0, right: Tokens.Size.emojiGroup)
         flow.invalidateLayout()
         grid.layoutIfNeeded()
         for (section, title) in titles.enumerated() {
             guard let first = flow.layoutAttributesForItem(at: IndexPath(item: 0, section: section)) else { continue }
-            title.frame = CGRect(x: first.frame.minX + 6, y: 0, width: title.intrinsicContentSize.width, height: Self.titleHeight)
+            title.frame = CGRect(x: first.frame.minX + 9, y: 0, width: title.intrinsicContentSize.width, height: Self.titleHeight)
         }
     }
 
@@ -121,8 +131,18 @@ final class EmojiPanel: UIView {
         mark(group)
     }
 
-    /// The group at the left edge has the darker symbol.
+    private func placeMark() {
+        let side = Tokens.Size.emojiMark, middle = jumps[group].center
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        mark.frame = CGRect(x: middle.x - side / 2, y: middle.y - side / 2, width: side, height: side)
+        mark.backgroundColor = Tokens.Colors.keyPressed.uiColor.resolvedColor(with: traitCollection).cgColor
+        CATransaction.commit()
+    }
+
     private func mark(_ group: Int) {
+        self.group = group
+        placeMark()
         for (index, jump) in jumps.enumerated() {
             jump.tintColor = index == group ? .label : .secondaryLabel
             jump.isSelected = index == group

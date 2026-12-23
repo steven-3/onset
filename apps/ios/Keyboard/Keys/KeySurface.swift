@@ -18,6 +18,7 @@ final class KeySurface: UIView {
     var isCapsLocked: Bool { touches.isCapsLocked }
     var returnKey = ReturnKey() { didSet { if returnKey != oldValue { refresh() } } }
     var showsGlobe = false { didSet { if showsGlobe != oldValue { setNeedsLayout() } } }
+    var field = FieldKind.text { didSet { if field != oldValue { setNeedsLayout() } } }
     /// Off in the setting "Swipe to type", and always while VoiceOver runs.
     var allowsSwiping = true { didSet { updateSwiping() } }
 
@@ -93,7 +94,7 @@ final class KeySurface: UIView {
         touches.place = KeyLayout.Place(
             size: bounds.size, sideInset: max(safeAreaInsets.left, safeAreaInsets.right),
             isLandscape: traitCollection.verticalSizeClass == .compact, isPad: traitCollection.userInterfaceIdiom == .pad,
-            showsGlobe: showsGlobe, scale: max(1, traitCollection.displayScale))
+            showsGlobe: showsGlobe, field: field, scale: max(1, traitCollection.displayScale))
         trail.frame = bounds
         refresh()
     }
