@@ -552,7 +552,11 @@ fn is_hesitation(tokens: &[Token<'_>], idx: usize, arena: &str) -> bool {
                 return false;
             }
             let prev = prev_active(tokens, idx).map(|k| tokens[k].lower_str(arena));
-            !matches!(prev, Some("the" | "an" | "to" | "in" | "at"))
+            // "Err on the side of caution."
+            let is_the_verb = w == "err"
+                && tok.trailing.is_empty()
+                && next_active(tokens, idx).is_some_and(|n| tokens[n].lower_str(arena) == "on");
+            !is_the_verb && !matches!(prev, Some("the" | "an" | "to" | "in" | "at"))
         }
         "mm" | "mmm" => {
             let prev_is_num = prev_active(tokens, idx).is_some_and(|k| tokens[k].is_numeric());
@@ -1152,6 +1156,9 @@ fn remove_false_starts(tokens: &mut [Token<'_>], arena: &str) {
                     DANGLING_AUX.contains(&second)
                         && !tokens[i].pauses()
                         && (hesitated || !had_break)
+                        // "You do you."
+                        && !retry.is_empty()
+                        && !tokens[j].ends_sentence()
                 }
                 3 => {
                     matches!(
@@ -1159,6 +1166,10 @@ fn remove_false_starts(tokens: &mut [Token<'_>], arena: &str) {
                         "want" | "need" | "have" | "had" | "used" | "going" | "try" | "trying"
                     ) && tokens[i + 2].lower_str(arena) == "to"
                         && RETRIES.contains(&retry)
+                        // "We have to, we need the money" holds two clauses.
+                        && (hesitated
+                            || matches!(retry, "gotta" | "wanna")
+                            || tokens.get(j + 2).is_some_and(|t| t.lower_str(arena) == "to"))
                 }
                 _ => false,
             };

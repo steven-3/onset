@@ -301,6 +301,12 @@ fn should_keep_single_repeat(
     if ends_a_clause(tokens, start, arena) || (w == "i" && answers(tokens, start, arena)) {
         return true;
     }
+    if !has_comma
+        && !tokens[start].had_hesitation_after
+        && belongs_twice(tokens, start, last, arena)
+    {
+        return true;
+    }
     if has_comma {
         let before = prev_active(tokens, start).map_or("", |p| tokens[p].lower_str(arena));
         let after = next_active(tokens, last)
@@ -386,6 +392,69 @@ fn should_keep_single_repeat(
     }
 
     false
+}
+
+/// "I gave her her keys back" and "turn it on on Monday": the first copy ends one phrase and the
+/// second opens the next.
+fn belongs_twice(tokens: &[Token<'_>], start: usize, last: usize, arena: &str) -> bool {
+    let word = |at: Option<usize>| at.map_or("", |k| tokens[k].lower_str(arena));
+    let before = prev_active(tokens, start).filter(|&p| !tokens[p].ends_sentence());
+    let after = next_active(tokens, last).filter(|_| !tokens[last].ends_sentence());
+    match tokens[start].lower_str(arena) {
+        "her" => {
+            after.is_some()
+                && matches!(
+                    word(before),
+                    "give"
+                        | "gave"
+                        | "tell"
+                        | "told"
+                        | "show"
+                        | "showed"
+                        | "send"
+                        | "sent"
+                        | "ask"
+                        | "asked"
+                )
+        }
+        "on" | "in" => {
+            let names_a_time = matches!(
+                word(after),
+                "monday"
+                    | "tuesday"
+                    | "wednesday"
+                    | "thursday"
+                    | "friday"
+                    | "saturday"
+                    | "sunday"
+                    | "january"
+                    | "february"
+                    | "march"
+                    | "april"
+                    | "may"
+                    | "june"
+                    | "july"
+                    | "august"
+                    | "september"
+                    | "october"
+                    | "november"
+                    | "december"
+            );
+            // "Turn it on", "log in": a verb, or one with a short object, takes the first copy.
+            let takes_it = matches!(word(before), "it" | "them" | "that" | "this")
+                || (before.is_some() && !is_function_stutter_word(word(before)));
+            takes_it && (names_a_time || word(after) == "the" && is_particle_verb(word(before)))
+        }
+        _ => false,
+    }
+}
+
+/// A verb that "on" or "in" may belong to: "log in in the morning".
+fn is_particle_verb(word: &str) -> bool {
+    matches!(
+        word,
+        "log" | "logged" | "sign" | "signed" | "turn" | "turned" | "move" | "moved"
+    )
 }
 
 fn phrase_repeat_end(

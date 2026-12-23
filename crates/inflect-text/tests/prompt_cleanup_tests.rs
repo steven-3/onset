@@ -111,6 +111,17 @@ fn prompt_rules_keep_what_only_looks_like_fluff() {
 }
 
 #[test]
+fn a_prompt_of_greetings_only_is_not_empty() {
+    check(&[
+        ("Hello. Hi there.", "Hello. Hi there."),
+        ("Hey Claude. Thank you.", "Hey Claude. Thank you."),
+        ("Hello. Open the tab.", "Open the tab."),
+    ]);
+    let said = "Hello. Hi there.";
+    assert_eq!(with_model(said, said).0, said);
+}
+
+#[test]
 fn only_the_prompt_style_cuts_openers() {
     let said = "Okay so the build fails. Honestly, the log looks kind of empty.";
     assert_eq!(rules(said, &Mode::clean()), said);

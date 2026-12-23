@@ -27,12 +27,14 @@ pub(crate) fn cut_spoken_fluff(
     if corrects_itself(&raw) {
         return None;
     }
-    // `check_prompt_output` without its search for a tidier text, which this is.
+    // `check_prompt_output` without its search for a tidier text, which this is. A dictation of
+    // greetings only ("Hello. Hi there.") goes out as it was said.
     let passes = |said: &str, wrote: &str| {
-        matches!(
-            check_prompt_edit(said.trim(), wrote.trim(), formatting),
-            AcceptanceDecision::Accept(_)
-        )
+        wrote.contains(char::is_alphanumeric)
+            && matches!(
+                check_prompt_edit(said.trim(), wrote.trim(), formatting),
+                AcceptanceDecision::Accept(_)
+            )
     };
     let whole = join(&sentences, &cuts);
     if passes(&raw, &whole) {

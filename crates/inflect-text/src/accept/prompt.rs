@@ -31,6 +31,7 @@ pub(super) fn check_prompt_output(
         AcceptanceDecision::Accept(edit) => {
             let passes = |text: &String| {
                 *text != edit
+                    && text.contains(char::is_alphanumeric)
                     && matches!(
                         check_prompt_edit(raw, text, formatting),
                         AcceptanceDecision::Accept(_)
@@ -942,7 +943,9 @@ fn leading_opener(text: &str) -> Option<(usize, bool)> {
         let phrase: Vec<&str> = phrase.split(' ').collect();
         let next = words.get(phrase.len())?;
         let matches = phrase.iter().zip(&words).all(|(want, got)| want == got);
-        (matches && !KEEP_OPENER_BEFORE.contains(&next.as_str()))
+        // "Hi there" alone is one greeting, not "hi" and more.
+        let half = next == "there" && matches!(phrase[..], ["hi" | "hey"]);
+        (matches && !half && !KEEP_OPENER_BEFORE.contains(&next.as_str()))
             .then(|| (spans[phrase.len() - 1].1, frame))
     })
 }

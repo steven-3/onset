@@ -329,3 +329,60 @@ doubles-mean-stay03	doubles	That's what he said, um, he said it twice.	That's wh
 seam-mean-go04	seam	Is there a way to, uh, how do I turn it off?	Is there a way to, how do I turn it off?
 like-mean-go08	like	Can you like check if the pump is on?	Can you check if the pump is on?
 like-mean-stay07	like	Tell me what you like if you can.	=
+# The verb "like", which is not filler
+like-verb-stay01	like	I tried the new version and like the colors.	=
+like-verb-stay02	like	I haven't used it much but like the idea.	=
+like-verb-stay03	like	I use dark mode and like clean layouts.	=
+like-verb-stay04	like	We rent a flat but like the one that faces the park.	=
+like-verb-stay05	like	They moved here and like a quiet street.	=
+like-verb-stay06	like	We went once and like when it snows.	=
+like-verb-stay07	like	I like work that matters.	=
+like-verb-stay08	like	I don't like text that jumps around.	=
+like-verb-stay09	like	I like email the most.	=
+like-verb-stay10	like	We would like copy that converts.	=
+like-verb-stay11	like	Did you like play the old way?	=
+like-verb-stay12	like	You must like coffee a lot.	=
+like-verb-stay13	like	She should like Italian food.	=
+like-verb-stay14	like	You should like chocolate.	=
+like-verb-stay15	like	Some like tea and some like coffee.	=
+like-verb-stay16	like	I know some like spicy food.	=
+like-verb-stay17	like	Add like buttons to the feed.	=
+like-verb-stay18	like	We need like counts on each post.	=
+like-verb-stay19	like	Leave a like below.	=
+like-verb-stay20	like	Give it a like if you agree.	=
+like-verb-stay21	like	Follow, like, and share this post.	=
+like-verb-stay22	like	Like, share, and subscribe.	=
+like-verb-stay23	like	Comment, like or repost it.	=
+like-verb-go01	like	We tried it and like the server was down.	We tried it and the server was down.
+like-verb-go02	like	So the lid broke and like the box was empty.	So the lid broke and the box was empty.
+like-verb-go03	like	We like move them every day.	We move them every day.
+like-verb-go04	like	You should like change the lock.	You should change the lock.
+like-verb-go05	like	You must like really press it.	You must really press it.
+like-verb-go06	like	We need some like glue.	We need some glue.
+like-verb-go07	like	The page has three buttons and like a menu.	The page has three buttons and a menu.
+like-verb-go08	like	I said, like, save it for later.	I said save it for later.
+sounds-stay01	sounds	We should err on the side of caution.	=
+sounds-stay02	sounds	Err on the side of caution.	=
+sounds-stay03	sounds	They always err on the safe side.	=
+sounds-go01	sounds	We should, err, on Monday, call them.	We should on Monday, call them.
+sounds-go02	sounds	We should err call them.	We should call them.
+doubles-twice-stay01	doubles	I gave her her keys back.	=
+doubles-twice-stay02	doubles	Tell her her order is ready.	=
+doubles-twice-stay03	doubles	Turn it on on Monday.	=
+doubles-twice-stay04	doubles	Log in in the morning.	=
+doubles-twice-go01	doubles	Put it on on the shelf.	Put it on the shelf.
+doubles-twice-go02	doubles	I found her her coat.	I found her coat.
+starts-two-stay01	starts	We have to, we need the money.	=
+starts-two-stay02	starts	You have to, you will lose the data otherwise.	=
+starts-two-stay03	starts	You do you.	=
+starts-two-go01	starts	I want to, I need to leave at noon.	I need to leave at noon.
+starts-two-go02	starts	We need to, um, we should call them.	We should call them.
+names-to-stay01	names	I need to get hub caps for the car.	=
+names-to-stay02	names	I want you to type script tags into the box.	=
+names-to-stay03	names	She asked me to get hub caps.	=
+names-to-go01	names	We moved the site to type script.	We moved the site to TypeScript.
+names-to-go02	names	Push it to get hub.	Push it to GitHub.
+prices-point-go01	prices	It is one point five x faster.	It is 1.5x faster.
+prices-point-go02	prices	We have two point five K followers.	We have 2.5K followers.
+prices-point-stay01	prices	At this point five x solutions exist.	=
+prices-point-stay02	prices	It is 1.5x faster.	=
