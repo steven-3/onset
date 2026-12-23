@@ -77,6 +77,17 @@ struct KeyStyle {
                 context.setFillColor(ink.cgColor)
                 bars.forEach(context.fill)
             }
+        case .grin:
+            // Lying down everything on a key is a little smaller.
+            let grow = face.size / 19, middle = CGPoint(x: size.width / 2 + 0.17, y: size.height / 2 + face.drop)
+            let place = CGAffineTransform(translationX: middle.x, y: middle.y).scaledBy(x: grow, y: grow)
+            // An outline on a light key and filled on a dark one, as Apple’s.
+            return paint(CGRect(x: -9.5, y: -9.5, width: 19, height: 19).applying(place)) { context in
+                context.concatenate(place)
+                context.setFillColor(ink.cgColor)
+                context.addPath(Self.grin(isFilled: look.isDark))
+                context.fillPath(using: .evenOdd)
+            }
         case .symbol(let name):
             let weight = look.isBold ? UIImage.SymbolWeight.semibold : face.isLight ? .light : .regular
             let configuration = UIImage.SymbolConfiguration(pointSize: face.size, weight: weight)
@@ -122,6 +133,26 @@ struct KeyStyle {
             draw($0.cgContext)
         }
         return image.cgImage.map { Picture(image: $0, frame: frame) }
+    }
+
+    /// A laughing face around the middle, for the even-odd rule: what lies in it twice is a hole.
+    private static func grin(isFilled: Bool) -> CGPath {
+        let path = CGMutablePath()
+        path.addEllipse(in: CGRect(x: -9.5, y: -9.5, width: 19, height: 19))
+        if !isFilled { path.addEllipse(in: CGRect(x: -7.86, y: -7.86, width: 15.72, height: 15.72)) }
+        for x in [-2.75, 2.75] { path.addEllipse(in: CGRect(x: x - 1.15, y: -3.5, width: 2.3, height: 2.74)) }
+        path.move(to: CGPoint(x: -6.13, y: 0.57))
+        path.addQuadCurve(to: CGPoint(x: 6.13, y: 0.57), control: CGPoint(x: 0, y: 2.45))
+        path.addCurve(to: CGPoint(x: 0, y: 6.49), control1: CGPoint(x: 5.95, y: 3.9), control2: CGPoint(x: 3.4, y: 6.49))
+        path.addCurve(to: CGPoint(x: -6.13, y: 0.57), control1: CGPoint(x: -3.4, y: 6.49), control2: CGPoint(x: -5.95, y: 3.9))
+        path.closeSubpath()
+        // The teeth.
+        path.move(to: CGPoint(x: -5.15, y: 1.6))
+        path.addQuadCurve(to: CGPoint(x: 5.15, y: 1.6), control: CGPoint(x: 0, y: 3.28))
+        path.addLine(to: CGPoint(x: 4.8, y: 3.1))
+        path.addQuadCurve(to: CGPoint(x: -4.8, y: 3.1), control: CGPoint(x: 0, y: 3.98))
+        path.closeSubpath()
+        return path
     }
 
     /// “#+=”.

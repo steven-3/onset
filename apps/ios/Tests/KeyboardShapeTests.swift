@@ -7,8 +7,8 @@ struct KeyboardShapeTests {
     private func memory() -> KeyboardMemory { KeyboardMemory(UserDefaults(suiteName: "shape-\(UUID().uuidString)")!) }
 
     @Test(arguments: [
-        (KeyboardSize.compact, false, 0, CGFloat(156), CGFloat(184)), (.full, false, 0, 270, 304),
-        (.compact, true, 0, 80, 104), (.full, true, 0, 202, 226), (.compact, false, 3, 168, 208),
+        (KeyboardSize.compact, false, 0, CGFloat(160), CGFloat(188)), (.full, false, 0, 274, 308),
+        (.compact, true, 0, 80, 104), (.full, true, 0, 202, 226), (.compact, false, 3, 172, 212),
     ]) func theKeyboardIsAsTallAsDrawn(
         size: KeyboardSize, isLandscape: Bool, step: Int, height: CGFloat, tall: CGFloat
     ) {

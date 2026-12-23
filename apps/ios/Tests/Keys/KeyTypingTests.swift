@@ -64,6 +64,48 @@ extension HostTextField: TypingField {
         }
     }
 
+    /// Apple’s keyboard: 1.2 seconds between them still, 1.26 no more.
+    @Test(arguments: [(0.1, "Well. "), (0.6, "Well. "), (1.2, "Well. "), (1.26, "Well  ")])
+    func twoSpacesMakeAFullStopUnlessTheSecondComesLate(pause: Double, result: String) async {
+        let field = SearchField("Well")
+        var now = 100.0
+        let typing = KeyTyping(field: field, engine: TypingEngine(vocabulary: [], spelling: nil, data: Desk.data), bar: bench.bar) { now }
+        field.onReport = { typing.fieldChanged() }
+        typing.fieldChanged()
+        for _ in 0..<2 {
+            typing.press(.space)
+            await turns()
+            now += pause
+        }
+        #expect(field.text == result)
+    }
+
+    /// A thumb high on the space bar comes with the letters it could have meant. It is a space all the same.
+    @Test(arguments: [(0.6, "Well. "), (1.3, "Well  ")])
+    func aSpaceCloseToLettersCountsAsOneOfTheTwo(pause: Double, result: String) async {
+        for high in [0, 1] {
+            let field = SearchField("Well")
+            var now = 100.0
+            let typing = KeyTyping(field: field, engine: TypingEngine(vocabulary: [], spelling: nil, data: Desk.data), bar: bench.bar) { now }
+            field.onReport = { typing.fieldChanged() }
+            typing.fieldChanged()
+            for index in 0..<2 {
+                typing.press(index == high ? .character(" ", candidates: ["v": 0.2]) : .space)
+                await turns()
+                now += pause
+            }
+            #expect(field.text == result)
+        }
+    }
+
+    @Test func aSwipeInAnEmptyFieldShowsItsGuesses() {
+        let typing = typing(in: SearchField())
+        typing.press(.swipe(Desk.path("hello"), isFinal: false))
+        #expect(bench.bar.suggestions.first(where: \.isNext)?.text == "Hello")
+        typing.press(.swipe([], isFinal: true))
+        #expect(bench.bar.suggestions.isEmpty)
+    }
+
     @Test(arguments: [("we saw teh", "we saw the"), ("cats", "cats")])
     func returnSearchesAlsoWhenItCorrectsTheLastWord(typed: String, searched: String) async {
         let field = SearchField()
@@ -155,6 +197,74 @@ extension HostTextField: TypingField {
         await press(.returnKey)
         await type("we")
         #expect(field.text == written + "\nWe")
+    }
+
+    /// Keys, voice and keys again in one sentence. ⌫ deletes, ~word is swiped, and what is spoken
+    /// is put in as it is, with the space it needs.
+    @Test(arguments: [
+        (["lets meet ", "at the station", " then "], "Let’s meet at the station then "),
+        (["we saw teh", "red house", " there "], "We saw teh red house there "),
+        (["we saw teh ", "red house", "⌫"], "We saw the red hous"),
+        (["i wil ", "go hone", " now "], "I will go hone now "),
+        (["~hello", "see you", "~tomorrow"], "Hello see you tomorrow"),
+        (["~hello", "see you", "⌫"], "Hello see yo"),
+        (["so,", "see you", "."], "So, see you."),
+        (["see you ", "at noon", "  "], "See you at noon. "),
+    ])
+    func aVoiceInTheMiddleOfASentence(parts: [String], written: String) async {
+        for closes in [true, false] {
+            let bench = BarBench()
+            bench.bar.handle(.modeChosen("raw"))
+            let engine = TypingEngine(vocabulary: [], spelling: nil, data: Desk.data)
+            var now = 100.0
+            let typing = KeyTyping(field: bench.field, engine: engine, bar: bench.bar) { now }
+            func report() async {
+                await turns()
+                bench.bar.handle(.fieldChanged)
+                typing.fieldChanged()
+            }
+            func press(_ part: String) async {
+                if part.hasPrefix("~") {
+                    typing.press(.swipe(Desk.path(String(part.dropFirst())), isFinal: true))
+                    return await report()
+                }
+                for letter in part {
+                    now += 0.2
+                    switch letter {
+                    case " ": typing.press(.space)
+                    case "⌫": typing.press(.deleteCharacter)
+                    default: typing.press(.character(engine.isShifted ? letter.uppercased() : String(letter), candidates: [:]))
+                    }
+                    await report()
+                }
+            }
+            await report()
+            await press(parts[0])
+            now += 1
+            bench.tapDictate()
+            for end in parts[1].indices where parts[1][end] == " " {
+                bench.say(String(parts[1][..<end]))
+                await report()
+            }
+            bench.say(parts[1])
+            await report()
+            if closes {
+                bench.voice.last = parts[1]
+                bench.bar.handle(.talkPressed)
+                bench.bar.handle(.talkReleased)
+                await bench.settle()
+                await report()
+            }
+            now += 1
+            // Without closing, the next key ends the dictation.
+            await press(parts[2])
+            if !closes {
+                bench.voice.finish(parts[1])
+                await bench.settle()
+            }
+            #expect(bench.field.text == written, "\(closes)")
+            #expect(bench.saved?.heard == parts[1])
+        }
     }
 
     @Test func shiftEndsNoDictation() {

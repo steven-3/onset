@@ -16,6 +16,10 @@ final class KeyTyping {
     private var context = TypedContext()
     /// Changes that wait for a turn of their own.
     private var waiting: [() -> Void] = []
+    /// While a finger moves the cursor.
+    private var cursor: (path: CursorPath, time: TimeInterval)?
+    private var lastSpace = -TimeInterval.infinity
+    private var isSwiping = false
     /// Off in the setting "Auto-capitalization": a capital only when the user asks for one.
     var capitalizes = true
     /// The keys follow what the engine expects next.
@@ -33,15 +37,30 @@ final class KeyTyping {
     func press(_ event: KeyEvent) {
         // First: a running dictation lets go of the field before the key changes it. Shift never does.
         if case .shift = event {} else { bar.handle(.typed) }
-        if case .moveCursor(let offset) = event {
-            write([{ [field] in field.moveCursor(by: offset) }])
-            context.forget()
-            return
+        isSwiping = if case .swipe(_, isFinal: false) = event { true } else { false }
+        switch event {
+        case .moveCursor(let steps): return move { $0.move(by: steps) }
+        case .moveLines(let lines): return move { $0.move(lines: lines) }
+        default: cursor = nil
+        }
+        if event.isSpace {
+            if now - lastSpace > KeyTiming.doubleSpace { engine.forgetSpace() }
+            lastSpace = now
         }
         let before = context.before(field.textBeforeCursor, at: now)
         let edit = engine.edit(for: event, before: before, after: field.textAfterCursor ?? "")
         // Shift, or a swipe still going on: nothing for the field.
         if edit == TextEdit() { show() } else { apply(edit) }
+    }
+
+    private func move(_ step: (inout CursorPath) -> Int) {
+        // After a rest iOS knows better where the cursor is.
+        var path = cursor.flatMap { now - $0.time < 0.4 ? $0.path : nil }
+            ?? CursorPath(before: field.textBeforeCursor ?? "", after: field.textAfterCursor ?? "")
+        let offset = step(&path)
+        cursor = (path, now)
+        write([{ [field] in field.moveCursor(by: offset) }])
+        context.forget()
     }
 
     /// There is text before the cursor, also what iOS has not reported yet.
@@ -90,7 +109,7 @@ final class KeyTyping {
     }
 
     private func show() {
-        bar.suggestions = engine.rules.corrects && hasTextBefore ? engine.suggestions : []
+        bar.suggestions = engine.rules.corrects && (hasTextBefore || isSwiping) ? engine.suggestions : []
         onChange(engine)
     }
 }

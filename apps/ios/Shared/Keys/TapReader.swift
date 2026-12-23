@@ -20,9 +20,8 @@ nonisolated final class TapReader {
     private static let missedLetter: Float = 5.5
     /// One l where two belong, or two where one does.
     private static let doubled: Float = 3.5
-    private static let swapped: Float = 3.6
-    private static let costLimit: Float = 13
-    private static let width = 220
+    private static let swapped: Float = 4.2
+    private static let costLimit: Float = 18
     private static let perLetterToCome: Float = 0.35
 
     private static let far: Float = 6
@@ -36,7 +35,10 @@ nonisolated final class TapReader {
     private var walked: [Tap] = []
     private var table = NodeTable()
 
-    init(words: WordList) { self.words = words }
+    /// How many beginnings of words it keeps in mind after each tap.
+    private let width: Int
+
+    init(words: WordList, width: Int = 220) { (self.words, self.width) = (words, width) }
 
     /// The words that fit, best first. With `goingOn`, also words that only begin like the taps.
     func readings(of taps: [Tap], after previous: WordList.Previous, own: OwnWords,
@@ -74,20 +76,35 @@ nonisolated final class TapReader {
         return best
     }
 
-    /// How likely each letter is to be the next one, given the word so far.
-    func nextLetters(after taps: [Tap], previous: WordList.Previous) -> [Float] {
-        var chances = [Float](repeating: 0, count: 26)
+    /// What comes after the word so far: how likely each letter is, and that the word is over.
+    struct Next: Equatable {
+        var letters: [Float] = []
+        var space: Float = unknownEnd
+        /// For words nobody knows.
+        static let unknownEnd: Float = 0.2
+    }
+
+    func next(after taps: [Tap], previous: WordList.Previous) -> Next {
+        var chances = [Float](repeating: 0, count: 26), end: Float = 0
         if taps.isEmpty {
             for word in words.followers(of: previous, limit: 400) {
                 guard let first = words.text(of: word).first, let letter = Letters.of(String(first))?.first else { continue }
                 chances[letter] += exp(words.logLikelihood(of: word, after: previous))
             }
             for child in words.children(WordList.root) { chances[words.letter(child)] += exp(words.logBestShare(child)) * 0.5 }
-        } else if let node = words.node(for: taps.map(\.letter)) {
-            for child in words.children(node) { chances[words.letter(child)] += exp(words.logBestShare(child)) }
+        } else {
+            // Over all words the taps could be the beginning of, not only over what was typed.
+            let ends = walk(taps)
+            let nearest = ends.lazy.map(\.cost).min() ?? 0
+            for state in ends where state.cost < nearest + Self.far {
+                let node = Int(state.node), chance = exp(nearest - state.cost)
+                for child in words.children(node) { chances[words.letter(child)] += chance * exp(words.logBestShare(child)) }
+                end += chance * (words.words(at: node).lazy.map { exp(self.words.logShare($0)) }.max() ?? 0)
+            }
         }
         let sum = chances.reduce(0, +)
-        return sum > 0 ? chances.map { $0 / sum } : []
+        guard sum + end > 0 else { return Next() }
+        return Next(letters: sum > 0 ? chances.map { $0 / sum } : [], space: end / (sum + end))
     }
 
     private func reading(_ word: Int, cost: Float, previous: WordList.Previous) -> Reading {
@@ -160,9 +177,9 @@ nonisolated final class TapReader {
     }
 
     private func keepBest(in index: Int) {
-        guard lists[index].count > Self.width else { return }
+        guard lists[index].count > width else { return }
         lists[index].sort { value($0) > value($1) }
-        lists[index].removeLast(lists[index].count - Self.width)
+        lists[index].removeLast(lists[index].count - width)
     }
 
     /// The commonest words below a node, by always opening the most promising branch.

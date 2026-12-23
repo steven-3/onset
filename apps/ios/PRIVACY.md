@@ -13,7 +13,7 @@ What Onset for iPhone does with what you say and type. The app is in development
 
 ## What you type
 
-The keyboard does not record what you type. It reads the few words around the cursor that iOS shows to every keyboard, to put your dictation in the right place and to suggest words. It does not keep them. iOS does not tell Onset which app you are in, and it shows its own keyboard for hidden passwords.
+The keyboard does not record what you type. It reads the few words around the cursor that iOS shows to every keyboard, to put your dictation in the right place and to suggest words. It does not keep them. It learns how far beside the keys your thumbs land, and keeps that as 24 numbers in its own storage. No letter and no word can be read from them. iOS does not tell Onset which app you are in, and it shows its own keyboard for hidden passwords.
 
 ## What is kept, on your iPhone
 

@@ -18,11 +18,14 @@ final class KeySurface: UIView {
     var isCapsLocked: Bool { touches.isCapsLocked }
     var returnKey = ReturnKey() { didSet { if returnKey != oldValue { refresh() } } }
     var showsGlobe = false { didSet { if showsGlobe != oldValue { setNeedsLayout() } } }
+    var field = FieldKind.text { didSet { if field != oldValue { setNeedsLayout() } } }
     /// Off in the setting "Swipe to type", and always while VoiceOver runs.
     var allowsSwiping = true { didSet { updateSwiping() } }
 
     var onEvent: ((KeyEvent) -> Void)?
-    /// The Compact key was held: `handleInputModeList(from:with:)` opens the list of keyboards.
+    /// To hear and to feel.
+    var onPress: ((KeyPress) -> Void)?
+    /// The emoji key was held: `handleInputModeList(from:with:)` opens the list of keyboards.
     var onKeyboardList: ((UIView, UIEvent) -> Void)?
     /// The globe, chosen without a finger on it.
     var onNextKeyboard: (() -> Void)?
@@ -34,7 +37,7 @@ final class KeySurface: UIView {
     private let plates = KeyPlates()
     private let popover = KeyPopover()
     private let trail = SwipeTrail()
-    /// Where the list of keyboards comes out of the Compact key. It draws nothing.
+    /// Where the list of keyboards comes out of the emoji key. It draws nothing.
     private let listAnchor = UIView()
     private var latestEvent: UIEvent?
     private var timer: Timer?
@@ -60,7 +63,7 @@ final class KeySurface: UIView {
         layer.addSublayer(popover.layer)
 
         touches.onEvent = { [weak self] event in self?.send(event) }
-        touches.onPress = { UIDevice.current.playInputClick() }
+        touches.onPress = { [weak self] in self?.onPress?($0) }
         touches.onKeyboardList = { [weak self] in self?.openKeyboardList() }
         globe.addAction(UIAction { [weak self] _ in self?.pressGlobe() }, for: .touchDown)
         globe.addAction(UIAction { [weak self] _ in self?.liftGlobe() },
@@ -83,6 +86,11 @@ final class KeySurface: UIView {
     }
 
     var layout: KeyLayout { touches.layout }
+    /// How the user’s thumbs miss. The controller keeps it.
+    var thumbs: ThumbMiss {
+        get { touches.thumbs }
+        set { touches.thumbs = newValue }
+    }
 
     // MARK: Drawing
 
@@ -91,7 +99,7 @@ final class KeySurface: UIView {
         touches.place = KeyLayout.Place(
             size: bounds.size, sideInset: max(safeAreaInsets.left, safeAreaInsets.right),
             isLandscape: traitCollection.verticalSizeClass == .compact, isPad: traitCollection.userInterfaceIdiom == .pad,
-            showsGlobe: showsGlobe, scale: max(1, traitCollection.displayScale))
+            showsGlobe: showsGlobe, field: field, scale: max(1, traitCollection.displayScale))
         trail.frame = bounds
         refresh()
     }
@@ -116,7 +124,7 @@ final class KeySurface: UIView {
             drawnLayout = layout
         }
         plates.show(layout, faces: faces, pressed: pressed, style: style)
-        trail.color = Tokens.Colors.muted.uiColor.resolvedColor(with: traitCollection)
+        trail.color = Tokens.Colors.swipeTrail.uiColor.resolvedColor(with: traitCollection)
         let globeKey = layout.index(of: .globe).map { layout.keys[$0] }
         globe.isHidden = globeKey == nil
         globe.frame = globeKey?.touchArea ?? .zero
@@ -127,7 +135,7 @@ final class KeySurface: UIView {
     /// Draws only what a touch changed. `again` when the keys below it did.
     private func drawLook(again: Bool = false) {
         let look = touches.look
-        if touches.look.isSwiping { trail.show(touches.path, in: layout) } else if drawn.isSwiping { trail.vanish() }
+        if look.isSwiping { trail.show(touches.path, in: layout) } else if drawn.isSwiping { trail.lift() }
         guard again || look != drawn else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -268,7 +276,7 @@ final class KeySurface: UIView {
     private func send(_ event: KeyEvent) { onEvent?(event) }
 
     private func openKeyboardList() {
-        guard let event = latestEvent, let key = layout.index(of: .resize(.compact)) else { return }
+        guard let event = latestEvent, let key = layout.index(of: .emoji) else { return }
         listAnchor.frame = layout.keys[key].frame
         onKeyboardList?(listAnchor, event)
     }

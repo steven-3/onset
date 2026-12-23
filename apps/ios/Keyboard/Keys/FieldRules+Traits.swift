@@ -16,6 +16,19 @@ extension FieldRules {
         if isAddress { capitals = .none }
         corrects = traits.autocorrectionType != .no && !isAddress
         curlsQuotes = traits.smartQuotesType != .no && !isAddress
+        joinsDashes = traits.smartDashesType != .no && !isAddress
+        joinsDots = joinsDashes
+    }
+}
+
+extension FieldKind {
+    init(_ traits: UITextInputTraits) {
+        self = switch traits.keyboardType ?? .default {
+        case .emailAddress: .email
+        case .URL: .address
+        case .webSearch: .webSearch
+        default: .text
+        }
     }
 }
 

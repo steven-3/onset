@@ -53,6 +53,12 @@ import Testing
         #expect(face(.character("a"), x: 26.33).inPopover(baseline: 46, isLandscape: false, scale: 1).nudge == 0)
     }
 
+    /// Measured on Apple’s keyboard: beside space it is smaller and 4 higher than beside the comma.
+    @Test func aFullStopBesideSpaceStandsHigher() {
+        #expect(face(.character("."), width: 43.33).baseline == 26.4 && face(.character("."), width: 33.33).size == 23)
+        #expect(face(.character("."), width: 49.33).baseline == 31 && face(.character("."), width: 59.67).size == 27)
+    }
+
     @Test func deleteIsFilledWhileItIsHeld() {
         #expect(face(.delete).pressed.content == .symbol("delete.left.fill"))
         #expect(face(.shift).pressed == face(.shift))

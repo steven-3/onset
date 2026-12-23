@@ -11,21 +11,39 @@ struct KeyLook: Equatable {
     var isSwiping = false
 }
 
-/// How long and how far a finger goes before it means something else. Seconds and points.
+/// How long and how far a finger goes before it means something else. Seconds and points. The holds,
+/// the double taps, delete and the cursor go by Apple’s keyboard, measured in the iOS 27.2 simulator.
 enum KeyTiming {
-    static let swipeStart: CGFloat = 12
+    /// Half a key. A thumb in a hurry slides that far while it lifts.
+    static let swipeStart: CGFloat = 20
+    /// A swipe that stays within this many keys was a tap: people’s shortest words go farther.
+    static let tapReach: CGFloat = 0.9
+    /// The same just behind a tapped letter, where nobody swipes a word.
+    static let tapReachInWord: CGFloat = 1.9
+    static let inWord: TimeInterval = 1
+    /// A finger that slides this slowly to another key chose that one.
+    static let slowSlide: TimeInterval = 0.35
     /// A popover stays this long after its finger, so that a fast tap shows it too.
     static let popoverStays: TimeInterval = 0.05
-    static let optionsAfter: TimeInterval = 0.45
-    static let cursorAfter: TimeInterval = 0.3
-    static let pointsPerCharacter: CGFloat = 9
-    /// The Compact key opens the list of keyboards.
+    static let optionsAfter: TimeInterval = 0.37
+    static let cursorAfter: TimeInterval = 0.34
+    /// A finger that held space this long and moved nothing typed a slow space, as in the middle of a sentence on Apple’s.
+    static let slowSpace: TimeInterval = 0.52
+    static let pointsPerCharacter: CGFloat = 5
+    static let pointsPerLine: CGFloat = 16
+    /// The emoji key opens the list of keyboards.
     static let listAfter: TimeInterval = 0.5
-    static let repeatAfter: TimeInterval = 0.4
+    static let repeatAfter: TimeInterval = 0.5
     static let repeatEvery: TimeInterval = 0.1
-    static let wordsAfter: TimeInterval = 2
-    static let wordsEvery: TimeInterval = 0.3
+    /// Then two words at a time.
+    static let wordsAfter: TimeInterval = 2.45
+    static let wordsEvery: TimeInterval = 0.35
+    /// Shift tapped twice within this stays on.
     static let doubleTap: TimeInterval = 0.3
+    /// Two spaces within this make a full stop.
+    static let doubleSpace: TimeInterval = 1.22
+    /// Shift held longer than this was not tapped.
+    static let heldShift: TimeInterval = 0.3
     /// Guesses while the finger still moves.
     static let guessEvery: TimeInterval = 0.07
     static let longestPath = 2048

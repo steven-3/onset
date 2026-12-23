@@ -53,7 +53,7 @@ export SWIFT_BACKTRACE=enable=no
 swift build --build-tests --package-path apps/ios
 run() { swift test --skip-build --ignore-lock --package-path apps/ios "$@"; }
 swipes="SwipeDecoderTests"
-taps="TypingAccuracyTests|TypingEngineTests|KeyTypingTests"
+taps="TypingAccuracyTests|TypingEngineTests|KeyTypingTests|KeyTouchesTests|PhraseTests"
 sound="RealSpeechTests|WebMicrophoneTests"
 run --filter "$swipes" &
 swiping=$!

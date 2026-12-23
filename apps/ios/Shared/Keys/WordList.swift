@@ -170,6 +170,11 @@ nonisolated enum Letters {
         return letters.isEmpty ? nil : letters
     }
 
+    /// As a finger draws them: two equal letters in a row are one.
+    static func merged(_ letters: [Int]) -> [Int] {
+        letters.enumerated().filter { $0.offset == 0 || letters[$0.offset - 1] != $0.element }.map(\.element)
+    }
+
     /// The word list writes every apostrophe as ’.
     static func straightened(_ text: some StringProtocol) -> String {
         text.replacingOccurrences(of: "'", with: "’")

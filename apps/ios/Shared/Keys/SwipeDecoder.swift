@@ -16,8 +16,13 @@ nonisolated final class SwipeDecoder {
         var score: Float
     }
 
-    /// How much the language counts against the shape. Set on swipes that are not in any test.
-    static let languageWeight: Float = 0.5
+    // How the shape, the language and the whole line weigh against each other. Set on swipes of
+    // people who are in no test.
+    static let languageWeight: Float = 0.7
+    /// For each letter the finger touches: chances that multiply up frown on long words.
+    static let letterWorth: Float = 1.5
+    /// For each key’s width between the swipe and the straight line through the word’s letters.
+    static let distanceWeight: Float = 2
 
     private let words: WordList
     private let model: SwipeModel
@@ -35,14 +40,17 @@ nonisolated final class SwipeDecoder {
         frames.fill(from: path)
         model.read(frames.frames)
         let count = frames.frames.count
+        let line = SwipeLine(path)
         var found: [Guess] = []
 
         for beginning in beam.run(model.chances, frames: count) {
             let shape = log(beginning.total) + beam.scale
-            var node: Int? = Int(beginning.node)
+            var node: Int? = Int(beginning.node), fit: Float?
             while let here = node {
                 for word in words.words(at: here) where !words.isHidden(word) {
-                    let score = shape + Self.languageWeight * words.logLikelihood(of: word, after: previous)
+                    // All words of one beginning are the same line.
+                    fit = fit ?? shape + Self.fit(of: Letters.merged(Letters.of(words.text(of: word)) ?? []), to: line)
+                    let score = fit! + Self.languageWeight * words.logLikelihood(of: word, after: previous)
                     found.append(Guess(text: "", word: word, score: score))
                 }
                 // "to" and "too" are one swipe.
@@ -51,7 +59,7 @@ nonisolated final class SwipeDecoder {
         }
         for own in own.all {
             guard let shape = Self.shape(of: own.merged, in: model.chances, frames: count) else { continue }
-            found.append(Guess(text: own.text, word: nil, score: shape + Self.languageWeight * own.logShare))
+            found.append(Guess(text: own.text, word: nil, score: shape + Self.fit(of: own.merged, to: line) + Self.languageWeight * own.logShare))
         }
 
         var best: [Guess] = []
@@ -61,6 +69,11 @@ nonisolated final class SwipeDecoder {
             if !best.contains(where: { $0.text == guess.text }) { best.append(guess) }
         }
         return best
+    }
+
+    /// What the word’s letters say apart from the model.
+    private static func fit(of letters: [Int], to line: SwipeLine) -> Float {
+        letterWorth * Float(letters.count) - distanceWeight * line.distance(to: letters)
     }
 
     /// Logarithm of how well `letters` fit the frames, for words that are not in the list.
