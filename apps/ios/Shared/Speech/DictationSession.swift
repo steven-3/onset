@@ -30,7 +30,7 @@ final class DictationSession {
 
     private(set) var phase = Phase.idle
     private(set) var words = HeardWords()
-    /// The loudness of the last moments, 0...1, newest last.
+    /// The loudness of the last moments, 0...1, one for every 50 ms, newest last.
     private(set) var levels: [Float] = []
     private(set) var seconds: Double = 0
 
@@ -49,6 +49,7 @@ final class DictationSession {
         var pump: Task<Void, Never>?
         var reader: Task<Void, Never>?
         var ending = false
+        var meter = LoudnessMeter()
         init(mode: String, source: any AudioSource, recognizer: any Recognizer) {
             (self.mode, self.source, self.recognizer) = (mode, source, recognizer)
         }
@@ -117,7 +118,7 @@ final class DictationSession {
                 guard self.run === run else { return }
                 if phase == .starting { phase = .listening }
                 seconds += Double(samples.count) / 16_000
-                append(level: Self.level(of: samples))
+                append(run.meter.levels(of: samples))
                 await run.recognizer.feed(samples)
                 if isSilent, samples.contains(where: { $0 != 0 }) { isSilent = false }
                 if isSilent, seconds > parts.silenceBudget { throw ListeningProblem.silent }
@@ -200,15 +201,8 @@ final class DictationSession {
         return nil
     }
 
-    private func append(level: Float) {
-        levels.append(level)
+    private func append(_ newest: [Float]) {
+        levels.append(contentsOf: newest)
         if levels.count > Self.levelCount { levels.removeFirst(levels.count - Self.levelCount) }
-    }
-
-    /// Loudness on the scale the waveform draws. The same curve as the Mac's `Envelope`.
-    static func level(of samples: Samples) -> Float {
-        guard !samples.isEmpty else { return 0 }
-        let power = samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count)
-        return min(1, (power.squareRoot() * 3).squareRoot())
     }
 }
