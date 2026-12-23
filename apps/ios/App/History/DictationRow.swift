@@ -1,108 +1,91 @@
 import SwiftUI
 
-/// One dictation in History: two quiet lines, or open with everything the user can do with it.
+/// One dictation in History: the words, a quiet line and the time. The open row has everything the
+/// user can do with it.
 struct DictationRow: View {
     let dictation: Dictation
     let isOpen: Bool
+    /// The exact spoken words in place of the clean text.
     @Binding var showsSpoken: Bool
-    /// Opens or closes the row. The newest has nothing to toggle.
+    /// Opens or closes the row. The newest is always open.
     var toggle: (() -> Void)?
     var fix: () -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var text: String { showsSpoken ? dictation.heard : dictation.text }
+    private var isLarge: Bool { typeSize.isAccessibilitySize }
 
     var body: some View {
-        if isOpen { open } else { closed }
-    }
-
-    private var closed: some View {
-        HStack(spacing: 10) {
-            Button { toggle?() } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(text).font(.words).foregroundStyle(Palette.text)
-                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                    details
-                }
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
+        VStack(alignment: .leading, spacing: Tokens.Space.gap) {
+            if let toggle {
+                Button(action: toggle) { words }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(isOpen ? "Hides what you can do with it" : "Shows the whole dictation")
+            } else {
+                words.accessibilityElement(children: .combine)
             }
-            .buttonStyle(.plain)
-            .accessibilityHint("Shows the whole dictation")
-            CopyTextButton(text: text) { isCopied in
-                Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
-                    .contentTransition(.symbolEffect(.replace))
-                    .foregroundStyle(Palette.muted)
-                    .frame(width: 44, height: 44)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(PressStyle())
-            .padding(.trailing, -10)
+            if isOpen { buttons.transition(.opacity) }
         }
+        .padding(.vertical, Tokens.Space.optical)
     }
 
-    private var open: some View {
-        VStack(alignment: .leading, spacing: 13) {
-            VStack(alignment: .leading, spacing: 7) {
+    private var words: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.gap) {
+            VStack(alignment: .leading, spacing: Tokens.Space.unit) {
                 Text(text)
                     .font(.words)
                     .foregroundStyle(Palette.text)
+                    .lineLimit(isOpen || isLarge ? nil : 2)
                     .contentTransition(.opacity)
-                    .fixedSize(horizontal: false, vertical: true)
                 details
             }
+            .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(.rect)
-            .onTapGesture { toggle?() }
-            .accessibilityElement(children: .combine)
-            buttons
+            if !isLarge { Text(dictation.time).font(.help.monospacedDigit()).foregroundStyle(Palette.muted) }
         }
-        .padding(.vertical, 3)
+        .contentShape(.rect)
+    }
+
+    private var details: some View {
+        let rest = [showsSpoken ? Dictation.clock(dictation.seconds) : nil, isLarge ? dictation.time : nil]
+            .compactMap(\.self).map { " · \($0)" }.joined()
+        let place = dictation.delivered
+            ? Text(dictation.place) : Text(said.notPasted).foregroundStyle(Palette.warning)
+        return Text("\(place)\(rest)")
+            .font(.help.monospacedDigit())
+            .foregroundStyle(Palette.muted)
     }
 
     @ViewBuilder private var buttons: some View {
-        if typeSize.isAccessibilitySize {
-            VStack(spacing: 8) { actions }
+        if isLarge {
+            VStack(spacing: Tokens.Space.small) { actions }
         } else {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { actions }
-                VStack(alignment: .leading, spacing: 8) { actions }
+                HStack(spacing: Tokens.Space.small) { actions }
+                VStack(alignment: .leading, spacing: Tokens.Space.small) { actions }
             }
         }
     }
 
     @ViewBuilder private var actions: some View {
-        CopyTextButton(text: text) { isCopied in
-            Label(isCopied ? "Copied" : "Copy", systemImage: isCopied ? "checkmark" : "doc.on.doc")
-                .contentTransition(.symbolEffect(.replace))
-        }
-        .buttonStyle(.mainInRow)
-        Button(showsSpoken ? "Cleaned" : "Original", systemImage: "arrow.left.arrow.right") {
-            withAnimation(Moves.change) { showsSpoken.toggle() }
-        }
-        .buttonStyle(.inRow)
-        .accessibilityHint(showsSpoken ? "Shows the text Onset wrote" : "Shows your exact words")
-        Button("Fix a word", systemImage: "pencil", action: fix).buttonStyle(.inRow)
+        CopyTextButton(text: text).buttonStyle(.mainInRow)
+        Button(said.fixWord, action: fix).buttonStyle(.inRow)
+        SpokenButton(isOn: $showsSpoken).buttonStyle(.inRow)
     }
+}
 
-    /// “Not pasted · 8:20 · Clean · 0:05”. One text, so it wraps at large sizes.
-    private var details: some View {
-        Group {
-            if dictation.delivered {
-                Text(dictation.details)
-            } else {
-                Text("\(undelivered) · \(dictation.details)")
-            }
+/// Swaps the clean text for the exact words, and back.
+struct SpokenButton: View {
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Button {
+            withAnimation(Moves.change) { isOn.toggle() }
+        } label: {
+            if isOn { Label(said.whatYouSaid, systemImage: "checkmark") } else { Text(said.whatYouSaid) }
         }
-        .font(.help.monospacedDigit())
-        .foregroundStyle(Palette.muted)
-    }
-
-    private var undelivered: Text {
-        Text("\(Image(systemName: "tray.and.arrow.down")) \(said.notPasted)")
-            .fontWeight(.semibold)
-            .foregroundStyle(Palette.text)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .accessibilityHint(isOn ? "Shows the text Onset wrote" : "Shows your exact words")
     }
 }

@@ -6,15 +6,7 @@ struct WelcomeStep: View {
     var body: some View {
         SetupPage(
             title: "Talk. Onset writes it.", message: "Your speech becomes text on this iPhone.",
-            button: "Continue", action: setup.next
-        ) {
-            VStack(spacing: 13) {
-                SetupReason(symbol: "keyboard", title: "In every app", text: "A keyboard with a talk bar. Your words appear as you speak.")
-                SetupReason(symbol: "slider.horizontal.3", title: "Written the way you want", text: "Casual, professional or a prompt. No “um”, no false starts.")
-                SetupReason(symbol: "lock", title: "Yours", text: "No account, and no recording leaves this iPhone.")
-            }
-            .padding(.top, 14)
-        }
+            button: "Continue", action: setup.next, showsLogo: true)
     }
 }
 
@@ -59,16 +51,23 @@ struct SpeechStep: View {
             second: canDownload ? SetupChoice(title: "Not now", action: setup.next) : nil
         ) {
             VStack(spacing: 0) {
-                LanguageRow()
-                Divider().overlay(Palette.divider).padding(.leading, 16)
+                HStack {
+                    Text(SettingWords.label("language"))
+                    Spacer()
+                    LanguagePicker().labelsHidden().fixedSize()
+                }
+                .frame(minHeight: Tokens.Size.setupRow)
+                .padding(.leading, Tokens.Space.row)
+                .padding(.trailing, Tokens.Space.unit)
+                CardDivider()
                 Status(state: speech.state, name: name)
-                    .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, minHeight: Tokens.Size.setupRow, alignment: .leading)
+                    .padding(.horizontal, Tokens.Space.row)
+                    .padding(.vertical, Tokens.Space.unit)
             }
-            .font(.body)
+            .font(.words)
             .foregroundStyle(Palette.text)
-            .background(Palette.panel, in: .rect(cornerRadius: Tokens.Size.cardRadius))
+            .setupCard()
             if case .downloading = speech.state {
                 Text("You can go on. The download continues.").font(.help).foregroundStyle(Palette.muted)
                     .transition(.opacity)
@@ -78,19 +77,6 @@ struct SpeechStep: View {
         .task { await speech.check() }
     }
 
-    private struct LanguageRow: View {
-        var body: some View {
-            HStack {
-                Text("Language")
-                Spacer()
-                LanguagePicker().labelsHidden()
-            }
-            .frame(minHeight: 52)
-            .padding(.leading, 16)
-            .padding(.trailing, 6)
-        }
-    }
-
     private struct Status: View {
         let state: SpeechLanguage.State
         let name: String
@@ -98,7 +84,7 @@ struct SpeechStep: View {
         var body: some View {
             switch state {
             case .checking: Text("Checking…").foregroundStyle(Palette.muted)
-            case .ready: Label("\(name) is ready", systemImage: "checkmark")
+            case .ready: ReadyLabel("\(name) is ready")
             case .missing: Text("Not on this iPhone yet").foregroundStyle(Palette.muted)
             case .failed: Text("The download stopped. Check your connection, then try again.").foregroundStyle(Palette.muted)
             case .unsupported: Text("Onset can’t understand \(name) yet. Choose another language.").foregroundStyle(Palette.muted)

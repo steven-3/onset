@@ -10,9 +10,7 @@ struct AppleRewriting: View {
         switch SystemLanguageModel.default.availability {
         case .available:
             Section {
-                Toggle(SettingWords.label("rewrite_with_apple_intelligence"), isOn: $settings.rewritesWithApple)
-            } footer: {
-                Footnote(SettingWords.help("rewrite_with_apple_intelligence"))
+                SettingSwitch("rewrite_with_apple_intelligence", isOn: $settings.rewritesWithApple)
             }
         case .unavailable(.appleIntelligenceNotEnabled):
             Section {

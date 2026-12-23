@@ -53,14 +53,14 @@ struct WordEditor: View {
                     }
                 }
             }
-            .navigationTitle(draft.isNew ? "Add word" : "Edit word")
+            .navigationTitle(draft.isNew ? "Add a word" : "Edit word")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", systemImage: "xmark", role: .cancel) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(draft.isNew ? "Add word" : "Save", action: save).disabled(!draft.canSave)
+                    Button(draft.isNew ? "Add" : "Save", action: save).disabled(!draft.canSave)
                 }
             }
         }

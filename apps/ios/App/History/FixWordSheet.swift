@@ -12,26 +12,26 @@ struct FixWordSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: Tokens.Space.gap) {
                     TextField("Text", text: $draft.text, axis: .vertical)
                         .font(.words)
                         .foregroundStyle(Palette.text)
                         .focused($isEditing)
-                        .padding(16)
+                        .padding(Tokens.Space.row)
                         .background(Palette.panel, in: .rect(cornerRadius: Tokens.Size.cardRadius))
                     explanation
-                        .font(.subheadline)
+                        .font(.help)
                         .foregroundStyle(Palette.muted)
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, Tokens.Space.row)
                         .contentTransition(.opacity)
                         .animation(Moves.change, value: correction)
                 }
-                .padding(16)
+                .padding(Tokens.Space.row)
                 .frame(maxWidth: Tokens.Size.readableWidth)
                 .frame(maxWidth: .infinity)
             }
             .background(Palette.canvas)
-            .navigationTitle("Fix a word")
+            .navigationTitle(said.fixWord)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

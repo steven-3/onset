@@ -55,7 +55,7 @@ iPhone text follows Dynamic Type. No text below 13, except key labels that iOS s
 ## Pages
 
 - **History.** Days as groups. A row is the icon of the app the words went to (32), the words, then `App · Mode` in `muted`, and the time at the right. The open row shows Copy (main), Fix a word, What you said. A dictation that did not reach its app says so in `warning` in place of the mode line.
-- **Notes** (iPhone). Days as in History. A row is the first line, then the time and how the note goes on in `muted`. An open note is the system's text editor on `canvas`. Dictate is the main button: it makes a note, or goes on with the open one.
+- **Notes** (iPhone). Days as in History. A row is the first line, how the note goes on in `muted`, and the time at the right. An open note is the system's text editor on `canvas`. Dictate is the main button: it makes a note, or goes on with the open one.
 - **Modes.** One card of modes: name, one line on what it does, a check on the chosen one. A second group sets the mode per app. The editor is a sheet.
 - **Vocabulary.** One card of words: the word, what it is heard as, edit and delete on hover. Add a word is the main button.
 - **Models.** Three groups: Speech, Rewriting on this device, Connected services. A row is the name, one line on what it is good at and its size, and one control: Download, progress with Cancel, or a check when in use. A connected service opens a sheet for its key.

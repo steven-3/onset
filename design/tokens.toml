@@ -224,6 +224,9 @@ recording_dot = 8.0
 bar_cross = 15.0        # like the stop glyph, in a button of 40
 settled_wave = 105.0    # the waveform beside "Rewriting…"
 readable_width = 600.0  # cards and text on a wide screen
+app_bar_width = 440.0   # as wide as the waveform has sound to show
+app_bar_symbol = 28.0   # the microphone in the round Dictate button
+setup_row = 52.0        # a row of a card that is not in a list
 
 [ios_duration_ms]
 grow = 300              # a change of size: the button that becomes the bar, the keyboard
@@ -232,3 +235,4 @@ hold_threshold = 250
 slow_start = 500
 no_speech = 8000
 reduced = 140
+undo_spoken = 20000      # with VoiceOver, which needs its time

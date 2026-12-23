@@ -194,7 +194,7 @@ Empty: `clock`, "No dictations yet", "Your first dictation will appear here." Hi
 
 ### 9.1b Notes
 Dictate in the app makes a note, so Notes is where the talk screen's words live. There is no second button for it.
-- **List.** Days as in History, newest first. A row is the first line in `words`, up to two lines, then the time and how the note goes on in `help`, `muted`. Toolbar: search. Swipe left: Delete, with Undo. Long press: Copy, Share, Delete. Empty: `note.text`, "No notes yet", "Tap Dictate and talk. Your words stay here."
+- **List.** Days as in History, newest first. A row is the first line in `words`, up to two lines, how the note goes on in `help`, `muted`, and the time at the right. Search is always there. Swipe left: Delete, with Undo. Swipe right: Copy. Long press: Copy, Share, Delete. Empty: `note.text`, "No notes yet", "Tap Dictate and talk. Your words stay here."
 - **A note.** The system's text editor, the date as the title. Toolbar: Copy, Share, Delete. Dictate in the tab bar goes on at the end, on a new line. Dictate above the keyboard writes at the cursor. Both show 9.2, and Stop goes straight back into the note. A note left without a word is deleted.
 - **Saved while talking.** The words as spoken are in the file four times a second, the clean text replaces them after Stop. Cancel takes them out, Restore puts them back.
 - **One place.** A note is not in History too. The keyboard, the Action Button and "Try it" write to History, never to Notes.

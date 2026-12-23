@@ -22,7 +22,7 @@ struct NoteScreen: View {
             .foregroundStyle(Palette.text)
             .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.interactively)
-            .contentMargins(.horizontal, 12, for: .scrollContent)
+            .contentMargins(.horizontal, Tokens.Space.gap, for: .scrollContent)
             .frame(maxWidth: Tokens.Size.readableWidth)
             .frame(maxWidth: .infinity)
             .toastBar()
@@ -42,12 +42,9 @@ struct NoteScreen: View {
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
             if let note {
-                CopyTextButton(text: note.text) { isCopied in
-                    Label("Copy", systemImage: isCopied ? "checkmark" : "doc.on.doc")
-                        .contentTransition(.symbolEffect(.replace))
-                }
+                CopyTextButton(text: note.text)
                 ShareLink(item: note.text)
-                Button("Delete", systemImage: "trash") { model.delete(note) }
+                Button(said.delete, systemImage: "trash") { model.delete(note) }
             }
         }
         ToolbarItemGroup(placement: .keyboard) {

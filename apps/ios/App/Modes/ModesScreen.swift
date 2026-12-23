@@ -1,66 +1,72 @@
 import OnsetText
 import SwiftUI
 
-/// One sentence, and what each mode makes of it. The user chooses by the result.
+/// The ways to write, and what the chosen one makes of a sentence.
 struct ModesScreen: View {
     @Environment(AppModel.self) private var model
-    @State private var path: [String] = []
 
     var body: some View {
         let chosen = model.settings.mode
-        NavigationStack(path: $path) {
+        NavigationStack {
             CardList {
-                Section {
-                    SaidSentence(mode: AppModes.mode(chosen))
-                } header: {
-                    CardTitle("You say")
-                }
                 Section {
                     ForEach(AppModes.all, id: \.id) { mode in
                         row(mode, isChosen: mode.id == chosen)
                     }
-                } header: {
-                    CardTitle("Onset writes")
                 }
+                if let mode = AppModes.mode(chosen), let example = mode.example {
+                    Section {
+                        line("You say") { SaidSentence(mode: mode) }
+                        VStack(alignment: .leading, spacing: Tokens.Space.gap) {
+                            line("Onset writes") {
+                                Text(example).contentTransition(.opacity).animation(Moves.change, value: example)
+                            }
+                            Button("Try it") { model.dictate() }.buttonStyle(.inRow)
+                        }
+                    } header: {
+                        CardTitle("Example")
+                    }
+                }
+                if AppModes.mode(chosen)?.rewrites == true { AppleRewriting() }
             }
             .navigationTitle("Modes")
-            .navigationDestination(for: String.self) { id in
-                if let mode = AppModes.mode(id) { ModeScreen(mode: mode) }
-            }
         }
         .sensoryFeedback(.selection, trigger: chosen)
         .toastBar()
     }
 
     private func row(_ mode: ModeInfo, isChosen: Bool) -> some View {
-        Button { model.settings.mode = mode.id } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(mode.name).font(.help).foregroundStyle(Palette.muted)
-                    Text(mode.example ?? mode.summary).font(.words).foregroundStyle(Palette.text)
-                }
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Palette.text)
+        Button { choose(mode) } label: {
+            HStack(spacing: Tokens.Space.gap) {
+                TwoLines(name: mode.name, line: mode.summary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "checkmark").font(.name).foregroundStyle(Palette.text)
                     .opacity(isChosen ? 1 : 0)
                     .accessibilityHidden(true)
             }
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .listRowBackground(isChosen ? Palette.selection : Palette.panel)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isChosen ? .isSelected : [])
-        .accessibilityAction(named: "About \(mode.name)") { path = [mode.id] }
         .contextMenu {
-            Button("Try it", systemImage: "mic") { tryOut(mode) }
-            Button("About \(mode.name)", systemImage: "info.circle") { path = [mode.id] }
+            Button("Try it", systemImage: "mic") {
+                model.settings.mode = mode.id
+                model.dictate()
+            }
         }
     }
 
-    private func tryOut(_ mode: ModeInfo) {
-        model.settings.mode = mode.id
-        model.dictate()
+    private func line(_ title: String, @ViewBuilder words: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.unit) {
+            Text(title).font(.help).foregroundStyle(Palette.muted)
+            words().font(.words).foregroundStyle(Palette.text)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func choose(_ mode: ModeInfo) {
+        withAnimation(Moves.change) { model.settings.mode = mode.id }
     }
 }
 
@@ -71,8 +77,6 @@ struct SaidSentence: View {
     var body: some View {
         let words = SaidWord.compare(said: ModeSample.said, written: mode?.example ?? ModeSample.said)
         Text(sentence(words))
-            .font(.words)
-            .foregroundStyle(Palette.text)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentTransition(.opacity)
             .animation(Moves.change, value: words)

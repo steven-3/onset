@@ -37,11 +37,11 @@ struct LicencesScreen: View {
     var body: some View {
         ScrollView {
             Text(notices)
-                .font(.footnote)
+                .font(.help)
                 .foregroundStyle(Palette.text)
                 .textSelection(.enabled)
                 .frame(maxWidth: Tokens.Size.readableWidth, alignment: .leading)
-                .padding(20)
+                .padding(Tokens.Space.menu)
                 .frame(maxWidth: .infinity)
         }
         .background(Palette.canvas)

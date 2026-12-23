@@ -27,6 +27,7 @@ enum OutsideWords {
     static let tapForWords = "Tap to see your words in Onset."
 
     static let handoffListening = "Listening.\nSwipe back to your app."
+    static let howToGoBack = "Swipe right along the bottom edge."
     static let handoffListeningLine = "Keep talking. Your words will be there."
     static let handoffStartingLine = "Stay here until Onset is listening."
     static let handoffReady = "Your words are ready.\nSwipe back to your app."
