@@ -202,6 +202,14 @@ final class KeyboardController: UIInputViewController {
         }
     }
 
+    /// iOS keeps this process for the next app, and SwiftUI keeps the view it drew the bar in. Taken
+    /// apart here, or the keys and the emoji of every app that was closed would stay in memory.
+    isolated deinit {
+        face.view.removeFromSuperview()
+        keys.removeFromSuperview()
+        panel?.removeFromSuperview()
+    }
+
     // MARK: Layout
 
     /// iOS calls this again whenever something read here changes.
