@@ -78,7 +78,8 @@ fn polish_traced(
     }
 
     let formatting = smart::for_text(text, formatting);
-    let spelled = smart::respell(text, formatting, fired);
+    let repaired = smart::repair(text);
+    let spelled = smart::respell(&repaired, formatting, fired);
     let cleaned = remove_fillers(&spelled.text)?;
     let cleaned = if cleaned.trim().is_empty() {
         if matches!(mode.kind, ModeKind::Clean | ModeKind::Casual) {
@@ -124,7 +125,12 @@ pub fn prepare_for_model(
     } else {
         smart::for_text(text, formatting)
     };
-    let spelled = smart::respell(text, formatting, &mut Vec::new());
+    let repaired = if matches!(mode.kind, ModeKind::Raw) {
+        std::borrow::Cow::Borrowed(text)
+    } else {
+        smart::repair(text)
+    };
+    let spelled = smart::respell(&repaired, formatting, &mut Vec::new());
     let matched = matcher.apply_with_hits_keeping(&spelled.text, &spelled.spelled);
     // A Professional rewrite ends each list item with a full stop, and given the items ended the
     // local model copies them in one pass. The Clean prompt asks for basic punctuation only, and

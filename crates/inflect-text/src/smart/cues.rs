@@ -13,6 +13,8 @@ impl Cues {
     pub const QUOTES: Cues = Cues(1 << 3);
     pub const NUMBERS: Cues = Cues(1 << 4);
     pub const LISTS: Cues = Cues(1 << 5);
+    pub const NAMES: Cues = Cues(1 << 6);
+    pub const UNITS: Cues = Cues(1 << 7);
 
     const fn with(self, other: Cues) -> Cues {
         Cues(self.0 | other.0)
@@ -26,6 +28,7 @@ impl Cues {
 const COUNT: Cues = Cues::NUMBERS.with(Cues::YEARS).with(Cues::LISTS);
 const ORDINAL: Cues = Cues::NUMBERS.with(Cues::LISTS);
 const DATE: Cues = Cues::NUMBERS.with(Cues::YEARS);
+const MONEY: Cues = Cues::NUMBERS.with(Cues::UNITS);
 
 /// Cue words in lower case, sorted for a binary search, and the rules that read them.
 const WORDS: &[(&str, Cues)] = &[
@@ -37,8 +40,11 @@ const WORDS: &[(&str, Cues)] = &[
     ("ay", Cues::SPELLING),
     ("billion", Cues::NUMBERS),
     ("cee", Cues::SPELLING),
-    ("cent", Cues::NUMBERS),
-    ("cents", Cues::NUMBERS),
+    ("cent", MONEY),
+    ("cents", MONEY),
+    ("claud", Cues::NAMES),
+    ("clawed", Cues::NAMES),
+    ("cloud", Cues::NAMES),
     ("december", DATE),
     ("dee", Cues::SPELLING),
     ("dollar", Cues::NUMBERS),
@@ -75,10 +81,14 @@ const WORDS: &[(&str, Cues)] = &[
     ("fourteenth", Cues::NUMBERS),
     ("fourth", ORDINAL),
     ("fourthly", Cues::LISTS),
+    ("gpt", Cues::NAMES),
+    ("hog", Cues::NAMES),
+    ("hub", Cues::NAMES),
     ("hundred", Cues::NUMBERS),
     ("january", DATE),
     ("july", DATE),
     ("june", DATE),
+    ("k", Cues::UNITS),
     ("lastly", Cues::LISTS),
     ("line", Cues::BREAKS),
     ("march", DATE),
@@ -104,6 +114,7 @@ const WORDS: &[(&str, Cues)] = &[
     ("quotations", Cues::QUOTES),
     ("quote", Cues::QUOTES),
     ("quotes", Cues::QUOTES),
+    ("script", Cues::NAMES),
     ("second", ORDINAL),
     ("secondly", Cues::LISTS),
     ("september", DATE),
@@ -138,6 +149,7 @@ const WORDS: &[(&str, Cues)] = &[
     ("unquote", Cues::QUOTES),
     ("vee", Cues::SPELLING),
     ("wye", Cues::SPELLING),
+    ("x", Cues::UNITS),
     ("zed", Cues::SPELLING),
     ("zee", Cues::SPELLING),
     ("zero", COUNT),
@@ -211,5 +223,6 @@ mod tests {
         assert!(cues("at 3.30pm").has(Cues::NUMBERS));
         assert!(cues("in twenty twenty four").has(Cues::YEARS));
         assert!(cues("twenty-four hours").has(Cues::NUMBERS));
+        assert!(cues("ask chat GPT").has(Cues::NAMES));
     }
 }

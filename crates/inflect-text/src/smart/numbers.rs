@@ -464,10 +464,7 @@ fn with_unit(words: &[Word<'_>], at: usize, digits: &str) -> Option<(String, usi
     if unit.is_any(&["dollars", "dollar"]) {
         // "twenty five dollars and fifty cents"
         if unit.trail.is_empty()
-            && words
-                .get(at + 1)
-                .is_some_and(|w| w.is("and") && w.trail.is_empty())
-            && let Some(cents) = cents_at(words, at + 2)
+            && let Some(cents) = cents_after(words, at + 1)
         {
             return Some((format!("${digits}.{:02}{}", cents.0, cents.1), cents.2));
         }
@@ -475,6 +472,140 @@ fn with_unit(words: &[Word<'_>], at: usize, digits: &str) -> Option<(String, usi
     }
     None
 }
+
+/// Joins what belongs to one number, whether or not the rest of the numbers are formatted:
+/// "$14 50 cents" is "$14.50", "ten x faster" is "10x faster", "two K followers" is "2K
+/// followers".
+pub(super) fn join_units(text: &str) -> Option<String> {
+    let words = split(text);
+    let mut out = Out::with_capacity(text.len());
+    let mut changed = false;
+    let mut i = 0;
+    while i < words.len() {
+        if let Some((text, next)) = joined_at(&words, i) {
+            out.gap(words[i].gap);
+            out.push(words[i].lead);
+            out.push(&text);
+            i = next;
+            changed = true;
+        } else {
+            out.word(&words[i]);
+            i += 1;
+        }
+    }
+    changed.then(|| out.finish())
+}
+
+fn joined_at(words: &[Word<'_>], i: usize) -> Option<(String, usize)> {
+    let word = &words[i];
+    let digits =
+        !word.core.is_empty() && word.core.bytes().all(|b| b.is_ascii_digit() || b == b',');
+    if digits && word.trail.is_empty() {
+        if word.lead == "$"
+            && let Some((cents, trail, end)) = cents_after(words, i + 1)
+        {
+            return Some((format!("{}.{cents:02}{trail}", word.core), end));
+        }
+        return scaled(words, i + 1, word.core);
+    }
+    if i > 0 && is_number(&words[i - 1]) && words[i - 1].trail.is_empty() {
+        return None;
+    }
+    let phrase = parse_phrase(words, i).filter(|p| !p.ordinal)?;
+    if !words[phrase.end - 1].trail.is_empty() {
+        return None;
+    }
+    scaled(words, phrase.end, &grouped(phrase.value))
+}
+
+/// The cents that finish a price whose dollars end before word `at`, with or without "and".
+/// "$14 50 cents less" may be two amounts.
+fn cents_after<'a>(words: &[Word<'a>], at: usize) -> Option<(u64, &'a str, usize)> {
+    let and = words.get(at)?;
+    if and.is("and") {
+        return and.trail.is_empty().then(|| cents_at(words, at + 1))?;
+    }
+    let cents = cents_at(words, at)?;
+    let compares = cents.1.is_empty()
+        && words
+            .get(cents.2)
+            .is_some_and(|w| w.is_any(&["less", "more", "off", "each", "apiece", "cheaper"]));
+    (!compares).then_some(cents)
+}
+
+/// "Ten x faster" is "10x faster" and "two K followers" is "2K followers". A lone "x" may be a
+/// variable and a lone "K" a letter, so the word after must be one that is counted this way.
+fn scaled(words: &[Word<'_>], at: usize, digits: &str) -> Option<(String, usize)> {
+    let mark = words.get(at)?;
+    let counted = words.get(at + 1).filter(|_| mark.trail.is_empty())?;
+    if !mark.lead.is_empty() {
+        return None;
+    }
+    if mark.is("x") && counted.is_any(MULTIPLIED) {
+        return Some((format!("{digits}x"), at + 1));
+    }
+    if mark.is("k") && counted.is_any(COUNTED_IN_THOUSANDS) {
+        return Some((format!("{digits}K"), at + 1));
+    }
+    None
+}
+
+const MULTIPLIED: &[&str] = &[
+    "better",
+    "bigger",
+    "cheaper",
+    "easier",
+    "engineer",
+    "engineers",
+    "faster",
+    "growth",
+    "higher",
+    "improvement",
+    "increase",
+    "larger",
+    "less",
+    "leverage",
+    "lower",
+    "more",
+    "quicker",
+    "return",
+    "returns",
+    "rule",
+    "slower",
+    "smaller",
+    "speed",
+    "speedup",
+    "worse",
+    "zoom",
+];
+
+const COUNTED_IN_THOUSANDS: &[&str] = &[
+    "context",
+    "customers",
+    "display",
+    "dollars",
+    "downloads",
+    "footage",
+    "followers",
+    "impressions",
+    "lines",
+    "monitor",
+    "people",
+    "requests",
+    "resolution",
+    "rows",
+    "screen",
+    "stars",
+    "subscribers",
+    "tokens",
+    "users",
+    "video",
+    "videos",
+    "views",
+    "visitors",
+    "visits",
+    "words",
+];
 
 fn cents_at<'a>(words: &[Word<'a>], at: usize) -> Option<(u64, &'a str, usize)> {
     let (value, end) = if let Ok(value) = words.get(at)?.core.parse::<u64>() {
