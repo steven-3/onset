@@ -150,6 +150,11 @@ impl Draft {
         })
     }
 
+    /// The model was asked only to leave words out, so nothing else of its edit is used.
+    fn leaves_out(&self) -> bool {
+        self.split && matches!(self.mode.kind, ModeKind::Clean | ModeKind::Prompt)
+    }
+
     /// The texts to ask about, in order.
     fn sources(&self) -> impl Iterator<Item = &String> {
         self.asks
@@ -195,10 +200,10 @@ impl Draft {
                 asked = true;
                 match answers.get(&ask.source).unwrap_or(&Err(Miss::TooSlow)) {
                     Ok(wrote) => {
-                        let edit = if only_cuts(&self.mode) {
-                            cuts_from_model(&ask.rules, wrote)
+                        let kind = &self.mode.kind;
+                        let edit = if self.leaves_out() {
+                            cuts_from_model(&ask.rules, wrote, kind)
                         } else {
-                            let kind = &self.mode.kind;
                             rewrite_from_model(
                                 &ask.source,
                                 wrote,

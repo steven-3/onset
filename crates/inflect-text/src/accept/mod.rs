@@ -4,6 +4,7 @@ use crate::smart::Formatting;
 use inflect_core::ModeKind;
 
 mod cuts;
+mod own_words;
 mod prompt;
 mod tidy;
 
@@ -34,6 +35,9 @@ pub enum RejectReason {
     ChangedCertainty,
     /// A Prompt edit gave the speaker's words to another person ("I" for "you").
     ChangedActor,
+    /// A Prompt edit moved a word, traded it for another, or split or joined sentences so that a
+    /// part holds for something else.
+    ChangedOrder,
     /// The dictation corrects itself ("90, no wait, 19"), and a Prompt edit of it is not used.
     SelfCorrection,
 }
@@ -57,6 +61,7 @@ impl RejectReason {
             Self::AddedMarkup => "added_markup",
             Self::ChangedCertainty => "changed_certainty",
             Self::ChangedActor => "changed_actor",
+            Self::ChangedOrder => "changed_order",
             Self::SelfCorrection => "self_correction",
         }
     }
@@ -79,6 +84,7 @@ impl RejectReason {
             Self::AddedMarkup => "partly_added_markup",
             Self::ChangedCertainty => "partly_changed_certainty",
             Self::ChangedActor => "partly_changed_actor",
+            Self::ChangedOrder => "partly_changed_order",
             Self::SelfCorrection => "partly_self_correction",
         }
     }
@@ -527,6 +533,10 @@ fn negation_targets(words: &[String]) -> Vec<(String, String)> {
 
 fn literals_changed(raw: &str, cand: &str) -> bool {
     let norm_cand = normalize_quotes(cand);
+    // Quote marks say where the words of another begin and end, which only the speaker knows.
+    if norm_cand.matches('"').count() > normalize_quotes(raw).matches('"').count() {
+        return true;
+    }
     for quoted in extract_delimited(&normalize_quotes(raw), '"') {
         if !norm_cand.contains(&quoted) {
             return true;

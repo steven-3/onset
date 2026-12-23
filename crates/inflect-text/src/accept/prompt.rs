@@ -3,23 +3,21 @@
 //! claim stays in doubt, everyone keeps their part, and a dictation that corrects itself is not
 //! rewritten at all.
 
-use super::cuts::{leaves_out_a_sentence, loses_a_word};
+use super::own_words::changes_what_was_said;
 use super::tidy::cut;
 use super::{
-    AcceptanceDecision, RejectReason, added_content, dropped_content, dropped_name, expanded_words,
-    extract_numbers, has_added_markup, has_preamble_or_meta, length_drifted, list_item_changed,
-    literals_changed, looks_like_answered_input, lost_layout, negations_changed, numbers_changed,
-    same_word_family,
+    AcceptanceDecision, RejectReason, added_content, dropped_name, expanded_words, extract_numbers,
+    has_added_markup, has_preamble_or_meta, length_drifted, list_item_changed, literals_changed,
+    looks_like_answered_input, lost_layout, negations_changed, numbers_changed, same_word_family,
 };
 use crate::fillers::{drops_a_named_word, remove_fillers};
 use crate::smart::Formatting;
 use inflect_core::ModeKind;
 use std::sync::LazyLock;
 
-/// A Prompt edit may cut greetings, hedging and thinking aloud (`FLUFF`) and reorder the rest.
-/// The request itself, the transcript without its fluff, must survive whole: every word that
-/// carries meaning, every name, number, negation, quote and code token. Words the speaker said
-/// anywhere may appear; words they never said may not.
+/// A Prompt edit may cut greetings, hedging and thinking aloud (`FLUFF`). The request itself, the
+/// transcript without its fluff, must survive in the speaker's own words and order
+/// (`own_words.rs`), with every name, number, negation, quote and code token.
 pub(super) fn check_prompt_output(
     raw: &str,
     cand: &str,
@@ -91,13 +89,7 @@ pub(super) fn check_prompt_edit(
     if added_content(raw, cand, mode, inflected_family) {
         return reject(RejectReason::AddedContent);
     }
-    if dropped_content(&request, cand, inflected_family)
-        || dropped_qualifier(&request, cand)
-        || dropped_question_word(&request, cand)
-        || drops_a_named_word(raw, cand)
-        || leaves_out_a_sentence(&request, cand)
-        || loses_a_word(&request, cand)
-    {
+    if drops_a_named_word(raw, cand) {
         return reject(RejectReason::DroppedContent);
     }
     if stated_a_hedged_claim(raw, cand) {
@@ -105,6 +97,9 @@ pub(super) fn check_prompt_edit(
     }
     if added_a_person(&request, &without_fluff(cand, is_list(cand))) {
         return reject(RejectReason::ChangedActor);
+    }
+    if let Some(reason) = changes_what_was_said(raw, &fluff_in(raw, is_list(cand)), cand) {
+        return reject(reason);
     }
     AcceptanceDecision::Accept(cand.to_owned())
 }
@@ -121,7 +116,7 @@ fn numbers_traded_places(raw: &str, cand: &str) -> bool {
 }
 
 /// Short words that bound a request ("any", "only", "below 375 pixels", "also mark them"). The
-/// content check passes over them as grammar; a Prompt edit must keep each one the request holds.
+/// content check passes over them as grammar; an edit must keep each one the request holds.
 const QUALIFIERS: &[&str] = &[
     "all", "any", "every", "each", "only", "also", "always", "both", "before", "after", "until",
     "unless", "except", "least", "most", "more", "less", "over", "under", "above", "below",
@@ -136,28 +131,25 @@ pub(super) fn dropped_qualifier(request: &str, cand: &str) -> bool {
         .any(|word| !kept.contains(word))
 }
 
-/// A question of the request holds a word like "how" that the edit has nowhere: "when does, how
-/// does it end?" became "when does it end?". The content check passes over them as grammar.
-fn dropped_question_word(request: &str, cand: &str) -> bool {
-    let kept = lower_words(cand);
-    sentences(request)
-        .filter(|sentence| sentence.trim_end().ends_with('?'))
-        .flat_map(lower_words)
-        .any(|word| WH_WORDS.contains(&word.as_str()) && !kept.contains(&word))
-}
-
 /// `raw` without the phrases a Prompt edit may cut. A phrase matches whole words in a row,
 /// whatever punctuation stands between them ("the right approach, but").
 /// With `listed`, the edit is a list, and the spoken markers it replaced may go too: "a few
 /// things", and an ordinal set off by a comma ("First, bump the version").
 pub(super) fn without_fluff(raw: &str, listed: bool) -> String {
-    let text = raw.replace('’', "'");
-    let words: Vec<(usize, usize)> = word_spans(&text);
+    let cut = fluff_in(raw, listed);
+    raw.char_indices()
+        .map(|(at, ch)| if cut[at] { ' ' } else { ch })
+        .collect()
+}
+
+/// For each byte of `raw`, whether it is part of a phrase a Prompt edit may cut.
+fn fluff_in(raw: &str, listed: bool) -> Vec<bool> {
+    let words = word_spans(raw);
     let lower: Vec<String> = words
         .iter()
-        .map(|&(start, end)| text[start..end].to_ascii_lowercase())
+        .map(|&(start, end)| raw[start..end].replace('’', "'").to_ascii_lowercase())
         .collect();
-    let mut cut = vec![false; text.len()];
+    let mut cut = vec![false; raw.len()];
     let markers: &[String] = if listed { &LIST_MARKERS } else { &[] };
     let phrases = FLUFF
         .iter()
@@ -176,16 +168,14 @@ pub(super) fn without_fluff(raw: &str, listed: bool) -> String {
                 let (start, _) = words[at];
                 let (_, end) = words[at + phrase.len() - 1];
                 let ordinal = phrase.len() == 1 && ORDINALS.contains(&phrase[0]);
-                if ordinal && !text[end..].starts_with(',') {
+                if ordinal && !raw[end..].starts_with(',') {
                     continue;
                 }
                 cut[start..end].iter_mut().for_each(|c| *c = true);
             }
         }
     }
-    text.char_indices()
-        .map(|(at, ch)| if cut[at] { ' ' } else { ch })
-        .collect()
+    cut
 }
 
 /// The dictation asks questions that the edit no longer asks: it has fewer question marks than
@@ -194,8 +184,14 @@ pub(super) fn without_fluff(raw: &str, listed: bool) -> String {
 /// questions. A sentence that opens with a verb before its subject ("would the skill copy it")
 /// asks even without its question mark, as a recognizer or a typist may leave it out.
 pub(super) fn lost_a_question(raw: &str, cand: &str) -> bool {
-    let questions = sentences(raw)
-        .filter(|sentence| {
+    let said: Vec<&str> = sentences(raw).collect();
+    let questions = said
+        .iter()
+        .enumerate()
+        .filter(|(at, sentence)| {
+            if empty_tag(sentence, said.get(at + 1).copied()).is_some() {
+                return false;
+            }
             let words = lower_words(sentence);
             let first = words
                 .iter()
@@ -207,6 +203,44 @@ pub(super) fn lost_a_question(raw: &str, cand: &str) -> bool {
         })
         .count();
     cand.matches('?').count() < questions
+}
+
+/// Where the tag at the end of `sentence` starts, the comma before it included, when it asks
+/// nothing: "it is big, you know what I mean?", and "it is full, right? So put it down", where
+/// the speaker goes on without an answer.
+pub(super) fn empty_tag(sentence: &str, next: Option<&str>) -> Option<usize> {
+    let body = sentence.trim_end().strip_suffix('?')?;
+    let words = lower_words(body);
+    let ends_with = |tag: &str| {
+        let at = body.len().checked_sub(tag.len())?;
+        (at > 0 && body.is_char_boundary(at) && body[at..].eq_ignore_ascii_case(tag)).then_some(at)
+    };
+    let goes_on = || {
+        next.is_some_and(|next| {
+            let words = lower_words(next);
+            words.first().is_some_and(|word| word == "so") && !next.trim_end().ends_with('?')
+        })
+    };
+    if opens_a_question(&words) {
+        return None;
+    }
+    ends_with(", you know what i mean").or_else(|| ends_with(", right").filter(|_| goes_on()))
+}
+
+/// The words of a sentence start as a question does.
+pub(super) fn opens_a_question(words: &[String]) -> bool {
+    let mut words = words
+        .iter()
+        .map(String::as_str)
+        .skip_while(|word| LEAD_INS.contains(word));
+    words.next().is_none_or(|first| {
+        // "What I want is" states something.
+        let second = words.next().unwrap_or_default();
+        let names = PERSONS.iter().any(|person| person.contains(&second));
+        INVERTED.contains(&first)
+            || (WH_WORDS.contains(&first) && !names)
+            || matches!(first, "do" | "have" | "should" | "has")
+    })
 }
 
 /// Words that lead into a sentence without starting what it says ("so would it").
@@ -243,20 +277,112 @@ const POLITE_FRAMES: &[&str] = &[
 
 /// Words between a polite frame and its verb ("could you maybe bump").
 const SOFTENERS: &[&str] = &[
-    "please", "just", "maybe", "possibly", "perhaps", "also", "quickly",
+    "please", "just", "maybe", "possibly", "perhaps", "also", "quickly", "like",
 ];
 
-/// `words` hold a polite frame and the action it asks for.
+/// `words` hold a polite frame and a task for the one who is asked. "Could you manage a bigger
+/// garden?" asks whether that is possible, and stays a question.
 fn requests_an_action(words: &[String]) -> bool {
     POLITE_FRAMES.iter().any(|frame| {
         find_run(words, frame).is_some_and(|after| {
-            words[after..]
+            let rest = &words[after..];
+            let soft = rest
                 .iter()
-                .find(|word| !SOFTENERS.contains(&word.as_str()))
-                .is_some_and(|verb| verb != "be")
+                .take_while(|word| SOFTENERS.contains(&word.as_str()))
+                .count();
+            let rest = &rest[soft..];
+            let Some(verb) = rest.first().filter(|verb| *verb != "be" && *verb != "not") else {
+                return false;
+            };
+            let begs = ALWAYS_ASKS.contains(frame)
+                || words.iter().any(|word| word == "please")
+                || (verb == "go" && rest.get(1).is_some_and(|word| word == "ahead"));
+            begs || is_a_task(rest)
         })
     })
 }
+
+/// Frames that ask for the action itself, whatever the verb.
+const ALWAYS_ASKS: &[&str] = &[
+    "would you mind",
+    "do you mind",
+    "i was wondering if you could",
+    "i wonder if you could",
+];
+
+/// The words after "can you" name something to do now: a verb people give as an order, a thing
+/// in sight, and nothing that asks how or whether it can be done at all.
+fn is_a_task(rest: &[String]) -> bool {
+    let word = |at: usize| rest.get(at).map_or("", String::as_str);
+    let (verb, object) = (word(0), word(1));
+    match (verb, object) {
+        ("tell" | "show" | "give" | "send" | "help" | "remind", "me" | "us")
+        | ("look", "at" | "into" | "through")
+        | ("find" | "figure", "out")
+        | ("make", "sure")
+        | ("clean" | "set", "up")
+        | ("double" | "let", "check" | "me") => return true,
+        ("take", "a") if word(2) == "look" => return true,
+        (_, "") => return false,
+        ("check" | "verify" | "confirm" | "explain" | "investigate" | "ask", _) => return true,
+        _ => {}
+    }
+    let in_sight = THINGS_IN_SIGHT.contains(&object);
+    !rest
+        .iter()
+        .any(|word| ASKS_IF_POSSIBLE.contains(&word.as_str()))
+        && (HANDIWORK.contains(&verb) && in_sight
+            || TASKS.contains(&verb) && (in_sight || matches!(object, "a" | "an" | "another"))
+            || verb == "make" && in_sight && object != "it")
+}
+
+/// Words of a question about whether or how something can be done.
+const ASKS_IF_POSSIBLE: &[&str] = &[
+    "if", "when", "or", "somehow", "still", "ever", "even", "yourself", "alone", "without",
+    "later", "anywhere", "anymore", "already", "by", "actually", "really",
+];
+
+/// Verbs that are orders to someone who works on a text or a program.
+const TASKS: &[&str] = &[
+    "add",
+    "bump",
+    "clean",
+    "commit",
+    "compare",
+    "debug",
+    "delete",
+    "deploy",
+    "draft",
+    "fix",
+    "implement",
+    "log",
+    "merge",
+    "push",
+    "refactor",
+    "remove",
+    "rename",
+    "replace",
+    "revert",
+    "review",
+    "rewrite",
+    "summarize",
+    "test",
+    "undo",
+    "update",
+    "verify",
+    "write",
+];
+
+/// Everyday verbs, which count only with a thing both know: "open the report", not "open a shop".
+const HANDIWORK: &[&str] = &[
+    "change", "close", "copy", "create", "generate", "hide", "list", "move", "open", "print",
+    "pull", "put", "run", "save", "send", "start", "stop", "switch",
+];
+
+const THINGS_IN_SIGHT: &[&str] = &[
+    "the", "this", "that", "these", "those", "my", "our", "your", "it", "them", "all", "both",
+    "every", "each", "up", "out",
+];
 
 /// Where `phrase` ends in `words`, at its first whole-word match.
 fn find_run(words: &[String], phrase: &str) -> Option<usize> {
@@ -496,6 +622,7 @@ pub(super) fn corrects_itself(raw: &str) -> bool {
         let i_mean = (0..words.len()).any(|at| {
             find_run(&words[at..], "i mean") == Some(2)
                 && words.get(at + 2).is_none_or(|next| next != "it")
+                && (at == 0 || words[at - 1] != "what")
         });
         actually || i_mean || MARKERS.iter().any(|m| find_run(&words, m).is_some())
     })
@@ -554,7 +681,7 @@ pub(super) fn word_spans(text: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     let mut start = None;
     for (at, ch) in text.char_indices() {
-        let in_word = ch.is_alphanumeric() || (ch == '\'' && start.is_some());
+        let in_word = ch.is_alphanumeric() || (matches!(ch, '\'' | '’') && start.is_some());
         match (in_word, start) {
             (true, None) => start = Some(at),
             (false, Some(from)) => {
@@ -569,7 +696,12 @@ pub(super) fn word_spans(text: &str) -> Vec<(usize, usize)> {
     }
     spans
         .into_iter()
-        .map(|(from, to)| (from, from + text[from..to].trim_end_matches('\'').len()))
+        .map(|(from, to)| {
+            (
+                from,
+                from + text[from..to].trim_end_matches(['\'', '’']).len(),
+            )
+        })
         .collect()
 }
 
@@ -692,17 +824,17 @@ fn inflected_family(a: &str, b: &str) -> bool {
     same_word_family(a, b) || word_stem(a) == word_stem(b)
 }
 
-/// `word` without "ing", "ed", "es" or "s", and without the doubled consonant before it
-/// ("running" is "run"), when at least three letters remain.
+/// `word` without "ing", "ed", "es", "s" or "e", and without the doubled consonant before it
+/// ("running" is "run", "moving" is "move"), when at least three letters remain.
 pub(super) fn word_stem(word: &str) -> &str {
-    for ending in ["ing", "ed", "es", "s"] {
+    for ending in ["ing", "ed", "es", "s", "e"] {
         if let Some(stem) = word.strip_suffix(ending)
             && stem.len() >= 3
             && stem.is_ascii()
         {
             let bytes = stem.as_bytes();
             let doubled = bytes[bytes.len() - 1] == bytes[bytes.len() - 2];
-            return if doubled && stem.len() > 3 {
+            return if doubled && stem.len() > 3 && ending != "e" {
                 &stem[..stem.len() - 1]
             } else {
                 stem
@@ -766,7 +898,18 @@ pub(super) fn without_opener(sentence: &str) -> String {
     let mut rest = sentence;
     let mut was_framed_as_question = false;
     while let Some((len, frame)) = leading_opener(rest) {
+        // The question whether something can be done is no order to do it.
+        if frame && !requests_an_action(&lower_words(rest)) {
+            break;
+        }
         rest = rest[len..].trim_start_matches([',', ' ']);
+        // "Could you maybe look into it" is no doubt about looking.
+        for softener in ["maybe ", "possibly ", "perhaps "] {
+            rest = rest
+                .strip_prefix(softener)
+                .filter(|_| frame)
+                .unwrap_or(rest);
+        }
         was_framed_as_question |= frame;
     }
     if rest.len() == sentence.len() || !rest.chars().any(char::is_alphanumeric) {
@@ -838,15 +981,11 @@ const OPENERS: &[(&str, bool)] = &[
     ("okay", false),
     ("ok", false),
     ("alright", false),
-    ("yeah", false),
     ("so", false),
     ("anyway", false),
     ("honestly", false),
     ("basically", false),
     ("please", false),
-    ("i think", false),
-    ("i guess", false),
-    ("maybe", false),
 ];
 
 /// Words after which an opener carries meaning and stays: "Can you not", "So far", "I think so",

@@ -2,6 +2,7 @@
 //! it, and takes over the first copy's place in the sentence.
 
 use super::commas::{is_auxiliary, needs_more};
+use super::restarts::gives_up_a_denial;
 use super::{
     INCOMPLETE_PHRASE_TAILS, KEEP_DOUBLES, MODALS, NUMBER_WORDS, SO_OPENER_FOLLOWERS, SUBJECTS,
     THAT_STUTTER_FOLLOWERS, Token, has_double_is_opener, has_repeat_mention_introducer,
@@ -269,6 +270,12 @@ fn should_keep_single_repeat(
     if NUMBER_WORDS.binary_search(&w).is_ok() {
         return true;
     }
+    if w == "whatever" {
+        return false;
+    }
+    if gives_up_a_denial(tokens, start, arena) {
+        return true;
+    }
     if w == "that" {
         let next_w = next_active(tokens, last)
             .filter(|_| !tokens[last].ends_sentence())
@@ -472,7 +479,12 @@ fn phrase_repeat_end(
     if is_coord_emphatic || goes_on || lists {
         return None;
     }
-    let certain = all_function || is_incomplete_tail || is_let_opener || is_epistemic_opener;
+    // "I keep, um, I keep changing it": a hesitation and the same subject and verb.
+    let hesitated = tokens[start + span - 1].had_hesitation_after
+        && SUBJECTS.contains(&first_lower)
+        && !has_subordinate_or_relative_opener(tokens, start, arena);
+    let certain =
+        all_function || is_incomplete_tail || is_let_opener || is_epistemic_opener || hesitated;
     let names_a_thing = span == 2
         && matches!(
             first_lower,

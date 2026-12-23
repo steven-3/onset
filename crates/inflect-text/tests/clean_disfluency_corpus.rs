@@ -1,4 +1,4 @@
-use inflect_core::Mode;
+use inflect_core::{Mode, ModeKind};
 use inflect_text::{
     Formatting, ModelRewrite, accept_clean_false_start_output, cuts_from_model,
     has_false_start_candidate, polish_with_rules,
@@ -1063,7 +1063,7 @@ fn no_cut_a_model_asks_for_changes_a_must_keep_line() {
         for from in 0..words.len() {
             for to in from + 1..=words.len() {
                 let model = [&words[..from], &words[to..]].concat().join(" ");
-                let out = match cuts_from_model(c.input, &model) {
+                let out = match cuts_from_model(c.input, &model, &ModeKind::Clean) {
                     ModelRewrite::Whole(text) | ModelRewrite::Part { text, .. } => text,
                     ModelRewrite::Refused(_) => continue,
                 };

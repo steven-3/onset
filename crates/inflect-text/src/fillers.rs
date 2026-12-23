@@ -4,10 +4,13 @@ use std::ops::Range;
 mod commas;
 mod like;
 mod repeats;
+mod restarts;
 
 use commas::{is_auxiliary, settle_commas};
 use like::is_filler_like;
 use repeats::remove_stutters_and_repeats;
+pub(crate) use restarts::collide;
+use restarts::remove_restarts;
 
 pub fn remove_fillers(text: &str) -> Result<String> {
     if text.trim().is_empty() {
@@ -26,6 +29,8 @@ pub fn remove_fillers(text: &str) -> Result<String> {
     compact(&mut tokens);
 
     remove_filler_phrases_and_like(&mut tokens, &lower_arena);
+    compact(&mut tokens);
+    remove_restarts(&mut tokens, &lower_arena);
     compact(&mut tokens);
     settle_commas(&mut tokens, &lower_arena);
 
@@ -52,6 +57,8 @@ struct Token<'a> {
     had_hesitation_after: bool,
     /// The speaker paused after the filler that was cut here.
     paused_after_cut: bool,
+    /// What was cut here is a phrase ("you know"), which mostly stands between two clauses.
+    phrase_after: bool,
     /// The last word of a phrase said more than once.
     repeated: bool,
     transfer_cap: bool,
@@ -220,6 +227,7 @@ fn tokenize(text: &str) -> (Vec<Token<'_>>, String) {
             removed: false,
             had_hesitation_after: false,
             paused_after_cut: false,
+            phrase_after: false,
             repeated: false,
             transfer_cap: false,
         });
@@ -246,13 +254,17 @@ fn mark_removed<'a>(tokens: &mut [Token<'a>], start: usize, end: usize) {
     if let Some(p) = prev_idx {
         tokens[p].had_hesitation_after = true;
         tokens[p].paused_after_cut |= end_comma;
+        tokens[p].phrase_after |= end - start > 1;
         if tokens[p].ends_comma() && (end_terminal.is_some() || next_idx.is_none()) {
             tokens[p].strip_trailing_comma();
         }
         if let Some(term) = end_terminal
             && !tokens[p].ends_sentence()
-            && next_idx
-                .is_none_or(|n| tokens[n].starts_uppercase() || tokens[n].has_newline_before())
+            && next_idx.is_none_or(|n| {
+                tokens[n].starts_uppercase()
+                    || tokens[n].transfer_cap
+                    || tokens[n].has_newline_before()
+            })
         {
             tokens[p].extra_terminal = Some(term);
         }
@@ -667,14 +679,17 @@ fn remove_filler_phrases_and_like(tokens: &mut [Token<'_>], arena: &str) {
                 ("sort", "of") | ("kind", "of") => is_filler_sort_or_kind_of(tokens, i, arena),
                 _ => false,
             };
-            if should_remove_pair {
+            if should_remove_pair && !leaves_two_open_words(tokens, i, i + 1, arena) {
                 mark_removed(tokens, i, i + 2);
                 i += 2;
                 continue;
             }
         }
 
-        if tokens[i].lower_str(arena) == "like" && is_filler_like(tokens, i, arena) {
+        if tokens[i].lower_str(arena) == "like"
+            && is_filler_like(tokens, i, arena)
+            && !leaves_two_open_words(tokens, i, i, arena)
+        {
             let before = prev_active(tokens, i);
             let paused = before.is_some_and(|p| tokens[p].paused_after_cut);
             mark_removed(tokens, i, i + 1);
@@ -690,6 +705,16 @@ fn remove_filler_phrases_and_like(tokens: &mut [Token<'_>], arena: &str) {
 
         i += 1;
     }
+}
+
+/// Without the words from `first` to `last` the ones around them would not read on.
+fn leaves_two_open_words(tokens: &[Token<'_>], first: usize, last: usize, arena: &str) -> bool {
+    let (Some(p), Some(n)) = (prev_active(tokens, first), next_active(tokens, last)) else {
+        return false;
+    };
+    !tokens[p].ends_sentence()
+        && !tokens[last].ends_sentence()
+        && collide(tokens[p].lower_str(arena), tokens[n].lower_str(arena))
 }
 
 fn prev_active(tokens: &[Token<'_>], idx: usize) -> Option<usize> {
@@ -827,8 +852,13 @@ fn is_filler_sort_or_kind_of(tokens: &[Token<'_>], i: usize, arena: &str) -> boo
     if prev == "just" {
         return next != "like";
     }
-    KIND_OF_ACTIONS.contains(&next)
+    is_plain_action(next)
         && (KIND_OF_FILLER_PREV.contains(&prev) || matches!(prev, "to" | "can" | "could" | "gonna"))
+}
+
+/// A plain action, which nobody hedges with "kind of".
+pub(crate) fn is_plain_action(word: &str) -> bool {
+    KIND_OF_ACTIONS.contains(&word)
 }
 
 /// `word` is a verb in its plain form. One that is also a noun or an adjective ("push",
@@ -853,6 +883,8 @@ pub(crate) fn opens_with_a_verb(word: &str, after: Option<&str>) -> bool {
                             | "started"
                             | "into"
                             | "on"
+                            | "if"
+                            | "whether"
                     )
             }))
 }
@@ -861,7 +893,7 @@ fn is_pronoun_i(lower: &str) -> bool {
     matches!(lower, "i" | "i'm" | "i'll" | "i'd" | "i've")
 }
 
-fn is_function_stutter_word(lower: &str) -> bool {
+pub(crate) fn is_function_stutter_word(lower: &str) -> bool {
     FUNCTION_STUTTER_WORDS.binary_search(&lower).is_ok()
 }
 

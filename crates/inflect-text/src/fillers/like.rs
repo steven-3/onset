@@ -177,6 +177,9 @@ impl<'t> Place<'t, '_> {
             return true;
         }
         if paused_before && tok.pauses() {
+            if prev.is_some_and(|p| self.reports(p, next)) {
+                return false;
+            }
             return !matches!(self.word(next), "boom" | "bam" | "bang" | "wow" | "whoa");
         }
         if is_sentence_start(tokens, self.like) {
@@ -240,6 +243,14 @@ impl<'t> Place<'t, '_> {
         if self.word(p) == "says" && self.tokens[self.like].pauses() {
             return self.word_before(p) == "it";
         }
+        // "He said like, close the door" and "she keeps saying like we never call".
+        if matches!(self.word(p), "said" | "saying") && !self.names_words() {
+            let clause = SUBJECTS.contains(&self.word(next))
+                && !REPORTED_AFTER_LIKE.contains(&self.word_after(next));
+            if self.tokens[self.like].pauses() || clause {
+                return true;
+            }
+        }
         matches!(self.word(p), "say" | "says" | "said")
             && matches!(self.word(next), "a" | "an")
             && !matches!(self.word_after(next), "lot" | "bit" | "ton" | "bunch")
@@ -248,6 +259,35 @@ impl<'t> Place<'t, '_> {
                 self.word_before(p),
                 "people" | "don't" | "never" | "always" | "not"
             )
+    }
+
+    /// The dictation talks about a word, so "saying like" may name this one.
+    fn names_words(&self) -> bool {
+        self.tokens.iter().any(|tok| {
+            matches!(
+                tok.lower_str(self.arena),
+                "word" | "words" | "filler" | "fillers"
+            )
+        })
+    }
+
+    /// "To me it's, like, okay, rent could go up" and "he was, like, no, we are not": what was
+    /// thought or said follows, and "like" sets it off.
+    fn reports(&self, p: usize, next: usize) -> bool {
+        let be = self.word(p);
+        let of_someone = matches!(
+            be,
+            "it's" | "i'm" | "he's" | "she's" | "we're" | "they're" | "you're"
+        ) || (matches!(be, "is" | "was" | "were" | "am" | "are")
+            && SUBJECTS.contains(&self.word_before(p)));
+        let word = self.word(next);
+        of_someone
+            && (SUBJECTS.contains(&word)
+                || (self.tokens[next].pauses()
+                    && matches!(
+                        word,
+                        "okay" | "ok" | "oh" | "no" | "yes" | "yeah" | "hey" | "wait" | "well"
+                    )))
     }
 
     /// "Like" before a full clause. "Like I said" and "Like a glove" compare, and "Like it's my
@@ -631,6 +671,16 @@ impl<'t> Place<'t, '_> {
                     && self.is_verb(verb)
             });
         }
+        // "It doesn't like close", not "she doesn't like close friends".
+        if matches!(
+            word,
+            "close" | "open" | "fit" | "load" | "respond" | "appear" | "stay"
+        ) && matches!(
+            self.word_after(at),
+            "" | "anymore" | "again" | "yet" | "properly" | "right" | "when" | "if" | "until"
+        ) {
+            return true;
+        }
         if PLAIN_VERBS.contains(&word) || MORE_PLAIN_VERBS.contains(&word) {
             return true;
         }
@@ -666,6 +716,8 @@ impl<'t> Place<'t, '_> {
                     | "rid"
                     | "into"
                     | "through"
+                    | "if"
+                    | "whether"
             )
             || (matches!(object_word, "this" | "that" | "these" | "those")
                 && !is_finite_verb(self.word_after(object)))
@@ -1092,6 +1144,10 @@ pub(super) fn may_take_an_object(word: &str) -> bool {
                 | "shows"
                 | "like"
                 | "takes"
+                | "looks"
+                | "feels"
+                | "seems"
+                | "sounds"
                 | "also"
         )
 }
@@ -1731,6 +1787,7 @@ const MORE_PLAIN_VERBS: &[&str] = &[
     "prevent",
     "receive",
     "remember",
+    "remind",
     "remove",
     "replace",
     "say",

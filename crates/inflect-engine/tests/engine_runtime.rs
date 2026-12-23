@@ -6236,9 +6236,9 @@ fn a_prompt_rewrite_wrong_in_one_sentence_is_used_for_the_others() {
     assert!(run.used_llm);
     assert_eq!(
         run.fallback_reason.as_deref(),
-        Some("model output rejected (ChangedNumbers)")
+        Some("model output rejected (DroppedContent)")
     );
     let log = rig.log();
-    assert!(log.contains("reason=partly_changed_numbers"), "{log}");
+    assert!(log.contains("reason=partly_dropped_content"), "{log}");
     assert_eq!(kept.outcome, RewriteOutcome::PartlyUsed);
 }
