@@ -16,7 +16,7 @@ struct AboutScreen: View {
             }
             Section {
                 Text("Your speech becomes text on this iPhone. Onset has no account, no ads and no tracking, and never sends what you say or type.")
-                Text("Languages are downloaded from Apple. History and Vocabulary stay on this iPhone, and in its backups if you make them.")
+                Text("Languages are downloaded from Apple. Notes, History and Vocabulary stay on this iPhone, and in its backups if you make them.")
             } header: {
                 CardTitle("Privacy")
             }

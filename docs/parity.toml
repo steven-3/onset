@@ -251,7 +251,7 @@ title = "Copy only, when pasting is off or fails"
 settings = ["paste.paste_at_cursor"]
 mac = { status = "done", note = "", checked = "Live dictation check (copy only) and engine tests (`engine_runtime.rs`)" }
 windows = { status = "done", note = "under Wine. \"After dictation\" in the tray menu's Settings", checked = "Unit tests. The copy retries for one second if another program holds the clipboard" }
-ios = { status = "partial", note = "dictations in the app and from the Action Button go to the clipboard", checked = "Tests on the Mac: `TalkTests.swift`, `ListenerTests.swift`, with a fake clipboard" }
+ios = { status = "partial", note = "new notes, modes that are tried out and dictations from the Action Button go to the clipboard", checked = "Tests on the Mac: `TalkTests.swift`, `ListenerTests.swift`, with a fake clipboard" }
 
 [[features]]
 id = "refuse-password-field"
@@ -276,7 +276,7 @@ title = "Keep every dictation in History, delivered or not"
 settings = ["history.enabled"]
 mac = { status = "done", note = "delivered, not pasted, refused for a password field, and cancelled (a cancelled dictation is transcribed afterwards). A dictation that fails is transcribed afterwards too and shows as not pasted: the speech helper times out or dies, the model does not load, or the microphone goes away. A recording that makes the helper fail three times is given up. No limit by default. Every Onset process on the machine shares one History. Each entry keeps how its language model rewrite went, shown under Show raw", checked = "Engine tests (`inflect-engine/tests/stores.rs`, `engine_runtime.rs`), two-process tests (`history_processes.rs`), the live dictation check (History data) and the behavior check. Failed dictations: engine tests with a fake helper and microphone only, not the Mac app" }
 windows = { status = "partial", note = "the shared engine keeps History in `%LOCALAPPDATA%\\Onset\\history.jsonl`, failed dictations included. The tray menu shows the two newest entries. How a rewrite went is kept and not shown. \"Save history\" in its Settings. No History window", checked = "Under Wine, step 6c reads the two newest back through the tray menu after Onset.exe saves them, and one another process appended. Step 6e ends the speech helper while it finishes a dictation: nothing is pasted, the words show in the tray menu as \"Not pasted\", and the next dictation pastes. The engine's own History tests pass as Windows programs under Wine (step 7)" }
-ios = { status = "partial", note = "one file per dictation in the folder the app and the keyboard share, with or without delivery (`Dictations.swift`)", checked = "Tests on the Mac: `LibraryTests.swift`, `BarWordsSafeTests.swift`" }
+ios = { status = "partial", note = "one file per dictation in the folder the app and the keyboard share, with or without delivery (`Dictations.swift`). A note is not in History too", checked = "Tests on the Mac: `LibraryTests.swift`, `BarWordsSafeTests.swift`" }
 
 [[features]]
 id = "history-retention"
@@ -345,6 +345,14 @@ title = "History window"
 mac = { status = "done", note = "", checked = "Live dictation check (History data). Behavior check: paging, a dictation saved while a row is open, deleting a search hit, pictures of the page. The open window: unchecked" }
 windows = { status = "not-started", note = "", checked = "" }
 ios = { status = "partial", note = "the History tab, with search, Copy, Original and Fix a word", checked = "Tests on the Mac: `LibraryTests.swift`, and drawings made on the Mac" }
+
+[[features]]
+id = "notes"
+group = "ui"
+title = "Notes: talk, and the words stay as a note you can edit"
+mac = { status = "not-started", note = "", checked = "" }
+windows = { status = "not-started", note = "", checked = "" }
+ios = { status = "partial", note = "the Notes tab. Dictate in the app makes a note, saved while you talk, or adds to the open one. Notes stay until you delete them, also with History off. Text only, on this iPhone only", checked = "Tests on the Mac: `NotesTests.swift`, `ListenerTests.swift`, with a made-up dictation. Looked at in the simulator with made-up words. No real microphone" }
 
 [[features]]
 id = "settings-window"

@@ -219,7 +219,7 @@ Secure fields: iOS shows its own keyboard. Phone pads: iOS may do the same.
 
 Ground `canvas`. Cards `panel`, radius 26, continuous corners, 16 from the screen edge, dividers `divider` 0.5 inset 16. No glass and no shadow on cards. Large titles 34 bold. Section labels 15 semibold `muted`.
 
-**Navigation.** `TabView` with History, Modes, Vocabulary and Dictate as `Tab(role: .prominent)` (iOS 27), tinted `accent`, `mic.fill` 28, 62 round. On iOS 26 use the separate trailing slot of `Tab(role: .search)` with the microphone and intercept the selection. One bar at the bottom, never two: do not use `tabViewBottomAccessory`. `tabBarMinimizeBehavior(.onScrollDown)`. Lists scroll under the bar with a soft scroll edge effect, so no row is cut by it.
+**Navigation.** `TabView` with History, Notes, Modes, Vocabulary and Dictate as `Tab(role: .prominent)` (iOS 27), tinted `accent`, `mic.fill` 28, 62 round. On iOS 26 use the separate trailing slot of `Tab(role: .search)` with the microphone and intercept the selection. One bar at the bottom, never two: do not use `tabViewBottomAccessory`. `tabBarMinimizeBehavior(.onScrollDown)`. Lists scroll under the bar with a soft scroll edge effect, so no row is cut by it.
 
 ### 9.1 History (`07-history`)
 Toolbar: search, settings, in one glass group. Sections Today, Yesterday, then dates.
@@ -229,6 +229,15 @@ Undelivered: `tray.and.arrow.down` and **Not pasted** in 13 semibold `text` befo
 Do not show the name of the host app. iOS does not tell a keyboard which app it is in.
 Search: "Search history", results replace the list, none: "No results for “kestrel”".
 Empty: `clock` 44, "No dictations yet" 22 bold, "Your first dictation will appear here." 17 `muted`. History off: "History is off", "Onset won’t save new dictations.", button "Turn on History".
+
+### 9.1b Notes
+Dictate in the app makes a note, so Notes is where the talk screen's words live. There is no second button for it.
+- **List.** Days as in History, newest first. A row is the first line, up to two lines, then the time and how the note goes on. Toolbar: search. Swipe left: Delete, with Undo. Long press: Copy, Share, Delete. Empty: `note.text`, "No notes yet", "Tap Dictate and talk. Your words stay here."
+- **A note.** The system's text editor, the date as the title. Toolbar: Copy, Share, Delete. Dictate in the tab bar goes on at the end, on a new line. Dictate above the keyboard writes at the cursor. Both show 9.2, and Stop goes straight back into the note. A note left without a word is deleted.
+- **Saved while talking.** The words as spoken are in the file four times a second, the clean text replaces them after Stop. Cancel takes them out, Restore puts them back.
+- **One place.** A note is not in History too. The keyboard, the Action Button and "Try it" write to History, never to Notes.
+- The screen after Stop (9.3) says **Open note** beside "Copied to clipboard". Adding to a note leaves the clipboard alone.
+- The shortcut "New note" opens the app and listens.
 
 ### 9.2 Dictating (`08-dictating`)
 The violet tab grows into the bar; the other tabs fade. Full screen on `canvas`.

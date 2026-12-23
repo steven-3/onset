@@ -149,6 +149,11 @@ private struct CopiedLine: View {
 
     var body: some View {
         HStack(spacing: 14) {
+            if let note = outcome.note {
+                Button("Open note", systemImage: "note.text") { model.openNote(note) }
+                    .foregroundStyle(Palette.text)
+            }
+            if outcome.isNoteLost { Label("Note not saved", systemImage: "exclamationmark.triangle") }
             if outcome.wasInterrupted { Label("Interrupted", systemImage: "phone.down") }
             if outcome.isCopied {
                 Label(said.copiedToClipboard, systemImage: "checkmark")

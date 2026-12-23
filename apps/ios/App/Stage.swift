@@ -7,6 +7,7 @@ import SwiftUI
 enum Stage: String, CaseIterable {
     case history, historyEmpty = "history-empty", historyOff = "history-off"
     case dictating, result, problem
+    case notes, notesEmpty = "notes-empty", note, noteTalk = "note-talk"
     case modes, vocabulary, settings
     case setup1 = "setup-1", setup2 = "setup-2", setup3 = "setup-3", setup4 = "setup-4", setup5 = "setup-5"
 
@@ -32,11 +33,13 @@ enum Stage: String, CaseIterable {
 
         let library = Library(
             history: Dictations(folder: folder.appending(path: "History")),
-            vocabulary: Vocabulary(file: folder.appending(path: "vocabulary.json")))
+            vocabulary: Vocabulary(file: folder.appending(path: "vocabulary.json")),
+            notes: Notes(folder: folder.appending(path: "Notes")))
         if self != .historyEmpty, self != .historyOff { SampleData.dictations().forEach { try? library.save($0) } }
         SampleData.terms.forEach { try? library.save($0) }
+        if self != .notesEmpty { SampleData.notes().forEach { try? library.notes.save($0) } }
 
-        let session = StageSession(isTold: self == .dictating || self == .result)
+        let session = StageSession(isTold: self == .dictating || self == .result || self == .noteTalk)
         let engine = TextEngine(vocabulary: SampleData.terms, smartFormatting: true, language: "en-US")
         var microphone = MicrophoneAccess.notAsked
         let model = AppModel(
@@ -69,15 +72,19 @@ enum Stage: String, CaseIterable {
 
     private func open(_ model: AppModel, _ session: StageSession) {
         switch self {
-        case .dictating: model.dictate()
+        case .dictating: model.place = .dictate
         case .result:
-            model.dictate()
+            model.place = .dictate
             model.talk.stop()
         case .problem:
             model.dictate()
             session.fail(.microphoneDenied)
         case .modes: model.place = .modes
         case .vocabulary: model.place = .vocabulary
+        case .notes, .notesEmpty: model.place = .notes
+        case .note, .noteTalk:
+            (model.place, model.notesPath) = (.notes, model.library.notes.all.suffix(1).map(\.id))
+            if self == .noteTalk { model.place = .dictate }
         case .settings: model.settingsPath = [.all]
         default: break
         }
@@ -167,6 +174,20 @@ enum SampleData {
         Term(id: "3", term: "Kestrel", heardAs: ["castrol", "kestral"]),
         Term(id: "4", term: "Dr. Osei", heardAs: ["doctor oh say"]),
     ]
+
+    static func notes() -> [Note] {
+        let rows: [(days: Int, hour: Int, minute: Int, text: String)] = [
+            (0, 9, 12, "Ask the landlord about the hallway light before the weekend."),
+            (0, 7, 40, "Things to bring on Friday\nThe long cable, two torches, the folding table.\nKeys are at the front desk."),
+            (1, 18, 25, "Idea for the workshop: start with the finished shelf, then show how each joint is cut, so everyone knows what they are building."),
+            (3, 12, 5, "Soup for Sunday\nLeeks, potatoes, a little cream.\nBake the bread the evening before, and take the butter out early."),
+        ]
+        let calendar = Calendar.current
+        return rows.map { row in
+            let day = calendar.date(byAdding: .day, value: -row.days, to: Date())!
+            return Note(created: calendar.date(bySettingHour: row.hour, minute: row.minute, second: 0, of: day)!, text: row.text)
+        }
+    }
 
     static func dictations() -> [Dictation] {
         let rows: [(days: Int, hour: Int, minute: Int, seconds: Double, mode: String, delivered: Bool, text: String, heard: String)] = [

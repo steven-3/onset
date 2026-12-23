@@ -29,8 +29,9 @@ final class Live {
                 session: listener,
                 clean: { await cleaner.clean($0, mode: $1) },
                 copy: Clipboard.copy,
-                kept: { listener.outcome.map { ($0.id, $0.delivered) } }),
+                kept: { listener.outcome.flatMap { $0.purpose == .note ? nil : ($0.id, $0.delivered) } }),
             speech: .apple())
+        NewNoteIntent.start = model.newNote
     }
 }
 

@@ -45,7 +45,7 @@ struct SettingsScreen: View {
                 }
                 .tint(Palette.muted)
             } footer: {
-                Footnote(SettingWords.help("history.enabled"))
+                Footnote("\(SettingWords.help("history.enabled")) Notes are kept until you delete them.")
             }
             Section { link("About Onset", "info.circle", "", .about) }
         }

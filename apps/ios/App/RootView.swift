@@ -51,6 +51,7 @@ private struct MainTabs: View {
         @Bindable var model = model
         TabView(selection: $model.place) {
             Tab("History", systemImage: "clock", value: Place.history) { HistoryScreen().tint(Palette.text) }
+            Tab("Notes", systemImage: "note.text", value: Place.notes) { NotesScreen().tint(Palette.text) }
             Tab("Modes", systemImage: "slider.horizontal.3", value: Place.modes) { ModesScreen().tint(Palette.text) }
             Tab("Vocabulary", systemImage: "character.book.closed", value: Place.vocabulary) { VocabularyScreen().tint(Palette.text) }
             // The talk screen covers this tab, so it has nothing of its own to show.

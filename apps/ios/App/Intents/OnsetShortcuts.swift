@@ -13,5 +13,9 @@ nonisolated struct OnsetShortcuts: AppShortcutsProvider {
                 "Stop \(.applicationName)",
             ],
             shortTitle: "Dictate", systemImageName: "mic.fill")
+        AppShortcut(
+            intent: NewNoteIntent(),
+            phrases: ["New \(.applicationName) note", "New note with \(.applicationName)"],
+            shortTitle: "New note", systemImageName: "note.text")
     }
 }
