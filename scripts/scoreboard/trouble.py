@@ -57,7 +57,7 @@ def fill(rng, sounds, n):
 
 
 def make(source, out, every):
-    clips = sorted(source.glob("*.wav"))
+    clips = sorted(p for p in source.glob("*.wav") if not p.name.startswith("."))
     if not clips:
         raise SystemExit(f"no wav files in {source}")
     # Other people's words come from clips that are not among those made hard.

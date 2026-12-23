@@ -13,6 +13,8 @@ scripts/scoreboard/score.py run --label base                # with the recommend
 scripts/scoreboard/score.py run --label mine --bin path/to/other/target/release
 scripts/scoreboard/score.py compare base mine
 scripts/scoreboard/score.py show mine mail-04
+scripts/scoreboard/score.py check                           # after editing the cases
+scripts/scoreboard/score.py rejudge base mine               # after editing cases or points, without a run
 ```
 
 Runs go to `.audit/scoreboard/runs` (or `SCOREBOARD_OUT`), as a page to read and a file with every
@@ -21,7 +23,7 @@ run works on a temporary copy that takes no space, with its own `INFLECT_HOME` a
 
 ## The dictations
 
-`fixtures/scoreboard/open.txt` and `held.txt` hold 327 made-up dictations, about half each. People
+`fixtures/scoreboard/open.txt` and `held.txt` hold 327 made-up dictations, about half each, from one word to two minutes. People
 and companies are invented; tools have their real names. English only.
 
 **Tune on `open.txt`. Never read `held.txt` while you work, and never print its texts.** The page
