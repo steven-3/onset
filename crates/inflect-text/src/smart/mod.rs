@@ -7,6 +7,7 @@ mod commands;
 mod cues;
 mod english;
 mod lists;
+mod names;
 mod numbers;
 mod spelling;
 mod words;
@@ -73,6 +74,28 @@ pub(crate) fn looks_foreign(text: &str) -> bool {
 pub(crate) struct Respelled<'a> {
     pub text: Cow<'a, str>,
     pub spelled: Vec<String>,
+}
+
+/// Puts right what the recognizer wrote in pieces, whatever the formatting: product names ("post
+/// hog") and numbers with their unit ("$14 50 cents"). Runs before the vocabulary, which may
+/// overrule a name.
+pub(crate) fn repair(text: &str) -> Cow<'_, str> {
+    let found = cues(text);
+    let mut out = Cow::Borrowed(text);
+    if !(found.has(Cues::NAMES) || found.has(Cues::UNITS)) || !looks_english(text) {
+        return out;
+    }
+    if found.has(Cues::NAMES)
+        && let Some(changed) = names::fix_names(&out)
+    {
+        out = Cow::Owned(changed);
+    }
+    if found.has(Cues::UNITS)
+        && let Some(changed) = numbers::join_units(&out)
+    {
+        out = Cow::Owned(changed);
+    }
+    out
 }
 
 /// Applies the rules that must read the transcript before filler removal, which takes the
