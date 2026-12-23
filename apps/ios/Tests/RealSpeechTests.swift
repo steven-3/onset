@@ -60,7 +60,7 @@ struct RealSpeechTests {
         var catalog = await SpeechCatalog.current()
         if kind == .dictation { catalog.transcriber = .init() }
         guard catalog.model(for: english)?.isInstalled == true else { return }
-        let recognizer = AppleRecognizer(catalog: { catalog })
+        let recognizer = AppleRecognizer(catalog: catalog)
         let clip = try await SpokenClip.say(said)
         let words = try await recognizer.start(language: english, hints: ["Onset"])
         let shown = Task {
@@ -101,6 +101,20 @@ struct RealSpeechTests {
         // A quiet word may be written wrong. It may not vanish.
         #expect(heard.split(separator: " ").count >= (start + " " + end).split(separator: " ").count - 2, "\(heard)")
         #expect(heard.contains(end.split(separator: " ").last!), "\(heard)")
+    }
+
+    /// The microphone opens after this.
+    @Test func aPreparedRecognizerStartsAtOnce() async throws {
+        await AppleRecognizer.prepare(language: english)
+        var quickest = Duration.seconds(9)
+        for _ in 0..<5 {
+            let recognizer = AppleRecognizer()
+            let began = ContinuousClock.now
+            _ = try await recognizer.start(language: english, hints: [])
+            quickest = min(quickest, .now - began)
+            await recognizer.cancel()
+        }
+        #expect(quickest < .milliseconds(30))
     }
 
     @Test func stoppingBeforeAWordIsQuickAndEmpty() async throws {
