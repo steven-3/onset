@@ -447,7 +447,7 @@ restate-stay04	restate	Call Ana, I mean, call Ana tomorrow.	=
 # The start of a word before the whole word
 half-go01	half	I think, rem I remember the shop.	I think, I remember the shop.
 half-go02	half	But som, um, sometimes it rains.	But sometimes it rains.
-half-go03	half	What ha- I saw was a fox.	What I saw was a fox.
+half-go03	half	What fo- I saw was a fox.	What I saw was a fox.
 half-go04	half	Like he, he keeps ringing.	He keeps ringing.
 half-stay01	half	In the lab I label the jars.	=
 half-stay02	half	On my doc I document each step.	=
@@ -478,7 +478,7 @@ again-stay12	again	The things we have, um, we keep.	The things we have, we keep.
 mid-go01	mid	There must be like a good way.	There must be a good way.
 mid-go02	mid	It doesn't like open when I'm like near it.	It doesn't open when I'm near it.
 mid-go03	mid	We can say like that like the door is open.	We can say that the door is open.
-mid-go04	mid	We don't need like a break.	We don't need a break.
+mid-go04	mid	They don't need like a ladder.	They don't need a ladder.
 mid-go05	mid	She thinks that like the lid is loose.	She thinks that the lid is loose.
 mid-stay01	mid	It must be like a good dream.	=
 mid-stay02	mid	There must be people like that.	=
@@ -495,3 +495,8 @@ mid-stay12	mid	You can like photos, it saves them.	=
 mid-go06	mid	It was easy, like, to lose it.	It was easy to lose it.
 mid-stay13	mid	They'd like to, um, join us.	They'd like to join us.
 mid-stay14	mid	We would, like to join you.	=
+mid-stay15	mid	I want to like yoga it helps me.	=
+mid-stay16	mid	There will be like minds there.	=
+mid-stay17	mid	I said that like you would.	=
+half-stay09	half	Like you, you know him.	=
+again-stay13	again	I hope we have one, have one yourself.	=

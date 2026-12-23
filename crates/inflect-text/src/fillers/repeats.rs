@@ -412,6 +412,7 @@ fn counts_a_thing(tokens: &[Token<'_>], start: usize, arena: &str) -> bool {
         && tokens[start + 3].trailing.is_empty()
         && !is_function_stutter_word(noun)
         && !noun.ends_with("ly")
+        && !noun.ends_with("self")
         && !matches!(
             noun,
             "again"

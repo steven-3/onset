@@ -364,7 +364,8 @@ impl<'t> Place<'t, '_> {
         let word = self.word(next);
         let again = next_active(self.tokens, next)
             .filter(|&a| self.tokens[next].pauses() && self.word(a) == word);
-        matches!(word, "i" | "we" | "you" | "he" | "she" | "they" | "it")
+        // "Like you, you know him" compares.
+        matches!(word, "i" | "we" | "he" | "she" | "they")
             && again.is_some_and(|a| {
                 let verb = self.word_after(a);
                 !verb.is_empty() && !REPORTED_AFTER_LIKE.contains(&verb)
@@ -617,7 +618,10 @@ impl<'t> Place<'t, '_> {
                 .before(be)
                 .filter(|&m| be_word == "be" && MODALS.contains(&self.word(m)))
                 .filter(|&m| self.word_before(m) == "there");
-            helped.map_or(self.word_before(be), |_| "there")
+            if helped.is_some() {
+                return matches!(self.word(next), "a" | "an" | "some" | "any");
+            }
+            self.word_before(be)
         } else {
             asked
         };
@@ -731,6 +735,7 @@ impl<'t> Place<'t, '_> {
             && !self.word(at).ends_with('s')
             && matches!(self.word(object), "it" | "them" | "him" | "me" | "us")
             && !is_finite_verb(after)
+            && !(after.len() > 3 && (after.ends_with('s') || after.ends_with("ed")))
             && !is_ing_form(self.word(at))
     }
 
@@ -1198,6 +1203,10 @@ impl<'t> Place<'t, '_> {
                 self.word(at),
                 "i" | "we" | "you" | "they" | "he" | "she" | "it" | "there"
             ) && !REPORTED_AFTER_LIKE.contains(&after)
+                // "I said that like you would" compares.
+                && self
+                    .after(at)
+                    .is_some_and(|verb| self.after(verb).is_some())
                 && (is_finite_verb(after) || matches!(after, "are" | "am" | "were" | "have")))
     }
 

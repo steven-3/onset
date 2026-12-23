@@ -443,9 +443,9 @@ fn the_built_in_model_cuts_only_what_says_nothing() {
         ),
         (
             &prompt,
-            "We want obviously we need a roof.",
-            "We want we need a roof.",
-            "We want obviously we need a roof.",
+            "We need obviously they want a roof.",
+            "We need they want a roof.",
+            "We need obviously they want a roof.",
         ),
         (
             &prompt,

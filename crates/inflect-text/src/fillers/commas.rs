@@ -109,7 +109,7 @@ pub(crate) fn clash(word: &str, next: &str, after: &str) -> bool {
         word,
         "to" | "the" | "a" | "an" | "my" | "your" | "our" | "their" | "its" | "every" | "being"
     );
-    // "It should just be | it should close" and "we should have | we need a list".
+    // "The gate must be | it is too low" and "they want | they need a list".
     let leads = matches!(
         word,
         "without" | "with" | "into" | "from" | "of" | "being" | "be" | "been"

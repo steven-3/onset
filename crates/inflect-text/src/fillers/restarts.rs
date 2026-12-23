@@ -115,7 +115,7 @@ pub(super) fn gives_up_a_denial(tokens: &[Token<'_>], at: usize, arena: &str) ->
             .any(|k| is_negated(tokens[k].lower_str(arena)))
 }
 
-/// "What ha- I saw": the recognizer writes a word that broke off with a dash, and a clause goes on
+/// "What fo- I saw": the recognizer writes a word that broke off with a dash, and a clause goes on
 /// after it. "Pre- and post-war" and "pre- combined" are whole.
 fn broken_off_word(tokens: &[Token<'_>], i: usize, arena: &str) -> Option<usize> {
     let next = tokens.get(i + 1)?.lower_str(arena);
