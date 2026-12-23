@@ -220,7 +220,7 @@ struct MenuPopover: View {
                 Text(entry.recentText).lineLimit(1).truncationMode(.tail)
                     .foregroundStyle(entry.keptFromPasswordField ? Onset.secondary : Onset.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                HistoryMark(status: entry.status).labelStyle(.iconOnly)
+                HistoryMark(entry: entry).labelStyle(.iconOnly)
                 Text(entry.time).monospacedDigit().muted().fixedSize().opacity(points ? 0 : 1)
                     .overlay(alignment: .trailing) {
                         Image(systemName: entry.keptFromPasswordField ? "chevron.right" : done ? "checkmark" : "square.on.square")

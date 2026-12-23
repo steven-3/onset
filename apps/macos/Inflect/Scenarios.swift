@@ -181,8 +181,9 @@ extension SnapshotRenderer {
                     ZStack {
                         Onset.desktop
                         VStack(spacing: Space.gap) {
-                            BarPicture(.saved(.deliveryFailed)).floating
-                            BarPicture(.saved(.secureField)).floating
+                            BarPicture(.notPasted(.deliveryFailed)).floating
+                            BarPicture(.notPasted(.secureField)).floating
+                            BarPicture(.notPasted(.secureField, blockedBy: "1Password")).floating
                         }
                     }
                 }

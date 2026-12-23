@@ -15,6 +15,7 @@ fn sample_entry(app: Option<AppContext>) -> HistoryEntry {
         timings: Timings::default(),
         status: HistoryStatus::Delivered,
         sensitive: false,
+        blocked_by: None,
         style: None,
         rewrite: None,
     }
@@ -169,6 +170,7 @@ fn fast_dictation_skips_working_flash_and_survives_trailing_ready_until_dismiss(
             app_name: "Notepad".to_owned(),
             window_title: None,
             is_secure_field: false,
+            secret: None,
             page: None,
         })))),
         Duration::from_millis(640),
@@ -287,6 +289,7 @@ fn clipboard_fallback_during_delivering_shows_copied_and_secure_field_hides_app_
             app_name: "Task Manager".to_owned(),
             window_title: None,
             is_secure_field: false,
+            secret: None,
             page: None,
         })))),
         Duration::from_millis(221),
@@ -310,6 +313,7 @@ fn clipboard_fallback_during_delivering_shows_copied_and_secure_field_hides_app_
             app_name: "1Password".to_owned(),
             window_title: None,
             is_secure_field: true,
+            secret: None,
             page: None,
         }))),
         None
@@ -320,6 +324,7 @@ fn clipboard_fallback_during_delivering_shows_copied_and_secure_field_hides_app_
             app_name: "   ".to_owned(),
             window_title: None,
             is_secure_field: false,
+            secret: None,
             page: None,
         }))),
         None
@@ -749,6 +754,7 @@ fn history_write_error_during_delivering_keeps_inserted_bar_and_preserves_tray_w
             app_name: "Notepad".to_owned(),
             window_title: None,
             is_secure_field: false,
+            secret: None,
             page: None,
         })))),
         Duration::from_millis(221),

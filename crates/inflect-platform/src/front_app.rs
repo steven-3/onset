@@ -1,6 +1,6 @@
 use inflect_core::{AppContext, FrontApp, Result};
 #[cfg(target_os = "macos")]
-use inflect_core::{PastedField, WebPage};
+use inflect_core::{PastedField, SecretField, WebPage};
 
 #[derive(Debug, Default)]
 pub struct PlatformFrontApp;
@@ -36,8 +36,8 @@ impl FrontApp for PlatformFrontApp {
     }
 
     #[cfg(target_os = "macos")]
-    fn is_secure_field(&self) -> Result<bool> {
-        Ok(crate::macos::front_app::is_secure_field())
+    fn secret_field(&self) -> Result<Option<SecretField>> {
+        Ok(crate::macos::front_app::secret_field())
     }
 
     // Linux keeps the default: what stands before the cursor is not known there.

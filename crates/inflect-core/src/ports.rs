@@ -6,6 +6,7 @@ use crate::ids::ProviderId;
 use crate::ids::SecretRef;
 use crate::model::{DownloadProgress, ModelCapabilities};
 use crate::page::WebPage;
+use crate::secret_field::SecretField;
 use crate::session::EngineStatus;
 use crate::settings::{HotkeyBinding, PasteBehavior, WarmPolicy};
 use crate::style::StyleChoice;
@@ -246,8 +247,8 @@ pub trait HotkeyListener: Send {
 pub enum DeliveryOutcome {
     Pasted,
     CopiedToClipboard,
-    /// The focused field takes secret text, or macOS secure input is on. Nothing was pasted or
-    /// copied, and nothing may be: the words stay out of the clipboard.
+    /// The focused field takes secret text, or may take it. Nothing was pasted or copied, and
+    /// nothing may be: the words stay out of the clipboard.
     RefusedSecureInput,
 }
 
@@ -290,10 +291,10 @@ pub trait Permissions: Send + Sync {
 pub trait FrontApp: Send + Sync {
     fn current(&self) -> Result<Option<AppContext>>;
 
-    /// Whether the focused field takes secret text. Cheaper than `current` where the platform
-    /// can skip what it does not need.
-    fn is_secure_field(&self) -> Result<bool> {
-        Ok(self.current()?.is_some_and(|app| app.is_secure_field))
+    /// Why the focused field counts as one for secret text, or `None` for an ordinary one.
+    /// Cheaper than `current` where the platform can skip what it does not need.
+    fn secret_field(&self) -> Result<Option<SecretField>> {
+        Ok(self.current()?.and_then(|app| app.secret_field()))
     }
 
     /// `current`, and the character right before the cursor in the focused field, for the space
@@ -397,6 +398,10 @@ pub trait EngineObserver: Send + Sync {
     /// the `on_error` for the same dictation. A cancelled dictation can arrive after the next one
     /// has started, because its text is worked out in the background.
     fn on_dictation_saved(&self, _entry: HistoryEntry) {}
+    /// A dictation was not pasted and History does not hold it either, because it is off or
+    /// could not be written. The app has the only copy of the words. Follows the `on_error` for
+    /// the same dictation.
+    fn on_dictation_unsaved(&self, _entry: HistoryEntry) {}
     /// The style of the dictation under way is known: once per dictation while app styles are
     /// on, shortly after the key goes down.
     fn on_style_chosen(&self, _choice: StyleChoice) {}

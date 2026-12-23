@@ -1209,6 +1209,9 @@ pub struct FfiHistoryEntry {
     pub status: FfiHistoryStatus,
     /// A password field was focused at some point of the dictation. The menu hides its words.
     pub sensitive: bool,
+    /// The app that kept typing private when the words were not pasted. `None` when the field
+    /// itself takes passwords.
+    pub blocked_by: Option<String>,
     /// The style an app rule chose. `mode_id` is then that style's mode. `None` when the
     /// selected mode applied.
     pub style: Option<FfiAppliedStyle>,
@@ -1229,6 +1232,15 @@ pub enum FfiHistoryStatus {
 pub enum FfiNotPastedReason {
     DeliveryFailed,
     SecureField,
+}
+
+impl From<FfiNotPastedReason> for NotPastedReason {
+    fn from(value: FfiNotPastedReason) -> Self {
+        match value {
+            FfiNotPastedReason::DeliveryFailed => Self::DeliveryFailed,
+            FfiNotPastedReason::SecureField => Self::SecureField,
+        }
+    }
 }
 
 impl From<HistoryStatus> for FfiHistoryStatus {
@@ -1260,6 +1272,7 @@ impl From<HistoryEntry> for FfiHistoryEntry {
             timings: value.timings.into(),
             status: value.status.into(),
             sensitive: value.sensitive,
+            blocked_by: value.blocked_by,
             style: value.style.map(Into::into),
             rewrite: value.rewrite.as_ref().map(copy::rewrite_label),
         }
@@ -1976,6 +1989,7 @@ pub struct FfiSharedCopy {
     pub status_no_speech_model_selected: String,
     pub confirm_text_inserted: String,
     pub confirm_copied_to_clipboard: String,
+    pub copy: String,
     pub history_status_not_pasted: String,
     pub history_status_cancelled: String,
     pub history_off: String,

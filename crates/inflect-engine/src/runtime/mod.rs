@@ -24,10 +24,10 @@ use inflect_core::{
     Activation, AppContext, AppliedStyle, AudioDevice, AudioSource, DataPaths, DiagnosticsProcess,
     Effect, EngineObserver, EngineStatus, FrontApp, HotkeyListener, HotkeyState, HotkeyTapHooks,
     InflectError, LastDelivery, LastDictation, LlmProvider, Mode, ModelCapabilities, ModelId,
-    PermissionKind, PermissionState, Permissions, ProviderConfig, ReadinessSnapshot,
-    RecordingTrigger, Result, Rewrite, SecretStore, SessionEvent, SessionId, SessionNotification,
-    SessionState, Settings, SttEngine, SttInterrupt, SttOptions, SttStream, TextInjector,
-    VocabEntry, transition,
+    NotPastedReason, PermissionKind, PermissionState, Permissions, ProviderConfig,
+    ReadinessSnapshot, RecordingTrigger, Result, Rewrite, SecretStore, SessionEvent, SessionId,
+    SessionNotification, SessionState, Settings, SttEngine, SttInterrupt, SttOptions, SttStream,
+    TextInjector, VocabEntry, transition,
 };
 use inflect_models::DownloadCancel;
 use inflect_text::VocabMatcher;
@@ -85,6 +85,8 @@ pub(super) struct ActiveSessionMeta {
     pub(super) rewrite: Option<Rewrite>,
     pub(super) model: ModelId,
     pub(super) app: Option<AppContext>,
+    /// Who kept typing private when the paste was refused, in words for the user.
+    pub(super) blocked_by: Option<String>,
     pub(super) last_delivery: Option<LastDelivery>,
     pub(super) last_deliver_ms: Option<u32>,
     pub(super) cancel_flag: Arc<AtomicBool>,
@@ -205,6 +207,7 @@ pub(crate) fn spawn_runtime(
                         observer.on_dictation_finished(entry)
                     }
                     ObserverEvent::DictationSaved(entry) => observer.on_dictation_saved(entry),
+                    ObserverEvent::DictationUnsaved(entry) => observer.on_dictation_unsaved(entry),
                     ObserverEvent::StyleChosen(choice) => observer.on_style_chosen(choice),
                     ObserverEvent::WordLearned(word) => observer.on_word_learned(word),
                     ObserverEvent::DownloadProgress(progress) => {
@@ -923,6 +926,10 @@ impl EngineActor {
                 {
                     meta.last_delivery = Some(delivery);
                     meta.last_deliver_ms = Some(deliver_ms);
+                    if matches!(result, Err((NotPastedReason::SecureField, _))) {
+                        let field = app.as_ref().and_then(AppContext::secret_field);
+                        meta.blocked_by = field.and_then(|field| field.blocked_by);
+                    }
                     // History keeps the app. A window title can hold the page and the address.
                     meta.app = app.map(|app| AppContext {
                         window_title: None,
@@ -942,6 +949,9 @@ impl EngineActor {
                         });
                     }
                     Err((reason, error)) => {
+                        if reason == NotPastedReason::SecureField {
+                            self.told_on_failure = Some(self.refused(session));
+                        }
                         self.apply_session_event(SessionEvent::NotDelivered {
                             session,
                             reason,
@@ -1043,6 +1053,10 @@ impl EngineActor {
         if let ObserverEvent::Error(err) = &event {
             self.log_observer_error(err);
         }
+        self.tell(event);
+    }
+
+    fn tell(&self, event: ObserverEvent) {
         if let Some(observer) = self.observer.clone() {
             let _ = self.obs_tx.send((observer, event));
         }
@@ -1160,12 +1174,13 @@ impl EngineActor {
             rewrite: None,
             model,
             app: None,
+            blocked_by: None,
             looked_at: None,
             last_delivery: None,
             last_deliver_ms: None,
             cancel_flag: Arc::new(AtomicBool::new(false)),
             paste: Arc::new(PasteClaim::default()),
-            secure_field: Arc::default(),
+            secure_field: Arc::new(field::SecureField::new(session, self.log.clone())),
         });
     }
 
@@ -1262,8 +1277,14 @@ impl EngineActor {
                 }
                 SessionNotification::Failed { session, error } => {
                     self.record_dictation_failed(session, &error, failed_ctx.take());
-                    let told = self.told_on_failure.take().unwrap_or(error);
-                    self.emit_observer(ObserverEvent::Error(told));
+                    match self.told_on_failure.take() {
+                        // It may name an app of the user, which is not for the log.
+                        Some(told @ InflectError::Deliver(_)) => {
+                            self.log_observer_error(&error);
+                            self.tell(ObserverEvent::Error(told));
+                        }
+                        told => self.emit_observer(ObserverEvent::Error(told.unwrap_or(error))),
+                    }
                 }
             },
         }

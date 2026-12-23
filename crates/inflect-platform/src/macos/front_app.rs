@@ -1,7 +1,9 @@
-use crate::macos::{ax, page};
-use inflect_core::{AppContext, Result};
+use crate::macos::{ax, page, secure_input};
+use inflect_core::{AppContext, Result, SecretField};
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::NSWorkspace;
+use objc2_application_services::AXUIElement;
+use objc2_core_foundation::CFRetained;
 use std::path::Path;
 use std::time::Duration;
 
@@ -43,15 +45,22 @@ pub fn frontmost_app_info() -> Option<FrontAppInfo> {
     })
 }
 
-/// Whether the focused field takes secret text: what `current` decides, without the window title.
-pub fn is_secure_field() -> bool {
-    if ax::is_secure_event_input_enabled() {
-        return true;
+/// Why the focused field counts as one for secret text: what `current` decides, without the
+/// window title.
+pub fn secret_field() -> Option<SecretField> {
+    match frontmost_app_info() {
+        Some(info) => focused_field(&info, false).0,
+        None => secure_input::without_an_app_in_front(),
     }
-    frontmost_app_info()
-        .and_then(|info| ax::focused_element_for_app(info.pid, info.is_electron))
-        .as_deref()
-        .is_some_and(ax::is_element_secure)
+}
+
+/// The focused element of the app in front, and why the words may not go there, if they may not.
+/// `settled` when another look has just ended.
+pub(super) fn focused_field(
+    info: &FrontAppInfo,
+    settled: bool,
+) -> (Option<SecretField>, Option<CFRetained<AXUIElement>>) {
+    secure_input::look(&secure_input::Mac { front: info }, info, settled)
 }
 
 pub fn current() -> Result<Option<AppContext>> {
@@ -68,19 +77,8 @@ fn look(at_cursor: bool) -> (Option<AppContext>, Option<char>) {
         return (None, None);
     };
 
-    if ax::is_secure_event_input_enabled() {
-        let app = AppContext {
-            bundle_id: info.bundle_id,
-            app_name: info.app_name,
-            window_title: None,
-            is_secure_field: true,
-            page: None,
-        };
-        return (Some(app), None);
-    }
-
-    let focused = ax::focused_element_for_app(info.pid, info.is_electron);
-    let is_secure_field = focused.as_deref().is_some_and(ax::is_element_secure);
+    let (secret, focused) = focused_field(&info, false);
+    let is_secure_field = secret.is_some();
     let window = if is_secure_field {
         None
     } else {
@@ -107,6 +105,7 @@ fn look(at_cursor: bool) -> (Option<AppContext>, Option<char>) {
         app_name: info.app_name,
         window_title: window.and_then(|(_, title)| title),
         is_secure_field,
+        secret,
         page: web_page,
     };
     (Some(app), before_cursor)

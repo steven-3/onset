@@ -11,6 +11,7 @@ use inflect_core::{
     SttInterrupt, SttOptions, SttStream, Style, StyleChoice, TextInjector, Transcript, VocabEntry,
     VocabId, VocabSource, WarmPolicy, WebPage, copy,
 };
+use inflect_core::{InputHolder, SecretField, SecretWhy};
 use inflect_engine::{
     ClassificationConfidence, ClassificationKind, ConnectionVerdict, DiskUsage, DownloadCancel,
     Engine, EngineAdapters, GgufInspection, HelperPids, HistoryQuery, HistoryStore,
@@ -938,6 +939,7 @@ impl FakeFrontApp {
                 app_name: "Notes".to_owned(),
                 window_title: Some("Draft".to_owned()),
                 is_secure_field: false,
+                secret: None,
                 page: None,
             }))),
             page_told_later: Arc::default(),
@@ -958,6 +960,7 @@ impl FakeFrontApp {
             app_name: app_name.to_owned(),
             window_title: window_title.map(str::to_owned),
             is_secure_field: false,
+            secret: None,
             page: None,
         });
     }
@@ -969,6 +972,7 @@ impl FakeFrontApp {
             app_name: "Surf".to_owned(),
             window_title: Some(title.to_owned()),
             is_secure_field: false,
+            secret: None,
             page: Some(WebPage::from_addresses(true, address)),
         });
     }
@@ -976,6 +980,31 @@ impl FakeFrontApp {
     fn set_secure(&self, secure: bool) {
         if let Some(ctx) = self.ctx.lock().unwrap().as_mut() {
             ctx.is_secure_field = secure;
+            ctx.secret = None;
+        }
+    }
+
+    /// The looks cannot tell whether the field takes passwords, because 1Password keeps typing
+    /// private in the background.
+    fn set_in_doubt(&self) {
+        if let Some(ctx) = self.ctx.lock().unwrap().as_mut() {
+            ctx.is_secure_field = true;
+            ctx.secret = Some(SecretField {
+                certain: false,
+                why: SecretWhy::ElementUnknown,
+                holder: InputHolder::OtherApp,
+                role: Some("AXScrollArea".to_owned()),
+                blocked_by: Some("1Password".to_owned()),
+            });
+        }
+    }
+
+    /// Waits for `more` lookups to end, counted from `before`.
+    fn wait_for_lookups(&self, before: usize, more: usize) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while self.lookups.load(Ordering::SeqCst) < before + more {
+            assert!(Instant::now() < deadline, "the field was not looked at");
+            std::thread::sleep(Duration::from_millis(2));
         }
     }
 
@@ -1470,6 +1499,7 @@ enum ObservedEvent {
     Partial(String),
     Finished(HistoryEntry),
     Saved(HistoryEntry),
+    Unsaved(HistoryEntry),
     Download(DownloadProgress),
     Error(InflectError),
     Style(StyleChoice),
@@ -1535,6 +1565,10 @@ impl EngineObserver for RecordingObserver {
 
     fn on_dictation_saved(&self, entry: HistoryEntry) {
         self.push(ObservedEvent::Saved(entry));
+    }
+
+    fn on_dictation_unsaved(&self, entry: HistoryEntry) {
+        self.push(ObservedEvent::Unsaved(entry));
     }
 
     fn on_word_learned(&self, word: LearnedWord) {
@@ -4082,6 +4116,196 @@ fn a_dictation_released_over_a_password_field_stays_out_of_sight_when_focus_move
     }
 }
 
+/// A chat app in front, with a language model that Professional asks, and the log on.
+fn rig_with_a_chat_box(label: &str) -> Rig {
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
+    let rig = Rig::build(
+        temp_paths(label),
+        "send the report on friday",
+        models,
+        true,
+        LogMode::File,
+    );
+    let mut settings = rig.engine.settings();
+    settings.mode = ModeId::professional();
+    rig.engine.update_settings(settings).unwrap();
+    *rig.llm.response.lock().unwrap() = Ok("Send the report on Friday.".to_owned());
+    rig.front_app
+        .set_app("com.example.chat", "Chat", Some("Chat"));
+    rig
+}
+
+/// Holds the key until the look at key down has been made, then calls `at_release` and lets go.
+/// The transcription waits for the look at release, and `at_paste` runs between the two.
+fn hold_through_the_looks(rig: &Rig, at_release: impl Fn(), at_paste: impl Fn()) {
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(rig, 1, is_level));
+    rig.front_app.wait_for_the_lookups_at_key_down();
+    let held = Gate::closed();
+    *rig.stt.finish_gate.lock().unwrap() = Some(held.clone());
+    let before = rig.front_app.lookups.load(Ordering::SeqCst);
+    at_release();
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    rig.front_app.wait_for_lookups(before, 1);
+    at_paste();
+    held.open();
+    assert!(wait_count(rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Finished(_) | ObservedEvent::Saved(_) | ObservedEvent::Unsaved(_)
+    )));
+}
+
+#[test]
+fn a_moment_of_doubt_at_key_down_costs_a_chat_box_nothing() {
+    let rig = rig_with_a_chat_box("doubt-moment");
+    rig.front_app.set_in_doubt();
+    hold_through_the_looks(&rig, || rig.front_app.set_secure(false), || {});
+
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["Send the report on Friday."]
+    );
+    assert_eq!(rig.llm.seen_user_prompts.lock().unwrap().len(), 1);
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history[0].status, HistoryStatus::Delivered);
+    assert_eq!(history[0].blocked_by, None);
+    assert!(
+        !history[0].sensitive,
+        "the menu hides an ordinary dictation"
+    );
+    rig.engine.shutdown().unwrap();
+    let log = rig.log();
+    let doubt = "look=key_down field=unsure why=element_unknown holder=other_app role=AXScrollArea";
+    assert!(log.contains(doubt), "{log}");
+    assert!(log.contains("look=release field=ordinary"), "{log}");
+    for kept_out in ["1Password", "report", "friday"] {
+        assert!(!log.contains(kept_out), "the log holds {kept_out:?}");
+    }
+}
+
+#[test]
+fn a_moment_of_doubt_at_key_down_leaves_the_app_its_style() {
+    let rig = rig_in_front_of(
+        "doubt-style",
+        "um can you send the report",
+        "com.apple.Terminal",
+        "Terminal",
+    );
+    rig.front_app.set_in_doubt();
+    hold_through_the_looks(&rig, || rig.front_app.set_secure(false), || {});
+    assert_eq!(
+        style_choices(&rig)[0].style.as_ref().unwrap().rule,
+        "terminals"
+    );
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history[0].style.as_ref().unwrap().rule, "terminals");
+    assert!(!history[0].sensitive);
+
+    // The doubt stays to the end: the selected mode wrote it, as for a password field.
+    let rig = rig_in_front_of(
+        "doubt-style-stays",
+        "um can you send the report",
+        "com.apple.Terminal",
+        "Terminal",
+    );
+    rig.front_app.set_in_doubt();
+    hold_through_the_looks(&rig, || {}, || {});
+    assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history[0].style, None);
+    assert_eq!(history[0].mode, ModeId::clean());
+}
+
+#[test]
+fn a_doubt_the_paste_takes_back_lets_the_words_through_without_the_language_model() {
+    let rig = rig_with_a_chat_box("doubt-paste");
+    hold_through_the_looks(
+        &rig,
+        || rig.front_app.set_in_doubt(),
+        || rig.front_app.set_secure(false),
+    );
+
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["Send the report on friday."]
+    );
+    assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history[0].status, HistoryStatus::Delivered);
+    assert!(
+        !history[0].sensitive,
+        "the menu hides an ordinary dictation"
+    );
+}
+
+#[test]
+fn a_doubt_to_the_end_pastes_nothing_and_says_who_blocks_typing() {
+    // It does not matter that an earlier look found an ordinary field: the last one is about the
+    // field that gets the words.
+    for ordinary_first in [false, true] {
+        let rig = rig_with_a_chat_box("doubt-stays");
+        if !ordinary_first {
+            rig.front_app.set_in_doubt();
+        }
+        hold_through_the_looks(&rig, || rig.front_app.set_in_doubt(), || {});
+
+        assert!(rig.injector.pasted.lock().unwrap().is_empty());
+        assert_eq!(*rig.injector.clipboard.lock().unwrap(), None);
+        assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
+        assert!(wait_count(&rig, 1, |e| matches!(
+            e,
+            ObservedEvent::Error(InflectError::Deliver(said))
+                if said == "1Password is blocking typing."
+        )));
+        let history = rig.engine.history().unwrap();
+        assert_eq!(history[0].final_text, "Send the report on friday.");
+        assert_eq!(
+            history[0].status,
+            HistoryStatus::NotPasted(NotPastedReason::SecureField)
+        );
+        assert_eq!(history[0].blocked_by.as_deref(), Some("1Password"));
+        assert!(history[0].sensitive);
+        rig.engine.shutdown().unwrap();
+        let log = rig.log();
+        assert!(log.contains("field=unsure"), "{log}");
+        assert!(!log.contains("1Password"), "{log}");
+    }
+}
+
+#[test]
+fn a_password_field_seen_once_is_not_taken_back_by_an_ordinary_one() {
+    let rig = rig_with_a_chat_box("doubt-certain");
+    rig.front_app.set_secure(true);
+    hold_through_the_looks(&rig, || rig.front_app.set_secure(false), || {});
+
+    assert_eq!(rig.injector.pasted.lock().unwrap().len(), 1);
+    assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
+    assert!(rig.engine.history().unwrap()[0].sensitive);
+}
+
+#[test]
+fn refused_words_reach_the_app_when_history_does_not_keep_them() {
+    let rig = rig_with_a_chat_box("doubt-history-off");
+    rig.engine.set_history_paused(true).unwrap();
+    rig.front_app.set_in_doubt();
+    hold_through_the_looks(&rig, || {}, || {});
+
+    let events = rig.observer.events.lock().unwrap();
+    let unsaved: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            ObservedEvent::Unsaved(entry) => Some(entry),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(unsaved.len(), 1);
+    assert_eq!(unsaved[0].final_text, "Send the report on friday.");
+    assert_eq!(unsaved[0].blocked_by.as_deref(), Some("1Password"));
+    assert!(!events.iter().any(is_saved));
+}
+
 #[test]
 fn with_paste_off_a_password_field_in_front_does_not_stop_the_rewrite() {
     // Words for the clipboard never go into the focused field, so the field does not make them
@@ -5899,6 +6123,7 @@ fn history_line(id: &str, created_at: u64, words: &str) -> String {
         timings: Default::default(),
         status: HistoryStatus::Delivered,
         sensitive: false,
+        blocked_by: None,
         style: None,
         rewrite: None,
     };

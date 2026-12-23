@@ -100,11 +100,13 @@ impl EngineActor {
         else {
             return;
         };
-        // Over a password field the selected mode runs as it would with styles off.
-        let applied = self
-            .settings
-            .app_styles
-            .style_for(&meta.mode.kind, app.as_ref().filter(|a| !a.is_secure_field));
+        // Over a password field the selected mode runs as it would with styles off. A field that
+        // could not be told apart from one may still turn out ordinary: the check at release and
+        // the one at the paste set the style aside when it does not.
+        let known = app
+            .as_ref()
+            .filter(|app| !app.secret_field().is_some_and(|field| field.certain));
+        let applied = self.settings.app_styles.style_for(&meta.mode.kind, known);
         if let Some(applied) = &applied {
             meta.mode = applied.style.mode();
         }
@@ -159,9 +161,11 @@ impl EngineActor {
         meta.selected_text.take()
     }
 
-    /// Whether a look has found a password field for `session` so far.
+    /// Whether the looks so far make `session` go to a password field, with none under way that
+    /// may still say otherwise.
     pub(super) fn found_a_password_field(&self, session: SessionId) -> bool {
-        self.field_of(session).is_some_and(|field| field.found())
+        self.field_of(session)
+            .is_some_and(|field| field.found_to_stay())
     }
 
     /// What the paste of `session` checks, when a rule chose its style.

@@ -23,6 +23,7 @@ pub(crate) enum ObserverEvent {
     PartialText(String),
     DictationFinished(HistoryEntry),
     DictationSaved(HistoryEntry),
+    DictationUnsaved(HistoryEntry),
     StyleChosen(StyleChoice),
     WordLearned(LearnedWord),
     DownloadProgress(DownloadProgress),

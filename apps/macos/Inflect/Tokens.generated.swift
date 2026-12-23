@@ -138,6 +138,7 @@ enum DesignTokens {
         static let confirmation: Int = 900
         static let hint: Int = 3000
         static let notice: Int = 4000
+        static let notPasted: Int = 8000
     }
 
     enum DurationSeconds {
@@ -153,6 +154,7 @@ enum DesignTokens {
         static let confirmation: Double = 0.9
         static let hint: Double = 3
         static let notice: Double = 4
+        static let notPasted: Double = 8
     }
 
     enum Motion {

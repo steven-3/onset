@@ -1,10 +1,11 @@
+use super::field::Moment;
 use super::history::{self, HistoryCmd};
 use super::{EngineActor, EngineMsg, ObserverEvent, elapsed_ms, epoch_ms, next_unique_id};
 use crate::log::{DeliveredLogPayload, LogEvent};
 use inflect_core::{
     AppContext, AppliedStyle, DeliveryOutcome, DictationOutcome, FailureKind, FailureReason,
     HistoryEntry, HistoryId, HistoryStatus, InflectError, LastDelivery, LastDictation, Mode,
-    ModelId, NotPastedReason, PasteBehavior, PendingHistory, Result, Rewrite, SessionId,
+    ModelId, NotPastedReason, PasteBehavior, PendingHistory, Result, Rewrite, SessionId, copy,
     needs_space_before,
 };
 use std::borrow::Cow;
@@ -42,6 +43,7 @@ impl EngineActor {
             .map(|m| m.paste.clone())
             .unwrap_or_default();
         let rule = self.rule_at_paste(session);
+        let field = self.field_of(session).unwrap_or_default();
         let tx = self.self_tx.clone();
 
         let _ = thread::Builder::new()
@@ -52,11 +54,19 @@ impl EngineActor {
                 }
                 let started = Instant::now();
                 let looked = if paste.paste_at_cursor {
-                    front_app.current_and_char_before_cursor()
+                    // The field that gets the words: its answer is the last one.
+                    let look = field.begin(Moment::Paste);
+                    let looked = front_app.current_and_char_before_cursor();
+                    let found = looked
+                        .as_ref()
+                        .map(|(app, _)| app.as_ref().and_then(AppContext::secret_field))
+                        .map_err(Clone::clone);
+                    field.answer(look, &found);
+                    looked
                 } else {
                     front_app.current().map(|app| (app, None))
                 };
-                let (app, before_cursor) = looked.unwrap_or_default();
+                let (mut app, before_cursor) = looked.unwrap_or_default();
                 // A rule's style that no longer holds gives way to the selected mode's text.
                 let set_aside = rule.as_ref().and_then(|rule| rule.set_aside(app.as_ref()));
                 let text = match (set_aside, rule) {
@@ -104,6 +114,13 @@ impl EngineActor {
                     Ok(DeliveryOutcome::Pasted) => (Ok(()), LastDelivery::Pasted, None),
                     // Found at the paste itself. The words stay out of the clipboard too.
                     Ok(DeliveryOutcome::RefusedSecureInput) => {
+                        // The injector does not say why. The field still does.
+                        if let (Some(app), Ok(Some(field))) =
+                            (app.as_mut(), front_app.secret_field())
+                        {
+                            app.is_secure_field = true;
+                            app.secret = Some(field);
+                        }
                         let raw = "refused delivery into secure text field";
                         let reason = FailureReason::new_with_homes(
                             FailureKind::Delivery,
@@ -190,6 +207,21 @@ impl EngineActor {
             });
     }
 
+    /// What the user reads at once when the paste was refused, before History has the words.
+    pub(super) fn refused(&self, session: SessionId) -> InflectError {
+        let by = self.blocked_by(session);
+        InflectError::Deliver(copy::not_pasted_line(
+            NotPastedReason::SecureField,
+            by.as_deref(),
+            false,
+        ))
+    }
+
+    fn blocked_by(&self, session: SessionId) -> Option<String> {
+        let meta = self.active_meta.as_ref().filter(|m| m.session == session)?;
+        meta.blocked_by.clone()
+    }
+
     pub(super) fn execute_record_history(&mut self, pending: PendingHistory) {
         let now = epoch_ms();
         let SessionContext {
@@ -205,6 +237,8 @@ impl EngineActor {
         let sensitive = pending.status == HistoryStatus::NotPasted(NotPastedReason::SecureField)
             || self.dictation_met_a_secret_field(pending.session);
 
+        let blocked_by = self.blocked_by(pending.session);
+
         self.keep_in_history(HistoryEntry {
             id: HistoryId::new(next_unique_id("hist")),
             created_at: now,
@@ -217,6 +251,7 @@ impl EngineActor {
             timings: pending.timings,
             status: pending.status,
             sensitive,
+            blocked_by,
             style,
             rewrite,
         });
@@ -255,6 +290,8 @@ impl EngineActor {
         }
         if self.settings.history.enabled {
             self.history.send(HistoryCmd::Save(Box::new(entry)));
+        } else {
+            self.tell_unsaved(entry);
         }
     }
 
@@ -263,6 +300,14 @@ impl EngineActor {
             self.emit_observer(ObserverEvent::DictationSaved(entry));
         } else if let Err(err) = result {
             self.emit_observer(ObserverEvent::Error(err));
+            self.tell_unsaved(entry);
+        }
+    }
+
+    /// Words that were not pasted and are not in History: the app has the last copy of them.
+    fn tell_unsaved(&self, entry: HistoryEntry) {
+        if matches!(entry.status, HistoryStatus::NotPasted(_)) {
+            self.emit_observer(ObserverEvent::DictationUnsaved(entry));
         }
     }
 

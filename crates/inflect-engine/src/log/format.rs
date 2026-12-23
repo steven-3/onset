@@ -175,6 +175,29 @@ pub fn format_log_event(event: &LogEvent, out: &mut String) {
                 write_token_or_quoted(out, id);
             }
         }
+        LogEvent::DictationSecretField(payload) => {
+            write_ts(out, payload.at_ms);
+            let _ = write!(
+                out,
+                " event=dictation.field session={} look={}",
+                payload.session, payload.moment
+            );
+            let Some(field) = &payload.field else {
+                out.push_str(" field=ordinary");
+                return;
+            };
+            let _ = write!(
+                out,
+                " field={} why={} holder={}",
+                if field.certain { "password" } else { "unsure" },
+                field.why.as_str(),
+                field.holder.as_str()
+            );
+            if let Some(role) = &field.role {
+                out.push_str(" role=");
+                write_token_or_quoted(out, role);
+            }
+        }
         LogEvent::RewriteFellBack(payload) => {
             write_ts(out, payload.at_ms);
             let _ = write!(

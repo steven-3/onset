@@ -101,7 +101,7 @@ extension HistoryEntry {
                   mode: ModeId(value.modeId), model: ModelId(value.modelId), app: app, audioMs: value.audioMs,
                   timings: Timings(keyDownToFirstSampleMs: times.keyDownToFirstSampleMs, sttMs: times.sttMs,
                                    polishMs: times.polishMs, deliverMs: times.deliverMs, releaseToInsertMs: times.releaseToInsertMs),
-                  status: HistoryStatus(value.status), sensitive: value.sensitive, style: value.style,
+                  status: HistoryStatus(value.status), sensitive: value.sensitive, blockedBy: value.blockedBy, style: value.style,
                   rewrite: value.rewrite)
     }
 }

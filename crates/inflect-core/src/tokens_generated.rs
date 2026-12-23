@@ -126,6 +126,7 @@ pub mod duration_ms {
     pub const CONFIRMATION: u64 = 900;
     pub const HINT: u64 = 3000;
     pub const NOTICE: u64 = 4000;
+    pub const NOT_PASTED: u64 = 8000;
 }
 
 pub mod motion {

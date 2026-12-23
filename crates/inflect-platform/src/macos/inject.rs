@@ -391,19 +391,15 @@ impl MacosTextInjector {
             return Ok(DeliveryOutcome::CopiedToClipboard);
         }
 
-        if ax::is_secure_event_input_enabled() {
-            return Ok(DeliveryOutcome::RefusedSecureInput);
-        }
-
+        // Secure input alone is no reason to refuse. It hides typing from apps that listen, and
+        // keys that are posted still arrive: password managers type into password fields so.
+        // The engine has just looked too.
         let front = front_app::frontmost_app_info();
-        let focused_element = front
-            .as_ref()
-            .and_then(|info| ax::focused_element_for_app(info.pid, info.is_electron));
-
-        if focused_element
-            .as_deref()
-            .is_some_and(ax::is_element_secure)
-        {
+        let (secret, focused_element) = match &front {
+            Some(info) => front_app::focused_field(info, true),
+            None => (None, None),
+        };
+        if secret.is_some() || (front.is_none() && ax::is_secure_event_input_enabled()) {
             return Ok(DeliveryOutcome::RefusedSecureInput);
         }
 

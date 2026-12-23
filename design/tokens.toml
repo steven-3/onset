@@ -135,6 +135,7 @@ processing_delay = 150
 confirmation = 900
 hint = 3000
 notice = 4000
+not_pasted = 8000       # words that are nowhere else on the screen, with Copy
 
 [motion]
 pressed_scale = 0.97

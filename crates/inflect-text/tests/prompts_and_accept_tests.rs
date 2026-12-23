@@ -41,6 +41,7 @@ fn build_mode_prompt_covers_clean_professional_custom_vocab_and_app_context() {
         app_name: "Slack".to_owned(),
         window_title: Some("#engineering".to_owned()),
         is_secure_field: false,
+        secret: None,
         page: None,
     };
 

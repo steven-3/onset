@@ -282,6 +282,7 @@ fn run(cli: Cli) -> Result<()> {
                     bundle_id: Some(bundle_id),
                     window_title: cli.app_title.clone(),
                     is_secure_field: false,
+                    secret: None,
                     page: cli
                         .app_address
                         .as_ref()

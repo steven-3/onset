@@ -15,13 +15,15 @@ pub struct FixedFrontApp {
 
 impl FrontApp for FixedFrontApp {
     fn current(&self) -> Result<Option<AppContext>> {
-        let secure = self
+        let secret = self
             .real
             .current()?
-            .is_some_and(|front| front.is_secure_field)
-            && !self.plain_field;
+            .and_then(|front| front.secret_field())
+            .filter(|_| !self.plain_field);
+        let secure = secret.is_some();
         Ok(Some(AppContext {
             is_secure_field: secure,
+            secret,
             window_title: self.app.window_title.clone().filter(|_| !secure),
             page: self.app.page.clone().filter(|_| !secure),
             ..self.app.clone()

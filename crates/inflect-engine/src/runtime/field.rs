@@ -5,11 +5,16 @@
 //! While the words go into the focused field, the field is looked at when the key goes down,
 //! before each rewrite while the key is held, at release beside the transcription, at a cancel,
 //! and at the paste. Each look at key down, release and cancel runs on its own thread, so
-//! nothing waits for it. Once any look finds a secret field, the dictation counts as secret for
-//! good, wherever its words are pasted in the end.
+//! nothing waits for it.
+//!
+//! Once a look finds a password field, the dictation counts as secret for good, wherever its
+//! words are pasted in the end. A look that cannot tell (`SecretField::certain` off) counts as
+//! secret until a later look finds an ordinary field: macOS keeps typing private for every app
+//! at once, so a password manager in the background can make a chat box look like one.
 
 use super::{EngineActor, EngineMsg, StyleState};
-use inflect_core::{AppContext, FrontApp, SessionId};
+use crate::log::{LogEvent, LogSender, SecretFieldLogPayload};
+use inflect_core::{AppContext, FrontApp, Result, SecretField, SessionId};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::Instant;
@@ -18,11 +23,21 @@ use std::time::Instant;
 pub(crate) struct SecureField {
     looks: Mutex<Looks>,
     looked: Condvar,
+    log: LogSender,
+    session: u64,
 }
 
 #[derive(Default)]
 struct Looks {
+    /// A look found a password field, or could not be made.
     secret: bool,
+    /// The newest look that answered could not tell.
+    unsure: bool,
+    /// Looks are numbered as they start. A slow one does not overrule one that started later.
+    started: u64,
+    answered: u64,
+    /// What the log has said last, so that it says it once.
+    logged: Option<SecretField>,
     /// Looks on their own threads that have not ended.
     running: usize,
     release_look_started: bool,
@@ -33,6 +48,38 @@ impl Looks {
     fn in_flight(&self) -> bool {
         self.running > 0 || (self.release_look_started && !self.release_look_done)
     }
+
+    fn found(&self) -> bool {
+        self.secret || self.unsure
+    }
+}
+
+/// When a look is made. For the log.
+#[derive(Clone, Copy)]
+pub(super) enum Moment {
+    KeyDown,
+    Rewrite,
+    Release,
+    Cancel,
+    Paste,
+}
+
+impl Moment {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::KeyDown => "key_down",
+            Self::Rewrite => "rewrite",
+            Self::Release => "release",
+            Self::Cancel => "cancel",
+            Self::Paste => "paste",
+        }
+    }
+}
+
+/// A look that has started.
+pub(super) struct Look {
+    number: u64,
+    moment: Moment,
 }
 
 impl SecureField {
@@ -40,12 +87,56 @@ impl SecureField {
         self.looks.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Looks at the focused field now. `true` when this look or an earlier one found it secret.
-    pub(super) fn look(&self, front_app: &dyn FrontApp) -> bool {
-        let secret = front_app.is_secure_field().unwrap_or(false);
+    pub(super) fn new(session: SessionId, log: LogSender) -> Self {
+        Self {
+            log,
+            session: session.0,
+            ..Self::default()
+        }
+    }
+
+    /// Numbers a look that starts now.
+    pub(super) fn begin(&self, moment: Moment) -> Look {
         let mut looks = self.lock();
-        looks.secret |= secret;
-        looks.secret
+        looks.started += 1;
+        Look {
+            number: looks.started,
+            moment,
+        }
+    }
+
+    /// Takes what `look` found. An error is no answer.
+    pub(super) fn answer(&self, look: Look, found: &Result<Option<SecretField>>) {
+        self.take(&mut self.lock(), look, found);
+    }
+
+    fn take(&self, looks: &mut Looks, look: Look, found: &Result<Option<SecretField>>) {
+        let Ok(found) = found else {
+            return;
+        };
+        looks.secret |= found.as_ref().is_some_and(|field| field.certain);
+        if look.number > looks.answered {
+            looks.answered = look.number;
+            looks.unsure = found.as_ref().is_some_and(|field| !field.certain);
+        }
+        if looks.logged != *found {
+            looks.logged.clone_from(found);
+            self.log.emit(LogEvent::DictationSecretField(Box::new(
+                SecretFieldLogPayload {
+                    at_ms: super::epoch_ms(),
+                    session: self.session,
+                    moment: look.moment.as_str(),
+                    field: found.clone(),
+                },
+            )));
+        }
+    }
+
+    /// Looks at the focused field now. `true` when the words count as secret with that.
+    pub(super) fn look(&self, front_app: &dyn FrontApp) -> bool {
+        let look = self.begin(Moment::Rewrite);
+        self.answer(look, &front_app.secret_field());
+        self.found()
     }
 
     /// Whether the words may not go to a language model after release. Waits for the look at
@@ -63,23 +154,28 @@ impl SecureField {
                 .unwrap_or_else(|e| e.into_inner())
                 .0;
         }
-        looks.secret
+        looks.found()
     }
 
-    /// Whether a look has found a secret field so far. Waits for nothing; a look still running
-    /// does not count.
+    /// Whether the looks that have ended make the words secret. Waits for nothing.
     pub(super) fn found(&self) -> bool {
-        self.lock().secret
+        self.lock().found()
     }
 
-    /// Whether a look found a secret field, without waiting. A look still running counts as
-    /// one that found it.
+    /// The same, but not while a look runs that may still take a doubt back.
+    pub(super) fn found_to_stay(&self) -> bool {
+        let looks = self.lock();
+        looks.secret || (looks.unsure && !looks.in_flight())
+    }
+
+    /// Whether the words count as secret, without waiting. A look still running counts as one
+    /// that found a password field.
     pub(super) fn seen_now(&self) -> bool {
         let looks = self.lock();
-        looks.secret || looks.in_flight()
+        looks.found() || looks.in_flight()
     }
 
-    /// Whether a look found a secret field. Waits for the looks running until `deadline`; one
+    /// Whether the words count as secret. Waits for the looks running until `deadline`; one
     /// that has not ended by then counts as one that found it.
     pub(super) fn seen_by(&self, deadline: Instant) -> bool {
         let mut looks = self.lock();
@@ -94,19 +190,20 @@ impl SecureField {
                 .unwrap_or_else(|e| e.into_inner())
                 .0;
         }
-        looks.secret
+        looks.found()
     }
 
     /// Looks at the focused field on a thread of its own.
-    fn look_in_background(self: &Arc<Self>, front_app: Arc<dyn FrontApp>) {
+    fn look_in_background(self: &Arc<Self>, front_app: Arc<dyn FrontApp>, moment: Moment) {
+        let look = self.begin(moment);
         self.lock().running += 1;
         let field = self.clone();
         let spawned = thread::Builder::new()
             .name("inflect-field-check".to_owned())
             .spawn(move || {
-                let secret = front_app.is_secure_field().unwrap_or(false);
+                let found = front_app.secret_field();
                 let mut looks = field.lock();
-                looks.secret |= secret;
+                field.take(&mut looks, look, &found);
                 looks.running -= 1;
                 field.looked.notify_all();
             });
@@ -129,20 +226,26 @@ impl SecureField {
         field: bool,
         found: impl Fn(Option<AppContext>, bool) + Send + 'static,
     ) -> bool {
-        if field {
+        let look = field.then(|| {
             self.lock().running += 1;
-        }
+            self.begin(Moment::KeyDown)
+        });
         let looks = self.clone();
         let spawned = thread::Builder::new()
             .name("inflect-app-check".to_owned())
             .spawn(move || {
-                let app = front_app.current().ok().flatten();
-                if field {
+                let read = front_app.current();
+                if let Some(look) = look {
+                    let found = read
+                        .as_ref()
+                        .map(|app| app.as_ref().and_then(AppContext::secret_field))
+                        .map_err(Clone::clone);
                     let mut state = looks.lock();
-                    state.secret |= app.as_ref().is_some_and(|app| app.is_secure_field);
+                    looks.take(&mut state, look, &found);
                     state.running -= 1;
                     looks.looked.notify_all();
                 }
+                let app = read.ok().flatten();
                 let untold = app.clone().filter(|app| {
                     !app.is_secure_field
                         && app.page.as_ref().is_some_and(|page| page.hosts.is_none())
@@ -164,9 +267,10 @@ impl SecureField {
     }
 
     fn look_at_release(&self, front_app: &dyn FrontApp) {
-        let secret = front_app.is_secure_field().unwrap_or(false);
+        let look = self.begin(Moment::Release);
+        let found = front_app.secret_field();
         let mut looks = self.lock();
-        looks.secret |= secret;
+        self.take(&mut looks, look, &found);
         looks.release_look_done = true;
         self.looked.notify_all();
     }
@@ -191,12 +295,12 @@ impl EngineActor {
     }
 
     /// Looks at the field on its own thread, as at key down and at a cancel.
-    pub(super) fn look_at_field(&self, session: SessionId) {
+    pub(super) fn look_at_field(&self, session: SessionId, moment: Moment) {
         if !self.words_go_into_the_field() {
             return;
         }
         if let Some(field) = self.field_of(session) {
-            field.look_in_background(self.front_app.clone());
+            field.look_in_background(self.front_app.clone(), moment);
         }
     }
 
@@ -209,7 +313,7 @@ impl EngineActor {
             .as_ref()
             .is_some_and(|m| m.session == session && matches!(m.style, StyleState::Looking { .. }));
         if !looking {
-            self.look_at_field(session);
+            self.look_at_field(session, Moment::KeyDown);
             return;
         }
         let Some(field) = self.field_of(session) else {
@@ -232,7 +336,7 @@ impl EngineActor {
         }
     }
 
-    /// Whether any look found a secret field for `session`. Waits for nothing.
+    /// Whether the looks made the words of `session` secret. Waits for nothing.
     pub(super) fn dictation_met_a_secret_field(&self, session: SessionId) -> bool {
         self.field_of(session).is_some_and(|field| field.seen_now())
     }

@@ -171,6 +171,8 @@ nonisolated struct HistoryEntry: Identifiable, Codable {
     var status = HistoryStatus.delivered
     /// A password field was focused at some point of the dictation.
     var sensitive = false
+    /// The app that kept typing private when the words were not pasted.
+    var blockedBy: String?
     /// The style an app rule chose. `mode` is then that style's mode.
     var style: AppliedStyle?
     /// How the language model's rewrite went, in a few words. Absent in a mode that asks for none.
@@ -188,18 +190,17 @@ nonisolated enum HistoryStatus: Equatable, Codable {
         case .cancelled: CoreCopy.historyStatusCancelled
         }
     }
-    var reason: String? {
-        switch self {
-        case .delivered: nil
-        case .notPasted(.secureField): "Onset does not paste into password fields"
-        case .notPasted(.deliveryFailed): "Onset could not paste or copy this text"
-        case .cancelled: "The dictation was cancelled"
-        }
-    }
 }
 
 nonisolated enum NotPastedReason: String, Codable {
     case deliveryFailed, secureField
+
+    var record: FfiNotPastedReason {
+        switch self {
+        case .deliveryFailed: .deliveryFailed
+        case .secureField: .secureField
+        }
+    }
 }
 
 nonisolated enum PermissionKind: String, CaseIterable, Codable {
@@ -268,6 +269,8 @@ nonisolated enum EngineEvent: Codable {
     case dictationFinished(HistoryEntry), downloadProgress(DownloadProgress), error(String)
     /// A dictation that was not pasted was saved to History. It can arrive after the next dictation started.
     case dictationSaved(HistoryEntry)
+    /// Not pasted and not in History: this is the last copy of the words.
+    case dictationUnsaved(HistoryEntry)
     /// The user corrected a name in the text Onset had just pasted. Never sent while a dictation runs.
     case wordLearned(LearnedWord)
     /// Undo in the recording bar took a learned word out again.

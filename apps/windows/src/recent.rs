@@ -264,6 +264,7 @@ mod tests {
             timings: Timings::default(),
             status: HistoryStatus::Delivered,
             sensitive: false,
+            blocked_by: None,
             style: None,
             rewrite: None,
         }

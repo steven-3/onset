@@ -1,3 +1,4 @@
+import InflectCore
 import SwiftUI
 
 struct HistoryPage: View {
@@ -153,7 +154,7 @@ struct HistoryPage: View {
         let line = [entry.destinationName, mode].compactMap { $0 }.joined(separator: " · ")
         return HStack(spacing: Space.small) {
             if entry.status.label != nil {
-                HistoryMark(status: entry.status)
+                HistoryMark(entry: entry)
             } else {
                 // An app rule that chose the mode is named in the tooltip.
                 Text(line).muted().oneLine(store.styleOrigin(entry) ?? line)
@@ -264,7 +265,8 @@ struct HistoryPage: View {
 }
 
 struct HistoryMark: View {
-    let status: HistoryStatus
+    let entry: HistoryEntry
+    private var status: HistoryStatus { entry.status }
 
     var body: some View {
         if let label = status.label {
@@ -272,7 +274,7 @@ struct HistoryMark: View {
                 Image(systemName: status == .cancelled ? "arrow.uturn.backward" : "tray.and.arrow.down").frame(width: Space.row)
             }
                 .font(Type.body).foregroundStyle(Onset.warning).fixedSize()
-                .help(status.reason ?? label)
+                .help(entry.undeliveredReason ?? label)
         }
     }
 }
@@ -284,6 +286,15 @@ extension HistoryEntry {
     /// A password field was focused at some point of the dictation, wherever its words went.
     /// History shows them only when its row is opened.
     var keptFromPasswordField: Bool { sensitive || status == .notPasted(.secureField) }
+
+    /// Why the words never reached the app.
+    var undeliveredReason: String? {
+        switch status {
+        case .delivered: nil
+        case .notPasted(let reason): notPastedReason(reason: reason.record, blockedBy: blockedBy)
+        case .cancelled: "The dictation was cancelled"
+        }
+    }
 
     /// The menu's row for this dictation, which never shows words kept from a password field.
     var recentText: String { keptFromPasswordField ? "Sensitive dictation" : finalText }

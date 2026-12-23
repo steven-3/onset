@@ -526,6 +526,7 @@ mod tests {
             timings: Timings::default(),
             status: HistoryStatus::Cancelled,
             sensitive: false,
+            blocked_by: None,
             style: None,
             rewrite: None,
         });
