@@ -388,9 +388,11 @@ pub(crate) enum EngineMsg {
     },
     /// Start the local language model for the active mode, if it uses one.
     WarmLocalLlm,
-    /// What the look at key down read of the app the words go to.
+    /// What the look at key down read of the app the words go to. `asking_again` while its web
+    /// page is not known and another message follows.
     AppLooked {
         session: SessionId,
         app: Option<AppContext>,
+        asking_again: bool,
     },
 }

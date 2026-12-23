@@ -13,6 +13,10 @@ harness = false
 name = "macos_pasted_field"
 harness = false
 
+[[test]]
+name = "macos_page"
+harness = false
+
 [dependencies]
 inflect-core.workspace = true
 
@@ -56,6 +60,7 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
     "CFNumber",
     "CFRunLoop",
     "CFString",
+    "CFURL",
 ] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
     "std",
@@ -68,8 +73,10 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "std",
     "NSArray",
+    "NSBundle",
     "NSData",
     "NSDictionary",
+    "NSEnumerator",
     "NSString",
     "NSURL",
 ] }
@@ -115,6 +122,9 @@ windows-sys = { version = "0.61.2", features = [
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
+    "NSAccessibility",
+    "NSAccessibilityConstants",
+    "NSAccessibilityProtocols",
     "NSApplication",
     "NSControl",
     "NSEvent",

@@ -1,12 +1,14 @@
-#[cfg(target_os = "macos")]
-use inflect_core::PastedField;
 use inflect_core::{AppContext, FrontApp, Result};
+#[cfg(target_os = "macos")]
+use inflect_core::{PastedField, WebPage};
 
 #[derive(Debug, Default)]
 pub struct PlatformFrontApp;
 
 impl PlatformFrontApp {
     pub fn new() -> Self {
+        #[cfg(target_os = "macos")]
+        crate::macos::page::warm();
         Self
     }
 }
@@ -49,6 +51,12 @@ impl FrontApp for PlatformFrontApp {
         {
             crate::windows::front_app_current_and_char_before_cursor()
         }
+    }
+
+    // Windows keeps the default: it reads the page from the title, which it always has.
+    #[cfg(target_os = "macos")]
+    fn web_page(&self, app: &AppContext) -> Option<WebPage> {
+        crate::macos::page::read_later(app)
     }
 
     // Windows keeps the default for now: it notices no corrections yet.

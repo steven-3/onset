@@ -137,7 +137,7 @@ pub fn style_remove_app(app: &str) -> String {
 /// Apps on Windows that the built-in rule `id` names, for the line under it.
 pub fn style_examples_on_windows(id: &str) -> Option<&'static str> {
     Some(match id {
-        "mail" => "Outlook, Gmail, Thunderbird",
+        "mail" => "Outlook, Gmail, LinkedIn",
         "messages" => "WhatsApp, Telegram, Signal",
         "chat" => "Slack, Discord, Microsoft Teams",
         "terminals" => "Windows Terminal, PowerShell, Command Prompt",

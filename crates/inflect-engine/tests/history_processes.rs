@@ -42,6 +42,7 @@ fn entry(id: &str, created_at: u64, words: &str) -> HistoryEntry {
             app_name: "Editor".to_owned(),
             window_title: None,
             is_secure_field: false,
+            page: None,
         }),
         audio_ms: 1_000,
         timings: Timings::default(),

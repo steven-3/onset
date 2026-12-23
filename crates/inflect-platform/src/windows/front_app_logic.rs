@@ -24,6 +24,21 @@ pub fn executable_filename(exe_path: &str) -> Option<&str> {
     (!name.is_empty()).then_some(name)
 }
 
+/// The exe a command line starts, in lower case: of `"C:\Program Files\Surf\Surf.exe" --new` that
+/// is "surf.exe".
+pub fn command_exe_name(command: &str) -> Option<String> {
+    let command = command.trim_matches(|c: char| c.is_whitespace() || c == '\0');
+    let path = match command.strip_prefix('"') {
+        Some(quoted) => quoted.split('"').next()?,
+        // Without quotes a path may hold spaces: it ends with its ".exe".
+        None => {
+            let end = command.to_ascii_lowercase().find(".exe")? + 4;
+            &command[..end]
+        }
+    };
+    executable_filename(path).map(str::to_ascii_lowercase)
+}
+
 pub fn executable_stem(exe_path: &str) -> Option<&str> {
     let filename = executable_filename(exe_path)?;
     if let Some(split) = filename.len().checked_sub(4)
@@ -210,6 +225,7 @@ pub fn build_app_context(
         app_name,
         window_title,
         is_secure_field,
+        page: None,
     })
 }
 

@@ -120,12 +120,14 @@ impl SecureField {
     }
 
     /// Reads the app on a thread of its own and hands what it read to `found`. When `field`
-    /// counts, the read also looks at the field, as `look_in_background` does.
+    /// counts, the read also looks at the field, as `look_in_background` does. A web page that was
+    /// not told is asked for again: `found` then gets the app first and once more at the end, with
+    /// its second argument saying that more is to come.
     fn read_app_in_background(
         self: &Arc<Self>,
         front_app: Arc<dyn FrontApp>,
         field: bool,
-        found: impl FnOnce(Option<AppContext>) + Send + 'static,
+        found: impl Fn(Option<AppContext>, bool) + Send + 'static,
     ) -> bool {
         if field {
             self.lock().running += 1;
@@ -141,7 +143,15 @@ impl SecureField {
                     state.running -= 1;
                     looks.looked.notify_all();
                 }
-                found(app);
+                let untold = app.clone().filter(|app| {
+                    !app.is_secure_field
+                        && app.page.as_ref().is_some_and(|page| page.hosts.is_none())
+                });
+                found(app, untold.is_some());
+                if let Some(app) = untold {
+                    let page = front_app.web_page(&app).or_else(|| app.page.clone());
+                    found(Some(AppContext { page, ..app }), false);
+                }
             });
         if spawned.is_err() && field {
             // Without a look, the words count as secret.
@@ -209,8 +219,12 @@ impl EngineActor {
         let read = field.read_app_in_background(
             self.front_app.clone(),
             self.words_go_into_the_field(),
-            move |app| {
-                let _ = tx.send(EngineMsg::AppLooked { session, app });
+            move |app, asking_again| {
+                let _ = tx.send(EngineMsg::AppLooked {
+                    session,
+                    app,
+                    asking_again,
+                });
             },
         );
         if !read {

@@ -19,6 +19,8 @@ pub(crate) enum SetAside {
 /// seen, and that the rule still chooses the style for the app in front. Otherwise the selected
 /// mode's text goes out instead.
 pub(super) struct RuleAtPaste {
+    /// The app and page the rule was chosen for.
+    looked_at: Option<AppContext>,
     styles: AppStyles,
     selected: ModeKind,
     rule: String,
@@ -37,12 +39,55 @@ impl RuleAtPaste {
         let holds = self
             .styles
             .style_for(&self.selected, app)
-            .is_some_and(|applied| applied.rule == self.rule);
+            .is_some_and(|applied| applied.rule == self.rule)
+            || app.is_some_and(|app| self.is_same_page_untold(app));
         (!holds).then_some(SetAside::OtherApp)
+    }
+
+    /// Whether `app` is where the rule was chosen, with an address the browser did not tell in
+    /// full this time: a paste waits for it only for a moment.
+    fn is_same_page_untold(&self, app: &AppContext) -> bool {
+        let Some(looked_at) = &self.looked_at else {
+            return false;
+        };
+        looked_at.bundle_id == app.bundle_id
+            && looked_at.window_title == app.window_title
+            && looked_at.page.as_ref().is_some_and(|then| {
+                then.hosts.is_some() && app.page.as_ref().is_none_or(|now| now.may_be(then))
+            })
     }
 }
 
 impl EngineActor {
+    /// Takes what the look at key down read. While the browser is asked again for its page, only
+    /// a rule that already fits settles the style, and otherwise `choose_style_now` may.
+    pub(super) fn app_looked(
+        &mut self,
+        session: SessionId,
+        app: Option<AppContext>,
+        asking_again: bool,
+    ) {
+        if asking_again {
+            let Some(meta) = self.active_meta.as_mut().filter(|m| m.session == session) else {
+                return;
+            };
+            let styles = &self.settings.app_styles;
+            if styles.style_for(&meta.mode.kind, app.as_ref()).is_none() {
+                meta.looked_at = app;
+                return;
+            }
+        }
+        self.choose_style(session, app);
+    }
+
+    /// Settles the style from what is known of the app by now, when the text is about to be
+    /// written.
+    pub(super) fn choose_style_now(&mut self, session: SessionId) {
+        let meta = self.active_meta.as_mut().filter(|m| m.session == session);
+        let app = meta.and_then(|meta| meta.looked_at.take());
+        self.choose_style(session, app);
+    }
+
     /// Settles the style of `session` from what the look at key down read of `app`, or from
     /// nothing when the look did not answer in time. Runs once per dictation: a later call
     /// finds the style decided and does nothing.
@@ -64,6 +109,7 @@ impl EngineActor {
             meta.mode = applied.style.mode();
         }
         meta.style = StyleState::Decided(applied.clone());
+        meta.looked_at = app.clone();
         let mode = meta.mode.id.clone();
 
         self.log
@@ -123,6 +169,7 @@ impl EngineActor {
         let meta = self.active_meta.as_ref().filter(|m| m.session == session)?;
         let applied = meta.style.applied()?;
         Some(RuleAtPaste {
+            looked_at: meta.looked_at.clone(),
             styles: self.settings.app_styles.clone(),
             selected: meta.selected.kind.clone(),
             rule: applied.rule.clone(),

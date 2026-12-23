@@ -1,4 +1,4 @@
-use crate::macos::ax;
+use crate::macos::{ax, page};
 use inflect_core::{AppContext, Result};
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::NSWorkspace;
@@ -74,16 +74,27 @@ fn look(at_cursor: bool) -> (Option<AppContext>, Option<char>) {
             app_name: info.app_name,
             window_title: None,
             is_secure_field: true,
+            page: None,
         };
         return (Some(app), None);
     }
 
     let focused = ax::focused_element_for_app(info.pid, info.is_electron);
     let is_secure_field = focused.as_deref().is_some_and(ax::is_element_secure);
-    let window_title = if is_secure_field {
+    let window = if is_secure_field {
         None
     } else {
-        ax::focused_window_title(info.pid, focused.as_deref())
+        ax::focused_window(info.pid, focused.as_deref())
+    };
+    let web_page = if is_secure_field {
+        None
+    } else {
+        page::read(
+            info.bundle_id.as_deref(),
+            focused.as_deref(),
+            window.as_ref().map(|(window, _)| &**window),
+            page::LOOK_BUDGET,
+        )
     };
 
     let before_cursor = focused
@@ -94,8 +105,9 @@ fn look(at_cursor: bool) -> (Option<AppContext>, Option<char>) {
     let app = AppContext {
         bundle_id: info.bundle_id,
         app_name: info.app_name,
-        window_title,
+        window_title: window.and_then(|(_, title)| title),
         is_secure_field,
+        page: web_page,
     };
     (Some(app), before_cursor)
 }

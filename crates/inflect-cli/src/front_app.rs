@@ -23,6 +23,7 @@ impl FrontApp for FixedFrontApp {
         Ok(Some(AppContext {
             is_secure_field: secure,
             window_title: self.app.window_title.clone().filter(|_| !secure),
+            page: self.app.page.clone().filter(|_| !secure),
             ..self.app.clone()
         }))
     }
