@@ -48,10 +48,6 @@ final class AppSettings {
         get { read { preferences.haptics } }
         set { write { preferences.haptics = newValue } }
     }
-    var keyFeel: KeyFeel {
-        get { read { preferences.keyFeel } }
-        set { write { preferences.keyFeel = newValue } }
-    }
     var finishedSetup: Bool {
         get { read { preferences.finishedSetup } }
         set { write { preferences.finishedSetup = newValue } }

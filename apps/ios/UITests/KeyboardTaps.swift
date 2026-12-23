@@ -205,20 +205,6 @@ nonisolated final class KeyboardTaps: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: chosen, object: nil)], timeout: 3), .completed)
     }
 
-    /// Goes with `KeyFeel`.
-    @MainActor func testTheFeelsAreInSettings() throws {
-        app.launchArguments = ["-stage", "settings"]
-        app.launch()
-        let keyboard = app.staticTexts["Keyboard"].firstMatch
-        XCTAssert(keyboard.waitForExistence(timeout: 20))
-        keyboard.tap()
-        let detailed = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Detailed'")).firstMatch
-        for _ in 0..<3 where !detailed.exists || !detailed.isHittable { app.swipeUp() }
-        XCTAssert(detailed.waitForExistence(timeout: 5))
-        detailed.tap()
-        look("settings")
-    }
-
     @MainActor func testHeldKeysDoWhatApplesDo() throws {
         let field = openField()
         for letter in "one" { key(String(letter)).tap() }

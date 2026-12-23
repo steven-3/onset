@@ -245,7 +245,7 @@ Toolbar: plus. The search field is always under the title. Rows: the word, "Hear
 ### 9.6 Settings
 Opened from History, as the app has no place for a fifth tab. No symbols in front of the rows. A switch has its help line under its label, in the same row.
 - **Dictation**
-  - **Keyboard** (On or Off): Onset keyboard (goes to setup), Size when it opens (Last used, Compact, Full). Then Words appear while you talk, Auto-capitalization, Key clicks, Haptics, Swipe to type, and with Haptics on a card "Feel of the keys".
+  - **Keyboard** (On or Off): Onset keyboard (goes to setup), Size when it opens (Last used, Compact, Full). Then Words appear while you talk, Auto-capitalization, Key clicks, Haptics, Swipe to type.
   - **Microphone**: Stay ready after a dictation (Off, 5 minutes, 15 minutes, 1 hour; default 5 minutes). Help: "While it is ready, iOS shows the orange dot. Nothing is recorded until you tap Dictate." Another choice counts at once. The app listens through the iPhone's own microphone, also with a Bluetooth headset, so music keeps its quality.
   - **Speech**: language, its download, "Rewrite with Apple Intelligence" where available, for Professional and Prompt.
   - Smart formatting.
@@ -335,7 +335,7 @@ The times are Apple's, measured in the iOS 27.2 simulator (`KeyTiming`):
 
 Space, return and an apostrophe after a mark or a digit go back to the letters. `--` becomes a dash and `...` an ellipsis where the field has smart dashes on. The typed word always stands first among the suggestions, in quotes.
 
-**Feel.** Every key gives a haptic when the finger lands: letters, space, return, delete and each of its repeats, shift, `123`, emoji. So do the row of accents when it opens and at each choice, and space when it begins to move the cursor. The switch is "Haptics", on by default. Three feels are in Settings to compare on a phone (`KeyFeel`): **Light**, the light impact; **Crisp**, the rigid one at half strength; **Detailed**, Core Haptics with letters, space and delete each on their own, which is how Apple's keyboard is built. All but the chosen one go. The first haptic wakes the Taptic Engine ahead of the next, and 2 s after the last key it rests (`KeyboardFeel`).
+**Feel.** Every key gives a haptic when the finger lands: letters, space, return, delete and each of its repeats, shift, `123`, emoji. So do the row of accents when it opens and at each choice, and space when it begins to move the cursor. The switch is "Haptics", on by default. It is made with Core Haptics, and letters, space, delete and the rest each have their own tap (`KeyPress.tap`), which is how Apple's keyboard is built. Of three feels tried on a phone it was the one chosen. The first haptic wakes the Taptic Engine ahead of the next, and 2 s after the last key it rests (`KeyboardFeel`).
 
 **Clicks.** Apple's three: letters, delete, and one for space, return, shift and the rest. Letters use `playInputClick()`, which follows the iPhone's switch for keyboard sounds. The other two are system sounds 1155 and 1156, which need Full Access and may not follow it; without Full Access all keys have the first one.
 

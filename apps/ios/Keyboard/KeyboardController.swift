@@ -128,7 +128,7 @@ final class KeyboardController: UIInputViewController {
         (view as? KeyboardView)?.enableInputClicksWhenVisible = preferences.keyClicks
         feel.playsClicks = preferences.keyClicks
         feel.hasFullAccess = hasFullAccess
-        feel.keys = hasFullAccess && preferences.haptics ? preferences.keyFeel : nil
+        feel.keysTap = hasFullAccess && preferences.haptics
         readTraits()
         readField()
         typing.fieldChanged()

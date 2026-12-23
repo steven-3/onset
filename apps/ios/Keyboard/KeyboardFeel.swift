@@ -13,14 +13,12 @@ final class KeyboardFeel {
     private unowned let view: UIView
     private lazy var medium = UIImpactFeedbackGenerator(style: .medium, view: view)
     private lazy var light = UIImpactFeedbackGenerator(style: .light, view: view)
-    private lazy var rigid = UIImpactFeedbackGenerator(style: .rigid, view: view)
     private lazy var soft = UIImpactFeedbackGenerator(style: .soft, view: view)
     private lazy var selection = UISelectionFeedbackGenerator(view: view)
     private lazy var notice = UINotificationFeedbackGenerator(view: view)
-    private lazy var detailed = DetailedTaps()
+    private lazy var taps = KeyTaps()
 
-    /// Nil: the keys give no haptic.
-    var keys: KeyFeel?
+    var keysTap = false
     /// iOS plays the clicks for delete and space only with Full Access.
     var hasFullAccess = false
     var playsClicks = true
@@ -28,26 +26,15 @@ final class KeyboardFeel {
     init(_ view: UIView) { self.view = view }
 
     /// The keyboard is there: the first key should not wait for the engine.
-    func wake() {
-        switch keys {
-        case .light: light.prepare()
-        case .crisp: rigid.prepare()
-        case .detailed: detailed.wake()
-        case nil: break
-        }
-    }
+    func wake() { if keysTap { taps.wake() } }
 
     /// The keyboard went away.
-    func rest() { if keys == .detailed { detailed.rest() } }
+    func rest() { if keysTap { taps.rest() } }
 
     func play(_ press: KeyPress) {
-        if let keys {
-            let tap = keys.tap(for: press)
-            switch keys {
-            case .light: light.impactOccurred(intensity: tap.strength)
-            case .crisp: rigid.impactOccurred(intensity: tap.strength)
-            case .detailed: if !detailed.play(tap) { light.impactOccurred(intensity: 1) }
-            }
+        if keysTap {
+            // While its engine starts, iOS's own light impact stands in.
+            if !taps.play(press.tap) { light.impactOccurred(intensity: 1) }
             wake()
         }
         if playsClicks, let click = press.click { play(click) }
@@ -80,8 +67,8 @@ final class KeyboardFeel {
     }
 }
 
-/// Taps made with Core Haptics, which has sharpness beside strength. Goes with `KeyFeel.detailed`.
-private final class DetailedTaps {
+/// Taps made with Core Haptics, which has sharpness beside strength.
+private final class KeyTaps {
     private var engine: CHHapticEngine?
     private var isRunning = false
     private var isStarting = false
@@ -89,7 +76,7 @@ private final class DetailedTaps {
     private var idle: Timer?
 
     /// False when this phone or this moment allows none.
-    func play(_ tap: KeyFeel.Tap) -> Bool {
+    func play(_ tap: KeyPress.Tap) -> Bool {
         guard isRunning, let engine else { return false }
         do {
             let name = "\(tap.strength) \(tap.sharpness)"

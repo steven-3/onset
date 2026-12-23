@@ -208,12 +208,6 @@ pub const IOS_SETTINGS: &[IosSetting] = &[
         label: "Haptics",
         help: "A tap in your hand for each key, when Onset starts listening and when your text is in.",
     },
-    // To compare on a phone. Goes, with the feels nobody chose, once one is chosen.
-    IosSetting {
-        id: "key_feel",
-        label: "Feel of the keys",
-        help: "Try each one in the keyboard and keep the one that feels most like Apple's.",
-    },
     IosSetting {
         id: "swipe_to_type",
         label: "Swipe to type",

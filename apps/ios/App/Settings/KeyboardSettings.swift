@@ -34,31 +34,9 @@ struct KeyboardSettings: View {
                 SettingSwitch("haptics", isOn: $settings.haptics)
                 SettingSwitch("swipe_to_type", isOn: $settings.swipeToType)
             }
-            if settings.haptics { KeyFeelChoice(feel: $settings.keyFeel) }
         }
         .navigationTitle("Keyboard")
         .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-/// The feels to compare. Goes once the user has chosen one: see `KeyFeel`.
-private struct KeyFeelChoice: View {
-    @Binding var feel: KeyFeel
-
-    var body: some View {
-        Section {
-            Picker(SettingWords.label("key_feel"), selection: $feel) {
-                TwoLines(name: "Light", line: "One soft tap for every key.").tag(KeyFeel.light)
-                TwoLines(name: "Crisp", line: "Shorter and harder.").tag(KeyFeel.crisp)
-                TwoLines(name: "Detailed", line: "Letters, space and delete each feel a little different.").tag(KeyFeel.detailed)
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-        } header: {
-            CardTitle(SettingWords.label("key_feel"))
-        } footer: {
-            Footnote(SettingWords.help("key_feel"))
-        }
     }
 }
 
