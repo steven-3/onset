@@ -94,10 +94,13 @@ impl MenuSettings {
                 label: escape_mnemonics(&shown_name(mode)),
             })
             .collect();
-        let selected = settings.modes.iter().find(|mode| mode.id == settings.mode);
+        // The menu does not list Raw, and the engine falls back to Clean.
+        let selected = settings
+            .find_mode(&settings.mode)
+            .unwrap_or_else(Mode::clean);
         Self {
             mode: settings.mode.clone(),
-            mode_name: selected.map(shown_name).unwrap_or_default(),
+            mode_name: shown_name(&selected),
             modes,
         }
     }
@@ -612,6 +615,7 @@ mod tests {
             ]
         );
         assert_eq!(menu.selected_mode_slot(), Some(4));
+        assert_eq!(menu.mode_name, "Q&A Notes draft");
         assert_eq!(menu.mode_id_at(4), Some(&ModeId::new("qa-notes")));
         assert_eq!(menu.mode_id_at(6), None);
     }
@@ -625,6 +629,7 @@ mod tests {
         let menu = MenuSettings::from_settings(&settings);
         assert_eq!(menu.selected_mode_slot(), None);
         assert_eq!(menu.modes.len(), 4);
+        assert_eq!(menu.mode_name, "Raw", "the bar still names it");
     }
 
     #[test]
