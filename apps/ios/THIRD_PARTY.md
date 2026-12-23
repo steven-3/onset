@@ -40,6 +40,19 @@ Built by `scripts/ios-words/build.py`. The file holds words, how common they are
 
 Changes: words that need keys other than letters are left out, counts from the sources are mixed, words are marked hidden, and some newer words were added by hand (`scripts/ios-words/modern.txt`).
 
+## The network for words that sound the same, `crates/inflect-text/src/smart/sound_alikes/network.bin`
+
+Our own, trained from nothing by `scripts/sound-alikes`. It is in the text engine, so the Mac and Windows apps have it too. The files hold word numbers, how common some words are, and weights. They hold no sentences.
+
+| Source of the text it learned from | License |
+|---|---|
+| Tatoeba, English sentences, https://tatoeba.org | CC BY 2.0 FR. Copyright the contributors of Tatoeba |
+| SODA, https://huggingface.co/datasets/allenai/soda | CC BY 4.0. Hyunwoo Kim and others, Allen Institute for AI |
+| OpenAssistant Conversations (OASST1), https://huggingface.co/datasets/OpenAssistant/oasst1 | Apache License 2.0. Copyright the OpenAssistant contributors |
+| Cosmopedia 100k, https://huggingface.co/datasets/HuggingFaceTB/cosmopedia-100k | Apache License 2.0. Hugging Face |
+| Glaive code assistant, https://huggingface.co/datasets/glaiveai/glaive-code-assistant | Apache License 2.0. Glaive AI |
+| UltraChat 200k, https://huggingface.co/datasets/HuggingFaceH4/ultrachat_200k | MIT. Ning Ding and others, Tsinghua University, and Hugging Face |
+
 ## The swipe model, `Keyboard/Keys/swipes.bin`, and `Tests/Keys/human-swipes.bin`
 
 The model is our own, trained from nothing by `scripts/ios-words/train.py` on swipes from https://huggingface.co/datasets/futo-org/swipe.futo.org. No FUTO model or library is used. The test file holds 600 of those swipes.

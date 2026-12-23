@@ -157,6 +157,14 @@ windows = { status = "partial", note = "the shared text code and engine, the def
 ios = { status = "partial", note = "the shared text rules, linked into the app and the keyboard", checked = "Rust tests (`inflect-text`, `inflect-mobile`)" }
 
 [[features]]
+id = "sound-alikes"
+group = "dictation"
+title = "The right one of two words that sound the same (\"sell\", \"cell\"), where the sentence makes it plain. In doubt the word stays as it was heard. In every mode but Raw, with no download. It puts right about a fifth of such mistakes"
+mac = { status = "done", note = "in the shared text rules", checked = "Rust tests (`inflect-text`, `sound_alike_tests.rs`, with the invented cases in `fixtures/cleanup/word-rules.tsv`), and what the speech models wrote for invented sentences" }
+windows = { status = "partial", note = "the shared text code. No dictation with such a word has run through the Windows app", checked = "the same Rust tests on a Mac" }
+ios = { status = "partial", note = "the shared text rules, linked into the app and the keyboard. It adds 1.7 MB to each, which iOS maps from the file and does not count as the keyboard's own memory", checked = "the same Rust tests, and what Apple's recognizer wrote on a Mac for invented sentences. Not tried on an iPhone" }
+
+[[features]]
 id = "mode-raw"
 group = "dictation"
 title = "Raw mode (unlisted verbatim transcript)"

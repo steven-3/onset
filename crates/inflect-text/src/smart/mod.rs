@@ -9,6 +9,7 @@ mod english;
 mod lists;
 mod names;
 mod numbers;
+mod sound_alikes;
 mod spelling;
 mod words;
 
@@ -81,13 +82,14 @@ pub(crate) struct Respelled<'a> {
     pub spelled: Vec<String>,
 }
 
-/// Puts right what the recognizer wrote in pieces, whatever the formatting: product names ("post
-/// hog"), numbers with their unit ("$14 50 cents") and hundreds ("two fifty five"). Runs before the vocabulary, which may
-/// overrule a name.
-pub(crate) fn repair(text: &str) -> Cow<'_, str> {
+/// Puts right what the recognizer wrote in pieces or for another word, whatever the formatting:
+/// product names ("post hog"), numbers with their unit ("$14 50 cents"), hundreds ("two fifty
+/// five") and words that sound like the one meant ("we cell shoes"), but none that `keep` names.
+/// Runs before the vocabulary, which may overrule a name.
+pub(crate) fn repair(text: &str, keep: impl Fn(&str) -> bool) -> Cow<'_, str> {
     let found = cues(text);
     let mut out = Cow::Borrowed(text);
-    if !(found.has(Cues::NAMES) || found.has(Cues::UNITS)) || !looks_english(text) {
+    if !looks_english(text) {
         return out;
     }
     if found.has(Cues::NAMES)
@@ -98,6 +100,9 @@ pub(crate) fn repair(text: &str) -> Cow<'_, str> {
     if found.has(Cues::UNITS)
         && let Some(changed) = numbers::join_units(&out)
     {
+        out = Cow::Owned(changed);
+    }
+    if let Some(changed) = sound_alikes::right_words(&out, keep) {
         out = Cow::Owned(changed);
     }
     out
