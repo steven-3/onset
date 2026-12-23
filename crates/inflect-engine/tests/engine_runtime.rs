@@ -4,12 +4,12 @@ use inflect_core::{
     DownloadPhase, DownloadProgress, EngineObserver, EngineStatus, FieldNews, FieldRead, FieldText,
     FrontApp, HistoryEntry, HistoryPolicy, HistoryStatus, HotkeyBinding, HotkeyEvent,
     HotkeyEventKind, HotkeyListener, InflectError, InstalledModel, LearnedWord, LiveText,
-    LlmProvider, LlmRequest, LlmResponse, Mode, ModeId, ModeKind, ModelCapabilities, ModelId,
-    ModelKind, ModelSource, ModelSpec, NotPastedReason, PasteBehavior, PastedField, PermissionKind,
-    PermissionState, Permissions, PolishBackend, ProviderConfig, ProviderId, ProviderKind,
-    RecordingTrigger, Result, Rewrite, RewriteOutcome, SecretRef, SecretStore, SttEngine,
-    SttInterrupt, SttOptions, SttStream, Style, StyleChoice, TextInjector, Transcript, VocabEntry,
-    VocabId, VocabSource, WarmPolicy, WebPage, copy,
+    LlmProvider, LlmRequest, LlmResponse, Mode, ModeId, ModeKind, ModePick, ModelCapabilities,
+    ModelId, ModelKind, ModelSource, ModelSpec, NotPastedReason, PasteBehavior, PastedField,
+    PermissionKind, PermissionState, Permissions, PolishBackend, ProviderConfig, ProviderId,
+    ProviderKind, RecordingTrigger, Result, Rewrite, RewriteOutcome, SecretRef, SecretStore,
+    SttEngine, SttInterrupt, SttOptions, SttStream, Style, StyleChoice, TextInjector, Transcript,
+    VocabEntry, VocabId, VocabSource, WarmPolicy, WebPage, copy,
 };
 use inflect_core::{InputHolder, SecretField, SecretWhy};
 use inflect_engine::{
@@ -6539,10 +6539,8 @@ fn raw_keeps_every_word_whatever_app_the_words_go_to() {
     rig.engine.update_settings(settings).unwrap();
     hold_and_release(&rig);
 
-    let choices = style_choices(&rig);
-    assert_eq!(choices.len(), 1);
-    assert_eq!(choices[0].style, None);
-    assert_eq!(choices[0].mode, ModeId::raw());
+    // Raw is a mode for every app, so nothing asks which one is in front to choose a style.
+    assert!(style_choices(&rig).is_empty());
     assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
     assert_eq!(
         rig.injector.pasted.lock().unwrap().as_slice(),
@@ -6572,6 +6570,75 @@ fn raw_still_writes_every_word_after_casual_took_its_place_in_the_list() {
         .unwrap();
     assert_eq!(run.mode_id, ModeId::raw());
     assert_eq!(run.final_text, "um can you send the report");
+}
+
+/// What the user asked for: a mode they pick counts in an app Auto has another one for, and Auto
+/// chooses again once it is picked.
+#[test]
+fn a_picked_mode_counts_in_every_app_until_auto_is_picked_again() {
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    let rig = Rig::with_models("pick-mode", "um can you send the report", models, true);
+    rig.front_app.set_app("com.apple.mail", "Mail", None);
+    let pick = |pick: ModePick| {
+        let mut settings = rig.engine.settings();
+        settings.pick(pick);
+        rig.engine.update_settings(settings).unwrap();
+    };
+    let dictate = |nth: usize| {
+        rig.audio.push_chunk(speech_samples(3_200));
+        rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+        assert!(wait_count(&rig, nth, is_level));
+        rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+        assert!(wait_count(&rig, nth, |e| matches!(
+            e,
+            ObservedEvent::Finished(_)
+        )));
+        let newest = rig.engine.history().unwrap().remove(0);
+        (newest.mode, newest.style, newest.final_text)
+    };
+
+    assert_eq!(rig.engine.settings().picked(), ModePick::Auto);
+    pick(ModePick::Mode(ModeId::casual()));
+    let (mode, style, text) = dictate(1);
+    assert_eq!((mode, style), (ModeId::casual(), None));
+    assert_eq!(text, "can you send the report");
+    assert!(style_choices(&rig).is_empty());
+    // The menu can already say what Auto would do here.
+    let here = rig.engine.auto_here().unwrap();
+    assert_eq!(here.app_name.as_deref(), Some("Mail"));
+    assert_eq!(here.mode, ModeId::professional());
+
+    pick(ModePick::Auto);
+    let (mode, style, _) = dictate(2);
+    assert_eq!(mode, ModeId::professional());
+    assert_eq!(style, applied(Style::Professional, "mail"));
+
+    rig.front_app.set_app("com.apple.Notes", "Notes", None);
+    let (mode, style, _) = dictate(3);
+    assert_eq!(
+        (mode, style),
+        (ModeId::clean(), None),
+        "the picked mode stayed behind in the other apps"
+    );
+}
+
+#[test]
+fn auto_here_asks_a_browser_for_its_page() {
+    let rig = Rig::new("auto-here-page", "hello");
+    rig.front_app
+        .set_app("com.google.Chrome", "Google Chrome", Some("Inbox"));
+    let page = |host: Option<&str>| WebPage {
+        in_browser: true,
+        hosts: host.map(|host| vec![host.to_owned()]),
+    };
+    rig.front_app.ctx.lock().unwrap().as_mut().unwrap().page = Some(page(None));
+    let (tell, told) = mpsc::channel();
+    *rig.front_app.page_told_later.lock().unwrap() =
+        Some((told, Some(page(Some("mail.google.com")))));
+    tell.send(()).unwrap();
+    let here = rig.engine.auto_here().unwrap();
+    assert_eq!(here.mode, ModeId::professional());
+    assert_eq!(here.app_name.as_deref(), Some("Google Chrome"));
 }
 
 #[test]

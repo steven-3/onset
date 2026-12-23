@@ -94,6 +94,7 @@ final class LiveEngineClient: EngineClient {
         settings.apply(to: &record)
         try handle.updateSettings(settings: record)
     }
+    func autoHere() async throws -> StyleChoice { try await run { try $0.autoHere() } }
     func createMode(_ mode: Mode) throws { _ = try handle.createMode(mode: mode.record) }
     func updateMode(_ mode: Mode) throws { _ = try handle.updateMode(mode: mode.record) }
     func deleteMode(_ id: ModeId) throws { try handle.deleteMode(id: id.value) }

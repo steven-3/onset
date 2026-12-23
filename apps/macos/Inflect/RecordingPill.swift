@@ -94,15 +94,15 @@ final class RecordingPill {
         panel.displayIfNeeded()
     }
 
-    /// The name of a mode, or of the selected one.
+    /// The name of a mode, or of the one a dictation starts in. On Auto the app may choose another one.
     private static func mode(_ engine: any EngineClient, _ id: ModeId? = nil) -> String {
-        let settings = engine.settings, id = id ?? settings.mode
-        return settings.modes.first { $0.id == id }?.name ?? id.value
+        let settings = engine.settings
+        return settings.modeName(id ?? settings.mode)
     }
 
     func hint() {
         guard state == nil || state?.completed == true else { return }
-        show(.hint(engine.settings.hotkey.display, Self.mode(engine)), for: .milliseconds(DesignTokens.DurationMs.hint))
+        show(.hint(engine.settings.hotkey.display, engine.settings.pickedName), for: .milliseconds(DesignTokens.DurationMs.hint))
     }
 
     func updated(to version: String) {
@@ -164,7 +164,7 @@ final class RecordingPill {
             case .noModel: trouble(.noModel)
             }
         case .styleChosen(let choice):
-            // An app can have a mode of its own. VoiceOver and the tooltip name that one.
+            // Auto picked a mode for the app. VoiceOver and the tooltip name that one.
             guard case .listening(let trigger, _) = state else { return }
             show(.listening(trigger, Self.mode(engine, ModeId(choice.modeId))))
         case .partialText(let text):

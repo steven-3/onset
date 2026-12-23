@@ -1,3 +1,4 @@
+mod auto;
 mod delivery;
 mod diagnostics;
 mod failure;
@@ -23,8 +24,8 @@ use history::HistoryCmd;
 use inflect_core::{
     Activation, AppContext, AppliedStyle, AudioDevice, AudioSource, DataPaths, DiagnosticsProcess,
     Effect, EngineObserver, EngineStatus, FrontApp, HotkeyListener, HotkeyState, HotkeyTapHooks,
-    InflectError, LastDelivery, LastDictation, LlmProvider, Mode, ModelCapabilities, ModelId,
-    NotPastedReason, PermissionKind, PermissionState, Permissions, ProviderConfig,
+    InflectError, LastDelivery, LastDictation, LlmProvider, Mode, ModePick, ModelCapabilities,
+    ModelId, NotPastedReason, PermissionKind, PermissionState, Permissions, ProviderConfig,
     ReadinessSnapshot, RecordingTrigger, Result, Rewrite, SecretStore, SessionEvent, SessionId,
     SessionNotification, SessionState, Settings, SttEngine, SttInterrupt, SttOptions, SttStream,
     TextInjector, VocabEntry, transition,
@@ -608,6 +609,7 @@ impl EngineActor {
             EngineMsg::GetSettings { reply } => {
                 let _ = reply.send(self.settings.clone());
             }
+            EngineMsg::AutoHere { reply } => self.auto_here(reply),
             EngineMsg::UpdateSettings { settings, reply } => {
                 let res = self.update_settings(settings);
                 let _ = reply.send(res);
@@ -1159,7 +1161,7 @@ impl EngineActor {
 
     pub(super) fn begin_session_meta(&mut self, session: SessionId, model: ModelId) {
         self.idle_unload_at = None;
-        let style = if self.settings.app_styles.enabled {
+        let style = if self.settings.picked() == ModePick::Auto {
             StyleState::Looking { ahead: None }
         } else {
             StyleState::Decided(None)

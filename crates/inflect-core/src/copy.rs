@@ -155,6 +155,49 @@ pub fn mode_try_sends_text(service: &str) -> String {
     format!("This sends the sample text to {service}.")
 }
 
+/// The first entry of every list of modes. It is no mode: the app chooses one.
+pub const MODE_AUTO: &str = "Auto";
+pub const MODE_AUTO_ABOUT: &str = "Picks the mode for the app you write in.";
+/// The list of apps and the mode Auto uses in each.
+pub const AUTO_APPS: &str = "What Auto picks";
+pub const AUTO_APPS_SHOW: &str = "Show apps";
+pub const AUTO_APPS_HIDE: &str = "Hide apps";
+pub const AUTO_OTHER_APPS: &str = "All other apps";
+/// In place of a mode in that list: the app is written to as all other apps are.
+pub const AUTO_AS_OTHER_APPS: &str = "Same as other apps";
+pub const AUTO_ADD_APP_ABOUT: &str = "Choose an open app to give it a mode of its own.";
+
+/// The name of the control that sets the mode in `app`, one of that list.
+pub fn auto_mode_in(app: &str) -> String {
+    format!("Mode in {app}")
+}
+
+/// Above that list while `mode` is picked and the list does nothing.
+pub fn auto_apps_not_in_use(mode: &str) -> String {
+    format!("Not in use. {mode} is picked for every app.")
+}
+
+/// What Onset does in the app in front, under the modes of the menu: "Prompt in Terminal" on Auto,
+/// where `app` is that app when it is known, and "Casual in every app" with a mode picked.
+pub fn mode_in_use(auto: bool, mode: &str, app: Option<&str>) -> String {
+    match (auto, app) {
+        (true, Some(app)) => format!("{mode} in {app}"),
+        (true, None) => MODE_AUTO_ABOUT.to_owned(),
+        (false, _) => format!("{mode} in every app"),
+    }
+}
+
+/// How a dictation in History got its mode: Auto picked `style` because `rule` names the app, or
+/// did not because the words went to another one.
+pub fn style_origin(style: Style, rule: &str, app_changed: bool) -> String {
+    let style = style.name();
+    if app_changed {
+        format!("Not {style}: the words went to another app than the one Auto picked it for")
+    } else {
+        format!("Auto picked {style} for {rule}")
+    }
+}
+
 /// In place of a style: the app is written to in the selected mode.
 pub const STYLE_SELECTED_MODE: &str = "Selected mode";
 pub const STYLE_ADD_APP: &str = "Add an app";
@@ -591,6 +634,24 @@ mod tests {
         };
         assert_eq!(mode_summary(&custom), "Be concise.");
         assert_eq!(mode_example(&custom), None);
+    }
+
+    #[test]
+    fn the_menu_says_what_a_dictation_here_becomes() {
+        assert_eq!(
+            mode_in_use(true, "Prompt", Some("Terminal")),
+            "Prompt in Terminal"
+        );
+        assert_eq!(mode_in_use(true, "Clean", None), MODE_AUTO_ABOUT);
+        assert_eq!(
+            mode_in_use(false, "Casual", Some("Mail")),
+            "Casual in every app"
+        );
+        assert_eq!(
+            style_origin(Style::Prompt, "Terminals", false),
+            "Auto picked Prompt for Terminals"
+        );
+        assert!(style_origin(Style::Prompt, "Terminals", true).starts_with("Not Prompt"));
     }
 
     #[test]

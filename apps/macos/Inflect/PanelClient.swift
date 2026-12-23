@@ -11,6 +11,7 @@ nonisolated enum EngineOperation: Codable {
     case status
     case settings
     case updateSettings(Settings)
+    case autoHere
     case createMode(Mode)
     case updateMode(Mode)
     case deleteMode(ModeId)
@@ -59,6 +60,7 @@ nonisolated enum EngineOperation: Codable {
         case .status: return try encoder.encode(engine.status)
         case .settings: return try encoder.encode(engine.settings)
         case let .updateSettings(settings): try engine.updateSettings(settings)
+        case .autoHere: return try encoder.encode(try await engine.autoHere())
         case let .createMode(mode): try engine.createMode(mode)
         case let .updateMode(mode): try engine.updateMode(mode)
         case let .deleteMode(id): try engine.deleteMode(id)
@@ -118,6 +120,7 @@ final class PanelClient: EngineClient {
     var status: EngineStatus { (try? connection.call(.status)) ?? .noModel }
     var settings: Settings { (try? connection.call(.settings)) ?? Settings() }
     func updateSettings(_ settings: Settings) throws { try connection.perform(.updateSettings(settings)) }
+    func autoHere() async throws -> StyleChoice { try await connection.run(.autoHere) }
     func createMode(_ mode: Mode) throws { try connection.perform(.createMode(mode)) }
     func updateMode(_ mode: Mode) throws { try connection.perform(.updateMode(mode)) }
     func deleteMode(_ id: ModeId) throws { try connection.perform(.deleteMode(id)) }

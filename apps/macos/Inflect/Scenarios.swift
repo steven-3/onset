@@ -14,6 +14,7 @@ enum Scenario: String, CaseIterable {
     func store(defaults: Settings, catalog: [ModelSpec], sample: CaptureSample?) throws -> Store {
         let client = MockEngineClient(isDemo: false)
         client.settings = defaults
+        client.front = AppContext(bundleId: "com.apple.Terminal", appName: "Terminal")
         client.catalog = catalog
         client.installed = []
         if self == .fresh {
@@ -60,6 +61,7 @@ enum Scenario: String, CaseIterable {
             client.entries[0].timings.releaseToInsertMs = sample.latency
         }
         let store = Store(client)
+        store.autoHere = client.autoChoiceHere
         if downloadingModel, let model = catalog.first(where: { $0.kind == .speech && $0.recommended }) {
             let phase: DownloadPhase = self == .failed
                 ? .failed(message: "There isn’t enough free space on this Mac. Free up 528 MB and try again.") : .downloading
@@ -84,7 +86,7 @@ enum Scenario: String, CaseIterable {
                         kind: .custom(instructions: "Summarize decisions and deadlines. Keep the original names and dates."),
                         polish: .llm(provider.id))
         client.settings.modes.append(mode)
-        client.settings.mode = mode.id
+        client.settings.pick(mode.pick)
         client.vocabulary.insert(VocabEntry(term: "International Association of Accessibility Professionals • 東京支部",
             heardAs: ["international association of accessibility professionals", "I A A P", "アクセシビリティ", "Tokyo chapter",
                       "international accessibility professionals"], hits: 1_234_567), at: 0)
@@ -216,6 +218,16 @@ extension SnapshotRenderer {
                 store.reload()
                 store.section = .history
                 try window("history-rewrite") { MainWindow { HistoryPage(raw: true) } }
+            }
+            if scenario == .typical {
+                store.pick(.mode(id: "casual"))
+                store.section = .modes
+                try menu("menu-casual")
+                try workspace("modes-casual", .modes)
+                try window("modes-casual-apps", size: CGSize(width: LayoutSize.window.width, height: Self.wholePage)) {
+                    MainWindow { ModesPage(showsApps: true) }
+                }
+                store.pick(.auto)
             }
             if scenario == .rulesOnly, let model = store.missingLanguageModel {
                 store.section = .history

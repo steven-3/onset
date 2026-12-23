@@ -8,6 +8,7 @@ extension Settings {
         micDevice = value.micDevice
         speechModel = value.speechModel.map { ModelId($0) }
         mode = ModeId(value.mode)
+        modeForOtherApps = value.modeForOtherApps.map { ModeId($0) }
         modes = value.modes.map(Mode.init)
         providers = value.providers.map(ProviderConfig.init)
         paste = PasteBehavior(pasteAtCursor: value.paste.pasteAtCursor, restoreClipboard: value.paste.restoreClipboard)
@@ -30,6 +31,7 @@ extension Settings {
         value.micDevice = micDevice
         value.speechModel = speechModel?.value
         value.mode = mode.value
+        value.modeForOtherApps = modeForOtherApps?.value
         value.providers = providers.map(\.record)
         value.paste = FfiPasteBehavior(pasteAtCursor: paste.pasteAtCursor, restoreClipboard: paste.restoreClipboard)
         value.warm = FfiWarmPolicy(unloadAfterIdleSecs: warm.unloadAfterIdleSecs, prerollMs: warm.prerollMs)
@@ -41,6 +43,15 @@ extension Settings {
         value.appStyles = appStyles
         value.liveWords = liveWords
         value.updates = updates
+    }
+
+    private static let start = defaultSettings()
+    /// For the questions the core answers from settings alone.
+    var record: FfiSettings {
+        var value = Self.start
+        apply(to: &value)
+        value.modes = modes.map(\.record)
+        return value
     }
 }
 

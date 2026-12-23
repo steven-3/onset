@@ -92,6 +92,9 @@ pub(crate) enum EngineMsg {
     GetSettings {
         reply: Reply<Settings>,
     },
+    AutoHere {
+        reply: Reply<StyleChoice>,
+    },
     UpdateSettings {
         settings: Settings,
         reply: Reply<Result<()>>,

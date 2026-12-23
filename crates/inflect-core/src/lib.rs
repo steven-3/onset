@@ -11,6 +11,7 @@ pub mod mode;
 pub mod model;
 pub mod page;
 pub mod paths;
+pub mod pick;
 pub mod ports;
 pub mod provider;
 pub mod recording_sounds;
@@ -54,6 +55,7 @@ pub use model::{
 };
 pub use page::WebPage;
 pub use paths::{APP_BUNDLE_ID, DataPaths, INFLECT_HOME_ENV, INFLECT_MODELS_DIR_ENV};
+pub use pick::ModePick;
 pub use ports::{
     AudioSource, DeliveryOutcome, EngineObserver, FieldNews, FieldRead, FieldText, FrontApp,
     HotkeyEvent, HotkeyEventKind, HotkeyListener, LiveText, LlmCancel, LlmProvider, LlmRequest,

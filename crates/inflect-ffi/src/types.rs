@@ -2,12 +2,13 @@ use inflect_core::{
     Activation, AppContext, AppStyles, AppliedStyle, AudioDevice, AudioLevel, BuildChannel,
     BuildInfo, DownloadPhase, DownloadProgress, EngineStatus, HistoryEntry, HistoryId,
     HistoryPolicy, HistoryStatus, HotkeyBinding, InflectError, InstalledModel, LearnedWord, Mode,
-    ModeId, ModeKind, ModelBenchmarks, ModelCapabilities, ModelId, ModelKind, ModelSource,
-    ModelSpec, Modifier, NotPastedReason, PasteBehavior, PermissionKind, PermissionState,
-    PolishBackend, ProviderConfig, ProviderId, ProviderKind, ProviderPreset, ProviderProtocol,
-    RecordingTrigger, SecretRef, SettingChoice, SettingDescriptor, SettingGroup, SettingKind,
-    SettingListSource, SettingPlatform, SettingValue, Settings, Style, StyleChoice, StyleRule,
-    Timings, UpdateChannel, UpdateSettings, VocabEntry, VocabId, VocabSource, WarmPolicy, copy,
+    ModeId, ModeKind, ModePick, ModelBenchmarks, ModelCapabilities, ModelId, ModelKind,
+    ModelSource, ModelSpec, Modifier, NotPastedReason, PasteBehavior, PermissionKind,
+    PermissionState, PolishBackend, ProviderConfig, ProviderId, ProviderKind, ProviderPreset,
+    ProviderProtocol, RecordingTrigger, SecretRef, SettingChoice, SettingDescriptor, SettingGroup,
+    SettingKind, SettingListSource, SettingPlatform, SettingValue, Settings, Style, StyleChoice,
+    StyleRule, Timings, UpdateChannel, UpdateSettings, VocabEntry, VocabId, VocabSource,
+    WarmPolicy, copy,
 };
 use inflect_engine::{
     ClassificationConfidence, ClassificationKind, ConnectionVerdict, DiskUsage, GgufInspection,
@@ -787,7 +788,32 @@ impl From<FfiLearnedWord> for LearnedWord {
     }
 }
 
-/// Sent once per dictation while app styles are on, shortly after the key goes down.
+/// What the user picked in a list of modes: Auto, or one mode for every app.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiModePick {
+    Auto,
+    Mode { id: String },
+}
+
+impl From<ModePick> for FfiModePick {
+    fn from(value: ModePick) -> Self {
+        match value {
+            ModePick::Auto => Self::Auto,
+            ModePick::Mode(id) => Self::Mode { id: id.0 },
+        }
+    }
+}
+
+impl From<FfiModePick> for ModePick {
+    fn from(value: FfiModePick) -> Self {
+        match value {
+            FfiModePick::Auto => Self::Auto,
+            FfiModePick::Mode { id } => Self::Mode(ModeId::new(id)),
+        }
+    }
+}
+
+/// Sent once per dictation on Auto, shortly after the key goes down.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiStyleChoice {
     /// The app the words go to, when it could be read.
@@ -1028,6 +1054,7 @@ pub struct FfiSettings {
     pub mic_device: Option<String>,
     pub speech_model: Option<String>,
     pub mode: String,
+    pub mode_for_other_apps: Option<String>,
     pub modes: Vec<FfiMode>,
     pub providers: Vec<FfiProviderConfig>,
     pub paste: FfiPasteBehavior,
@@ -1051,6 +1078,7 @@ impl From<Settings> for FfiSettings {
             mic_device: value.mic_device,
             speech_model: value.speech_model.map(|m| m.0),
             mode: value.mode.0,
+            mode_for_other_apps: value.mode_for_other_apps.map(|id| id.0),
             modes: value.modes.into_iter().map(Into::into).collect(),
             providers: value.providers.into_iter().map(Into::into).collect(),
             paste: value.paste.into(),
@@ -1076,6 +1104,7 @@ impl From<FfiSettings> for Settings {
             mic_device: value.mic_device,
             speech_model: value.speech_model.map(ModelId::new),
             mode: ModeId::new(value.mode),
+            mode_for_other_apps: value.mode_for_other_apps.map(ModeId::new),
             modes: value.modes.into_iter().map(Into::into).collect(),
             providers: value.providers.into_iter().map(Into::into).collect(),
             paste: value.paste.into(),
@@ -1161,6 +1190,20 @@ pub struct FfiAppContext {
     pub app_name: String,
     pub window_title: Option<String>,
     pub is_secure_field: bool,
+}
+
+/// Without the page of a browser, which never leaves the engine.
+impl From<FfiAppContext> for AppContext {
+    fn from(value: FfiAppContext) -> Self {
+        Self {
+            bundle_id: value.bundle_id,
+            app_name: value.app_name,
+            window_title: value.window_title,
+            is_secure_field: value.is_secure_field,
+            secret: None,
+            page: None,
+        }
+    }
 }
 
 impl From<AppContext> for FfiAppContext {
@@ -1991,6 +2034,17 @@ pub struct FfiSharedCopy {
     pub confirm_copied_to_clipboard: String,
     pub copy: String,
     pub history_status_not_pasted: String,
+    pub mode_auto: String,
+    pub mode_auto_about: String,
+    pub auto_apps: String,
+    pub auto_apps_show: String,
+    pub auto_apps_hide: String,
+    pub auto_other_apps: String,
+    pub auto_as_other_apps: String,
+    pub auto_add_app: String,
+    pub auto_add_app_about: String,
+    pub auto_choose_app: String,
+    pub auto_no_apps: String,
     pub history_status_cancelled: String,
     pub history_off: String,
     pub history_empty_paste: String,

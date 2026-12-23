@@ -96,7 +96,7 @@ extension Application {
         try check(popover?.isShown == true, "popover open")
         if CommandLine.arguments.contains("--keyboard") {
             try await press("Casual")
-            try check(store.currentMode == "Casual" && popover?.isShown == true, "mode button leaves the popover open")
+            try check(store.pickedName == "Casual" && popover?.isShown == true, "mode button leaves the popover open")
             store.error = "The disk is full."
             try send(.keyDown, key: "\u{1b}", code: 53, flags: [])
             try await Task.sleep(for: .milliseconds(350))

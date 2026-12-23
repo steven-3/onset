@@ -477,7 +477,12 @@ pub struct Settings {
     pub activation: Activation,
     pub mic_device: Option<String>,
     pub speech_model: Option<ModelId>,
+    /// The mode picked for every app, or on Auto the mode of the apps no rule names. Read it with
+    /// `picked` and change it with `pick` (`pick.rs`).
     pub mode: ModeId,
+    /// While one mode is picked for every app: the mode Auto had for the apps no rule names, so
+    /// that Auto comes back as it was. A file written before Auto existed has none.
+    pub mode_for_other_apps: Option<ModeId>,
     pub modes: Vec<Mode>,
     pub providers: Vec<ProviderConfig>,
     pub paste: PasteBehavior,
@@ -497,8 +502,8 @@ pub struct Settings {
     /// A file written before the setting existed loads with it off, through the struct's
     /// `serde(default)`.
     pub smart_formatting: bool,
-    /// The app a dictation goes to picks its style. A file written before this existed loads
-    /// with the built-in rules enabled. An explicit opt-out stays off.
+    /// The app a dictation goes to picks its style: the mode Auto. A file written before this
+    /// existed loads with the built-in rules enabled. An explicit opt-out stays off.
     pub app_styles: AppStyles,
     /// Words in the recording bar keep up while the user talks: the speech helper decodes
     /// short previews between pauses. Off unless the user turns it on, because a release in
@@ -518,6 +523,7 @@ impl Default for Settings {
             mic_device: None,
             speech_model: None,
             mode: ModeId::clean(),
+            mode_for_other_apps: None,
             modes: Mode::built_in(),
             providers: Vec::new(),
             paste: PasteBehavior::default(),

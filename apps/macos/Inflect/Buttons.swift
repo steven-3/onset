@@ -154,7 +154,7 @@ struct Segment: View {
         Button(action: choose) {
             Text(title).font(Type.control).lineLimit(1).fixedSize()
                 .foregroundStyle(active || over ? Onset.text : Onset.secondary)
-                .padding(.horizontal, wide ? Space.inset : Space.gap)
+                .padding(.horizontal, wide ? Space.small : Space.gap)
                 .frame(maxWidth: wide ? .infinity : nil, minHeight: LayoutSize.control - 2 * Space.optical)
                 .background {
                     if active {

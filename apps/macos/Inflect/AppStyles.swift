@@ -1,4 +1,5 @@
 import AppKit
+import InflectCore
 import SwiftUI
 
 extension Style {
@@ -56,7 +57,7 @@ extension Store {
             change(&settings.appStyles.rules[index])
         }
     }
-    /// The style of a rule, or none while it is off and its apps get the selected mode.
+    /// The style of a rule, or none while it is off and its apps get the mode of all other apps.
     func ruleStyle(_ rule: StyleRule) -> Binding<Style?> {
         Binding(get: { rule.enabled ? rule.style : nil }, set: { style in
             self.updateRule(rule.id) {
@@ -73,63 +74,88 @@ extension Store {
                                                       enabled: true, apps: [app.id], sites: [], builtIn: false))
         }
     }
-    /// Which rule chose the style of `entry`, when one did.
+    /// That Auto picked the mode of `entry`, and why, when a rule did.
     func styleOrigin(_ entry: HistoryEntry) -> String? {
         guard let style = entry.style else { return nil }
         let rule = settings.appStyles.rules.first { $0.id == style.ruleId }?.name ?? style.ruleId
-        if style.appChanged {
-            return "Not \(style.style.name): the words went to another app than the \(rule) rule names"
-        }
-        return "\(style.style.name), chosen for the app by the \(rule) rule"
+        return InflectCore.styleOrigin(style: style.style, rule: rule, appChanged: style.appChanged)
     }
     func removeRule(_ id: String) {
         update { $0.appStyles.rules.removeAll { $0.id == id && !$0.builtIn } }
     }
 }
 
-/// The switch in Settings and in Modes.
-struct AppStyleSwitch: View {
-    @Environment(Store.self) private var store
-    var body: some View { SettingToggle("app_styles.enabled", store.binding(\.appStyles.enabled)) }
-}
-
-/// Which apps get a mode of their own, and which one.
-struct AppStyleRules: View {
+/// The apps Auto knows and the mode of each. While another mode is picked it is folded away, says
+/// that it does nothing, and can still be changed.
+struct AutoApps: View {
     @Environment(Store.self) private var store
     @State private var hover: String?
+    @State private var shown: Bool
+
+    init(shown: Bool = false) { _shown = State(initialValue: shown) }
 
     var body: some View {
-        CardGroup(SettingMeta.groupLabel("app_styles.enabled")) {
-            AppStyleSwitch()
-            if store.settings.appStyles.enabled {
-                let rules = store.settings.appStyles.rules
-                ForEach(rules.filter { !$0.builtIn } + rules.filter(\.builtIn), id: \.id) { rule in
-                    Rule()
-                    row(rule)
-                }
-                Rule()
-                SettingRow("Add an app", help: "Choose an open app to give it its own style.") {
-                    MenuButton("Add an app", value: "Choose app") {
-                        let candidates = StyleCandidate.running(excluding: rules)
-                        if candidates.isEmpty { Text("No other open apps") }
-                        ForEach(candidates) { app in Button(app.name) { store.addRule(for: app) } }
+        let used = store.settings.picked == .auto
+        VStack(alignment: .leading, spacing: Space.inset) {
+            HStack(alignment: .bottom, spacing: Space.gap) {
+                VStack(alignment: .leading, spacing: Space.unit) {
+                    Text(CoreCopy.autoApps).groupName()
+                    if !used {
+                        Text(autoAppsNotInUse(mode: store.pickedName)).font(Type.body).muted()
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                Spacer(minLength: 0)
+                if !used { Button(shown ? CoreCopy.autoAppsHide : CoreCopy.autoAppsShow) { shown.toggle() } }
             }
+            if used || shown {
+                Card { rows }.foregroundStyle(used ? Onset.text : Onset.secondary)
+            }
+        }.motion(shown)
+    }
+
+    @ViewBuilder private var rows: some View {
+        let rules = store.settings.appStyles.rules
+        ForEach(rules.filter { !$0.builtIn } + rules.filter(\.builtIn), id: \.id) { rule in
+            row(rule)
+            Rule()
+        }
+        others
+        Rule()
+        SettingRow(CoreCopy.autoAddApp, help: CoreCopy.autoAddAppAbout) {
+            MenuButton(CoreCopy.autoAddApp, value: CoreCopy.autoChooseApp) {
+                let candidates = StyleCandidate.running(excluding: rules)
+                if candidates.isEmpty { Text(CoreCopy.autoNoApps) }
+                ForEach(candidates) { app in Button(app.name) { store.addRule(for: app) } }
+            }
+        }
+    }
+
+    /// The mode of every app without a rule. Raw is left out: it is a mode for every app.
+    private var others: some View {
+        let mode = store.binding(\.otherApps)
+        let label = autoModeIn(app: CoreCopy.autoOtherApps)
+        return SettingRow(CoreCopy.autoOtherApps) {
+            MenuButton(label, value: store.modeName(mode.wrappedValue)) {
+                Picker(label, selection: mode) {
+                    ForEach(store.settings.modes.filter { $0.kind != .raw }) { Text($0.name).tag($0.id) }
+                }.pickerStyle(.inline)
+            }.accessibilityIdentifier("mode_for_other_apps")
         }
     }
 
     private func row(_ rule: StyleRule) -> some View {
         let style = store.ruleStyle(rule)
+        let label = autoModeIn(app: rule.name)
         return SettingRow(rule.name, help: rule.examples) {
             if !rule.builtIn {
                 Button("Remove \(rule.name)", systemImage: "trash") { store.removeRule(rule.id) }
                     .buttonStyle(.icon).help("Remove \(rule.name)").revealed(hover == rule.id)
             }
-            MenuButton("Style for \(rule.name)", value: style.wrappedValue?.name ?? "Selected mode") {
-                Picker("Style for \(rule.name)", selection: style) {
+            MenuButton(label, value: style.wrappedValue?.name ?? CoreCopy.autoAsOtherApps) {
+                Picker(label, selection: style) {
                     ForEach(Style.allCases, id: \.self) { Text($0.name).tag(Optional($0)) }
-                    Text("Selected mode").tag(Style?.none)
+                    Text(CoreCopy.autoAsOtherApps).tag(Style?.none)
                 }.pickerStyle(.inline)
             }
         }.contentShape(Rectangle())

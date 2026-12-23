@@ -225,6 +225,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         idleExit?.cancel()
         if let popover { popover.toggle(); return }
         store.refreshPermissions()
+        // Before the popover shows, while the app the user came from is still in front.
+        store.lookAtAppInFront()
         let contents = MenuPopover(
             open: { [weak self] in self?.open($0) }, setup: { [weak self] in self?.openSetup() },
             demo: { [weak self] in self?.demo() }

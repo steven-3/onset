@@ -3,9 +3,11 @@ import SwiftUI
 
 struct ModesPage: View {
     @Environment(Store.self) private var store
+    /// Starts with the apps of Auto unfolded, also while another mode is picked.
+    var showsApps = false
     @State private var edit: Mode?
     @State private var preview: Mode?
-    @State private var hover: ModeId?
+    @State private var hover: ModePick?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -15,59 +17,70 @@ struct ModesPage: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.section) {
+                    let picked = store.settings.picked
                     Card {
+                        row(nil, picked)
                         ForEach(store.settings.modes) { mode in
-                            if mode.id != store.settings.modes.first?.id { Rule() }
-                            row(mode)
+                            Rule()
+                            row(mode, picked)
                         }
                     }
-                    AppStyleRules()
+                    AutoApps(shown: showsApps)
                 }.padding(.top, Space.inset).padding(.bottom, Space.section)
             }.scrollerInMargin()
         }
         .motion(store.settings.modes.map(\.id))
-        .motion(store.settings.appStyles.enabled)
+        .motion(store.settings.picked)
         .motion(store.settings.appStyles.rules.map(\.id))
         .sheet(item: $edit) { ModeEditor(mode: $0) }
         .sheet(item: $preview) { ModePreview(mode: $0) }
     }
 
-    private func row(_ mode: Mode) -> some View {
-        let active = mode.id == store.settings.mode
-        let over = hover == mode.id
-        let use = { store.update { $0.mode = mode.id } }
+    /// A mode, or Auto, which has nothing to try or edit of its own.
+    private func row(_ mode: Mode?, _ picked: ModePick) -> some View {
+        let pick = mode?.pick ?? .auto
+        let name = mode?.name ?? CoreCopy.modeAuto
+        let about = mode?.summary ?? CoreCopy.modeAutoAbout
+        let active = pick == picked
+        let over = hover == pick
+        let use = { store.pick(pick) }
         return HStack(spacing: Space.small) {
             VStack(alignment: .leading, spacing: Space.unit) {
                 Button(action: use) {
                     VStack(alignment: .leading, spacing: Space.unit) {
-                        Text(mode.name).lineLimit(2).help(mode.name)
+                        Text(name).lineLimit(2).help(name)
                             .font(Type.label.weight(active ? DesignTokens.TypeWeight.medium : DesignTokens.TypeWeight.regular))
-                        Text(mode.summary).font(Type.body).muted().lineLimit(2).help(mode.summary)
+                        Text(about).font(Type.body).muted().lineLimit(2).help(about)
                     }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                 }.buttonStyle(.bare)
-                    .accessibilityLabel(mode.name).accessibilityValue(mode.summary)
+                    .accessibilityLabel(name).accessibilityValue(about)
+                    .accessibilityIdentifier(mode == nil ? "app_styles.enabled" : "")
                     .accessibilityHint(active ? "" : "Use this mode").accessibilityAddTraits(active ? .isSelected : [])
-                if mode.polish == .llm("local") && store.missingLanguageModel != nil {
+                if mode?.polish == .llm("local") && store.missingLanguageModel != nil {
                     Button(CoreCopy.languageModelNeeded) { store.openLanguageModels() }.buttonStyle(.textLink)
                 }
             }
-            HStack(spacing: 0) {
-                Button("Try \(mode.name)", systemImage: "play") { preview = mode }.help("Try \(mode.name)")
-                if mode.kind != .raw {
-                    Button("Edit \(mode.name)", systemImage: "pencil") { edit = mode }.help("Edit \(mode.name)")
-                }
-            }.buttonStyle(.icon).revealed(over)
+            if let mode {
+                HStack(spacing: 0) {
+                    Button("Try \(name)", systemImage: "play") { preview = mode }.help("Try \(name)")
+                    if mode.kind != .raw {
+                        Button("Edit \(name)", systemImage: "pencil") { edit = mode }.help("Edit \(name)")
+                    }
+                }.buttonStyle(.icon).revealed(over)
+            }
             Image(systemName: "checkmark").font(Type.control)
                 .opacity(active ? 1 : 0).accessibilityHidden(true)
         }.cardRow().contentShape(Rectangle())
             .onTapGesture(perform: use)
             .onHover { inside in
-                if inside { hover = mode.id } else if hover == mode.id { hover = nil }
+                if inside { hover = pick } else if hover == pick { hover = nil }
             }
             .motion(over, curve: Motion.pointer)
             .contextMenu {
-                Button("Try…") { preview = mode }
-                if mode.kind != .raw { Button("Edit…") { edit = mode } }
+                if let mode {
+                    Button("Try…") { preview = mode }
+                    if mode.kind != .raw { Button("Edit…") { edit = mode } }
+                }
             }
     }
 }

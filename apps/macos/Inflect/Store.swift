@@ -44,6 +44,8 @@ import ServiceManagement
         catch { self.error = error.userMessage }
     }
     private(set) var level: Float = 0
+    /// What Auto does, or would do, in the app that was in front when the popover opened.
+    var autoHere: StyleChoice?
     var error: String?
     /// The word just added with "Fix a word" in History.
     var remembered: String? { didSet { if remembered != oldValue { onIndicatorChange?() } } }
@@ -64,7 +66,6 @@ import ServiceManagement
         reload()
     }
 
-    var currentMode: String { modeName(settings.mode) }
     var activeModel: ModelSpec? { installed.first { $0.spec.id == settings.speechModel }?.spec }
     var languageModels: [ModelSpec] { installed.map(\.spec).filter { $0.kind == .llm } }
     /// The language model in use. As the engine picks one when none is chosen.
@@ -78,8 +79,8 @@ import ServiceManagement
     var missingLanguageModel: ModelSpec? {
         languageModels.isEmpty ? catalog.first { $0.kind == .llm && $0.recommended } : nil
     }
-    /// The model to offer where the user did not ask for one: none is installed, and the selected
-    /// mode or an app style that is on would use it.
+    /// The model to offer where the user did not ask for one: none is installed, and the picked
+    /// mode, or Auto in some app, would use it.
     var languageModelOffer: ModelSpec? {
         guard !languageModelOfferDismissed, dictationBlocker == nil, let model = missingLanguageModel,
               let mode = settings.modes.first(where: { $0.id == settings.mode }),
@@ -113,10 +114,7 @@ import ServiceManagement
         if paused { return CoreCopy.statusPaused }
         return status.label
     }
-    func modeName(_ id: ModeId) -> String {
-        settings.modes.first { $0.id == id }?.name ?? Style.allCases.first { $0.modeId == id }?.name
-            ?? (id == "raw" ? "Raw" : id.value)
-    }
+    func modeName(_ id: ModeId) -> String { settings.modeName(id) }
     var requiredPermissions: [PermissionKind] {
         if settings.paste.pasteAtCursor || permissions[.accessibility] == .granted { return [.microphone, .accessibility] }
         return [.microphone, .inputMonitoring]
