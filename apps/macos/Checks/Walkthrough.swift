@@ -117,7 +117,7 @@ extension Application {
             try await Task.sleep(for: .milliseconds(550))
             try send(.keyDown, key: "\r", code: 36, flags: [])
         } else {
-            try await press("History")
+            try await press("Open Onset")
         }
         try await Task.sleep(for: .milliseconds(700))
         guard let owner = NSRunningApplication(processIdentifier: getppid()) else { throw Failure(detail: "Missing owner") }

@@ -127,22 +127,12 @@ struct Behavior {
         guard shown.map(\.name) == ["Casual", "Clean", "Professional", "Prompt"] else {
             throw EngineFailure(message: "Mode bar \(shown.map(\.name))")
         }
-        let font = NSFont.systemFont(ofSize: TypeSize.control, weight: .semibold)
-        let widths = shown.map(MenuLayout.modeWidth)
-        for (index, mode) in shown.enumerated() {
-            let width = NSAttributedString(string: mode.name, attributes: [.font: font]).size().width
-            guard width + 2 * Space.small <= widths[index] else {
-                throw EngineFailure(message: "\(mode.name) is \(width) points wide in a slot of \(widths[index])")
-            }
-        }
-        let gaps = CGFloat(shown.count + 1) * Space.unit
-        let available = LayoutSize.popover - 2 * (Space.menu + Space.unit) - LayoutSize.target - gaps
-        guard widths.reduce(0, +) <= available else {
-            throw EngineFailure(message: "Mode slots exceed the available \(available) points")
-        }
+        // The names never shrink, so the bar is as wide as they need.
+        let needed = NSHostingView(rootView: ModeBar(manage: {}).fixedSize().onset(Store(MockEngineClient()))).fittingSize.width
+        let available = LayoutSize.popover - 2 * Space.row
+        guard needed <= available else { throw EngineFailure(message: "The mode bar needs \(needed) of \(available) points") }
         let pictures = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appending(path: ".build/Checks")
         try FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
-        let menu = MenuPopover(open: { _ in }, setup: {}, demo: {}, correct: {})
         let stores = shown.map { mode in
             let client = MockEngineClient()
             client.settings.mode = mode.id
@@ -151,9 +141,9 @@ struct Behavior {
         try SnapshotRenderer.writePair(to: pictures, name: "menu-modes", size: CGSize(width: LayoutSize.popover, height: 220)) {
             VStack(spacing: Space.gap) {
                 ForEach(stores.indices, id: \.self) { index in
-                    menu.modes(stores[index]).onset(stores[index])
+                    ModeBar(manage: {}).onset(stores[index])
                 }
-            }.padding(.horizontal, Space.menu).frame(maxHeight: .infinity).background(Onset.canvas)
+            }.padding(.horizontal, Space.row).frame(maxHeight: .infinity).background(Onset.canvas)
         }
         let settings = try RenderFixtures(in: pictures).store(.typical)
         settings.section = .settings
@@ -218,7 +208,7 @@ struct Behavior {
             precondition(anchor.minY == 1130 && anchor.midX == x)
         }
         let bar = book.recordingFrame(avoiding: nil)
-        precondition(bar.midX == 900 && bar.maxY == 1130)
+        precondition(bar.midX == 900 && bar.maxY == 1122)
         for width: CGFloat in [412, 512, 800] {
             let usable = CGRect(x: 0, y: 0, width: width, height: 884)
             let layout = ScreenLayout(usable: usable, notch: nil)
@@ -235,7 +225,7 @@ struct Behavior {
                 let layout = ScreenLayout(usable: usable, notch: cutout)
                 let centered = layout.recordingFrame(avoiding: nil)
                 precondition(centered.midX == usable.midX && centered.size == CGSize(width: 544, height: 64))
-                precondition(centered.maxY == usable.maxY - (cutout == nil ? 8 : 0))
+                precondition(centered.maxY == usable.maxY - 8)
                 for x in [usable.minX, usable.midX - 201, usable.midX - 81, usable.maxX - 402] {
                     let menu = CGRect(x: x, y: usable.maxY - 458, width: 402, height: 458)
                     let frame = layout.recordingFrame(avoiding: menu)
@@ -509,7 +499,9 @@ struct Behavior {
             pill.receive(.statusChanged(.recording(.hold)))
             precondition(window.frame.size == prepared, "first press resized the panel")
             if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                precondition(view.displayed.width == PillView.Frame.seed.width, "the bar skipped its opening dot")
+                let whole = PillView.Face(state: pill.state!)
+                precondition(view.displayed.width < whole.width && view.displayed.width > whole.width - 2 * Space.section,
+                             "the bar did not open near its size")
             }
             pill.receive(.statusChanged(.ready))
             pill.menuFrame = popup == nil ? menu : nil
@@ -523,6 +515,17 @@ struct Behavior {
     private static func checkTranscript() {
         precondition(RecordingPill.preview("one\r\ntwo\rthree\nfour") == "one two three four")
         let hold = PillState.listening(.hold, "Clean")
+        let quiet = PillView.Face(state: hold)
+        precondition(quiet.width < 352 && quiet.height == 48 && quiet.visibleLines.isEmpty)
+        // A later digit or a long name never makes the bar wider than its panel.
+        for name in ["Raw", "Weekly product reviews and customer interviews"] {
+            for trigger in [RecordingTrigger.hold, .handsFree] {
+                for limit: CGFloat in [352, 422, 544] {
+                    let face = PillView.Face(state: .listening(trigger, name), clock: "100:00", limit: limit)
+                    precondition(face.width <= limit, "\(name) needs \(face.width) of \(limit)")
+                }
+            }
+        }
         let short = PillView.Face(state: hold, words: "Could you send")
         let clause = PillView.Face(state: hold, words: "Could you send the revised proposal to the design team")
         precondition(short.width == 352 && short.height == 48)
@@ -531,7 +534,7 @@ struct Behavior {
         for state in [hold, .listening(.handsFree, "Clean"), .working("Transcribing…")] {
             let face = PillView.Face(state: state, words: sentence)
             precondition(face.visibleLines.count == 2 && face.visibleLines.joined(separator: " ") == sentence)
-            precondition(face.visibleLines.allSatisfy { PillView.measure($0) <= face.width - face.leading - face.trailing })
+            precondition(face.visibleLines.allSatisfy { PillView.measure($0, PillView.wordsFont) <= face.width - face.leading - face.trailing })
         }
         let revised = PillView.Face(state: hold, words: "Could you send it?", previous: full)
         precondition(revised.width == full.width && revised.height == full.height)
@@ -542,9 +545,9 @@ struct Behavior {
         let locked = PillState.listening(.handsFree, "Clean")
         let locking = PillView.Frame.settled(full).toward(.settled(.init(state: locked, words: sentence)), fraction: 30 / 190)
         let partial = locking.toward(.settled(.init(state: locked, words: sentence + " Yes")), fraction: 1 / 190)
-        precondition(locking.locking && partial.locking && partial.layers.last?.face.words == sentence + " Yes",
+        precondition(locking.layers.count == 1 && partial.layers.count == 1 && partial.layers[0].face.words == sentence + " Yes",
                      "the hands-free transition needs one transcript with the latest words")
-        precondition(partial.layers.count == 2 && partial.layers.last!.weight < locking.layers.last!.weight + 0.02,
+        precondition(locking.controls > 0 && locking.controls < 1 && partial.controls < locking.controls + 0.02,
                      "a partial cut the hands-free fade short")
         let correction = PillView.Frame.settled(full).toward(.settled(.init(state: hold, words: sentence + " Yes")), fraction: 1 / 190)
         precondition(correction.lineOpacity.allSatisfy { $0 == 1 }, "a correction dimmed words already on screen")
@@ -555,7 +558,7 @@ struct Behavior {
         // corrections and withdrawals on either side of a block boundary.
         let take = (1...116).flatMap { "Point \($0) is that the team reviews item \($0) before we meet.".split(separator: " ") }
         precondition(take.joined(separator: " ").count > 3 * PillView.block)
-        let font = NSFont.systemFont(ofSize: TypeSize.label, weight: .medium)
+        let font = PillView.wordsFont
         for state in [hold, locked] {
             var face: PillView.Face?
             func hear(_ said: String) {
@@ -764,9 +767,8 @@ struct Behavior {
             throw EngineFailure(message: "Popover did not open for Update ready check")
         }
         let popoverStrings = textAndLabels(in: popHost)
-        guard popoverStrings.contains("Update ready"),
-              popoverStrings.contains("Restart to update"),
-              popoverStrings.contains("0.2.0-nightly.20261221")
+        guard popoverStrings.contains("Update ready: 0.2.0-nightly.20261221"),
+              popoverStrings.contains("Restart to update")
         else {
             throw EngineFailure(message: "Popover did not show Update ready and Restart to update: \(popoverStrings)")
         }
@@ -1281,7 +1283,7 @@ struct Behavior {
         precondition(store.status == .ready && store.history.count == count + 1)
         precondition(pill.state == .inserted(.app("Notes")))
         let confirmation = NSApp.windows.first { $0.isVisible && $0.contentView is PillView }
-        precondition(confirmation?.contentView?.accessibilityLabel() == "Inserted in Notes")
+        precondition(confirmation?.contentView?.accessibilityLabel() == "Added to Notes")
         try engine.beginDictation(.hold)
         try await Task.sleep(for: .seconds(1.2))
         precondition(pill.state == .listening(.hold, "Clean"))
@@ -1306,8 +1308,7 @@ struct Behavior {
             pill.receive(.dictationSaved(entry))
             precondition(pill.state == .saved(reason))
             let saved = PillView.Face(state: .saved(reason))
-            precondition(saved.width == 352 && saved.height == 48)
-            precondition(saved.label.contains("Saved in History") && PillView.measure(saved.label) <= saved.width - 2 * StripLayout.label)
+            precondition(saved.width < 422 && saved.height == 48 && saved.label.contains("Saved in History"))
             precondition(view.accessibilityLabel() == saved.label && view.toolTip == saved.label)
             try press("Dismiss")
             pill.receive(.dictationSaved(entry))
@@ -1334,18 +1335,18 @@ struct Behavior {
         entry.mode = "prompt"
         entry.style = AppliedStyle(style: .prompt, ruleId: "assistants", appChanged: false)
         pill.receive(.dictationFinished(entry))
-        precondition(view.accessibilityLabel() == "Prompt · Inserted in T3 Code")
+        precondition(view.accessibilityLabel() == "Prompt · Added to T3 Code")
         if let state = pill.state {
             let pictures = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appending(path: ".build/Checks")
             try SnapshotRenderer.writePair(to: pictures, name: "prompt-confirmation", size: CGSize(width: 544, height: 96)) {
-                ZStack { Onset.desktop; PillExample(state: state, sample: nil).fixedSize() }
+                ZStack { Onset.desktop; BarPicture(state).floating }
             }
         }
         entry.app = AppContext(appName: "Notes")
         entry.mode = "clean"
         entry.style = AppliedStyle(style: .prompt, ruleId: "assistants", appChanged: true)
         pill.receive(.dictationFinished(entry))
-        precondition(view.accessibilityLabel() == "Inserted in Notes")
+        precondition(view.accessibilityLabel() == "Added to Notes")
         print("PASS the confirmation names the app style only when it applied")
 
         let message = "Microphone disconnected. Choose another input in Settings."
@@ -1353,10 +1354,16 @@ struct Behavior {
         let failure = NSApp.windows.first { $0.isVisible && $0.contentView is PillView }
         precondition(failure?.frame == panelFrame)
         let error = PillView.Face(state: .error(message))
-        precondition(error.width == 352 && error.height == 48)
+        precondition(error.width <= 544 && error.height == 48)
         precondition(failure?.contentView?.accessibilityLabel() == message)
         try press("Dismiss")
         precondition(pill.state == nil)
+        engine.observer?(.error(message))
+        try await Task.sleep(for: .milliseconds(DesignTokens.DurationMs.notice) - .milliseconds(500))
+        precondition(pill.state == .error(message), "trouble left before it could be read")
+        try await Task.sleep(for: .milliseconds(900))
+        precondition(pill.state == nil && confirmation?.isVisible == false, "trouble stayed on the screen")
+        print("PASS trouble leaves by itself")
 
         let model = store.catalog[1]
         try engine.download(model)

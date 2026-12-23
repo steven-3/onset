@@ -1,3 +1,4 @@
+import InflectCore
 import SwiftUI
 
 enum Glyph: String, CaseIterable {
@@ -28,294 +29,298 @@ enum Glyph: String, CaseIterable {
 
 struct MenuPopover: View {
     @Environment(Store.self) private var store
-    var open: (SectionName) -> Void
-    var setup: () -> Void
-    var demo: () -> Void
-    var correct: () -> Void
+    private let open: (SectionName) -> Void
+    private let setup: () -> Void
+    private let demo: () -> Void
+    private let correct: () -> Void
+    @State private var copied: HistoryId?
+    @State private var hover: HistoryId?
+
+    init(open: @escaping (SectionName) -> Void, setup: @escaping () -> Void, demo: @escaping () -> Void,
+         correct: @escaping () -> Void) {
+        self.open = open
+        self.setup = setup
+        self.demo = demo
+        self.correct = correct
+    }
 
     private var missing: PermissionKind? {
         if case .needsPermission(let kind) = store.status { return kind }
         return nil
     }
-    private var listening: Bool {
-        if case .recording = store.status { return true }
-        return false
+    private var blocked: Bool { missing != nil || store.status == .noModel }
+    /// Dictation cannot start, and a button of the popover changes that.
+    private var stopped: Bool { store.paused || blocked }
+    private var updating: Bool {
+        switch store.updateState {
+        case .idle, .upToDate, .updated: false
+        default: true
+        }
     }
-    private var model: String { store.activeModel?.name ?? CoreCopy.statusNoSpeechModelSelected }
-    private var mic: String { store.microphones.isEmpty ? "No microphone available" : store.currentMic }
+    private var updateReady: Bool {
+        if case .ready = store.updateState { true } else { false }
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: Space.row) {
             header
-            if store.paused {
-                VStack(alignment: .leading, spacing: Space.row) {
-                    Text("Dictation is paused").font(Type.blocker)
-                    Text("Resume to use your shortcut.").foregroundStyle(Onset.secondary)
-                    Button("Resume dictation") { store.togglePause() }.buttonStyle(.main)
-                }.frame(maxWidth: .infinity, minHeight: MenuLayout.blocker, alignment: .leading)
-            } else if missing != nil || store.status == .noModel {
-                blocked
-            } else {
-                shortcut
-                modes(store)
-                selectors
+            if blocked && !store.paused { blocker } else { ModeBar { open(.modes) } }
+            if updating {
+                Notice("arrow.down.circle", store.updateState.line) { UpdateActions() }
+            }
+            if !blocked || store.paused {
                 recent
-                if let model = store.languageModelOffer {
-                    LanguageModelOffer(model: model, compact: true).padding(.bottom, Space.small)
-                }
+                if let model = store.languageModelOffer { LanguageModelOffer(model: model, compact: true) }
+                devices
             }
-            switch store.updateState {
-            case .idle, .upToDate, .updated: EmptyView()
-            default: updateNotice
-            }
-            utilities
-        }.padding(.horizontal, Space.menu).frame(width: LayoutSize.popover)
+            footer
+        }.padding(Space.row).frame(width: LayoutSize.popover)
             .background(Onset.canvas, in: .rect(cornerRadius: Radius.menu))
             .motion(store.paused)
             .motion(missing)
             .motion(store.languageModelOffer?.id)
+            .task(id: copied) {
+                guard copied != nil else { return }
+                try? await Task.sleep(for: .milliseconds(DesignTokens.DurationMs.confirmation))
+                if !Task.isCancelled { copied = nil }
+            }
     }
 
     private var header: some View {
-        HStack(spacing: Space.small) {
-            popoverMenu("Onset options") {
-                Button("Open Onset") { open(.history) }
+        HStack(spacing: Space.unit) {
+            VStack(alignment: .leading, spacing: Space.optical) {
+                HStack(spacing: Space.small) {
+                    StatusDot(color: store.stateColor)
+                    Text(store.availability).font(Type.label.weight(DesignTokens.TypeWeight.medium))
+                }
+                if store.paused || !blocked { Text(hint).font(Type.body).muted().oneLine(hint) }
+            }.accessibilityElement(children: .combine)
+            Spacer(minLength: Space.small)
+            if store.paused {
+                Button("Resume") { store.togglePause() }.buttonStyle(updateReady ? .other : .main)
+            } else if !blocked {
+                Button("Pause", systemImage: "pause") { store.togglePause() }.buttonStyle(.icon).help("Pause")
+                    .disabled(!store.ready || store.microphones.isEmpty || store.activeModel == nil)
+            }
+            Menu {
                 Button("Run setup…", action: setup)
                 if store.engine.isDemo {
                     Divider()
                     Button("Demo dictation", action: demo).keyboardShortcut("d")
                     Button("Demo correction", action: correct).disabled(store.history.isEmpty)
                 }
-            } label: {
-                HStack(spacing: Space.tight) {
-                    Brand(size: TypeSize.blocker)
-                    Text("Onset").font(Type.section).tracking(-TypeSize.section * 0.03).foregroundStyle(Onset.text)
-                    chevron
-                }.frame(minHeight: LayoutSize.target)
-            }
-            Spacer()
-            if listening {
-                StatusDot(color: Onset.recording)
-            }
-            Text(store.availability).font(Type.body).foregroundStyle(listening ? Onset.text : Onset.muted)
-        }.frame(height: MenuLayout.header)
+            } label: { Label("Onset options", systemImage: "ellipsis") }
+                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.icon).fixedSize()
+                .accessibilityLabel("Onset options")
+        }.padding(.leading, Space.unit)
     }
 
-    private var blocked: some View {
+    private var hint: String {
+        if store.paused { return "Resume Onset to use the shortcut." }
+        let hold = shortcutHint(shortcut: store.settings.hotkey.display)
+        return store.handsFree.wrappedValue ? hold + " · Double-tap to lock" : hold
+    }
+
+    private var blocker: some View {
         let installed = store.installed.contains { $0.spec.kind == .speech }
-        return VStack(alignment: .leading, spacing: Space.gap) {
-            Text(missing.map { $0 == .microphone ? "Allow microphone access" : "Enable \($0.rawValue)" } ?? "Choose a speech model")
-                .font(Type.blocker)
-            Group {
-                if let missing {
-                    Text(store.permissionHelp(missing))
-                } else {
-                    Text(installed ? "Select an installed model to start dictating." :
-                            "Download a model to turn your voice into text on this Mac.")
+        return Card {
+            VStack(alignment: .leading, spacing: Space.unit) {
+                Text(missing.map { $0 == .microphone ? "Allow microphone access" : "Enable \($0.rawValue)" } ?? "Choose a speech model")
+                    .font(Type.label.weight(DesignTokens.TypeWeight.medium))
+                Group {
+                    if let missing {
+                        Text(store.permissionHelp(missing))
+                    } else {
+                        Text(installed ? "Select an installed model to start dictating." :
+                                "Download a model to turn your voice into text on this Mac.")
+                    }
+                }.font(Type.body).muted().fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: Space.small) {
+                    if let missing {
+                        Button(store.permissionAction(missing)) { Task { await store.request(missing) } }.buttonStyle(.main)
+                    } else {
+                        Button("Choose model") { store.modelKind = .speech; open(.models) }.buttonStyle(.main)
+                    }
+                    Button("Open setup", action: setup)
+                }.padding(.top, Space.small)
+            }.cardRow()
+        }
+    }
+
+    private var devices: some View {
+        let model = store.activeModel?.name ?? CoreCopy.statusNoSpeechModelSelected
+        let mic = store.microphones.isEmpty ? "No microphone available" : store.currentMic
+        return Card {
+            PopoverMenu("Microphone", value: mic, identifier: "microphone") {
+                ForEach(store.microphones, id: \.id) { device in
+                    Button(device.name) { store.update { $0.micDevice = device.isDefault ? nil : device.id } }
                 }
-            }.font(Type.label).lineSpacing(Space.unit).foregroundStyle(Onset.secondary).fixedSize(horizontal: false, vertical: true)
-            HStack {
-                if let missing {
-                    Button(store.permissionAction(missing)) { Task { await store.request(missing) } }
-                        .buttonStyle(.main)
-                } else {
-                    Button("Choose model") { store.modelKind = .speech; open(.models) }.buttonStyle(.main)
-                }
-                Spacer()
-                Button("Open setup", action: setup).buttonStyle(.quiet)
-            }.padding(.top, Space.small)
-        }.frame(maxWidth: .infinity, minHeight: MenuLayout.blocker, alignment: .leading)
-    }
-
-    private var shortcut: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: Space.tight) { hold; Spacer(minLength: Space.gap); lock.fixedSize() }
-            VStack(alignment: .leading, spacing: Space.tight) {
-                HStack(spacing: Space.tight) { hold }
-                lock
-            }.padding(.vertical, Space.gap)
-        }.frame(maxWidth: .infinity, minHeight: MenuLayout.shortcut, alignment: .leading)
-    }
-
-    @ViewBuilder private var hold: some View {
-        Text("Hold").font(Type.label.weight(.medium)).foregroundStyle(Onset.secondary)
-        Keycap(text: store.settings.hotkey.display)
-        Text(store.settings.paste.pasteAtCursor ? "to talk" : "to copy").font(Type.label.weight(.medium)).foregroundStyle(Onset.secondary)
-    }
-    @ViewBuilder private var lock: some View {
-        if store.handsFree.wrappedValue { Label("Double-tap to lock", systemImage: "lock").font(Type.body).muted() }
-    }
-
-    func modes(_ store: Store, at position: CGFloat? = nil) -> some View {
-        let items = store.settings.modes.filter { !$0.custom }
-        let widths = items.map(MenuLayout.modeWidth)
-        let selected = items.firstIndex { $0.id == store.settings.mode }
-        return HStack(spacing: Space.unit) {
-            if selected != nil {
-                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                    let active = position.map { Int($0.rounded()) == index } ?? (item.id == store.settings.mode)
-                    Button { store.update { $0.mode = item.id } } label: {
-                        Text(item.name).font(Type.body.weight(active ? .semibold : .medium))
-                            .foregroundStyle(active ? Onset.text : Onset.secondary).oneLine(item.name)
-                            .frame(width: widths[index], height: Space.page)
-                            .contentShape(Rectangle())
-                    }.buttonStyle(.bare).accessibilityAddTraits(active ? .isSelected : [])
-                }
-            } else {
-                Button { open(.modes) } label: {
-                    Text(store.currentMode).oneLine(store.currentMode).fontWeight(.medium).foregroundStyle(Onset.text)
-                        .padding(.horizontal, Space.inset).frame(maxWidth: .infinity, minHeight: Space.page, alignment: .leading)
-                        .background(Onset.segment, in: .rect(cornerRadius: Radius.segment))
-                }.buttonStyle(.bare).accessibilityAddTraits(.isSelected)
-            }
-            Spacer(minLength: 0)
-            popoverMenu("All modes", value: store.currentMode, identifier: "mode") {
-                Picker("Mode", selection: store.binding(\.mode)) {
-                    ForEach(store.settings.modes) { mode in Text(mode.name).tag(mode.id) }
-                }.pickerStyle(.inline)
-                Divider()
-                Button("Manage modes…") { open(.modes) }
-            } label: { chevron.frame(width: LayoutSize.target, height: LayoutSize.target).contentShape(Rectangle()) }
-        }.background(alignment: .leading) {
-            if let selected {
-                ModeHighlight(widths: widths, index: position ?? CGFloat(selected))
-            }
-        }.motion(selected)
-            .padding(.horizontal, Space.unit).frame(height: Space.setup).groove()
-    }
-
-    private var selectors: some View {
-        VStack(spacing: 0) {
-            popoverMenu("Speech model", value: model, identifier: "speech_model") {
+            } label: { device("mic", mic) }.buttonStyle(.row).disabled(store.microphones.isEmpty)
+            Rule()
+            PopoverMenu("Speech model", value: model, identifier: "speech_model") {
                 ForEach(store.installed.map(\.spec).filter { $0.kind == .speech }) { item in
                     Button(item.name) { store.perform { try $0.selectModel(item.id) } }
                 }
                 Button("Manage models…") { store.modelKind = .speech; open(.models) }
-            } label: { selector("square.3.layers.3d", model) }.help(model)
-            popoverMenu("Microphone", value: mic) {
-                ForEach(store.microphones, id: \.id) { device in
-                    Button(device.name) { store.update { $0.micDevice = device.isDefault ? nil : device.id } }
-                }
-            } label: { selector("mic", mic) }.disabled(store.microphones.isEmpty).help(mic)
-        }.padding(.vertical, Space.gap)
+            } label: { device("square.3.layers.3d", model) }.buttonStyle(.row)
+        }
+    }
+
+    private func device(_ symbol: String, _ name: String) -> some View {
+        HStack(spacing: Space.inset) {
+            Image(systemName: symbol).frame(width: LayoutSize.appIconSmall).muted()
+            Text(name).oneLine(name).frame(maxWidth: .infinity, alignment: .leading)
+            UpDown()
+        }.font(Type.body).padding(.horizontal, Space.gap).frame(height: Space.setup).contentShape(Rectangle())
     }
 
     private var recent: some View {
-        let entries = store.history.prefix(2)
-        let sameMinute = entries.count == 2 && Calendar.current.isDate(entries[0].date, equalTo: entries[1].date, toGranularity: .minute)
-        return VStack(spacing: 0) {
-            HStack {
-                Text(store.settings.history.enabled ? "Recent" : CoreCopy.historyOff).font(Type.body.weight(.semibold))
-                Spacer()
-                if store.settings.history.enabled {
-                    Button { open(.history) } label: {
-                        HStack(spacing: Space.tight) { Text("History"); Image(systemName: "chevron.right") }
-                            .foregroundStyle(Onset.secondary).frame(minHeight: LayoutSize.target)
-                    }.buttonStyle(.bare).keyboardShortcut(.return, modifiers: [])
+        let entries = store.history.prefix(3)
+        return VStack(alignment: .leading, spacing: Space.small) {
+            if store.settings.history.enabled {
+                Text("Recent").groupName().padding(.leading, Space.unit)
+                if entries.isEmpty {
+                    Card {
+                        Text(store.settings.paste.pasteAtCursor ? CoreCopy.historyEmptyPaste : CoreCopy.historyEmptyCopy)
+                            .font(Type.body).muted().cardRow()
+                    }
                 } else {
+                    Card {
+                        ForEach(entries) { entry in
+                            if entry.id != entries.first?.id { Rule() }
+                            row(entry)
+                        }
+                    }
+                }
+            } else {
+                HStack {
+                    Text(CoreCopy.historyOff).groupName()
+                    Spacer()
                     Button("Privacy settings") { store.tab = .privacy; open(.settings) }.buttonStyle(.textLink)
-                }
-            }.font(Type.control).frame(height: Space.setup)
-            if store.settings.history.enabled && store.history.isEmpty {
-                Text(store.settings.paste.pasteAtCursor ? CoreCopy.historyEmptyPaste : CoreCopy.historyEmptyCopy)
-                    .foregroundStyle(Onset.muted).frame(maxWidth: .infinity, minHeight: LayoutSize.target, alignment: .leading)
-            } else if store.settings.history.enabled {
-                ForEach(entries) { entry in
-                    Button {
-                        if entry.keptFromPasswordField { open(.history) } else { copyText(entry.finalText) }
-                    } label: {
-                        HStack(spacing: Space.small) {
-                            if entry.keptFromPasswordField { Image(systemName: "lock").muted() }
-                            Text(entry.recentText).font(Type.body).lineLimit(1).truncationMode(.tail)
-                                .foregroundStyle(entry.keptFromPasswordField ? Onset.secondary : Onset.text)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            HistoryMark(status: entry.status).labelStyle(.iconOnly)
-                            Text(entry.date, format: sameMinute ? .dateTime.hour().minute().second() : .dateTime.hour().minute())
-                                .font(Type.body).muted().fixedSize()
-                            Image(systemName: entry.keptFromPasswordField ? "chevron.right" : "square.on.square").muted().frame(width: Space.row)
-                        }.frame(height: MenuLayout.recent).contentShape(Rectangle())
-                    }.buttonStyle(.bare)
-                        .accessibilityLabel(entry.recentAccessibilityLabel(time: entry.date.formatted()))
-                        .help(entry.recentHelp)
-                }
+                }.padding(.horizontal, Space.unit)
             }
-        }.padding(.bottom, Space.small)
-            .motion(entries.map(\.id))
+        }.motion(entries.map(\.id))
     }
 
-    private var updateNotice: some View {
+    /// The whole row copies. The symbol takes the place of the time while the pointer is there.
+    private func row(_ entry: HistoryEntry) -> some View {
+        let done = copied == entry.id
+        let points = done || hover == entry.id
+        return Button {
+            if entry.keptFromPasswordField { open(.history) } else if copyText(entry.finalText) { copied = entry.id }
+        } label: {
+            HStack(spacing: Space.inset) {
+                AppIcon(bundleId: entry.app?.bundleId, size: LayoutSize.appIconSmall)
+                if entry.keptFromPasswordField { Image(systemName: "lock").muted() }
+                Text(entry.recentText).lineLimit(1).truncationMode(.tail)
+                    .foregroundStyle(entry.keptFromPasswordField ? Onset.secondary : Onset.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                HistoryMark(status: entry.status).labelStyle(.iconOnly)
+                Text(entry.time).monospacedDigit().muted().fixedSize().opacity(points ? 0 : 1)
+                    .overlay(alignment: .trailing) {
+                        Image(systemName: entry.keptFromPasswordField ? "chevron.right" : done ? "checkmark" : "square.on.square")
+                            .foregroundStyle(done ? Onset.success : Onset.secondary).opacity(points ? 1 : 0)
+                    }
+            }.font(Type.body).padding(.horizontal, Space.gap).frame(height: Space.setup)
+        }.buttonStyle(.row)
+            .onHover { inside in
+                if inside { hover = entry.id } else if hover == entry.id { hover = nil }
+            }
+            .motion(points, curve: Motion.pointer)
+            .accessibilityLabel(entry.recentAccessibilityLabel(time: entry.date.formatted()))
+            .accessibilityValue(done ? "Copied" : "")
+            .help(entry.recentHelp)
+    }
+
+    private var footer: some View {
         HStack(spacing: Space.small) {
-            VStack(alignment: .leading, spacing: Space.optical) {
-                if case .ready(let update) = store.updateState {
-                    Text("Update ready").font(Type.body.weight(.semibold))
-                    Text(update.version).font(Type.body).muted().oneLine(update.version)
-                } else {
-                    Text(store.updateState.line).font(Type.body).foregroundStyle(Onset.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: Space.small)
-            UpdateActions()
-        }
-        .padding(.horizontal, Space.inset).padding(.vertical, Space.small)
-        .card()
-        .padding(.bottom, Space.small)
-    }
-
-    private var utilities: some View {
-        HStack(spacing: 0) {
-            Button("Settings…", systemImage: "gearshape") { open(.settings) }.keyboardShortcut(",")
+            Button("Open Onset") { open(.history) }.buttonStyle(stopped || updateReady ? .other : .main)
+                .keyboardShortcut(stopped ? nil : KeyboardShortcut(.return, modifiers: []))
+            Button("Settings…") { open(.settings) }.keyboardShortcut(",")
             Spacer()
-            Button(store.paused ? "Resume" : "Pause", systemImage: store.paused ? "play" : "pause") { store.togglePause() }
-                .disabled(!store.paused && (!store.ready || store.microphones.isEmpty || store.activeModel == nil))
-            Button("Quit", systemImage: "power") { NSApp.terminate(nil) }.keyboardShortcut("q")
-        }.buttonStyle(.quiet).padding(.horizontal, -Space.gap).frame(height: MenuLayout.footer)
-            .overlay(alignment: .top) { Rule() }
-    }
-
-    private var chevron: some View { Image(systemName: "chevron.down").font(Type.body).muted().accessibilityHidden(true) }
-
-    private func popoverMenu<Items: View, Label: View>(_ title: String, value: String = "",
-                                                      identifier: String? = nil,
-                                                      @ViewBuilder items: @escaping () -> Items,
-                                                      @ViewBuilder label: () -> Label) -> some View {
-        // A menu builds a picker's rows as toggles, and the app's switch style draws no label.
-        Menu(content: items, label: label).menuStyle(.button).buttonStyle(.bare).menuIndicator(.hidden)
-            .accessibilityRepresentation {
-                if let identifier {
-                    Menu(title, content: items).accessibilityValue(value).accessibilityIdentifier(identifier)
-                } else {
-                    Menu(title, content: items).accessibilityValue(value)
-                }
-            }
-            .toggleStyle(.automatic)
-    }
-
-    private func selector(_ symbol: String, _ name: String) -> some View {
-        HStack(spacing: Space.inset) {
-            Image(systemName: symbol).frame(width: Space.row).muted().accessibilityHidden(true)
-            Text(name).fontWeight(.medium).oneLine(name)
-            Spacer(minLength: 0)
-            if symbol == "mic", case .recording = store.status { MicMeter().fixedSize() }
-            chevron.fixedSize()
-        }.frame(height: Space.group).contentShape(Rectangle())
+            Button("Quit") { NSApp.terminate(nil) }.buttonStyle(.quiet).keyboardShortcut("q")
+        }
     }
 }
 
-struct ModeHighlight: View {
-    let widths: [CGFloat]
-    let index: CGFloat
+/// The built-in modes side by side, and all of them in the menu at the end. A mode of the user's own
+/// shows as the value of that menu.
+struct ModeBar: View {
+    @Environment(Store.self) private var store
+    @Namespace private var highlight
+    let manage: () -> Void
 
     var body: some View {
-        let start = Int(index)
-        let fraction = index - CGFloat(start)
-        let end = min(start + 1, widths.count - 1)
-        let width = widths[start] + (widths[end] - widths[start]) * fraction
-        let x = widths.prefix(start).reduce(0, +) + CGFloat(start) * Space.unit
-        RoundedRectangle(cornerRadius: Radius.segment).fill(Onset.segment)
-            .frame(width: width, height: Space.page)
-            .offset(x: x + (widths[start] + Space.unit) * fraction)
-            .allowsHitTesting(false)
+        let items = store.settings.modes.filter { !$0.custom }
+        if items.contains(where: { $0.id == store.settings.mode }) {
+            HStack(spacing: 0) {
+                ForEach(items) { item in
+                    let active = item.id == store.settings.mode
+                    Button { store.update { $0.mode = item.id } } label: {
+                        Text(item.name).font(Type.control).lineLimit(1).fixedSize()
+                            .foregroundStyle(active ? Onset.text : Onset.secondary)
+                            .padding(.horizontal, Space.inset)
+                            .frame(maxWidth: .infinity, minHeight: LayoutSize.control - 2 * Space.optical)
+                            .background {
+                                if active {
+                                    RoundedRectangle(cornerRadius: Radius.segment).fill(Onset.segment)
+                                        .matchedGeometryEffect(id: "mode", in: highlight)
+                                }
+                            }.contentShape(Rectangle())
+                    }.buttonStyle(.bare).accessibilityAddTraits(active ? .isSelected : [])
+                }
+                all {
+                    UpDown().frame(width: LayoutSize.target, height: LayoutSize.control - 2 * Space.optical).contentShape(Rectangle())
+                }.buttonStyle(.bare)
+            }.padding(Space.optical).groove().motion(store.settings.mode)
+        } else {
+            all {
+                HStack(spacing: Space.small) {
+                    Text(store.currentMode).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
+                    UpDown()
+                }
+            }.buttonStyle(.other).help(store.currentMode)
+        }
+    }
+
+    private func all(@ViewBuilder label: @escaping () -> some View) -> some View {
+        PopoverMenu("All modes", value: store.currentMode, identifier: "mode") {
+            Picker("Mode", selection: store.binding(\.mode)) {
+                ForEach(store.settings.modes) { mode in Text(mode.name).tag(mode.id) }
+            }.pickerStyle(.inline)
+            Divider()
+            Button("Manage modes…", action: manage)
+        } label: { label() }
+    }
+}
+
+private struct UpDown: View {
+    var body: some View { Image(systemName: "chevron.up.chevron.down").imageScale(.small).muted().accessibilityHidden(true) }
+}
+
+private struct PopoverMenu<Items: View, Label: View>: View {
+    let title: String
+    let value: String
+    let identifier: String
+    @ViewBuilder let items: () -> Items
+    @ViewBuilder let label: () -> Label
+
+    init(_ title: String, value: String, identifier: String, @ViewBuilder items: @escaping () -> Items,
+         @ViewBuilder label: @escaping () -> Label) {
+        self.title = title
+        self.value = value
+        self.identifier = identifier
+        self.items = items
+        self.label = label
+    }
+
+    var body: some View {
+        // A menu builds a picker's rows as toggles, and the app's switch style draws no label.
+        Menu(content: items, label: label).menuStyle(.button).menuIndicator(.hidden)
+            .accessibilityRepresentation {
+                Menu(title, content: items).accessibilityValue(value).accessibilityIdentifier(identifier)
+            }
+            .toggleStyle(.automatic)
     }
 }
 
@@ -326,7 +331,7 @@ struct ModeHighlight: View {
     var amount: CGFloat = 1
     var origin = UnitPoint.top
 
-    static func scale(_ amount: CGFloat) -> CGFloat { 0.97 + 0.03 * amount }
+    static func scale(_ amount: CGFloat) -> CGFloat { Motion.pressed + (1 - Motion.pressed) * amount }
 }
 
 private struct MenuSurface<Content: View>: View {

@@ -1,9 +1,4 @@
-import SwiftUI
-
-nonisolated struct TakeSignal: Codable {
-    let id: HistoryId
-    let levels: [Float]
-}
+import AppKit
 
 nonisolated struct CaptureSample: Codable {
     let levels: [Float]
@@ -14,60 +9,47 @@ nonisolated struct CaptureSample: Codable {
     let source: AppContext?
 }
 
-struct Envelope {
-    private var samples: [(time: TimeInterval, value: Float)] = []
-    var levels: [Float] { samples.map(\.value) }
+/// The loudness of the last moments, one level for each bar of the waveform, the newest at the right.
+struct Waveform {
+    static let count = Int(DesignTokens.Bar.waveformCount)
+    static let restCount = Int(DesignTokens.Bar.waveformRestCount)
+    static let wordsCount = Int(DesignTokens.Bar.waveformWordsCount)
 
-    mutating func append(_ value: Float, at time: TimeInterval) {
-        samples.removeAll { time - $0.time > 1.2 }
-        samples.append((time, value))
+    private(set) var levels = [Float](repeating: 0, count: count)
+
+    mutating func append(_ level: Float) {
+        levels.removeFirst()
+        levels.append(level)
     }
 
-    // Resample only captured RMS levels, keeping the bar spacing fixed as the buffer fills.
-    static func draw(_ levels: [Float], in rect: CGRect, context: CGContext, color: CGColor) {
-        guard !levels.isEmpty else { return }
-        let spacing: CGFloat = 5
-        let count = Int(rect.width / spacing)
-        let start = rect.midX - CGFloat(count - 1) * spacing / 2
-        context.saveGState()
-        context.setStrokeColor(color)
-        context.setLineCap(.round)
-        context.setLineWidth(Space.bar)
+    static func width(_ count: Int) -> CGFloat {
+        CGFloat(count - 1) * DesignTokens.Bar.waveformStep + DesignTokens.Bar.waveformStrokeMac
+    }
+
+    /// `at` is the middle of the left end. At `voice` 0 every bar is as short as in silence.
+    static func draw(_ levels: [Float], count: Int, voice: CGFloat, at start: CGPoint, color: NSColor, in context: CGContext) {
+        let (least, most) = (DesignTokens.Bar.waveformMin, DesignTokens.Bar.waveformMax)
+        let stroke = DesignTokens.Bar.waveformStrokeMac
+        let newest = Array(levels.suffix(count))
+        let path = CGMutablePath()
         for index in 0..<count {
-            let position = CGFloat(index) * CGFloat(levels.count - 1) / CGFloat(max(1, count - 1))
-            let left = Int(position)
-            let right = min(left + 1, levels.count - 1)
-            let sample = CGFloat(levels[left]) + (position - CGFloat(left)) * CGFloat(levels[right] - levels[left])
-            let height = max(0.1, min(1, sqrt(max(0, sample) * 3)) * (rect.height - Space.bar) / 2)
-            let x = start + CGFloat(index) * spacing
-            context.move(to: CGPoint(x: x, y: rect.midY - height))
-            context.addLine(to: CGPoint(x: x, y: rect.midY + height))
+            let heard = index - (count - newest.count)
+            // Speech is quiet beside the loudest sound a microphone can take.
+            let level = heard < 0 ? 0 : min(1, sqrt(max(0, CGFloat(newest[heard])) * 3))
+            let height = least + (most - least) * level * voice
+            path.addRoundedRect(in: CGRect(x: start.x + CGFloat(index) * DesignTokens.Bar.waveformStep, y: start.y - height / 2,
+                                           width: stroke, height: height),
+                                cornerWidth: stroke / 2, cornerHeight: stroke / 2)
         }
-        context.strokePath()
-        context.restoreGState()
-    }
-}
-
-struct SignalTrace: View {
-    @Environment(\.self) private var environment
-    let levels: [Float]
-
-    var body: some View {
-        Canvas { canvas, size in
-            let color = Onset.muted.resolve(in: environment).cgColor
-            canvas.withCGContext {
-                Envelope.draw(levels, in: CGRect(origin: .zero, size: size), context: $0, color: color)
-            }
-        }.accessibilityHidden(true)
+        context.setFillColor(color.cgColor)
+        context.addPath(path)
+        context.fillPath()
     }
 }
 
 enum Readout {
     static func clock(_ seconds: Int) -> String {
-        String(format: "%02d:%02d", seconds / 60, seconds % 60)
-    }
-    static func duration(_ milliseconds: UInt32) -> String {
-        milliseconds > 0 ? clock(Int(milliseconds / 1000)) : "—"
+        String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
     static func latency(_ milliseconds: UInt32) -> String {
         "\(milliseconds) ms"

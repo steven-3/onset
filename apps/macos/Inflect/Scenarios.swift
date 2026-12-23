@@ -60,9 +60,6 @@ enum Scenario: String, CaseIterable {
             client.entries[0].timings.releaseToInsertMs = sample.latency
         }
         let store = Store(client)
-        if let entry = store.history.first, let sample, self != .worst {
-            store.signal = TakeSignal(id: entry.id, levels: sample.levels)
-        }
         if downloadingModel, let model = catalog.first(where: { $0.kind == .speech && $0.recommended }) {
             let phase: DownloadPhase = self == .failed
                 ? .failed(message: "There isn’t enough free space on this Mac. Free up 528 MB and try again.") : .downloading
@@ -175,14 +172,14 @@ extension SnapshotRenderer {
             }
             if scenario == .engine {
                 try writePair(to: folder, name: "error") {
-                    ZStack { Onset.desktop; PillExample(state: .error(Scenario.engineError), sample: nil).fixedSize() }
+                    ZStack { Onset.desktop; BarPicture(.error(Scenario.engineError)).floating }
                 }
                 try writePair(to: folder, name: "saved", size: CGSize(width: 560, height: 192)) {
                     ZStack {
                         Onset.desktop
                         VStack(spacing: Space.gap) {
-                            PillExample(state: .saved(.deliveryFailed), sample: nil).fixedSize()
-                            PillExample(state: .saved(.secureField), sample: nil).fixedSize()
+                            BarPicture(.saved(.deliveryFailed)).floating
+                            BarPicture(.saved(.secureField)).floating
                         }
                     }
                 }

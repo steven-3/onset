@@ -30,6 +30,16 @@ enum Ink {
     static let success = color(DesignTokens.Colors.success)
     static let warning = color(DesignTokens.Colors.warning)
     static let danger = color(DesignTokens.Colors.danger)
+    static let barSurface = color(DesignTokens.Colors.barSurface)
+    static let barEdge = color(DesignTokens.Colors.barEdge)
+    static let barText = color(DesignTokens.Colors.barText)
+    static let barMuted = color(DesignTokens.Colors.barMuted)
+    static let barControl = color(DesignTokens.Colors.barControl)
+    static let barControlHover = color(DesignTokens.Colors.barControlHover)
+    static let barRecording = color(DesignTokens.Colors.barRecording)
+    static let barSuccess = color(DesignTokens.Colors.barSuccess)
+    static let barWarning = color(DesignTokens.Colors.barWarning)
+    static let barShadow = color(DesignTokens.Colors.barShadow)
     static let close = color(DesignTokens.Colors.close)
     static let minimize = color(DesignTokens.Colors.minimize)
     static let zoom = color(DesignTokens.Colors.zoom)
@@ -130,6 +140,7 @@ enum LayoutSize {
     static let pageMargin: CGFloat = DesignTokens.Layout.pageMargin
     static let navRow: CGFloat = DesignTokens.Layout.navRow
     static let appIcon: CGFloat = DesignTokens.Layout.appIcon
+    static let appIconSmall: CGFloat = DesignTokens.Layout.appIconSmall
     static let settingRow: CGFloat = DesignTokens.Layout.settingRow
     static let settingRowHelp: CGFloat = DesignTokens.Layout.settingRowHelp
     static let pageWidth: CGFloat = DesignTokens.Layout.pageWidth
@@ -287,23 +298,18 @@ var deliveryBoard: NSPasteboard {
 enum StripLayout {
     static let compact = CGSize(width: DesignTokens.Bar.compactWidth, height: DesignTokens.Bar.compactHeight)
     static let control: CGFloat = DesignTokens.Bar.control
-    static let label: CGFloat = DesignTokens.Bar.labelInset
+    static let stopGlyph: CGFloat = DesignTokens.Bar.stopGlyph
+    static let stopGlyphRadius: CGFloat = DesignTokens.Bar.stopGlyphRadius
+    static let inset: CGFloat = DesignTokens.Bar.inset
+    static let gap: CGFloat = DesignTokens.Bar.gap
+    static let dot: CGFloat = DesignTokens.Bar.dot
+    static let symbol: CGFloat = DesignTokens.Bar.symbol
+    /// The most a mode's name takes.
     static let recoveryWidth: CGFloat = DesignTokens.Bar.recoveryWidth
 }
 
 enum MenuLayout {
-    static let header: CGFloat = 58, shortcut: CGFloat = 56, footer: CGFloat = 50
-    static let blocker: CGFloat = 200, recent: CGFloat = 42
-    static let correction: CGFloat = 196, confirmation: CGFloat = 58
-
-    static func modeWidth(_ mode: Mode) -> CGFloat {
-        switch mode.kind {
-        case .casual: 62
-        case .clean, .raw, .custom: 55
-        case .professional: 97
-        case .prompt: 66
-        }
-    }
+    static let shortcut: CGFloat = 56
 }
 
 enum WorkspaceSize {

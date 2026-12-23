@@ -72,17 +72,6 @@ extension SnapshotRenderer {
     }
 }
 
-struct PillExample: NSViewRepresentable {
-    let state: PillState
-    let sample: CaptureSample?
-
-    func makeNSView(context: Context) -> PillView {
-        PillView(state, words: sample?.rawText ?? "", levels: sample?.levels ?? [])
-    }
-
-    func updateNSView(_ view: PillView, context: Context) {}
-}
-
 struct StripExamples: View {
     let store: Store
     let sample: CaptureSample?
@@ -95,7 +84,7 @@ struct StripExamples: View {
             ("Idle hint", .hint(store.settings.hotkey.display, mode), "After setup or shortcut change."),
             ("Listening", .listening(.hold, mode), "Release to insert. Esc cancels."),
             ("Hands-free", .listening(.handsFree, mode), "Stop inserts. Cancel discards."),
-            ("Processing", .working("Transcribing…"), "Show the current stage."),
+            ("Processing", .working(CoreCopy.statusTranscribing), "Show the current stage."),
             ("Done", .inserted(.app(destination)), "Name the app when available."),
             ("Clipboard", .inserted(.clipboard), "Confirm where the text went."),
             ("Permission", .permission(.microphone), "Link to the blocked permission."),
@@ -115,20 +104,20 @@ struct StripExamples: View {
                     HStack(spacing: 0) {
                         Text(String(format: "%02d", i + 1)).font(Type.body).muted().frame(width: ProofSize.index, alignment: .leading)
                         Text(example.0).font(Type.label.weight(.medium)).frame(width: ProofSize.label, alignment: .leading)
-                        PillExample(state: example.1, sample: sample).fixedSize()
+                        BarPicture(example.1, words: sample?.rawText ?? "").floating
                         Spacer()
                         Text(example.2).foregroundStyle(Onset.secondary).frame(width: ProofSize.note, alignment: .leading)
                     }.frame(height: ProofSize.stripRow)
                 }
             }.padding(.horizontal, Space.group).offset(y: -Space.inset)
         } else {
-            let states = examples.map(\.1) + [.working("Rewriting…"), .working("Inserting…"), .working("Copying…"),
+            let states = examples.map(\.1) + [.working(CoreCopy.statusRewriting), .working(CoreCopy.statusInserting), .working(CoreCopy.statusCopying),
                 .permission(.accessibility), .permission(.inputMonitoring), .error(Scenario.engineError), .inserted(.app(nil))]
             HStack(alignment: .top, spacing: Space.page) {
                 ForEach(0..<2, id: \.self) { column in
                     VStack(spacing: Space.menu) {
                         ForEach(states.indices.filter { $0 % 2 == column }, id: \.self) { index in
-                            PillExample(state: states[index], sample: sample).fixedSize()
+                            BarPicture(states[index], words: sample?.rawText ?? "").floating
                         }
                     }
                 }

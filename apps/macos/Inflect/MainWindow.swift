@@ -63,17 +63,20 @@ private struct Sidebar: View {
         let hint = shortcutHint(shortcut: store.settings.hotkey.display)
         return VStack(alignment: .leading, spacing: Space.unit) {
             HStack(spacing: Space.small) {
-                StatusDot(color: stateColor)
+                StatusDot(color: store.stateColor)
                 if !compact { Text(store.availability).font(Type.control) }
             }
             if !compact { Text(hint).font(Type.body).muted().oneLine(hint) }
         }.help(compact ? "\(store.availability). \(hint)" : "")
             .accessibilityElement(children: .ignore).accessibilityLabel(store.availability).accessibilityValue(hint)
     }
+}
 
-    private var stateColor: Color {
-        if store.paused { return Onset.muted }
-        switch store.status {
+extension Store {
+    /// The colour of the dot beside `availability`.
+    var stateColor: Color {
+        if paused { return Onset.muted }
+        switch status {
         case .ready: return Onset.success
         case .recording: return Onset.recording
         case .needsPermission, .noModel: return Onset.warning

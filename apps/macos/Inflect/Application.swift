@@ -70,10 +70,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     // Only a process that has shown something follows events. A suggested correction shows something.
                     if case .correction = event { _ = (NSApp.delegate as? Application)?.store }
                     client?.observer?(event)
-                case let .menu(frame, signal):
-                    let app = NSApp.delegate as? Application
-                    app?.store.signal = signal
-                    app?.togglePopover(at: frame)
+                case .menu(let frame): (NSApp.delegate as? Application)?.togglePopover(at: frame)
                 case .chooseModel:
                     let app = NSApp.delegate as? Application
                     app?.store.modelKind = .speech

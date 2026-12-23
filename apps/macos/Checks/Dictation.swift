@@ -40,7 +40,7 @@ struct DictationCheck {
         var failure: String?
         var entry: HistoryEntry?
         var levels = Set<Float>()
-        var trace = Envelope()
+        var trace = Waveform()
         var processingStarted: ContinuousClock.Instant?
         var processingEnded: ContinuousClock.Instant?
         var workingGlyph = false
@@ -76,7 +76,7 @@ struct DictationCheck {
             switch event {
             case .audioLevel(let value):
                 levels.insert(value.rms)
-                trace.append(value.rms, at: CACurrentMediaTime())
+                trace.append(value.rms)
             case .error(let message): failure = message
             case .statusChanged(.transcribing), .statusChanged(.polishing), .statusChanged(.delivering):
                 if processingStarted == nil { processingStarted = .now }

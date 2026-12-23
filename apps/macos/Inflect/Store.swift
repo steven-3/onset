@@ -42,7 +42,6 @@ enum Correction: Equatable {
     private(set) var updateState: UpdateState
     private var languageModelOfferDismissed = false
     private static let offerDismissedKey = "DismissedLanguageModelOffer"
-    var signal: TakeSignal?
     func showHint() {
         do { try (engine as? PanelClient)?.connection.perform(.showHint) }
         catch { self.error = error.userMessage }
@@ -164,7 +163,6 @@ enum Correction: Equatable {
         do {
             vocabulary = try engine.vocabulary
             try loadHistory()
-            if !settings.history.enabled || history.first?.id != signal?.id { signal = nil }
             try reloadModels()
         } catch { self.error = error.userMessage }
     }

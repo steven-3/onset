@@ -40,7 +40,7 @@ struct ScreenLayout {
         let area = usable.insetBy(dx: Space.small, dy: 0)
         let width = min(size.width, area.width)
         var frame = CGRect(x: min(area.maxX - width, max(area.minX, round(center - width / 2))),
-                           y: usable.maxY - size.height - (notch == nil ? Space.small : 0),
+                           y: usable.maxY - size.height - Space.small,
                            width: width, height: size.height)
         if let menu, menu.insetBy(dx: -Space.unit, dy: 0).intersects(frame) {
             // A centered popup on a narrow display can leave less than a full

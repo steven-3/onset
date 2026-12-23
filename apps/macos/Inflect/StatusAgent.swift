@@ -336,7 +336,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
 
     @objc private func menu() {
         guard let button = item?.button, let window = button.window else { return }
-        show(.menu(window.convertToScreen(button.convert(button.bounds, to: nil)), pill.signal))
+        show(.menu(window.convertToScreen(button.convert(button.bounds, to: nil))))
     }
 
     private func send(_ message: PanelMessage) {
@@ -540,11 +540,8 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
                     response = try await request.operation.execute(on: engine)
                     if case .updateSettings(let value) = request.operation {
                         sounds.enabled = value.sounds
-                        if !value.history.enabled { pill.forgetSignal() }
                         updater.settingsChanged(value.updates, allowAutoSchedule: shouldRunAutoUpdater)
                     }
-                    if case .clearHistory = request.operation { pill.forgetSignal() }
-                    if case .deleteHistory(let id) = request.operation, pill.signal?.id == id { pill.forgetSignal() }
                 }
                 writer.send(PanelMessage.result(request.id, response))
             } catch {

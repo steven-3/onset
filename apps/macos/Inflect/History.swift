@@ -102,7 +102,7 @@ struct HistoryPage: View {
         .onChange(of: query) { select(.newest) }
         .task(id: copied) {
             guard copied != nil else { return }
-            try? await Task.sleep(for: .seconds(1.5))
+            try? await Task.sleep(for: .milliseconds(DesignTokens.DurationMs.confirmation))
             if !Task.isCancelled { copied = nil }
         }
     }
@@ -133,7 +133,7 @@ struct HistoryPage: View {
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
             let copies = !open && (hover == entry.id || copied == entry.id)
-            Text(entry.date, style: .time).font(Type.body).monospacedDigit().muted().fixedSize()
+            Text(entry.time).font(Type.body).monospacedDigit().muted().fixedSize()
                 .opacity(copies ? 0 : 1)
                 .overlay(alignment: .trailing) {
                     if !open { copyButton(entry).buttonStyle(.icon).revealed(copies) }
@@ -221,7 +221,7 @@ struct HistoryPage: View {
                         }
                     }
                     Menu { actions(entry) } label: { Label("More actions", systemImage: "ellipsis") }
-                        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.icon).fixedSize()
+                        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.icon).fixedSize().revealed(hover == entry.id)
                         .accessibilityLabel("More actions")
                 }
                 if raw { said(entry) }
@@ -235,11 +235,8 @@ struct HistoryPage: View {
                 .accessibilityHidden(entry.keptFromPasswordField)
             if let rewrite = entry.rewrite { Text(rewrite).muted() }
             HStack(spacing: Space.gap) {
-                if let signal = store.signal, signal.id == entry.id, !signal.levels.isEmpty {
-                    SignalTrace(levels: signal.levels).frame(width: LayoutSize.key, height: Space.row)
-                }
                 if entry.audioMs > 0 {
-                    Text(Readout.duration(entry.audioMs)).help("Recording duration")
+                    Text(Readout.clock(Int(entry.audioMs / 1000))).help("Recording duration")
                 }
                 if entry.status == .delivered, let latency = entry.timings.releaseToInsertMs {
                     Text("Delivered in \(Readout.latency(latency))").help("Time from release to delivery")
@@ -279,6 +276,8 @@ struct HistoryMark: View {
 
 extension HistoryEntry {
     var date: Date { Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000) }
+    /// Tabular figures pull the narrow space of the system's format together.
+    var time: String { date.formatted(date: .omitted, time: .shortened).replacingOccurrences(of: "\u{202F}", with: " ") }
     /// A password field was focused at some point of the dictation, wherever its words went.
     /// History shows them only when its row is opened.
     var keptFromPasswordField: Bool { sensitive || status == .notPasted(.secureField) }

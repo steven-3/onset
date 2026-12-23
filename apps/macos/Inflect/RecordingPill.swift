@@ -32,6 +32,21 @@ enum PillState: Equatable {
     var completed: Bool {
         if case .inserted = self { true } else { false }
     }
+
+    /// The whole message, for VoiceOver and the tooltip.
+    var message: String {
+        switch self {
+        case let .hint(key, mode): "\(shortcutHint(shortcut: key)), \(mode)"
+        case let .listening(trigger, mode): (trigger == .handsFree ? "Listening hands-free, " : "Listening, ") + mode
+        case .working(let stage): stage
+        case .inserted(let destination, let style): destination.title(style: style)
+        case .saved(.deliveryFailed): "Not pasted · Saved in History"
+        case .saved(.secureField): "Password field · Saved in History"
+        case .permission(let kind): "\(kind.rawValue) is off"
+        case .noModel: CoreCopy.statusNoSpeechModel
+        case .error(let error): error
+        }
+    }
 }
 
 final class RecordingPill {
@@ -48,8 +63,9 @@ final class RecordingPill {
     }
     private let view: PillView
     private var words = ""
-    private var envelope = Envelope()
-    private(set) var signal: TakeSignal?
+    private var waveform = Waveform()
+    private var started = CACurrentMediaTime()
+    private var clock: String { Readout.clock(Int(CACurrentMediaTime() - started)) }
     private var pending: Task<Void, Never>?
     private var stage: String?
     private var dismissal: Task<Void, Never>?
@@ -61,7 +77,8 @@ final class RecordingPill {
     init(engine: any EngineClient, chooseModel: @escaping () -> Void) {
         self.engine = engine
         self.chooseModel = chooseModel
-        let view = PillView(.listening(.hold, Self.mode(engine)), initial: .seed)
+        let state = PillState.listening(.hold, Self.mode(engine))
+        let view = PillView(state, initial: .opening(.init(state: state)))
         self.view = view
         view.action = { [weak self] action in self?.perform(action) }
         view.wantsLayer = true
@@ -84,8 +101,6 @@ final class RecordingPill {
         guard state == nil else { return }
         show(.inserted(.version(version)), for: .milliseconds(DesignTokens.DurationMs.hint))
     }
-
-    func forgetSignal() { signal = nil }
 
     /// The whole take, on one line. Cutting it to its last characters here would
     /// slide the text under the bar and move every line break as the user speaks.
@@ -118,7 +133,8 @@ final class RecordingPill {
                     if previous == trigger { return }
                 } else {
                     words = ""
-                    envelope = Envelope()
+                    waveform = Waveform()
+                    started = CACurrentMediaTime()
                     delivery = .pending
                 }
                 show(.listening(trigger, Self.mode(engine)))
@@ -137,8 +153,8 @@ final class RecordingPill {
             case .needsPermission(let kind):
                 if delivery == .delivering { delivery = .fallback }
                 if case .error = state, delivery == .fallback { return }
-                if state?.completed != true { show(.permission(kind)) }
-            case .noModel: show(.noModel)
+                if state?.completed != true { trouble(.permission(kind)) }
+            case .noModel: trouble(.noModel)
             }
         case .partialText(let text):
             guard case .listening = state, stage == nil, !text.isEmpty else { return }
@@ -147,13 +163,10 @@ final class RecordingPill {
             panel.ignoresMouseEvents = !view.hasActions
         case .audioLevel(let level):
             guard case .listening = state else { return }
-            let now = CACurrentMediaTime()
-            envelope.append(level.rms, at: now)
-            view.update(envelope.levels)
+            waveform.append(level.rms)
+            view.update(waveform.levels, clock: clock)
         case .dictationFinished(let entry):
             let pasted = engine.settings.paste.pasteAtCursor && delivery != .fallback
-            signal = engine.settings.history.enabled ? TakeSignal(id: entry.id, levels: envelope.levels) : nil
-            envelope = Envelope()
             delivery = .pending
             let style = entry.style.flatMap { $0.appChanged ? nil : $0.style }
             show(.inserted(pasted ? .app(entry.destinationName) : .clipboard, style: style), for: .milliseconds(DesignTokens.DurationMs.confirmation))
@@ -161,13 +174,15 @@ final class RecordingPill {
             // A save can arrive during a later take. Only update a pending delivery failure.
             guard case .notPasted(let reason) = entry.status, delivery == .fallback else { return }
             delivery = .pending
-            show(.saved(reason))
+            trouble(.saved(reason))
         case .error(let message):
             if delivery == .delivering { delivery = .fallback }
-            show(.error(message))
+            trouble(.error(message))
         default: break
         }
     }
+
+    private func trouble(_ value: PillState) { show(value, for: .milliseconds(DesignTokens.DurationMs.notice)) }
 
     private func show(_ value: PillState, for duration: Duration? = nil) {
         pending?.cancel()
@@ -180,7 +195,7 @@ final class RecordingPill {
         case .working: break
         default: words = ""; stage = nil
         }
-        view.show(value, words: words, levels: envelope.levels, appearing: !panel.isVisible)
+        view.show(value, words: words, levels: waveform.levels, clock: clock, appearing: !panel.isVisible)
         panel.ignoresMouseEvents = !view.hasActions
         panel.show(view, size: view.intrinsicContentSize)
         if wasComplete != value.completed { onCompletionChange?() }
@@ -199,7 +214,6 @@ final class RecordingPill {
         let wasComplete = state?.completed == true
         state = nil
         delivery = .pending
-        envelope = Envelope()
         words = ""
         stage = nil
         panel.ignoresMouseEvents = true
