@@ -118,14 +118,14 @@ windows = { status = "partial", note = "CPU only, needs AVX2", checked = "Wine s
 [[features]]
 id = "rewrite-modes"
 group = "dictation"
-title = "Rewrite modes with the built-in language model"
-mac = { status = "done", note = "never downloaded by itself. While none is installed and the selected mode or an app style that is on wants it, History and the menu offer it in one line with its size, progress, cancel and retry, which can be dismissed for good. Providers says what the model does, that it is not installed and what happens meanwhile. Modes marks the modes that need it", checked = "Benchmarks (`scripts/hillclimb`). Behavior check (`apps/macos/Checks/Behavior.swift`): the offer, both pages and the mode editor without a model, during a download and with one, against a faked engine. Pictures of both states. The download itself from these places: unchecked" }
-windows = { status = "partial", note = "the helper loads and answers under Wine. Not run through the app", checked = "Wine step 5" }
+title = "Rewrite modes with the built-in language model. A Prompt rewrite that is wrong in one sentence still gives its other sentences"
+mac = { status = "done", note = "never downloaded by itself. While none is installed and the selected mode or an app style that is on wants it, History and the menu offer it in one line with its size, progress, cancel and retry, which can be dismissed for good. Providers says what the model does, that it is not installed and what happens meanwhile. Modes marks the modes that need it", checked = "Benchmarks (`scripts/hillclimb`), Prompt rewrite tests (`prompt_cleanup_tests.rs`, `engine_runtime.rs`) and the style sets through the real model. Behavior check (`apps/macos/Checks/Behavior.swift`): the offer, both pages and the mode editor without a model, during a download and with one, against a faked engine. Pictures of both states. The download itself from these places: unchecked" }
+windows = { status = "partial", note = "the helper loads and answers under Wine. Not run through the app. The part-used Prompt rewrite is shared code, not run on Windows", checked = "Wine step 5" }
 
 [[features]]
 id = "mode-clean"
 group = "dictation"
-title = "Clean mode (filler, stutter and false-start removal)"
+title = "Clean mode (filler, stutter and false-start removal). Filler \"like\" goes, and an \"um\" the speaker talks about stays"
 modes = ["clean"]
 mac = { status = "done", note = "default mode, rules only, shown in menu bar and Modes", checked = "Text rules tests (`inflect-text`), Behavior check (`apps/macos/Checks/Behavior.swift`), live dictation check" }
 windows = { status = "partial", note = "the shared text code and engine, the default mode, chosen in the tray's Mode submenu. No dictation in Clean has run through the Windows app", checked = "Text rules and engine tests as Windows programs under Wine (step 7), the false-start pass with a fake local model included. Step 1 to 6 dictations use Raw and Professional" }
@@ -137,6 +137,13 @@ title = "Raw mode (unlisted verbatim transcript)"
 modes = ["raw"]
 mac = { status = "done", note = "unlisted since Casual replaced it; selectable via `inflect config set mode raw` and `--mode raw`", checked = "CLI tests (`crates/inflect-cli/tests/cli_e2e.rs`) and engine tests" }
 windows = { status = "done", note = "under Wine. Unlisted: `inflect config set mode raw` with the app closed", checked = "Wine step 2 saves it, step 6c dictates in it twice with the real speech model and compares the exact text" }
+
+[[features]]
+id = "prompt-without-model"
+group = "dictation"
+title = "Prompt mode without a language model: word rules cut greetings, thanks, openers (\"okay so\", \"oh yeah\") and empty softeners (\"honestly\", \"kind of\"). A dictation that corrects itself keeps the Clean text"
+mac = { status = "done", note = "shared rules", checked = "Rules tests (`prompt_cleanup_tests.rs`) and the style sets `prompt`, `review/prompt` and `rambling` with no model" }
+windows = { status = "partial", note = "the same shared rules. No dictation in Prompt has run through the Windows app", checked = "Not run on Windows or under Wine" }
 
 [[features]]
 id = "app-styles"

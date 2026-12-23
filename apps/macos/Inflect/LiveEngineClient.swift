@@ -93,7 +93,7 @@ final class LiveEngineClient: EngineClient {
     func deleteMode(_ id: ModeId) throws { try handle.deleteMode(id: id.value) }
     func polish(_ text: String, mode: ModeId) async throws -> PreviewResult {
         let run = try await run { try $0.polishText(text: text, modeId: mode.value) }
-        return PreviewResult(text: run.finalText, fallback: run.fallbackReason)
+        return PreviewResult(text: run.finalText, fallback: run.usedLlm ? nil : run.fallbackReason)
     }
     var vocabulary: [VocabEntry] { get throws { try handle.listVocab().map(VocabEntry.init) } }
     func createWord(_ entry: VocabEntry) throws { _ = try handle.createVocab(entry: entry.record) }

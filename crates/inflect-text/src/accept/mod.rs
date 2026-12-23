@@ -3,8 +3,12 @@ use crate::smart::Formatting;
 use inflect_core::ModeKind;
 
 mod prompt;
+mod salvage;
+mod tidy;
 
 use prompt::check_prompt_output;
+pub use salvage::{ModelRewrite, rewrite_from_model};
+pub(crate) use tidy::cut_spoken_fluff;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RejectReason {
@@ -52,6 +56,28 @@ impl RejectReason {
             Self::ChangedCertainty => "changed_certainty",
             Self::ChangedActor => "changed_actor",
             Self::SelfCorrection => "self_correction",
+        }
+    }
+
+    /// The same name for a rewrite that was used in part, so a log tells the two apart.
+    pub const fn as_str_for_part(self) -> &'static str {
+        match self {
+            Self::Empty => "partly_empty",
+            Self::PreambleOrMeta => "partly_preamble_or_meta",
+            Self::AnsweredInput => "partly_answered_input",
+            Self::LengthDrift => "partly_length_drift",
+            Self::ChangedNumbers => "partly_changed_numbers",
+            Self::ChangedNegation => "partly_changed_negation",
+            Self::ChangedLiteral => "partly_changed_literal",
+            Self::LostLayout => "partly_lost_layout",
+            Self::ChangedListItem => "partly_changed_list_item",
+            Self::DroppedName => "partly_dropped_name",
+            Self::DroppedContent => "partly_dropped_content",
+            Self::AddedContent => "partly_added_content",
+            Self::AddedMarkup => "partly_added_markup",
+            Self::ChangedCertainty => "partly_changed_certainty",
+            Self::ChangedActor => "partly_changed_actor",
+            Self::SelfCorrection => "partly_self_correction",
         }
     }
 }

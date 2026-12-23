@@ -14,10 +14,9 @@ use inflect_core::{
     SessionState, SttEngine, SttOptions, SttStream, Timings, Transcript, VocabEntry, VocabId, copy,
 };
 use inflect_text::{
-    AcceptanceDecision, Formatting, VocabMatchResult, VocabMatcher,
-    accept_clean_false_start_output, build_clean_false_start_prompt, build_mode_prompt,
-    check_model_output, has_false_start_candidate, polish_with_matcher_with_hits,
-    prepare_for_model,
+    Formatting, ModelRewrite, VocabMatchResult, VocabMatcher, accept_clean_false_start_output,
+    build_clean_false_start_prompt, build_mode_prompt, has_false_start_candidate,
+    polish_with_matcher_with_hits, prepare_for_model, rewrite_from_model,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -1011,15 +1010,21 @@ impl EngineActor {
             });
             return;
         }
+        let mut partly = None;
         let decision = match result {
-            Ok(resp) => match check_model_output(
+            Ok(resp) => match rewrite_from_model(
                 &pending.pre_vocab_text,
                 &resp.text,
+                &pending.rules_text,
                 &pending.mode.kind,
                 self.prompt_formatting(),
             ) {
-                AcceptanceDecision::Accept(accepted) => Ok(accepted),
-                AcceptanceDecision::Reject(reason) => {
+                ModelRewrite::Whole(accepted) => Ok(accepted),
+                ModelRewrite::Part { text, reason } => {
+                    partly = Some(reason.as_str_for_part());
+                    Ok(text)
+                }
+                ModelRewrite::Refused(reason) => {
                     Err(RewriteOutcome::Refused(reason.as_str().to_owned()))
                 }
             },
@@ -1030,6 +1035,7 @@ impl EngineActor {
             Err(_) => Err(RewriteOutcome::ModelError),
         };
         let outcome = match &decision {
+            Ok(_) if partly.is_some() => RewriteOutcome::PartlyUsed,
             Ok(_) => RewriteOutcome::Used,
             Err(outcome) => outcome.clone(),
         };
@@ -1042,6 +1048,9 @@ impl EngineActor {
         } else {
             None
         };
+        if let Some(reason) = partly {
+            self.log_fell_back(session, &pending.mode, reason);
+        }
         let (chosen_text, hit_ids) = match decision {
             Ok(accepted) => {
                 let post_vocab = self.vocab_matcher.apply_with_hits(&accepted);
@@ -1071,13 +1080,7 @@ impl EngineActor {
         outcome: RewriteOutcome,
     ) {
         if let Some(reason) = outcome.fell_back() {
-            self.log
-                .emit(LogEvent::RewriteFellBack(Box::new(FallbackLogPayload {
-                    at_ms: epoch_ms(),
-                    session: session.0,
-                    mode: mode.id.to_string(),
-                    reason: reason.to_owned(),
-                })));
+            self.log_fell_back(session, mode, reason);
         }
         let service = outcome != RewriteOutcome::NoModel
             && matches!(&mode.polish, PolishBackend::Llm(id) if self.settings.providers.iter()
@@ -1085,6 +1088,16 @@ impl EngineActor {
         if let Some(meta) = self.active_meta.as_mut().filter(|m| m.session == session) {
             meta.rewrite = Some(Rewrite { outcome, service });
         }
+    }
+
+    fn log_fell_back(&mut self, session: SessionId, mode: &Mode, reason: &str) {
+        self.log
+            .emit(LogEvent::RewriteFellBack(Box::new(FallbackLogPayload {
+                at_ms: epoch_ms(),
+                session: session.0,
+                mode: mode.id.to_string(),
+                reason: reason.to_owned(),
+            })));
     }
 
     pub(super) fn spawn_transcribe_file(
@@ -1557,21 +1570,23 @@ fn run_polish_pipeline(
                 let _ = handle.join();
             }
             model_text = Some(resp.text.clone());
-            match check_model_output(
+            let rejected = |reason| format!("model output rejected ({reason:?})");
+            let used = match rewrite_from_model(
                 &pre_vocab.text,
                 &resp.text,
+                &rules.text,
                 &mode.kind,
                 formatting_for(smart_formatting, None),
             ) {
-                AcceptanceDecision::Accept(accepted) => {
-                    let post_vocab = matcher.apply_with_hits(&accepted);
-                    let merged = merge_vocab_hits(&pre_vocab.matched_ids, &post_vocab.matched_ids);
-                    Ok((post_vocab.text, merged))
-                }
-                AcceptanceDecision::Reject(reason) => {
-                    Err(format!("model output rejected ({reason:?})"))
-                }
-            }
+                ModelRewrite::Whole(accepted) => Ok((accepted, None)),
+                ModelRewrite::Part { text, reason } => Ok((text, Some(rejected(reason)))),
+                ModelRewrite::Refused(reason) => Err(rejected(reason)),
+            };
+            used.map(|(accepted, partly)| {
+                let post_vocab = matcher.apply_with_hits(&accepted);
+                let merged = merge_vocab_hits(&pre_vocab.matched_ids, &post_vocab.matched_ids);
+                (post_vocab.text, merged, partly)
+            })
         }
         Ok(Err(err)) => {
             if let Ok(handle) = worker_handle {
@@ -1584,13 +1599,13 @@ fn run_polish_pipeline(
     let llm_ms = elapsed_ms(llm_start);
 
     match outcome {
-        Ok((final_text, hit_ids)) => Ok((
+        Ok((final_text, hit_ids, partly)) => Ok((
             PolishRun {
                 raw_text: transcript.text.clone(),
                 final_text,
                 mode_id: mode.id.clone(),
                 used_llm: true,
-                fallback_reason: None,
+                fallback_reason: partly,
                 model_text,
                 rules_ms,
                 llm_ms: Some(llm_ms),

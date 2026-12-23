@@ -348,14 +348,159 @@ fn is_common_contraction(lower: &str) -> bool {
 
 fn remove_hesitations(tokens: &mut [Token<'_>], arena: &str) {
     let len = tokens.len();
+    // Read on the first hesitation only: most dictations have none.
+    let mut talk = None;
     for i in 0..len {
-        if tokens[i].protected || tokens[i].removed {
+        if tokens[i].protected
+            || tokens[i].removed
+            || !is_hesitation_word(tokens[i].lower_str(arena))
+        {
             continue;
         }
-        if is_hesitation(tokens, i, arena) {
-            mark_removed(tokens, i, i + 1);
+        let talk = *talk.get_or_insert_with(|| talk_about_words(tokens, arena));
+        match named_by_the_talk(tokens, i, talk, arena) {
+            Some(true) => {
+                if let Some(p) = prev_active(tokens, i) {
+                    tokens[p].strip_trailing_comma();
+                }
+            }
+            Some(false) => {}
+            None if is_hesitation(tokens, i, arena) => mark_removed(tokens, i, i + 1),
+            None => {}
         }
     }
+}
+
+/// How sure it is that a dictation talks about words themselves ("the word like", "fillers").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum TalkAboutWords {
+    No,
+    /// "Say" or "word" with nothing named after it.
+    Maybe,
+    Yes,
+}
+
+fn talk_about_words(tokens: &[Token<'_>], arena: &str) -> TalkAboutWords {
+    let mut talk = TalkAboutWords::No;
+    for (i, tok) in tokens.iter().enumerate() {
+        let word = tok.lower_str(arena);
+        if matches!(word, "filler" | "fillers" | "hesitation" | "hesitations") {
+            return TalkAboutWords::Yes;
+        }
+        if !matches!(word, "word" | "words" | "say" | "saying" | "says" | "said") {
+            continue;
+        }
+        let names_one = !tok.ends_sentence()
+            && tokens.get(i + 1).is_some_and(|next| {
+                let next = next.lower_str(arena);
+                // "He said um we should go" hesitates, so "said" needs "like" after it.
+                next == "like" && !tok.ends_comma()
+                    || is_hesitation_word(next) && !tok.ends_comma() && word != "said"
+            });
+        if names_one {
+            return TalkAboutWords::Yes;
+        }
+        if word != "said" {
+            talk = TalkAboutWords::Maybe;
+        }
+    }
+    talk
+}
+
+/// A hesitation sound the dictation names although no mention word stands right before it: in a
+/// row of named words ("fillers like, um, and uh", "it catches uh"), or as the end of a sentence
+/// that points back at one ("the same idea as, um."). `Some(true)` when the comma before it is
+/// the recognizer's and goes.
+fn named_by_the_talk(
+    tokens: &[Token<'_>],
+    idx: usize,
+    talk: TalkAboutWords,
+    arena: &str,
+) -> Option<bool> {
+    let p = prev_active(tokens, idx)?;
+    if tokens[p].ends_sentence() || tokens[idx].has_newline_before() {
+        return None;
+    }
+    let prev = tokens[p].lower_str(arena);
+    if matches!(prev, "and" | "or")
+        && prev_active(tokens, p).is_some_and(|like| is_mentioned_like(tokens, like, arena))
+    {
+        return Some(false);
+    }
+    if talk == TalkAboutWords::No {
+        return None;
+    }
+    let next = next_active(tokens, idx)
+        .filter(|&n| !tokens[idx].ends_sentence() && !tokens[n].has_newline_before());
+    if let Some(n) = next {
+        if talk != TalkAboutWords::Yes {
+            return None;
+        }
+        if !tokens[p].ends_comma() {
+            return CATCHING_VERBS.contains(&prev).then_some(false);
+        }
+        let joins_another = matches!(tokens[n].lower_str(arena), "and" | "or")
+            && next_active(tokens, n)
+                .is_some_and(|after| is_hesitation_word(tokens[after].lower_str(arena)));
+        return (joins_another && is_mentioned_like(tokens, p, arena)).then_some(true);
+    }
+    let points_back = (0..idx)
+        .rev()
+        .take_while(|&k| !tokens[k].ends_sentence())
+        .any(|k| matches!(tokens[k].lower_str(arena), "same" | "also" | "too"));
+    let left_open = LEADS_TO_A_WORD.contains(&prev);
+    let named = match talk {
+        TalkAboutWords::Yes => points_back || left_open || CATCHING_VERBS.contains(&prev),
+        _ => points_back && left_open,
+    };
+    named.then_some(true)
+}
+
+/// `word` names a word or says one ("the word", "say"), so the one after it is what it names.
+pub(crate) fn is_mention_word(word: &str) -> bool {
+    MENTION_NOUNS.contains(&word) || MENTION_VERBS.contains(&word)
+}
+
+/// `wrote`, an edit of `said`, leaves out a word the dictation talks about: a hesitation sound
+/// the rules keep because the speaker names it, or the filler of "the word like" and "don't say
+/// you know", which an edit may cut anywhere else.
+pub(crate) fn drops_a_named_word(said: &str, wrote: &str) -> bool {
+    let lower = |text: &str| -> Vec<String> {
+        let (tokens, arena) = tokenize(text);
+        tokens
+            .iter()
+            .map(|tok| tok.lower_str(&arena).to_owned())
+            .collect()
+    };
+    let names_one = |pair: &&[String]| {
+        matches!(
+            pair[0].as_str(),
+            "word" | "words" | "phrase" | "fillers" | "say" | "says" | "saying"
+        ) && FILLER_STARTS.contains(&pair[1].as_str())
+    };
+    let hesitations = |words: &[String]| words.iter().filter(|w| is_hesitation_word(w)).count();
+    let (spoken, edited) = (lower(said), lower(wrote));
+    let hesitates = hesitations(&spoken) > 0;
+    let named = || remove_fillers(said).map_or(0, |kept| hesitations(&lower(&kept)));
+    spoken
+        .windows(2)
+        .filter(names_one)
+        .any(|pair| !edited.windows(2).any(|kept| kept == pair))
+        || (hesitates && hesitations(&edited) < named())
+}
+
+/// "Like" as the word itself: "the word like", "say like", "remove like".
+fn is_mentioned_like(tokens: &[Token<'_>], idx: usize, arena: &str) -> bool {
+    if tokens[idx].lower_str(arena) != "like" {
+        return false;
+    }
+    let Some(p) = prev_active(tokens, idx).filter(|&p| !tokens[p].ends_sentence()) else {
+        return false;
+    };
+    let prev = tokens[p].lower_str(arena);
+    prev == "word"
+        || (!tokens[p].ends_comma()
+            && (MENTION_NOUNS.contains(&prev) || MENTION_VERBS.contains(&prev)))
 }
 
 fn is_hesitation(tokens: &[Token<'_>], idx: usize, arena: &str) -> bool {
@@ -383,7 +528,7 @@ fn is_hesitation(tokens: &[Token<'_>], idx: usize, arena: &str) -> bool {
     }
 }
 
-fn is_hesitation_word(lower: &str) -> bool {
+pub(crate) fn is_hesitation_word(lower: &str) -> bool {
     matches!(
         lower,
         "um" | "umm"
@@ -661,7 +806,8 @@ fn is_filler_like(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
     let Some(n) = next else {
         return false;
     };
-    if tok.ends_sentence() || tokens[n].has_newline_before() {
+    if tok.ends_sentence() || tokens[n].has_newline_before() || is_mentioned_like(tokens, i, arena)
+    {
         return false;
     }
 
@@ -674,46 +820,161 @@ fn is_filler_like(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
         return true;
     }
 
-    if let Some(p) = prev
-        && !tokens[p].ends_sentence()
+    let Some(p) = prev.filter(|&p| !tokens[p].ends_sentence()) else {
+        return false;
+    };
+    let p_word = tokens[p].lower_str(arena);
+    let n_word = tokens[n].lower_str(arena);
+    let after_next = next_active(tokens, n)
+        .filter(|&a| {
+            !tokens[n].ends_sentence() && !tokens[n].ends_comma() && !tokens[a].has_newline_before()
+        })
+        .map(|a| tokens[a].lower_str(arena));
+
+    // "So like I said" and "and like we did last time" compare: "like" means "as".
+    let as_someone_did = after_next.is_some_and(|word| REPORTED_AFTER_LIKE.contains(&word));
+    if matches!(p_word, "so" | "well" | "and" | "but" | "or")
+        && (CLAUSE_STARTERS.contains(&n_word) || IMPERATIVE_STARTERS.contains(&n_word))
     {
-        let p_word = tokens[p].lower_str(arena);
-        let n_word = tokens[n].lower_str(arena);
-
-        if matches!(p_word, "so" | "well" | "and" | "but" | "or")
-            && (CLAUSE_STARTERS.contains(&n_word) || IMPERATIVE_STARTERS.contains(&n_word))
-        {
-            return true;
-        }
-
-        if matches!(
-            p_word,
-            "should"
-                | "can"
-                | "could"
-                | "will"
-                | "won't"
-                | "can't"
-                | "must"
-                | "was"
-                | "were"
-                | "is"
-                | "it's"
-                | "that's"
-                | "just"
-        ) && INTENSIFIERS.contains(&n_word)
-        {
-            return true;
-        }
-
-        if matches!(p_word, "should" | "can" | "will" | "must")
-            && !LIKE_OBJECT_FOLLOWERS.contains(&n_word)
-        {
-            return true;
-        }
+        // "But like this page, it scrolls" compares; "but like this is broken" does not.
+        let points = matches!(n_word, "this" | "that") && !after_next.is_some_and(is_finite_verb);
+        return !as_someone_did && !points;
     }
 
-    false
+    // "We just like really simple tools" holds the verb.
+    let just_like_it = p_word == "just"
+        && prev_active(tokens, p).is_some_and(|s| SUBJECTS.contains(&tokens[s].lower_str(arena)));
+    if INTENSIFIERS.contains(&n_word)
+        && LIKE_BEFORE_DEGREE.contains(&p_word)
+        && !just_like_it
+        && !(n_word == "so" && matches!(after_next, Some("many" | "much" | "what")))
+        && !(n_word == "way" && matches!(after_next, Some("back" | "the" | "they" | "we" | "you")))
+    {
+        return true;
+    }
+
+    // "Can like posts", "will like seeing it" and "can like photo albums" hold the verb: a verb
+    // of its own must follow. Nobody "must like" a thing, so there only a plural speaks for it.
+    match p_word {
+        "can" | "will" => {
+            is_like_no_grammar_allows(tokens, p, n, after_next, arena)
+                || (!n_word.ends_with("ing")
+                    && !LIKE_OBJECT_FOLLOWERS.contains(&n_word)
+                    && after_next.is_some_and(|word| LIKE_OBJECT_FOLLOWERS.contains(&word)))
+        }
+        "should" | "must" => {
+            !LIKE_OBJECT_FOLLOWERS.contains(&n_word)
+                && !n_word.ends_with("ing")
+                && (!n_word.ends_with('s') || n_word.ends_with("ss"))
+        }
+        _ => is_like_no_grammar_allows(tokens, p, n, after_next, arena),
+    }
+}
+
+/// "Like" between two words that neither the verb, a comparison nor an example can join:
+/// "gonna like have", "as like the", "that's like could be", "takes like forever". Each shape names
+/// the word before and the word after, so a "like" it does not know stays.
+fn is_like_no_grammar_allows(
+    tokens: &[Token<'_>],
+    p: usize,
+    n: usize,
+    after_next: Option<&str>,
+    arena: &str,
+) -> bool {
+    let prev = tokens[p].lower_str(arena);
+    let next = tokens[n].lower_str(arena);
+    if tokens[n].starts_uppercase() && !is_pronoun_i(next) {
+        return false;
+    }
+    let before_prev = prev_active(tokens, p)
+        .filter(|&b| !tokens[b].ends_sentence() && !tokens[b].ends_comma())
+        .map(|b| tokens[b].lower_str(arena));
+    let opens_a_clause = matches!(
+        before_prev,
+        None | Some("and" | "but" | "so" | "because" | "then")
+    );
+    let after_a_subject = after_next.is_some_and(|word| SUBJECTS.contains(&word));
+    match prev {
+        "gonna" | "wanna" | "gotta" | "to" | "just" | "could" | "might" | "may" | "can"
+        | "will" => {
+            // "Gonna like basically have it run": the verb may follow a word of manner.
+            if INTENSIFIERS.contains(&next) || matches!(next, "just" | "maybe" | "honestly") {
+                next_active(tokens, n).is_some_and(|verb| {
+                    let object = next_active(tokens, verb).map(|o| tokens[o].lower_str(arena));
+                    after_next.is_some() && opens_with_a_verb(tokens[verb].lower_str(arena), object)
+                })
+            } else {
+                opens_with_a_verb(next, after_next)
+            }
+        }
+        "as" => LIKE_AFTER_AS.contains(&next),
+        "that's" | "it's" | "that" | "which" if MODALS.contains(&next) => !after_a_subject,
+        "it" | "he" | "she" | "they" | "we" | "i" | "you" | "this"
+            if opens_a_clause && MODALS.contains(&next) =>
+        {
+            !after_a_subject
+        }
+        "it" | "he" | "she" | "this" => {
+            opens_a_clause
+                && matches!(
+                    next,
+                    "just" | "never" | "always" | "keeps" | "gets" | "takes" | "says" | "goes"
+                )
+        }
+        "takes" | "take" | "took" | "taking" => matches!(next, "forever" | "ages"),
+        "there's" => matches!(next, "a" | "an" | "some" | "no"),
+        "there" => {
+            matches!(before_prev, Some("is" | "was" | "are" | "were"))
+                && matches!(next, "a" | "an" | "some" | "any")
+        }
+        "with" | "of" | "has" | "have" | "had" | "need" | "needs" | "got" | "getting" => {
+            matches!(next, "a" | "an")
+        }
+        "because" | "then" | "if" | "when" | "until" | "since" => {
+            SUBJECTS.contains(&next)
+                && !after_next.is_some_and(|word| {
+                    REPORTED_AFTER_LIKE.contains(&word) || matches!(word, "was" | "were")
+                })
+        }
+        "i'm" | "we're" | "they're" | "you're" => {
+            matches!(next, "trying" | "gonna" | "still" | "already" | "almost")
+        }
+        _ => false,
+    }
+}
+
+fn is_finite_verb(word: &str) -> bool {
+    MODALS.contains(&word)
+        || matches!(
+            word,
+            "is" | "isn't" | "was" | "wasn't" | "has" | "needs" | "works" | "looks" | "breaks"
+        )
+}
+
+/// `word` is a verb in its plain form. One that is also a noun or an adjective ("push",
+/// "open") counts when its object follows ("push the", not "push notifications").
+pub(crate) fn opens_with_a_verb(word: &str, after: Option<&str>) -> bool {
+    PLAIN_VERBS.contains(&word)
+        || ((IMPERATIVE_STARTERS.contains(&word) || AMBIGUOUS_VERBS.contains(&word))
+            && after.is_some_and(|word| {
+                LIKE_OBJECT_FOLLOWERS.contains(&word)
+                    || matches!(
+                        word,
+                        "all"
+                            | "both"
+                            | "every"
+                            | "everything"
+                            | "up"
+                            | "out"
+                            | "through"
+                            | "back"
+                            | "rid"
+                            | "stuck"
+                            | "started"
+                            | "into"
+                            | "on"
+                    )
+            }))
 }
 
 fn remove_stutters_and_repeats(tokens: &mut [Token<'_>], arena: &str) {
@@ -1646,6 +1907,128 @@ const INTENSIFIERS: &[&str] = &[
 const LIKE_OBJECT_FOLLOWERS: &[&str] = &[
     "a", "an", "her", "him", "his", "it", "me", "my", "our", "that", "the", "their", "them",
     "these", "this", "those", "to", "us", "your",
+];
+
+/// Words before "like" and a word of degree ("is like really slow"). "Looks" and "feels" are left
+/// out: "it looks like really old code" compares.
+const LIKE_BEFORE_DEGREE: &[&str] = &[
+    "should", "can", "could", "will", "won't", "can't", "must", "was", "were", "is", "it's",
+    "that's", "just", "are", "i'm", "we're", "they're", "you're", "he's", "she's", "be", "been",
+    "being", "gets", "getting", "take", "takes", "took", "taking",
+];
+
+/// A verb of saying or doing right after "like" and its subject: "like I said".
+const REPORTED_AFTER_LIKE: &[&str] = &[
+    "agreed",
+    "asked",
+    "described",
+    "did",
+    "discussed",
+    "do",
+    "does",
+    "had",
+    "mentioned",
+    "planned",
+    "said",
+    "say",
+    "says",
+    "showed",
+    "suggested",
+    "told",
+    "wrote",
+];
+
+const LIKE_AFTER_AS: &[&str] = &[
+    "a", "an", "her", "his", "how", "my", "one", "our", "some", "the", "their", "this", "what",
+    "when", "where", "who", "why", "your",
+];
+
+const MODALS: &[&str] = &[
+    "can",
+    "can't",
+    "could",
+    "couldn't",
+    "didn't",
+    "doesn't",
+    "don't",
+    "might",
+    "must",
+    "should",
+    "shouldn't",
+    "will",
+    "won't",
+    "would",
+    "wouldn't",
+];
+
+const SUBJECTS: &[&str] = &[
+    "he", "he's", "i", "i'd", "i'll", "i'm", "i've", "it", "it's", "she", "she's", "there's",
+    "they", "they're", "we", "we'd", "we'll", "we're", "we've", "you", "you'd", "you'll", "you're",
+    "you've",
+];
+
+/// Verbs in their plain form that are not also a noun or an adjective a sentence could "like".
+const PLAIN_VERBS: &[&str] = &[
+    "be",
+    "become",
+    "bring",
+    "figure",
+    "find",
+    "give",
+    "have",
+    "keep",
+    "know",
+    "let",
+    "make",
+    "see",
+    "take",
+    "tell",
+    "think",
+    "try",
+    "understand",
+    "want",
+];
+
+const AMBIGUOUS_VERBS: &[&str] = &[
+    "call", "change", "clean", "copy", "do", "drop", "get", "hide", "leave", "load", "look", "put",
+    "read", "rename", "rewrite", "save", "set", "split", "switch", "turn", "wrap",
+];
+
+/// How the fillers an edit may cut begin: "basically", "you know", "kind of".
+const FILLER_STARTS: &[&str] = &[
+    "actually",
+    "basically",
+    "honestly",
+    "kind",
+    "like",
+    "literally",
+    "maybe",
+    "okay",
+    "please",
+    "probably",
+    "sort",
+    "yeah",
+    "you",
+];
+
+/// Verbs whose object is a named word once the dictation talks about words: "it catches uh".
+const CATCHING_VERBS: &[&str] = &[
+    "catches", "cuts", "drops", "ignore", "ignores", "keeps", "miss", "misses", "removes",
+];
+
+/// Words that leave a sentence open for the word it names: "the same idea as um".
+const LEADS_TO_A_WORD: &[&str] = &[
+    "about",
+    "and",
+    "as",
+    "for",
+    "including",
+    "is",
+    "like",
+    "or",
+    "than",
+    "to",
+    "with",
 ];
 
 const KEEP_DOUBLES: &[&str] = &[
