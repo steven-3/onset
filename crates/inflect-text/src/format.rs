@@ -24,7 +24,8 @@ pub(crate) fn format_for(
 
     match kind {
         ModeKind::Raw => unreachable!(),
-        // A Prompt rewrite that is not used falls back to the Clean text.
+        // A Prompt rewrite that is not used falls back to the Clean text, less its spoken fluff
+        // (`cut_spoken_fluff`).
         ModeKind::Clean | ModeKind::Prompt => Ok(format_clean(text)),
         ModeKind::Casual => Ok(crate::casual::write(&format_clean(text), vocabulary)),
         ModeKind::Professional | ModeKind::Custom { .. } => {

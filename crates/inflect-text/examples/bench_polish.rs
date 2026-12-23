@@ -1,7 +1,7 @@
 use inflect_core::{Mode, VocabEntry, VocabId, VocabSource};
 use inflect_text::{
-    Formatting, VocabMatcher, apply_formatting, polish_with_matcher, polish_with_rules,
-    remove_fillers,
+    Formatting, ModelRewrite, VocabMatcher, apply_formatting, polish_with_matcher,
+    polish_with_rules, remove_fillers, rewrite_from_model,
 };
 use std::hint::black_box;
 use std::time::Instant;
@@ -83,6 +83,47 @@ fn main() {
         )
         .unwrap();
         black_box(out.len())
+    });
+
+    // The Prompt rules cut openers and check every cut, so they read a rambling dictation.
+    let rambling = "Okay so the import page is, um, really slow. We're gonna like basically \
+        leave it open. Honestly, the log looks kind of empty. Can you check why the worker reads \
+        all 40 files at once? "
+        .repeat(3);
+    for (label, mode) in [
+        ("polish_with_matcher (clean, rambling 100w)", &clean),
+        (
+            "polish_with_matcher (prompt, rambling 100w)",
+            &Mode::prompt(),
+        ),
+    ] {
+        bench(label, || {
+            let out = polish_with_matcher(
+                black_box(&rambling),
+                black_box(mode),
+                black_box(&matcher),
+                Formatting::Smart,
+            )
+            .unwrap();
+            black_box(out.len())
+        });
+    }
+    let rules =
+        polish_with_matcher(&rambling, &Mode::prompt(), &matcher, Formatting::Smart).unwrap();
+    // Wrong in one sentence of three, so every sentence is judged on its own.
+    let edit =
+        "The import page is really slow. The log looks empty. Check why the worker reads all \
+        14 files at once. "
+            .repeat(3);
+    bench("rewrite_from_model, refused whole (100w)", || {
+        let out = rewrite_from_model(
+            black_box(&rambling),
+            black_box(&edit),
+            black_box(&rules),
+            &Mode::prompt().kind,
+            Formatting::Smart,
+        );
+        usize::from(matches!(out, ModelRewrite::Part { .. }))
     });
 
     bench("polish_with_rules COLD (clean, 200w, 500v)", || {

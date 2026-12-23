@@ -3,11 +3,14 @@
 //! claim stays in doubt, everyone keeps their part, and a dictation that corrects itself is not
 //! rewritten at all.
 
+use super::tidy::cut;
 use super::{
     AcceptanceDecision, RejectReason, added_content, dropped_content, dropped_name, expanded_words,
-    has_added_markup, has_preamble_or_meta, length_drifted, list_item_changed, literals_changed,
-    looks_like_answered_input, lost_layout, negations_changed, numbers_changed, same_word_family,
+    extract_numbers, has_added_markup, has_preamble_or_meta, length_drifted, list_item_changed,
+    literals_changed, looks_like_answered_input, lost_layout, negations_changed, numbers_changed,
+    same_word_family,
 };
+use crate::fillers::{drops_a_named_word, remove_fillers};
 use crate::smart::Formatting;
 use inflect_core::ModeKind;
 use std::sync::LazyLock;
@@ -27,24 +30,29 @@ pub(super) fn check_prompt_output(
     }
     match check_prompt_edit(raw, cand, formatting) {
         AcceptanceDecision::Accept(edit) => {
-            let tidied = without_openers(&edit);
-            let passes = || {
-                matches!(
-                    check_prompt_edit(raw, &tidied, formatting),
-                    AcceptanceDecision::Accept(_)
-                )
+            let passes = |text: &String| {
+                *text != edit
+                    && matches!(
+                        check_prompt_edit(raw, text, formatting),
+                        AcceptanceDecision::Accept(_)
+                    )
             };
-            if tidied != edit && passes() {
-                AcceptanceDecision::Accept(tidied)
-            } else {
-                AcceptanceDecision::Accept(edit)
-            }
+            let opened = without_openers(&edit);
+            // The model copies most of what it reads, fillers included.
+            let cleaned =
+                remove_fillers(&opened).map_or_else(|_| opened.clone(), |text| cut(&text));
+            let tidied = [cleaned, opened].into_iter().find(passes);
+            AcceptanceDecision::Accept(tidied.unwrap_or(edit))
         }
         rejected => rejected,
     }
 }
 
-fn check_prompt_edit(raw: &str, cand: &str, formatting: Formatting) -> AcceptanceDecision {
+pub(super) fn check_prompt_edit(
+    raw: &str,
+    cand: &str,
+    formatting: Formatting,
+) -> AcceptanceDecision {
     let mode = &ModeKind::Prompt;
     let request = without_fluff(raw, is_list(cand));
     let reject = AcceptanceDecision::Reject;
@@ -69,7 +77,7 @@ fn check_prompt_edit(raw: &str, cand: &str, formatting: Formatting) -> Acceptanc
     if dropped_name(&request, cand, mode) {
         return reject(RejectReason::DroppedName);
     }
-    if numbers_changed(raw, cand) {
+    if numbers_changed(raw, cand) || numbers_traded_places(raw, cand) {
         return reject(RejectReason::ChangedNumbers);
     }
     // Fluff can hold a negation ("I'm not sure if"): the edit keeps the request's or all of them.
@@ -82,7 +90,11 @@ fn check_prompt_edit(raw: &str, cand: &str, formatting: Formatting) -> Acceptanc
     if added_content(raw, cand, mode, inflected_family) {
         return reject(RejectReason::AddedContent);
     }
-    if dropped_content(&request, cand, inflected_family) || dropped_qualifier(&request, cand) {
+    if dropped_content(&request, cand, inflected_family)
+        || dropped_qualifier(&request, cand)
+        || dropped_question_word(&request, cand)
+        || drops_a_named_word(raw, cand)
+    {
         return reject(RejectReason::DroppedContent);
     }
     if stated_a_hedged_claim(raw, cand) {
@@ -92,6 +104,17 @@ fn check_prompt_edit(raw: &str, cand: &str, formatting: Formatting) -> Acceptanc
         return reject(RejectReason::ChangedActor);
     }
     AcceptanceDecision::Accept(cand.to_owned())
+}
+
+/// The same numbers in another order: "move 30 rows, keep 12" became "move 12 rows, keep 30".
+fn numbers_traded_places(raw: &str, cand: &str) -> bool {
+    let (mut said, mut wrote) = (extract_numbers(raw), extract_numbers(cand));
+    if said == wrote {
+        return false;
+    }
+    said.sort_unstable();
+    wrote.sort_unstable();
+    said == wrote
 }
 
 /// Short words that bound a request ("any", "only", "below 375 pixels", "also mark them"). The
@@ -110,11 +133,21 @@ fn dropped_qualifier(request: &str, cand: &str) -> bool {
         .any(|word| !kept.contains(word))
 }
 
+/// A question of the request holds a word like "how" that the edit has nowhere: "when does, how
+/// does it end?" became "when does it end?". The content check passes over them as grammar.
+fn dropped_question_word(request: &str, cand: &str) -> bool {
+    let kept = lower_words(cand);
+    sentences(request)
+        .filter(|sentence| sentence.trim_end().ends_with('?'))
+        .flat_map(lower_words)
+        .any(|word| WH_WORDS.contains(&word.as_str()) && !kept.contains(&word))
+}
+
 /// `raw` without the phrases a Prompt edit may cut. A phrase matches whole words in a row,
 /// whatever punctuation stands between them ("the right approach, but").
 /// With `listed`, the edit is a list, and the spoken markers it replaced may go too: "a few
 /// things", and an ordinal set off by a comma ("First, bump the version").
-fn without_fluff(raw: &str, listed: bool) -> String {
+pub(super) fn without_fluff(raw: &str, listed: bool) -> String {
     let text = raw.replace('’', "'");
     let words: Vec<(usize, usize)> = word_spans(&text);
     let lower: Vec<String> = words
@@ -233,7 +266,7 @@ fn find_run(words: &[String], phrase: &str) -> Option<usize> {
 }
 
 /// Lowercase words with straight apostrophes kept inside them.
-fn lower_words(text: &str) -> Vec<String> {
+pub(super) fn lower_words(text: &str) -> Vec<String> {
     let text = text.replace('’', "'");
     word_spans(&text)
         .into_iter()
@@ -327,7 +360,7 @@ const DOUBT: &[&str] = &[
 ];
 
 /// Words that say nothing of what a sentence is about.
-const FUNCTION_WORDS: &[&str] = &[
+pub(super) const FUNCTION_WORDS: &[&str] = &[
     "i", "me", "my", "we", "our", "you", "your", "it", "it's", "its", "the", "a", "an", "that",
     "this", "there", "there's", "is", "are", "was", "were", "be", "to", "of", "in", "on", "at",
     "and", "or", "but", "so", "just", "really", "already", "also", "then", "when", "with", "for",
@@ -436,7 +469,7 @@ fn added_a_person(request: &str, cand: &str) -> bool {
 /// The speaker takes back what they said and says it again: "90, no wait, 19", "I mean the
 /// other one" (not "I mean it"), and "actually" where it opens a sentence or follows "no", "or"
 /// or a number ("no actually static"), not where it only stresses a verb ("it actually runs").
-fn corrects_itself(raw: &str) -> bool {
+pub(super) fn corrects_itself(raw: &str) -> bool {
     const MARKERS: &[&str] = &[
         "no wait",
         "wait no",
@@ -514,7 +547,7 @@ static LIST_MARKERS: LazyLock<Vec<String>> = LazyLock::new(|| {
 });
 
 /// The byte ranges of the words of `text`: letters, digits and apostrophes inside a word.
-fn word_spans(text: &str) -> Vec<(usize, usize)> {
+pub(super) fn word_spans(text: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     let mut start = None;
     for (at, ch) in text.char_indices() {
@@ -547,6 +580,8 @@ const FLUFF: &[&str] = &[
     "hi claude",
     "hey codex",
     "hey chatgpt",
+    "hi codex",
+    "hi chatgpt",
     "hey",
     "hi",
     "hello",
@@ -558,6 +593,7 @@ const FLUFF: &[&str] = &[
     "so yeah",
     "okay",
     "alright",
+    "oh yeah",
     "yeah",
     "anyway",
     "anyways",
@@ -655,7 +691,7 @@ fn inflected_family(a: &str, b: &str) -> bool {
 
 /// `word` without "ing", "ed", "es" or "s", and without the doubled consonant before it
 /// ("running" is "run"), when at least three letters remain.
-fn word_stem(word: &str) -> &str {
+pub(super) fn word_stem(word: &str) -> &str {
     for ending in ["ing", "ed", "es", "s"] {
         if let Some(stem) = word.strip_suffix(ending)
             && stem.len() >= 3
@@ -698,7 +734,7 @@ fn without_openers(text: &str) -> String {
 }
 
 /// The length of a leading "- " or "12. " list marker.
-fn list_marker_len(line: &str) -> usize {
+pub(super) fn list_marker_len(line: &str) -> usize {
     let indent = line.len() - line.trim_start().len();
     let line = &line[indent..];
     let digits = line.bytes().take_while(u8::is_ascii_digit).count();
@@ -712,7 +748,7 @@ fn list_marker_len(line: &str) -> usize {
 }
 
 /// The length of the first sentence of `text`, with the spaces after its end mark.
-fn sentence_len(text: &str) -> usize {
+pub(super) fn sentence_len(text: &str) -> usize {
     let bytes = text.as_bytes();
     for (at, &byte) in bytes.iter().enumerate() {
         if matches!(byte, b'.' | b'?' | b'!') && bytes.get(at + 1) == Some(&b' ') {

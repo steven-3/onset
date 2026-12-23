@@ -1,3 +1,4 @@
+use crate::accept::cut_spoken_fluff;
 use crate::false_starts::remove_safe_false_starts;
 use crate::fillers::remove_fillers;
 use crate::format::format_for;
@@ -95,7 +96,14 @@ fn polish_traced(
     };
     let matched = matcher.apply_with_hits_keeping(&cleaned, &spelled.spelled);
     let shaped = smart::shape(&matched.text, formatting, fired);
-    let formatted = format_for(&shaped, &mode.kind, formatting, matcher)?;
+    let mut formatted = format_for(&shaped, &mode.kind, formatting, matcher)?;
+    if matches!(mode.kind, ModeKind::Prompt)
+        && let Some(cut) = cut_spoken_fluff(&formatted, formatting, || {
+            prepare_for_model(text, mode, matcher, formatting).text
+        })
+    {
+        formatted = cut;
+    }
     Ok(VocabMatchResult {
         text: formatted,
         matched_ids: matched.matched_ids,

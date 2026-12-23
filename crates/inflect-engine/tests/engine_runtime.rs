@@ -5623,3 +5623,36 @@ fn a_rule_s_style_gives_way_when_the_words_go_to_another_app() {
     assert_eq!(rig.injector.pasted.lock().unwrap().as_slice(), [clean]);
     assert_eq!(rig.engine.history().unwrap()[0].mode, ModeId::clean());
 }
+
+/// A Prompt rewrite that is wrong in one sentence gives its other sentences, the same way for a
+/// dictation and for a text polished in Settings, and both say what was refused.
+#[test]
+fn a_prompt_rewrite_wrong_in_one_sentence_is_used_for_the_others() {
+    let said = "Can you open the report? It has 40 rows. Could you check the footer?";
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
+    let rig = Rig::build(temp_paths("prompt-part"), said, models, true, LogMode::File);
+    let mut settings = rig.engine.settings();
+    settings.mode = ModeId::prompt();
+    rig.engine.update_settings(settings).unwrap();
+    *rig.llm.response.lock().unwrap() =
+        Ok("Open the report. It has 14 rows. Check the footer.".to_owned());
+    let expected = "Open the report. It has 40 rows. Check the footer.";
+
+    hold_and_release(&rig);
+    let run = rig
+        .engine
+        .polish_text(said, Some(&ModeId::prompt()), None)
+        .unwrap();
+    rig.engine.shutdown().unwrap();
+
+    assert_eq!(rig.injector.pasted.lock().unwrap().as_slice(), [expected]);
+    assert_eq!(run.final_text, expected);
+    assert!(run.used_llm);
+    assert_eq!(
+        run.fallback_reason.as_deref(),
+        Some("model output rejected (ChangedNumbers)")
+    );
+    let log = rig.log();
+    assert!(log.contains("reason=partly_changed_numbers"), "{log}");
+}
