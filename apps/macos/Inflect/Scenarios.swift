@@ -280,6 +280,11 @@ extension SnapshotRenderer {
                 }
                 try menu("listening")
                 store.engine.observer?(.statusChanged(.ready))
+                let update = StagedUpdate(channel: .stable, version: "0.2.0", build: 202612221200, commit: "", notesUrl: "",
+                                          assetPath: "", size: 0, sha256: "")
+                store.engine.observer?(.updateStateChanged(.ready(update)))
+                try menu("menu-update")
+                store.engine.observer?(.updateStateChanged(.idle))
                 if let client = store.engine as? MockEngineClient {
                     store.section = .history
                     client.entries[0].status = .cancelled

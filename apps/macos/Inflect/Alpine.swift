@@ -120,7 +120,6 @@ enum Radius {
     static let card: CGFloat = DesignTokens.Radius.card
     /// The chosen part inside a segmented control.
     static let segment: CGFloat = control - Space.optical
-    static let signal: CGFloat = DesignTokens.Radius.signal
     static let badge: CGFloat = DesignTokens.Radius.badge
     static let control: CGFloat = DesignTokens.Radius.control
     static let row: CGFloat = DesignTokens.Radius.row
@@ -149,7 +148,6 @@ enum LayoutSize {
     static let control: CGFloat = DesignTokens.Layout.control
     static let field: CGFloat = DesignTokens.Layout.field
     static let target: CGFloat = DesignTokens.Layout.target
-    static let key: CGFloat = DesignTokens.Layout.key
     static let keyHeight: CGFloat = DesignTokens.Layout.keyHeight
     static let badge: CGFloat = DesignTokens.Layout.badge
     static let dot: CGFloat = DesignTokens.Layout.dot
