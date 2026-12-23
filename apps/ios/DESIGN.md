@@ -94,7 +94,7 @@ Touch areas (never drawn): the bar owns the whole strip from the top of our view
 
 ### Mode panel (`st-modes-compact`, `st-modes-full`)
 
-Replaces the keys, same keyboard height. Grid of 3 x 2, 8 between the bar and the cells, across and down, each cell 124 wide, 46 high in Compact and 100 in Full. Not in a scroll view: iOS blurs its top edge under the bar. Order: Clean, Casual, Professional, Prompt, Raw, Insert last. The chosen mode has `key_pressed` fill and a check, at the right end in Full. Compact shows names only, 17 medium. Full shows them in 16 and adds `mode_example` in 13, `secondary` (`text` in the chosen one), four lines at most.
+Replaces the keys, same keyboard height. Grid of 3 x 2, 8 between the bar and the cells, across and down, each cell 124 wide, 46 high in Compact and 100 in Full. Not in a scroll view: iOS blurs its top edge under the bar. Order: Clean, Casual, Professional, Prompt, Raw, Insert last. The chosen mode has `key_pressed` fill and a check, at the right end in Full. Names are 16 medium. Full adds `mode_example` in 13, `secondary` (`text` in the chosen one), four lines at most.
 Pick a mode, tap the mode button again, or start dictating to close. Choosing a mode while listening is allowed and applies to the whole dictation when it ends.
 **Insert last** inserts the newest History text at the cursor. Hidden when History is off or empty, or without Full Access.
 
@@ -228,7 +228,7 @@ Five steps, progress as five 24 x 4 segments. Back is a glass circle. The title,
 1. **Welcome.** App icon, "Talk. Onset writes it.", "Your speech becomes text on this iPhone." Continue.
 2. **Microphone.** "Onset needs to hear you". Allow Microphone, then the system question. Refused: "Microphone is off", Open Settings.
 3. **Speech.** "Get the speech model", size from `size_label`. Download, progress with percent, Continue is available while it runs.
-4. **Keyboard** (`10-setup`). Three rows drawn as in Settings, and under them, in `help`, why Full Access is needed and what stays on the phone. Open Settings. The step completes itself when the keyboard first runs with Full Access and writes to the App Group. "Not now" ends setup: without the keyboard there is nothing to try.
+4. **Keyboard** (`10-setup`). Three rows drawn as in Settings, and under them, in `help`, why Full Access is needed and what stays on the phone. Open Settings. The step completes itself when the keyboard first runs with Full Access and writes to the App Group. Then only "The keyboard is on" and one sentence are left. "Not now" ends setup: without the keyboard there is nothing to try.
 5. **Try it.** A real text field with the Onset keyboard, "Tap Dictate and say something". After the first insert: "That’s it." Then practise hold, slide and Undo, each with a check. Done.
 
 ### 9.8 Handoff (`16-handoff`)
@@ -325,7 +325,7 @@ Keyboard: keys do not scale. Bar text follows up to `xxxLarge`: bar 60 high, key
 
 ## 14. Landscape and other sizes
 
-Landscape (`17-landscape-*`): keys sit inside the safe area, 68 from each side on a 874 wide phone. Bar 36 high, 4 from the top, controls 30, text 15.
+Landscape (`17-landscape-*`): the mode tiles have names in 15, all in one row in Compact, two lines of the example in Full. Keys sit inside the safe area, 68 from each side on a 874 wide phone. Bar 36 high, 4 from the top, controls 30, text 15.
 - **Full:** letters 27.3 high, row gap 8, column gap 6, text 20. Ours 181, about 209 in all.
 - **Compact:** one row 32 high: ABC, 123, `. , ? ! ’`, space, delete, return. Ours 82, about 110 in all.
 - Notices use one line: the title, then the button. The tall bar is 60 with two lines of 15.

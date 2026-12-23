@@ -71,8 +71,7 @@ struct FloatingButtonStyle: ButtonStyle {
             .labelStyle(.iconOnly)
             .font(.title3.weight(.medium))
             .foregroundStyle(Palette.text)
-            // As large as those, whatever the text size.
-            .dynamicTypeSize(.large)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .frame(width: Tokens.Size.touch, height: Tokens.Size.touch)
             .contentShape(.circle)
             .glassEffect(.regular.interactive(), in: .circle)

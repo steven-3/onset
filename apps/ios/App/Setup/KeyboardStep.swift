@@ -11,22 +11,28 @@ struct KeyboardStep: View {
             message: setup.isKeyboardOn
                 ? "You can talk and type with it in every app."
                 : "Settings opens on Onset’s page. Three taps, then come back here.",
-            button: canGoOn ? "Continue" : "Open Settings",
+            button: canGoOn ? (setup.isSingle ? "Done" : "Continue") : "Open Settings",
             action: canGoOn ? setup.next : openSettings,
             second: canGoOn
                 ? SetupChoice(title: "Open Settings", action: openSettings)
                 : SetupChoice(title: "Not now", action: setup.finish)
         ) {
-            SwitchesToTurnOn()
-            VStack(alignment: .leading, spacing: Tokens.Space.gap) {
-                Text("iOS asks for Full Access before a keyboard can use the microphone. Without it, the keys still work.")
-                Text("Onset never sends what you type. iOS shows its warning for every keyboard.")
+            if !setup.isKeyboardOn {
+                Group {
+                    SwitchesToTurnOn()
+                    VStack(alignment: .leading, spacing: Tokens.Space.gap) {
+                        Text("iOS asks for Full Access before a keyboard can use the microphone. Without it, the keys still work.")
+                        Text("Onset never sends what you type. iOS shows its warning for every keyboard.")
+                    }
+                    .font(.help)
+                    .foregroundStyle(Palette.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Tokens.Space.row)
+                }
+                .transition(.opacity)
             }
-            .font(.help)
-            .foregroundStyle(Palette.muted)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, Tokens.Space.row)
         }
+        .animation(Moves.change, value: setup.isKeyboardOn)
         .task { await setup.watch() }
     }
 

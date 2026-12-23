@@ -91,6 +91,7 @@ struct TalkScreen: View {
         .frame(minHeight: Tokens.Size.touch)
         .padding(.horizontal, Tokens.Space.row)
         .padding(.bottom, Tokens.Space.small)
+        .clearsTopEdge()
         .opacity(isGrown ? 1 : 0)
     }
 
