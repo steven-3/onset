@@ -1,0 +1,797 @@
+# The open half: read it, tune on it. See scripts/scoreboard/README.md for the format.
+
+@ mail-01 mail greeting correction time
+said: Hey Priya, um, thanks for sending that over. I looked at the, the draft last night and I think it's in good shape. Could we meet on Thursday, no wait, Friday at three thirty to go over the last two sections? Best, Owen.
+want: Hi Priya,
+
+Thanks for sending that over. I looked at the draft last night and I think it's in good shape. Could we meet on Friday at 3:30 to go over the last two sections?
+
+Best,
+Owen
+or: Hey Priya,
+
+Thanks for sending that over. I looked at the draft last night, and I think it's in good shape. Could we meet on Friday at 3:30 to go over the last two sections?
+
+Best,
+Owen
+never: Thursday; no wait
+
+@ mail-02 mail short
+said: Sounds good, see you then.
+want: Sounds good, see you then.
+
+@ mail-03 mail greeting list
+said: Hi Marcus, before the site visit we need three things from you. One, the signed access form. Two, a parking spot for the van. And three, the name of whoever's gonna be on site that day. Thanks, Delia.
+want: Hi Marcus,
+
+Before the site visit, we need three things from you:
+
+1. The signed access form
+2. A parking spot for the van
+3. The name of {whoever's|whoever is} {gonna|going to} be on site that day
+
+Thanks,
+Delia
+
+@ mail-04 gmail greeting number money
+said: Hello Mr. Abernathy, uh, I'm writing about invoice number four four one seven. It says one thousand two hundred and fifty dollars, but, um, the quote was for nine hundred eighty. Could you please check and send me a corrected one? Kind regards, Lena Voss.
+want: Hello Mr. Abernathy,
+
+I'm writing about invoice number 4417. It says $1,250, but the quote was for $980. Could you please check and send me a corrected one?
+
+Kind regards,
+Lena Voss
+
+@ mail-05 mail twotopics
+said: So the contractor confirmed for Monday which is great. They'll need access to the roof from seven. Oh and totally separate thing, the coffee machine on the second floor is broken again, so can somebody call the repair place?
+want: The contractor confirmed for Monday, which is great. They'll need access to the roof from 7.
+
+[Oh and] {totally separate thing|Separately}, the coffee machine on the second floor is broken again. Can somebody call the repair place?
+or: [So] the contractor confirmed for Monday, which is great. They'll need access to the roof from 7.
+
+Totally separate thing: the coffee machine on the second floor is broken again, so can somebody call the repair place?
+
+@ mail-06 mail greeting negation
+said: Hi team, just a quick note that we are not, I repeat not, shipping on Friday. Legal still needs to sign off on the terms. I'll send an update as soon as I hear back from them.
+want: Hi team,
+
+Just a quick note that we are not, I repeat, not shipping on Friday. Legal still needs to sign off on the terms. I'll send an update as soon as I hear back from them.
+must: not
+
+@ mail-07 gmail short question
+said: Um, can you resend the attachment? It, it won't open on my end.
+want: Can you resend the attachment? It won't open on my end.
+
+@ mail-08 mail greeting long filler
+said: Hi Joanna, so I wanted to give you, um, a bit of an update on the hiring front. We've, we've talked to eleven candidates so far, and, you know, honestly four of them are really strong. I'd like to bring Theo Lindqvist and Amara Osei in for a second round next week, if that works for you. The other two, uh, one of them wants fully remote, which we can't do, and the other one is, like, way over budget. So yeah, let me know if Tuesday or Wednesday is better for you and I'll set it up. Cheers, Rafael.
+want: Hi Joanna,
+
+[So] I wanted to give you a bit of an update on the hiring front. We've talked to {eleven|11} candidates so far, and [honestly] four of them are really strong. I'd like to bring Theo Lindqvist and Amara Osei in for a second round next week, if that works for you. [The] other two: one of them wants fully remote, which we can't do, and the other one is way over budget.
+
+[So] let me know if Tuesday or Wednesday is better for you and I'll set it up.
+
+Cheers,
+Rafael
+must: can't do; over budget
+
+@ mail-09 mail correction date
+said: The deadline for the grant application is March fourteenth, sorry, March fifteenth at noon, and they don't accept late submissions.
+want: The deadline for the grant application is March {15|15th} at noon, and they don't accept late submissions.
+never: fourteenth; sorry; 14
+
+@ mail-10 gmail greeting quote
+said: Hi Beatriz, the client wrote back and she said, quote, we love the second version but the logo needs to be bigger, unquote. So that's good news. I'll make the change today. Ines.
+want: Hi Beatriz,
+
+The client wrote back and she said, "We love the second version, but the logo needs to be bigger." So that's good news. I'll make the change today.
+
+Ines
+never: unquote; quote
+
+@ mail-11 mail runon
+said: I checked with the warehouse and they have forty two units left and they can ship them tomorrow but only if we confirm before four pm today so please let me know as soon as you can whether you want them
+want: I checked with the warehouse and they have 42 units left. They can ship them tomorrow, but only if we confirm before 4 {pm|p.m.} today, so please let me know as soon as you can whether you want them.
+must: only if
+
+@ mail-12 mail greeting bullets
+said: Hi Kofi, here's what's still open. The banner copy, the photo rights, and the, um, the translation into Portuguese. Can you take the photo rights? I'll do the other two. Thanks, Hollis.
+want: Hi Kofi,
+
+Here's what's still open:
+
+- The banner copy
+- The photo rights
+- The translation into Portuguese
+
+Can you take the photo rights? I'll do the other two.
+
+Thanks,
+Hollis
+or: Hi Kofi,
+
+Here's what's still open: the banner copy, the photo rights, and the translation into Portuguese. Can you take the photo rights? I'll do the other two.
+
+Thanks,
+Hollis
+
+@ mail-13 gmail decline
+said: Thank you so much for thinking of me. Unfortunately I, I can't take on anything new until, uh, until the end of April. If it can wait till then I'd love to talk.
+want: Thank you so much for thinking of me. Unfortunately, I can't take on anything new until the end of April. If it can wait {till|until} then, I'd love to talk.
+must: can't
+
+@ mail-14 mail email address
+said: Please send the contract to billing at northgate dash supply dot com and copy me on it.
+want: Please send the contract to billing@northgate-supply.com and copy me on it.
+
+@ mail-15 mail greeting long threeparas
+said: Dear Mrs. Okafor, thank you for coming in on Tuesday. It was, uh, it was really good to hear about the garden project and what you have planned for the spring. I talked to our landscaping team and they think the back slope needs a small retaining wall before anything can be planted there. That would add about two weeks and roughly three thousand four hundred dollars. If you'd rather not do that, we could also just leave the slope as it is and, you know, start with the terrace. On a different note, the city changed the rules for water connections in January, so you'll need a permit for the new outdoor tap. We can apply for that for you, it takes about ten days. Just let me know how you'd like to go ahead. Sincerely, Tobias Renner.
+want: Dear Mrs. Okafor,
+
+Thank you for coming in on Tuesday. It was really good to hear about the garden project and what you have planned for the spring.
+
+I talked to our landscaping team and they think the back slope needs a small retaining wall before anything can be planted there. That would add about two weeks and roughly $3,400. If you'd rather not do that, we could also just leave the slope as it is and start with the terrace.
+
+On a different note, the city changed the rules for water connections in January, so you'll need a permit for the new outdoor tap. We can apply for that for you; it takes about {ten|10} days.
+
+Just let me know how you'd like to go ahead.
+
+Sincerely,
+Tobias Renner
+must: retaining wall; permit
+
+@ mail-16 mail scratch
+said: Can we push the review to next week? Actually scratch that, let's keep it tomorrow but make it thirty minutes instead of an hour.
+want: Let's keep the review tomorrow, but make it {30|thirty} minutes instead of an hour.
+or: Let's keep it tomorrow, but make it {30|thirty} minutes instead of an hour.
+never: scratch that; next week
+
+@ mail-17 mail likeverb
+said: I'd like to invite you to the opening on the ninth. It feels like the right moment, and I actually think you'd like the space.
+want: I'd like to invite you to the opening on the {9th|ninth}. It feels like the right moment, and I actually think you'd like the space.
+must: feels like; you'd like
+
+@ mail-18 gmail phone
+said: You can reach me at five five five, two seven one, nine oh four three after six.
+want: You can reach me at 555-271-9043 after 6.
+or: You can reach me at 555 271 9043 after {six|6}.
+
+@ mail-19 mail greeting short thanks
+said: Hey Sven, got it, thanks a lot. Mira.
+want: Hey Sven,
+
+Got it, thanks a lot.
+
+Mira
+
+@ mail-20 mail percent
+said: Um so sales were up twelve percent in the north and down, uh, down three and a half percent in the south, which kind of surprised everybody.
+want: [So] sales were up 12% in the north and down 3.5% in the south, which [kind of] surprised everybody.
+
+@ mail-21 mail greeting restart
+said: Hi Nadia, I was going to, well, what I wanted to ask is whether the training room is free on the twenty second. We'd be about fifteen people and we'd need the projector. Thank you, Paulo.
+want: Hi Nadia,
+
+{What I wanted|I wanted} to ask {is|} whether the training room is free on the {22nd|twenty second}. We'd be about {15|fifteen} people, and we'd need the projector.
+
+Thank you,
+Paulo
+never: I was going to
+
+@ mail-22 gmail spelled
+said: The new account manager is Kaitlyn Marsh, that's K A I T L Y N, and she starts on the first of June.
+want: The new account manager is Kaitlyn Marsh, and she starts on {the first of June|June 1|June 1st}.
+or: The new account manager is Kaitlyn Marsh (that's K-A-I-T-L-Y-N), and she starts on the first of June.
+
+@ slack-01 slack short
+said: Yeah, on it.
+want: Yeah, on it
+
+@ slack-02 slack filler question
+said: Hey um is anyone else getting like a timeout on the staging login? Or is it just me?
+want: Hey, is anyone else getting a timeout on the staging login? Or is it just me?
+
+@ slack-03 slack slang
+said: Dude that demo was insane, honestly didn't think we'd pull it off. Props to Wren for the, uh, the last minute fix.
+want: Dude, that demo was insane, honestly didn't think we'd pull it off. Props to Wren for the last minute fix
+
+@ slack-04 slack correction
+said: I'll be there in ten, I mean twenty minutes, traffic is bad.
+want: I'll be there in {20|twenty} minutes, traffic is bad
+never: ten; I mean; 10
+
+@ slack-05 slack list
+said: Okay so for today. First I'm finishing the export thing, then I'm reviewing Tamsin's pull request, and then if there's time I'll look at the flaky test.
+want: [Okay so] for today: first I'm finishing the export thing, then I'm reviewing Tamsin's pull request, and then if there's time I'll look at the flaky test
+or: [Okay so] for today:
+1. {First I'm finishing|Finishing} the export thing
+2. {then I'm reviewing|Reviewing} Tamsin's pull request
+3. {and then if|If} there's time, I'll look at the flaky test
+must: if there's time
+
+@ slack-06 slack version
+said: We're on version two point eleven point three now, so if you're still on two point ten please update before you file anything.
+want: We're on version 2.11.3 now, so if you're still on 2.10 please update before you file anything
+must: before you file
+
+@ slack-07 discord short slang
+said: Nah I'm good, but like thanks for asking.
+want: Nah I'm good, but thanks for asking
+
+@ slack-08 slack channel
+said: Can someone post the numbers in the hash growth channel? I don't have access to the dashboard anymore for some reason.
+want: Can someone post the numbers in the #growth channel? I don't have access to the dashboard anymore for some reason
+
+@ slack-09 slack repeat
+said: No no no, don't merge that yet, I'm still, I'm still testing it on the old phones.
+want: No no no, don't merge that yet, I'm still testing it on the old phones
+or: No, don't merge that yet, I'm still testing it on the old phones
+must: don't merge
+
+@ slack-10 slack long
+said: So here's what happened. The nightly job started at two like always, but the disk on the build machine was full, so it, it kind of failed silently and nobody noticed until, uh, until support got like thirty tickets this morning. I cleaned up the old logs and reran it and everything's green now. We should probably add an alert for that so it doesn't happen again. I can do it on Monday unless somebody else wants to.
+want: [So] here's what happened: the nightly job started at {2|two} like always, but the disk on the build machine was full, so it [kind of] failed silently and nobody noticed until support got [like] {30|thirty} tickets this morning. I cleaned up the old logs and reran it, and everything's green now. We should probably add an alert for that so it doesn't happen again. I can do it on Monday unless somebody else wants to
+must: failed silently; probably; unless
+
+@ slack-11 slack emoji
+said: Happy birthday Lucian! Hope you get to like actually take the day off.
+want: Happy birthday Lucian! Hope you get to actually take the day off
+
+@ slack-12 slack time zone
+said: Let's do nine thirty Pacific, that's six thirty for Ilse in Berlin.
+want: Let's do 9:30 Pacific, that's 6:30 for Ilse in Berlin
+
+@ slack-13 slack quote
+said: The error just says connection reset by peer, nothing else.
+want: The error just says "connection reset by peer", nothing else
+or: The error just says connection reset by peer, nothing else
+
+@ slack-14 discord question two
+said: Wait so did you beat the last boss already? How long did it take you?
+want: Wait, so did you beat the last boss already? How long did it take you?
+
+@ slack-15 slack negation
+said: To be clear, I'm not saying it's wrong, I'm just saying we never tested it with more than, um, a hundred users.
+want: To be clear, I'm not saying it's wrong, I'm just saying we never tested it with more than {a hundred|100} users
+must: not saying; never tested
+
+@ slack-16 slack abandon
+said: Maybe we could, I don't know, what if we just, okay let's just ask the customer what they want.
+want: [Okay] let's just ask the customer what they want
+never: what if we just; I don't know; maybe we could
+
+@ msg-01 messages short
+said: On my way.
+want: On my way
+
+@ msg-02 messages filler
+said: Um, can you, can you grab milk on the way home? And like maybe some bread too.
+want: Can you grab milk on the way home? And maybe some bread too
+
+@ msg-03 messages correction
+said: Dinner's at seven. Wait no, seven thirty, Grandma's running late.
+want: Dinner's at 7:30, Grandma's running late
+never: wait no
+
+@ msg-04 whatsapp slang long
+said: Okay so you're not gonna believe this. I ran into Jules at the airport, like literally at the same gate, and it turns out we're on the same flight to Lisbon. How crazy is that? Anyway we're gonna split a cab when we land.
+want: [Okay so] you're not gonna believe this. I ran into Jules at the airport, [like] literally at the same gate, and it turns out we're on the same flight to Lisbon. How crazy is that? Anyway, we're gonna split a cab when we land
+must: gonna
+
+@ msg-05 messages question
+said: Did you feed the cat this morning or should I do it
+want: Did you feed the cat this morning, or should I do it?
+
+@ msg-06 messages address
+said: It's four eighteen Willow Street, apartment six B, the buzzer says Hartmann.
+want: It's 418 Willow Street, apartment 6B, the buzzer says Hartmann
+
+@ msg-07 whatsapp short
+said: Lol no way.
+want: Lol no way
+
+@ msg-08 messages sorry
+said: Sorry sorry sorry, I totally forgot to call you back. Are you, um, are you free tonight?
+want: Sorry sorry sorry, I totally forgot to call you back. Are you free tonight?
+or: Sorry, I totally forgot to call you back. Are you free tonight?
+
+@ msg-09 messages money
+said: You owe me like twenty three fifty for the tickets, no rush though.
+want: You owe me [like] $23.50 for the tickets, no rush though
+
+@ msg-10 messages like verb
+said: I don't like it, it looks like something my uncle would wear.
+want: I don't like it, it looks like something my uncle would wear
+must: don't like; looks like
+
+@ msg-11 whatsapp two topics
+said: The plumber's coming at ten so can you let him in? Oh and your sister called, she wants the big pot back.
+want: The plumber's coming at {10|ten}, so can you let him in? Oh and your sister called, she wants the big pot back
+
+@ msg-12 messages name
+said: Tell Saoirse I said hi and that I still have her umbrella.
+want: Tell Saoirse I said hi and that I still have her umbrella
+
+@ msg-13 messages restart
+said: We should, we should go to that, the place with the dumplings again, that was so good.
+want: We should go to the place with the dumplings again, that was so good
+
+@ msg-14 messages exclaim
+said: Oh my god congratulations! When did you find out?
+want: Oh my god, congratulations! When did you find out?
+
+@ code-01 cursor short
+said: Run the tests again.
+want: Run the tests again.
+
+@ code-02 cursor file
+said: Open source slash server slash routes dot ts and add a health check endpoint.
+want: Open src/server/routes.ts and add a health check endpoint.
+or: Open source/server/routes.ts and add a health check endpoint.
+
+@ code-03 claude filler long
+said: Okay so, um, the thing is the sidebar, like, it flickers when you switch between projects. I think it's because we, we fetch the list again every time instead of keeping it around. Can you, can you look into that and, uh, fix it, but don't change how the search works because that's fine right now.
+want: The sidebar flickers when you switch between projects. I think it's because we fetch the list again every time instead of keeping it around. Can you look into that and fix it, but don't change how the search works, because that's fine right now?
+or: [Okay so the thing is] the sidebar flickers when you switch between projects. I think it's because we fetch the list again every time instead of keeping it around. {Can you look|Look} into that and fix it, but don't change how the search works because that's fine right now.
+must: don't change; I think
+
+@ code-04 cursor list
+said: I need three changes. First, rename the button to Save draft. Second, move it to the left of the preview. And third, um, hide it when the document is read only.
+want: I need three changes:
+
+1. Rename the button to "Save draft".
+2. Move it to the left of the preview.
+3. Hide it when the document is read-only.
+
+@ code-05 agent codewords
+said: Use the use effect hook to subscribe to the socket and clean it up on unmount, otherwise we leak connections.
+want: Use the useEffect hook to subscribe to the socket and clean it up on unmount, otherwise we leak connections.
+
+@ code-06 agent correction
+said: Set the timeout to five seconds. No, make it ten seconds, five is too short for the slow regions.
+want: Set the timeout to {10|ten} seconds, {5|five} is too short for the slow regions.
+or: Set the timeout to {10|ten} seconds. {Five|5} is too short for the slow regions.
+never: no make it
+
+@ code-07 claude question
+said: Why does the worker restart every couple of minutes, is that on purpose or is it crashing?
+want: Why does the worker restart every couple of minutes? Is that on purpose, or is it crashing?
+
+@ code-08 cursor env
+said: Add an env variable called database underscore url to the docker compose file and read it in config dot py.
+want: Add an env variable called DATABASE_URL to the docker-compose file and read it in config.py.
+or: Add an env variable called DATABASE_URL to the Docker Compose file and read it in config.py.
+
+@ code-09 claude long twotopics
+said: So I tried the new build on my laptop and there's a couple of things. The, the login screen works now, that's great. But when I log out and log in as somebody else I still see the old avatar for like a second or two, so I guess something's cached. Um, can you find out where that comes from? And then separately, I want to talk about the settings page. It's, it's gotten way too long. Like you have to scroll forever to find anything. I'd like to split it into tabs, maybe general, account and notifications. Don't build it yet, just, uh, show me two or three ways it could look and tell me which one you'd pick.
+want: I tried the new build on my laptop and there's a couple of things. The login screen works now, that's great. But when I log out and log in as somebody else, I still see the old avatar for [like] a second or two, so I guess something's cached. Can you find out where that comes from?
+
+[And then] separately, I want to talk about the settings page. It's gotten way too long. [Like] you have to scroll forever to find anything. I'd like to split it into tabs, maybe general, account, and notifications. Don't build it yet, just show me two or three ways it could look and tell me which one you'd pick.
+must: don't build it yet; two or three; guess
+
+@ code-10 cursor version
+said: Bump react to nineteen point two and typescript to five point nine, but leave vite where it is.
+want: Bump React to 19.2 and TypeScript to 5.9, but leave Vite where it is.
+
+@ code-11 agent short
+said: Commit that and push.
+want: Commit that and push.
+
+@ code-12 vscode function
+said: The function is called get user by id and it should return null instead of throwing when there's no match.
+want: The function is called getUserById and it should return null instead of throwing when there's no match.
+or: The function is called get_user_by_id and it should return null instead of throwing when there's no match.
+
+@ code-13 claude hedge
+said: I'm not totally sure but I think the bug only shows up in Safari, maybe start there.
+want: I'm not totally sure, but I think the bug only shows up in Safari. Maybe start there.
+must: not totally sure; only; maybe
+
+@ code-14 agent steps
+said: Okay do it in this order. Pull main, run the migrations, then start the dev server and, and check that the orders page loads. If it doesn't, stop and tell me, don't try to fix it.
+want: Do it in this order:
+
+1. Pull main.
+2. Run the migrations.
+3. Start the dev server and check that the orders page loads.
+
+If it doesn't, stop and tell me. Don't try to fix it.
+or: [Okay] do it in this order: pull main, run the migrations, then start the dev server and check that the orders page loads. If it doesn't, stop and tell me, don't try to fix it.
+must: don't try to fix it
+
+@ code-15 cursor scratch
+said: Make the header sticky. Actually no, scratch that, just make it smaller on mobile.
+want: Make the header smaller on mobile.
+or: Just make the header smaller on mobile.
+or: Just make it smaller on mobile.
+never: sticky; scratch that
+
+@ code-16 claude models
+said: Compare Claude Opus and GPT on the same prompt and tell me which one is cheaper per thousand requests.
+want: Compare Claude Opus and GPT on the same prompt and tell me which one is cheaper per thousand requests.
+
+@ code-17 agent branch
+said: Create a branch called fix slash empty cart and cherry pick the last two commits from main onto it.
+want: Create a branch called fix/empty-cart and cherry-pick the last two commits from main onto it.
+
+@ code-18 cursor negation
+said: Don't touch the schema. I only want the query to be faster, so add an index if you have to but nothing else.
+want: Don't touch the schema. I only want the query to be faster, so add an index if you have to, but nothing else.
+must: don't touch; only want; nothing else
+
+@ code-19 claude quote
+said: Change the empty state text to, quote, nothing here yet, add your first recipe, end quote, and center it.
+want: Change the empty state text to "Nothing here yet, add your first recipe" and center it.
+never: end quote
+
+@ code-20 agent ramble long
+said: Alright so I've been thinking about the, the import feature. Right now, you know, you pick a file and it just kind of goes and you have no idea what's happening. And if one row is bad the whole thing fails, which is, I mean, that's just annoying. What I want is, um, it should show progress, it should skip the bad rows, and at the end it should give you a list of what it skipped and why. And it should work with, uh, with files up to like fifty megabytes. Oh and don't use a new library for it, we already have Papa Parse in there. Write the tests first, then do it, and when you're done give me a short summary, like five sentences max.
+want: I've been thinking about the import feature. Right now you pick a file and it just goes, and you have no idea what's happening. And if one row is bad, the whole thing fails, which is just annoying.
+
+What I want:
+
+- It should show progress.
+- It should skip the bad rows.
+- At the end, it should give you a list of what it skipped and why.
+- It should work with files up to {50 megabytes|50 MB}.
+
+Don't use a new library for it, we already have Papa Parse in there. Write the tests first, then do it, and when you're done, give me a short summary, five sentences max.
+or: [Alright so] I've been thinking about the import feature. Right now you pick a file and it just [kind of] goes, and you have no idea what's happening. And if one row is bad, the whole thing fails, which is [just] annoying.
+
+What I want is: it should show progress, it should skip the bad rows, and at the end it should give you a list of what it skipped and why. And it should work with files up to [like] {50 megabytes|50 MB}. [Oh and] don't use a new library for it, we already have Papa Parse in there. Write the tests first, then do it, and when you're done give me a short summary, [like] five sentences max.
+must: don't use a new library; tests first; skip the bad rows
+
+@ code-21 cursor css
+said: The gap between the cards should be sixteen pixels, not twenty four, and the corners should match the buttons.
+want: The gap between the cards should be {16px|16 pixels}, not 24, and the corners should match the buttons.
+must: not 24
+
+@ code-22 claude short question
+said: What does this regex do?
+want: What does this regex do?
+
+@ code-23 agent flag
+said: Run cargo test with dash dash release and send me only the failures.
+want: Run cargo test with --release and send me only the failures.
+must: only
+
+@ code-24 cursor condition
+said: If the user is on the free plan, show the upgrade banner, unless they've dismissed it in the last seven days.
+want: If the user is on the free plan, show the upgrade banner, unless they've dismissed it in the last {seven|7} days.
+must: if the user; unless
+
+@ code-25 claude restart
+said: Can you make the, so on the dashboard there's this chart, can you make it load faster?
+want: Can you make the chart on the dashboard load faster?
+or: On the dashboard there's this chart, can you make it load faster?
+or: So on the dashboard there's this chart. Can you make it load faster?
+
+@ code-26 agent error
+said: I'm getting error four oh four when I open the invoices page, but only in production, locally it's fine.
+want: I'm getting error 404 when I open the invoices page, but only in production. Locally it's fine.
+must: only in production
+
+@ code-27 cursor component
+said: Pull the date picker out into its own component, call it Date Range Picker, and use it in both the reports page and the bookings page.
+want: Pull the date picker out into its own component, call it DateRangePicker, and use it in both the reports page and the bookings page.
+
+@ code-28 claude not list
+said: First of all, great work. The one thing that bugs me is the loading spinner, it's off center on small screens.
+want: First of all, great work. The one thing that bugs me is the loading spinner. It's off-center on small screens.
+
+@ code-29 agent port
+said: Something's already running on port three thousand, kill it and start ours on three thousand and one.
+want: Something's already running on port 3000, kill it and start ours on 3001.
+or: Something's already running on port 3000. Kill it and start ours on 3001.
+
+@ code-30 claude slang
+said: Bro this is still broken, the modal closes when I click inside it, wtf.
+want: Bro, this is still broken. The modal closes when I click inside it, wtf.
+
+@ code-31 cursor long list
+said: Go through the checkout flow and write down everything that's off. I already saw a few. The coupon field doesn't say anything when the code is wrong, the total jumps when the shipping cost loads, and the back button sends you to the home page instead of the cart. Fix those three and, and tell me what else you find before you change it.
+want: Go through the checkout flow and write down everything that's off. I already saw a few:
+
+- The coupon field doesn't say anything when the code is wrong.
+- The total jumps when the shipping cost loads.
+- The back button sends you to the home page instead of the cart.
+
+Fix those three and tell me what else you find before you change it.
+or: Go through the checkout flow and write down everything that's off. I already saw a few. The coupon field doesn't say anything when the code is wrong, the total jumps when the shipping cost loads, and the back button sends you to the home page instead of the cart. Fix those three and tell me what else you find before you change it.
+must: before you change it
+
+@ code-32 claude tools
+said: Move the images from S three to Cloudflare R two and keep the old URLs working with a redirect.
+want: Move the images from S3 to Cloudflare R2 and keep the old URLs working with a redirect.
+
+@ sh-01 shell command
+said: Git status.
+want: git status
+
+@ sh-02 shell command
+said: Git checkout dash b feature slash dark mode.
+want: git checkout -b feature/dark-mode
+
+@ sh-03 shell command
+said: npm run build.
+want: npm run build
+
+@ sh-04 shell command
+said: cd dot dot slash dot dot.
+want: cd ../..
+
+@ sh-05 shell command
+said: docker compose up dash d.
+want: docker compose up -d
+
+@ note-01 notes short
+said: Buy stamps.
+want: Buy stamps.
+
+@ note-02 notes list
+said: Packing list. Passport, chargers, the blue jacket, um, sunscreen, and a book for the plane.
+want: Packing list:
+
+- Passport
+- Chargers
+- The blue jacket
+- Sunscreen
+- A book for the plane
+
+@ note-03 notes filler idea
+said: Idea for the podcast, um, what if every episode starts with, like, a sound from the place we're talking about, and people have to guess where it is.
+want: Idea for the podcast: what if every episode starts with a sound from the place we're talking about, and people have to guess where it is?
+or: Idea for the podcast: what if every episode starts with a sound from the place we're talking about, and people have to guess where it is.
+
+@ note-04 notes meeting long
+said: Notes from the call with Fernhill. They want to start in May, not April, because their old contract runs until the thirtieth. The budget is fixed at eighteen thousand. Decision maker is Colette Brandt, she's the head of operations. Um, next step, we send a proposal by Wednesday, and they'll, they'll get back to us within a week.
+want: Notes from the call with Fernhill:
+
+- They want to start in May, not April, because their old contract runs until the {30th|thirtieth}.
+- The budget is fixed at {18,000|$18,000}.
+- [The] decision maker is Colette Brandt, she's the head of operations.
+- Next step: we send a proposal by Wednesday, and they'll get back to us within a week.
+or: Notes from the call with Fernhill. They want to start in May, not April, because their old contract runs until the {30th|thirtieth}. The budget is fixed at {18,000|$18,000}. [The] decision maker is Colette Brandt, she's the head of operations.
+
+Next step: we send a proposal by Wednesday, and they'll get back to us within a week.
+must: not April
+
+@ note-05 notes recipe
+said: For the dough you need five hundred grams of flour, three hundred and twenty milliliters of water, ten grams of salt and a, a tiny bit of yeast. Let it rest overnight.
+want: For the dough you need 500 {grams|g} of flour, 320 {milliliters|ml} of water, 10 {grams|g} of salt, and a tiny bit of yeast. Let it rest overnight.
+or: For the dough, you need:
+
+- 500 {grams|g} of flour
+- 320 {milliliters|ml} of water
+- 10 {grams|g} of salt
+- A tiny bit of yeast
+
+Let it rest overnight.
+
+@ note-06 notes correction list
+said: Groceries. Eggs, butter, two onions, no, three onions, and olive oil.
+want: Groceries:
+
+- Eggs
+- Butter
+- {Three|3} onions
+- Olive oil
+or: Groceries: eggs, butter, {three|3} onions, and olive oil.
+never: two onions
+
+@ note-07 notes command newline
+said: Gate code is four seven one nine. New line. Wifi password is on the fridge.
+want: Gate code is 4719.
+Wifi password is on the fridge.
+or: Gate code is 4719
+Wi-Fi password is on the fridge
+never: new line
+
+@ note-08 notes diary long
+said: Today was, uh, today was a good day actually. I went for a run before work, about six kilometers, and my knee didn't hurt for once. Work was busy but fine. In the evening I called my dad and we talked for almost an hour about, you know, the house and what he wants to do with the garden. I should call him more often.
+want: Today was a good day, actually. I went for a run before work, about {six|6} {kilometers|km}, and my knee didn't hurt for once. Work was busy but fine.
+
+In the evening I called my dad and we talked for almost an hour about the house and what he wants to do with the garden. I should call him more often.
+or: Today was a good day actually. I went for a run before work, about {six|6} {kilometers|km}, and my knee didn't hurt for once. Work was busy but fine. In the evening I called my dad and we talked for almost an hour about the house and what he wants to do with the garden. I should call him more often.
+must: didn't hurt
+
+@ note-09 notes reminder date
+said: Dentist on January twenty seventh at eight fifteen, bring the insurance card.
+want: Dentist on January {27|27th} at 8:15, bring the insurance card.
+or: Dentist on January {27|27th} at 8:15. Bring the insurance card.
+
+@ note-10 notes todo
+said: Things to do before the move. Cancel the internet, forward the mail, uh, return the library books, and get the deposit back from Mr. Lindgren.
+want: Things to do before the move:
+
+- Cancel the internet
+- Forward the mail
+- Return the library books
+- Get the deposit back from Mr. Lindgren
+
+@ note-11 notes measure
+said: The shelf is one hundred twenty centimeters wide and thirty five deep, so it, it should just fit between the door and the window.
+want: The shelf is 120 {centimeters|cm} wide and 35 deep, so it should just fit between the door and the window.
+
+@ note-12 notes book
+said: Book recommendation from Yusuf, it's called The Salt Path, no sorry, The Salt Road, by somebody called Ellery.
+want: Book recommendation from Yusuf: it's called The Salt Road, by somebody called Ellery.
+never: Salt Path; no sorry
+
+@ note-13 notes true like
+said: The new tiles look like slate but they feel like plastic. I like the grey ones more.
+want: The new tiles look like slate, but they feel like plastic. I like the grey ones more.
+must: look like slate; feel like plastic; like the
+
+@ doc-01 pages prose
+said: The museum was founded in nineteen eighty four by a group of teachers who, um, who wanted to save the old printing presses.
+want: The museum was founded in 1984 by a group of teachers who wanted to save the old printing presses.
+
+@ doc-02 gdocs heading paragraph
+said: The goal of this offsite is to agree on what we're not going to do next year. We have, uh, we have too many projects and not enough people, and every team feels it.
+want: The goal of this offsite is to agree on what we're not going to do next year. We have too many projects and not enough people, and every team feels it.
+must: not going to do
+
+@ doc-03 pages newparagraph
+said: Volunteers meet at the north gate at eight. New paragraph. Please bring gloves and water. Lunch is provided.
+want: Volunteers meet at the north gate at {eight|8}.
+
+Please bring gloves and water. Lunch is provided.
+never: new paragraph
+
+@ doc-04 gdocs list agenda
+said: The agenda for day one is, first, the budget review with Imani, second, a walk along the river, and third, dinner at six thirty.
+want: The agenda for day one is:
+
+1. The budget review with Imani
+2. A walk along the river
+3. Dinner at 6:30
+
+@ doc-05 pages letter
+said: To whom it may concern, I am writing to confirm that Mateo Fuentes has worked with us as a, as a carpenter since two thousand nineteen. He is reliable, careful and, um, very good with apprentices. I recommend him without hesitation. Yours sincerely, Agnes Thorne.
+want: To whom it may concern,
+
+I am writing to confirm that Mateo Fuentes has worked with us as a carpenter since 2019. He is reliable, careful, and very good with apprentices. I recommend him without hesitation.
+
+Yours sincerely,
+Agnes Thorne
+
+@ doc-06 gdocs long
+said: The first thing people notice about the valley is how quiet it is. There's no main road, and the, the nearest train station is about twenty kilometers away. For a long time that was a problem. Young people left, the school closed, and by, um, by two thousand and ten only sixty families were still living there. Then a few years ago something changed. A couple from the coast bought the old dairy and turned it into a small hotel, and suddenly there was a reason to come. Today the bakery is open again, there's a bus three times a day, and, you know, last summer the village even had its own film festival. Nobody here would call it a miracle. They'd say it was a lot of work.
+want: The first thing people notice about the valley is how quiet it is. There's no main road, and the nearest train station is about {20|twenty} kilometers away. For a long time that was a problem. Young people left, the school closed, and by 2010 only {60|sixty} families were still living there.
+
+Then a few years ago something changed. A couple from the coast bought the old dairy and turned it into a small hotel, and suddenly there was a reason to come. Today the bakery is open again, there's a bus three times a day, and last summer the village even had its own film festival.
+
+Nobody here would call it a miracle. They'd say it was a lot of work.
+must: no main road; nobody
+
+@ doc-07 pages restart
+said: Our main risk is, well there are two risks really, the supplier in Porto and the, the weather in March.
+want: There are two risks, really: the supplier in Porto and the weather in March.
+or: Our main risk is, well, there are two risks really: the supplier in Porto and the weather in March.
+or: Our main risks are the supplier in Porto and the weather in March.
+
+@ doc-08 gdocs percent
+said: About one third of the respondents, thirty four percent, said they would pay more for repairs if the shop was within walking distance.
+want: About one third of the respondents, 34%, said they would pay more for repairs if the shop was within walking distance.
+or: About one third of the respondents (34%) said they would pay more for repairs if the shop was within walking distance.
+
+@ doc-09 pages quote
+said: My grandmother always said, quote, measure twice and cut once, end quote, and she was right about most things.
+want: My grandmother always said, "Measure twice and cut once," and she was right about most things.
+or: My grandmother always said "measure twice and cut once", and she was right about most things.
+never: end quote
+
+@ doc-10 gdocs talk about words
+said: Avoid the word basically in the intro, and don't write um or like in quotes from customers.
+want: Avoid the word "basically" in the intro, and don't write "um" or "like" in quotes from customers.
+or: Avoid the word basically in the intro, and don't write um or like in quotes from customers.
+must: basically; um; like
+
+@ doc-11 pages short
+said: Chapter seven.
+want: Chapter {7|seven}
+or: Chapter {7|seven}.
+
+@ find-01 search short
+said: Weather in Tromsø tomorrow.
+want: weather in Tromsø tomorrow
+
+@ find-02 search filler
+said: Um, how do I get, uh, red wine out of a wool carpet?
+want: how do I get red wine out of a wool carpet
+or: how do I get red wine out of a wool carpet?
+
+@ find-03 search product
+said: Best noise cancelling headphones under two hundred dollars.
+want: best noise cancelling headphones under $200
+
+@ find-04 maps address
+said: Nineteen Harbour Lane, Whitby.
+want: 19 Harbour Lane, Whitby
+or: 19 Harbour Lane Whitby
+
+@ find-05 search correction
+said: Flights from Oslo to, no, from Bergen to Copenhagen in July.
+want: flights from Bergen to Copenhagen in July
+never: Oslo
+
+@ find-06 search code
+said: Python type error none type object is not iterable.
+want: Python TypeError NoneType object is not iterable
+or: Python TypeError: 'NoneType' object is not iterable
+or: Python type error none type object is not iterable
+
+@ find-07 search question
+said: What time does the pharmacy on Mill Road close?
+want: what time does the pharmacy on Mill Road close
+or: what time does the pharmacy on Mill Road close?
+
+@ find-08 search years
+said: Used Honda Civic twenty nineteen to twenty twenty one near me.
+want: used Honda Civic 2019 to 2021 near me
+
+@ find-09 maps short
+said: Gas station.
+want: gas station
+
+@ web-01 webform appointment
+said: Hi, um, I'd like to book a cleaning for my daughter, she's nine. Any weekday after four would work, but not Wednesdays. You can call me at five five five, eight one two, six six oh nine.
+want: Hi, I'd like to book a cleaning for my daughter. She's {nine|9}. Any weekday after {four|4} would work, but not Wednesdays. You can call me at 555-812-6609.
+or: Hi, I'd like to book a cleaning for my daughter, she's {nine|9}. Any weekday after {four|4} would work, but not Wednesdays. You can call me at 555 812 6609.
+must: not Wednesdays
+
+@ web-02 review praise
+said: Bought these boots for a hike in the Dolomites and they were, they were perfect from day one. No blisters, warm, and they dried overnight. The laces are a bit short though. Four out of five stars.
+want: Bought these boots for a hike in the Dolomites and they were perfect from day one. No blisters, warm, and they dried overnight. The laces are a bit short though. {Four|4} out of {five|5} stars.
+or: Bought these boots for a hike in the Dolomites and they were perfect from day one. No blisters, warm, and they dried overnight. The laces are a bit short, though. {4/5|4 out of 5} stars.
+must: no blisters
+
+@ web-03 issue bug long
+said: Sync stops after the laptop wakes up from sleep. Steps to reproduce. One, open the app and start a sync. Two, close the lid for about a minute. Three, open it again. Expected, the sync continues. What actually happens is, um, it says connected but nothing moves until you restart it. I'm on version one point eight point two, macOS twenty six.
+want: Sync stops after the laptop wakes up from sleep.
+
+Steps to reproduce:
+
+1. Open the app and start a sync.
+2. Close the lid for about a minute.
+3. Open it again.
+
+Expected: the sync continues.
+
+What actually happens: it says connected, but nothing moves until you restart it.
+
+I'm on version 1.8.2, macOS 26.
+must: nothing moves
+
+@ web-04 issue comment
+said: I can confirm this, same thing on Windows eleven. Downgrading to one point eight point one fixes it for me.
+want: I can confirm this, same thing on Windows 11. Downgrading to 1.8.1 fixes it for me.
+
+@ web-05 webform cancel
+said: I want to cancel my membership at the end of this month. My member number is B, seven seven two one four. Please confirm by email.
+want: I want to cancel my membership at the end of this month. My member number is B77214. Please confirm by email.
+or: I want to cancel my membership at the end of this month. My member number is B-77214. Please confirm by email.
+
+@ web-06 review filler negative
+said: Honestly, um, I expected more. The zipper broke after like two weeks, and customer service just, they just sent me the same email three times.
+want: Honestly, I expected more. The zipper broke after [like] two weeks, and customer service just sent me the same email three times.
+or: Honestly, I expected more. The zipper broke after [like] two weeks, and customer service, they just sent me the same email three times.
+
+@ web-07 webform short
+said: No allergies.
+want: No allergies.
+
+@ web-08 issue feature
+said: It would be really nice if you could pin a folder to the top. Right now I have about two hundred folders and I use, like, three of them every day.
+want: It would be really nice if you could pin a folder to the top. Right now I have about {200|two hundred} folders and I use [like] three of them every day.
+must: three of them
+
+@ web-09 webform question
+said: Do you also repair older sewing machines? Mine is a Pfaff from the seventies, it still runs but it, it skips stitches.
+want: Do you also repair older sewing machines? Mine is a Pfaff from the {seventies|70s|'70s}. It still runs, but it skips stitches.
+or: Do you also repair older sewing machines? Mine is a Pfaff from the {seventies|70s|'70s}, it still runs but it skips stitches.
+
+@ web-10 gdocs comment
+said: This paragraph repeats what we say in section two, can we cut it?
+want: This paragraph repeats what we say in section {two|2}. Can we cut it?
+or: This paragraph repeats what we say in section {two|2}, can we cut it?
