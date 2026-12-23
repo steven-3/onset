@@ -436,6 +436,26 @@ mod tests {
         }
     }
 
+    /// The model is told to cut "um". In German that is a word, so its edit is not used.
+    #[test]
+    fn a_rewrite_in_another_language_may_not_drop_a_word_that_is_a_filler_in_english() {
+        let german = TextEngine::new(Vec::new(), true, Some("de-DE".into()));
+        for mode in ["professional", "prompt"] {
+            let accepts = |said: &str, wrote: &str| {
+                let request = german.rewrite_request(said.into(), mode.into()).unwrap();
+                german
+                    .accept_rewrite(request.source, wrote.into(), mode.into())
+                    .is_some()
+            };
+            let said = "Was will er morgen im Park machen";
+            assert!(
+                accepts(said, "Was will er morgen im Park machen?"),
+                "{mode}"
+            );
+            assert!(!accepts(said, "Was will morgen im Park machen?"), "{mode}");
+        }
+    }
+
     #[test]
     fn a_taught_word_is_written_in_any_language() {
         let german = TextEngine::new(
