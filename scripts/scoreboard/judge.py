@@ -2,7 +2,7 @@
 
 import re
 
-from words import LIST_MARK, Word, has, norms, split, stem
+from words import LIST_MARK, Word, clocks, has, norms, split, stem
 
 # What a dictation can lose, out of 100. What does not apply to a case is left out of it.
 WEIGHTS = {"words": 30, "names": 20, "meaning": 20, "filler": 10, "layout": 10, "marks": 10}
@@ -128,7 +128,8 @@ def align(ref, hyp):
 
 def edits(ref_text, hyp_text):
     """Word errors and reference words, for a speech model's text against what was said."""
-    ref, hyp = split(ref_text), split(hyp_text)
+    ref = split(ref_text)
+    hyp = split(clocks(hyp_text, [w.norm for w in ref]))
     ref, hyp = glue(ref, hyp), glue(hyp, ref)
     return sum(1 for r, h in align(ref, hyp) if not (r and h and r.norm == h.norm)), len(ref)
 
@@ -173,7 +174,9 @@ def judge(case, heard, final):
 
 def judge_one(case, want, heard, final):
     family = case["family"]
-    final = final.strip()
+    final = as_written = final.strip()
+    right = norms(re.sub(r"[\[\]{}|]", " ", want))
+    final, heard = clocks(final, right), clocks(heard, right)
     final_norms = norms(final)
     want = resolve(want, final, final_norms)
     ref, hyp = split(want), split(final)
@@ -217,7 +220,7 @@ def judge_one(case, want, heard, final):
     # Names and numbers.
     items = key_items(want)
     if items:
-        written = [t.strip("\"'“”‘’()[]`*.,;:!?…") for t in final.split()]
+        written = [t.strip("\"'“”‘’()[]`*.,;:!?…") for t in as_written.split()]
         folded = {t.casefold() for t in written}
         bad, score = [], 0.0
         for item in items:

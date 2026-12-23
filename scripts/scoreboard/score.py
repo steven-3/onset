@@ -230,26 +230,51 @@ def run(args):
         for ident, row in plug_in(args.clean_cmd, given, "text").items():
             done[ident].update(final=row["text"], polish_ms=row.get("ms"), used_llm=True, why_not=None)
 
-    out = []
     for c in chosen:
         row = done[c["id"]]
         for key in ("stt_ms", "audio_ms"):
             row[key] = row.get(key) if row.get(key) is not None else heard[c["id"]].get(key)
-        spoken = bool(wavs) or bool(args.heard)
-        verdict = judge.judge(c, row["heard"] if spoken else c["said"], row["final"])
-        if c.get("plain_words"):
-            verdict = words_only(c, row)
-        errors, of = judge.edits(c["said"], row["heard"])
-        out.append({**{k: c[k] for k in ("id", "place", "family", "tags", "half")}, **row, **verdict,
-                    "heard_wrong": errors, "said_words": of, "wav": wavs.get(c["id"])})
+        row["wav"] = wavs.get(c["id"])
     result = {"label": args.label, "setup": setup(args, wavs), "spoken": bool(wavs) or bool(args.heard),
-              "memory_mb": memory, "rows": out}
+              "memory_mb": memory}
+    result["rows"] = [scored(c, done[c["id"]], result["spoken"]) for c in chosen]
+    print(save(result, args.worst))
+
+
+def scored(case, row, spoken):
+    if case.get("plain_words"):
+        verdict = words_only(case, row)
+    else:
+        verdict = judge.judge(case, row["heard"] if spoken else case["said"], row["final"])
+    errors, of = judge.edits(case["said"], row["heard"])
+    return {**{k: case[k] for k in ("id", "place", "family", "tags", "half", "said")}, **row, **verdict,
+            "plain_words": bool(case.get("plain_words")), "heard_wrong": errors, "said_words": of}
+
+
+def save(result, worst):
     folder = OUT / "runs"
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / f"{args.label}.json").write_text(json.dumps(result, indent=0))
-    page = report(result, args.worst)
-    (folder / f"{args.label}.txt").write_text(page)
-    print(page)
+    (folder / f"{result['label']}.json").write_text(json.dumps(result, indent=0))
+    page = report(result, worst)
+    (folder / f"{result['label']}.txt").write_text(page)
+    return page
+
+
+def rejudge(args):
+    """Runs from before a change to the cases or the points, judged again without running them."""
+    known = {c["id"]: c for c in cases()}
+    for label in args.labels:
+        result = load(label)
+        rows = []
+        for row in result["rows"]:
+            case = known.get(row["id"])
+            if not case and row.get("plain_words"):
+                case = {**row, "wants": [row["said"]], "must": [], "never": []}
+            if case:
+                rows.append(scored(case, row, result["spoken"]))
+        result["rows"] = rows
+        page = save(result, args.worst)
+        print("\n".join(page.split("\n")[:8]) + "\n")
 
 
 def words_only(case, row):
@@ -499,7 +524,7 @@ def check(_args):
             wrong.append(f"{c['id']}: nothing gets points")
     for said, written in (("two hundred and five", "205"), ("three thirty", "3:30"), ("one point eight point one", "1.8.1"),
                           ("nineteen eighty four", "1984"), ("nine oh four three", "9043"), ("March fourteenth", "March 14"),
-                          ("three and a half percent", "3.5%"), ("nine hundred eighty dollars", "$980"), ("six B", "6B")):
+                          ("three and a half percent", "3.5%"), ("nine hundred eighty dollars", "$980"), ("it is", "it's"), ("can not", "can't"), ("six B", "6B")):
         if judge.norms(said) != judge.norms(written):
             wrong.append(f"{said!r} is not read as {written!r}")
     if wrong:
@@ -518,7 +543,7 @@ def speak(args):
         path = folder / f"{case['id']}.wav"
         if path.exists():
             return 0
-        part = path.with_suffix(".part.wav")
+        part = folder / f".{case['id']}.{os.getpid()}.wav"
         for voice in (VOICES[n % len(VOICES)], "Samantha"):
             done = subprocess.run(["say", "-v", voice, "-r", str(RATES[n % len(RATES)]), "-o", str(part),
                                    "--data-format=LEI16@16000", case["said"]], stderr=subprocess.PIPE)
@@ -571,6 +596,10 @@ def main():
     s.add_argument("label")
     s.add_argument("ids", nargs="+")
     s.set_defaults(do=show)
+    j = commands.add_parser("rejudge", help="judge saved runs again after a change to the cases or the points")
+    j.add_argument("labels", nargs="+")
+    j.add_argument("--worst", type=int, default=10)
+    j.set_defaults(do=rejudge)
     x = commands.add_parser("check", help="test the cases and the judge")
     x.set_defaults(do=check)
     k = commands.add_parser("speak", help="have system voices speak the cases into wav files")
