@@ -88,13 +88,12 @@ extension Store {
 struct Workspace: View {
     @Environment(Store.self) private var store
     var correcting = false
-    var editing: Mode?
 
     var body: some View {
         MainWindow {
             switch store.section {
             case .history: HistoryPage(fix: correcting)
-            case .modes: ModesPage(edit: editing)
+            case .modes: ModesPage()
             case .vocabulary: VocabularyPage()
             case .models: ModelsPage()
             case .settings: SettingsPage()

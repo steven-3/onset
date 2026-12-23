@@ -203,4 +203,7 @@ pub mod layout {
     pub const THUMB: f32 = 18.0;
     pub const PROGRESS: f32 = 5.0;
     pub const COMPACT_RAIL_MAC: f32 = 96.0;
+    pub const SHEET: f32 = 480.0;
+    pub const SHEET_LIST: f32 = 400.0;
+    pub const TEXT_AREA: f32 = 112.0;
 }

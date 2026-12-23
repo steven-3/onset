@@ -145,11 +145,8 @@ struct Behavior {
                 }
             }.padding(.horizontal, Space.row).frame(maxHeight: .infinity).background(Onset.canvas)
         }
-        let settings = try RenderFixtures(in: pictures).store(.typical)
-        settings.section = .settings
-        guard settings.settings.appStyles.enabled else { throw EngineFailure(message: "App styles defaulted off") }
-        try SnapshotRenderer.writePair(to: pictures, name: "app-styles", size: CGSize(width: LayoutSize.window.width, height: 1360)) {
-            MainWindow { SettingsPage() }.onset(settings)
+        guard try RenderFixtures(in: pictures).store(.typical).settings.appStyles.enabled else {
+            throw EngineFailure(message: "App styles defaulted off")
         }
         print("PASS the mode bar fits Casual, Clean, Professional and Prompt")
     }
@@ -288,13 +285,14 @@ struct Behavior {
         }
         let download = "Download " + model.name
         let keepsText = CoreCopy.languageModelKeepsText
-        let custom = store.settings.modes.last(where: \.custom)
+        guard let custom = store.settings.modes.last(where: \.custom) else { throw EngineFailure(message: "No custom mode") }
 
         store.openLanguageModels()
         precondition(store.section == .models && store.modelKind == .llm, "The language model is set up on Models")
-        try expect(await words(ModelsPage()), shows: [CoreCopy.languageModelNotInstalled, download, "Set up OpenAI"],
-                   hides: [CoreCopy.languageModelInstalled + ": ", keepsText], "Models without a language model")
-        try expect(await words(ModesPage(edit: custom)), shows: [CoreCopy.languageModelNeeded, download],
+        try expect(await words(ModelsPage()), shows: [CoreCopy.modelsSpeech, CoreCopy.modelsRewriting, CoreCopy.modelsServices,
+                                                      modelsRewritingAbout(installed: false), download, modelsServicesAbout(connected: false)],
+                   hides: [modelsRewritingAbout(installed: true), "Test the model"], "Models without a language model")
+        try expect(await words(ModeEditor(mode: custom)), shows: [CoreCopy.languageModelNeeded, download],
                    hides: [keepsText], "Mode editor without a model")
         try expect(await words(ModesPage()), shows: [CoreCopy.languageModelNeeded], "Modes without a model")
         try expect(await words(HistoryPage()), shows: [CoreCopy.languageModelOffer, download], "History without a model")
@@ -314,15 +312,67 @@ struct Behavior {
         store.reload()
         precondition(store.languageModelOffer == nil)
         try expect(await words(HistoryPage()), hides: [CoreCopy.languageModelOffer], "History with the model")
-        try expect(await words(ModelsPage()), shows: ["\(CoreCopy.languageModelInstalled): \(model.name)"],
-                   hides: [CoreCopy.languageModelNotInstalled, download], "Models with the language model")
-        try expect(await words(ModesPage(edit: custom)), shows: [keepsText], "Mode editor with the model")
+        try expect(await words(ModelsPage()), shows: [modelsRewritingAbout(installed: true), "\(model.name) is in use", "Test the model"],
+                   hides: [modelsRewritingAbout(installed: false), download], "Models with the language model")
+        try expect(await words(ModeEditor(mode: custom)), shows: [keepsText], "Mode editor with the model")
+
+        guard let openai = ProviderPreset.services.first(where: { $0.id == "openai" }) else { throw EngineFailure(message: "No OpenAI preset") }
+        try expect(await words(ServiceSheet(preset: openai, saved: nil)), shows: ["API key", "Connect"],
+                   hides: ["Test connection", "Disconnect"], "A service before it is connected")
+        store.perform { try $0.createProvider(ProviderConfig(id: openai.id, name: openai.rawValue,
+            kind: .openAiCompatible(baseUrl: openai.endpoint, model: openai.defaultModel, key: "sample"))) }
+        store.perform { try $0.updateMode({ var mode = custom; mode.polish = .llm(openai.id); return mode }()) }
+        try expect(await words(ModelsPage()), shows: [modelsServicesAbout(connected: true), "Edit OpenAI", "Rewrites \(custom.name)."],
+                   "Models with a connected service")
+        try expect(await words(ServiceSheet(preset: openai, saved: store.service(openai))),
+                   shows: ["API key", "Test connection", "Disconnect"], "A connected service")
 
         engine.entries[0].rewrite = "Word rules only: no language model"
         store.reload()
         try expect(await words(HistoryPage()), hides: ["Word rules only"], "A History row before What you said")
         try expect(await words(HistoryPage(raw: true)), shows: ["Word rules only: no language model"], "A History row with its raw words")
         print("PASS the app says when Prompt and Professional have no language model, offers it, and stops once it is there")
+    }
+
+    /// A click on a mode uses it, its two buttons are there for VoiceOver without the pointer, and the menu
+    /// of an app rule can hand its apps back to the selected mode.
+    private static func checkModes() async throws {
+        let store = Store(MockEngineClient())
+        let panel = NSPanel(contentRect: CGRect(origin: .zero, size: CGSize(width: LayoutSize.window.width, height: 1200)),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let page = NSHostingView(rootView: ModesPage().onset(store))
+        panel.contentView = page
+        panel.orderFrontRegardless()
+        defer { panel.orderOut(nil) }
+        await Task.detached {
+            var windows: CFTypeRef?
+            _ = AXUIElementCopyAttributeValue(AXUIElementCreateApplication(getpid()), kAXWindowsAttribute as CFString, &windows)
+        }.value
+        try await Task.sleep(for: .milliseconds(250))
+        func button(_ name: String) throws -> CGRect {
+            guard let node = elements(page).first(where: {
+                $0.value(forKey: "accessibilityRole") as? String == "AXButton" && $0.value(forKey: "accessibilityLabel") as? String == name
+            }), let frame = node.value(forKey: "accessibilityFrame") as? CGRect, !frame.isEmpty else {
+                throw EngineFailure(message: "Modes has no button " + name)
+            }
+            return frame
+        }
+        for name in ["Prompt", "Clean"] {
+            _ = try (button("Try " + name), button("Edit " + name))
+            let frame = try button(name)
+            click(panel.convertPoint(fromScreen: CGPoint(x: frame.midX, y: frame.midY)), in: panel)
+            try await Task.sleep(for: .milliseconds(250))
+            guard store.currentMode == name else { throw EngineFailure(message: "A click on \(name) left \(store.currentMode)") }
+        }
+
+        func rule() -> StyleRule { store.settings.appStyles.rules.first { $0.builtIn }! }
+        let style = rule().style
+        store.ruleStyle(rule()).wrappedValue = nil
+        precondition(!rule().enabled && rule().style == style && store.ruleStyle(rule()).wrappedValue == nil,
+                     "Selected mode did not turn the rule off")
+        store.ruleStyle(rule()).wrappedValue = .casual
+        precondition(rule().enabled && rule().style == .casual, "A style did not turn the rule on again")
+        print("PASS a click on a mode uses it, and an app rule can go back to the selected mode")
     }
 
     private static func checkHistory() async throws {
@@ -717,8 +767,7 @@ struct Behavior {
         let initialStrings = textAndLabels(in: page)
         for required in [
             "Updates",
-            "Version",
-            "0.1.0-nightly.20261221 (Nightly · build 202612211858)",
+            "Version 0.1.0-nightly.20261221 (Nightly · build 202612211858)",
             "Release channel",
             "Stable is tested. Nightly gets new features first and may have bugs.",
             "Check automatically",
@@ -1215,6 +1264,7 @@ struct Behavior {
         try await checkSettingsCoverage()
         try await checkHistory()
         try await checkLanguageModel()
+        try await checkModes()
         checkTranscript()
         precondition(Shortcut.parse(key: "a", flags: []) == nil)
         precondition(Shortcut.parse(key: "\u{1b}", flags: .option) == nil)

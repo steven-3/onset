@@ -172,7 +172,7 @@ title = "App styles: the app the words go to picks Professional (mail), Casual (
 settings = ["app_styles.enabled"]
 modes = ["casual", "professional", "prompt"]
 style_groups = ["mail", "messages", "chat", "terminals", "code", "assistants"]
-mac = { status = "done", note = "Settings > General has the switch, each rule's style and switch, and Add an app. The mode bar also offers Prompt. The recording bar names the applied style after delivery", checked = "Engine tests (`engine_runtime.rs`): a rule picks the style, one event per dictation, History keeps it, the rewrite ahead and the priming use it, Raw wins, off is main's path, a password field switches rules off and reaches no model, a late look leaves the selected mode, the style gives way at the paste when the words go to another app, a rule's style never reaches a provider that is not the local kind. Rule table against 90 contexts (`fixtures/styles/routing.tsv`) and the review's 38 (`fixtures/styles/review/routing.tsv`). Style sets through the real model (`scripts/styles/score.sh`). Behavior checks cover the four mode buttons and style confirmation. With T3 Code in front, a WAV dictation chose Prompt and delivered a three-item list to a private clipboard. Insertion into T3 Code remains unchecked" }
+mac = { status = "done", note = "Modes has the switch, a menu for each app group with its style or the selected mode, and Add an app. The switch is in Settings > General too. The mode bar also offers Prompt. The recording bar names the applied style after delivery", checked = "Engine tests (`engine_runtime.rs`): a rule picks the style, one event per dictation, History keeps it, the rewrite ahead and the priming use it, Raw wins, off is main's path, a password field switches rules off and reaches no model, a late look leaves the selected mode, the style gives way at the paste when the words go to another app, a rule's style never reaches a provider that is not the local kind. Rule table against 90 contexts (`fixtures/styles/routing.tsv`) and the review's 38 (`fixtures/styles/review/routing.tsv`). Style sets through the real model (`scripts/styles/score.sh`). Behavior checks cover the four mode buttons and style confirmation. With T3 Code in front, a WAV dictation chose Prompt and delivered a three-item list to a private clipboard. Insertion into T3 Code remains unchecked" }
 windows = { status = "partial", note = "the shared engine and rule table, with Windows app ids, exe names and browser titles, and a \"Write for the app\" check item in the tray menu's Settings (disabled during a dictation). The package ids come from the Microsoft Store catalog, winget and MSIX manifests, and the exe names for eM Client, Spark, Canary Mail, Postbox and Fleet from public pages; none has been seen on a real Windows machine. Individual rules are edited in the settings file", checked = "Windows-shaped contexts built with `build_app_context` drive the table (`inflect-platform/tests/windows_app_styles.rs`). Unit tests for the menu switch and its save (`settings_menu.rs`, `tray_model.rs`, `presenter.rs`). Wine step 6c turns \"Write for the app\" off and back on through the tray menu and checks `settings.json`. Applying a rule to a real Windows app is unchecked" }
 ios = { status = "not-applicable", note = "iOS does not tell a keyboard which app it is in. Casual, Professional and Prompt are chosen by hand", checked = "" }
 
@@ -188,7 +188,7 @@ ios = { status = "partial", note = "Keep as spoken, in the bar while a rewrite r
 id = "cloud-rewrite"
 group = "dictation"
 title = "Rewrite with a cloud provider and an API key"
-mac = { status = "done", note = "Models lists the connected services, and each opens a sheet for its key", checked = "Wire tests (`inflect-llm/tests/*_wire.rs`)" }
+mac = { status = "done", note = "Models lists the connected services with the modes that use them. Choose service opens a sheet for the key, the model and a server of your own, with a test and Disconnect. A mode picks its service in its editor", checked = "Wire tests (`inflect-llm/tests/*_wire.rs`)" }
 windows = { status = "partial", note = "keys go to Windows Credential Manager. No screen to enter one", checked = "Unit tests" }
 ios = { status = "not-started", note = ". Not planned for the first version", checked = "" }
 
@@ -350,7 +350,7 @@ ios = { status = "partial", note = "the History tab, with search, Copy, Original
 id = "settings-window"
 group = "ui"
 title = "Settings window"
-mac = { status = "done", note = "General, Privacy and About, in groups", checked = "unchecked" }
+mac = { status = "done", note = "General, Privacy and About, in groups", checked = "Settings coverage check (`apps/macos/Checks/Behavior.swift`)" }
 windows = { status = "partial", note = "no window. A Settings submenu in the tray menu, built from the shared setting list (`settings_schema.rs`), so a new setting shows up in it by itself: check items, and submenus for choices, microphones, speech models, days and minutes. The shortcut is shown and cannot be changed there. App style rules, vocabulary and cloud providers: `inflect` or the settings file. Settings cannot be changed during a dictation. Help lines are not shown", checked = "Settings menu tests (`settings_menu.rs`), and Wine step 6c changes three settings in it and reads each back from `settings.json`. Wine step 2 for `inflect config`" }
 ios = { status = "partial", note = "the names and help lines come from the shared list (`setting_labels` in `inflect-mobile`), worded for an iPhone", checked = "Rust tests (`inflect-core`, `inflect-mobile`), and drawings made on the Mac" }
 
@@ -358,7 +358,7 @@ ios = { status = "partial", note = "the names and help lines come from the share
 id = "first-run-setup"
 group = "ui"
 title = "First-run setup and permissions"
-mac = { status = "done", note = "", checked = "Walkthrough check" }
+mac = { status = "done", note = "one step at a time: where the words go, each permission, the speech model, a try", checked = "Walkthrough check" }
 windows = { status = "partial", note = "no window of its own: a standard dialog asks before the speech model is downloaded, and one says how to dictate when it is ready, each once. The menu has what is still to do: the download, its progress, a cancel item, why it stopped, and the microphone switch that is off, by its name in Windows 11. A PC without AVX2, FMA or F16C is told so and downloads nothing", checked = "Decision and text tests (`model_setup.rs`, `presenter_setup_tests.rs`, `first_run.rs`). Wine step 6e, on an empty profile with a local server in place of the real address: setup, a No, the menu item, a quit and a lost connection midway, the first dictation, no internet, a full disk, a simulated old processor. Nothing on real Windows" }
 ios = { status = "partial", note = "microphone, language, keyboard and a page to practise on", checked = "Tests on the Mac: `SetupTests.swift`" }
 
@@ -367,7 +367,7 @@ id = "manage-models"
 group = "ui"
 title = "Download and manage models"
 settings = ["speech_model"]
-mac = { status = "done", note = "downloads trust the certificates the system trusts, and one it does not trust, or a server that answers with an error, is not reported as a missing network", checked = "Live check (`apps/macos/Checks/Live.swift`, catalog). Certificates: tests in `inflect-models` with a local HTTPS server" }
+mac = { status = "done", note = "one page with Speech, Rewriting on this device and Connected services. A line under each says what it does, whether it is installed and what happens without it. Downloads trust the certificates the system trusts, and one it does not trust, or a server that answers with an error, is not reported as a missing network", checked = "Live check (`apps/macos/Checks/Live.swift`, catalog). Certificates: tests in `inflect-models` with a local HTTPS server" }
 windows = { status = "partial", note = "the tray menu downloads the recommended speech model, and Settings offers the rewriting model with its size and what it adds, never by itself. A stopped download goes on where it was, and the free space is checked before it starts. A lost connection, a certificate Windows does not trust and a fault of the server each have their own words. A speech model that is there and does not load is offered again: the file is checked, replaced when it is damaged, and loaded. The rewriting model, asked for while the speech model comes, waits for it. Settings choose among the installed speech models. Removing one and downloading another is `inflect models` only", checked = "Item and value tests (`settings_menu.rs`), state tests (`model_setup.rs`), which are all there is for a model that does not load. Wine step 6e for the speech model's download and the rewriting model's question. The shipped setup program and app downloaded the speech model from its real address once, under Wine. Wine step 1 for `inflect models`. The rewriting model's download itself: tests with a faked download only" }
 ios = { status = "not-applicable", note = "the recognizer is Apple's, and iOS keeps its files. See \"Language you speak\"", checked = "" }
 
@@ -376,7 +376,7 @@ id = "manage-modes"
 group = "ui"
 title = "Manage modes"
 settings = ["mode"]
-mac = { status = "done", note = "", checked = "Live check (custom mode)" }
+mac = { status = "done", note = "a click on a mode uses it. Pointing at one shows Try and Edit. A mode of your own has a name and instructions, and every mode but Raw a choice of what rewrites it", checked = "Behavior check (a click uses a mode, both buttons, the app style menu). Live check (custom mode)" }
 windows = { status = "partial", note = "`inflect modes` only", checked = "" }
 ios = { status = "partial", note = "the built-in modes, their examples and a way to try them. No modes of your own yet", checked = "Rust tests (`inflect-mobile`)" }
 
@@ -454,7 +454,7 @@ id = "warm-unload-idle"
 group = "running"
 title = "Unload speech model when idle (`warm.unload_after_idle_secs`)"
 settings = ["warm.unload_after_idle_secs"]
-mac = { status = "done", note = "Settings > Privacy > Memory (Keep loaded or unload after 1/5/10/30 minutes)", checked = "Engine idle-unload tests (`engine_runtime.rs`) and Settings coverage check (`apps/macos/Checks/Behavior.swift`)" }
+mac = { status = "done", note = "Settings > General > Memory (Keep loaded or unload after 1/5/10/30 minutes)", checked = "Engine idle-unload tests (`engine_runtime.rs`) and Settings coverage check (`apps/macos/Checks/Behavior.swift`)" }
 windows = { status = "partial", note = "the shared engine applies it. In the tray menu's Settings: 1, 5, 10 or 30 minutes, or keep it loaded", checked = "Engine tests as Windows programs under Wine (step 7), with a fake speech engine: `idle_unload_unloads_model_after_configured_period`. Wine step 6c chooses 10 minutes in the menu, reads it back from `settings.json` and takes `06c-tray-menu-settings.png` with the mark on it. The unload itself: not run with the real helper" }
 ios = { status = "not-applicable", note = "the recognizer is Apple's", checked = "" }
 

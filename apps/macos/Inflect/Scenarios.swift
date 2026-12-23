@@ -130,6 +130,9 @@ struct RenderFixtures {
 }
 
 extension SnapshotRenderer {
+    /// Tall enough to show a long page to its end.
+    private static let wholePage: CGFloat = 1360
+
     static func scenarios(to directory: URL) throws {
         let fixtures = try RenderFixtures(in: directory)
 
@@ -153,9 +156,9 @@ extension SnapshotRenderer {
                     ZStack { Onset.desktop; view().windowProof(size) }.onset(store).environment(\.appearsActive, true)
                 }
             }
-            func workspace(_ name: String, _ section: SectionName, correcting: Bool = false, mode: Mode? = nil) throws {
+            func workspace(_ name: String, _ section: SectionName, correcting: Bool = false, height: CGFloat = LayoutSize.window.height) throws {
                 store.section = section
-                try window(name) { Workspace(correcting: correcting, editing: mode) }
+                try window(name, size: CGSize(width: LayoutSize.window.width, height: height)) { Workspace(correcting: correcting) }
             }
             func service(_ name: String, _ preset: ProviderPreset, verdict: ConnectionVerdict? = nil) throws {
                 let saved = store.settings.providers.first { $0.id == preset.id }
@@ -185,17 +188,14 @@ extension SnapshotRenderer {
                 }
             }
             try workspace("history", .history)
-            try workspace("modes", .modes)
+            try workspace("modes", .modes, height: Self.wholePage)
             try workspace("vocabulary", .vocabulary)
-            for kind in ModelKind.allCases {
-                store.modelKind = kind
-                try workspace(kind.rawValue.lowercased(), .models)
-            }
+            try workspace("models", .models, height: Self.wholePage)
             try service("service", .openai, verdict: scenario == .rejected ?
                         .badKey(detail: "The provider rejected this API key. Replace it, save, and test again.") : nil)
             for tab in SettingsTab.allCases {
                 store.tab = tab
-                try workspace(String(describing: tab), .settings)
+                try workspace(String(describing: tab), .settings, height: tab == .general ? Self.wholePage : LayoutSize.window.height)
             }
             for step in [SetupStep.welcome, .access, .model, .test] {
                 try render("setup-\(step)") {
@@ -219,23 +219,25 @@ extension SnapshotRenderer {
             if scenario == .rulesOnly, let model = store.missingLanguageModel {
                 store.section = .history
                 try window("compact-history", size: LayoutSize.compactWindow) { Workspace() }
-                try workspace("new-mode", .modes, mode: Mode(name: "", kind: .custom(instructions: ""), polish: .llm("local")))
+                try render("new-mode") { ModeEditor(mode: Mode(name: "", kind: .custom(instructions: ""), polish: .llm("local"))) }
                 for (name, phase) in [("downloading", DownloadPhase.downloading),
                                       ("failed", .failed(message: "Check your internet connection, then try again."))] {
                     store.engine.observer?(.downloadProgress(DownloadProgress(modelId: model.id,
                         downloadedBytes: model.sizeBytes * 38 / 100, totalBytes: model.sizeBytes, phase: phase)))
                     try menu("menu-" + name)
                     try workspace("history-" + name, .history)
-                    store.modelKind = .llm
-                    try workspace("llm-" + name, .models)
+                    try workspace("models-" + name, .models, height: Self.wholePage)
                 }
             }
 
             guard [.fresh, .typical, .worst].contains(scenario) else { continue }
             try service("endpoint", .custom)
-            try workspace("new-mode", .modes, mode: Mode(name: "", kind: .custom(instructions: "")))
+            try render("new-mode") { ModeEditor(mode: Mode(name: "", kind: .custom(instructions: ""))) }
+            if let mode = store.settings.modes.first(where: { $0.kind == .professional }) {
+                try render("edit-built-in-mode") { ModeEditor(mode: mode) }
+            }
             if let mode = store.settings.modes.last(where: \.custom) {
-                try workspace("edit-mode", .modes, mode: mode)
+                try render("edit-mode") { ModeEditor(mode: mode) }
                 try render("preview") { ModePreview(mode: mode) }
             }
             try render("add-word") { WordEditor(word: VocabEntry(term: "", heardAs: [""]), remove: {}) }
@@ -250,7 +252,7 @@ extension SnapshotRenderer {
             }
             try render("storage") { StorageManager() }
             try render("add-model") {
-                AddModel(kind: .speech, link: "https://huggingface.co/ggml-org/whisper-large-v3-turbo",
+                AddModel(link: "https://huggingface.co/ggml-org/whisper-large-v3-turbo",
                          model: scenario == .fresh ? nil : store.catalog.last(where: { $0.kind == .speech }))
             }
             try render("shortcut") { ShortcutRecorder() }
@@ -329,9 +331,6 @@ extension SnapshotRenderer {
                 try menu("clipboard")
                 store.tab = .general
                 try workspace("clipboard-settings", .settings)
-                store.update { $0.appStyles.enabled = true }
-                try window("app-styles", size: CGSize(width: LayoutSize.window.width, height: 1700)) { MainWindow { SettingsPage() } }
-                store.update { $0.appStyles.enabled = false }
             }
         }
     }

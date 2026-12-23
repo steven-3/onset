@@ -3,51 +3,72 @@ import SwiftUI
 
 struct ModesPage: View {
     @Environment(Store.self) private var store
-    @State var edit: Mode?
+    @State private var edit: Mode?
     @State private var preview: Mode?
+    @State private var hover: ModeId?
 
     var body: some View {
-        if let mode = edit {
-            ModeEditor(mode: mode) { edit = nil }
-        } else {
-            VStack(spacing: 0) {
-                PageHeader("Modes") {
-                    Button("New mode", systemImage: "plus") { edit = Mode(name: "", kind: .custom(instructions: "")) }
-                        .buttonStyle(.main)
-                }
-                ScrollView {
+        VStack(alignment: .leading, spacing: 0) {
+            PageHeader("Modes") {
+                Button("New mode", systemImage: "plus") { edit = Mode(name: "", kind: .custom(instructions: "")) }
+                    .buttonStyle(.main)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.section) {
                     Card {
                         ForEach(store.settings.modes) { mode in
                             if mode.id != store.settings.modes.first?.id { Rule() }
                             row(mode)
                         }
-                    }.padding(.top, Space.inset).padding(.bottom, Space.section)
-                }.scrollerInMargin()
-            }.sheet(item: $preview) { ModePreview(mode: $0) }
+                    }
+                    AppStyleRules()
+                }.padding(.top, Space.inset).padding(.bottom, Space.section)
+            }.scrollerInMargin()
         }
+        .motion(store.settings.modes.map(\.id))
+        .motion(store.settings.appStyles.enabled)
+        .motion(store.settings.appStyles.rules.map(\.id))
+        .sheet(item: $edit) { ModeEditor(mode: $0) }
+        .sheet(item: $preview) { ModePreview(mode: $0) }
     }
 
     private func row(_ mode: Mode) -> some View {
         let active = mode.id == store.settings.mode
+        let over = hover == mode.id
+        let use = { store.update { $0.mode = mode.id } }
         return HStack(spacing: Space.small) {
             VStack(alignment: .leading, spacing: Space.unit) {
-                Text(mode.name).font(Type.label).lineLimit(2).help(mode.name)
-                Text(mode.summary).font(Type.body).muted().lineLimit(2).help(mode.summary)
+                Button(action: use) {
+                    VStack(alignment: .leading, spacing: Space.unit) {
+                        Text(mode.name).lineLimit(2).help(mode.name)
+                            .font(Type.label.weight(active ? DesignTokens.TypeWeight.medium : DesignTokens.TypeWeight.regular))
+                        Text(mode.summary).font(Type.body).muted().lineLimit(2).help(mode.summary)
+                    }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                }.buttonStyle(.bare)
+                    .accessibilityLabel(mode.name).accessibilityValue(mode.summary)
+                    .accessibilityHint(active ? "" : "Use this mode").accessibilityAddTraits(active ? .isSelected : [])
                 if mode.polish == .llm("local") && store.missingLanguageModel != nil {
                     Button(CoreCopy.languageModelNeeded) { store.openLanguageModels() }.buttonStyle(.textLink)
                 }
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            if mode.custom {
-                Button("Edit \(mode.name)", systemImage: "pencil") { edit = mode }.buttonStyle(.icon)
             }
-            Button("Try") { preview = mode }.buttonStyle(.quiet).accessibilityLabel("Try \(mode.name)")
-            if active {
-                Image(systemName: "checkmark").font(Type.control).frame(width: LayoutSize.control)
-                    .accessibilityLabel("\(mode.name) is in use")
-            } else {
-                Button("Use") { store.update { $0.mode = mode.id } }.accessibilityLabel("Use \(mode.name)")
+            HStack(spacing: 0) {
+                Button("Try \(mode.name)", systemImage: "play") { preview = mode }.help("Try \(mode.name)")
+                if mode.kind != .raw {
+                    Button("Edit \(mode.name)", systemImage: "pencil") { edit = mode }.help("Edit \(mode.name)")
+                }
+            }.buttonStyle(.icon).revealed(over)
+            Image(systemName: "checkmark").font(Type.control)
+                .opacity(active ? 1 : 0).accessibilityHidden(true)
+        }.cardRow().contentShape(Rectangle())
+            .onTapGesture(perform: use)
+            .onHover { inside in
+                if inside { hover = mode.id } else if hover == mode.id { hover = nil }
             }
-        }.cardRow()
+            .motion(over, curve: Motion.pointer)
+            .contextMenu {
+                Button("Try…") { preview = mode }
+                if mode.kind != .raw { Button("Edit…") { edit = mode } }
+            }
     }
 }
 
@@ -56,87 +77,86 @@ extension Mode {
     var summary: String { modeSummary(kind: kind) }
 }
 
-private struct ModeEditor: View {
+/// A mode of the user's own, or what rewrites in a built-in one.
+struct ModeEditor: View {
     @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
     @State var mode: Mode
-    let close: () -> Void
     private var existing: Bool { store.settings.modes.contains { $0.id == mode.id } }
     private var instructions: Binding<String> {
         Binding(get: { if case let .custom(text) = mode.kind { text } else { "" } },
                 set: { mode.kind = .custom(instructions: $0) })
     }
+    private var complete: Bool {
+        !mode.custom || ![mode.name, instructions.wrappedValue].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            PageHeader(existing ? "Edit mode" : "New mode") {
-                Button("All modes", systemImage: "chevron.left", action: close).buttonStyle(.quiet)
+        SheetPage(!mode.custom ? mode.name : existing ? "Edit mode" : "New mode") {
+            if mode.custom {
+                LineField("Name", text: $mode.name).labeled("Name")
+                TextEditor(text: instructions).editorNavigation().fieldArea().frame(height: LayoutSize.textArea)
+                    .labeled("Instructions")
+            } else {
+                Text(mode.summary).muted().fixedSize(horizontal: false, vertical: true)
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: Space.section) {
-                    LineField("Name", text: $mode.name).labeled("Name")
-                    TextEditor(text: instructions).editorNavigation().fieldArea().frame(height: EditorSize.instructions)
-                        .labeled("Instructions")
-                    CardGroup("Rewrite with") {
-                        SettingRow("Rewrite with", help: rewriteNote) { providerPicker(store, polish: $mode.polish, label: "Rewrite with") }
-                        if mode.polish == .llm("local") && store.languageModels.isEmpty {
-                            Rule()
-                            VStack(alignment: .leading, spacing: Space.gap) {
-                                Text(CoreCopy.languageModelNeeded).font(Type.label)
-                                LanguageModelMissing()
-                            }.cardRow()
-                        }
-                        Rule()
-                        SettingRow("Connected services") {
-                            Button("Set up a service") { store.openLanguageModels() }
-                        }
-                    }
-                    HStack(spacing: Space.small) {
-                        if existing {
-                            Button("Delete mode", role: .destructive) {
-                                if store.perform({ try $0.deleteMode(mode.id) }) { close() }
-                            }.buttonStyle(.quiet)
-                        }
-                        Spacer()
-                        Button("Cancel", action: close).keyboardShortcut(.cancelAction)
-                        Button(existing ? "Save changes" : "Create mode") {
-                            if store.perform({ engine in
-                                if existing { try engine.updateMode(mode) } else { try engine.createMode(mode) }
-                            }) { close() }
-                        }.keyboardShortcut(.defaultAction).buttonStyle(.main)
-                            .disabled(mode.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                                      instructions.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                }.padding(.top, Space.inset).padding(.bottom, Space.section)
-            }.scrollerInMargin()
+            Card {
+                SettingRow("Rewrite with", help: note) { backend }
+                if mode.polish == .llm("local") && store.languageModels.isEmpty {
+                    Rule()
+                    VStack(alignment: .leading, spacing: Space.gap) {
+                        Text(CoreCopy.languageModelNeeded).font(Type.label)
+                        LanguageModelMissing()
+                    }.cardRow()
+                }
+            }
+        } buttons: {
+            if existing && mode.custom {
+                Button("Delete mode", role: .destructive) {
+                    if store.perform({ try $0.deleteMode(mode.id) }) { dismiss() }
+                }.buttonStyle(.quiet).padding(.leading, -Space.gap)
+            }
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button(existing ? "Save" : "Create mode") {
+                if store.perform({ engine in
+                    if existing { try engine.updateMode(mode) } else { try engine.createMode(mode) }
+                }) { dismiss() }
+            }.keyboardShortcut(.defaultAction).buttonStyle(.main).disabled(!complete)
+        }
+    }
+
+    /// What rewrites the words of the mode.
+    private var backend: some View {
+        let services = store.settings.providers.filter { $0.id != "local" }
+        let value = switch mode.polish {
+        case .rules: "Word rules"
+        case .llm("local"): "Built-in model"
+        case let .llm(id): services.first { $0.id == id }?.name ?? id.value
+        }
+        return MenuButton("Rewrite with", value: value) {
+            Picker("Rewrite with", selection: $mode.polish) {
+                Text("Word rules").tag(PolishBackend.rules)
+                Text("Built-in model").tag(PolishBackend.llm("local"))
+                ForEach(services) { item in Text(item.name).tag(PolishBackend.llm(item.id)) }
+            }.pickerStyle(.inline)
+            Divider()
+            Button("Connect a service…") {
+                dismiss()
+                store.openLanguageModels()
+            }
         }
     }
 
     /// Where the text goes with the chosen way to rewrite.
-    private var rewriteNote: String? {
+    private var note: String? {
         switch mode.polish {
-        case .rules: return "Text stays on this Mac."
+        case .rules: return CoreCopy.languageModelKeepsText
         case .llm("local"): return store.languageModels.isEmpty ? nil : CoreCopy.languageModelKeepsText
         case let .llm(id):
             let name = store.settings.providers.first { $0.id == id }?.name ?? id.value
             return "This mode sends text to \(name). Audio stays on this Mac."
         }
-    }
-}
-
-/// What rewrites the words of a mode.
-func providerPicker(_ store: Store, polish: Binding<PolishBackend>, label: String) -> some View {
-    let rules = store.engine.isDemo ? "None" : "Rules only"
-    let others = store.settings.providers.filter { $0.id != "local" }
-    let value = switch polish.wrappedValue {
-    case .rules: rules
-    case .llm("local"): "Built-in"
-    case let .llm(id): others.first { $0.id == id }?.name ?? id.value
-    }
-    return MenuButton(label, value: value) {
-        Picker(label, selection: polish) {
-            Text(rules).tag(PolishBackend.rules)
-            Text("Built-in").tag(PolishBackend.llm("local"))
-            ForEach(others) { item in Text(item.name).tag(PolishBackend.llm(item.id)) }
-        }.pickerStyle(.inline)
     }
 }
 
@@ -150,7 +170,7 @@ struct ModePreview: View {
     @State private var working = false
 
     var body: some View {
-        SheetPage("Try \(mode.name)", width: EditorSize.sheet) {
+        SheetPage("Try \(mode.name)") {
             if case let .llm(id) = mode.polish, id != "local" {
                 Text("This sends the sample text to \(store.settings.providers.first { $0.id == id }?.name ?? id.value).")
                     .muted()
@@ -161,7 +181,7 @@ struct ModePreview: View {
             if let result {
                 ScrollView {
                     Text(result.text).words().textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                }.scrollerInMargin(Space.gap).frame(maxHeight: EditorSize.preview).padding(Space.gap).card()
+                }.scrollerInMargin(Space.gap).frame(maxHeight: LayoutSize.textArea).padding(Space.gap).card()
                 if let fallback = result.fallback { Text("Used rules only. \(fallback)").muted() }
             }
             if let message { Text(message).foregroundStyle(Onset.danger) }

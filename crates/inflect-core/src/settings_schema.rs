@@ -222,11 +222,11 @@ pub const NON_USER_FACING_SETTINGS: &[NonUserFacingSetting] = &[
     },
     NonUserFacingSetting {
         id: "providers",
-        reason: "List of language-model providers managed on the Providers screen.",
+        reason: "List of language-model providers managed on the Models screen.",
     },
     NonUserFacingSetting {
         id: "app_styles.changed",
-        reason: "Per-rule overrides for built-in app style groups, edited in the App styles table.",
+        reason: "Per-rule overrides for built-in app style groups, edited under App styles in Modes.",
     },
     NonUserFacingSetting {
         id: "app_styles.added",
@@ -371,7 +371,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             id: "app_styles.enabled",
             group: SettingGroup::AppStyles,
             label: "Write for the app",
-            help: "Use the style below for matching apps. Other apps use your selected mode.",
+            help: "Mail, chat and code apps get their own style. Other apps use your selected mode.",
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.app_styles.enabled),
             platforms: SettingPlatform::DESKTOP,

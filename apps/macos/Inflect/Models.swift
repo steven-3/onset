@@ -1,3 +1,4 @@
+import InflectCore
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -13,6 +14,9 @@ extension ModelSpec {
         return "\(languages.count) languages"
     }
     var details: String { [size, language, license].filter { !$0.isEmpty }.joined(separator: " · ") }
+    var facts: String { [language, size].filter { !$0.isEmpty }.joined(separator: ", ") }
+    /// What it is good at, then its size.
+    var about: String { [description, facts].compactMap { $0 }.joined(separator: " ") }
 }
 
 extension DownloadProgress {
@@ -36,10 +40,8 @@ struct ModelsPage: View {
     @State private var adding = false
     @State private var storage = false
     @State private var importing = false
-    @State private var service: ProviderPreset?
 
     var body: some View {
-        @Bindable var store = store
         VStack(alignment: .leading, spacing: 0) {
             PageHeader("Models") {
                 if !store.engine.isDemo {
@@ -47,84 +49,69 @@ struct ModelsPage: View {
                 }
                 Button("Add from Hugging Face", systemImage: "plus") { adding = true }
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: Space.section) {
-                    HStack {
-                        ModelPicker(kind: $store.modelKind)
-                        Spacer()
-                        Text("\(ModelSpec.format(store.diskBytes)) installed").muted()
-                        Button("Manage storage") { storage = true }.buttonStyle(.quiet)
+            ScrollViewReader { reader in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Space.section) {
+                        speech.id(ModelKind.speech)
+                        rewriting.id(ModelKind.llm)
+                        ConnectedServices()
+                        HStack {
+                            Text("\(ModelSpec.format(store.diskBytes)) on this Mac").muted()
+                            Spacer()
+                            Button("Manage storage") { storage = true }
+                        }
+                    }.padding(.top, Space.inset).padding(.bottom, Space.section)
+                }.scrollerInMargin()
+                    .task(id: store.modelKind) {
+                        guard let kind = store.modelKind else { return }
+                        // The groups have no place yet when the page has only just appeared.
+                        try? await Task.sleep(for: .milliseconds(50))
+                        reader.scrollTo(kind, anchor: .top)
+                        store.modelKind = nil
                     }
-                    if store.modelKind == .speech { speech } else { language }
-                }.padding(.top, Space.inset).padding(.bottom, Space.section)
-            }.scrollerInMargin()
+            }
         }
         .motion(store.catalog.map(\.id))
         .motion(store.installed.map(\.spec.id))
         .motion(store.activeModel?.id)
-        .motion(store.modelKind)
+        .motion(store.languageModel?.id)
         .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "gguf") ?? .data]) { result in
             Task {
                 do {
                     let file = try result.get()
-                    store.modelKind = try await store.engine.importModel(file.path)
+                    let kind = try await store.engine.importModel(file.path)
                     store.reload()
+                    store.modelKind = kind
                 } catch { store.error = error.userMessage }
             }
         }
-        .sheet(isPresented: $adding) { AddModel(kind: store.modelKind) }
+        .sheet(isPresented: $adding) { AddModel() }
         .sheet(isPresented: $storage) { StorageManager() }
-        .sheet(item: $service) { ServiceSheet(preset: $0, saved: saved($0)) }
     }
 
     private var speech: some View {
-        CardGroup("Speech") {
-            let models = store.catalog.filter { $0.kind == .speech }
-            ForEach(models) { model in
-                if model.id != models.first?.id { Rule() }
-                let good = model.capabilities.vocabularyHints ? "Custom vocabulary" : model.license
-                ModelRow(model: model, detail: [model.language, good, model.size].filter { !$0.isEmpty }.joined(separator: " · "))
-            }
+        let installed = store.installed.contains { $0.spec.kind == .speech }
+        return CardGroup(CoreCopy.modelsSpeech, about: modelsSpeechAbout(installed: installed, inUse: store.activeModel != nil)) {
+            rows(.speech, recommend: !installed)
         }
     }
 
-    @ViewBuilder private var language: some View {
-        CardGroup("Rewriting on this device") {
-            LanguageModelSettings()
-            ForEach(store.catalog.filter { $0.kind == .llm }) { model in
+    private var rewriting: some View {
+        CardGroup(CoreCopy.modelsRewriting, about: modelsRewritingAbout(installed: store.languageModel != nil)) {
+            rows(.llm, recommend: store.languageModel == nil)
+            if store.languageModel != nil {
                 Rule()
-                ModelRow(model: model, detail: [model.description ?? model.license, model.size].joined(separator: " · "))
-            }
-        }
-        CardGroup("Rewriting by mode") {
-            let modes = store.settings.modes.filter { $0.kind != .raw }
-            ForEach(modes) { mode in
-                if mode.id != modes.first?.id { Rule() }
-                SettingRow(mode.name) {
-                    providerPicker(store, polish: Binding(get: { mode.polish }, set: { value in
-                        var edited = mode
-                        edited.polish = value
-                        store.perform { try $0.updateMode(edited) }
-                    }), label: "Rewrite \(mode.name) with")
-                }
-            }
-        }
-        CardGroup("Connected services") {
-            let services = ProviderPreset.services.filter { !store.engine.isDemo || !["cerebras", "together"].contains($0.id.value) }
-            ForEach(services) { item in
-                if item != services.first { Rule() }
-                let on = saved(item) != nil
-                SettingRow(item.rawValue) {
-                    if on { Label("Connected", systemImage: "checkmark").foregroundStyle(Onset.secondary) }
-                    Button(on ? "Edit" : "Set up") { service = item }
-                        .accessibilityLabel("\(on ? "Edit" : "Set up") \(item.rawValue)")
-                }
+                ConnectionTest(service: "local", title: "Test the model", idle: "Checks that it loads and answers.")
             }
         }
     }
 
-    private func saved(_ preset: ProviderPreset) -> ProviderConfig? {
-        store.settings.providers.first { $0.id == preset.id }
+    private func rows(_ kind: ModelKind, recommend: Bool) -> some View {
+        let models = store.catalog.filter { $0.kind == kind }
+        return ForEach(models) { model in
+            if model.id != models.first?.id { Rule() }
+            ModelRow(model: model, recommend: recommend && model.recommended)
+        }
     }
 }
 
@@ -132,39 +119,47 @@ struct ModelsPage: View {
 private struct ModelRow: View {
     @Environment(Store.self) private var store
     let model: ModelSpec
-    let detail: String
+    let recommend: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.gap) {
             HStack(spacing: Space.row) {
                 VStack(alignment: .leading, spacing: Space.unit) {
-                    Text(model.name).font(Type.label).lineLimit(2).help(model.name)
-                    Text(detail).font(Type.body).muted().lineLimit(2).help(model.description ?? detail)
+                    HStack(spacing: Space.small) {
+                        Text(model.name).font(Type.label).lineLimit(2).help(model.license)
+                        if recommend { Text("Recommended").pill().besideName() }
+                    }
+                    Text(model.about).font(Type.body).muted().lineLimit(2).help(model.about)
                 }.frame(maxWidth: .infinity, alignment: .leading)
-                if model.id == store.activeModel?.id {
-                    Image(systemName: "checkmark").font(Type.control).frame(width: LayoutSize.control)
-                        .accessibilityLabel("\(model.name) is in use")
-                } else {
-                    ModelDownloadButton(model: model).fixedSize()
-                }
+                control.fixedSize()
             }
             ModelDownloadStatus(model: model).motion(store.progress[model.id] != nil)
         }.cardRow()
     }
+
+    @ViewBuilder private var control: some View {
+        let speech = model.kind == .speech
+        if model.id == (speech ? store.activeModel : store.languageModel)?.id {
+            Image(systemName: "checkmark").font(Type.control)
+                .accessibilityLabel("\(model.name) is in use")
+        } else if store.installed.contains(where: { $0.spec.id == model.id }) {
+            Button("Use") {
+                if speech { store.perform { try $0.selectModel(model.id) } } else { store.useLanguageModel(model) }
+            }.accessibilityLabel("Use \(model.name)")
+        } else {
+            ModelDownloadButton(model: model)
+        }
+    }
 }
 
-/// Starts, cancels or retries the download of `model`, or says that it is installed.
+/// Starts, cancels or retries the download of `model`.
 struct ModelDownloadButton: View {
     @Environment(Store.self) private var store
     let model: ModelSpec
     var title = "Download"
 
     var body: some View {
-        if store.installed.contains(where: { $0.spec.id == model.id }) {
-            if model.kind == .speech {
-                Button("Use") { store.perform { try $0.selectModel(model.id) } }.accessibilityLabel("Use \(model.name)")
-            } else { Text("Installed").pill() }
-        } else if let progress = store.progress[model.id] {
+        if let progress = store.progress[model.id] {
             switch progress.phase {
             case .failed:
                 Button("Try again") { store.perform { try $0.download(model) } }.accessibilityLabel("Retry download of \(model.name)")
@@ -205,17 +200,10 @@ struct ModelDownloadStatus: View {
     }
 }
 
-struct ModelPicker: View {
-    @Binding var kind: ModelKind
-    var body: some View {
-        Segments(items: ModelKind.allCases, selection: $kind, label: "Model type")
-    }
-}
-
 struct AddModel: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State var kind: ModelKind
+    @State var kind = ModelKind.speech
     @State var link = ""
     @State var model: ModelSpec?
     @State private var error: String?
@@ -224,10 +212,10 @@ struct AddModel: View {
     @State private var results: [String] = []
     @State private var choice: ModelCandidate?
     var body: some View {
-        SheetPage("Add from Hugging Face", width: EditorSize.addModel) {
+        SheetPage("Add from Hugging Face") {
             Text(store.engine.isDemo ? "Paste the link to a public model. Onset will check the files before you download anything." : "Paste a public Hugging Face link or search for a model by name. Choose a GGUF file to check before downloading.")
                 .muted().fixedSize(horizontal: false, vertical: true)
-            ModelPicker(kind: $kind)
+            Segments(items: ModelKind.allCases, selection: $kind, label: "Model type")
             LineField("Model link", text: $link, example: "https://huggingface.co/…").labeled("Model link")
             if !results.isEmpty {
                 MenuButton("Choose a public repository", value: "Choose a public repository") {
@@ -317,14 +305,14 @@ struct StorageManager: View {
     @Environment(\.dismiss) private var dismiss
     @State private var deleting: ModelSpec?
     var body: some View {
-        SheetPage("Manage storage", width: EditorSize.storage) {
+        SheetPage("Manage storage") {
             Text("\(ModelSpec.format(store.diskBytes)) on disk, including partial downloads and linked files.").muted()
             if store.installed.isEmpty {
                 Text("No downloaded models.").muted()
             } else if store.installed.count <= 6 {
                 installedModels
             } else {
-                ScrollView { installedModels }.scrollerInMargin(Space.menu).frame(height: EditorSize.storageList)
+                ScrollView { installedModels }.scrollerInMargin(Space.menu).frame(height: LayoutSize.sheetList)
             }
         } buttons: {
             Spacer()

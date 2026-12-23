@@ -124,7 +124,7 @@
         "word_timings": false,
         "streaming": false
       },
-      "description": "Recognizes 100 languages, but lacks timing for individual words.",
+      "description": "Knows the most languages and uses your saved names and terms. Slower.",
       "recommended": false,
       "benchmarks": {
         "label": "Most languages",

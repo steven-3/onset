@@ -57,8 +57,8 @@ extension Application {
         try await press("Add a word")
         try check(window?.attachedSheet != nil, "vocabulary editor open")
         try await fill("Preferred spelling", "AlpineCheck")
-        try await fill("Heard as", "alpine check")
-        try await press("Save word")
+        try await fill("Mishearing 1", "alpine check")
+        try await press("Add word")
         try check(store.vocabulary.contains { $0.term == "AlpineCheck" }, "saved through word editor")
     }
 
@@ -75,11 +75,13 @@ extension Application {
         try await press("Modes")
         let mode = Mode(name: "Alpine mode", kind: .custom(instructions: "Use short sentences."), polish: .llm("local"))
         try check(store.perform { try $0.createMode(mode) } && store.settings.modes.contains(mode), "custom mode created")
-        guard let languageModel = store.installed.first(where: { $0.spec.kind == .llm }) else {
-            throw Failure(detail: "No language model available")
-        }
-        try check(store.chooseLocalModel(languageModel.spec.id), "explicit local model saved")
-        try check(store.chooseLocalModel(nil) && store.settings.modes.contains(mode)
+        guard var languageModel = store.languageModels.first else { throw Failure(detail: "No language model available") }
+        languageModel.recommended = false
+        store.useLanguageModel(languageModel)
+        try check(store.settings.providers.contains { $0.id == "local" } && store.languageModel?.id == languageModel.id, "explicit local model saved")
+        languageModel.recommended = true
+        store.useLanguageModel(languageModel)
+        try check(store.settings.modes.contains(mode)
                   && !store.settings.providers.contains(where: { $0.id == "local" }), "automatic choice preserved mode routing")
         try check(store.perform { try $0.deleteMode(mode.id) } && !store.settings.modes.contains(mode), "custom mode deleted")
         let output = try await store.preview("um hello alpine check", mode: "clean")
@@ -106,7 +108,6 @@ extension Application {
 
     private func verifyDownload() async throws {
         try await press("Models")
-        store.modelKind = .llm
         let link = "https://huggingface.co/ggml-org/tiny-llamas/resolve/main/stories260K.gguf"
         let candidates = try await store.engine.lookup(link)
         try check(candidates.count == 1, "file link resolved")

@@ -209,6 +209,9 @@ toggle_height = 22.0
 thumb = 18.0
 progress = 5.0
 compact_rail_mac = 96.0 # as wide as the Mac window buttons need
+sheet = 480.0           # every sheet, and the column of setup
+sheet_list = 400.0      # the tallest a list in a sheet gets before it scrolls
+text_area = 112.0       # a field of several lines
 
 # iPhone app and keyboard, in points at a 402 wide screen. `*_alpha` is the opacity over what iOS draws.
 [ios_colors]

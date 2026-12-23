@@ -59,7 +59,10 @@ final class MockEngineClient: EngineClient {
               sizeBytes: 2_350_000_000, license: "License", languages: []),
         .init(id: "whisper", kind: .speech, name: "Whisper large-v3-turbo",
               source: .huggingFace(repo: "openai/whisper-large-v3-turbo", revision: "main", filename: "model.gguf"),
-              sizeBytes: 886_000_000, license: "MIT", languages: [])
+              sizeBytes: 886_000_000, license: "MIT", languages: []),
+        .init(id: "qwen", kind: .llm, name: "Qwen2.5 1.5B Instruct",
+              source: .huggingFace(repo: "Qwen/Qwen2.5-1.5B-Instruct-GGUF", revision: "main", filename: "model.gguf"),
+              sizeBytes: 1_120_000_000, license: "Apache 2.0", languages: [])
     ]
     var installed: [InstalledModel] = []
     var permissions: [PermissionKind: PermissionState] = [.microphone: .granted, .accessibility: .granted]

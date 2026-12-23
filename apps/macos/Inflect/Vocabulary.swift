@@ -54,10 +54,12 @@ struct VocabularyPage: View {
         let over = hover == word.id
         return HStack(spacing: Space.small) {
             VStack(alignment: .leading, spacing: Space.unit) {
-                Text(word.term).font(Type.label).lineLimit(3).help(word.term)
-                Text("Heard as \(heard)").font(Type.body).muted().lineLimit(4).help(heard)
+                HStack(spacing: Space.small) {
+                    Text(word.term).font(Type.label).lineLimit(2).help(word.term)
+                    if word.source == .learned { Text(word.source.rawValue).pill().besideName() }
+                }
+                Text("Heard as \(heard)").font(Type.body).muted().lineLimit(2).help(heard)
             }.frame(maxWidth: .infinity, alignment: .leading)
-            if word.source == .learned { Text(word.source.rawValue).pill() }
             HStack(spacing: 0) {
                 Button("Edit \(word.term)", systemImage: "pencil") { editing = word }
                 Button("Delete \(word.term)", systemImage: "trash") { removing = word }
@@ -86,7 +88,7 @@ struct WordEditor: View {
         return entry
     }
     var body: some View {
-        SheetPage(existing ? "Edit word" : "Add a word", width: EditorSize.word) {
+        SheetPage(existing ? "Edit word" : "Add a word") {
             LineField("Preferred spelling", text: $word.term).labeled("Preferred spelling")
             ScrollView {
                 VStack(spacing: Space.gap) {
@@ -110,7 +112,7 @@ struct WordEditor: View {
                 .muted().fixedSize(horizontal: false, vertical: true)
         } buttons: {
             if existing {
-                Button("Delete word", role: .destructive) { dismiss(); remove() }.buttonStyle(.quiet)
+                Button("Delete word", role: .destructive) { dismiss(); remove() }.buttonStyle(.quiet).padding(.leading, -Space.gap)
             }
             Spacer()
             Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -128,7 +130,7 @@ struct DeleteWord: View {
     @Environment(\.dismiss) private var dismiss
     let word: VocabEntry
     var body: some View {
-        SheetPage("Delete \(word.term)?", width: EditorSize.deletion) {
+        SheetPage("Delete \(word.term)?") {
             let phrases = word.heardAs.map { "“\($0)”" }.formatted(.list(type: .and))
             Text("Onset will stop replacing \(phrases) with \(word.term). Past dictations will stay as they are.")
                 .muted().fixedSize(horizontal: false, vertical: true)

@@ -48,7 +48,7 @@ nonisolated struct VocabEntry: Identifiable, Codable {
     var hits: UInt32 = 0
 }
 
-nonisolated enum ModelKind: String, CaseIterable, Codable { case speech = "Speech", llm = "Language" }
+nonisolated enum ModelKind: String, CaseIterable, Codable { case speech = "Speech", llm = "Rewriting" }
 
 typealias ModelSource = FfiModelSource
 typealias ModelCandidate = FfiHuggingFaceCandidate
