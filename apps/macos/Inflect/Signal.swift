@@ -12,7 +12,6 @@ nonisolated struct CaptureSample: Codable {
 /// The loudness of the last moments, one level for each bar of the waveform, the newest at the right.
 struct Waveform {
     static let count = Int(DesignTokens.Bar.waveformCount)
-    static let restCount = Int(DesignTokens.Bar.waveformRestCount)
     static let wordsCount = Int(DesignTokens.Bar.waveformWordsCount)
 
     private(set) var levels = [Float](repeating: 0, count: count)

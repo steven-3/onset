@@ -162,7 +162,6 @@ pub mod bar {
     pub const WAVEFORM_STROKE_MAC: f32 = 3.0;
     pub const WAVEFORM_STROKE_WINDOWS: f32 = 3.0;
     pub const WAVEFORM_COUNT: f32 = 28.0;
-    pub const WAVEFORM_REST_COUNT: f32 = 18.0;
     pub const INSET: f32 = 18.0;
     pub const GAP: f32 = 14.0;
     pub const DOT: f32 = 8.0;

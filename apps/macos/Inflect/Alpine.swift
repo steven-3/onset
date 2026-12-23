@@ -35,7 +35,6 @@ enum Ink {
     static let barMuted = color(DesignTokens.Colors.barMuted)
     static let barControl = color(DesignTokens.Colors.barControl)
     static let barControlHover = color(DesignTokens.Colors.barControlHover)
-    static let barRecording = color(DesignTokens.Colors.barRecording)
     static let barSuccess = color(DesignTokens.Colors.barSuccess)
     static let barWarning = color(DesignTokens.Colors.barWarning)
     static let barShadow = color(DesignTokens.Colors.barShadow)
@@ -307,8 +306,5 @@ enum StripLayout {
     static let stopGlyphRadius: CGFloat = DesignTokens.Bar.stopGlyphRadius
     static let inset: CGFloat = DesignTokens.Bar.inset
     static let gap: CGFloat = DesignTokens.Bar.gap
-    static let dot: CGFloat = DesignTokens.Bar.dot
     static let symbol: CGFloat = DesignTokens.Bar.symbol
-    /// The most a mode's name takes.
-    static let recoveryWidth: CGFloat = DesignTokens.Bar.recoveryWidth
 }

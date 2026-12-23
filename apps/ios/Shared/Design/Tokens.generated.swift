@@ -114,7 +114,6 @@ nonisolated enum Tokens {
         static let waveformStrokeMac: CGFloat = 3
         static let waveformStrokeWindows: CGFloat = 3
         static let waveformCount: CGFloat = 28
-        static let waveformRestCount: CGFloat = 18
     }
 
     enum Size {

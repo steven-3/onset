@@ -557,8 +557,8 @@ struct Behavior {
             precondition(window.frame.size == prepared, "first press resized the panel")
             if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
                 let whole = PillView.Face(state: pill.state!)
-                precondition(view.displayed.width < whole.width && view.displayed.width > whole.width - 2 * Space.section,
-                             "the bar did not open near its size")
+                precondition(view.displayed.width == whole.width && whole.width == StripLayout.compact.height && view.displayed.alpha < 1,
+                             "the bar did not open as a small badge")
             }
             pill.receive(.statusChanged(.ready))
             pill.menuFrame = popup == nil ? menu : nil
@@ -625,16 +625,16 @@ struct Behavior {
         precondition(RecordingPill.preview("one\r\ntwo\rthree\nfour") == "one two three four")
         let hold = PillState.listening(.hold, "Clean")
         let quiet = PillView.Face(state: hold)
-        precondition(quiet.width < 352 && quiet.height == 48 && quiet.visibleLines.isEmpty)
-        // A later digit or a long name never makes the bar wider than its panel.
-        for name in ["Raw", "Weekly product reviews and customer interviews"] {
-            for trigger in [RecordingTrigger.hold, .handsFree] {
-                for limit: CGFloat in [352, 422, 544] {
-                    let face = PillView.Face(state: .listening(trigger, name), clock: "100:00", limit: limit)
-                    precondition(face.width <= limit, "\(name) needs \(face.width) of \(limit)")
-                }
-            }
-        }
+        // Until somebody speaks it is a round badge with the waveform, from the first frame on.
+        precondition(quiet.width == 48 && quiet.height == 48 && quiet.visibleLines.isEmpty)
+        let first = PillView.Frame.opening(quiet)
+        precondition(first.width == 48 && first.height == 48 && first.alpha > 0)
+        let free = PillView.Face(state: .listening(.handsFree, "Clean"))
+        precondition(free.width < 144 && free.height == 48 && free.controls(in: CGRect(x: 0, y: 0, width: free.width, height: 48)).map(\.action) == [.cancel, .stop])
+        // It grows into the words: one waveform all the way, and only the words fade in.
+        let growing = PillView.Frame.settled(quiet).toward(.settled(.init(state: hold, words: "Could")), fraction: 0.25)
+        precondition(growing.layers.count == 1 && growing.layers[0].weight == 1 && growing.width > 48 && growing.width < 352)
+        precondition(growing.lineOpacity.allSatisfy { $0 < 1 })
         let short = PillView.Face(state: hold, words: "Could you send")
         let clause = PillView.Face(state: hold, words: "Could you send the revised proposal to the design team")
         precondition(short.width == 352 && short.height == 48)
@@ -1583,6 +1583,11 @@ struct Behavior {
         try engine.beginDictation(.hold)
         try await Task.sleep(for: .milliseconds(250))
         precondition(store.status == .recording(.hold) && store.level > 0)
+        precondition(pill.state == .listening(.hold, "Clean"))
+        // An app with a style of its own: the bar never goes on naming the selected mode.
+        pill.receive(.styleChosen(StyleChoice(appName: "Terminal", style: nil, modeId: "prompt")))
+        precondition(pill.state == .listening(.hold, "Prompt"))
+        pill.receive(.styleChosen(StyleChoice(appName: "Notes", style: nil, modeId: "clean")))
         precondition(pill.state == .listening(.hold, "Clean"))
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView is PillView }),
               let screen = window.screen, let view = window.contentView else {

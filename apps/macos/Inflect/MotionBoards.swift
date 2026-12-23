@@ -13,17 +13,15 @@ struct BarPicture: NSViewRepresentable {
     ]
     let frame: PillView.Frame
     var levels = voice
-    var clock = Readout.clock(7)
 
-    init(_ state: PillState, words: String = "", levels: [Float] = voice, seconds: Int = 7) {
-        clock = Readout.clock(seconds)
-        frame = .settled(.init(state: state, words: words, clock: clock))
+    init(_ state: PillState, words: String = "", levels: [Float] = voice) {
+        frame = .settled(.init(state: state, words: words))
         self.levels = levels
     }
     init(frame: PillView.Frame) { self.frame = frame }
 
     func makeNSView(context: Context) -> PillView {
-        PillView(frame.layers.last?.face.state ?? .noModel, levels: levels, clock: clock, initial: frame)
+        PillView(frame.layers.last?.face.state ?? .noModel, levels: levels, initial: frame)
     }
 
     func updateNSView(_ view: PillView, context: Context) {}
@@ -63,10 +61,8 @@ extension SnapshotRenderer {
         let long = revision + " We need time to review the estimates and confirm the dates with everyone."
         let states: [(String, BarPicture)] = [
             ("Listening", .init(listening)),
-            ("Silence", .init(listening, levels: [], seconds: 0)),
-            ("Long take", .init(.listening(.hold, "Professional"), seconds: 754)),
-            ("Hands-free", .init(locked, seconds: 72)),
-            ("Long mode name", .init(.listening(.handsFree, "Weekly product reviews and interviews"), seconds: 72)),
+            ("Silence", .init(listening, levels: [])),
+            ("Hands-free", .init(locked)),
             ("Transcribing", .init(.working(CoreCopy.statusTranscribing))),
             ("Rewriting", .init(.working(CoreCopy.statusRewriting))),
             ("Inserted", .init(.inserted(.app("Notes")))),
@@ -100,7 +96,7 @@ extension SnapshotRenderer {
         try write(to: directory, name: "approved", size: CGSize(width: 1200, height: 420), scheme: .dark) {
             ZStack {
                 Onset.desktop
-                ForEach([(states[0], 600.0, 130.0), (states[6], 476, 256), (states[7], 755, 256)], id: \.0.0) { state, x, y in
+                ForEach([(states[0], 600.0, 130.0), (states[4], 476, 256), (states[5], 755, 256)], id: \.0.0) { state, x, y in
                     // The bar hangs from the top of its panel.
                     state.1.floating.position(x: x, y: y + (LayoutSize.strip.height - StripLayout.compact.height) / 2)
                 }

@@ -67,8 +67,6 @@ final class RecordingPill {
     private let view: PillView
     private var words = ""
     private var waveform = Waveform()
-    private var started = CACurrentMediaTime()
-    private var clock: String { Readout.clock(Int(CACurrentMediaTime() - started)) }
     private var pending: Task<Void, Never>?
     private var stage: String?
     private var dismissal: Task<Void, Never>?
@@ -93,9 +91,10 @@ final class RecordingPill {
         panel.displayIfNeeded()
     }
 
-    private static func mode(_ engine: any EngineClient) -> String {
-        let settings = engine.settings
-        return settings.modes.first { $0.id == settings.mode }?.name ?? settings.mode.value
+    /// The name of a mode, or of the selected one.
+    private static func mode(_ engine: any EngineClient, _ id: ModeId? = nil) -> String {
+        let settings = engine.settings, id = id ?? settings.mode
+        return settings.modes.first { $0.id == id }?.name ?? id.value
     }
 
     func hint() {
@@ -140,7 +139,6 @@ final class RecordingPill {
                 } else {
                     words = ""
                     waveform = Waveform()
-                    started = CACurrentMediaTime()
                     delivery = .pending
                 }
                 show(.listening(trigger, Self.mode(engine)))
@@ -162,6 +160,10 @@ final class RecordingPill {
                 if state?.completed != true { trouble(.permission(kind)) }
             case .noModel: trouble(.noModel)
             }
+        case .styleChosen(let choice):
+            // An app can have a mode of its own. VoiceOver and the tooltip name that one.
+            guard case .listening(let trigger, _) = state else { return }
+            show(.listening(trigger, Self.mode(engine, ModeId(choice.modeId))))
         case .partialText(let text):
             guard case .listening = state, stage == nil, !text.isEmpty else { return }
             words = Self.preview(text)
@@ -170,7 +172,7 @@ final class RecordingPill {
         case .audioLevel(let level):
             guard case .listening = state else { return }
             waveform.append(level.rms)
-            view.update(waveform.levels, clock: clock)
+            view.update(waveform.levels)
         case .dictationFinished(let entry):
             let pasted = engine.settings.paste.pasteAtCursor && delivery != .fallback
             delivery = .pending
@@ -210,7 +212,7 @@ final class RecordingPill {
         case .working: break
         default: words = ""; stage = nil
         }
-        view.show(value, words: words, levels: waveform.levels, clock: clock, appearing: !panel.isVisible)
+        view.show(value, words: words, levels: waveform.levels, appearing: !panel.isVisible)
         panel.ignoresMouseEvents = !view.hasActions
         panel.show(view, size: view.intrinsicContentSize)
         if wasComplete != value.completed { onCompletionChange?() }

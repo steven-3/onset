@@ -72,13 +72,15 @@ iPhone text follows Dynamic Type. No text below 13, except key labels that iOS s
 
 A dark capsule, 48 high, the same in light and dark, wherever it shows.
 
-- **Listening:** red dot, waveform, time, mode name in `bar_muted`. The waveform is plain upright bars with round ends, 3 wide, 6 from one to the next, 4 to 30 high, in `bar_text`, centred on one line, moving with the voice. In silence the bars are 4 high.
+- **Listening (Mac):** a round badge, 48 by 48, with five bars of the waveform and nothing else. It is there at its full size from the first frame. No red dot, no time, no mode name: the tooltip and VoiceOver say the mode, and the one the app's rule picked as soon as it is known.
+- **Listening (Windows, iPhone):** red dot, waveform, time, mode name in `bar_muted`.
+- **The waveform** is plain upright bars with round ends, 3 wide, 6 from one to the next, 4 to 30 high, in `bar_text`, centred on one line, moving with the voice. In silence the bars are 4 high.
 - **Rewriting:** the bars settle to 4 high in `bar_muted`, with "Cleaning up".
 - **Done:** a check in `bar_success` and "Added to Notes". It leaves after 0.9 s.
 - **Learned (Mac):** a check in `bar_success`, "Learned Kaitlyn", and Undo as the button. It comes after "Added to Notes" has gone, never while a dictation runs, and leaves after 4 s.
 - **Trouble:** a symbol, one sentence, and one button when there is something to do. It stays until it is dealt with or 4 s have passed.
-- **Hands-free:** Cancel at the left end and Stop at the right end, round and 32 wide. Stop is the white one. While the shortcut is held, Cancel shows in place of the mode name when the pointer comes to the right end.
-- **Live words (Mac):** the red dot, the words in 14/20 regular, and five bars of the waveform at the right. One line in a bar of 352, then up to two lines in one of 544, 64 high. When the microphone closes the words turn `bar_muted` and the bars lie still.
+- **Hands-free:** Cancel at the left end and Stop at the right end, round and 32 wide. Stop is the white one. On the Mac the five bars stand between them. While the shortcut is held, Cancel shows when the pointer comes to the right end.
+- **Live words (Mac):** the badge grows into a bar as the first words come, and its five bars glide to the right end. The words are 14/20 regular. One line in a bar of 352, then up to two lines in one of 544, 64 high. When the microphone closes the words turn `bar_muted` and the bars lie still.
 - On Mac it hangs 8 below the menu bar, under the notch when there is one.
 
 ## Motion

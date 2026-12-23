@@ -169,7 +169,6 @@ waveform_step = 6.0
 waveform_stroke_mac = 3.0
 waveform_stroke_windows = 3.0
 waveform_count = 28.0      # bars while listening
-waveform_rest_count = 18.0 # bars while the words are cleaned up
 inset = 18.0               # from the round end to what it shows
 gap = 14.0                 # between two things it shows
 dot = 8.0

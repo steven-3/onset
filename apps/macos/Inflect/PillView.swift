@@ -12,36 +12,31 @@ final class PillView: NSView {
 
     /// One thing the bar shows, from left to right.
     enum Part {
-        case dot, wave(Int), clock
-        case text(String), mode(String), key(String), symbol(String)
+        case wave(Int), text(String), key(String), symbol(String)
 
-        fileprivate func width(clock: String) -> CGFloat {
+        fileprivate var width: CGFloat {
             switch self {
-            case .dot: StripLayout.dot
             case .wave(let count): Waveform.width(count)
-            case .clock: ceil(measure(clock, clockFont))
             case .text(let words): ceil(measure(words))
-            case .mode(let name): min(StripLayout.recoveryWidth, ceil(measure(name, wordsFont)))
             case .key(let key): ceil(measure(key, buttonFont)) + 2 * Space.small
             case .symbol: StripLayout.symbol
             }
         }
         fileprivate var shrinks: Bool {
             switch self {
-            case .text, .mode, .key: true
+            case .text, .key: true
             default: false
             }
         }
     }
 
     /// Faces of one scene change in place. Between two scenes the bar fades.
-    enum Scene: Equatable { case listening, words, message(PillState) }
+    enum Scene: Equatable { case take, message(PillState) }
 
     struct Face {
         let state: PillState
         let words: String
         let locked: Bool
-        let clock: String
         let width: CGFloat
         let height: CGFloat
         let leading: CGFloat
@@ -53,24 +48,24 @@ final class PillView: NSView {
         var hover: Action?
         var press: Action?
 
-        var scene: Scene {
-            if !visibleLines.isEmpty { return .words }
-            if case .listening = state { return .listening }
-            return .message(state)
-        }
+        var scene: Scene { open || !visibleLines.isEmpty ? .take : .message(state) }
         fileprivate var open: Bool { if case .listening = state { true } else { false } }
         /// Cancel takes the place of what is at the right end while the pointer is there.
         fileprivate var covered: Bool { !locked && (hover ?? press) == .cancel }
 
-        init(state: PillState, words: String = "", clock: String = Readout.clock(0), limit: CGFloat = size.width,
-             previous: Face? = nil) {
+        init(state: PillState, words: String = "", limit: CGFloat = size.width, previous: Face? = nil) {
             self.state = state
-            self.clock = clock
             if case .listening(.handsFree, _) = state { locked = true } else { locked = false }
-            let button = Space.small + StripLayout.control
-            let end = locked ? button + StripLayout.gap : StripLayout.inset
-            leading = end + StripLayout.dot + StripLayout.gap
-            trailing = StripLayout.gap + Waveform.width(Waveform.wordsCount) + end
+            let wave = Waveform.width(Waveform.wordsCount)
+            var end = StripLayout.inset
+            if locked {
+                end = Space.small + StripLayout.control + StripLayout.gap
+            } else if case .listening = state, words.isEmpty {
+                // Nothing said yet: a round badge with the waveform in its middle.
+                end = (StripLayout.compact.height - wave) / 2
+            }
+            leading = end
+            trailing = StripLayout.gap + wave + end
             if previous?.state == state {
                 hover = previous?.hover
                 press = previous?.press
@@ -95,10 +90,15 @@ final class PillView: NSView {
             self.words = ""
             visibleLines = []
             height = StripLayout.compact.height
+            if case .listening = state {
+                parts = []
+                width = 2 * ceil((2 * end + wave) / 2)
+                return
+            }
             let shown: [Part] = switch state {
             case .hint(let key, _): Self.hint(key)
-            case .listening(_, let mode): [.dot, .wave(Waveform.count), .clock, .mode(mode)]
-            case .working(let stage): [.wave(Waveform.restCount), .text(stage)]
+            case .listening: []
+            case .working(let stage): [.wave(Waveform.wordsCount), .text(stage)]
             case .inserted, .learned: [.symbol("checkmark"), .text(state.message)]
             case .saved(.secureField): [.symbol("lock"), .text(state.message)]
             case .saved: [.symbol("tray.and.arrow.down"), .text(state.message)]
@@ -107,11 +107,10 @@ final class PillView: NSView {
                 [.symbol("exclamationmark.circle"), .text(state.message.components(separatedBy: ". ").first ?? state.message)]
             }
             let right: CGFloat = switch state {
-            case .listening: end
             case .learned, .permission, .noModel, .error, .saved: StripLayout.gap + Self.buttonWidth(state) + Space.small
             default: StripLayout.inset
             }
-            (parts, width) = Self.place(shown, clock: clock, left: end, right: right, limit: limit)
+            (parts, width) = Self.place(shown, left: end, right: right, limit: limit)
         }
 
         private static func hint(_ key: String) -> [Part] {
@@ -119,10 +118,9 @@ final class PillView: NSView {
             return [.text(words.first ?? ""), .key(key), .text(words.last ?? "")]
         }
 
-        /// The one text that can be long, a mode's name or a sentence, gets the room the others leave.
-        private static func place(_ parts: [Part], clock: String, left: CGFloat, right: CGFloat,
-                                  limit: CGFloat) -> ([(part: Part, x: CGFloat, width: CGFloat)], CGFloat) {
-            var widths = parts.map { $0.width(clock: clock) }
+        /// The one text that can be long gets the room the others leave.
+        private static func place(_ parts: [Part], left: CGFloat, right: CGFloat, limit: CGFloat) -> ([(part: Part, x: CGFloat, width: CGFloat)], CGFloat) {
+            var widths = parts.map(\.width)
             var gaps = parts.indices.map { index -> CGFloat in
                 guard index > 0 else { return 0 }
                 if case .key = parts[index] { return Space.small }
@@ -229,6 +227,7 @@ final class PillView: NSView {
         var height: CGFloat
         var alpha: CGFloat
         var leading: CGFloat
+        var trailing: CGFloat
         /// 1 while the microphone is open. At 0 the waveform lies still and the words are dim.
         var voice: CGFloat
         /// How much of Cancel and Stop shows on a listening bar.
@@ -239,14 +238,14 @@ final class PillView: NSView {
         /// The first frame of a bar, already there and almost at its size.
         static func opening(_ face: Face) -> Frame {
             var frame = settled(face)
-            frame.width -= Space.section
+            frame.width = max(frame.width - Space.section, frame.height)
             frame.alpha = 0.5
             return frame
         }
 
         static func settled(_ face: Face) -> Frame {
-            Frame(width: face.width, height: face.height, alpha: 1, leading: face.leading, voice: face.open ? 1 : 0,
-                  controls: face.locked || face.covered ? 1 : 0, layers: [(face, 1)])
+            Frame(width: face.width, height: face.height, alpha: 1, leading: face.leading, trailing: face.trailing,
+                  voice: face.open ? 1 : 0, controls: face.locked || face.covered ? 1 : 0, layers: [(face, 1)])
         }
 
         func closed() -> Frame {
@@ -262,7 +261,8 @@ final class PillView: NSView {
             let t = 1 - pow(1 - fraction, 3)
             func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * t }
             var frame = Frame(width: mix(width, target.width), height: mix(height, target.height),
-                              alpha: mix(alpha, target.alpha), leading: mix(leading, target.leading),
+                              alpha: mix(alpha, target.alpha),
+                              leading: mix(leading, target.leading), trailing: mix(trailing, target.trailing),
                               voice: mix(voice, target.voice), controls: mix(controls, target.controls), layers: [])
             guard let old = layers.last, let new = target.layers.last?.face else { return frame }
             func fading(_ parts: some Sequence<(face: Face, weight: CGFloat)>) -> [(face: Face, weight: CGFloat)] {
@@ -291,7 +291,6 @@ final class PillView: NSView {
     static let leave = DesignTokens.DurationSeconds.barLeave
     private static let size = LayoutSize.strip
     private static let labelFont = NSFont.systemFont(ofSize: TypeSize.label, weight: DesignTokens.TypeWeight.AppKit.medium)
-    private static let clockFont = NSFont.monospacedDigitSystemFont(ofSize: TypeSize.label, weight: DesignTokens.TypeWeight.AppKit.medium)
     private static let buttonFont = Type.key
     static let wordsFont = NSFont.systemFont(ofSize: TypeSize.label)
     static func measure(_ text: String, _ font: NSFont = labelFont) -> CGFloat {
@@ -302,17 +301,15 @@ final class PillView: NSView {
     private(set) var displayed: Frame
     private var animation: Task<Void, Never>?
     private var levels: [Float]
-    private var clock: String
     var state: PillState { face.state }
     var action: ((Action) -> Void)?
     var hasActions: Bool { !subviews.isEmpty }
     override var intrinsicContentSize: NSSize { Self.size }
 
-    init(_ state: PillState, words: String = "", levels: [Float] = [], clock: String = Readout.clock(0), initial: Frame? = nil) {
-        face = Face(state: state, words: words, clock: clock)
+    init(_ state: PillState, words: String = "", levels: [Float] = [], initial: Frame? = nil) {
+        face = Face(state: state, words: words)
         displayed = initial ?? .settled(face)
         self.levels = levels
-        self.clock = clock
         super.init(frame: NSRect(origin: .zero, size: Self.size))
         // The bar is dark in both themes, and so is what stands on it.
         appearance = NSAppearance(named: .darkAqua)
@@ -338,7 +335,7 @@ final class PillView: NSView {
 
     /// Lays the bar out again for the same state, with other words, a longer time or another width.
     private func change(words: String? = nil) {
-        face = Face(state: face.state, words: words ?? face.words, clock: clock, limit: bounds.width, previous: face)
+        face = Face(state: face.state, words: words ?? face.words, limit: bounds.width, previous: face)
         configure()
         if animation == nil, displayed.width == face.width, displayed.height == face.height {
             displayed = .settled(face)
@@ -363,10 +360,9 @@ final class PillView: NSView {
         }
     }
 
-    func show(_ state: PillState, words: String, levels: [Float], clock: String, appearing: Bool) {
+    func show(_ state: PillState, words: String, levels: [Float], appearing: Bool) {
         self.levels = levels
-        self.clock = clock
-        face = Face(state: state, words: words, clock: clock, limit: bounds.width, previous: face)
+        face = Face(state: state, words: words, limit: bounds.width, previous: face)
         configure()
         if appearing {
             displayed = .opening(face)
@@ -380,10 +376,8 @@ final class PillView: NSView {
         change(words: words)
     }
 
-    func update(_ levels: [Float], clock: String) {
+    func update(_ levels: [Float]) {
         self.levels = levels
-        self.clock = clock
-        if clock.count != face.clock.count { change() }
         needsDisplay = true
     }
 
@@ -406,7 +400,7 @@ final class PillView: NSView {
         var start = displayed
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             // Nothing moves. What the bar shows still fades.
-            (start.width, start.height, start.leading) = (target.width, target.height, target.leading)
+            (start.width, start.height, start.leading, start.trailing) = (target.width, target.height, target.leading, target.trailing)
         }
         animation = Motion.play(for: duration) { [weak self] fraction in
             guard let self else { return }
@@ -453,35 +447,23 @@ final class PillView: NSView {
 
     private func draw(_ face: Face, in rect: CGRect, context: CGContext) {
         let quiet = 1 - displayed.controls
-        let (dot, ink) = (dimmed(Ink.barRecording), dimmed(Ink.barText))
-        func circle(_ x: CGFloat) {
-            dot.setFill()
-            let side = StripLayout.dot
-            NSBezierPath(ovalIn: CGRect(x: x, y: rect.midY - side / 2, width: side, height: side)).fill()
-        }
+        let ink = dimmed(Ink.barText)
         func wave(_ count: Int, _ x: CGFloat) {
             Waveform.draw(levels, count: count, voice: displayed.voice, at: CGPoint(x: x, y: rect.midY), color: ink, in: context)
         }
 
-        if !face.visibleLines.isEmpty {
-            circle(rect.minX + displayed.leading - StripLayout.gap - StripLayout.dot)
+        if face.scene == .take {
             transcript(face, in: rect, color: ink, context: context)
             faded(face.locked || !face.open ? 1 : quiet, context) {
-                wave(Waveform.wordsCount, rect.maxX - face.trailing + StripLayout.gap)
+                wave(Waveform.wordsCount, rect.maxX - displayed.trailing + StripLayout.gap)
             }
         }
         let origin = self.rect(width: face.width, height: face.height).minX
         for (part, offset, width) in face.parts where width > 0 {
             let x = origin + offset
             switch part {
-            case .dot: circle(x)
             case .wave(let count): wave(count, x)
-            case .clock: label(clock, x: x, width: width, font: Self.clockFont)
             case .text(let words): label(words, x: x, width: width)
-            case .mode(let name):
-                faded(face.locked ? 1 : quiet, context) {
-                    label(name, x: x, width: width, font: Self.wordsFont, color: Ink.barMuted)
-                }
             case .key(let key):
                 Ink.barControl.setFill()
                 NSBezierPath(roundedRect: CGRect(x: x, y: rect.midY - LayoutSize.keyHeight / 2, width: width, height: LayoutSize.keyHeight),
@@ -518,7 +500,7 @@ final class PillView: NSView {
 
     private func transcript(_ face: Face, in rect: CGRect, color: NSColor, context: CGContext) {
         let x = rect.minX + displayed.leading
-        let width = rect.width - displayed.leading - face.trailing
+        let width = rect.width - displayed.leading - displayed.trailing
         guard width > 0 else { return }
         context.saveGState()
         context.clip(to: CGRect(x: x, y: rect.minY, width: width, height: rect.height))
