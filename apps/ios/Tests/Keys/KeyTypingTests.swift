@@ -199,6 +199,74 @@ extension HostTextField: TypingField {
         #expect(field.text == written + "\nWe")
     }
 
+    /// Keys, voice and keys again in one sentence. ⌫ deletes, ~word is swiped, and what is spoken
+    /// is put in as it is, with the space it needs.
+    @Test(arguments: [
+        (["lets meet ", "at the station", " then "], "Let’s meet at the station then "),
+        (["we saw teh", "red house", " there "], "We saw teh red house there "),
+        (["we saw teh ", "red house", "⌫"], "We saw the red hous"),
+        (["i wil ", "go hone", " now "], "I will go hone now "),
+        (["~hello", "see you", "~tomorrow"], "Hello see you tomorrow"),
+        (["~hello", "see you", "⌫"], "Hello see yo"),
+        (["so,", "see you", "."], "So, see you."),
+        (["see you ", "at noon", "  "], "See you at noon. "),
+    ])
+    func aVoiceInTheMiddleOfASentence(parts: [String], written: String) async {
+        for closes in [true, false] {
+            let bench = BarBench()
+            bench.bar.handle(.modeChosen("raw"))
+            let engine = TypingEngine(vocabulary: [], spelling: nil, data: Desk.data)
+            var now = 100.0
+            let typing = KeyTyping(field: bench.field, engine: engine, bar: bench.bar) { now }
+            func report() async {
+                await turns()
+                bench.bar.handle(.fieldChanged)
+                typing.fieldChanged()
+            }
+            func press(_ part: String) async {
+                if part.hasPrefix("~") {
+                    typing.press(.swipe(Desk.path(String(part.dropFirst())), isFinal: true))
+                    return await report()
+                }
+                for letter in part {
+                    now += 0.2
+                    switch letter {
+                    case " ": typing.press(.space)
+                    case "⌫": typing.press(.deleteCharacter)
+                    default: typing.press(.character(engine.isShifted ? letter.uppercased() : String(letter), candidates: [:]))
+                    }
+                    await report()
+                }
+            }
+            await report()
+            await press(parts[0])
+            now += 1
+            bench.tapDictate()
+            for end in parts[1].indices where parts[1][end] == " " {
+                bench.say(String(parts[1][..<end]))
+                await report()
+            }
+            bench.say(parts[1])
+            await report()
+            if closes {
+                bench.voice.last = parts[1]
+                bench.bar.handle(.talkPressed)
+                bench.bar.handle(.talkReleased)
+                await bench.settle()
+                await report()
+            }
+            now += 1
+            // Without closing, the next key ends the dictation.
+            await press(parts[2])
+            if !closes {
+                bench.voice.finish(parts[1])
+                await bench.settle()
+            }
+            #expect(bench.field.text == written, "\(closes)")
+            #expect(bench.saved?.heard == parts[1])
+        }
+    }
+
     @Test func shiftEndsNoDictation() {
         let typing = typing(in: bench.field)
         bench.tapDictate()
