@@ -8,7 +8,7 @@ use super::prompt::{
     check_prompt_edit, corrects_itself, lower_words, opens_a_question, without_opener, word_spans,
     word_stem,
 };
-use super::tidy::{capitalized, join, split_sentences};
+use super::tidy::{capitalized, has_a_subject, join, only_leads_in, split_sentences};
 use super::{
     AcceptanceDecision, Formatting, NEGATION_WORDS, RejectReason, check_model_output,
     expanded_words, has_preamble_or_meta, small_number_word,
@@ -16,8 +16,8 @@ use super::{
 use crate::common_words::is_common_english_word;
 use crate::false_starts::{accept_clean_false_start_output, has_false_start_candidate};
 use crate::fillers::{
-    collide, drops_a_named_word, is_function_stutter_word, is_mention_word, is_plain_action,
-    opens_with_a_verb,
+    clash, collide, drops_a_named_word, is_function_stutter_word, is_mention_word, is_plain_action,
+    joins_with_a_comma, opens_with_a_verb,
 };
 use inflect_core::ModeKind;
 
@@ -240,7 +240,10 @@ fn cut_sentence(text: &str, words: &[String], gone: &[bool], mode: &ModeKind) ->
         cut_run(&line, at, end, mode, &mut cut);
         at = end;
     }
-    render(&line, &cut)
+    let left = render(&line, &cut)?;
+    // "And yeah, you know what I mean?" leaves "And yeah."
+    let nothing_left = matches!(mode, ModeKind::Prompt) && only_leads_in(&left);
+    Some(if nothing_left { String::new() } else { left })
 }
 
 /// Marks what may go of the words the model left out from `from` to `to`.
@@ -270,7 +273,7 @@ fn cut_run(line: &Line<'_>, from: usize, to: usize, mode: &ModeKind, cut: &mut [
     while at < to {
         match filler_len(line, at, mode).filter(|len| at + len <= to) {
             // "It seems to, like, with the lid."
-            Some(len) if at > 0 && collide(line.word(at - 1), line.word(at + len)) => at += len,
+            Some(len) if at > 0 && runs_together(line, at, at + len) => at += len,
             Some(len) => {
                 cut[at..at + len].fill(true);
                 at += len;
@@ -278,6 +281,18 @@ fn cut_run(line: &Line<'_>, from: usize, to: usize, mode: &ModeKind, cut: &mut [
             None => at += 1,
         }
     }
+}
+
+/// Without the words from `from` to `to` the ones around them would not read on, and no comma
+/// stood there to keep.
+fn runs_together(line: &Line<'_>, from: usize, to: usize) -> bool {
+    let (word, next) = (line.word(from - 1), line.word(to));
+    let after = if line.pause(to + 1) {
+        ""
+    } else {
+        line.word(to + 1)
+    };
+    collide(word, next) || (!line.pause(from) && !line.pause(to) && clash(word, next, after))
 }
 
 /// The words from `from` to `to` are a start the speaker dropped and made again: what follows
@@ -420,6 +435,12 @@ fn filler_len(line: &Line<'_>, at: usize, mode: &ModeKind) -> Option<usize> {
         // What "but" leads to is not said.
         ("you" | "right", _) if matches!(prev, "and" | "but" | "so") && line.pause(at) => None,
         ("like", _) => (!like_means_something(line, at)).then_some(1),
+        // "Obviously, bring another chair" is no order without its "obviously".
+        ("basically" | "honestly" | "literally" | "obviously", _)
+            if at == 0 && !has_a_subject(&line.words[1..]) =>
+        {
+            None
+        }
         ("basically" | "honestly", _) => {
             let says_how = BE.contains(&prev) || word(1) == "the" && word(2) == "same";
             (!says_how).then_some(1)
@@ -613,19 +634,17 @@ fn render(line: &Line<'_>, cut: &[bool]) -> Option<String> {
             break;
         }
         if at > 0 {
-            let paused = line
-                .gap(at)
-                .trim_start()
-                .starts_with([',', '—', '–', ';', '-']);
-            let both = paused && line.gap(end).trim_start().starts_with(',');
-            let name = line.text[line.spans[end].0..].starts_with(char::is_uppercase);
-            let clause = name || CLAUSE_OPENERS.contains(&line.word(end));
-            let before = line.word(at - 1);
-            let joined = JOINS.contains(&before) && !matches!(before, "oh" | "okay");
-            if paused && (!both || (clause && !joined)) {
-                out.push(',');
+            let gap = line.gap(at).trim_start();
+            let after = line.gap(end).trim_start().starts_with(',');
+            let rest = &line.text[line.spans[end].0..];
+            if gap.starts_with(['—', '–', ';']) {
+                out.push_str(line.gap(at));
+            } else {
+                if joins_with_a_comma(&out, rest, gap.starts_with([',', '-']), after) {
+                    out.push(',');
+                }
+                out.push(' ');
             }
-            out.push(' ');
         }
         let kept = &line.text[line.spans[end].0..line.spans[end].1];
         if at == 0 && line.text.starts_with(char::is_uppercase) {

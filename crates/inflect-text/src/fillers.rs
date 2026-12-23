@@ -6,7 +6,8 @@ mod like;
 mod repeats;
 mod restarts;
 
-use commas::{is_auxiliary, settle_commas};
+use commas::settle_commas;
+pub(crate) use commas::{clash, is_auxiliary, joins_with_a_comma};
 use like::is_filler_like;
 use repeats::remove_stutters_and_repeats;
 pub(crate) use restarts::collide;
@@ -716,9 +717,16 @@ fn leaves_two_open_words(tokens: &[Token<'_>], first: usize, last: usize, arena:
     let (Some(p), Some(n)) = (prev_active(tokens, first), next_active(tokens, last)) else {
         return false;
     };
-    !tokens[p].ends_sentence()
-        && !tokens[last].ends_sentence()
-        && collide(tokens[p].lower_str(arena), tokens[n].lower_str(arena))
+    if tokens[p].ends_sentence() || tokens[last].ends_sentence() {
+        return false;
+    }
+    let (prev, next) = (tokens[p].lower_str(arena), tokens[n].lower_str(arena));
+    // Where a pause was heard a comma can stand between them.
+    let paused = tokens[p].pauses() || tokens[last].pauses();
+    let after = next_active(tokens, n)
+        .filter(|_| !tokens[n].ends_sentence() && !tokens[n].pauses())
+        .map_or("", |a| tokens[a].lower_str(arena));
+    collide(prev, next) || (!paused && clash(prev, next, after))
 }
 
 fn prev_active(tokens: &[Token<'_>], idx: usize) -> Option<usize> {
@@ -792,6 +800,14 @@ fn is_filler_i_mean(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
         return false;
     }
 
+    if let Some(p) = prev
+        && !tokens[p].ends_sentence()
+        && !second.ends_sentence()
+        && comes_again(tokens, p, i + 1, arena)
+    {
+        return false;
+    }
+
     if let Some(n) = next
         && !second.ends_comma()
         && !second.ends_sentence()
@@ -819,6 +835,20 @@ fn is_filler_i_mean(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
     }
     false
 }
+
+/// "I'm cook, I mean, maybe when I cook": the word at `p` is said again in the words after
+/// `marker`, so those correct what stands before it and the marker is no filler.
+fn comes_again(tokens: &[Token<'_>], p: usize, marker: usize, arena: &str) -> bool {
+    let word = tokens[p].lower_str(arena);
+    !is_function_stutter_word(word)
+        && (marker + 1..tokens.len())
+            .filter(|&k| !tokens[k].removed)
+            .take(COMES_AGAIN_WITHIN)
+            .take_while(|&k| k == marker + 1 || !tokens[k - 1].ends_sentence())
+            .any(|k| tokens[k].lower_str(arena) == word)
+}
+
+const COMES_AGAIN_WITHIN: usize = 5;
 
 /// "And you know, it works": the filler comes right after the word that joins the clauses.
 fn follows_a_joiner(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
@@ -1178,7 +1208,14 @@ fn remove_false_starts(tokens: &mut [Token<'_>], arena: &str) {
                 && !is_negated(retry)
                 && !has_subordinate_or_relative_opener(tokens, i, arena)
                 && !prev_active(tokens, i).is_some_and(|p| {
-                    !tokens[p].ends_sentence() && is_auxiliary(tokens[p].lower_str(arena))
+                    let word = tokens[p].lower_str(arena);
+                    // "The things we have, um, we keep": the noun before owns the clause.
+                    let owned = !tokens[p].pauses()
+                        && !is_function_stutter_word(word)
+                        && !is_leading_discourse_opener(word)
+                        && !word.ends_with("ly")
+                        && !matches!(word, "maybe" | "think" | "guess" | "mean" | "like");
+                    !tokens[p].ends_sentence() && (is_auxiliary(word) || owned)
                 });
 
             if aborted_shape {

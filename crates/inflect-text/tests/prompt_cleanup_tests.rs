@@ -3,7 +3,7 @@
 use inflect_core::{Mode, ModeKind};
 use inflect_text::{
     AcceptanceDecision, Formatting, ModelRewrite, RejectReason, VocabMatcher, check_model_output,
-    polish_with_rules, prepare_for_model, rewrite_from_model,
+    cuts_from_model, polish_with_rules, prepare_for_model, rewrite_from_model,
 };
 
 fn rules(text: &str, mode: &Mode) -> String {
@@ -108,6 +108,59 @@ fn prompt_rules_keep_what_only_looks_like_fluff() {
         "Can you check the log?",
     ];
     check(&kept.map(|text| (text, text)));
+}
+
+/// "Honestly, bring another chair" would be an order without its first word.
+#[test]
+fn an_opening_adverb_stays_where_no_subject_follows() {
+    check(&[
+        ("Honestly, the chair is broken.", "The chair is broken."),
+        ("Basically, users can't log in.", "Users can't log in."),
+        ("Honestly, we should wait.", "We should wait."),
+    ]);
+    let kept = [
+        "Honestly, bring another chair, but I still like this one.",
+        "Basically, paint it red.",
+        "Honestly, move the chair that is broken.",
+        "Basically, wash what was left outside.",
+        "Obviously, bring up a different chair, but I still like this one.",
+        "Obviously, the chair is broken.",
+    ];
+    check(&kept.map(|text| (text, text)));
+    // The built-in model left the adverb out.
+    let cut = |said: &str, model: &str| match cuts_from_model(said, model, &ModeKind::Prompt) {
+        ModelRewrite::Whole(text) | ModelRewrite::Part { text, .. } => text,
+        ModelRewrite::Refused(_) => said.to_owned(),
+    };
+    assert_eq!(
+        cut("Obviously, the chair is broken.", "The chair is broken."),
+        "The chair is broken."
+    );
+    for (said, model) in [
+        (
+            "Obviously, bring up a different chair, but I still like this one.",
+            "Bring up a different chair, but I still like this one.",
+        ),
+        ("Literally, move the chair now.", "Move the chair now."),
+    ] {
+        assert_eq!(cut(said, model), said);
+    }
+}
+
+#[test]
+fn nothing_is_left_of_a_tag_but_the_words_that_led_to_it() {
+    check(&[
+        (
+            "The yard is big. And yeah, you know what I mean?",
+            "The yard is big.",
+        ),
+        ("Yeah, you know what I mean?", "Yeah."),
+        ("The yard is big. And yeah.", "The yard is big. And yeah."),
+        (
+            "And yeah, the yard is big, you know what I mean?",
+            "And yeah, the yard is big.",
+        ),
+    ]);
 }
 
 #[test]
