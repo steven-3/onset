@@ -8,8 +8,8 @@ import Observation
 final class Listener {
     private(set) var purpose: DictationPurpose?
     private(set) var outcome: Outcome?
-    /// The one that runs.
-    var dictation: UUID? { purpose == nil ? nil : run?.id }
+    /// The one that runs, unless no screen but the handoff's may show it.
+    var dictation: UUID? { purpose?.isPrivate == false ? run?.id : nil }
     /// With History off: words that iOS cut short by ending the app, until the user has seen them.
     private(set) var rescued: [Outcome] = [] {
         didSet { keeper.offer(rescued) }
@@ -32,6 +32,8 @@ final class Listener {
     @ObservationIgnored private let feed: GlanceFeed
     @ObservationIgnored private let keeper: WordKeeper
     @ObservationIgnored private var run: Run?
+    /// Starts once the last words of the one that runs are where they belong.
+    @ObservationIgnored private var next: (purpose: DictationPurpose, mode: String)?
     @ObservationIgnored private var ticking: Task<Void, Never>?
     @ObservationIgnored private var awake: (() -> Void)?
     @ObservationIgnored private var readyAfterwards = ReadyAfterwards.asChosen
@@ -76,14 +78,22 @@ final class Listener {
     // MARK: Starting and stopping
 
     /// Starts a dictation. One that already runs goes on, and its words go to the keyboard if that
-    /// is what is asked for now.
+    /// is what is asked for now. Private words never share a dictation with others: then it ends, and
+    /// the new one follows.
     func start(_ purpose: DictationPurpose, mode: String, id: UUID = UUID()) {
-        guard run == nil else {
-            if purpose.isForKeyboard { redirect(to: purpose) }
-            return
+        guard let run else { return begin(purpose, mode: mode, id: id) }
+        guard purpose.isForKeyboard else { return }
+        if purpose.isPrivate == run.shared.purpose.isPrivate {
+            next = nil
+            redirect(to: purpose)
+        } else {
+            next = (purpose, mode)
+            stop()
         }
-        begin(purpose, mode: mode, id: id)
     }
+
+    /// Hears what the keyboard said while iOS had the app stopped. Call it when the app is back.
+    func look() { link.look() }
 
     enum Toggled { case listening, stopped, needsApp }
 
@@ -136,6 +146,9 @@ final class Listener {
     private func begin(_ purpose: DictationPurpose, mode: String, id: UUID) {
         let shared = SharedDictation(id: id, mode: mode, purpose: purpose)
         run = Run(shared: shared)
+        next = nil
+        // Private words that waited for the keyboard make room.
+        fallAsleep()
         // The Action Button leaves the ready time as it found it.
         readyAfterwards = purpose == .shortcut ? .until(microphone.readyUntil) : .asChosen
         self.purpose = purpose
@@ -181,9 +194,11 @@ final class Listener {
         }
         let isAlone = keyboardLeft(&run)
         self.run = run
-        link.show(run.shared)
+        // Private words are in no file before there is a keyboard that shows them.
+        link.show(run.shared.purpose.isPrivate && !link.hasKeyboard ? run.shared.withoutWords : run.shared)
         link.show(levels: session.levels, seconds: session.seconds)
-        feed.update(glance(of: run))
+        // Only the Action Button's words are for the Lock Screen.
+        if run.shared.purpose == .shortcut { feed.update(glance(of: run)) }
         if session.phase == .listening, isAlone || isQuiet(run) { stop() }
     }
 
@@ -221,9 +236,12 @@ final class Listener {
     private func finished(_ result: DictationResult) {
         guard let run else { return }
         close()
-        defer { fallAsleep() }
         // Nothing but "um" was said. The clipboard keeps what it has.
         let hasText = !result.text.isEmpty
+        let isPrivate = run.shared.purpose.isPrivate
+        // Awake until private words are gone: iOS may never let a stopped app delete them.
+        if isPrivate, hasText { stayAwake() }
+        defer { if !isPrivate || !hasText { fallAsleep() } }
         var outcome = Outcome(id: run.id, purpose: run.shared.purpose, result: result, delivered: false)
         if hasText { keeper.keep(outcome) }
 
@@ -242,12 +260,17 @@ final class Listener {
         if feed.isShowing { conclude(outcome, isTrial: run.isTrial) }
         onFinish?(result)
         onRunningChange?()
+        guard let next else { return }
+        // No keyboard gets them any more, and they are not in History.
+        if hasText, run.shared.purpose.isForKeyboard, !isPrivate, !parts.savesHistory() { rescued.append(outcome) }
+        begin(next.purpose, mode: next.mode, id: UUID())
     }
 
     /// The words are not wanted. Returns them, for whoever offers to restore them.
     @discardableResult
     func cancel() -> String {
         let words = session.cancel()
+        next = nil
         guard run != nil else { return words }
         close()
         defer { fallAsleep() }
@@ -260,7 +283,10 @@ final class Listener {
 
     /// The closed microphone no longer keeps the app running, and the last words are still to come.
     private func stayAwake() {
-        if run != nil, awake == nil { awake = parts.stayAwake() }
+        guard awake == nil else { return }
+        awake = parts.stayAwake { [weak self] in
+            if let self, let outcome, outcome.purpose.isPrivate { drop(outcome.id) }
+        }
     }
 
     private func fallAsleep() {
@@ -286,11 +312,19 @@ final class Listener {
         letGo(of: shared.id, in: parts.timing.resultFresh)
     }
 
+    /// Private words that the keyboard has, or that nobody came for in time.
+    private func drop(_ id: UUID) {
+        if link.shown?.id == id { link.show(nil) }
+        guard let last = outcome, last.id == id, last.purpose.isPrivate, !last.result.heard.isEmpty else { return }
+        outcome = nil
+        if run == nil { fallAsleep() }
+    }
+
     /// Words that no keyboard came for do not stay in the shared folder.
     private func letGo(of id: UUID, in seconds: Double) {
-        Task { [weak link] in
+        Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
-            if let link, link.shown?.id == id { link.show(nil) }
+            self?.drop(id)
         }
     }
 
@@ -323,7 +357,7 @@ final class Listener {
 
     @discardableResult
     private func endGlance(after time: Duration) -> Task<Void, Never> {
-        let rest = parts.stayAwake()
+        let rest = parts.stayAwake {}
         let end = feed.end(after: time)
         Task {
             await end.value
@@ -364,8 +398,10 @@ final class Listener {
     /// Words an earlier app process had when iOS ended it.
     private func rescueWords() {
         dropUncopied()
+        link.taken.forEach(keeper.forget)
         rescued = keeper.rescued.filter { !link.isSettled($0.id) }
-        guard let left = link.leftover else { return link.show(nil) }
+        // Private words end with the process that heard them.
+        guard let left = link.leftover, !left.purpose.isPrivate else { return link.show(nil) }
         if let end = left.end {
             // In History already, and it may still wait for the keyboard.
             let rest = parts.timing.resultFresh - LinkClock.age(of: end.at)
@@ -403,13 +439,14 @@ final class Listener {
         case .stop:
             if isCurrent { stop() }
         case .cancel:
-            if isCurrent { cancel() }
+            if isCurrent { cancel() } else if outcome?.purpose.isPrivate == true { drop(request.dictation) }
         case .took:
             if isCurrent { cancel() }
             // The keyboard keeps its own copy, and knows whether the text reached the field.
             keeper.forget(request.dictation)
             rescued.removeAll { $0.id == request.dictation }
             if outcome?.id == request.dictation { outcome?.delivered = true }
+            drop(request.dictation)
             if run == nil { link.show(nil) }
         }
     }
@@ -450,7 +487,7 @@ extension Listener: Dictating {
         session.change(mode: mode)
     }
     func stop() {
-        stayAwake()
+        if run != nil { stayAwake() }
         session.stop()
     }
     func dismiss() { session.dismiss() }

@@ -225,6 +225,36 @@ struct NoteIsItsOwnTests {
         #expect(Set(texts) == ["clean:see you", "clean:later"])
     }
 
+    /// The words for a password or a card number are for the keyboard alone.
+    @Test func privateWordsNeverReachTheScreensOfTheApp() async {
+        await newNote("buy milk and lemons")
+        let shown = talk.outcome
+        listener.start(.privateHandoff, mode: "raw")
+        await world.says("4111 1111", in: listener)
+        // The shortcut for a new note comes in the middle of it.
+        model.newNote()
+        model.showDictation()
+        #expect(talk.outcome == shown, "the screen of the note is as it was")
+        await listener.finish()
+        talk.choose(mode: "clean")
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(texts == ["clean:buy milk and lemons"] && world.history.all().isEmpty)
+        #expect(world.clipboard == "clean:buy milk and lemons")
+        #expect(talk.outcome?.dictation.heard == "buy milk and lemons")
+    }
+
+    @Test func privateWordsStayOutOfTheNoteThatIsBeingSpoken() async {
+        model.place = .dictate
+        await world.says("buy milk", in: listener)
+        listener.start(.privateHandoff, mode: "raw")
+        await until("the private one listens") { listener.purpose == .privateHandoff }
+        #expect(texts == ["clean:buy milk"], "the note has all its words")
+        await world.says("4111 1111", in: listener)
+        try? await Task.sleep(for: .milliseconds(400))
+        await listener.finish()
+        #expect(texts == ["clean:buy milk"] && talk.outcome?.shown == "clean:buy milk")
+    }
+
     // MARK: A note that is changed or deleted meanwhile
 
     @Test func aNoteDeletedWhileItsNewWordsAreCleanedDoesNotComeBack() async throws {

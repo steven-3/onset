@@ -256,7 +256,8 @@ extension BarModel {
         case .insert: insertSafeWords()
         case .open(let destination):
             alarms[.appOpens] = now + 1
-            parts.open(destination)
+            // Only the keyboard knows what kind of field the words are for.
+            parts.open(destination == .dictation && parts.field.isPrivate ? .privateDictation : destination)
         }
     }
 

@@ -22,7 +22,8 @@ struct HandoffScene: Equatable {
             self.init(problem)
         case .idle:
             if let outcome, !outcome.result.text.isEmpty {
-                self.init(OutsideWords.handoffReady, OutsideWords.handoffReadyLine, .copy, leadsBack: true)
+                let line = outcome.purpose.isPrivate ? OutsideWords.handoffPrivateLine : OutsideWords.handoffReadyLine
+                self.init(OutsideWords.handoffReady, line, .copy, leadsBack: true)
             } else {
                 self.init(OutsideWords.nothingHeard, OutsideWords.checkMicrophone, .dictate)
             }
