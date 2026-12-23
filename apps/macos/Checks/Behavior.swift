@@ -1136,6 +1136,24 @@ struct Behavior {
         print("PASS an update moves nothing while words wait, and gives up in plain words when they never land")
     }
 
+    /// The shortcut is off while the sheet that records one listens, and only then.
+    private static func checkRecordingShortcut() {
+        let engine = MockEngineClient(isDemo: false)
+        let store = Store(engine)
+        func on() -> Bool { engine.diagnostics().hotkey != .notStarted }
+        func post(_ name: Notification.Name) { NotificationCenter.default.post(name: name, object: NSApp) }
+        store.setRecordingShortcut(true)
+        precondition(!on(), "The shortcut worked while the sheet listened for keys")
+        post(NSApplication.didResignActiveNotification)
+        precondition(on(), "The shortcut stayed off in another app")
+        post(NSApplication.didBecomeActiveNotification)
+        precondition(!on(), "Back in the sheet, the shortcut was still on")
+        store.setRecordingShortcut(false)
+        post(NSApplication.didBecomeActiveNotification)
+        precondition(on(), "The closed sheet turned the shortcut off")
+        print("PASS a shortcut sheet left open does not turn dictation off in other apps")
+    }
+
     private static func checkSettingsCoverage() async throws {
         let descriptors = settingDescriptors().filter { $0.platforms.contains(.macOs) }
         precondition(!descriptors.isEmpty, "settingDescriptors() returned no macOS settings")
@@ -1273,6 +1291,7 @@ struct Behavior {
         try checkRecordingSounds()
         try await checkUpdates()
         try await checkSettingsCoverage()
+        checkRecordingShortcut()
         try await checkHistory()
         try await checkLanguageModel()
         checkTranscript()
