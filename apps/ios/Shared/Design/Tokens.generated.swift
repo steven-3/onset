@@ -2,7 +2,8 @@
 
 import CoreGraphics
 
-enum Tokens {
+/// Not the main actor’s: SwiftUI also draws on a thread of its own.
+nonisolated enum Tokens {
     struct ColorPair: Sendable {
         let light: Int
         let dark: Int

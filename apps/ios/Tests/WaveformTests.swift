@@ -20,16 +20,16 @@ struct WaveformTests {
 
     @Test func barsFillTheWidthFromTheStart() throws {
         let track = WaveformTrack()
-        let silent = track.bars(width: 243)
+        let silent = track.picture.bars(width: 243)
         #expect(silent.count == 41 && silent.allSatisfy { $0.level == 0 })
 
         play(0.5, seconds: 0.51, into: track)
-        let early = track.bars(width: 243)
+        let early = track.picture.bars(width: 243)
         #expect(early.count == 41 && early.filter { $0.level > 0 }.count == 10)
         #expect(early.first?.level == 0 && early[39].level == 0.5)
 
         play(0.5, seconds: 5, into: track, from: 0.52)
-        let late = track.bars(width: 243)
+        let late = track.picture.bars(width: 243)
         #expect(late.count == 41)
         let last = try #require(late.last)
         #expect(last.x + Tokens.Wave.waveformStrokeMac <= 243 && last.x > 230)
@@ -40,14 +40,14 @@ struct WaveformTests {
     @Test func theNewestBarMovesSmoothlyFromFrameToFrame() {
         let track = WaveformTrack()
         play(0.5, seconds: 5, into: track)
-        var second = track.bars(width: 243)[1].x
+        var second = track.picture.bars(width: 243)[1].x
         for frame in 1...12 {
             let time = 5 + Double(frame) / 120
             track.advance(to: time, level: 0.5, seconds: time)
             // The same bar, or the next one in its place.
-            let moved = second - track.bars(width: 243)[1].x
+            let moved = second - track.picture.bars(width: 243)[1].x
             #expect(moved > -6 && moved < 1.5)
-            second = track.bars(width: 243)[1].x
+            second = track.picture.bars(width: 243)[1].x
         }
     }
 
