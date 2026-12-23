@@ -1101,6 +1101,10 @@ struct Behavior {
                 // The bar's own track is made of buttons.
                 if frame.minX >= track.minX && frame.maxX <= track.maxX { continue }
                 checked += 1
+                // Pages that fit have no bar, and must still end where their heading does.
+                guard frame.maxX <= page.maxX - Space.page + 0.5 else {
+                    throw EngineFailure(message: "'\(node.value(forKey: "accessibilityLabel") as? String ?? role)' sticks out past the page on \(section.rawValue)")
+                }
                 // Rows scrolled out of sight count too: they pass under the same track.
                 guard frame.maxX <= track.minX || frame.minX >= track.maxX else {
                     throw EngineFailure(message: "The scroll bar covers '\(node.value(forKey: "accessibilityLabel") as? String ?? role)' on \(section.rawValue)")

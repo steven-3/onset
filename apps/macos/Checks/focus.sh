@@ -19,9 +19,15 @@ PLIST
 codesign --sign - --force "$probe"
 log="$PWD/.audit/focus.log"
 > "$log"
-open -n -W --env "INFLECT_PASTEBOARD=$INFLECT_PASTEBOARD" --env "INFLECT_HOME=$INFLECT_HOME" --stdout "$log" --stderr "$PWD/.audit/focus-errors.log" "$probe" --args "$PWD/.build/Build/Products/Local/Onset.app/Contents/MacOS/Onset"
+run() {
+    open -n -W --env "INFLECT_PASTEBOARD=$INFLECT_PASTEBOARD" --env "INFLECT_HOME=$INFLECT_HOME" --stdout "$log" --stderr "$PWD/.audit/focus-errors.log" "$probe" --args "$PWD/.build/Build/Products/Local/Onset.app/Contents/MacOS/Onset" "$@"
+}
+# Opened on its own, because only the app in front can hand focus to one that is starting.
+run --while-starting
+run
 cat "$log"
 if grep -q '^FAIL' "$log"; then exit 1; fi
 grep -q '^PASS another app kept its key window' "$log"
+grep -q '^PASS switching to Onset while it starts' "$log"
 grep -q '^PASS one quit ended both processes' "$log"
 grep -q '^PASS activation from a quitting app' "$log"

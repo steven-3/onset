@@ -31,6 +31,11 @@ final class FocusProbe: NSObject, NSApplicationDelegate {
                     NSApp.terminate(nil)
                     return
                 }
+                if CommandLine.arguments.contains("--while-starting") {
+                    try await checkEarlyActivation()
+                    NSApp.terminate(nil)
+                    return
+                }
                 try await checkFocus()
                 print("PASS another app kept its key window, first responder and caret")
                 monitoring = false
@@ -46,6 +51,22 @@ final class FocusProbe: NSObject, NSApplicationDelegate {
         }
     }
     struct Failure: Error { let detail: String }
+
+    /// Someone can switch to Onset before it has finished starting.
+    private func checkEarlyActivation() async throws {
+        let process = Process()
+        process.executableURL = URL(filePath: CommandLine.arguments[1])
+        process.arguments = ["--demo"]
+        try process.run()
+        defer { process.terminate() }
+        let (_, pid) = try await processes(of: process, starting: true)
+        guard let app = NSRunningApplication(processIdentifier: pid) else { throw Failure(detail: "Onset ended while starting") }
+        NSApp.yieldActivation(to: app)
+        guard app.activate() else { throw Failure(detail: "Cannot activate Onset while it starts") }
+        for _ in 0..<60 where !hasWindow(pid) { try await Task.sleep(for: .milliseconds(50)) }
+        guard hasWindow(pid) else { throw Failure(detail: "Onset came to the front without its workspace") }
+        print("PASS switching to Onset while it starts opens the workspace")
+    }
 
     private func checkReturn() async throws {
         let window = NSWindow(contentRect: NSRect(x: 80, y: 160, width: 350, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
@@ -90,7 +111,7 @@ final class FocusProbe: NSObject, NSApplicationDelegate {
             throw Failure(detail: "The menu bar belongs to another process than the window")
         }
         print("PASS the process with the window has the menu bar")
-        // The panel posts Command-W to its own key window one second after launch.
+        // The panel posts Command-W to its own key window half a second after it opens.
         for _ in 0..<50 {
             if !hasWindow(pid) { break }
             try await Task.sleep(for: .milliseconds(50))
@@ -165,13 +186,17 @@ final class FocusProbe: NSObject, NSApplicationDelegate {
     }
 
     /// The resident process and the window process, once both are up.
-    private func processes(of process: Process) async throws -> (NSRunningApplication, pid_t) {
-        for _ in 0..<100 {
+    /// The two processes. Unless `starting`, also waits until macOS has settled who owns the menu bar.
+    private func processes(of process: Process, starting: Bool = false) async throws -> (NSRunningApplication, pid_t) {
+        for _ in 0..<1000 {
             if let owner = NSRunningApplication(processIdentifier: process.processIdentifier) {
                 let pid = child(of: owner)
-                if pid > 0, NSRunningApplication(processIdentifier: pid)?.activationPolicy == .regular { return (owner, pid) }
+                if pid > 0, NSRunningApplication(processIdentifier: pid)?.activationPolicy == .regular {
+                    if !starting { try await Task.sleep(for: .milliseconds(500)) }
+                    return (owner, pid)
+                }
             }
-            try await Task.sleep(for: .milliseconds(50))
+            try await Task.sleep(for: .milliseconds(5))
         }
         throw Failure(detail: "Onset did not start with a Dock icon")
     }

@@ -132,7 +132,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if arguments.contains("--check-focus") {
             Task {
                 do {
-                    try await Task.sleep(for: .seconds(1))
+                    // The probe opens the window, which takes longer on the first start after a build.
+                    for _ in 0..<200 where NSApp.keyWindow == nil { try await Task.sleep(for: .milliseconds(50)) }
+                    guard NSApp.keyWindow != nil else { return }
+                    try await Task.sleep(for: .milliseconds(500))
                     try send(.keyDown, key: "w", code: 13, flags: .command)
                 } catch { print("FAIL Command-W", error); exit(1) }
             }
@@ -157,11 +160,13 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         loaded?.refreshPermissions()
         // Command-Tab and automatic activation after another app quits arrive alike.
         // Give Workspace time to publish the exit. A click on the Dock icon bypasses this wait.
-        guard opensWhenActivated, needsWindow, let previousApp else { return }
+        // Onset can come to the front before it has seen any other app there: that is a person too.
+        guard opensWhenActivated, needsWindow else { return }
+        let previousApp = previousApp
         Task { [weak self] in
             repeat { try? await Task.sleep(for: .milliseconds(200)) } while self?.tracking == true
             guard let self, NSApp.isActive, needsWindow, previousApp == self.previousApp,
-                  !previousApp.isTerminated, !previousApp.isHidden else { return }
+                  previousApp?.isTerminated != true, previousApp?.isHidden != true else { return }
             reopen()
         }
     }

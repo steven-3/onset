@@ -6,7 +6,7 @@ extension Application {
         do {
             if CommandLine.arguments.contains("--update") { try await runUpdate() }
             else { try await runWalkthrough() }
-            print("PASS demo walkthrough")
+            say("PASS demo walkthrough")
             if !CommandLine.arguments.contains("--remain") && !CommandLine.arguments.contains("--reopen") {
                 NSApp.terminate(nil)
             }
@@ -16,9 +16,11 @@ extension Application {
         }
     }
     struct Failure: Error { let detail: String }
+    /// Not `print`: a fresh start in place drops what is still in its buffer.
+    func say(_ line: String) { FileHandle.standardOutput.write(Data((line + "\n").utf8)) }
     func check(_ value: Bool, _ message: String) throws {
         guard value else { throw Failure(detail: message) }
-        print("PASS \(message)")
+        say("PASS \(message)")
     }
     func press(_ label: String) async throws {
         guard let root = window?.attachedSheet ?? window ?? popover?.contentViewController?.view.window,
