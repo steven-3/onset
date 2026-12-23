@@ -649,6 +649,11 @@ pub fn mode_summary(kind: FfiModeKind) -> String {
     copy::mode_summary(&core).to_owned()
 }
 
+#[uniffi::export]
+pub fn shortcut_hint(shortcut: String) -> String {
+    copy::shortcut_hint(&shortcut)
+}
+
 /// Under a connected service: when Onset uses it.
 #[uniffi::export]
 pub fn service_used_for(name: String) -> String {

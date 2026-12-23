@@ -79,6 +79,7 @@ page = 32.0
 group = 36.0
 setup = 40.0
 block = 48.0
+card = 14.0             # above and below a row of a card
 
 [radius]
 card = 12.0
@@ -107,6 +108,8 @@ section = 20.0
 blocker = 22.0
 brand = 24.0
 page = 26.0
+page_tracking = -0.39   # -1.5% of the page title
+entry_line = 22.0       # line height of the words the user said
 
 [type_weight]
 regular = 400
@@ -130,6 +133,7 @@ notice = 4000
 
 [motion]
 pressed_scale = 0.97
+disabled_opacity = 0.46
 curve_c1_x = 0.22
 curve_c1_y = 0.7
 curve_c2_x = 0.26
@@ -190,6 +194,7 @@ toggle_width = 38.0
 toggle_height = 22.0
 thumb = 18.0
 progress = 5.0
+compact_rail_mac = 96.0 # as wide as the Mac window buttons need
 
 # iPhone app and keyboard, in points at a 402 wide screen. `*_alpha` is the opacity over what iOS draws.
 [ios_colors]

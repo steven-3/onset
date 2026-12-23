@@ -72,6 +72,7 @@ enum DesignTokens {
         static let group: CGFloat = 36
         static let setup: CGFloat = 40
         static let block: CGFloat = 48
+        static let card: CGFloat = 14
     }
 
     enum Radius {
@@ -101,6 +102,8 @@ enum DesignTokens {
         static let blocker: CGFloat = 22
         static let brand: CGFloat = 24
         static let page: CGFloat = 26
+        static let pageTracking: CGFloat = -0.39
+        static let entryLine: CGFloat = 22
     }
 
     enum TypeWeight {
@@ -149,6 +152,7 @@ enum DesignTokens {
 
     enum Motion {
         static let pressedScale: Double = 0.97
+        static let disabledOpacity: Double = 0.46
         static let curveC1X: Double = 0.22
         static let curveC1Y: Double = 0.7
         static let curveC2X: Double = 0.26
@@ -211,5 +215,6 @@ enum DesignTokens {
         static let toggleHeight: CGFloat = 22
         static let thumb: CGFloat = 18
         static let progress: CGFloat = 5
+        static let compactRailMac: CGFloat = 96
     }
 }

@@ -67,6 +67,7 @@ pub mod space {
     pub const GROUP: f32 = 36.0;
     pub const SETUP: f32 = 40.0;
     pub const BLOCK: f32 = 48.0;
+    pub const CARD: f32 = 14.0;
 }
 
 pub mod radius {
@@ -96,6 +97,8 @@ pub mod type_size {
     pub const BLOCKER: f32 = 22.0;
     pub const BRAND: f32 = 24.0;
     pub const PAGE: f32 = 26.0;
+    pub const PAGE_TRACKING: f32 = -0.39;
+    pub const ENTRY_LINE: f32 = 22.0;
 }
 
 pub mod type_weight {
@@ -122,6 +125,7 @@ pub mod duration_ms {
 
 pub mod motion {
     pub const PRESSED_SCALE: f64 = 0.97;
+    pub const DISABLED_OPACITY: f64 = 0.46;
     pub const CURVE_C1_X: f64 = 0.22;
     pub const CURVE_C1_Y: f64 = 0.7;
     pub const CURVE_C2_X: f64 = 0.26;
@@ -184,4 +188,5 @@ pub mod layout {
     pub const TOGGLE_HEIGHT: f32 = 22.0;
     pub const THUMB: f32 = 18.0;
     pub const PROGRESS: f32 = 5.0;
+    pub const COMPACT_RAIL_MAC: f32 = 96.0;
 }

@@ -76,6 +76,7 @@ enum Tokens {
         static let group: CGFloat = 36
         static let setup: CGFloat = 40
         static let block: CGFloat = 48
+        static let card: CGFloat = 14
     }
 
     enum Radius {
@@ -141,6 +142,7 @@ enum Tokens {
 
     enum Motion {
         static let pressedScale: Double = 0.97
+        static let disabledOpacity: Double = 0.46
         static let curveC1X: Double = 0.22
         static let curveC1Y: Double = 0.7
         static let curveC2X: Double = 0.26

@@ -17,6 +17,11 @@ pub const STATUS_COPYING: &str = "Copying…";
 pub const STATUS_NO_SPEECH_MODEL: &str = "No speech model";
 pub const STATUS_NO_SPEECH_MODEL_SELECTED: &str = "No speech model selected";
 
+/// What starts a dictation. Under the state in the window.
+pub fn shortcut_hint(shortcut: &str) -> String {
+    format!("Hold {shortcut} to talk")
+}
+
 pub const CONFIRM_TEXT_INSERTED: &str = "Text inserted";
 pub const CONFIRM_COPIED_TO_CLIPBOARD: &str = "Copied to clipboard";
 
