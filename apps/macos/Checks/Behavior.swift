@@ -923,6 +923,7 @@ struct Behavior {
         print("PASS automatic check + concurrent manual Check now runs exactly one check and one download")
 
         try await checkUpdateSchedule(home, fakeAvailable)
+        try await checkAbandonedDownload(home, fakeAvailable)
 
         // An install asked for during a dictation says so and starts by itself afterwards. A copy that
         // refuses the signature says it has to be replaced, and does not offer the same update again.
@@ -1114,6 +1115,48 @@ struct Behavior {
         precondition(feed.all.dropFirst(3) == [.nightly], "\(feed.all)")
         precondition([1, 2, 3, 4, 9].map { updateRetryDelaySecs(failures: $0) } == [60, 300, 900, 3600, 3600])
         print("PASS a check without an answer is tried again soon, and a new channel is checked at once")
+    }
+
+    /// A download that ends clears the staging folder, so the one a new channel starts must wait for it.
+    private static func checkAbandonedDownload(_ home: URL, _ update: FfiAvailableUpdate) async throws {
+        nonisolated final class Downloads: @unchecked Sendable {
+            private let lock = NSLock()
+            private var steps = [String]()
+            func add(_ step: String) { lock.withLock { steps.append(step) } }
+            var all: [String] { lock.withLock { steps } }
+        }
+        let downloads = Downloads()
+        var channel = UpdateChannel.nightly
+        let coordinator = UpdateCoordinator(
+            buildInfo: BuildInfo(version: "0.1.0", build: 1, channel: .nightly, isDev: false),
+            currentStatus: { .ready },
+            currentSettings: { FfiUpdateSettings(channel: channel, autoCheck: false) },
+            updatesRoot: { home.appending(path: "abandoned", directoryHint: .isDirectory) },
+            checkFn: { channel in
+                var found = update
+                found.channel = channel
+                return .available(update: found)
+            },
+            downloadFn: { update, _ in
+                downloads.add("start \(update.channel)")
+                Thread.sleep(forTimeInterval: update.channel == .nightly ? 0.3 : 0.02)
+                downloads.add("end \(update.channel)")
+                return FfiStagedUpdate(channel: update.channel, version: update.version, build: update.build,
+                                       commit: update.commit, notesUrl: update.notesUrl, assetPath: "", size: 0, sha256: "")
+            },
+            onStateChange: { _ in },
+            onLog: { _, _, _ in }
+        )
+        coordinator.checkNow()
+        for _ in 0..<50 where downloads.all.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        channel = .stable
+        coordinator.settingsChanged(FfiUpdateSettings(channel: .stable, autoCheck: false), allowAutoSchedule: true)
+        await coordinator.performCheckAndStage(manual: true)
+        precondition(downloads.all == ["start nightly", "end nightly", "start stable", "end stable"], "\(downloads.all)")
+        guard case .ready(let staged) = coordinator.state, staged.channel == .stable else {
+            throw EngineFailure(message: "The new channel's download is not ready: \(coordinator.state)")
+        }
+        print("PASS a download starts only after an abandoned one has ended")
     }
 
     /// A dictation can start after the last look at the status, and one that was cancelled does not

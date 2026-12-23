@@ -542,6 +542,8 @@ nonisolated enum MacBundleApplier {
 
     private var scheduleTask: Task<Void, Never>?
     private var activeTask: Task<UpdateState, Never>?
+    /// The last download begun. It runs to its end also when its check was abandoned.
+    private var download: Task<Result<FfiStagedUpdate, Error>, Never>?
     private var rollbackCleanupTask: Task<Void, Never>?
     private var lastChannel: UpdateChannel?
     /// Checks in a row that got no answer.
@@ -777,10 +779,17 @@ nonisolated enum MacBundleApplier {
                 enter(.failed(.download(error.userMessage), releasesUrl: available.notesUrl))
                 return state
             }
+            // Downloads share a folder, and each one clears it of all other files when it ends.
+            if let earlier = download {
+                _ = await earlier.value
+                guard !Task.isCancelled, checkGeneration == generation else { return state }
+            }
             let downloadFn = self.downloadFn
-            let downloaded: Result<FfiStagedUpdate, Error> = await Task.detached(priority: .background) {
+            let download = Task.detached(priority: .background) {
                 Result { try downloadFn(available, stagingPath) }
-            }.value
+            }
+            self.download = download
+            let downloaded = await download.value
             guard !Task.isCancelled, checkGeneration == generation else { return state }
             switch downloaded {
             case .success(let staged):
