@@ -536,6 +536,7 @@ nonisolated enum MacBundleApplier {
     private let onLog: Log
     private let initialDelay: Duration
     private let dailyInterval: Duration
+    private let retryDelay: (_ failures: UInt32) -> Duration
     private let dictationRetryDelay: Duration
     private let unsavedWait: Duration
 
@@ -543,6 +544,8 @@ nonisolated enum MacBundleApplier {
     private var activeTask: Task<UpdateState, Never>?
     private var rollbackCleanupTask: Task<Void, Never>?
     private var lastChannel: UpdateChannel?
+    /// Checks in a row that got no answer.
+    private var unansweredChecks: UInt32 = 0
     private var checkPromotedToManual = false
     private var checkGeneration: UInt64 = 0
     /// Set once a new version was refused for its signature. No later one can pass.
@@ -560,6 +563,7 @@ nonisolated enum MacBundleApplier {
         },
         initialDelay: Duration = UpdateCoordinator.defaultInitialDelay,
         dailyInterval: Duration = UpdateCoordinator.defaultDailyInterval,
+        retryDelay: @escaping (_ failures: UInt32) -> Duration = { .seconds(updateRetryDelaySecs(failures: $0)) },
         dictationRetryDelay: Duration = UpdateCoordinator.defaultDictationRetryDelay,
         unsavedWait: Duration = UpdateCoordinator.defaultUnsavedWait,
         onStateChange: @escaping (UpdateState) -> Void,
@@ -574,6 +578,7 @@ nonisolated enum MacBundleApplier {
         self.prepareFn = prepareFn
         self.initialDelay = initialDelay
         self.dailyInterval = dailyInterval
+        self.retryDelay = retryDelay
         self.dictationRetryDelay = dictationRetryDelay
         self.unsavedWait = unsavedWait
         self.onStateChange = onStateChange
@@ -618,7 +623,8 @@ nonisolated enum MacBundleApplier {
             try? await Task.sleep(for: self.initialDelay)
             while !Task.isCancelled {
                 await self.runAutomaticCheckOnce()
-                try? await Task.sleep(for: self.dailyInterval)
+                let failures = self.unansweredChecks
+                try? await Task.sleep(for: failures == 0 ? self.dailyInterval : self.retryDelay(failures))
             }
         }
     }
@@ -650,6 +656,9 @@ nonisolated enum MacBundleApplier {
                 abandonCheck()
                 enter(.idle)
             }
+            // The new channel does not wait for the day of the old one to pass.
+            scheduleTask?.cancel()
+            scheduleTask = nil
         }
         if !allowAutoSchedule || buildInfo.isDev || !updated.autoCheck {
             scheduleTask?.cancel()
@@ -727,9 +736,11 @@ nonisolated enum MacBundleApplier {
             Result { try checkFn(channel) }
         }.value
         guard !Task.isCancelled, checkGeneration == generation else { return state }
+        if case .success = outcome { unansweredChecks = 0 }
 
         switch outcome {
         case .failure(let error):
+            unansweredChecks += 1
             if case .ready = state {
                 onLog(.checkFailed, nil, error.userMessage)
             } else if checkPromotedToManual {

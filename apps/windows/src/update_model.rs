@@ -9,7 +9,7 @@ use inflect_core::copy::{
     update_check_failed, update_downloading, update_installing, update_ready,
 };
 use inflect_core::{UpdateSettings, WebFault};
-use inflect_update::UpdateError;
+use inflect_update::{UpdateError, retry_delay};
 use std::path::Path;
 use std::time::Duration;
 
@@ -136,6 +136,16 @@ pub struct Situation {
 pub enum Step {
     Check,
     Sleep(Duration),
+}
+
+/// How long after a check the next automatic one is due, when `failures` in a row, that one
+/// included, got no answer.
+pub fn next_check_after(failures: u32) -> Duration {
+    if failures == 0 {
+        DAILY_INTERVAL
+    } else {
+        retry_delay(failures)
+    }
 }
 
 pub fn next_step(situation: &Situation) -> Step {
@@ -417,5 +427,12 @@ mod tests {
         ] {
             assert_eq!(is_installed_copy(Path::new(exe), local), installed, "{exe}");
         }
+    }
+
+    #[test]
+    fn a_check_without_an_answer_is_not_put_off_for_a_day() {
+        let minutes = |failures| next_check_after(failures).as_secs() / 60;
+        assert_eq!([1, 2, 3, 4, 50].map(minutes), [1, 5, 15, 60, 60]);
+        assert_eq!(next_check_after(0), DAILY_INTERVAL);
     }
 }

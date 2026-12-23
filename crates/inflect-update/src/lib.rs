@@ -20,7 +20,17 @@ pub use manifest::{
 };
 
 use inflect_core::UpdateChannel;
+use std::time::Duration;
 use thiserror::Error;
+
+/// How long after an automatic check that got no answer the app checks again by itself, when
+/// `failures` in a row got none. A Mac or PC that starts without a network is not left without
+/// updates for a day.
+pub fn retry_delay(failures: u32) -> Duration {
+    const MINUTES: [u64; 4] = [1, 5, 15, 60];
+    let step = (failures.saturating_sub(1) as usize).min(MINUTES.len() - 1);
+    Duration::from_secs(MINUTES[step] * 60)
+}
 
 /// Compiled-in Ed25519 release public key (base64, 32 bytes).
 pub const RELEASE_PUBLIC_KEY_B64: &str = "++JAzjUaaUnlNYSut8mE/szi6sEC+Ao2q03arQZj7l0=";

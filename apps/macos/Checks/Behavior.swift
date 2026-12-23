@@ -922,6 +922,8 @@ struct Behavior {
         precondition(observedStates.contains(.checking))
         print("PASS automatic check + concurrent manual Check now runs exactly one check and one download")
 
+        try await checkUpdateSchedule(home, fakeAvailable)
+
         // An install asked for during a dictation says so and starts by itself afterwards. A copy that
         // refuses the signature says it has to be replaced, and does not offer the same update again.
         var speaking: EngineStatus = .recording(.hold)
@@ -1071,6 +1073,47 @@ struct Behavior {
                          "Error did not report rollback path \(rollbackURL.path): \(desc)")
         }
         print("PASS unpackAndVerify catches tampered staged zips, swapBundles catches post-move swaps, and failed restores name rollback path")
+    }
+
+    /// The first check often comes before the network does. The next one must not wait for a day, and
+    /// neither must the first one on a new channel.
+    private static func checkUpdateSchedule(_ home: URL, _ update: FfiAvailableUpdate) async throws {
+        var channel = UpdateChannel.stable
+        var failures: [UInt32] = []
+        nonisolated final class Feed: @unchecked Sendable {
+            private let lock = NSLock()
+            private var asked = [UpdateChannel]()
+            func ask(_ channel: UpdateChannel) -> Int { lock.withLock { asked.append(channel); return asked.count } }
+            var all: [UpdateChannel] { lock.withLock { asked } }
+        }
+        let feed = Feed()
+        let coordinator = UpdateCoordinator(
+            buildInfo: BuildInfo(version: "0.1.0", build: 1, channel: .stable, isDev: false),
+            currentStatus: { .ready },
+            currentSettings: { FfiUpdateSettings(channel: channel, autoCheck: true) },
+            updatesRoot: { home.appending(path: "schedule", directoryHint: .isDirectory) },
+            checkFn: { channel in
+                if feed.ask(channel) <= 2 { throw EngineFailure(message: "offline") }
+                return .upToDate
+            },
+            downloadFn: { _, _ in throw EngineFailure(message: "unexpected download") },
+            initialDelay: .milliseconds(10),
+            dailyInterval: .seconds(60),
+            retryDelay: { failures.append($0); return .milliseconds(20) },
+            onStateChange: { _ in },
+            onLog: { _, _, _ in }
+        )
+        defer { coordinator.stop() }
+        coordinator.startScheduling(enabled: true)
+        try await Task.sleep(for: .milliseconds(400))
+        precondition(feed.all == [.stable, .stable, .stable] && failures == [1, 2], "\(feed.all) \(failures)")
+        precondition(coordinator.state == .upToDate)
+        channel = .nightly
+        coordinator.settingsChanged(FfiUpdateSettings(channel: .nightly, autoCheck: true), allowAutoSchedule: true)
+        try await Task.sleep(for: .milliseconds(300))
+        precondition(feed.all.dropFirst(3) == [.nightly], "\(feed.all)")
+        precondition([1, 2, 3, 4, 9].map { updateRetryDelaySecs(failures: $0) } == [60, 300, 900, 3600, 3600])
+        print("PASS a check without an answer is tried again soon, and a new channel is checked at once")
     }
 
     /// A dictation can start after the last look at the status, and one that was cancelled does not

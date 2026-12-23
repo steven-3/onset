@@ -511,6 +511,12 @@ pub fn check_for_update(channel: FfiUpdateChannel) -> Result<FfiUpdateCheckOutco
     Ok(outcome.into())
 }
 
+/// When the next automatic check starts after `failures` in a row that got no answer.
+#[uniffi::export]
+pub fn update_retry_delay_secs(failures: u32) -> u64 {
+    inflect_update::retry_delay(failures).as_secs()
+}
+
 #[uniffi::export]
 pub fn download_update(
     update: FfiAvailableUpdate,
