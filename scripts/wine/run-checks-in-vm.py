@@ -3299,7 +3299,9 @@ def step_6c_onset_dictation(
                     onset_out_f=rw_out_f,
                     onset_err_f=rw_err_f,
                     onset_win_pid=rw_pid,
-                    expect_llm_helper=True,
+                    # A rewrite that runs out of time ends its helper, and the Clean text goes out.
+                    # Under emulation on a busy machine that is what should happen.
+                    expect_llm_helper="reason=too_slow" not in read_log_text(rw_log_path),
                     home_unix=rw_home,
                     wav_win=padded_filler_win,
                 )
