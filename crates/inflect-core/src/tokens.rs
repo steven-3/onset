@@ -96,7 +96,10 @@ mod tests {
                 ("other segment", SECONDARY, TRACK, 4.5),
                 ("bar text", BAR_TEXT, BAR_SURFACE, 4.5),
                 ("bar quiet text", BAR_MUTED, BAR_SURFACE, 4.5),
+                ("bar button", BAR_TEXT, BAR_CONTROL, 4.5),
                 ("recording dot", BAR_RECORDING, BAR_SURFACE, 3.0),
+                ("bar check", BAR_SUCCESS, BAR_SURFACE, 3.0),
+                ("bar trouble", BAR_WARNING, BAR_SURFACE, 3.0),
                 ("switch on", ACCENT, PANEL, 3.0),
                 ("focus ring", FOCUS, CANVAS, 3.0),
             ] {

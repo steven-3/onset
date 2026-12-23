@@ -42,24 +42,30 @@ iPhone text follows Dynamic Type. No text below 13, except key labels that iOS s
 
 ## Parts
 
-- **Card.** `panel` with a 1 pt `edge`, radius 12. Holds rows of one kind, with a `divider` between them. A group name stands above it. Never a card in a card.
+- **Card.** `panel` with a 1 pt `edge`, radius 12. Holds rows of one kind, with a `divider` between them. A group name stands above it, with one line in `muted` under it when the group needs explaining. Never a card in a card.
 - **Setting row.** Label left, one control right. A help line only when the label alone is not enough. 50 high, 62 with help.
-- **Buttons.** 30 high, radius 8, 13 medium. Main: `action`. Other: `inset` with `edge`. Quiet: text only, `secondary`, `hover` behind it on hover. Pressed scales to 0.97. Disabled fades to 46%.
+- **Buttons.** 30 high, radius 8, 13 medium. Main: `action`. Other: `inset` with `edge`. Quiet: text only, `secondary`, `hover` behind it on hover. Pressed scales to 0.97. Disabled fades to 46%, fields too. A link gets a line under it on hover. At the right end of a row the symbol of a button ends where the text does.
 - **Switch.** 38 x 22, `accent` when on, `toggle_off` when off, white thumb of 18.
-- **Segmented control.** `track` with `edge`, the chosen part `segment`. For two to four short choices. More than that is a menu button.
+- **Segmented control.** `track` with `edge`, the chosen part `segment`. The others turn from `secondary` to `text` on hover. For two to four short choices. More than that is a menu button.
+- **Menu button.** An other button with the chosen value and a small up and down chevron.
 - **Field.** 34 high, `inset` with `edge`, the focus ring replaces the edge.
-- **Sidebar.** 212 wide: logo and name, then History, Modes, Vocabulary, Models, Settings, 34 high each. At the bottom the state (a dot and a word) and the shortcut. Providers is a part of Models, not a page.
+- **Sidebar.** 212 wide: logo and name, then History, Modes, Vocabulary, Models, Settings, 34 high each. At the bottom the state (a dot and a word) and the shortcut. Providers is a part of Models, not a page. On Mac it shrinks to symbols, 96 wide, in a window narrower than 1040 and with View > Hide Sidebar.
 - **Empty page.** One symbol, one line that says what will be here, one line that says how, at most one button.
-- **Notice.** A row at the top of the page in a card: symbol, one sentence, one button, and a cross when it can wait.
+- **Notice.** A row at the top of the page in a card: symbol, one sentence, one button, and a cross when it can wait. In the popover the button of a failed update stands under its sentence.
+- **Sheet.** `canvas`, 480 wide with 24 around: a title of 20 semibold, the content 16 apart, then the buttons at the right with the main one last.
 
 ## Pages
 
-- **History.** Days as groups. A row is the icon of the app the words went to (32), the words, then `App · Mode` in `muted`, and the time at the right. The open row shows Copy (main), Fix a word, What you said. A dictation that did not reach its app says so in `warning` in place of the mode line.
-- **Modes.** One card of modes: name, one line on what it does, a check on the chosen one. A second group sets the mode per app. The editor is a sheet.
+- **History.** Days as groups. A row is the icon of the app the words went to (32), the words, then `App · Mode` in `muted`, and the time at the right. The open row shows Copy (main), Fix a word, What you said. With a pointer, a closed row shows a copy symbol in place of the time. A dictation that did not reach its app says so in `warning` in place of the mode line.
+- **Modes.** One card of modes: name, one line on what it does, a check on the chosen one. A click chooses. Try and edit show on hover. A second group sets the mode per app. The editor is a sheet.
 - **Vocabulary.** One card of words: the word, what it is heard as, edit and delete on hover. Add a word is the main button.
-- **Models.** Three groups: Speech, Rewriting on this device, Connected services. A row is the name, one line on what it is good at and its size, and one control: Download, progress with Cancel, or a check when in use. A connected service opens a sheet for its key.
+- **Models.** Three groups: Speech, Rewriting on this device, Connected services. The line under each name says what the group does, whether it is there, and what happens without it. A row is the name, one line on what it is good at and its size, and one control: Download, progress with Cancel, or a check when in use. Only services that are connected have a row, and a menu button connects another one. A connected service opens a sheet for its key.
 - **Settings.** General, Privacy, About as a segmented control beside the title. Groups as in the picture.
-- **Setup.** One step at a time in the middle of a page: a title, one sentence, one control, Continue as the main button.
+- **Setup.** One step at a time in the middle of a page: a title, one sentence, one control, Continue as the main button. Until a step is done, the main button does what it needs, such as Allow microphone. Back and the step number stand quietly at the bottom.
+
+## Menu bar popover (Mac)
+
+376 wide, 16 around, 16 between its parts. From the top: the state with its dot and the shortcut, Pause and a small menu at the right. The mode as a segmented control, with all modes in a menu at its end. The three newest dictations in a card, 40 a row: a small app icon (24), one line of words, the time. A click copies, and the copy symbol takes the place of the time under the pointer. Microphone and speech model in a card. Then Open Onset (main), Settings, and Quit at the right. When dictation cannot start, one card says why with the button that fixes it, which is then the main one.
 
 ## Recording bar
 
@@ -69,6 +75,9 @@ A dark capsule, 48 high, the same in light and dark, wherever it shows.
 - **Rewriting:** the bars settle to 4 high in `bar_muted`, with "Cleaning up".
 - **Done:** a check in `bar_success` and "Added to Notes". It leaves after 0.9 s.
 - **Trouble:** a symbol, one sentence, and one button when there is something to do. It stays until it is dealt with or 4 s have passed.
+- **Hands-free:** Cancel at the left end and Stop at the right end, round and 32 wide. Stop is the white one. While the shortcut is held, Cancel shows in place of the mode name when the pointer comes to the right end.
+- **Live words (Mac):** the red dot, the words in 14/20 regular, and five bars of the waveform at the right. One line in a bar of 352, then up to two lines in one of 544, 64 high. When the microphone closes the words turn `bar_muted` and the bars lie still.
+- On Mac it hangs 8 below the menu bar, under the notch when there is one.
 
 ## Motion
 

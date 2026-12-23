@@ -70,10 +70,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     // Only a process that has shown something follows events. A suggested correction shows something.
                     if case .correction = event { _ = (NSApp.delegate as? Application)?.store }
                     client?.observer?(event)
-                case let .menu(frame, signal):
-                    let app = NSApp.delegate as? Application
-                    app?.store.signal = signal
-                    app?.togglePopover(at: frame)
+                case .menu(let frame): (NSApp.delegate as? Application)?.togglePopover(at: frame)
                 case .chooseModel:
                     let app = NSApp.delegate as? Application
                     app?.store.modelKind = .speech
@@ -302,6 +299,12 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             window.minSize = setup ? size : LayoutSize.compactWindow
+            if !setup {
+                // An empty toolbar moves the window buttons down to where the sidebar begins.
+                window.toolbar = NSToolbar()
+                window.toolbarStyle = .unified
+                window.titlebarSeparatorStyle = .none
+            }
             let root = content().onset(store).ignoresSafeArea().alert("Onset", isPresented: Binding(
                 get: { [store] in store.error != nil }, set: { [store] in if !$0 { store.error = nil } }
             )) { Button("OK") { [store] in store.error = nil } } message: { [store] in Text(store.error ?? "") }
@@ -310,7 +313,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.contentView = host
             window.setContentSize(size)
             window.center()
-            if !setup { window.setFrameAutosaveName("InflectMain") }
+            if !setup { window.setFrameAutosaveName("OnsetWindow") }
             self.window = window
             client.connection.post(.windowOpen(true))
         }
@@ -344,6 +347,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             try? await Task.sleep(for: .milliseconds(500))
         }
     }
+
+    /// In full screen the empty toolbar would lie over the top of the page.
+    func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposed: NSApplication.PresentationOptions)
+        -> NSApplication.PresentationOptions { proposed.union([.autoHideToolbar, .autoHideMenuBar]) }
 
     func windowWillClose(_ notification: Notification) {
         guard let closed = notification.object as? NSWindow, closed === window else { return }
@@ -382,22 +389,5 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         popover?.performClose(nil)
         guard store.engine.isDemo, let entry = store.history.first else { return }
         store.engine.observer?(.correction(entry.id, heard: "note secret", replacement: "NoteSector"))
-    }
-}
-
-/// A failed action in the menu bar popover, where no alert can show it.
-struct ErrorNotice: View {
-    @Environment(Store.self) private var store
-    let message: String
-
-    var body: some View {
-        HStack(alignment: .top, spacing: Space.small) {
-            Label(message, systemImage: "exclamationmark.triangle").font(Type.small).foregroundStyle(Onset.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: Space.small)
-            Button("Dismiss") { store.error = nil }.link()
-        }.padding(.horizontal, Space.inset).padding(.vertical, Space.small)
-            .card(Radius.row)
-            .padding(.bottom, Space.small)
     }
 }

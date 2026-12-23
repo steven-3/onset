@@ -209,7 +209,7 @@ mod tests {
         let qwen25 = find_catalog_model(&ModelId::new("qwen2.5-1.5b-instruct-q4_k_m"))
             .expect("lookup")
             .expect("qwen25 present");
-        assert_eq!(qwen25.name, "Qwen2.5 1.5B Instruct (Q4_K_M)");
+        assert_eq!(qwen25.name, "Qwen2.5 1.5B");
         assert_eq!(qwen25.size_bytes, 1_117_320_736);
         assert_eq!(
             qwen25.sha256.as_deref(),
@@ -220,7 +220,7 @@ mod tests {
         let qwen35 = find_catalog_model(&ModelId::new("qwen3.5-4b-q4_k_m"))
             .expect("lookup")
             .expect("qwen35 present");
-        assert_eq!(qwen35.name, "Qwen3.5 4B (Q4_K_M)");
+        assert_eq!(qwen35.name, "Qwen3.5 4B");
         assert_eq!(qwen35.size_bytes, 2_740_937_888);
         assert_eq!(
             qwen35.sha256.as_deref(),

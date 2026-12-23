@@ -48,9 +48,11 @@ enum Tokens {
         static let barText = ColorPair(light: 0xF4F5F6, dark: 0xF4F5F6)
         static let barMuted = ColorPair(light: 0xA5A8AE, dark: 0xA5A8AE)
         static let barControl = ColorPair(light: 0x323438, dark: 0x323438)
+        static let barControlHover = ColorPair(light: 0x43464D, dark: 0x43464D)
         static let barRecording = ColorPair(light: 0xFF5A52, dark: 0xFF5A52)
         static let barSuccess = ColorPair(light: 0x6CC892, dark: 0x6CC892)
         static let barShadow = ColorPair(light: 0x000000, dark: 0x000000)
+        static let barWarning = ColorPair(light: 0xF0B95A, dark: 0xF0B95A)
         static let key = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.8, darkAlpha: 0.164)
         static let keyPressed = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 1, darkAlpha: 0.34)
         static let restControl = ColorPair(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.07, darkAlpha: 0.13)
@@ -76,11 +78,11 @@ enum Tokens {
         static let group: CGFloat = 36
         static let setup: CGFloat = 40
         static let block: CGFloat = 48
+        static let card: CGFloat = 14
     }
 
     enum Radius {
         static let card: CGFloat = 12
-        static let signal: CGFloat = 2
         static let badge: CGFloat = 5
         static let control: CGFloat = 8
         static let row: CGFloat = 8
@@ -94,12 +96,14 @@ enum Tokens {
     }
 
     enum Wave {
-        static let waveformRadius: CGFloat = 2
         static let waveformMin: CGFloat = 4
         static let waveformMax: CGFloat = 30
+        static let waveformWordsCount: CGFloat = 5
         static let waveformStep: CGFloat = 6
         static let waveformStrokeMac: CGFloat = 3
         static let waveformStrokeWindows: CGFloat = 3
+        static let waveformCount: CGFloat = 28
+        static let waveformRestCount: CGFloat = 18
     }
 
     enum Size {
@@ -141,6 +145,7 @@ enum Tokens {
 
     enum Motion {
         static let pressedScale: Double = 0.97
+        static let disabledOpacity: Double = 0.46
         static let curveC1X: Double = 0.22
         static let curveC1Y: Double = 0.7
         static let curveC2X: Double = 0.26

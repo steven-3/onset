@@ -2,14 +2,12 @@ import AppKit
 
 enum Contrast {
     static func report() throws {
-        let surfaces = ["canvas": Ink.canvas, "rail": Ink.rail, "panel": Ink.panel, "inset": Ink.inset,
-                        "hover": Ink.hover, "pressed": Ink.pressed, "selection": Ink.selection,
-                        "desktop": Ink.desktop, "divider": Ink.divider]
-        let labels = ["text": Ink.text, "secondary": Ink.secondary, "muted": Ink.muted, "danger": Ink.danger,
-                      "accent": Ink.accent, "controlEdge": Ink.controlEdge]
-        let primary = ["accent": Ink.accent, "actionHover": Ink.actionHover, "actionPressed": Ink.actionPressed]
-        let mono = Type.key
-        print("Shortcut face", mono.fontName, mono.familyName ?? "")
+        let surfaces = ["canvas": Ink.canvas, "rail": Ink.rail, "panel": Ink.panel, "inset": Ink.inset]
+        let labels = ["text": Ink.text, "secondary": Ink.secondary, "muted": Ink.muted, "link": Ink.link,
+                      "danger": Ink.danger, "warning": Ink.warning, "success": Ink.success]
+        let main = ["action": Ink.action, "actionHover": Ink.actionHover, "actionPressed": Ink.actionPressed]
+        let key = Type.key
+        print("Shortcut face", key.fontName, key.familyName ?? "")
         for appearance in [NSAppearance.Name.darkAqua, .aqua] {
             guard let mode = NSAppearance(named: appearance) else { throw CocoaError(.featureUnsupported) }
             var failures: [String] = []
@@ -28,21 +26,15 @@ enum Contrast {
                     if ratio < minimum { failures.append(name) }
                 }
                 for (base, bg) in surfaces.sorted(by: { $0.key < $1.key }) {
-                    for (role, fg) in labels.sorted(by: { $0.key < $1.key }) {
-                        check("\(role)/\(base)", fg, bg, role == "controlEdge" ? 3 : 4.5)
-                    }
-                    for (role, fill) in primary.sorted(by: { $0.key < $1.key }) {
-                        check("\(role)/\(base)", fill, bg, 3)
-                    }
+                    for (role, fg) in labels.sorted(by: { $0.key < $1.key }) { check("\(role)/\(base)", fg, bg, 4.5) }
                 }
-                for (name, fill) in primary.sorted(by: { $0.key < $1.key }) {
-                    check("onAccent/\(name)", Ink.onAccent, fill, 4.5)
-                }
-                check("segment", Ink.text, Ink.selection, 4.5)
-                check("focus", Ink.focus, Ink.canvas, 3)
-                check("fieldFocus", Ink.focus, Ink.inset, 3)
-                check("offThumb", Ink.canvas, Ink.controlEdge, 3)
-                check("onThumb", Ink.canvas, Ink.secondary, 3)
+                for (name, fill) in main.sorted(by: { $0.key < $1.key }) { check("onAction/\(name)", Ink.onAction, fill, 4.5) }
+                check("row/selection", Ink.text, Ink.selection, 4.5)
+                check("chosen/segment", Ink.text, Ink.segment, 4.5)
+                check("other/track", Ink.secondary, Ink.track, 4.5)
+                check("switchOn/panel", Ink.accent, Ink.panel, 3)
+                check("focus/canvas", Ink.focus, Ink.canvas, 3)
+                check("focus/inset", Ink.focus, Ink.inset, 3)
             }
             if !failures.isEmpty { throw EngineFailure(message: failures.joined(separator: ", ")) }
         }

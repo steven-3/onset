@@ -53,9 +53,11 @@ bar_edge = { light = 0x3A3B3E, dark = 0x3A3B3E }
 bar_text = { light = 0xF4F5F6, dark = 0xF4F5F6 }    # the waveform too
 bar_muted = { light = 0xA5A8AE, dark = 0xA5A8AE }
 bar_control = { light = 0x323438, dark = 0x323438 }
+bar_control_hover = { light = 0x43464D, dark = 0x43464D }
 bar_recording = { light = 0xFF5A52, dark = 0xFF5A52 }
 bar_success = { light = 0x6CC892, dark = 0x6CC892 }
 bar_shadow = { light = 0x000000, dark = 0x000000 }
+bar_warning = { light = 0xF0B95A, dark = 0xF0B95A } # the symbol of trouble
 
 # Window traffic-light controls (macOS proof chrome)
 close = { light = 0xFF5F57, dark = 0xFF5F57 }
@@ -79,10 +81,10 @@ page = 32.0
 group = 36.0
 setup = 40.0
 block = 48.0
+card = 14.0             # above and below a row of a card
 
 [radius]
 card = 12.0
-signal = 2.0
 badge = 5.0
 control = 8.0
 row = 8.0
@@ -107,6 +109,9 @@ section = 20.0
 blocker = 22.0
 brand = 24.0
 page = 26.0
+page_tracking = -0.39   # -1.5% of the page title
+entry_line = 22.0       # line height of the words the user said
+body_line = 18.0        # line height of a help line or a sentence
 
 [type_weight]
 regular = 400
@@ -130,6 +135,7 @@ notice = 4000
 
 [motion]
 pressed_scale = 0.97
+disabled_opacity = 0.46
 curve_c1_x = 0.22
 curve_c1_y = 0.7
 curve_c2_x = 0.26
@@ -140,9 +146,9 @@ pointer_c2_x = 0.32
 pointer_c2_y = 1.0
 
 [bar]
-waveform_radius = 2.0
 waveform_min = 4.0
 waveform_max = 30.0
+waveform_words_count = 5.0 # bars beside live words
 width = 544.0
 height = 64.0
 compact_width = 352.0
@@ -153,16 +159,26 @@ windows_pad = 16.0
 control = 32.0
 stop_glyph = 12.0
 stop_glyph_radius = 2.0
-label_inset = 48.0
 recovery_width = 126.0
 waveform_step = 6.0
 waveform_stroke_mac = 3.0
 waveform_stroke_windows = 3.0
+waveform_count = 28.0      # bars while listening
+waveform_rest_count = 18.0 # bars while the words are cleaned up
+inset = 18.0               # from the round end to what it shows
+gap = 14.0                 # between two things it shows
+dot = 8.0
+symbol = 16.0
+symbol_stroke = 1.75
+shadow_drop = 6.0
+shadow_blur = 18.0
+shadow_alpha = 0.32
 
 [layout]
 page_margin = 36.0
 nav_row = 34.0
 app_icon = 32.0
+app_icon_small = 24.0   # in the menu bar popover
 setting_row = 50.0
 setting_row_help = 62.0
 status_item = 32.0
@@ -171,15 +187,12 @@ window_height = 700.0
 setup_width = 680.0
 setup_height = 564.0
 rail = 212.0
-compact_rail = 60.0
 page_width = 752.0
 popover = 376.0
 correction = 414.0
 control = 30.0
 field = 34.0
 target = 28.0
-primary = 34.0
-key = 72.0
 key_height = 24.0
 badge = 22.0
 dot = 7.0
@@ -190,6 +203,10 @@ toggle_width = 38.0
 toggle_height = 22.0
 thumb = 18.0
 progress = 5.0
+compact_rail_mac = 96.0 # as wide as the Mac window buttons need
+sheet = 480.0           # every sheet, and the column of setup
+sheet_list = 400.0      # the tallest a list in a sheet gets before it scrolls
+text_area = 112.0       # a field of several lines
 
 # iPhone app and keyboard, in points at a 402 wide screen. `*_alpha` is the opacity over what iOS draws.
 [ios_colors]

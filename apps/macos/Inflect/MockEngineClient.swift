@@ -30,11 +30,12 @@ final class MockEngineClient: EngineClient {
     ]
     var entries: [HistoryEntry] = {
         let day = Calendar.current.startOfDay(for: Date())
+        let ids = ["Notes": "com.apple.Notes", "Messages": "com.apple.MobileSMS", "Mail": "com.apple.mail"]
         func entry(_ minutes: Int, _ app: String, _ text: String, _ seconds: UInt32,
                    _ mode: ModeId = "clean", raw: String? = nil) -> HistoryEntry {
             let date = Calendar.current.date(byAdding: .minute, value: minutes, to: day) ?? day
             return HistoryEntry(createdAt: UInt64(date.timeIntervalSince1970 * 1000), rawText: raw ?? text,
-                                finalText: text, mode: mode, model: "nano", app: AppContext(appName: app),
+                                finalText: text, mode: mode, model: "nano", app: AppContext(bundleId: ids[app], appName: app),
                                 audioMs: seconds * 1000)
         }
         return [
@@ -58,7 +59,10 @@ final class MockEngineClient: EngineClient {
               sizeBytes: 2_350_000_000, license: "License", languages: []),
         .init(id: "whisper", kind: .speech, name: "Whisper large-v3-turbo",
               source: .huggingFace(repo: "openai/whisper-large-v3-turbo", revision: "main", filename: "model.gguf"),
-              sizeBytes: 886_000_000, license: "MIT", languages: [])
+              sizeBytes: 886_000_000, license: "MIT", languages: []),
+        .init(id: "qwen", kind: .llm, name: "Qwen2.5 1.5B Instruct",
+              source: .huggingFace(repo: "Qwen/Qwen2.5-1.5B-Instruct-GGUF", revision: "main", filename: "model.gguf"),
+              sizeBytes: 1_120_000_000, license: "Apache 2.0", languages: [])
     ]
     var installed: [InstalledModel] = []
     var permissions: [PermissionKind: PermissionState] = [.microphone: .granted, .accessibility: .granted]
@@ -238,7 +242,7 @@ final class MockEngineClient: EngineClient {
             let entry = HistoryEntry(createdAt: UInt64(Date().timeIntervalSince1970 * 1000),
                                       rawText: "see you this afternoon", finalText: "See you this afternoon.",
                                       mode: settings.mode, model: settings.speechModel ?? "nano",
-                                      app: AppContext(appName: "Notes"), audioMs: 3000)
+                                      app: AppContext(bundleId: "com.apple.Notes", appName: "Notes"), audioMs: 3000)
             if settings.history.enabled { entries.insert(entry, at: 0) }
             observer?(.dictationFinished(entry))
             status = .ready

@@ -124,7 +124,7 @@
         "word_timings": false,
         "streaming": false
       },
-      "description": "Recognizes 100 languages, but lacks timing for individual words.",
+      "description": "Knows the most languages and uses your saved names and terms. Slower.",
       "recommended": false,
       "benchmarks": {
         "label": "Most languages",
@@ -138,7 +138,7 @@
     {
       "id": "qwen2.5-1.5b-instruct-q4_k_m",
       "kind": "Llm",
-      "name": "Qwen2.5 1.5B Instruct (Q4_K_M)",
+      "name": "Qwen2.5 1.5B",
       "source": {
         "HuggingFace": {
           "repo": "Qwen/Qwen2.5-1.5B-Instruct-GGUF",
@@ -149,13 +149,13 @@
       "sha256": "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
       "size_bytes": 1117320736,
       "license": "Apache-2.0",
-      "description": "Fast, lightweight local model for text cleanup and polishing.",
+      "description": "Fast rewrites in a small download.",
       "recommended": true
     },
     {
       "id": "qwen3.5-4b-q4_k_m",
       "kind": "Llm",
-      "name": "Qwen3.5 4B (Q4_K_M)",
+      "name": "Qwen3.5 4B",
       "source": {
         "HuggingFace": {
           "repo": "unsloth/Qwen3.5-4B-GGUF",
@@ -166,7 +166,7 @@
       "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
       "size_bytes": 2740937888,
       "license": "Apache-2.0",
-      "description": "Higher-capacity local model for stronger rewrites and custom prompts.",
+      "description": "Stronger rewrites, also with your own instructions. A larger download.",
       "recommended": false
     }
   ]

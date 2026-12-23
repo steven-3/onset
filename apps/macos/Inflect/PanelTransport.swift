@@ -125,7 +125,7 @@ nonisolated enum PanelMessage: Codable {
     case result(UUID, Data)
     case failure(UUID, String)
     case event(EngineEvent)
-    case menu(CGRect, TakeSignal?)
+    case menu(CGRect)
     case openWindow, chooseModel
 }
 

@@ -11,11 +11,16 @@ pub const STATUS_PAUSED: &str = "Paused";
 pub const STATUS_LISTENING: &str = "Listening";
 pub const STATUS_LISTENING_ELLIPSIS: &str = "Listening…";
 pub const STATUS_TRANSCRIBING: &str = "Transcribing…";
-pub const STATUS_REWRITING: &str = "Rewriting…";
+pub const STATUS_REWRITING: &str = "Cleaning up";
 pub const STATUS_INSERTING: &str = "Inserting…";
 pub const STATUS_COPYING: &str = "Copying…";
 pub const STATUS_NO_SPEECH_MODEL: &str = "No speech model";
 pub const STATUS_NO_SPEECH_MODEL_SELECTED: &str = "No speech model selected";
+
+/// What starts a dictation. Under the state in the window.
+pub fn shortcut_hint(shortcut: &str) -> String {
+    format!("Hold {shortcut} to talk")
+}
 
 pub const CONFIRM_TEXT_INSERTED: &str = "Text inserted";
 pub const CONFIRM_COPIED_TO_CLIPBOARD: &str = "Copied to clipboard";
@@ -101,28 +106,55 @@ const THIS_COMPUTER: &str = if cfg!(target_os = "windows") {
 pub const LANGUAGE_MODEL_OFFER: &str =
     "Prompt and Professional need the language model to rewrite your words.";
 pub const LANGUAGE_MODEL_NEEDED: &str = "Needs the language model";
-pub const LANGUAGE_MODEL_NOT_INSTALLED: &str = "Not installed";
-pub const LANGUAGE_MODEL_INSTALLED: &str = "Installed";
 pub const LANGUAGE_MODEL_WITHOUT: &str = "Until you download it, simple word rules do the work. \
      They take out fillers and false starts, and reword nothing.";
 
-pub fn language_model_about() -> String {
-    format!(
-        "Rewrites what you say in Prompt and Professional, right on {THIS_COMPUTER}. You need no \
-         account, and your text stays here."
-    )
+// The groups of Models. The line under each says what it does, whether it is there, and what
+// happens without it.
+pub const MODELS_SPEECH: &str = "Speech";
+pub const MODELS_REWRITING: &str = "Rewriting on this device";
+pub const MODELS_SERVICES: &str = "Connected services";
+
+pub fn models_speech_about(installed: bool, in_use: bool) -> &'static str {
+    match (installed, in_use) {
+        (_, true) => "Turns your voice into text. Installed. Onset cannot dictate without it.",
+        (true, false) => {
+            "Turns your voice into text. Installed, but none is in use, so Onset cannot dictate yet."
+        }
+        (false, false) => "Turns your voice into text. Not installed, so Onset cannot dictate yet.",
+    }
+}
+
+pub fn models_rewriting_about(installed: bool) -> &'static str {
+    if installed {
+        "Rewrites your words in Prompt and Professional. Installed. Without it, word rules only \
+         take out fillers and false starts."
+    } else {
+        "Rewrites your words in Prompt and Professional. Not installed, so word rules only take \
+         out fillers and false starts."
+    }
+}
+
+pub fn models_services_about(connected: bool) -> &'static str {
+    if connected {
+        "Rewrite with a service you have, in the modes you choose. Connected. Without one, \
+         word rules do the work."
+    } else {
+        "Rewrite with a service you have, in the modes you choose. None is connected, and Onset \
+         works without one."
+    }
 }
 
 /// Under a connected service: when Onset uses it.
 pub fn service_used_for(name: &str) -> String {
     format!(
-        "Onset uses {name} only in the modes you pick it for. Styles chosen by app use only the \
-         built-in model."
+        "Onset sends your words to {name} only in the modes you pick it for, and never your audio. \
+         Styles chosen by app use only the built-in model."
     )
 }
 
 pub fn language_model_keeps_text() -> String {
-    format!("Text stays on {THIS_COMPUTER} with the built-in model.")
+    format!("Text stays on {THIS_COMPUTER}.")
 }
 
 /// How a dictation's rewrite went, in a few words for History.
@@ -278,7 +310,7 @@ pub fn format_delivery_confirmation(
 ) -> String {
     let base = if pasted {
         match app_name.map(str::trim).filter(|name| !name.is_empty()) {
-            Some(name) => format!("Inserted in {name}"),
+            Some(name) => format!("Added to {name}"),
             None => CONFIRM_TEXT_INSERTED.to_owned(),
         }
     } else {
@@ -381,7 +413,7 @@ mod tests {
     fn delivery_confirmations_and_history_labels_match_expected_copy() {
         assert_eq!(
             format_delivery_confirmation(true, Some("Notes"), None),
-            "Inserted in Notes"
+            "Added to Notes"
         );
         assert_eq!(
             format_delivery_confirmation(true, None, None),
@@ -393,7 +425,7 @@ mod tests {
         );
         assert_eq!(
             format_delivery_confirmation(true, Some("Terminal"), Some(Style::Prompt)),
-            "Prompt · Inserted in Terminal"
+            "Prompt · Added to Terminal"
         );
         assert_eq!(history_status_label(HistoryStatus::Delivered), None);
         assert_eq!(
