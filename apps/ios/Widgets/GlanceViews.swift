@@ -35,7 +35,7 @@ struct GlanceTitle: View {
     var body: some View {
         HStack(spacing: Tokens.Space.small) {
             GlanceMark(glance: glance, size: Tokens.Size.glanceMark)
-            Text(title).font(.button).lineLimit(1).foregroundStyle(Palette.barText)
+            Text(title).font(.button).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(Palette.barText)
         }
         .frame(minHeight: Tokens.Space.section)
     }

@@ -15,7 +15,8 @@ struct DictationLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.leading) {
                     GlanceTitle(glance: glance, isStale: isStale)
                         .padding(.leading, Tokens.Space.small)
-                        .dynamicIsland(verticalPlacement: .belowIfTooWide)
+                        // While it runs there are words and buttons below, and no height to spare.
+                        .dynamicIsland(verticalPlacement: glance.isOver || isStale ? .belowIfTooWide : .default)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     GlanceClock(glance: glance, isStale: isStale).padding(.trailing, Tokens.Space.small)
