@@ -52,16 +52,15 @@ struct SpeechStep: View {
             second: canDownload ? SetupChoice(title: "Not now", action: setup.next) : nil
         ) {
             VStack(spacing: 0) {
-                Group {
-                    if typeSize.isAccessibilitySize {
-                        LanguagePicker().padding(.vertical, Tokens.Space.gap)
-                    } else {
+                ViewThatFits(in: .horizontal) {
+                    if !typeSize.isAccessibilitySize {
                         HStack {
                             Text(SettingWords.label("language"))
                             Spacer()
                             LanguagePicker().labelsHidden().fixedSize()
                         }
                     }
+                    LanguagePicker(isStacked: true).padding(.vertical, Tokens.Space.gap)
                 }
                 .frame(minHeight: Tokens.Size.setupRow)
                 .padding(.leading, Tokens.Space.row)

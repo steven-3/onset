@@ -19,18 +19,21 @@ struct SpeechSettings: View {
 }
 
 struct LanguagePicker: View {
+    /// The language under its label, for a long name or large text.
+    var isStacked = false
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let label = SettingWords.label("language")
-        if typeSize.isAccessibilitySize {
+        if isStacked || typeSize.isAccessibilitySize {
             // The system’s own button cuts a long name.
             let name = SpeechLanguage.name(model.speech.chosen)
             Menu { picker.pickerStyle(.inline) } label: {
                 VStack(alignment: .leading, spacing: Tokens.Space.unit) {
                     Text(label).foregroundStyle(Palette.text)
                     Text("\(name) \(Image(systemName: "chevron.up.chevron.down"))").foregroundStyle(Palette.muted)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.8)
                 }
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)

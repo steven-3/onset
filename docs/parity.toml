@@ -368,7 +368,7 @@ group = "ui"
 title = "First-run setup and permissions"
 mac = { status = "done", note = "", checked = "Walkthrough check" }
 windows = { status = "partial", note = "no window of its own: a standard dialog asks before the speech model is downloaded, and one says how to dictate when it is ready, each once. The menu has what is still to do: the download, its progress, a cancel item, why it stopped, and the microphone switch that is off, by its name in Windows 11. A PC without AVX2, FMA or F16C is told so and downloads nothing", checked = "Decision and text tests (`model_setup.rs`, `presenter_setup_tests.rs`, `first_run.rs`). Wine step 6e, on an empty profile with a local server in place of the real address: setup, a No, the menu item, a quit and a lost connection midway, the first dictation, no internet, a full disk, a simulated old processor. Nothing on real Windows" }
-ios = { status = "partial", note = "microphone, language, keyboard and a page to practise on", checked = "Tests on the Mac: `SetupTests.swift`. The steps looked at in the iOS 26.5 simulator" }
+ios = { status = "partial", note = "microphone, language, keyboard and a page to practise on", checked = "Tests on the Mac: `SetupTests.swift`. The steps looked at in the iOS 26.5 simulator, the language row also with the longest name and with large text" }
 
 [[features]]
 id = "manage-models"
