@@ -37,10 +37,11 @@ final class SpokenDictation: Dictating {
         (phase, words) = (.listening, HeardWords(open: text))
         onWords?(text)
     }
-    func finish(_ heard: String, problem: ListeningProblem? = nil) {
+    /// `text` and `mode`: what the app made of the words, and for which mode.
+    func finish(_ heard: String, text: String? = nil, mode: String = "", problem: ListeningProblem? = nil) {
         isActive = false
         phase = problem.map(DictationSession.Phase.failed) ?? .idle
-        onFinish?(DictationResult(heard: heard, text: heard, mode: "", seconds: seconds, problem: problem))
+        onFinish?(DictationResult(heard: heard, text: text ?? heard, mode: mode, seconds: seconds, problem: problem))
     }
 }
 

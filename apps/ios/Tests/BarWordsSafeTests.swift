@@ -711,4 +711,21 @@ struct BarWordsSafeTests {
         bench.say("um see you")
         #expect(field.text == "um see you")
     }
+
+    @Test(arguments: [0.1, 0.5]) func theFingerStillHoldsWhenTheKeyboardListensInsteadOfTheApp(after wait: Double) async {
+        bench.isAppReady = true
+        bar.handle(.talkPressed)
+        bench.clock.pass(wait)
+        bench.app.finish("", problem: .needsApp)
+        bench.clock.pass(0.3)
+        bench.say("um see you")
+        #expect(bench.state == .listening(Talk(isHeld: true)))
+        bar.handle(.talkMoved(40))
+        #expect(bar.slide == 12)
+        bar.handle(.talkReleased)
+        #expect(bench.voice.stops == 1 && bench.state.isFinishing)
+        bench.voice.finish("um see you")
+        await bench.settle()
+        #expect(field.text == "See you.")
+    }
 }

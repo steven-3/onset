@@ -265,6 +265,14 @@ extension BarModel {
         defer { if isLeaving { beginWaiting() } }
 
         let talk = take === self.take ? state.talk : nil
+        if let talk, take.words.isEmpty, take.session === parts.app, result.problem == .needsApp {
+            // It looked ready and is not. The keyboard can still listen itself, under the same finger.
+            alarms.clear(allBut: .hold)
+            state = .opening(talk)
+            let next = newTake(parts.inPlace())
+            next.wasHeld = take.wasHeld
+            return begin(next)
+        }
         if talk != nil {
             // It ended by itself: a call, or a microphone that broke.
             take.ending = .stopped
@@ -276,11 +284,6 @@ extension BarModel {
             alarms.clear(allBut: .write)
         }
         guard !take.words.isEmpty else {
-            if let talk, take.session === parts.app, result.problem == .needsApp {
-                // It looked ready and is not. The keyboard can still listen itself.
-                state = .opening(talk)
-                return begin(newTake(parts.inPlace()))
-            }
             return endWithoutWords(take, result.problem)
         }
         take.heard = take.words

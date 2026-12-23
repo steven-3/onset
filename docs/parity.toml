@@ -550,7 +550,7 @@ title = "The Onset app listens for the keyboard, and stays ready for a while"
 settings = ["stay_ready_minutes"]
 mac = { status = "not-applicable", note = "", checked = "" }
 windows = { status = "not-applicable", note = "", checked = "" }
-ios = { status = "partial", note = "the app keeps its microphone open for the time you choose, and the keyboard shows its words", checked = "Tests on the Mac: `ListenerTests.swift`, `ReadyMicrophoneTests.swift`, `RemoteSessionTests.swift`, with a fake microphone" }
+ios = { status = "partial", note = "the app keeps its microphone open for the time you choose, and the keyboard shows its words. When the app does not answer, the keyboard listens itself, and a finger that holds Dictate still holds", checked = "Tests on the Mac: `ListenerTests.swift`, `ReadyMicrophoneTests.swift`, `RemoteSessionTests.swift`, `BarWordsSafeTests.swift`, with a fake microphone" }
 
 [[features]]
 id = "iphone-language"
