@@ -255,6 +255,11 @@ def run(args):
 def words_only(case, row):
     """A clip whose words are known and nothing else: the speech model's own errors and names."""
     errors, of = judge.edits(case["said"], row["heard"])
+    if not of:
+        # Nobody spoke. Whatever was written is made up.
+        losses = [{"part": "words", "kind": "words out of silence", "share": 1, "detail": "", "stage": "speech", "points": 100}]
+        return {"points": 0.0 if errors else 100.0, "ready": not errors, "parts": {}, "wrong": errors, "words": 0, "keys": 0,
+                "losses": losses if errors else [], "want": ""}
     items = judge.key_items(case["said"])
     heard = judge.norms(row["heard"])
     bad = [i for i in items if not judge.has(heard, judge.norms(i))]
@@ -303,7 +308,7 @@ def percent(value):
 
 def line(name, rows):
     part = lambda p: percent(mean(r["parts"].get(p) for r in rows))
-    wrong = sum(r["wrong"] for r in rows) / max(1, sum(r["words"] for r in rows))
+    wrong = sum(r["wrong"] for r in rows if r["words"]) / max(1, sum(r["words"] for r in rows))
     return (f"{name[:22]:<22}{len(rows):>4}  {mean(r['points'] for r in rows):5.1f}  {percent(mean(r['ready'] for r in rows))}"
             f"  {100 * wrong:5.1f}  {part('names')}  {part('meaning')}   {part('filler')}  {part('layout')}  {part('marks')}")
 
@@ -350,7 +355,7 @@ def report(result, worst=10):
             for loss in r["losses"]:
                 stages[loss["stage"]] += loss["points"]
         page.append("  by whom: " + ", ".join(f"{k} {v / len(rows):.1f}" for k, v in sorted(stages.items(), key=lambda s: -s[1])))
-        heard = sum(r["heard_wrong"] for r in rows) / max(1, sum(r["said_words"] for r in rows))
+        heard = sum(r["heard_wrong"] for r in rows if r["said_words"]) / max(1, sum(r["said_words"] for r in rows))
         page.append(f"  the speech model alone: {100 * heard:.1f}% of the words said are wrong")
 
     page += ["", "TIME AND MEMORY"]
@@ -410,7 +415,7 @@ def compare(args):
         if name == "ready":
             return 100 * row["ready"]
         if name == "words wrong %":
-            return 100 * row["wrong"] / row["words"]
+            return 100 * row["wrong"] / row["words"] if row["words"] else None
         part = row["parts"].get(name)
         return None if part is None else 100 * part
 
