@@ -13,10 +13,10 @@ use std::ops::Range;
 /// 10 ms.
 pub const VOICE_FRAME_SAMPLES: usize = SAMPLE_RATE as usize / 100;
 
-/// How far above the quietest moments a frame stands to be speech, as a ratio of RMS (6 dB).
-const OVER_FLOOR: f32 = 2.0;
-/// Below this RMS (-74 dBFS) nothing is speech, even over digital silence.
-const LEAST_SPEECH: f32 = 0.000_2;
+/// How far above the quietest moments a frame stands to be speech, as a ratio of RMS (4 dB).
+const OVER_FLOOR: f32 = 1.6;
+/// Below this RMS (-80 dBFS) nothing is speech, even over digital silence.
+const LEAST_SPEECH: f32 = 0.000_1;
 /// At or above this RMS (-29 dBFS) everything is speech, however steady.
 const ALWAYS_SPEECH: f32 = 0.037_5;
 /// The same limit while less than `SETTLING_FRAMES` were heard. Somebody who talks from the
@@ -187,6 +187,73 @@ pub fn speech_range(samples: &[f32]) -> Option<Range<usize>> {
     let mut voice = VoiceTracker::new();
     let found = voice.push(samples)?;
     Some(found.start..found.end)
+}
+
+/// Whether a voice sounds anywhere in the recording: 60 ms in which the sound repeats itself as
+/// often as vocal cords open. For recognizers that write "Thank you." for a noise. Typing, breath,
+/// wind and a car do not repeat like that. Whispering does not either, so sound that is loud and
+/// stands out from the room counts too.
+pub fn holds_voice(samples: &[f32]) -> bool {
+    /// 70 to 400 Hz.
+    const PERIODS: Range<usize> = SAMPLE_RATE as usize / 400..SAMPLE_RATE as usize / 70;
+    const WINDOW: usize = 4 * VOICE_FRAME_SAMPLES;
+    const ALIKE: f32 = 0.6;
+    const LEAST_FRAMES: usize = 6;
+    const LOUD: f32 = 0.008;
+    const LOUD_OVER_FLOOR: f32 = 2.5;
+    const LOUD_RUN: usize = 4;
+
+    let mut filter = HighPass::new();
+    let sound: Vec<f32> = samples
+        .iter()
+        .map(|&s| filter.pass(f64::from(if s.is_finite() { s } else { 0.0 })) as f32)
+        .collect();
+    let energy = |part: &[f32]| part.iter().map(|s| s * s).sum::<f32>();
+    let mut quietest: Vec<f32> = sound.chunks(VOICE_FRAME_SAMPLES).map(energy).collect();
+    quietest.sort_by(f32::total_cmp);
+    let floor = quietest.get(quietest.len() / 10).copied().unwrap_or(0.0);
+    let loud = (LOUD * LOUD * VOICE_FRAME_SAMPLES as f32)
+        .max(floor * LOUD_OVER_FLOOR * LOUD_OVER_FLOOR)
+        .min(ALWAYS_SPEECH * ALWAYS_SPEECH * VOICE_FRAME_SAMPLES as f32);
+
+    let (mut repeating, mut loud_run) = (0, 0);
+    for start in (0..sound.len()).step_by(VOICE_FRAME_SAMPLES) {
+        let frame = &sound[start..(start + VOICE_FRAME_SAMPLES).min(sound.len())];
+        loud_run = if energy(frame) >= loud {
+            loud_run + 1
+        } else {
+            0
+        };
+        if loud_run >= LOUD_RUN {
+            return true;
+        }
+        let Some(here) = sound.get(start..start + WINDOW + PERIODS.end) else {
+            continue;
+        };
+        let window = &here[..WINDOW];
+        let own = energy(window);
+        if own < LEAST_SPEECH * LEAST_SPEECH * WINDOW as f32 {
+            continue;
+        }
+        let alike = |period: usize| {
+            let later = &here[period..period + WINDOW];
+            let product: f32 = window.iter().zip(later).map(|(a, b)| a * b).sum();
+            product / (own * energy(later)).sqrt().max(f32::MIN_POSITIVE)
+        };
+        let best = PERIODS
+            .map(|period| (alike(period), period))
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        // At either end the sound is only slow, not repeating.
+        if best.is_some_and(|(alike, period)| {
+            alike > ALIKE && period > PERIODS.start && period + 1 < PERIODS.end
+        }) {
+            repeating += 1;
+            if repeating >= LEAST_FRAMES {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// A second-order Butterworth high-pass filter.
@@ -368,5 +435,37 @@ mod tests {
             assert_eq!((start, voice.end()), (Some(whole.start), Some(whole.end)));
             assert_eq!(voice.quiet(), Some(voice.heard() - whole.end));
         }
+    }
+
+    #[test]
+    fn a_soft_voice_is_told_from_the_noises_of_a_desk() {
+        for level in [-26.0, -45.0, -58.0] {
+            let said = [silence(400), talk(660, db(level)), silence(400)].concat();
+            assert!(
+                holds_voice(&over(&room(1_460, db(-68.0)), &said)),
+                "{level} dBFS"
+            );
+        }
+        let mut typing = room(2_000, db(-68.0));
+        for key in 0..12 {
+            let at = (100 + key * 150) * MS;
+            for (s, click) in typing[at..].iter_mut().zip(room(20, db(-30.0))) {
+                *s += click;
+            }
+        }
+        let breath = over(&room(2_000, db(-68.0)), &room(2_000, db(-46.0)));
+        for noise in [typing, breath, room(2_000, db(-60.0)), silence(500), vec![]] {
+            assert!(!holds_voice(&noise));
+        }
+    }
+
+    #[test]
+    fn a_loud_whisper_holds_a_voice_and_a_loud_room_does_not() {
+        let mut whisper = room(1_500, db(-68.0));
+        for (s, breath) in whisper[500 * MS..].iter_mut().zip(room(400, db(-36.0))) {
+            *s += breath;
+        }
+        assert!(holds_voice(&whisper));
+        assert!(!holds_voice(&room(2_000, db(-36.0))));
     }
 }

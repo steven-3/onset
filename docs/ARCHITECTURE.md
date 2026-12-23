@@ -144,11 +144,15 @@ The helper can still commit a clause at each long pause for a model that accepts
 
 ### What the recognizer hears
 
-Everything somebody says, however softly. `inflect_core::voice` decides what is speech, and every place that leaves sound out asks it: the pump's `SpeechGate`, the trim before a decode, and the end of speech that decode ahead waits for. A frame of 10 ms is speech when it stands 6 dB over the quietest 60 ms of the last 3 s, without the rumble under 150 Hz. When a pause shows how quiet the room is, the second before it is judged again. In doubt sound counts as speech.
+Everything somebody says, however softly. `inflect_core::voice` decides what is speech, and every place that leaves sound out asks it: the pump's `SpeechGate`, the trim before a decode, and the end of speech that decode ahead waits for. A frame of 10 ms is speech when it stands 4 dB over the quietest 60 ms of the last 3 s, without the rumble under 150 Hz. When a pause shows how quiet the room is, the second before it is judged again. In doubt sound counts as speech.
 
 Until 2026-12 a frame had to reach a fixed 0.008 RMS (-42 dBFS). Cohere and Parakeet read speech 30 dB softer than an ordinary voice without losing a word, but such speech never reached them: a sentence whose last words dropped by 20 dB lost those words, and a dictation 20 dB softer than an ordinary voice came out empty.
 
 The pump leaves out what lies more than 800 ms after speech and more than 400 ms before the next.
+
+Before a decode the helper raises a recording under -40 dBFS to an ordinary loudness (`inflect-stt/src/loudness.rs`), voice and room together. Down to there a gain changes nothing. Under -60 dBFS the models begin to lose words without it. Whisper also gets soft stretches beside loud ones raised, since it drops the end of a sentence that falls by 20 dB. Parakeet's own streaming decoder gets the sound as it is.
+
+Cohere and Parakeet write nothing for a noise. Whisper writes "Thank you." for nearly every one, so for Whisper alone the helper first looks for a voice in the recording (`voice::holds_voice`): sound that repeats itself as often as vocal cords open, or that is loud and stands out from the room.
 
 ### Words on screen while speaking
 

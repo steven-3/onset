@@ -467,14 +467,11 @@ impl ClauseDecoder<'_> {
             None
         };
         let run_opts = build_run_options(self.opts, self.profile, prompt, force_word_timings);
-        let filled;
-        let pcm = if silence_fill == 0 {
-            pcm
-        } else {
-            filled = [pcm, &vec![0.0; silence_fill]].concat();
-            &filled
-        };
-        let raw = match self.session.run(pcm, &run_opts) {
+        let mut pcm = raise_soft_recording(pcm);
+        if silence_fill > 0 {
+            pcm.to_mut().extend(std::iter::repeat_n(0.0, silence_fill));
+        }
+        let raw = match self.session.run(&pcm, &run_opts) {
             Ok(raw) => raw,
             Err(_) if self.session.was_aborted() => return Ok(Decoded::Cancelled),
             Err(err) => {
