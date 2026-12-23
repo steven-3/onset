@@ -144,6 +144,9 @@ final class Listener {
         try await microphone.stayReady(for: time)
     }
 
+    /// The microphone for the page that measures keyboards. Nothing while somebody dictates.
+    func soundForMeasuring() -> (any AudioSource)? { run == nil && !session.isActive ? microphone.forOneDictation() : nil }
+
     private func begin(_ purpose: DictationPurpose, mode: String, id: UUID) {
         keepUnclaimed()
         let shared = SharedDictation(id: id, mode: mode, purpose: purpose)

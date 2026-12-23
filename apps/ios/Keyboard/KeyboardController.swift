@@ -181,6 +181,7 @@ final class KeyboardController: UIInputViewController {
     private func leave() {
         guard isShown else { return }
         isShown = false
+        feel.rest()
         KeyboardMemory().thumbs = keys.thumbs
         dropPanel()
         bar.handle(.hidden)

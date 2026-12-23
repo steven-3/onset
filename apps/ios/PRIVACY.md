@@ -8,6 +8,7 @@ What Onset for iPhone does with what you say and type. The app is in development
 
 - The microphone is open while you dictate. If you let Onset stay ready, it is also open for the time you chose, and iOS shows the orange dot. Sound from that time is thrown away until you tap Dictate.
 - Apple's on-device recognizer turns the sound into text on your iPhone.
+- On the page "Compare with Apple's keyboard" the microphone and the motion sensor are on while you measure. Onset keeps loudness and shake as numbers until you leave the page, and nothing else.
 - Sound is never written to a file.
 - If you use Apple Intelligence to rewrite, Apple's on-device model does it.
 
