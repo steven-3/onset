@@ -9,6 +9,8 @@ enum Stage: String, CaseIterable {
     case dictating, result, problem
     case notes, notesEmpty = "notes-empty", note, noteTalk = "note-talk"
     case modes, vocabulary, settings
+    /// Every state of the keyboard’s bar in one long page.
+    case bar
     case setup1 = "setup-1", setup2 = "setup-2", setup3 = "setup-3", setup4 = "setup-4", setup5 = "setup-5"
 
     static var fromLaunch: Stage? {

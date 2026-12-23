@@ -50,10 +50,10 @@ private struct MainTabs: View {
     var body: some View {
         @Bindable var model = model
         TabView(selection: $model.place) {
-            Tab("History", systemImage: "clock", value: Place.history) { HistoryScreen().tint(Palette.text) }
-            Tab("Notes", systemImage: "note.text", value: Place.notes) { NotesScreen().tint(Palette.text) }
-            Tab("Modes", systemImage: "slider.horizontal.3", value: Place.modes) { ModesScreen().tint(Palette.text) }
-            Tab("Vocabulary", systemImage: "character.book.closed", value: Place.vocabulary) { VocabularyScreen().tint(Palette.text) }
+            Tab("History", systemImage: "clock", value: Place.history) { HistoryScreen() }
+            Tab("Notes", systemImage: "note.text", value: Place.notes) { NotesScreen() }
+            Tab("Modes", systemImage: "slider.horizontal.3", value: Place.modes) { ModesScreen() }
+            Tab("Vocabulary", systemImage: "character.book.closed", value: Place.vocabulary) { VocabularyScreen() }
             // The talk screen covers this tab, so it has nothing of its own to show.
             if #available(iOS 27.0, *) {
                 Tab("Dictate", systemImage: "mic.fill", value: Place.dictate, role: .prominent) { Palette.canvas.ignoresSafeArea() }
@@ -62,14 +62,15 @@ private struct MainTabs: View {
                 Tab(value: Place.dictate, role: .search) {
                     Palette.canvas.ignoresSafeArea()
                 } label: {
-                    Label { Text("Dictate") } icon: { Image(uiImage: Self.violetMicrophone) }
+                    Label { Text("Dictate") } icon: { Image(uiImage: Self.microphoneOnDisc) }
                 }
             }
         }
-        .tint(Palette.accent)
+        .tint(Palette.action)
         .tabBarMinimizeBehavior(.onScrollDown)
     }
 
-    private static let violetMicrophone = UIImage(systemName: "mic.fill")!
-        .withTintColor(Tokens.Colors.accent.uiColor, renderingMode: .alwaysOriginal)
+    private static let microphoneOnDisc = UIImage(
+        systemName: "mic.circle.fill",
+        withConfiguration: UIImage.SymbolConfiguration(pointSize: Tokens.Size.touch))!
 }

@@ -12,7 +12,6 @@ struct BarRest: View {
     let model: BarModel
     let metrics: BarMetrics
     let suggestions: [Suggestion]
-    let hasMark: Bool
     let onChoose: (Suggestion) -> Void
 
     var body: some View {
@@ -26,7 +25,7 @@ struct BarRest: View {
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
                 }
-                .padding(.leading, hasMark ? metrics.markLead + metrics.markHeight + 9 : metrics.markLead + 1)
+                .padding(.leading, metrics.lead)
                 .padding(.trailing, 9)
                 .frame(maxHeight: .infinity)
                 .touchArea(0, metrics.top)
@@ -93,11 +92,7 @@ struct CancelButton: View {
 
     var body: some View {
         Button { model.handle(.cancelTapped) } label: {
-            Image(systemName: "xmark").font(.system(size: size * 0.375, weight: .semibold))
-                .foregroundStyle(Palette.onAccent)
-                .frame(width: size, height: size)
-                .background(Palette.liveControl, in: .circle)
-                .touchArea(8, 8)
+            RecordingButtonLabel(kind: .cancel, size: size).touchArea(8, 8)
         }
         .buttonStyle(PressStyle())
         .largeContent(BarCopy.cancel, symbol: "xmark")
@@ -114,49 +109,78 @@ struct LiveModeButton: View {
     var body: some View {
         Button { model.handle(.modeTapped) } label: {
             Text(ModeList.name(model.mode)).font(.system(size: size, weight: .medium)).lineLimit(1).fixedSize()
-                .foregroundStyle(Palette.liveQuiet).touchArea(8, 14)
+                .foregroundStyle(Palette.barMuted).touchArea(8, 14)
         }
         .buttonStyle(PressStyle())
         .modeSpeech(model.mode)
     }
 }
 
+/// Listening, and the same bar while the words are rewritten: the waveform settles in its place.
 struct BarLive: View {
     let model: BarModel
     let metrics: BarMetrics
 
+    private var isFinishing: Bool { model.state.isFinishing }
+    private var isRewriting: Bool { model.state == .finishing(isSlow: true) }
+
     var body: some View {
         HStack(spacing: 0) {
-            CancelButton(model: model, size: metrics.control)
-                .padding(.leading, metrics.inset).padding(.trailing, 12)
-                .transition(.scale(scale: 0.6).combined(with: .opacity))
+            if !isFinishing {
+                CancelButton(model: model, size: metrics.control)
+                    .padding(.leading, metrics.inset).padding(.trailing, 12)
+                    .transition(.opacity)
+            }
             ZStack(alignment: .leading) {
                 Color.clear.contentShape(Rectangle()).onTapGesture { model.handle(.toggled) }
                     .accessibilityHidden(true)
-                if model.state.isListening, let session = model.take?.session {
-                    SoundView(session: session)
+                if case .opening(_, isSlow: true) = model.state {
+                    Text(BarCopy.starting).font(.system(size: metrics.quietText, weight: .medium))
+                        .foregroundStyle(Palette.barText).transition(.opacity)
+                } else if let session = model.take?.session {
+                    RecordingWave(
+                        session: session,
+                        microphone: isFinishing ? .closed : model.state.isListening ? .open : .opening)
                         .frame(height: metrics.waveHeight)
                         .allowsHitTesting(false).transition(.opacity)
-                } else if case .opening(_, isSlow: true) = model.state {
-                    Text(BarCopy.starting).font(.system(size: metrics.quietText, weight: .medium))
-                        .padding(.leading, 26).transition(.opacity)
                 }
             }
-            .foregroundStyle(Palette.onAccent)
-            LiveModeButton(model: model, size: metrics.quietText)
-                .padding(.leading, 12)
-                .padding(.trailing, metrics.control + metrics.inset + 16)
+            .frame(maxWidth: isRewriting ? Tokens.Size.settledWave : .infinity)
+            .padding(.leading, isFinishing ? metrics.lead : 0)
+            if isRewriting {
+                Text(BarCopy.rewriting).font(.system(size: metrics.quietText, weight: .medium)).lineLimit(1).fixedSize()
+                    .foregroundStyle(Palette.barText)
+                    .padding(.leading, 12)
+                    .layoutPriority(1)
+                    .transition(.opacity)
+                Spacer(minLength: 8)
+                keepAsSpoken
+                    .padding(.trailing, metrics.inset)
+                    .layoutPriority(1)
+                    .transition(.opacity)
+            } else {
+                LiveModeButton(model: model, size: metrics.quietText)
+                    .padding(.leading, 12)
+                    .padding(.trailing, metrics.control + metrics.inset + 16)
+                    .disabled(isFinishing)
+                    .opacity(isFinishing ? 0 : 1)
+                    .accessibilityHidden(isFinishing)
+            }
         }
     }
-}
 
-/// The waveform while the microphone is open. With Reduce Motion the bars stay where they are.
-struct SoundView: View {
-    let session: any Dictating
-    @Environment(\.accessibilityReduceMotion) private var reducesMotion
-
-    var body: some View {
-        WaveformView(session: session, style: reducesMotion ? .still(count: 12) : .moving, isRunning: true)
+    private var keepAsSpoken: some View {
+        Button { model.handle(.keepAsSpokenTapped) } label: {
+            Text(BarCopy.keepAsSpoken).font(.system(size: metrics.quietText, weight: .medium))
+                .lineLimit(1).fixedSize()
+                .foregroundStyle(Palette.barText)
+                .padding(.horizontal, 14).frame(height: metrics.control)
+                .background(Palette.barControl, in: .capsule)
+                .touchArea(6, metrics.top)
+        }
+        .buttonStyle(PressStyle())
+        .largeContent(BarCopy.keepAsSpoken, symbol: "quote.opening")
+        .accessibilityHint(BarCopy.Spoken.keepHint)
     }
 }
 
@@ -169,10 +193,11 @@ struct BarHeld: View {
             SlideLabel(model: model, size: metrics.text).padding(.leading, 18)
             Spacer(minLength: 0)
             if model.state.isListening, let session = model.take?.session {
-                SoundView(session: session).frame(maxWidth: 110).frame(height: metrics.waveHeight)
+                RecordingWave(session: session, microphone: .open)
+                    .frame(maxWidth: 110).frame(height: metrics.waveHeight)
             }
         }
-        .foregroundStyle(Palette.onAccent)
+        .foregroundStyle(Palette.barText)
         .padding(.trailing, metrics.control + metrics.inset + 24)
     }
 }
@@ -203,8 +228,7 @@ struct BarTall: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
                     if model.state.isListening, let session = model.take?.session {
-                        WaveformView(session: session, style: .still(count: 7), isRunning: true)
-                            .frame(width: 33, height: 13).foregroundStyle(Palette.onAccent)
+                        RecordingWave(session: session, microphone: .open, isMeter: true).frame(height: 13).fixedSize()
                     }
                     if model.state.talk?.isHeld == true {
                         SlideLabel(model: model, size: metrics.smallText)
@@ -223,7 +247,7 @@ struct BarTall: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.trailing, metrics.tallControl + metrics.tallInset + 12)
         }
-        .foregroundStyle(Palette.onAccent)
+        .foregroundStyle(Palette.barText)
     }
 }
 
@@ -252,55 +276,34 @@ struct LiveWords: View {
     }
 }
 
-struct BarFinishing: View {
-    let model: BarModel
-    let metrics: BarMetrics
-
-    var body: some View {
-        HStack(spacing: 0) {
-            if model.state == .finishing(isSlow: true) {
-                Text(BarCopy.rewriting).font(.system(size: metrics.text, weight: .medium)).lineLimit(1)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 8)
-                Button { model.handle(.keepAsSpokenTapped) } label: {
-                    Text(BarCopy.keepAsSpoken).font(.system(size: metrics.quietText, weight: .medium))
-                        .lineLimit(1).fixedSize()
-                        .padding(.horizontal, 14).frame(height: metrics.control)
-                        .background(Palette.restControl, in: .capsule)
-                        .touchArea(6, metrics.top)
-                }
-                .buttonStyle(PressStyle())
-                .largeContent(BarCopy.keepAsSpoken, symbol: "quote.opening")
-                .accessibilityHint(BarCopy.Spoken.keepHint)
-            }
-        }
-        .padding(.leading, metrics.markLead + metrics.markHeight + 10).padding(.trailing, metrics.inset)
-    }
-}
-
 /// “Text inserted”, “Interrupted” or “Cancelled”. On a narrow phone the sign alone.
 struct BarMessage: View {
     let state: BarState
     let metrics: BarMetrics
     let dictateWidth: CGFloat
 
-    private var sign: (symbol: String, text: String) {
+    private var sign: (symbol: String, color: Color, text: String) {
         switch state {
-        case .inserted(wasInterrupted: true): ("phone.down", BarCopy.interrupted)
-        case .cancelled: ("xmark", BarCopy.cancelled)
-        default: ("checkmark", BarCopy.inserted)
+        case .inserted(wasInterrupted: true): ("phone.down", Palette.barMuted, BarCopy.interrupted)
+        case .cancelled: ("xmark", Palette.barMuted, BarCopy.cancelled)
+        default: ("checkmark", Palette.barSuccess, BarCopy.inserted)
         }
+    }
+    private var symbol: some View {
+        Image(systemName: sign.symbol).font(.system(size: metrics.quietText, weight: .semibold))
+            .foregroundStyle(sign.color)
     }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
-                Image(systemName: sign.symbol).font(.system(size: metrics.quietText, weight: .semibold))
+                symbol
                 Text(sign.text).font(.system(size: metrics.quietText, weight: .medium)).lineLimit(1).fixedSize()
+                    .foregroundStyle(Palette.barText)
             }
-            Image(systemName: sign.symbol).font(.system(size: metrics.quietText, weight: .semibold))
+            symbol
         }
-        .padding(.leading, metrics.markLead)
+        .padding(.leading, metrics.lead)
         .padding(.trailing, dictateWidth + metrics.inset + 6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore).accessibilityLabel(sign.text)

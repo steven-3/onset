@@ -43,13 +43,7 @@ struct SetupFlow: View {
             HStack {
                 if setup.canGoBack {
                     Button(setup.isSingle ? "Close" : "Back", systemImage: setup.isSingle ? "xmark" : "chevron.left") { setup.back() }
-                        .labelStyle(.iconOnly)
-                        .font(.system(size: 19, weight: .medium))
-                        .foregroundStyle(Palette.text)
-                        .frame(width: 44, height: 44)
-                        .contentShape(.circle)
-                        .buttonStyle(ShrinkStyle())
-                        .onsetGlass(in: .circle)
+                        .buttonStyle(.floating)
                         .transition(.opacity)
                 }
                 Spacer()
@@ -63,7 +57,7 @@ struct SetupFlow: View {
         HStack(spacing: 6) {
             ForEach(SetupStep.allCases, id: \.self) { step in
                 Capsule()
-                    .fill(step.rawValue <= setup.step.rawValue ? Palette.text : Palette.cardButton)
+                    .fill(step.rawValue <= setup.step.rawValue ? Palette.text : Palette.edge)
                     .frame(width: 24, height: 5)
             }
         }
@@ -89,7 +83,7 @@ struct SetupChoice {
     let action: () -> Void
 }
 
-/// The page of one step: what it says in the middle, one violet button at the bottom.
+/// The page of one step: what it says in the middle, one main button at the bottom.
 struct SetupPage<Content: View>: View {
     let title: String
     let message: String
@@ -111,7 +105,7 @@ struct SetupPage<Content: View>: View {
                         .padding(.bottom, 6)
                         .accessibilityHidden(true)
                     Text(title)
-                        .scaledFont(30, line: 37, weight: .bold)
+                        .font(.pageTitle)
                         .foregroundStyle(Palette.text)
                         .accessibilityAddTraits(.isHeader)
                     Text(message).font(.body).foregroundStyle(Palette.muted)
@@ -133,21 +127,10 @@ struct SetupPage<Content: View>: View {
 
     private var buttons: some View {
         VStack(spacing: 4) {
-            Button(action: action) {
-                Text(button)
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(Palette.onAccent)
-                    .contentTransition(.opacity)
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .contentShape(.capsule)
-            }
-            .buttonStyle(ShrinkStyle())
-            .onsetGlass(violet: true)
+            Button(action: action) { Text(button).contentTransition(.opacity) }
+                .buttonStyle(.main)
             Button(second?.title ?? "") { second?.action() }
-                .font(.body)
-                .foregroundStyle(Palette.text)
-                .frame(minHeight: 44)
-                .buttonStyle(ShrinkStyle())
+                .buttonStyle(.quiet)
                 .opacity(second == nil ? 0 : 1)
                 .disabled(second == nil)
                 .accessibilityHidden(second == nil)

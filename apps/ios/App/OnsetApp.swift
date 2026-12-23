@@ -21,12 +21,24 @@ struct OnsetApp: App {
 
     var body: some Scene {
         WindowGroup {
-            if let routes {
-                RootView().environment(model)
-                    .outside(routes, open: model.open, showDictation: model.showDictation)
-            } else {
-                RootView().environment(model)
+            Group {
+                #if DEBUG
+                if Stage.fromLaunch == .bar { BarGallery() } else { root }
+                #else
+                root
+                #endif
             }
+            // Blue is for switches and progress, which ask for it themselves.
+            .tint(Palette.text)
+        }
+    }
+
+    @ViewBuilder private var root: some View {
+        if let routes {
+            RootView().environment(model)
+                .outside(routes, open: model.open, showDictation: model.showDictation)
+        } else {
+            RootView().environment(model)
         }
     }
 }

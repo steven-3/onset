@@ -42,7 +42,7 @@ struct HistoryScreen: View {
         } else {
             list
                 .searchable(text: $query, isPresented: $isSearching, prompt: "Search history")
-                .overlay { if days.isEmpty { NothingFound(query: query) } }
+                .overlay { if days.isEmpty { ContentUnavailableView.search(text: query) } }
                 .toastBar()
         }
     }
@@ -52,9 +52,7 @@ struct HistoryScreen: View {
             EmptyPage(symbol: "clock", title: "No dictations yet", message: said.historyEmpty)
         } else {
             EmptyPage(symbol: "clock", title: said.historyOff, message: "Onset won’t save new dictations.") {
-                Button { model.settings.saveHistory = true } label: {
-                    CardButtonLabel(title: "Turn on History", symbol: "clock")
-                }.buttonStyle(ShrinkStyle())
+                Button("Turn on History") { model.settings.saveHistory = true }.buttonStyle(.mainInRow)
             }
         }
     }
@@ -117,14 +115,5 @@ struct HistoryScreen: View {
         let next = HistoryDay.group(model.library.dictations, matching: query)
         guard next != days else { return }
         withAnimation(animated && !days.isEmpty ? .default : nil) { days = next }
-    }
-}
-
-/// “No results for “kestrel””
-struct NothingFound: View {
-    let query: String
-
-    var body: some View {
-        EmptyPage(symbol: "magnifyingglass", title: "No results", message: "No results for “\(query)”")
     }
 }

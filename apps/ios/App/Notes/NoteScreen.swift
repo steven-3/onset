@@ -8,32 +8,34 @@ struct NoteScreen: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var text = ""
     @State private var selection: TextSelection?
-    /// The user was typing when they tapped Dictate, and goes on typing after it.
-    @State private var wasWriting = false
+    /// The user was typing here when they tapped Dictate, and goes on typing after it.
+    @State private var leftAt: Int?
     @FocusState private var isWriting: Bool
 
     private var note: Note? { model.library.notes[id] }
 
     var body: some View {
         TextEditor(text: $text, selection: $selection)
+            .accessibilityLabel("Note")
             .focused($isWriting)
-            .font(.body)
+            .font(.words)
             .foregroundStyle(Palette.text)
             .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.interactively)
             .contentMargins(.horizontal, 12, for: .scrollContent)
-            .frame(maxWidth: CardList<EmptyView>.widest)
+            .frame(maxWidth: Tokens.Size.readableWidth)
             .frame(maxWidth: .infinity)
+            .toastBar()
+            // Room for the two buttons that float above the keyboard.
+            .padding(.bottom, isWriting ? Tokens.Size.touch : 0)
             .background { Palette.canvas.ignoresSafeArea() }
-            .accessibilityLabel("Note")
             .navigationTitle(note.map { $0.created.formatted(.dateTime.day().month(.wide)) } ?? "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
             .onChange(of: note?.text, initial: true) { if let saved = note?.text, saved != text { text = saved } }
             .onChange(of: text) { if let note, note.text != text { model.write(text, in: note) } }
             .onChange(of: model.talk.added) { if let added = model.talk.added, added.note == id { show(added) } }
-            // Cancelled, or nothing heard.
-            .onChange(of: model.talk.isOpen) { if !model.talk.isOpen, wasWriting { goOnWriting() } }
+            .onChange(of: model.talk.isOpen) { if !model.talk.isOpen { goOnWriting() } }
             .sensoryFeedback(.success, trigger: model.talk.added) { $1?.note == id }
     }
 
@@ -41,8 +43,8 @@ struct NoteScreen: View {
         ToolbarItemGroup(placement: .topBarTrailing) {
             if let note {
                 CopyTextButton(text: note.text) { isCopied in
-                    Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
-                        .font(.body).contentTransition(.symbolEffect(.replace))
+                    Label("Copy", systemImage: isCopied ? "checkmark" : "doc.on.doc")
+                        .contentTransition(.symbolEffect(.replace))
                 }
                 ShareLink(item: note.text)
                 Button("Delete", systemImage: "trash") { model.delete(note) }
@@ -56,8 +58,8 @@ struct NoteScreen: View {
     }
 
     private func dictate() {
-        let cursor = cursor
-        (wasWriting, isWriting, selection) = (true, false, nil)
+        let cursor = cursor ?? text.count
+        (leftAt, isWriting, selection) = (cursor, false, nil)
         // What the keyboard was about to correct arrives first.
         Task { if let note { model.dictate(in: note, at: cursor) } }
     }
@@ -70,9 +72,14 @@ struct NoteScreen: View {
 
     private func show(_ added: AppTalk.Added) {
         if let note { text = note.text }
-        if wasWriting { selection = TextSelection(insertionPoint: text.index(text.startIndex, offsetBy: added.end, limitedBy: text.endIndex) ?? text.endIndex) }
+        if leftAt != nil { leftAt = added.end }
         if voiceOver { AccessibilityNotification.Announcement(added.text).post() }
     }
 
-    private func goOnWriting() { (wasWriting, isWriting) = (false, true) }
+    private func goOnWriting() {
+        guard let cursor = leftAt else { return }
+        if let note { text = note.text }
+        let place = text.index(text.startIndex, offsetBy: cursor, limitedBy: text.endIndex) ?? text.endIndex
+        (leftAt, selection, isWriting) = (nil, TextSelection(insertionPoint: place), true)
+    }
 }

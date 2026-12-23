@@ -15,7 +15,7 @@ struct PracticeStep: View {
             VStack(spacing: 16) {
                 VStack(spacing: 6) {
                     Text(hasSpoken ? "That’s it." : "Try it")
-                        .scaledFont(30, line: 37, weight: .bold)
+                        .font(.pageTitle)
                         .foregroundStyle(Palette.text)
                         .contentTransition(.opacity)
                         .accessibilityAddTraits(.isHeader)
@@ -27,7 +27,6 @@ struct PracticeStep: View {
                 TextField("Your words appear here", text: $text, axis: .vertical)
                     .font(.title3)
                     .foregroundStyle(Palette.text)
-                    .tint(Palette.accent)
                     .lineLimit(2...5)
                     .focused($isWriting)
                     .padding(16)
@@ -35,7 +34,6 @@ struct PracticeStep: View {
 
                 if !setup.isKeyboardOn {
                     Label("Hold the globe key, then choose Onset.", systemImage: "globe")
-                        .labelStyle(TightLabel(spacing: 8))
                         .font(.subheadline)
                         .foregroundStyle(Palette.text)
                         .transition(.opacity)
@@ -50,15 +48,11 @@ struct PracticeStep: View {
                     .background(Palette.panel, in: .rect(cornerRadius: Tokens.Size.cardRadius))
                     .transition(.opacity)
                 }
-                Button { setup.next() } label: {
-                    Text(hasSpoken ? "Done" : "Not now")
-                        .font(.body.weight(hasSpoken ? .semibold : .regular))
-                        .foregroundStyle(hasSpoken ? Palette.onAccent : Palette.text)
-                        .frame(maxWidth: hasSpoken ? .infinity : nil, minHeight: hasSpoken ? 52 : 44)
-                        .background { if hasSpoken { Capsule().fill(Palette.accent) } }
-                        .contentShape(.capsule)
+                if hasSpoken {
+                    Button("Done") { setup.next() }.buttonStyle(.main)
+                } else {
+                    Button("Not now") { setup.next() }.buttonStyle(.quiet)
                 }
-                .buttonStyle(ShrinkStyle())
             }
             .frame(maxWidth: 520)
             .padding(.horizontal, 24)
@@ -67,8 +61,8 @@ struct PracticeStep: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.never)
-        .animation(Moves.text, value: hasSpoken)
-        .animation(Moves.text, value: settings.practiced)
+        .animation(Moves.change, value: hasSpoken)
+        .animation(Moves.change, value: settings.practiced)
         .sensoryFeedback(.success, trigger: hasSpoken) { _, now in now }
         .sensoryFeedback(.success, trigger: settings.practiced) { $1.count > $0.count }
         .onAppear {

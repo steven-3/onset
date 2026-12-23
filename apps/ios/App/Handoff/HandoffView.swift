@@ -10,7 +10,6 @@ struct HandoffView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.openURL) private var openURL
-    @ScaledMetric(relativeTo: .largeTitle) private var titleSize = 30
 
     private var scene: HandoffScene { HandoffScene(phase: listener.phase, outcome: listener.outcome) }
     private var isLow: Bool { height == .compact }
@@ -33,7 +32,7 @@ struct HandoffView: View {
         .overlay(alignment: .topTrailing) { if !listener.isActive { closeButton } }
         .ignoresSafeArea(edges: isLow ? [] : .bottom)
         .background(Palette.canvas.ignoresSafeArea())
-        .animation(reduceMotion ? .easeOut(duration: Tokens.Seconds.reduced) : .smooth(duration: 0.3), value: scene)
+        .animation(Moves.change(reduceMotion), value: scene)
         .sensoryFeedback(.impact(weight: .medium, intensity: 0.8), trigger: listener.phase) { $1 == .listening }
         // Onset opens on its own screens the next time.
         .onChange(of: listener.isOver) { _, isOver in if isOver { close() } }
@@ -46,7 +45,7 @@ struct HandoffView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(isLow ? scene.title.replacing("\n", with: " ") : scene.title)
-                .font(.system(size: titleSize, weight: .bold))
+                .font(.pageTitle)
                 .foregroundStyle(Palette.text)
                 // Two lines on every phone, unless the user asked for large text.
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
@@ -88,12 +87,7 @@ struct HandoffView: View {
     }
 
     private func mainButton(_ title: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: symbol)
-                .font(.headline).foregroundStyle(Palette.onAccent)
-                .frame(maxWidth: .infinity, minHeight: Tokens.Size.appBar - 14)
-        }
-        .buttonStyle(.glassProminent).tint(Palette.accent)
+        Button(title, systemImage: symbol, action: action).buttonStyle(.main)
     }
 
     private var closeButton: some View {
@@ -101,11 +95,7 @@ struct HandoffView: View {
             listener.dismiss()
             close()
         }
-        .buttonStyle(PressedStyle())
-        .labelStyle(.iconOnly).font(.system(size: 17, weight: .semibold))
-        .foregroundStyle(Palette.text)
-        .frame(width: 44, height: 44)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .buttonStyle(.floating)
         .padding(.trailing, 16).padding(.top, 8)
     }
 }
@@ -114,13 +104,13 @@ struct HandoffView: View {
 struct HandoffWords: View {
     let words: HeardWords
     var isLive = true
-    @ScaledMetric(relativeTo: .largeTitle) private var size = 28
+    @ScaledMetric(relativeTo: .title) private var caretHeight = 28
 
     var body: some View {
         ScrollView {
             text
-                .font(.system(size: min(size, 53), weight: .semibold))
-                .lineHeight(.exact(points: min(size, 53) * 36 / 28))
+                .font(.liveWords)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility4)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 40)
         }
@@ -145,62 +135,36 @@ struct HandoffWords: View {
         let settled = Text(words.settled).foregroundStyle(Palette.text)
         let open = Text(words.open).foregroundStyle(Palette.muted)
         guard isLive, !words.text.isEmpty else { return Text("\(settled)\(open)") }
-        let height = min(size, 53) * 0.95
-        let accent = Palette.accent
+        let height = min(caretHeight, 53) * 0.95
+        let color = Palette.text
         let caret = Text(Image(size: CGSize(width: 6, height: height)) { @Sendable context in
             context.fill(
                 Path(roundedRect: CGRect(x: 3, y: 0, width: 3, height: height), cornerRadius: 1.5),
-                with: .color(accent))
+                with: .color(color))
         }).baselineOffset(-height * 0.14)
         return Text("\(settled)\(open)\(caret)")
     }
 }
 
-/// Violet from edge to edge: the microphone is open.
 struct HandoffBar: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let listener: Listener
     let stop: () -> Void
     let cancel: () -> Void
 
     var body: some View {
-        HStack(spacing: 14) {
-            Button(action: cancel) {
-                Image(systemName: "xmark").font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(Palette.onAccent)
-                    .frame(width: 50, height: 50)
-                    .background(Tokens.Colors.liveControl.color, in: .circle)
-            }
-            .accessibilityLabel(OutsideWords.cancel)
-            .accessibilityHint(OutsideWords.cancelHint)
-            WaveformView(
-                session: listener, style: reduceMotion ? .still(count: 12) : .moving,
-                isRunning: listener.phase == .listening)
-                .foregroundStyle(Palette.onAccent)
-                .frame(height: 40)
-            Button(action: stop) {
-                RoundedRectangle(cornerRadius: 5).fill(Palette.accent)
-                    .frame(width: 17, height: 17)
-                    .frame(width: 50, height: 50)
-                    .background(Palette.onAccent, in: .circle)
-            }
-            .accessibilityLabel(OutsideWords.stop)
-            .accessibilitySortPriority(1)
+        HStack(spacing: Tokens.Space.row) {
+            Button(action: cancel) { RecordingButtonLabel(kind: .cancel, size: Tokens.Size.appBarControl) }
+                .accessibilityLabel(OutsideWords.cancel)
+                .accessibilityHint(OutsideWords.cancelHint)
+            RecordingWave(session: listener, microphone: listener.phase == .listening ? .open : .opening)
+                .frame(height: Tokens.Wave.waveformMax)
+            Button(action: stop) { RecordingButtonLabel(kind: .stop, size: Tokens.Size.appBarControl) }
+                .accessibilityLabel(OutsideWords.stop)
+                .accessibilitySortPriority(1)
         }
-        .buttonStyle(PressedStyle())
-        .padding(6)
-        .frame(height: Tokens.Size.appBar)
-        .glassEffect(.regular.tint(Palette.accent).interactive(), in: .capsule)
-    }
-}
-
-/// A plain button that gives a little under the finger.
-struct PressedStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .contentShape(.circle)
-            .scaleEffect(configuration.isPressed ? Tokens.Motion.pressedScale : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+        .buttonStyle(PressStyle())
+        .padding(Tokens.Space.tight)
+        .recordingBar()
     }
 }
 

@@ -70,11 +70,11 @@ struct SpeechStep: View {
             .foregroundStyle(Palette.text)
             .background(Palette.panel, in: .rect(cornerRadius: Tokens.Size.cardRadius))
             if case .downloading = speech.state {
-                Text("You can go on. The download continues.").font(.footnote).foregroundStyle(Palette.muted)
+                Text("You can go on. The download continues.").font(.help).foregroundStyle(Palette.muted)
                     .transition(.opacity)
             }
         }
-        .animation(Moves.text, value: speech.state)
+        .animation(Moves.change, value: speech.state)
         .task { await speech.check() }
     }
 
@@ -98,13 +98,13 @@ struct SpeechStep: View {
         var body: some View {
             switch state {
             case .checking: Text("Checking…").foregroundStyle(Palette.muted)
-            case .ready: Label("\(name) is ready", systemImage: "checkmark").labelStyle(TightLabel(spacing: 8))
+            case .ready: Label("\(name) is ready", systemImage: "checkmark")
             case .missing: Text("Not on this iPhone yet").foregroundStyle(Palette.muted)
             case .failed: Text("The download stopped. Check your connection, then try again.").foregroundStyle(Palette.muted)
             case .unsupported: Text("Onset can’t understand \(name) yet. Choose another language.").foregroundStyle(Palette.muted)
             case .downloading(let done):
                 ProgressView(value: done) { Text("Downloading: \(Int(done * 100))%").monospacedDigit() }
-                    .tint(Palette.text)
+                    .tint(Palette.accent)
             }
         }
     }

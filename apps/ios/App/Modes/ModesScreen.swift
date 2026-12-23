@@ -11,13 +11,9 @@ struct ModesScreen: View {
         NavigationStack(path: $path) {
             CardList {
                 Section {
-                    VStack(alignment: .leading, spacing: 5) {
-                        CardTitle("You say")
-                        SaidSentence(mode: AppModes.mode(chosen))
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
-                    .listRowSeparator(.hidden)
+                    SaidSentence(mode: AppModes.mode(chosen))
+                } header: {
+                    CardTitle("You say")
                 }
                 Section {
                     ForEach(AppModes.all, id: \.id) { mode in
@@ -40,8 +36,8 @@ struct ModesScreen: View {
         Button { model.settings.mode = mode.id } label: {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(mode.name).font(.footnote.weight(.medium)).foregroundStyle(Palette.muted)
-                    Text(mode.example ?? mode.summary).font(.body.weight(.medium)).foregroundStyle(Palette.text)
+                    Text(mode.name).font(.help).foregroundStyle(Palette.muted)
+                    Text(mode.example ?? mode.summary).font(.words).foregroundStyle(Palette.text)
                 }
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -75,11 +71,11 @@ struct SaidSentence: View {
     var body: some View {
         let words = SaidWord.compare(said: ModeSample.said, written: mode?.example ?? ModeSample.said)
         Text(sentence(words))
-            .scaledFont(24, line: 31, weight: .semibold, like: .title2)
+            .font(.words)
             .foregroundStyle(Palette.text)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentTransition(.opacity)
-            .animation(Moves.text, value: words)
+            .animation(Moves.change, value: words)
             .accessibilityLabel(ModeSample.said)
             .accessibilityValue(Self.spoken(words))
     }

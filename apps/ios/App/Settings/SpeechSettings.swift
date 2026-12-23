@@ -54,13 +54,11 @@ struct LanguageDownload: View {
                 ProgressView(value: done) {
                     Text("Downloading \(name): \(Int(done * 100))%").monospacedDigit()
                 }
-                .tint(Palette.text)
+                .tint(Palette.accent)
             case .missing, .failed:
                 LabeledContent {
-                    Button { speech.startDownload() } label: {
-                        CardButtonLabel(title: speech.state == .failed ? "Try again" : "Download", symbol: "arrow.down")
-                    }
-                    .buttonStyle(ShrinkStyle())
+                    Button(speech.state == .failed ? "Try again" : "Download", systemImage: "arrow.down") { speech.startDownload() }
+                        .buttonStyle(.mainInRow)
                 } label: {
                     Text(speech.state == .failed ? "The download stopped" : "\(name) is not on this iPhone yet")
                 }
@@ -68,6 +66,6 @@ struct LanguageDownload: View {
                 Text("Onset can’t understand \(name) yet. Choose another language.").foregroundStyle(Palette.muted)
             }
         }
-        .animation(Moves.text, value: speech.state)
+        .animation(Moves.change, value: speech.state)
     }
 }

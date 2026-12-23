@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import json
 import pathlib
 import sys
 import tempfile
@@ -19,6 +20,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 TOKENS_PATH = REPO_ROOT / "design" / "tokens.toml"
 SWIFT_OUT = REPO_ROOT / "apps" / "macos" / "Inflect" / "Tokens.generated.swift"
 IOS_OUT = REPO_ROOT / "apps" / "ios" / "Shared" / "Design" / "Tokens.generated.swift"
+IOS_ACCENT_OUT = REPO_ROOT / "apps" / "ios" / "App" / "Assets.xcassets" / "AccentColor.colorset" / "Contents.json"
 RUST_OUT = REPO_ROOT / "crates" / "inflect-core" / "src" / "tokens_generated.rs"
 
 BANNER = "Generated from design/tokens.toml. Do not edit; edit design/tokens.toml and run `make tokens`."
@@ -180,10 +182,32 @@ def render_ios(data: dict) -> str:
     lines += numbers("Radius", data["radius"], "CGFloat")
     lines += numbers("Wave", {k: v for k, v in data["bar"].items() if k.startswith("waveform_")}, "CGFloat")
     lines += numbers("Size", data["ios"], "CGFloat")
-    seconds = {name: ms / 1000 for name, ms in data["ios_duration_ms"].items()}
+    shared = {name: data["duration_ms"][name] for name in ("change", "pointer", "processing_delay", "confirmation")}
+    seconds = {name: ms / 1000 for name, ms in (shared | data["ios_duration_ms"]).items()}
     lines += numbers("Seconds", seconds, "Double")
     lines += numbers("Motion", data["motion"], "Double")
     return "\n".join([*lines[:-1], "}", ""])
+
+
+def render_ios_accent(data: dict) -> str:
+    """`accent` as the accent colour of the iPhone app, for what iOS draws by itself."""
+
+    def entry(hex_value: int, appearances: list[dict]) -> dict:
+        parts = zip(("red", "green", "blue"), hex_value.to_bytes(3, "big"))
+        components = {name: f"0x{part:02X}" for name, part in parts} | {"alpha": "1.000"}
+        return {
+            **({"appearances": appearances} if appearances else {}),
+            "color": {"color-space": "srgb", "components": components},
+            "idiom": "universal",
+        }
+
+    accent = data["colors"]["accent"]
+    dark = [{"appearance": "luminosity", "value": "dark"}]
+    content = {
+        "colors": [entry(accent["light"], []), entry(accent["dark"], dark)],
+        "info": {"author": "xcode", "version": 1},
+    }
+    return json.dumps(content, indent=2) + "\n"
 
 
 def render_rust(data: dict) -> str:
@@ -254,6 +278,7 @@ def main() -> int:
     rust_content = render_rust(data)
     outputs = [
         (IOS_OUT, render_ios(data), "Tokens.ios.generated.swift"),
+        (IOS_ACCENT_OUT, render_ios_accent(data), "AccentColor.json"),
         (SWIFT_OUT, swift_content, "Tokens.generated.swift"),
         (RUST_OUT, rust_content, "tokens_generated.rs"),
     ]
@@ -292,6 +317,7 @@ def main() -> int:
         return 0
 
     for target, content, _ in outputs:
+        target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
     print("tokens: wrote " + ", ".join(str(target.relative_to(REPO_ROOT)) for target, _, _ in outputs))
     return 0

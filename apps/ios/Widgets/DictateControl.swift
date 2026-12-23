@@ -12,7 +12,7 @@ struct DictateControl: ControlWidget {
                     systemImage: isListening ? "stop.fill" : "mic.fill")
                     .controlWidgetActionHint(isListening ? OutsideWords.stopAndCopy : OutsideWords.dictate)
             }
-            .tint(Palette.accent)
+            .tint(Palette.barText)
         }
         .displayName("Dictate")
         .description("Talk, then press again. The clean text is on the clipboard.")

@@ -196,7 +196,7 @@ final class KeyboardController: UIInputViewController {
             settle()
         } else {
             UIView.animate(
-                springDuration: Tokens.Seconds.size, bounce: 0.06, options: .allowUserInteraction, animations: settle)
+                springDuration: Tokens.Seconds.grow, bounce: 0, options: .allowUserInteraction, animations: settle)
         }
     }
 

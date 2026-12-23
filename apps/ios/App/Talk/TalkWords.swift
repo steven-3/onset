@@ -15,7 +15,7 @@ struct TalkWords: View {
             .talkWords()
             .textRenderer(WordsRenderer(
                 shown: reduceMotion ? length : shown, length: length,
-                caret: isListening && length > 0 ? Palette.accent : nil))
+                caret: isListening && length > 0 ? Palette.text : nil))
             .onChange(of: length, initial: true) { _, new in
                 // Fewer characters than before is the recognizer thinking again: no replay.
                 if new < shown { shown = new }
@@ -28,9 +28,10 @@ struct TalkWords: View {
 }
 
 extension View {
-    /// The type of the words on the talk and result screens. It stops growing at 53.
+    /// The words on the talk and result screens. They stop growing at 53 points.
     func talkWords() -> some View {
-        scaledFont(32, line: 40, weight: .semibold, largest: 53)
+        font(.liveWords)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility4)
             .foregroundStyle(Palette.text)
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -88,10 +88,10 @@ private struct NoteRow: View {
     var body: some View {
         let time = note.created.formatted(date: .omitted, time: .shortened)
         VStack(alignment: .leading, spacing: 4) {
-            Text(note.title).font(.body).foregroundStyle(Palette.text)
+            Text(note.title).font(.words).foregroundStyle(Palette.text)
                 .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
             Text(note.rest.isEmpty ? time : "\(time) · \(note.rest)")
-                .font(.footnote.monospacedDigit()).foregroundStyle(Palette.muted)
+                .font(.help.monospacedDigit()).foregroundStyle(Palette.muted)
                 .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
         }
         .multilineTextAlignment(.leading)

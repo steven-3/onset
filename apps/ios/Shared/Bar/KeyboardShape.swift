@@ -30,13 +30,9 @@ struct BarMetrics: Equatable {
 
     var dictateWidth: CGFloat { isLandscape ? 104 : (isFull ? 112 : 124) + 14 * step }
     let microphoneWidth: CGFloat = 56
-    /// From the left end of the bar to the mark at rest.
-    var markLead: CGFloat { isFull || isLandscape ? 14 : 16 }
-    var markHeight: CGFloat { 18 * growth }
-    /// The X in its circle.
-    var cross: CGFloat { control * 0.375 }
-    var waveHeight: CGFloat { isLandscape ? 22 : (isFull ? 28 : 32) + 4 * step }
-    var waveLead: CGFloat { inset + control + 12 }
+    /// From the left end of the bar to what stands there without a button around it.
+    var lead: CGFloat { isFull || isLandscape ? 14 : 16 }
+    var waveHeight: CGFloat { isLandscape ? 22 : isFull ? 28 : Tokens.Wave.waveformMax }
 
     private var growth: CGFloat { 1 + step * 2 / 17 }
     /// Text of the buttons in the bar.

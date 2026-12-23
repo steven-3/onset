@@ -13,7 +13,7 @@ struct WordEditor: View {
             CardList {
                 Section {
                     TextField("Preferred spelling", text: $draft.term)
-                        .font(.body.weight(.medium))
+                        .font(.name)
                         .focused($focus, equals: .word)
                         .submitLabel(.next)
                         .onSubmit { focus = draft.mishearings.first.map { .mishearing($0.id) } }
@@ -53,7 +53,6 @@ struct WordEditor: View {
                     }
                 }
             }
-            .tint(Palette.text)
             .navigationTitle(draft.isNew ? "Add word" : "Edit word")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

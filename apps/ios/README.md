@@ -23,6 +23,8 @@ While you work:
 | `make ios-core` | The Rust text engine and its Swift bindings. Run it after a change to `inflect-core`, `inflect-text` or `inflect-mobile` |
 | `cd apps/ios && xcodegen generate` | Writes `Onset.xcodeproj` from `project.yml`. Run it after adding a file |
 
+A debug build opens on one screen with invented data when it is launched with `-stage history` (the names are in `App/Stage.swift`). `-stage bar -bar Listening` shows the states of the keyboard's bar, beginning with that one.
+
 `Onset.xcodeproj`, the bindings and the built Rust library are not in git.
 
 ## Run it on your own iPhone
@@ -72,7 +74,7 @@ Apple's on-device recognizer turns the sound into text. Onset brings no speech m
 - **Opening Onset from the keyboard.** [Guideline 4.4.1](https://developer.apple.com/app-store/review/guidelines/#extensions) says a keyboard must not launch other apps besides Settings. An Apple engineer [reports from App Review](https://developer.apple.com/forums/thread/812091) that opening the keyboard's own app is allowed. Onset does it only after a tap on a button that says so.
 - **The same guideline** wants a keyboard that types, can switch to the next keyboard, and works without Full Access and without the internet. That is why both sizes have real keys, and why the keys work without Full Access.
 - **Listening in the background.** Guideline 2.5.4 allows background audio only for its purpose. A microphone kept open while nobody dictates is the part most likely to be questioned. It has a time limit, and it can be turned off.
-- **Consent.** Guideline 2.5.14 wants a clear sign while recording. The talk bar is violet from edge to edge for as long as the microphone is open, and iOS shows its orange dot.
+- **Consent.** Guideline 2.5.14 wants a clear sign while recording. The talk bar is a dark capsule with a red dot and a moving waveform for as long as the microphone is open, and iOS shows its orange dot.
 
 For a review, send a video of the keyboard recording, and say in the notes that sound is turned into text on the iPhone.
 
