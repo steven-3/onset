@@ -500,6 +500,7 @@ fn main() -> Result<()> {
                 source: VocabSource::Manual,
                 enabled: true,
                 hits: 0,
+                in_names: Vec::new(),
             })?;
         }
     }

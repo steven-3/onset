@@ -51,9 +51,10 @@ pub use model::{
 };
 pub use paths::{APP_BUNDLE_ID, DataPaths, INFLECT_HOME_ENV, INFLECT_MODELS_DIR_ENV};
 pub use ports::{
-    AudioSource, DeliveryOutcome, EngineObserver, FrontApp, HotkeyEvent, HotkeyEventKind,
-    HotkeyListener, LiveText, LlmCancel, LlmProvider, LlmRequest, LlmResponse, PermissionState,
-    Permissions, SecretStore, SttEngine, SttInterrupt, SttOptions, SttStream, TextInjector,
+    AudioSource, DeliveryOutcome, EngineObserver, FieldNews, FieldRead, FieldText, FrontApp,
+    HotkeyEvent, HotkeyEventKind, HotkeyListener, LiveText, LlmCancel, LlmProvider, LlmRequest,
+    LlmResponse, PastedField, PermissionState, Permissions, SecretStore, SttEngine, SttInterrupt,
+    SttOptions, SttStream, TextInjector,
 };
 pub use provider::{
     PROVIDER_PRESETS, ProviderConfig, ProviderKind, ProviderPreset, ProviderProtocol,
@@ -77,4 +78,4 @@ pub use settings_schema::{
 pub use spacing::needs_space_before;
 pub use style::{AddedRule, AppStyles, AppliedStyle, RuleChange, Style, StyleChoice, StyleRule};
 pub use transcript::{Segment, Transcript};
-pub use vocab::{VocabEntry, VocabSource};
+pub use vocab::{LearnedWord, VocabEntry, VocabSource};

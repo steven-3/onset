@@ -49,6 +49,15 @@ pub const HISTORY_FIX_ABOUT: &str =
     "Onset remembers this spelling in Vocabulary. This dictation stays as it is.";
 pub const HISTORY_FIX_NOT_FOUND: &str = "These words are not in this dictation.";
 pub const HISTORY_FIX_TOO_LONG: &str = "Choose a shorter correction, up to three words.";
+
+/// Onset took over how the person spelled a word in the text it had just typed.
+pub fn learned_word(term: &str) -> String {
+    format!("Learned {term}")
+}
+pub const UNDO: &str = "Undo";
+/// Under "Learn from your corrections" while nothing may be kept.
+pub const LEARN_NEEDS_HISTORY: &str = "Off while dictations are not saved.";
+
 pub const HISTORY_RAW: &str = "What you said";
 /// In place of the words of a dictation that a password field was part of.
 pub const HISTORY_HIDDEN: &str = "Kept from a password field";

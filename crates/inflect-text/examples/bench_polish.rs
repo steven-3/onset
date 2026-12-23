@@ -262,6 +262,7 @@ fn mk(id: &str, term: &str, aliases: &[&str]) -> VocabEntry {
         source: VocabSource::Manual,
         enabled: true,
         hits: 0,
+        in_names: Vec::new(),
     }
 }
 

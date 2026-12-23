@@ -80,6 +80,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
             guard let self else { return }
             update(lastStatus)
         }
+        pill.onUndo = { [weak self] in self?.send(.event(.learnedWordUndone)) }
         engine.observer = { [weak self] event in self?.receive(event) }
         #if WALKTHROUGH
         if arguments.contains("--verify-live") && !(engine is LiveEngineClient) { exit(1) }

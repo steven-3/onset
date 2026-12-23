@@ -1,14 +1,15 @@
 use inflect_audio::{WavAudioSource, write_wav_16k_mono};
 use inflect_core::{
     AppContext, AppliedStyle, AudioDevice, AudioLevel, AudioSource, DataPaths, DeliveryOutcome,
-    DownloadPhase, DownloadProgress, EngineObserver, EngineStatus, FrontApp, HistoryEntry,
-    HistoryPolicy, HistoryStatus, HotkeyBinding, HotkeyEvent, HotkeyEventKind, HotkeyListener,
-    InflectError, InstalledModel, LiveText, LlmProvider, LlmRequest, LlmResponse, Mode, ModeId,
-    ModeKind, ModelCapabilities, ModelId, ModelKind, ModelSource, ModelSpec, NotPastedReason,
-    PasteBehavior, PermissionKind, PermissionState, Permissions, PolishBackend, ProviderConfig,
-    ProviderId, ProviderKind, RecordingTrigger, Result, Rewrite, RewriteOutcome, SecretRef,
-    SecretStore, SttEngine, SttInterrupt, SttOptions, SttStream, Style, StyleChoice, TextInjector,
-    Transcript, VocabEntry, VocabId, VocabSource, WarmPolicy, copy,
+    DownloadPhase, DownloadProgress, EngineObserver, EngineStatus, FieldNews, FieldRead, FieldText,
+    FrontApp, HistoryEntry, HistoryPolicy, HistoryStatus, HotkeyBinding, HotkeyEvent,
+    HotkeyEventKind, HotkeyListener, InflectError, InstalledModel, LearnedWord, LiveText,
+    LlmProvider, LlmRequest, LlmResponse, Mode, ModeId, ModeKind, ModelCapabilities, ModelId,
+    ModelKind, ModelSource, ModelSpec, NotPastedReason, PasteBehavior, PastedField, PermissionKind,
+    PermissionState, Permissions, PolishBackend, ProviderConfig, ProviderId, ProviderKind,
+    RecordingTrigger, Result, Rewrite, RewriteOutcome, SecretRef, SecretStore, SttEngine,
+    SttInterrupt, SttOptions, SttStream, Style, StyleChoice, TextInjector, Transcript, VocabEntry,
+    VocabId, VocabSource, WarmPolicy, copy,
 };
 use inflect_engine::{
     ClassificationConfidence, ClassificationKind, ConnectionVerdict, DiskUsage, DownloadCancel,
@@ -818,6 +819,107 @@ struct FakeFrontApp {
     before_cursor: Arc<Mutex<Option<char>>>,
     /// Times that character was read.
     cursor_reads: Arc<AtomicUsize>,
+    field: Arc<FakeField>,
+}
+
+/// The text field a dictation goes into, when it can be read at all.
+#[derive(Default)]
+struct FakeField {
+    state: Mutex<FieldState>,
+    changed: Condvar,
+    /// Times the engine asked for the field, and times it read text in it.
+    asked: AtomicUsize,
+    reads: AtomicUsize,
+    /// Every read waits here, as in an app that hangs.
+    hang: Mutex<Option<Gate>>,
+}
+
+#[derive(Default)]
+struct FieldState {
+    text: Option<String>,
+    cursor: usize,
+    revision: u64,
+    left: bool,
+}
+
+impl FakeField {
+    /// The field holds `text`, with the cursor where `|` stands.
+    fn holds(&self, text: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.cursor = text.find('|').expect("a cursor");
+        state.text = Some(text.replace('|', ""));
+        state.revision += 1;
+        state.left = false;
+        self.changed.notify_all();
+    }
+
+    fn leave(&self) {
+        self.state.lock().unwrap().left = true;
+        self.changed.notify_all();
+    }
+
+    /// Waits until the engine has read the field `more` times from now on.
+    fn wait_for_reads(&self, more: usize) {
+        let wanted = self.reads.load(Ordering::SeqCst) + more;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while self.reads.load(Ordering::SeqCst) < wanted {
+            assert!(Instant::now() < deadline, "the field was not read");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
+struct OpenField {
+    field: Arc<FakeField>,
+    seen: u64,
+}
+
+impl PastedField for OpenField {
+    fn cursor(&mut self) -> Option<usize> {
+        Some(self.field.state.lock().unwrap().cursor)
+    }
+
+    fn read(&mut self, range: std::ops::Range<usize>) -> FieldRead {
+        self.field.reads.fetch_add(1, Ordering::SeqCst);
+        let hang = self.field.hang.lock().unwrap().clone();
+        if let Some(gate) = hang {
+            gate.wait();
+        }
+        let state = self.field.state.lock().unwrap();
+        if state.left {
+            return FieldRead::Left;
+        }
+        // Only plain letters are used here, so a byte is a unit.
+        let text = state.text.clone().unwrap_or_default();
+        let end = range.end.min(text.len());
+        let start = range.start.min(end);
+        FieldRead::Text(FieldText {
+            text: text[start..end].to_owned(),
+            start,
+            at_end: end == text.len(),
+            cursor: Some(state.cursor),
+        })
+    }
+
+    fn wait(&mut self, at_most: Duration) -> FieldNews {
+        let deadline = Instant::now() + at_most;
+        let mut state = self.field.state.lock().unwrap();
+        loop {
+            if state.left {
+                return FieldNews::Left;
+            }
+            if state.revision != self.seen {
+                self.seen = state.revision;
+                return FieldNews::Changed;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return FieldNews::Nothing;
+            }
+            let waited = self.field.changed.wait_timeout(state, deadline - now);
+            state = waited.unwrap().0;
+        }
+    }
 }
 
 impl FakeFrontApp {
@@ -835,6 +937,7 @@ impl FakeFrontApp {
             lookups: Arc::new(AtomicUsize::new(0)),
             before_cursor: Arc::new(Mutex::new(None)),
             cursor_reads: Arc::new(AtomicUsize::new(0)),
+            field: Arc::default(),
         }
     }
 
@@ -896,6 +999,17 @@ impl FrontApp for FakeFrontApp {
     fn current_and_char_before_cursor(&self) -> Result<(Option<AppContext>, Option<char>)> {
         self.cursor_reads.fetch_add(1, Ordering::SeqCst);
         Ok((self.current()?, *self.before_cursor.lock().unwrap()))
+    }
+
+    fn pasted_field(&self, _app: &AppContext) -> Option<Box<dyn PastedField>> {
+        self.field.asked.fetch_add(1, Ordering::SeqCst);
+        let state = self.field.state.lock().unwrap();
+        state.text.is_some().then(|| {
+            Box::new(OpenField {
+                field: self.field.clone(),
+                seen: state.revision,
+            }) as Box<dyn PastedField>
+        })
     }
 }
 
@@ -1331,6 +1445,7 @@ enum ObservedEvent {
     Download(DownloadProgress),
     Error(InflectError),
     Style(StyleChoice),
+    Learned(LearnedWord),
 }
 
 struct RecordingObserver {
@@ -1392,6 +1507,10 @@ impl EngineObserver for RecordingObserver {
 
     fn on_dictation_saved(&self, entry: HistoryEntry) {
         self.push(ObservedEvent::Saved(entry));
+    }
+
+    fn on_word_learned(&self, word: LearnedWord) {
+        self.push(ObservedEvent::Learned(word));
     }
 
     fn on_download_progress(&self, progress: DownloadProgress) {
@@ -4015,6 +4134,7 @@ fn management_apis_modes_vocab_learn_providers_models_permissions_and_transcribe
             source: VocabSource::Manual,
             enabled: true,
             hits: 0,
+            in_names: Vec::new(),
         })
         .unwrap();
     assert!(!v.id.as_str().is_empty());
@@ -4234,6 +4354,7 @@ fn local_llm_warms_on_key_down_runs_vocab_before_and_after_llm_records_hits_and_
             source: VocabSource::Manual,
             enabled: true,
             hits: 0,
+            in_names: Vec::new(),
         })
         .unwrap();
     assert_eq!(vocab.hits, 0);
@@ -4727,6 +4848,7 @@ fn professional_mode_falls_back_to_rules_when_no_local_llm_is_installed() {
             source: VocabSource::Manual,
             enabled: true,
             hits: 0,
+            in_names: Vec::new(),
         })
         .unwrap();
 
@@ -5364,6 +5486,7 @@ fn stt_options_receive_enabled_vocab_hints_and_capabilities_come_from_loaded_mod
             source: VocabSource::Manual,
             enabled: true,
             hits: 0,
+            in_names: Vec::new(),
         })
         .unwrap();
     rig.engine
@@ -5374,6 +5497,7 @@ fn stt_options_receive_enabled_vocab_hints_and_capabilities_come_from_loaded_mod
             source: VocabSource::Manual,
             enabled: false,
             hits: 0,
+            in_names: Vec::new(),
         })
         .unwrap();
 
@@ -6403,4 +6527,311 @@ fn a_prompt_rewrite_wrong_in_one_sentence_is_used_for_the_others() {
     let log = rig.log();
     assert!(log.contains("reason=partly_dropped_content"), "{log}");
     assert_eq!(kept.outcome, RewriteOutcome::PartlyUsed);
+}
+
+const KATELYN: &str = "Please ask Katelyn about the keys.";
+const KAITLYN: &str = "Please ask Kaitlyn about the keys.";
+
+fn learned(rig: &Rig) -> Vec<LearnedWord> {
+    let events = rig.observer.events.lock().unwrap();
+    let words = events.iter().filter_map(|e| match e {
+        ObservedEvent::Learned(word) => Some(word.clone()),
+        _ => None,
+    });
+    words.collect()
+}
+
+fn wait_learned(rig: &Rig, n: usize) -> LearnedWord {
+    assert!(
+        wait_count(rig, n, |e| matches!(e, ObservedEvent::Learned(_))),
+        "nothing was learned"
+    );
+    learned(rig).pop().unwrap()
+}
+
+fn pasted(rig: &Rig) -> Vec<String> {
+    rig.injector.pasted.lock().unwrap().clone()
+}
+
+/// Dictates "Katelyn" into the field, and corrects it there with the cursor behind the word.
+fn dictate_and_correct(rig: &Rig) {
+    let field = &rig.front_app.field;
+    field.holds(&format!("{KATELYN}|"));
+    dictate_again(rig, pasted(rig).len() + 1);
+    field.wait_for_reads(1);
+    field.holds("Please ask Kaitlyn a|bout the keys.");
+}
+
+#[test]
+fn a_name_corrected_in_the_field_is_told_and_written_that_way_from_then_on() {
+    let rig = Rig::logged("learn-name", KATELYN);
+    dictate_and_correct(&rig);
+
+    let word = wait_learned(&rig, 1);
+    assert_eq!(
+        (word.term.as_str(), word.heard.as_str(), word.created),
+        ("Kaitlyn", "Katelyn", true)
+    );
+    let entries = rig.engine.list_vocab().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].id, word.entry_id);
+    assert_eq!(entries[0].source, VocabSource::Learned);
+
+    rig.front_app.field.leave();
+    dictate_again(&rig, 2);
+    assert_eq!(pasted(&rig), [KATELYN, KAITLYN]);
+    // The dictation in History is what Onset wrote, and the log knows no words.
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history.last().unwrap().final_text, KATELYN);
+    rig.engine.shutdown().unwrap();
+    let log = rig.log();
+    assert!(
+        !log.contains("Kait") && !log.contains("Kate") && !log.contains("keys"),
+        "{log}"
+    );
+}
+
+#[test]
+fn undo_takes_out_what_was_learned_and_the_same_correction_counts_once_more_at_most() {
+    let rig = Rig::new("learn-undo", KATELYN);
+    let mine = rig
+        .engine
+        .create_vocab(VocabEntry {
+            id: VocabId::new("mine"),
+            term: "NoteSector".to_owned(),
+            heard_as: vec!["note secret".to_owned()],
+            source: VocabSource::Manual,
+            enabled: true,
+            hits: 0,
+            in_names: Vec::new(),
+        })
+        .unwrap();
+    for n in 1..=2 {
+        dictate_and_correct(&rig);
+        let word = wait_learned(&rig, n);
+        assert!(rig.engine.undo_learned(&word).unwrap());
+        assert!(!rig.engine.undo_learned(&word).unwrap(), "undone twice");
+        let left = rig.engine.list_vocab().unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(
+            (&left[0].term, &left[0].heard_as),
+            (&mine.term, &mine.heard_as)
+        );
+    }
+    dictate_and_correct(&rig);
+    rig.front_app.field.wait_for_reads(2);
+    dictate_again(&rig, 4);
+    assert_eq!(learned(&rig).len(), 2, "learned after it was undone twice");
+    assert_eq!(pasted(&rig), [KATELYN; 4]);
+}
+
+/// The privacy promise: nothing asks for the field at all.
+#[test]
+fn a_field_is_not_looked_at_when_the_user_or_the_field_says_so() {
+    type Change = fn(&Rig);
+    let cases: [(&str, Change, bool); 5] = [
+        (
+            "setting off",
+            |rig| with_settings(rig, |s| s.learn_from_edits = false),
+            true,
+        ),
+        (
+            "history off",
+            |rig| with_settings(rig, |s| s.history.enabled = false),
+            true,
+        ),
+        (
+            "copied only",
+            |rig| with_settings(rig, |s| s.paste.paste_at_cursor = false),
+            false,
+        ),
+        (
+            "app changed",
+            |rig| rig.injector.app_changed.store(true, Ordering::SeqCst),
+            false,
+        ),
+        (
+            "password field",
+            |rig| rig.front_app.set_secure(true),
+            false,
+        ),
+    ];
+    for (name, change, pastes) in cases {
+        let rig = Rig::new("learn-private", KATELYN);
+        change(&rig);
+        rig.front_app.field.holds(&format!("{KATELYN}|"));
+        rig.audio.push_chunk(speech_samples(3_200));
+        rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+        assert!(wait_count(&rig, 1, is_level));
+        rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+        assert!(
+            wait_count(&rig, 1, |e| matches!(
+                e,
+                ObservedEvent::Finished(_) | ObservedEvent::Saved(_)
+            )),
+            "{name}"
+        );
+        assert_eq!(pasted(&rig).len(), usize::from(pastes), "{name}");
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(
+            rig.front_app.field.asked.load(Ordering::SeqCst),
+            0,
+            "{name}"
+        );
+    }
+}
+
+/// The words began in a password field and went into an ordinary one.
+#[test]
+fn a_dictation_that_met_a_password_field_teaches_nothing() {
+    let rig = Rig::new("learn-sensitive", KATELYN);
+    rig.front_app.set_secure(true);
+    rig.front_app.field.holds(&format!("{KATELYN}|"));
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    assert!(
+        rig.front_app
+            .wait_for_a_secure_lookup(Duration::from_secs(3))
+    );
+    rig.front_app.wait_for_the_lookups_at_key_down();
+    rig.front_app.set_secure(false);
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+    assert_eq!(pasted(&rig), [KATELYN]);
+    assert!(rig.engine.history().unwrap()[0].sensitive);
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(rig.front_app.field.asked.load(Ordering::SeqCst), 0);
+}
+
+fn with_settings(rig: &Rig, change: impl Fn(&mut inflect_core::Settings)) {
+    let mut settings = rig.engine.settings();
+    change(&mut settings);
+    rig.engine.update_settings(settings).unwrap();
+}
+
+#[test]
+fn turning_the_setting_off_stops_the_look_under_way() {
+    let rig = Rig::new("learn-turned-off", KATELYN);
+    let field = rig.front_app.field.clone();
+    field.holds(&format!("{KATELYN}|"));
+    dictate_again(&rig, 1);
+    field.wait_for_reads(1);
+    with_settings(&rig, |s| s.learn_from_edits = false);
+    std::thread::sleep(Duration::from_millis(300));
+    let reads = field.reads.load(Ordering::SeqCst);
+    field.holds("Please ask Kaitlyn a|bout the keys.");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(field.reads.load(Ordering::SeqCst), reads);
+    assert!(learned(&rig).is_empty() && rig.engine.list_vocab().unwrap().is_empty());
+}
+
+/// Somebody corrects the name and dictates on at once, with the cursor still in the word.
+#[test]
+fn a_correction_right_before_the_next_dictation_counts_in_it_and_is_told_after_it() {
+    let rig = Rig::new("learn-next", KATELYN);
+    let field = &rig.front_app.field;
+    field.holds(&format!("{KATELYN}|"));
+    dictate_again(&rig, 1);
+    field.wait_for_reads(1);
+    field.holds("Please ask Kaitlyn| about the keys.");
+    field.wait_for_reads(1);
+    assert!(learned(&rig).is_empty(), "the word may not be finished");
+
+    let levels = count(&rig, is_level);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, levels + 1, is_level));
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(learned(&rig).is_empty(), "told while a dictation runs");
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+
+    assert_eq!(wait_learned(&rig, 1).term, "Kaitlyn");
+    assert_eq!(pasted(&rig), [KATELYN, KAITLYN]);
+    let events = rig.observer.events.lock().unwrap();
+    let place = |pred: &dyn Fn(&ObservedEvent) -> bool| events.iter().rposition(pred).unwrap();
+    assert!(
+        place(&|e| matches!(e, ObservedEvent::Learned(_)))
+            > place(&|e| matches!(e, ObservedEvent::Finished(_)))
+    );
+}
+
+/// An app that never answers holds up only the thread that asked it.
+#[test]
+fn an_app_that_hangs_does_not_hold_up_the_next_dictation() {
+    let rig = Rig::new("learn-hang", KATELYN);
+    let field = rig.front_app.field.clone();
+    let start = |n: usize| {
+        let levels = count(&rig, is_level);
+        let microphone = rig.audio.start_count.load(Ordering::SeqCst);
+        rig.audio.push_chunk(speech_samples(3_200));
+        let pressed = Instant::now();
+        rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+        while rig.audio.start_count.load(Ordering::SeqCst) == microphone {
+            assert!(pressed.elapsed() < Duration::from_secs(3), "no microphone");
+            std::thread::yield_now();
+        }
+        let took = pressed.elapsed();
+        assert!(wait_count(&rig, levels + 1, is_level));
+        rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+        assert!(wait_count(&rig, n, |e| matches!(
+            e,
+            ObservedEvent::Finished(_)
+        )));
+        took
+    };
+    let median = |mut all: Vec<Duration>| {
+        all.sort();
+        all[all.len() / 2]
+    };
+    let rounds = 9;
+    let without = median((1..=rounds).map(start).collect());
+
+    let gate = Gate::closed();
+    *field.hang.lock().unwrap() = Some(gate.clone());
+    field.holds(&format!("{KATELYN}|"));
+    start(rounds + 1);
+    let hanging = median((rounds + 2..=2 * rounds + 1).map(start).collect());
+    assert!(
+        field.reads.load(Ordering::SeqCst) >= rounds,
+        "the field was not asked"
+    );
+    println!(
+        "key down to microphone: {without:?} without a field, {hanging:?} with one that hangs"
+    );
+    assert!(hanging < without + Duration::from_millis(30));
+
+    rig.engine.shutdown().unwrap();
+    gate.open();
+}
+
+#[test]
+fn an_edit_in_vocabulary_keeps_what_is_known_about_an_ordinary_word() {
+    let said = "I had coffee with Mark in the garden.";
+    let rig = Rig::new("learn-ordinary", said);
+    let field = &rig.front_app.field;
+    field.holds(&format!("{said}|"));
+    dictate_again(&rig, 1);
+    field.wait_for_reads(1);
+    field.holds("I had coffee with Marc i|n the garden.");
+    wait_learned(&rig, 1);
+
+    // The apps know nothing of it, and send the entry back without.
+    let mut entry = rig.engine.list_vocab().unwrap().remove(0);
+    entry.in_names.clear();
+    entry.heard_as.push("Marque".to_owned());
+    rig.engine.update_vocab(entry).unwrap();
+
+    field.leave();
+    *rig.stt.transcript_text.lock().unwrap() = "Please mark the date.".to_owned();
+    dictate_again(&rig, 2);
+    *rig.stt.transcript_text.lock().unwrap() = "I had coffee with Mark again.".to_owned();
+    dictate_again(&rig, 3);
+    assert_eq!(
+        pasted(&rig)[1..],
+        ["Please mark the date.", "I had coffee with Marc again."]
+    );
 }

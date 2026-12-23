@@ -26,6 +26,8 @@ enum PillState: Equatable {
         }
     }
     case inserted(Destination, style: Style? = nil)
+    /// A name the user corrected in the pasted text.
+    case learned(LearnedWord)
     case saved(NotPastedReason)
     case permission(PermissionKind), noModel, error(String)
 
@@ -40,6 +42,7 @@ enum PillState: Equatable {
         case let .listening(trigger, mode): (trigger == .handsFree ? "Listening hands-free, " : "Listening, ") + mode
         case .working(let stage): stage
         case .inserted(let destination, let style): destination.title(style: style)
+        case .learned(let word): learnedWord(term: word.term)
         case .saved(.deliveryFailed): "Not pasted · Saved in History"
         case .saved(.secureField): "Password field · Saved in History"
         case .permission(let kind): "\(kind.rawValue) is off"
@@ -72,7 +75,10 @@ final class RecordingPill {
     private enum Delivery { case pending, delivering, fallback }
     private var delivery = Delivery.pending
     private(set) var state: PillState?
+    /// Learned words the bar has not told yet, because it was showing something else.
+    private var learned: [LearnedWord] = []
     var onCompletionChange: (() -> Void)?
+    var onUndo: (() -> Void)?
 
     init(engine: any EngineClient, chooseModel: @escaping () -> Void) {
         self.engine = engine
@@ -175,6 +181,9 @@ final class RecordingPill {
             guard case .notPasted(let reason) = entry.status, delivery == .fallback else { return }
             delivery = .pending
             trouble(.saved(reason))
+        case .wordLearned(let word):
+            learned.append(word)
+            tellLearned()
         case .error(let message):
             if delivery == .delivering { delivery = .fallback }
             trouble(.error(message))
@@ -183,6 +192,12 @@ final class RecordingPill {
     }
 
     private func trouble(_ value: PillState) { show(value, for: .milliseconds(DesignTokens.DurationMs.notice)) }
+
+    /// One learned word at a time, and never in the place of a dictation or a message.
+    private func tellLearned() {
+        guard state == nil, !learned.isEmpty else { return }
+        show(.learned(learned.removeFirst()), for: .milliseconds(DesignTokens.DurationMs.notice))
+    }
 
     private func show(_ value: PillState, for duration: Duration? = nil) {
         pending?.cancel()
@@ -222,6 +237,7 @@ final class RecordingPill {
             panel.hide()
             // A popup change during the fade missed the hidden panel's pre-sizing.
             if menuFrame != self.menuFrame { panel.menuFrame = self.menuFrame }
+            tellLearned()
         }
         if wasComplete { onCompletionChange?() }
     }
@@ -230,6 +246,10 @@ final class RecordingPill {
         do {
             switch action {
             case .dismiss: hide()
+            case .undo:
+                if case .learned(let word) = state { try engine.undoLearned(word) }
+                hide()
+                onUndo?()
             case .stop: try engine.endDictation()
             case .cancel: try engine.cancelDictation()
             case .settings(let kind):

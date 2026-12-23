@@ -48,7 +48,6 @@ pub fn config_get(settings: &Settings, key: Option<&str>) -> Result<String> {
     // CLI-only internal settings listed in `NON_USER_FACING_SETTINGS`.
     let value = match key {
         "llm_timeout_ms" => settings.llm_timeout_ms.to_string(),
-        "learn_from_corrections" => settings.learn_from_corrections.to_string(),
         "warm.preroll_ms" => settings.warm.preroll_ms.to_string(),
         "history.max_entries" => opt_u32(settings.history.max_entries),
         _ => {
@@ -69,9 +68,6 @@ pub fn config_set(settings: &mut Settings, key: &str, value: &str) -> Result<Str
     match key {
         "llm_timeout_ms" => {
             settings.llm_timeout_ms = parse_u32(key, value)?;
-        }
-        "learn_from_corrections" => {
-            settings.learn_from_corrections = parse_bool(key, value)?;
         }
         "warm.preroll_ms" => {
             settings.warm.preroll_ms = parse_u32(key, value)?;
