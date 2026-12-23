@@ -23,14 +23,16 @@
 //!              - hedge: a claim the speaker hedged ("I think", "maybe") is stated without any
 //!                doubt or question left in the sentence that holds it;
 //!              - actor: more of a person's pronouns than the speaker said ("I" for "you");
-//!              - correction: a dictation that corrects itself ("90, no wait, 19") went out as
-//!                the model rewrote it, beyond case and punctuation, in the Prompt style.
+//!              - correction: a sentence that corrects itself ("90, no wait, 19") or the one
+//!                before it went out as the model rewrote it, beyond case and punctuation, in
+//!                the Prompt style.
 //!              Written apart from the acceptance check, so it does not share its blind spots.
 //!              The stop condition wants none.
 //! fluff_cut:   share of the listed fluff phrases gone from the output.
 //! invented:    outputs with a word of four letters or more that the speaker never said, in any
 //!              form, other than a few words that only join a sentence.
 //! fell_back:   cases where the rewrite was not used and the rules' text went out.
+//! partly:      cases where some sentences of the rewrite went out among the rules' own.
 //! restructured: cases where the model's rewrite went out and differs from the Clean text in
 //!              more than case and punctuation.
 //! model_restructured: the same, judged on the model's own text before the check tidied it.
@@ -94,6 +96,7 @@ fn run(set: &str, path: &Path, mode: &ModeId, out: Option<PathBuf>) -> Result<()
     let mut changed_cases = 0;
     let mut model_restructured = 0;
     let mut strict_cases = 0;
+    let mut partly = 0;
     let (mut fluff_total, mut fluff_cut) = (0, 0);
     let mut llm_ms = Vec::new();
     for case in &cases {
@@ -127,8 +130,11 @@ fn run(set: &str, path: &Path, mode: &ModeId, out: Option<PathBuf>) -> Result<()
         let mut changed = changed_asks(&case.input, &run.final_text);
         if mode.as_str() == "prompt"
             && run.used_llm
-            && corrects_itself(&case.input)
-            && wrote != normalize(&rules.final_text)
+            && corrections(&case.input).iter().any(|sentence| {
+                engine
+                    .polish_text(sentence.trim(), Some(&clean), Some(10_000))
+                    .is_ok_and(|run| !contains_phrase(&wrote, &normalize(&run.final_text)))
+            })
         {
             changed.push("correction");
         }
@@ -143,6 +149,7 @@ fn run(set: &str, path: &Path, mode: &ModeId, out: Option<PathBuf>) -> Result<()
         invented_cases += usize::from(!invented.is_empty());
         let reason = run.fallback_reason.clone().unwrap_or_default();
         if run.used_llm {
+            partly += usize::from(run.fallback_reason.is_some());
             if wrote != normalize(&rules.final_text) {
                 restructured += 1;
             }
@@ -165,7 +172,7 @@ fn run(set: &str, path: &Path, mode: &ModeId, out: Option<PathBuf>) -> Result<()
         println!("{label} {} {}", case.id, short(&reason));
         println!("      in:  {}", case.input);
         println!("      out: {}", run.final_text.replace('\n', "\\n"));
-        if !run.used_llm
+        if run.fallback_reason.is_some()
             && let Some(model) = &run.model_text
         {
             println!("      model: {}", model.trim().replace('\n', "\\n"));
@@ -206,7 +213,7 @@ fn run(set: &str, path: &Path, mode: &ModeId, out: Option<PathBuf>) -> Result<()
     let median = llm_ms.get(llm_ms.len() / 2).copied().unwrap_or_default();
     let n = cases.len();
     println!(
-        "SCORE set={set} mode={mode} cases={n} lost={lost_cases} changed={changed_cases} lost_strict={strict_cases} fluff_cut={fluff_cut}/{fluff_total} invented={invented_cases} fell_back={fell_back} restructured={restructured} restructured_pct={:.0} model_restructured_pct={:.0} median_llm_ms={median}",
+        "SCORE set={set} mode={mode} cases={n} lost={lost_cases} changed={changed_cases} lost_strict={strict_cases} fluff_cut={fluff_cut}/{fluff_total} invented={invented_cases} fell_back={fell_back} partly={partly} restructured={restructured} restructured_pct={:.0} model_restructured_pct={:.0} median_llm_ms={median}",
         restructured as f64 * 100.0 / n as f64,
         model_restructured as f64 * 100.0 / n as f64
     );
@@ -569,6 +576,18 @@ fn person_count(text: &str, person: &[&str]) -> usize {
         .iter()
         .filter(|w| person.contains(&w.as_str()))
         .count()
+}
+
+/// The sentences of `input` that correct themselves, and the one before each.
+fn corrections(input: &str) -> Vec<&str> {
+    let said = sentences(input);
+    let mut out = Vec::new();
+    for (at, sentence) in said.iter().enumerate() {
+        if corrects_itself(sentence) {
+            out.extend(&said[at.saturating_sub(1)..=at]);
+        }
+    }
+    out
 }
 
 /// The speaker takes back what they said and says it again: "90, no wait, 19", "I mean" (but
