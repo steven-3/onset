@@ -75,8 +75,12 @@ final class OutsideRoutes {
     func cameToFront() {
         Task {
             await listener.rescue?.value
-            guard screen == nil, !listener.isActive, !listener.rescued.isEmpty else { return }
-            screen = .rescued(listener.rescued.map(\.result.text).joined(separator: "\n\n"))
+            guard !listener.isActive else { return }
+            if screen == nil, !listener.rescued.isEmpty {
+                screen = .rescued(listener.rescued.map(\.result.text).joined(separator: "\n\n"))
+            }
+            // The first words of the next dictation show sooner.
+            await AppleRecognizer.prepare(language: preferences.language)
         }
     }
 
