@@ -11,7 +11,7 @@ import Testing
         var now = 0.0
 
         init(_ layer: KeyLayer = .letters) {
-            touches = KeyTouches(layer, in: .init(size: CGSize(width: 402, height: KeyLayout.height(for: layer, isLandscape: false))))
+            touches = KeyTouches(layer, in: .init(size: CGSize(width: 402, height: KeyRows(layer, isLandscape: false).touchHeight + 60)))
             touches.onEvent = { [weak self] in self?.events.append($0) }
             touches.onPress = { [weak self] in self?.clicks += 1 }
             touches.onKeyboardList = { [weak self] in self?.lists += 1 }
@@ -182,27 +182,57 @@ import Testing
         #expect(press(wellInR) == "r", "the middle of a key always types that key")
     }
 
-    @Test func holdingShowsAccentsAndSlidingChooses() {
+    @Test func holdingShowsAccentsAndSlidingChooses() throws {
         let hands = Hands()
         hands.down(letter("e"))
         hands.wait(0.5)
-        let options = hands.touches.look.options
-        #expect(options?.items.first == "e" && options?.items.contains("é") == true)
+        let options = try #require(hands.touches.look.options)
+        #expect(options.items.joined() == "ëéeèêěẽēėę" && options.items[options.chosen] == "e")
         #expect(hands.events.isEmpty)
-        let e = hands.middle(letter("e"))
-        hands.move(to: CGPoint(x: e.x + (options?.cellWidth ?? 0), y: e.y - 30))
-        hands.up(CGPoint(x: e.x + 30, y: e.y - 30))
-        #expect(hands.typed == "é")
+        let è = options.cell(3)
+        hands.move(to: CGPoint(x: è.midX, y: hands.middle(letter("e")).y - 30))
+        hands.up(CGPoint(x: è.midX, y: è.midY))
+        #expect(hands.typed == "è")
         #expect(hands.touches.look.options == nil)
     }
 
-    @Test func accentsOnTheRightOpenToTheLeftAndStayOnScreen() {
+    /// Where Apple’s rows stand: left edge and width, in points.
+    @Test(arguments: [("r", CGFloat(113), CGFloat(95)), ("s", 53.67, 245), ("g", 172.33, 132.33), ("l", 217.67, 170), ("o", 0, 402),
+                      ("i", 7, 395), ("e", 7, 395)])
+    func theAccentsStandWhereApplesDo(_ text: String, x: CGFloat, width: CGFloat) throws {
         let hands = Hands()
-        hands.down(letter("o"))
+        hands.down(letter(text))
         hands.wait(0.5)
-        let options = hands.touches.look.options!
-        #expect(options.items.last == "o" && options.items[options.chosen] == "o")
-        #expect(options.frame.minX >= 0 && options.frame.maxX <= 402)
+        let options = try #require(hands.touches.look.options), key = hands.touches.layout.keys[hands.touches.layout.index(of: letter(text))!]
+        #expect(abs(options.frame.minX - x) < 0.34 && abs(options.frame.width - width) < 0.4, "\(options.frame)")
+        #expect(options.frame.maxY == key.frame.minY - 3)
+        #expect(options.items[options.chosen] == text)
+    }
+
+    @Test func aHasTwoRowsAndTheFingerGoesUpToTheSecond() throws {
+        let hands = Hands()
+        hands.down(letter("a"))
+        hands.wait(0.5)
+        let options = try #require(hands.touches.look.options)
+        #expect(options.items.joined() == "aàáâäǎæãåāăą" && options.columns == 6)
+        #expect(options.cell(6).maxY < options.cell(0).minY && options.frame.minY >= 0)
+        let å = options.cell(8)
+        hands.up(CGPoint(x: å.midX, y: å.midY))
+        #expect(hands.events.isEmpty == false && hands.typed == "a", "a lift without a move keeps the choice")
+        hands.down(letter("a")); hands.wait(0.5)
+        hands.move(to: CGPoint(x: å.midX, y: å.midY)); hands.up(CGPoint(x: å.midX, y: å.midY))
+        #expect(hands.typed == "aå")
+    }
+
+    @Test func capitalsHaveAccentsToo() throws {
+        let hands = Hands()
+        hands.touches.isCapsLocked = true
+        hands.down(letter("i")); hands.wait(0.5)
+        // No second I from ı.
+        #expect(try #require(hands.touches.look.options).items.joined() == "ĮĪĨÏÍÌIÎǏ")
+        hands.up(letter("i"))
+        hands.down(letter("s")); hands.wait(0.5)
+        #expect(try #require(hands.touches.look.options).items.joined() == "SŞȘŚŠ")
     }
 
     @Test func deleteStartsAtOnceThenRepeatsThenTakesWords() {

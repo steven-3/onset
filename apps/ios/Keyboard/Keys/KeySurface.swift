@@ -16,8 +16,7 @@ final class KeySurface: UIView {
     }
     var isShifted: Bool { touches.isShifted }
     var isCapsLocked: Bool { touches.isCapsLocked }
-    /// "search", "send". The return symbol when nil.
-    var returnKeyLabel: String? { didSet { if returnKeyLabel != oldValue { refresh() } } }
+    var returnKey = ReturnKey() { didSet { if returnKey != oldValue { refresh() } } }
     var showsGlobe = false { didSet { if showsGlobe != oldValue { setNeedsLayout() } } }
     /// Off in the setting "Swipe to type", and always while VoiceOver runs.
     var allowsSwiping = true { didSet { updateSwiping() } }
@@ -41,6 +40,10 @@ final class KeySurface: UIView {
     private var timer: Timer?
     private var timerRings: TimeInterval = 0
     private var drawn = KeyLook()
+    private var drawnLayout: KeyLayout?
+    /// The key of a popover whose finger is gone. It is still on show for a moment.
+    private var leaving: Int?
+    private var farewell: Timer?
 
     convenience init() { self.init(frame: .zero) }
 
@@ -87,7 +90,8 @@ final class KeySurface: UIView {
         super.layoutSubviews()
         touches.place = KeyLayout.Place(
             size: bounds.size, sideInset: max(safeAreaInsets.left, safeAreaInsets.right),
-            isLandscape: traitCollection.verticalSizeClass == .compact, showsGlobe: showsGlobe)
+            isLandscape: traitCollection.verticalSizeClass == .compact, isPad: traitCollection.userInterfaceIdiom == .pad,
+            showsGlobe: showsGlobe, scale: max(1, traitCollection.displayScale))
         trail.frame = bounds
         refresh()
     }
@@ -102,10 +106,16 @@ final class KeySurface: UIView {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let faces = layout.keys.map {
-            KeyFace($0, isShifted: isShifted, isCapsLocked: isCapsLocked, returnLabel: returnKeyLabel,
+            KeyFace($0, layer: layout.layer, isShifted: isShifted, isCapsLocked: isCapsLocked, returnKey: returnKey,
                     isLandscape: touches.place.isLandscape)
         }
-        plates.show(layout, faces: faces, pressed: touches.look.pressed, style: style)
+        if layout != drawnLayout {
+            // Other keys, or the same ones somewhere else.
+            dropPopover()
+            drawn.popover = nil
+            drawnLayout = layout
+        }
+        plates.show(layout, faces: faces, pressed: pressed, style: style)
         trail.color = Tokens.Colors.muted.uiColor.resolvedColor(with: traitCollection)
         let globeKey = layout.index(of: .globe).map { layout.keys[$0] }
         globe.isHidden = globeKey == nil
@@ -121,18 +131,49 @@ final class KeySurface: UIView {
         guard again || look != drawn else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        plates.setPressed(look.pressed)
         if let options = look.options {
+            dropPopover()
             popover.show(options, style: style)
-        } else if let key = look.popover, layout.keys.indices.contains(key), traitCollection.userInterfaceIdiom != .pad {
-            let face = KeyFace(layout.keys[key], isShifted: isShifted, isCapsLocked: isCapsLocked)
-            popover.show(face, over: layout.keys[key].frame, in: bounds.width, style: style)
-        } else {
-            popover.hide()
+        } else if let key = look.popover, layout.keys.indices.contains(key), style.hasPopovers {
+            dropPopover()
+            let face = KeyFace(layout.keys[key], layer: layout.layer, isShifted: isShifted, isCapsLocked: isCapsLocked,
+                               isLandscape: touches.place.isLandscape)
+            popover.show(face, over: layout.keys[key], in: layout, style: style)
+        } else if let key = drawn.popover, style.hasPopovers, !look.isSwiping {
+            leavePopover(key)
+        } else if leaving == nil || look.isSwiping {
+            dropPopover()
         }
+        plates.setPressed(pressed)
         CATransaction.commit()
         if look.isMovingCursor != drawn.isMovingCursor { plates.setFaded(look.isMovingCursor) }
         drawn = look
+    }
+
+    private var pressed: Set<Int> { touches.look.pressed.union(leaving.map { [$0] } ?? []) }
+
+    /// A fast finger is gone after 30 ms, and nobody would have seen its letter.
+    private func leavePopover(_ key: Int) {
+        leaving = key
+        farewell?.invalidate()
+        let timer = Timer(timeInterval: KeyTiming.popoverStays, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                self.dropPopover()
+                self.plates.setPressed(self.pressed)
+                CATransaction.commit()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        farewell = timer
+    }
+
+    private func dropPopover() {
+        farewell?.invalidate()
+        (farewell, leaving) = (nil, nil)
+        popover.hide()
     }
 
     // MARK: Touches

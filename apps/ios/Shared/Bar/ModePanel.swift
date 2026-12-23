@@ -78,7 +78,7 @@ private struct ModeCell: View {
             }
             .padding(.horizontal, Tokens.Space.small).padding(.vertical, example == nil ? 0 : isLow ? Tokens.Space.unit : Tokens.Space.small)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: example == nil ? .center : .topLeading)
-            .background(isChosen ? Palette.keyPressed : Palette.key, in: .rect(cornerRadius: Tokens.Size.keyRadius))
+            .background(isChosen ? Palette.tileChosen : Palette.tile, in: .rect(cornerRadius: Tokens.Size.keyRadius))
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
@@ -119,7 +119,7 @@ private struct FullAccessStep: View {
         HStack(spacing: Tokens.Space.gap) {
             Text("\(index + 1)").font(.system(size: Tokens.Size.barSmallText, weight: .medium)).monospacedDigit()
                 .frame(width: Tokens.Space.section, height: Tokens.Space.section)
-                .background(Palette.key, in: .circle)
+                .background(Palette.tile, in: .circle)
             Text(BarCopy.fullAccessSteps[index]).font(.system(size: Tokens.Size.barTextFull))
                 .lineLimit(1).minimumScaleFactor(0.7)
         }

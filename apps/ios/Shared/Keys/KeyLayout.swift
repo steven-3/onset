@@ -16,6 +16,37 @@ enum KeyKind: Hashable, Sendable {
     }
 }
 
+/// How high the rows are and how far each one listens, from the bottom of our view up. The keys
+/// and the bar above them both go by it. The numbers are Apple’s, measured in the iOS 27.2 simulator.
+struct KeyRows: Equatable, Sendable {
+    let count: Int
+    let height: CGFloat
+    let gap: CGFloat
+    /// iOS ends our view 4 above the bottom of Apple’s last row, so ours is that much lower.
+    let last: CGFloat
+    let below: CGFloat
+    /// Thumbs land low, so a row listens from this far above it to this far above the next one.
+    let reach: CGFloat
+    let firstReach: CGFloat
+
+    init(_ layer: KeyLayer, isLandscape: Bool, isPad: Bool = false) {
+        count = layer != .compact ? 4 : isLandscape ? 1 : 2
+        height = isLandscape ? 32 : Tokens.Size.keyHeight
+        gap = isLandscape ? 8 : Tokens.Size.rowGap
+        last = isLandscape || isPad ? height : 39
+        below = isLandscape ? 2 : isPad ? 4 : 0
+        reach = isPad ? gap / 2 : 2
+        firstReach = isPad ? gap / 2 : isLandscape && layer == .compact ? 3 : 8
+    }
+
+    /// From one row to the next.
+    var pitch: CGFloat { height + gap }
+    /// From the top of the first row to the bottom of the view.
+    var fullHeight: CGFloat { CGFloat(count - 1) * pitch + last + below }
+    /// The same from where a finger is on a key and no longer on the bar.
+    var touchHeight: CGFloat { fullHeight + firstReach }
+}
+
 /// Where every key stands, for any width. Pure geometry, from section 3 of DESIGN.md.
 ///
 /// Positions are in the keyboard’s own view. Rows are measured from its bottom, so the keys stay
@@ -23,7 +54,7 @@ enum KeyKind: Hashable, Sendable {
 struct KeyLayout: Equatable, Sendable {
     struct Key: Equatable, Sendable {
         var kind: KeyKind
-        /// What is drawn.
+        /// What is drawn, on whole pixels.
         var frame: CGRect
         /// What answers to a finger. These cover the view below the bar without gaps or overlaps.
         var touchArea: CGRect
@@ -34,51 +65,52 @@ struct KeyLayout: Equatable, Sendable {
         /// The safe area at each side, for a phone lying down.
         var sideInset: CGFloat = 0
         var isLandscape = false
+        var isPad = false
         var showsGlobe = false
+        /// Pixels in a point.
+        var scale: CGFloat = 3
     }
 
     let layer: KeyLayer
+    let place: Place
     let keys: [Key]
     let letterWidth: CGFloat
     /// From the middle of one letter to the next, and of one row to the next.
     let pitch: CGSize
     /// Everything above this belongs to the bar.
     let top: CGFloat
-
-    /// The height of the whole view with a resting bar.
-    static func height(for layer: KeyLayer, isLandscape: Bool) -> CGFloat {
-        switch (layer, isLandscape) {
-        case (.compact, false): Tokens.Size.compactHeight
-        case (_, false): Tokens.Size.fullHeight
-        case (.compact, true): 82
-        case (_, true): 181
-        }
-    }
+    /// The middle of the top left letter.
+    private let letterOrigin: CGPoint
+    /// How far below its middle a row is listening.
+    private let lowerTouch: CGFloat
 
     init(_ layer: KeyLayer, in place: Place) {
-        let metrics = Metrics(place, layer: layer)
+        let metrics = Metrics(place)
+        let high = KeyRows(layer, isLandscape: place.isLandscape, isPad: place.isPad)
         self.layer = layer
+        self.place = place
         letterWidth = metrics.letter
-        pitch = CGSize(width: metrics.letter + metrics.gap, height: metrics.rowHeight + metrics.rowGap)
+        pitch = CGSize(width: metrics.pitch, height: high.pitch)
+        let firstRow = place.size.height - high.fullHeight
+        top = firstRow - high.firstReach
+        letterOrigin = CGPoint(x: metrics.margin + metrics.letter / 2, y: firstRow + high.height / 2)
+        lowerTouch = high.gap / 2 - high.reach
 
+        func snap(_ value: CGFloat) -> CGFloat { (value * place.scale).rounded() / place.scale }
         let rows = Self.rows(layer, metrics: metrics, showsGlobe: place.showsGlobe)
-        let bottom = place.size.height - metrics.below
-        let firstRow = bottom - CGFloat(rows.count) * pitch.height + metrics.rowGap
-        // The bar stands as far above the keys as the rows are apart: halfway is its touch area too.
-        let barGap: CGFloat = place.isLandscape ? (layer == .compact ? 6 : 4) : metrics.rowGap
-        top = firstRow - barGap / 2
-
         var keys: [Key] = []
         for (index, row) in rows.enumerated() {
-            let y = firstRow + CGFloat(index) * pitch.height
-            let areaTop = index == 0 ? top : y - metrics.rowGap / 2
-            let areaBottom = index == rows.count - 1 ? place.size.height : y + metrics.rowHeight + metrics.rowGap / 2
+            let isLast = index == rows.count - 1
+            let y = firstRow + CGFloat(index) * high.pitch
+            let areaTop = index == 0 ? top : y - high.reach
+            let areaBottom = isLast ? place.size.height : y + high.pitch - high.reach
             for (column, item) in row.enumerated() {
                 let left = column == 0 ? 0 : (row[column - 1].end + item.x) / 2
                 let right = column == row.count - 1 ? place.size.width : (item.end + row[column + 1].x) / 2
+                let x = snap(item.x)
                 keys.append(Key(
                     kind: item.kind,
-                    frame: CGRect(x: item.x, y: y, width: item.width, height: metrics.rowHeight),
+                    frame: CGRect(x: x, y: y, width: snap(item.end) - x, height: isLast ? high.last : high.height),
                     touchArea: CGRect(x: left, y: areaTop, width: right - left, height: areaBottom - areaTop)))
             }
         }
@@ -97,17 +129,29 @@ struct KeyLayout: Equatable, Sendable {
 
     /// A point of the view in keys: see `KeyGrid`. Only for the letters.
     func gridPoint(_ point: CGPoint) -> CGPoint {
-        let origin = letterOrigin
-        return CGPoint(x: (point.x - origin.x) / pitch.width, y: (point.y - origin.y) / pitch.height)
+        CGPoint(x: (point.x - letterOrigin.x) / pitch.width, y: (point.y - letterOrigin.y) / pitch.height)
+    }
+
+    /// The same for a tap, in the middle of a letter where the finger is in the middle of its area.
+    func tapPoint(_ point: CGPoint) -> CGPoint {
+        gridPoint(CGPoint(x: point.x, y: point.y - lowerTouch))
+    }
+
+    /// Between a key and what stands above it.
+    static let popoverGap: CGFloat = 3
+
+    /// The place of the popover of a key, above it and inside our view: iOS cuts off what stands
+    /// outside a keyboard.
+    func popover(over key: Key) -> CGRect {
+        let isWide = key.frame.width > letterWidth + 1, bottom = key.frame.minY - Self.popoverGap
+        let width = (isWide ? key.frame.width : letterWidth) + 24
+        let height = min(place.isLandscape ? 64.33 : 65.67, bottom)
+        return CGRect(x: min(max(0, key.frame.midX - width / 2), place.size.width - width), y: bottom - height,
+                      width: width, height: height)
     }
 
     func viewPoint(_ point: CGPoint) -> CGPoint {
         CGPoint(x: letterOrigin.x + point.x * pitch.width, y: letterOrigin.y + point.y * pitch.height)
-    }
-
-    /// The middle of the top left letter.
-    private var letterOrigin: CGPoint {
-        CGPoint(x: keys[0].frame.minX + letterWidth / 2, y: keys[0].frame.midY)
     }
 }
 
@@ -120,23 +164,33 @@ private extension KeyLayout {
     }
 
     struct Metrics {
-        var margin, gap, rowGap, rowHeight, below, letter, function, returnKey: CGFloat
-        var right: CGFloat
+        var margin, right, gap, letter: CGFloat
+        /// 123 and the key beside it, shift and delete, return.
+        var small, side, returnKey: CGFloat
         var isLandscape: Bool
 
-        init(_ place: Place, layer: KeyLayer) {
+        init(_ place: Place) {
             isLandscape = place.isLandscape
-            // An iPad gets the same keys, centred.
-            let spare = max(0, (place.size.width - 2 * place.sideInset - (isLandscape ? 860 : 620)) / 2)
-            margin = place.sideInset + spare + (isLandscape ? 6 : Tokens.Size.keyMargin)
+            if isLandscape {
+                margin = place.sideInset + Tokens.Size.keyMarginLandscape
+            } else {
+                // An iPad gets the keys of a phone, centred.
+                margin = max(0, (place.size.width - Tokens.Size.keyboardWidth) / 2) + (place.isPad ? 6.8 : Tokens.Size.keyMargin)
+            }
             right = place.size.width - margin
-            gap = isLandscape ? 6 : Tokens.Size.keyGap
-            rowGap = isLandscape ? 8 : Tokens.Size.rowGap
-            rowHeight = isLandscape ? (layer == .compact ? 32 : 27.3) : Tokens.Size.keyHeight
-            below = isLandscape && layer != .compact ? 3 : 4
+            gap = place.isPad ? 6.7 : Tokens.Size.keyGap
             letter = (right - margin - 9 * gap) / 10
-            function = letter * (isLandscape ? 1.3 : 44.8 / 32.8)
-            returnKey = letter * (isLandscape ? 2 : 92 / 32.8)
+            if place.isPad {
+                small = letter * 1.366
+                side = small
+                returnKey = letter * 2.8
+            } else {
+                // Apple gives each key a share of the row, and takes the gap off it.
+                let row = right - margin + gap
+                small = row * (isLandscape ? 0.1 : 0.125) - gap
+                side = row * 0.13 - gap
+                returnKey = row * (isLandscape ? 0.2 : 0.25) - gap
+            }
         }
 
         var pitch: CGFloat { letter + gap }
@@ -152,17 +206,17 @@ private extension KeyLayout {
                     bottom(m, showsGlobe: showsGlobe, leading: [(.resize(.full), m.returnKey)])]
         case .letters:
             return [letters("qwertyuiop", from: 0, m), letters("asdfghjkl", from: 0.5, m),
-                    [Item(kind: .shift, x: m.margin, width: m.function)] + letters("zxcvbnm", from: 1.5, m)
-                        + [Item(kind: .delete, x: m.right - m.function, width: m.function)],
-                    bottom(m, showsGlobe: showsGlobe, leading: [(.layer(.numbers), m.function), (.resize(.compact), m.function)])]
+                    [Item(kind: .shift, x: m.margin, width: m.side)] + letters("zxcvbnm", from: 1.5, m)
+                        + [Item(kind: .delete, x: m.right - m.side, width: m.side)],
+                    bottom(m, showsGlobe: showsGlobe, leading: [(.layer(.numbers), m.small), (.resize(.compact), m.small)])]
         case .numbers:
             return [letters("1234567890", from: 0, m), letters("-/:;()$&@”", from: 0, m),
                     punctuation(m, leading: .layer(.symbols)),
-                    bottom(m, showsGlobe: showsGlobe, leading: [(.layer(.letters), m.function), (.resize(.compact), m.function)])]
+                    bottom(m, showsGlobe: showsGlobe, leading: [(.layer(.letters), m.small), (.resize(.compact), m.small)])]
         case .symbols:
             return [letters("[]{}#%^*+=", from: 0, m), letters("_\\|~<>€£¥•", from: 0, m),
                     punctuation(m, leading: .layer(.numbers)),
-                    bottom(m, showsGlobe: showsGlobe, leading: [(.layer(.letters), m.function), (.resize(.compact), m.function)])]
+                    bottom(m, showsGlobe: showsGlobe, leading: [(.layer(.letters), m.small), (.resize(.compact), m.small)])]
         }
     }
 
@@ -173,16 +227,16 @@ private extension KeyLayout {
     /// Five wide keys where z to m stand, between a function key and delete.
     static func punctuation(_ m: Metrics, leading: KeyKind) -> [Item] {
         let width = (7 * m.pitch - 5 * m.gap) / 5
-        return [Item(kind: leading, x: m.margin, width: m.function)]
+        return [Item(kind: leading, x: m.margin, width: m.side)]
             + ".,?!’".enumerated().map {
                 Item(kind: .character(String($1)), x: m.column(1.5) + CGFloat($0) * (width + m.gap), width: width)
             }
-            + [Item(kind: .delete, x: m.right - m.function, width: m.function)]
+            + [Item(kind: .delete, x: m.right - m.side, width: m.side)]
     }
 
     static func bottom(_ m: Metrics, showsGlobe: Bool, leading: [(KeyKind, CGFloat)]) -> [Item] {
         var x = m.margin
-        var items = (leading + (showsGlobe ? [(.globe, m.function)] : [])).map { kind, width in
+        var items = (leading + (showsGlobe ? [(.globe, m.small)] : [])).map { kind, width in
             defer { x += width + m.gap }
             return Item(kind: kind, x: x, width: width)
         }

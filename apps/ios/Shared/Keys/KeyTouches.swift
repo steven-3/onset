@@ -157,7 +157,7 @@ final class KeyTouches {
                 onEvent?(.swipe(path, isFinal: false))
             }
         case .options:
-            look.options?.choose(at: point.x)
+            look.options?.choose(at: point)
         case .cursor(let x):
             let steps = Int((point.x - x) / KeyTiming.pointsPerCharacter)
             guard steps != 0 else { return }
@@ -225,8 +225,7 @@ final class KeyTouches {
             switch touches[index].role {
             case .character:
                 let key = layout.keys[touches[index].key]
-                guard let options = KeyOptions(for: key, uppercase: isShifted || isCapsLocked,
-                                               in: place.size.width, letterWidth: layout.letterWidth) else { continue }
+                guard let options = KeyOptions(for: key, uppercase: isShifted || isCapsLocked, in: layout) else { continue }
                 touches[index].role = .options
                 look.popover = nil
                 look.options = options
@@ -254,7 +253,7 @@ final class KeyTouches {
     /// A letter may reach a little into its neighbour when it is far likelier to come next.
     private func letterTouch(at point: CGPoint, key: Int) -> LetterTouch? {
         guard layout.layer == .letters, layout.keys[key].kind.letter != nil else { return nil }
-        return LetterTouch(at: layout.gridPoint(point), odds: isCapsLocked ? [] : nextLetters)
+        return LetterTouch(at: layout.tapPoint(point), odds: isCapsLocked ? [] : nextLetters)
     }
 
     private func type(_ key: Int, letter: LetterTouch?) {

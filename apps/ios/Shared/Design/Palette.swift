@@ -75,6 +75,9 @@ enum Palette {
 
     // The keyboard, over what iOS draws behind it.
     static let key = Tokens.Colors.key.color
-    static let keyPressed = Tokens.Colors.keyPressed.color
+    static let tile = Tokens.Colors.tile.color
+    static let tileChosen = Tokens.Colors.tileChosen.color
+    static let suggestion = Tokens.Colors.suggestion.color
+    static let suggestionNext = Tokens.Colors.suggestionNext.color
     static let restControl = Tokens.Colors.restControl.color
 }

@@ -47,7 +47,7 @@ struct TalkControl: View {
         .scaleEffect(isDown ? Tokens.Motion.pressedScale : 1)
         .animation(Moves.press, value: isDown)
         // Up to the edge of the screen and down to halfway to the keys.
-        .padding(.trailing, inset + Tokens.Size.keyMargin)
+        .padding(.trailing, inset + metrics.margin)
         .padding(.leading, isStop ? Tokens.Space.small : 0)
         .frame(maxHeight: .infinity)
         .padding(.vertical, metrics.top)
@@ -61,7 +61,7 @@ struct TalkControl: View {
                 })
         .onChange(of: isDown) { _, isDown in model.handle(isDown ? .talkPressed : .talkReleased) }
         .padding(.vertical, -metrics.top)
-        .padding(.trailing, -Tokens.Size.keyMargin)
+        .padding(.trailing, -metrics.margin)
         .modifier(TalkSpeech(model: model, isStop: isStop))
     }
 }

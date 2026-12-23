@@ -18,3 +18,21 @@ extension FieldRules {
         curlsQuotes = traits.smartQuotesType != .no && !isAddress
     }
 }
+
+extension ReturnKey {
+    init(_ traits: UITextInputTraits, hasText: Bool) {
+        (symbol, name, isMain) = switch traits.returnKeyType ?? .default {
+        case .search, .google, .yahoo: ("magnifyingglass", "Search", true)
+        case .send: ("arrow.up", "Send", true)
+        case .go: ("arrow.right", "Go", true)
+        case .done: ("checkmark", "Done", true)
+        case .join: ("arrow.right", "Join", true)
+        case .route: ("arrow.right", "Route", true)
+        case .emergencyCall: ("phone", "Emergency call", true)
+        case .next: ("chevron.right", "Next", false)
+        case .continue: ("chevron.right", "Continue", false)
+        default: ("return", "Return", false)
+        }
+        isEnabled = hasText || traits.enablesReturnKeyAutomatically != true
+    }
+}

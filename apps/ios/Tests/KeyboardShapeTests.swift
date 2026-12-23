@@ -7,14 +7,19 @@ struct KeyboardShapeTests {
     private func memory() -> KeyboardMemory { KeyboardMemory(UserDefaults(suiteName: "shape-\(UUID().uuidString)")!) }
 
     @Test(arguments: [
-        (KeyboardSize.compact, false, 0, CGFloat(164), CGFloat(192)), (.full, false, 0, 265, 299),
-        (.compact, true, 0, 82, 106), (.full, true, 0, 181, 205), (.compact, false, 3, 176, 216),
+        (KeyboardSize.compact, false, 0, CGFloat(156), CGFloat(184)), (.full, false, 0, 270, 304),
+        (.compact, true, 0, 80, 104), (.full, true, 0, 202, 226), (.compact, false, 3, 168, 208),
     ]) func theKeyboardIsAsTallAsDrawn(
         size: KeyboardSize, isLandscape: Bool, step: Int, height: CGFloat, tall: CGFloat
     ) {
         let metrics = BarMetrics(size: size, isLandscape: isLandscape, textStep: step)
         #expect(metrics.keyboardHeight(isTall: false) == height)
         #expect(metrics.keyboardHeight(isTall: true) == tall)
+    }
+
+    @Test func anIPadKeepsItsHeights() {
+        #expect(BarMetrics(size: .full, isPad: true).keyboardHeight(isTall: false) == 265)
+        #expect(BarMetrics(size: .compact, isPad: true).keyboardHeight(isTall: false) == 164)
     }
 
     @Test func theFirstKeyboardIsCompactAndTheLastSizeComesBack() {

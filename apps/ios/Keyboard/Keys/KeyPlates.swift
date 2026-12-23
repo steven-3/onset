@@ -1,36 +1,41 @@
 import UIKit
 
-/// The resting keys: a plate and a face for each, as plain layers.
+/// The keys: a plate and a face for each, as plain layers.
 final class KeyPlates {
     let layer = CALayer()
 
     private var plates: [CALayer] = []
     private var faces: [CALayer] = []
+    private var wanted: [KeyFace] = []
     private var pressed: Set<Int> = []
     private var style: KeyStyle?
 
-    func show(_ layout: KeyLayout, faces wanted: [KeyFace], pressed: Set<Int>, style: KeyStyle) {
+    func show(_ layout: KeyLayout, faces: [KeyFace], pressed: Set<Int>, style: KeyStyle) {
         self.style = style
         self.pressed = pressed
+        wanted = faces
         while plates.count < layout.keys.count { addKey() }
         for index in plates.indices {
             let isUsed = index < layout.keys.count
             plates[index].isHidden = !isUsed
             guard isUsed else { continue }
-            let frame = layout.keys[index].frame
-            plates[index].frame = frame
-            plates[index].cornerRadius = style.radius
-            plates[index].backgroundColor = pressed.contains(index) ? style.pressed : style.key
-            place(faces[index], style.picture(of: wanted[index]), in: CGRect(origin: .zero, size: frame.size))
+            plates[index].frame = layout.keys[index].frame
+            paint(index, style)
         }
     }
 
     func setPressed(_ now: Set<Int>) {
         guard let style, now != pressed else { return }
-        for index in pressed.symmetricDifference(now) where plates.indices.contains(index) {
-            plates[index].backgroundColor = now.contains(index) ? style.pressed : style.key
-        }
+        let changed = pressed.symmetricDifference(now)
         pressed = now
+        for index in changed where wanted.indices.contains(index) { paint(index, style) }
+    }
+
+    private func paint(_ index: Int, _ style: KeyStyle) {
+        let isPressed = pressed.contains(index), plate = plates[index]
+        let face = isPressed ? wanted[index].pressed : wanted[index]
+        plate.backgroundColor = style.fill(face.plate, isPressed: isPressed)
+        faces[index].show(face, in: plate.bounds, style: style)
     }
 
     /// While space moves the cursor the keys are blank, as on Apple’s keyboard.
@@ -43,6 +48,7 @@ final class KeyPlates {
 
     private func addKey() {
         let plate = CALayer(), face = CALayer()
+        plate.cornerRadius = Tokens.Size.keyRadius
         plate.cornerCurve = .continuous
         plate.addSublayer(face)
         layer.addSublayer(plate)
@@ -51,16 +57,12 @@ final class KeyPlates {
     }
 }
 
-/// Puts a picture in the middle of a rectangle, on whole pixels so it stays sharp.
-func place(_ face: CALayer, _ picture: KeyStyle.Picture?, in area: CGRect) {
-    guard let picture else {
-        face.contents = nil
-        return
+extension CALayer {
+    /// Puts the picture of a face where it belongs in a key.
+    func show(_ face: KeyFace, in key: CGRect, style: KeyStyle) {
+        let picture = style.picture(of: face, in: key.size)
+        contents = picture?.image
+        contentsScale = style.scale
+        if let picture { frame = picture.frame.offsetBy(dx: key.minX, dy: key.minY) }
     }
-    let scale = picture.scale
-    func snap(_ value: CGFloat) -> CGFloat { (value * scale).rounded() / scale }
-    face.contents = picture.image
-    face.contentsScale = scale
-    face.frame = CGRect(x: snap(area.midX - picture.size.width / 2), y: snap(area.midY - picture.size.height / 2),
-                        width: picture.size.width, height: picture.size.height)
 }

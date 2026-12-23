@@ -14,6 +14,8 @@ struct KeyLook: Equatable {
 /// How long and how far a finger goes before it means something else. Seconds and points.
 enum KeyTiming {
     static let swipeStart: CGFloat = 12
+    /// A popover stays this long after its finger, so that a fast tap shows it too.
+    static let popoverStays: TimeInterval = 0.05
     static let optionsAfter: TimeInterval = 0.45
     static let cursorAfter: TimeInterval = 0.3
     static let pointsPerCharacter: CGFloat = 9
