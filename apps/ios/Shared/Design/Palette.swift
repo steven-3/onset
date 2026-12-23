@@ -49,7 +49,7 @@ enum Palette {
     static let danger = Tokens.Colors.danger.color
     static let key = Tokens.Colors.key.color
     static let keyPressed = Tokens.Colors.keyPressed.color
-    static let barControl = Tokens.Colors.barControl.color
+    static let restControl = Tokens.Colors.restControl.color
     static let liveControl = Tokens.Colors.liveControl.color
     static let liveQuiet = Tokens.Colors.liveQuiet.color
     static let cardButton = Tokens.Colors.cardButton.color

@@ -28,3 +28,7 @@
   ```
   and send the plain-text output to the other platform's maintainers.
 - Keep commits isolated from live user state: pass a temporary `INFLECT_HOME` and a unique `INFLECT_PASTEBOARD` when running checks or CLI commands.
+
+## Design
+
+- `design/DESIGN.md` says how every screen looks on all three platforms. Read it before you touch a view. A new colour, size or duration goes into `design/tokens.toml` first, a new part into `design/DESIGN.md`.

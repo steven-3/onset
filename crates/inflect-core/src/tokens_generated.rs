@@ -8,32 +8,46 @@ pub mod colors {
     pub const PROOF_PLATE: ColorPair = ColorPair::new(0xD9DBDF, 0xD9DBDF);
     pub const ICON_PLATE: ColorPair = ColorPair::new(0xE6E6E8, 0xE6E6E8);
     pub const SIGNATURE_PLATE: ColorPair = ColorPair::new(0x242426, 0x242426);
-    pub const CANVAS: ColorPair = ColorPair::new(0xFAF9F6, 0x292826);
-    pub const RAIL: ColorPair = ColorPair::new(0xF1F0EC, 0x232220);
-    pub const PANEL: ColorPair = ColorPair::new(0xF2F1ED, 0x32312F);
-    pub const INSET: ColorPair = ColorPair::new(0xEFEDE9, 0x363532);
-    pub const HOVER: ColorPair = ColorPair::new(0xEAE8E3, 0x3A3936);
-    pub const PRESSED: ColorPair = ColorPair::new(0xDFDDD7, 0x474543);
-    pub const DESKTOP: ColorPair = ColorPair::new(0xE4E2DD, 0x393735);
-    pub const SELECTION: ColorPair = ColorPair::new(0xE5E3DD, 0x41403D);
-    pub const TEXT: ColorPair = ColorPair::new(0x262521, 0xF5F3EF);
-    pub const SECONDARY: ColorPair = ColorPair::new(0x44423E, 0xDFDCD6);
-    pub const MUTED: ColorPair = ColorPair::new(0x5F5B55, 0xBFBAB2);
-    pub const CONTROL_EDGE: ColorPair = ColorPair::new(0x76736C, 0xA6A099);
-    pub const DIVIDER: ColorPair = ColorPair::new(0xE6E4DE, 0x403F3C);
-    pub const FOCUS: ColorPair = ColorPair::new(0x34322D, 0xEEECE6);
-    pub const ACCENT: ColorPair = ColorPair::new(0x625387, 0xBEB1DB);
-    pub const ON_ACCENT: ColorPair = ColorPair::new(0xFCFAFF, 0x272237);
-    pub const DANGER: ColorPair = ColorPair::new(0x913D40, 0xF0B0A9);
-    pub const ACTION_HOVER: ColorPair = ColorPair::new(0x574878, 0xCDC1E7);
-    pub const ACTION_PRESSED: ColorPair = ColorPair::new(0x483A68, 0xAD9DCD);
+    pub const RAIL: ColorPair = ColorPair::new(0xECEDEF, 0x131416);
+    pub const CANVAS: ColorPair = ColorPair::new(0xF8F8F9, 0x1C1D20);
+    pub const PANEL: ColorPair = ColorPair::new(0xFFFFFF, 0x232529);
+    pub const INSET: ColorPair = ColorPair::new(0xFFFFFF, 0x2D2F34);
+    pub const HOVER: ColorPair = ColorPair::new(0xF1F2F4, 0x34373D);
+    pub const PRESSED: ColorPair = ColorPair::new(0xE4E6E9, 0x3C4046);
+    pub const SELECTION: ColorPair = ColorPair::new(0xDCDEE2, 0x2A2C30);
+    pub const TRACK: ColorPair = ColorPair::new(0xE9EBEE, 0x17181A);
+    pub const SEGMENT: ColorPair = ColorPair::new(0xFFFFFF, 0x373A40);
+    pub const DESKTOP: ColorPair = ColorPair::new(0xD5D8DD, 0x303236);
+    pub const TEXT: ColorPair = ColorPair::new(0x17181A, 0xF4F5F6);
+    pub const SECONDARY: ColorPair = ColorPair::new(0x4A4E55, 0xB4B7BD);
+    pub const MUTED: ColorPair = ColorPair::new(0x62666E, 0x9DA1A9);
+    pub const EDGE: ColorPair = ColorPair::new(0xE0E1E4, 0x37393D);
+    pub const DIVIDER: ColorPair = ColorPair::new(0xECEDEF, 0x323438);
+    pub const CONTROL_EDGE: ColorPair = ColorPair::new(0x7D818A, 0x80848C);
+    pub const FOCUS: ColorPair = ColorPair::new(0x1F66D6, 0x7DB0FF);
+    pub const ACTION: ColorPair = ColorPair::new(0x17181A, 0xF4F5F6);
+    pub const ON_ACTION: ColorPair = ColorPair::new(0xFFFFFF, 0x17181A);
+    pub const ACTION_HOVER: ColorPair = ColorPair::new(0x2E3035, 0xFFFFFF);
+    pub const ACTION_PRESSED: ColorPair = ColorPair::new(0x44474E, 0xD5D8DC);
+    pub const ACCENT: ColorPair = ColorPair::new(0x2F7BEE, 0x4A8DF6);
+    pub const ON_ACCENT: ColorPair = ColorPair::new(0xFFFFFF, 0xFFFFFF);
+    pub const LINK: ColorPair = ColorPair::new(0x1F66D6, 0x7DB0FF);
+    pub const TOGGLE_OFF: ColorPair = ColorPair::new(0xC6C9CF, 0x43464D);
+    pub const RECORDING: ColorPair = ColorPair::new(0xE5372E, 0xFF5A52);
+    pub const SUCCESS: ColorPair = ColorPair::new(0x19713F, 0x6CC892);
+    pub const WARNING: ColorPair = ColorPair::new(0x8A5A00, 0xF0B95A);
+    pub const DANGER: ColorPair = ColorPair::new(0xB3261E, 0xFF938A);
+    pub const BAR_SURFACE: ColorPair = ColorPair::new(0x1B1C1F, 0x1B1C1F);
+    pub const BAR_EDGE: ColorPair = ColorPair::new(0x3A3B3E, 0x3A3B3E);
+    pub const BAR_TEXT: ColorPair = ColorPair::new(0xF4F5F6, 0xF4F5F6);
+    pub const BAR_MUTED: ColorPair = ColorPair::new(0xA5A8AE, 0xA5A8AE);
+    pub const BAR_CONTROL: ColorPair = ColorPair::new(0x323438, 0x323438);
+    pub const BAR_RECORDING: ColorPair = ColorPair::new(0xFF5A52, 0xFF5A52);
+    pub const BAR_SUCCESS: ColorPair = ColorPair::new(0x6CC892, 0x6CC892);
+    pub const BAR_SHADOW: ColorPair = ColorPair::new(0x000000, 0x000000);
     pub const CLOSE: ColorPair = ColorPair::new(0xFF5F57, 0xFF5F57);
     pub const MINIMIZE: ColorPair = ColorPair::new(0xFEBC2E, 0xFEBC2E);
     pub const ZOOM: ColorPair = ColorPair::new(0x28C840, 0x28C840);
-    pub const BAR_EDGE: ColorPair = ColorPair::new(0xD6D4CE, 0x494744);
-    pub const BAR_STOP: ColorPair = ColorPair::new(0xD6CBED, 0xBEB1DB);
-    pub const BAR_ON_STOP: ColorPair = ColorPair::new(0x413454, 0x272237);
-    pub const BAR_SHADOW: ColorPair = ColorPair::new(0x1B1712, 0x1B1712);
 }
 
 pub mod space {
@@ -56,16 +70,17 @@ pub mod space {
 }
 
 pub mod radius {
+    pub const CARD: f32 = 12.0;
     pub const SIGNAL: f32 = 2.0;
     pub const BADGE: f32 = 5.0;
-    pub const CONTROL: f32 = 7.0;
+    pub const CONTROL: f32 = 8.0;
     pub const ROW: f32 = 8.0;
     pub const SAMPLE: f32 = 12.0;
-    pub const MENU: f32 = 14.0;
+    pub const MENU: f32 = 12.0;
     pub const WINDOW: f32 = 14.0;
     pub const STRIP: f32 = 24.0;
-    pub const BAR_SURFACE: f32 = 11.0;
-    pub const BAR_SURFACE_INNER: f32 = 10.0;
+    pub const BAR_SURFACE: f32 = 24.0;
+    pub const BAR_SURFACE_INNER: f32 = 23.0;
     pub const BAR_KEYCAP_INNER: f32 = 4.0;
 }
 
@@ -118,6 +133,9 @@ pub mod motion {
 }
 
 pub mod bar {
+    pub const WAVEFORM_RADIUS: f32 = 2.0;
+    pub const WAVEFORM_MIN: f32 = 4.0;
+    pub const WAVEFORM_MAX: f32 = 30.0;
     pub const WIDTH: f32 = 544.0;
     pub const HEIGHT: f32 = 64.0;
     pub const COMPACT_WIDTH: f32 = 352.0;
@@ -130,35 +148,40 @@ pub mod bar {
     pub const STOP_GLYPH_RADIUS: f32 = 2.0;
     pub const LABEL_INSET: f32 = 48.0;
     pub const RECOVERY_WIDTH: f32 = 126.0;
-    pub const WAVEFORM_STEP: f32 = 5.0;
+    pub const WAVEFORM_STEP: f32 = 6.0;
     pub const WAVEFORM_STROKE_MAC: f32 = 3.0;
-    pub const WAVEFORM_STROKE_WINDOWS: f32 = 2.6;
+    pub const WAVEFORM_STROKE_WINDOWS: f32 = 3.0;
 }
 
 pub mod layout {
+    pub const PAGE_MARGIN: f32 = 36.0;
+    pub const NAV_ROW: f32 = 34.0;
+    pub const APP_ICON: f32 = 32.0;
+    pub const SETTING_ROW: f32 = 50.0;
+    pub const SETTING_ROW_HELP: f32 = 62.0;
     pub const STATUS_ITEM: f32 = 32.0;
-    pub const WINDOW_WIDTH: f32 = 960.0;
-    pub const WINDOW_HEIGHT: f32 = 664.0;
+    pub const WINDOW_WIDTH: f32 = 1040.0;
+    pub const WINDOW_HEIGHT: f32 = 700.0;
     pub const SETUP_WIDTH: f32 = 680.0;
     pub const SETUP_HEIGHT: f32 = 564.0;
-    pub const RAIL: f32 = 196.0;
+    pub const RAIL: f32 = 212.0;
     pub const COMPACT_RAIL: f32 = 60.0;
-    pub const PAGE_WIDTH: f32 = 700.0;
+    pub const PAGE_WIDTH: f32 = 752.0;
     pub const POPOVER: f32 = 376.0;
     pub const CORRECTION: f32 = 414.0;
     pub const CONTROL: f32 = 30.0;
-    pub const FIELD: f32 = 36.0;
+    pub const FIELD: f32 = 34.0;
     pub const TARGET: f32 = 28.0;
     pub const PRIMARY: f32 = 34.0;
     pub const KEY: f32 = 72.0;
     pub const KEY_HEIGHT: f32 = 24.0;
     pub const BADGE: f32 = 22.0;
-    pub const DOT: f32 = 6.0;
-    pub const SEARCH: f32 = 228.0;
-    pub const HEADER: f32 = 80.0;
+    pub const DOT: f32 = 7.0;
+    pub const SEARCH: f32 = 230.0;
+    pub const HEADER: f32 = 78.0;
     pub const EMPTY: f32 = 350.0;
-    pub const TOGGLE_WIDTH: f32 = 32.0;
-    pub const TOGGLE_HEIGHT: f32 = 18.0;
-    pub const THUMB: f32 = 12.0;
+    pub const TOGGLE_WIDTH: f32 = 38.0;
+    pub const TOGGLE_HEIGHT: f32 = 22.0;
+    pub const THUMB: f32 = 18.0;
     pub const PROGRESS: f32 = 5.0;
 }

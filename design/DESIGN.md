@@ -1,0 +1,81 @@
+# Onset design system
+
+One look for Mac, Windows and iPhone. Values live in `design/tokens.toml`. This file says how to use them. `design/pictures/` shows the approved look: History in dark and light, Settings, the recording bar.
+
+The look is calm, sleek and native. The words people said are the content, and everything else steps back.
+
+**Not allowed:** themes or metaphors, textures, gradients, glows, slanted or sharp shapes, the logo's shape anywhere but in the logo, purple, more than one main button in a view, decorative icons, animated decoration.
+
+## Colour
+
+| Token | Use |
+|---|---|
+| `rail`, `canvas`, `panel`, `inset` | Sidebar, page, card, control. From back to front. That order is the only depth, plus `edge` around cards and controls |
+| `text`, `secondary`, `muted` | Words and titles. Group names and quiet buttons. Times, apps, help lines |
+| `action`, `on_action` | The one main button of a view: near-white in dark, near-black in light |
+| `accent` | A switch that is on, and progress. Nothing else |
+| `link`, `focus` | Text that goes somewhere, and the focus ring |
+| `recording`, `bar_recording` | The dot while the microphone is open. Nothing else is this red |
+| `success`, `warning`, `danger` | Ready and done, needs attention, delete and failed. Always with a word or a symbol, never colour alone |
+
+A shell never writes a hex value. The test in `crates/inflect-core/src/tokens.rs` keeps text readable (4.5:1) on every surface.
+
+## Type
+
+The system font of each platform: SF Pro on Mac and iPhone, Segoe UI Variable (then Segoe UI) on Windows. No monospaced font in the interface. Numbers that change use tabular figures.
+
+| Role | Mac and Windows | iPhone text style |
+|---|---|---|
+| Page title | 26/32 semibold, tracking -1.5% | `largeTitle`, bold, from the navigation bar |
+| Words the user said | 15/22 regular | `body` |
+| Row label, navigation | 14/20 regular, the chosen one medium | `body` |
+| Group name, button, value | 13/18 medium | `subheadline`, or the system's section header |
+| Help, time, app and mode | 13/18 regular, `muted` | `footnote` |
+
+iPhone text follows Dynamic Type. No text below 13, except key labels that iOS sizes itself and captions in a widget.
+
+## Space and shape
+
+- Steps: 4, 8, 12, 16, 24, 36. Inside a card 16 at the sides and 14 above and below. Between a group name and its card 10. Between groups 24. Page margin 36 on desktop, the system margin on iPhone.
+- Corners: 8 controls and navigation rows, 12 cards, menus and popovers, the system's own radius for a window. The recording bar is a capsule.
+- Shadow only on what floats over other apps: the recording bar and the menu popover.
+
+## Parts
+
+- **Card.** `panel` with a 1 pt `edge`, radius 12. Holds rows of one kind, with a `divider` between them. A group name stands above it. Never a card in a card.
+- **Setting row.** Label left, one control right. A help line only when the label alone is not enough. 50 high, 62 with help.
+- **Buttons.** 30 high, radius 8, 13 medium. Main: `action`. Other: `inset` with `edge`. Quiet: text only, `secondary`, `hover` behind it on hover. Pressed scales to 0.97. Disabled fades to 46%.
+- **Switch.** 38 x 22, `accent` when on, `toggle_off` when off, white thumb of 18.
+- **Segmented control.** `track` with `edge`, the chosen part `segment`. For two to four short choices. More than that is a menu button.
+- **Field.** 34 high, `inset` with `edge`, the focus ring replaces the edge.
+- **Sidebar.** 212 wide: logo and name, then History, Modes, Vocabulary, Models, Settings, 34 high each. At the bottom the state (a dot and a word) and the shortcut. Providers is a part of Models, not a page.
+- **Empty page.** One symbol, one line that says what will be here, one line that says how, at most one button.
+- **Notice.** A row at the top of the page in a card: symbol, one sentence, one button, and a cross when it can wait.
+
+## Pages
+
+- **History.** Days as groups. A row is the icon of the app the words went to (32), the words, then `App · Mode` in `muted`, and the time at the right. The open row shows Copy (main), Fix a word, What you said. A dictation that did not reach its app says so in `warning` in place of the mode line.
+- **Modes.** One card of modes: name, one line on what it does, a check on the chosen one. A second group sets the mode per app. The editor is a sheet.
+- **Vocabulary.** One card of words: the word, what it is heard as, edit and delete on hover. Add a word is the main button.
+- **Models.** Three groups: Speech, Rewriting on this device, Connected services. A row is the name, one line on what it is good at and its size, and one control: Download, progress with Cancel, or a check when in use. A connected service opens a sheet for its key.
+- **Settings.** General, Privacy, About as a segmented control beside the title. Groups as in the picture.
+- **Setup.** One step at a time in the middle of a page: a title, one sentence, one control, Continue as the main button.
+
+## Recording bar
+
+A dark capsule, 48 high, the same in light and dark, wherever it shows.
+
+- **Listening:** red dot, waveform, time, mode name in `bar_muted`. The waveform is plain upright bars with round ends, 3 wide, 6 from one to the next, 4 to 30 high, in `bar_text`, centred on one line, moving with the voice. In silence the bars are 4 high.
+- **Rewriting:** the bars settle to 4 high in `bar_muted`, with "Cleaning up".
+- **Done:** a check in `bar_success` and "Added to Notes". It leaves after 0.9 s.
+- **Trouble:** a symbol, one sentence, and one button when there is something to do. It stays until it is dealt with or 4 s have passed.
+
+## Motion
+
+180 ms with the shared curve for changes, 120 ms for hover and press, nothing longer than 300 ms. Move opacity, position and size only. Nothing moves by itself but the waveform and progress. With Reduce Motion on, things fade.
+
+## Each platform stays itself
+
+- **Mac:** a normal window with the standard title bar buttons and menus. Real app icons from the system.
+- **Windows:** the window has Windows' own caption buttons, scroll bars and focus behaviour, Segoe UI, and follows the light or dark setting and the text size of the system.
+- **iPhone:** native SwiftUI and UIKit only. System tab bar, navigation bar, lists, sheets, menus, switches and Liquid Glass do their own thing. The tokens colour them: `canvas` behind grouped lists, `panel` for rows, `accent` for switches, `action` for the main button. Where a rule here and the system disagree on size or spacing, the system wins. Keyboard keys follow iOS.

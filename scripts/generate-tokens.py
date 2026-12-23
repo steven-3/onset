@@ -161,8 +161,8 @@ def render_ios(data: dict) -> str:
         "    enum Colors {",
     ]
     for name, pair in data["colors"].items():
-        if name.startswith("bar_") or name in ("close", "minimize", "zoom"):
-            continue  # Desktop window and bar colours.
+        if name in ("close", "minimize", "zoom"):
+            continue  # Desktop window buttons.
         lines.append(
             f"        static let {camel(name)} = ColorPair(light: 0x{pair['light']:06X}, dark: 0x{pair['dark']:06X})"
         )
@@ -177,6 +177,8 @@ def render_ios(data: dict) -> str:
         )
     lines += ["    }", ""]
     lines += numbers("Space", data["space"], "CGFloat")
+    lines += numbers("Radius", data["radius"], "CGFloat")
+    lines += numbers("Wave", {k: v for k, v in data["bar"].items() if k.startswith("waveform_")}, "CGFloat")
     lines += numbers("Size", data["ios"], "CGFloat")
     seconds = {name: ms / 1000 for name, ms in data["ios_duration_ms"].items()}
     lines += numbers("Seconds", seconds, "Double")

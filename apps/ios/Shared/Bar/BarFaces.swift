@@ -266,7 +266,7 @@ struct BarFinishing: View {
                     Text(BarCopy.keepAsSpoken).font(.system(size: metrics.quietText, weight: .medium))
                         .lineLimit(1).fixedSize()
                         .padding(.horizontal, 14).frame(height: metrics.control)
-                        .background(Palette.barControl, in: .capsule)
+                        .background(Palette.restControl, in: .capsule)
                         .touchArea(6, metrics.top)
                 }
                 .buttonStyle(PressStyle())

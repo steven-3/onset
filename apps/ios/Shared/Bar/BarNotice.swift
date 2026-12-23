@@ -37,7 +37,7 @@ struct BarNotice: View {
                 Button { model.handle(.stepsClosed) } label: {
                     Image(systemName: "xmark").font(.system(size: metrics.cross, weight: .semibold))
                         .frame(width: metrics.control, height: metrics.control)
-                        .background(Palette.barControl, in: .circle).touchArea(8, 8)
+                        .background(Palette.restControl, in: .circle).touchArea(8, 8)
                 }
                 .buttonStyle(PressStyle()).accessibilityLabel(BarCopy.cancel)
                 Text(BarCopy.fullAccessTitle).font(.system(size: metrics.noticeText, weight: .semibold))

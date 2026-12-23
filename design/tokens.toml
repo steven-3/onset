@@ -8,42 +8,59 @@ proof_plate = { light = 0xD9DBDF, dark = 0xD9DBDF }
 icon_plate = { light = 0xE6E6E8, dark = 0xE6E6E8 }
 signature_plate = { light = 0x242426, dark = 0x242426 }
 
-# Surfaces
-canvas = { light = 0xFAF9F6, dark = 0x292826 }
-rail = { light = 0xF1F0EC, dark = 0x232220 }
-panel = { light = 0xF2F1ED, dark = 0x32312F }
-inset = { light = 0xEFEDE9, dark = 0x363532 }
-hover = { light = 0xEAE8E3, dark = 0x3A3936 }
-pressed = { light = 0xDFDDD7, dark = 0x474543 }
-desktop = { light = 0xE4E2DD, dark = 0x393735 }
-selection = { light = 0xE5E3DD, dark = 0x41403D }
+# Surfaces, from the back to the front. Depth is these steps and `edge`, nothing else.
+rail = { light = 0xECEDEF, dark = 0x131416 }        # sidebar
+canvas = { light = 0xF8F8F9, dark = 0x1C1D20 }      # page
+panel = { light = 0xFFFFFF, dark = 0x232529 }       # card
+inset = { light = 0xFFFFFF, dark = 0x2D2F34 }       # button, field, menu button: always with `edge`
+hover = { light = 0xF1F2F4, dark = 0x34373D }
+pressed = { light = 0xE4E6E9, dark = 0x3C4046 }
+selection = { light = 0xDCDEE2, dark = 0x2A2C30 }   # chosen row in the sidebar
+track = { light = 0xE9EBEE, dark = 0x17181A }       # the groove of a segmented control
+segment = { light = 0xFFFFFF, dark = 0x373A40 }     # the chosen part of a segmented control
+desktop = { light = 0xD5D8DD, dark = 0x303236 }     # behind the window, in pictures only
 
-# Ink and chrome
-text = { light = 0x262521, dark = 0xF5F3EF }
-secondary = { light = 0x44423E, dark = 0xDFDCD6 }
-muted = { light = 0x5F5B55, dark = 0xBFBAB2 }
-control_edge = { light = 0x76736C, dark = 0xA6A099 }
-divider = { light = 0xE6E4DE, dark = 0x403F3C }
-focus = { light = 0x34322D, dark = 0xEEECE6 }
+# Text and lines
+text = { light = 0x17181A, dark = 0xF4F5F6 }
+secondary = { light = 0x4A4E55, dark = 0xB4B7BD }
+muted = { light = 0x62666E, dark = 0x9DA1A9 }
+edge = { light = 0xE0E1E4, dark = 0x37393D }        # around cards, controls and popovers
+divider = { light = 0xECEDEF, dark = 0x323438 }     # between rows of one card
+control_edge = { light = 0x7D818A, dark = 0x80848C }
+focus = { light = 0x1F66D6, dark = 0x7DB0FF }
 
-# Semantic accents
-accent = { light = 0x625387, dark = 0xBEB1DB }
-on_accent = { light = 0xFCFAFF, dark = 0x272237 }
-danger = { light = 0x913D40, dark = 0xF0B0A9 }
-action_hover = { light = 0x574878, dark = 0xCDC1E7 }
-action_pressed = { light = 0x483A68, dark = 0xAD9DCD }
+# The main button of a view. At most one.
+action = { light = 0x17181A, dark = 0xF4F5F6 }
+on_action = { light = 0xFFFFFF, dark = 0x17181A }
+action_hover = { light = 0x2E3035, dark = 0xFFFFFF }
+action_pressed = { light = 0x44474E, dark = 0xD5D8DC }
+
+# Blue says "on" and "goes somewhere". Never a decoration, never a main button.
+accent = { light = 0x2F7BEE, dark = 0x4A8DF6 }      # a switch that is on, progress
+on_accent = { light = 0xFFFFFF, dark = 0xFFFFFF }
+link = { light = 0x1F66D6, dark = 0x7DB0FF }
+toggle_off = { light = 0xC6C9CF, dark = 0x43464D }
+
+# Red dot: the microphone is open. Nothing else uses it.
+recording = { light = 0xE5372E, dark = 0xFF5A52 }
+success = { light = 0x19713F, dark = 0x6CC892 }
+warning = { light = 0x8A5A00, dark = 0xF0B95A }
+danger = { light = 0xB3261E, dark = 0xFF938A }
+
+# The recording bar floats over other apps and looks the same in light and dark.
+bar_surface = { light = 0x1B1C1F, dark = 0x1B1C1F }
+bar_edge = { light = 0x3A3B3E, dark = 0x3A3B3E }
+bar_text = { light = 0xF4F5F6, dark = 0xF4F5F6 }    # the waveform too
+bar_muted = { light = 0xA5A8AE, dark = 0xA5A8AE }
+bar_control = { light = 0x323438, dark = 0x323438 }
+bar_recording = { light = 0xFF5A52, dark = 0xFF5A52 }
+bar_success = { light = 0x6CC892, dark = 0x6CC892 }
+bar_shadow = { light = 0x000000, dark = 0x000000 }
 
 # Window traffic-light controls (macOS proof chrome)
 close = { light = 0xFF5F57, dark = 0xFF5F57 }
 minimize = { light = 0xFEBC2E, dark = 0xFEBC2E }
 zoom = { light = 0x28C840, dark = 0x28C840 }
-
-# Windows recording bar palette entries whose values currently differ from Mac `divider`/`accent`/`on_accent`.
-# Kept verbatim so neither app's appearance changes silently; see design review notes.
-bar_edge = { light = 0xD6D4CE, dark = 0x494744 }
-bar_stop = { light = 0xD6CBED, dark = 0xBEB1DB }
-bar_on_stop = { light = 0x413454, dark = 0x272237 }
-bar_shadow = { light = 0x1B1712, dark = 0x1B1712 }
 
 [space]
 hairline = 1.0
@@ -64,17 +81,18 @@ setup = 40.0
 block = 48.0
 
 [radius]
+card = 12.0
 signal = 2.0
 badge = 5.0
-control = 7.0
+control = 8.0
 row = 8.0
 sample = 12.0
-menu = 14.0
+menu = 12.0
 window = 14.0
 strip = 24.0
 # Windows bar border radii (apps/windows/src/draw.rs)
-bar_surface = 11.0
-bar_surface_inner = 10.0
+bar_surface = 24.0
+bar_surface_inner = 23.0
 bar_keycap_inner = 4.0
 
 [type_size]
@@ -122,6 +140,9 @@ pointer_c2_x = 0.32
 pointer_c2_y = 1.0
 
 [bar]
+waveform_radius = 2.0
+waveform_min = 4.0
+waveform_max = 30.0
 width = 544.0
 height = 64.0
 compact_width = 352.0
@@ -134,45 +155,50 @@ stop_glyph = 12.0
 stop_glyph_radius = 2.0
 label_inset = 48.0
 recovery_width = 126.0
-waveform_step = 5.0
+waveform_step = 6.0
 waveform_stroke_mac = 3.0
-waveform_stroke_windows = 2.6
+waveform_stroke_windows = 3.0
 
 [layout]
+page_margin = 36.0
+nav_row = 34.0
+app_icon = 32.0
+setting_row = 50.0
+setting_row_help = 62.0
 status_item = 32.0
-window_width = 960.0
-window_height = 664.0
+window_width = 1040.0
+window_height = 700.0
 setup_width = 680.0
 setup_height = 564.0
-rail = 196.0
+rail = 212.0
 compact_rail = 60.0
-page_width = 700.0
+page_width = 752.0
 popover = 376.0
 correction = 414.0
 control = 30.0
-field = 36.0
+field = 34.0
 target = 28.0
 primary = 34.0
 key = 72.0
 key_height = 24.0
 badge = 22.0
-dot = 6.0
-search = 228.0
-header = 80.0
+dot = 7.0
+search = 230.0
+header = 78.0
 empty = 350.0
-toggle_width = 32.0
-toggle_height = 18.0
-thumb = 12.0
+toggle_width = 38.0
+toggle_height = 22.0
+thumb = 18.0
 progress = 5.0
 
 # iPhone app and keyboard, in points at a 402 wide screen. `*_alpha` is the opacity over what iOS draws.
 [ios_colors]
 key          = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 0.80, dark_alpha = 0.164 } # (measure)
 key_pressed  = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 1.00, dark_alpha = 0.34 }
-bar_control  = { light = 0x000000, dark = 0xFFFFFF, light_alpha = 0.07, dark_alpha = 0.13 }  # plain buttons in a resting bar
-live_control = { light = 0xFCFAFF, dark = 0x272237, light_alpha = 0.17, dark_alpha = 0.13 }  # X on violet
-live_quiet   = { light = 0xFCFAFF, dark = 0x272237, light_alpha = 0.86, dark_alpha = 0.80 }  # mode name on violet
-card_button  = { light = 0xE1DFD9, dark = 0x454340 }
+rest_control = { light = 0x000000, dark = 0xFFFFFF, light_alpha = 0.07, dark_alpha = 0.13 }  # plain buttons in a resting bar
+live_control = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 0.13, dark_alpha = 0.13 }  # X on the listening bar
+live_quiet   = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 0.72, dark_alpha = 0.72 }  # mode name on the listening bar
+card_button  = { light = 0xF1F2F4, dark = 0x34373D }
 
 [ios]
 key_width = 32.8        # at 402 wide; formula in section 3

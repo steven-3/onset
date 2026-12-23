@@ -37,10 +37,76 @@ mod tests {
 
     #[test]
     fn color_pair_selects_theme_and_splits_rgb_bytes() {
-        assert_eq!(colors::CANVAS.hex(false), 0xFAF9F6);
-        assert_eq!(colors::CANVAS.hex(true), 0x292826);
-        assert_eq!(colors::BAR_SHADOW.rgb(false), (27, 23, 18));
-        assert_eq!(colors::ACCENT.rgb(true), (0xBE, 0xB1, 0xDB));
+        let pair = ColorPair::new(0x102030, 0xBEB1DB);
+        assert_eq!(pair.hex(false), 0x102030);
+        assert_eq!(pair.hex(true), 0xBEB1DB);
+        assert_eq!(pair.rgb(true), (0xBE, 0xB1, 0xDB));
+    }
+
+    /// WCAG 2 contrast of two opaque colours.
+    fn contrast(a: ColorPair, b: ColorPair, dark: bool) -> f64 {
+        let light = |pair: ColorPair| {
+            let (r, g, b) = pair.rgb(dark);
+            let part = |byte: u8| {
+                let c = f64::from(byte) / 255.0;
+                if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b) + 0.05
+        };
+        let (a, b) = (light(a), light(b));
+        a.max(b) / a.min(b)
+    }
+
+    #[test]
+    fn text_reads_on_every_surface_it_is_put_on() {
+        use colors::*;
+        let mut low = Vec::new();
+        for dark in [false, true] {
+            for (name, ink) in [
+                ("text", TEXT),
+                ("secondary", SECONDARY),
+                ("muted", MUTED),
+                ("link", LINK),
+                ("danger", DANGER),
+                ("warning", WARNING),
+                ("success", SUCCESS),
+            ] {
+                for (on, surface) in [
+                    ("rail", RAIL),
+                    ("canvas", CANVAS),
+                    ("panel", PANEL),
+                    ("inset", INSET),
+                ] {
+                    let ratio = contrast(ink, surface, dark);
+                    if ratio < 4.5 {
+                        low.push(format!("{name} on {on}, dark {dark}: {ratio:.2}"));
+                    }
+                }
+            }
+            for (name, ink, surface, least) in [
+                ("action", ON_ACTION, ACTION, 4.5),
+                ("action hover", ON_ACTION, ACTION_HOVER, 4.5),
+                ("action pressed", ON_ACTION, ACTION_PRESSED, 4.5),
+                ("chosen row", TEXT, SELECTION, 4.5),
+                ("chosen segment", TEXT, SEGMENT, 4.5),
+                ("other segment", SECONDARY, TRACK, 4.5),
+                ("bar text", BAR_TEXT, BAR_SURFACE, 4.5),
+                ("bar quiet text", BAR_MUTED, BAR_SURFACE, 4.5),
+                ("recording dot", BAR_RECORDING, BAR_SURFACE, 3.0),
+                ("switch on", ACCENT, PANEL, 3.0),
+                ("focus ring", FOCUS, CANVAS, 3.0),
+            ] {
+                let ratio = contrast(ink, surface, dark);
+                if ratio < least {
+                    low.push(format!("{name}, dark {dark}: {ratio:.2}"));
+                }
+            }
+        }
+        assert!(low.is_empty(), "{low:#?}");
     }
 
     #[test]

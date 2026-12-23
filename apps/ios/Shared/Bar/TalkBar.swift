@@ -159,7 +159,7 @@ struct BarBody: View {
         return FloodShape(
             opening: isOpen && !motion.isReduced ? 1 : 0, buttonWidth: width, inset: metrics.inset,
             radius: metrics.radius(isTall: isTall))
-            .fill(model.hasFullAccess ? Palette.accent : Palette.barControl)
+            .fill(model.hasFullAccess ? Palette.accent : Palette.restControl)
             .opacity(face.hasDictate || (isOpen && !motion.isReduced) ? 1 : 0)
             .overlay {
                 // Reduce Motion: the violet does not travel, it fades in over the whole bar.

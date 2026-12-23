@@ -14,31 +14,49 @@ enum Tokens {
         static let proofPlate = ColorPair(light: 0xD9DBDF, dark: 0xD9DBDF)
         static let iconPlate = ColorPair(light: 0xE6E6E8, dark: 0xE6E6E8)
         static let signaturePlate = ColorPair(light: 0x242426, dark: 0x242426)
-        static let canvas = ColorPair(light: 0xFAF9F6, dark: 0x292826)
-        static let rail = ColorPair(light: 0xF1F0EC, dark: 0x232220)
-        static let panel = ColorPair(light: 0xF2F1ED, dark: 0x32312F)
-        static let inset = ColorPair(light: 0xEFEDE9, dark: 0x363532)
-        static let hover = ColorPair(light: 0xEAE8E3, dark: 0x3A3936)
-        static let pressed = ColorPair(light: 0xDFDDD7, dark: 0x474543)
-        static let desktop = ColorPair(light: 0xE4E2DD, dark: 0x393735)
-        static let selection = ColorPair(light: 0xE5E3DD, dark: 0x41403D)
-        static let text = ColorPair(light: 0x262521, dark: 0xF5F3EF)
-        static let secondary = ColorPair(light: 0x44423E, dark: 0xDFDCD6)
-        static let muted = ColorPair(light: 0x5F5B55, dark: 0xBFBAB2)
-        static let controlEdge = ColorPair(light: 0x76736C, dark: 0xA6A099)
-        static let divider = ColorPair(light: 0xE6E4DE, dark: 0x403F3C)
-        static let focus = ColorPair(light: 0x34322D, dark: 0xEEECE6)
-        static let accent = ColorPair(light: 0x625387, dark: 0xBEB1DB)
-        static let onAccent = ColorPair(light: 0xFCFAFF, dark: 0x272237)
-        static let danger = ColorPair(light: 0x913D40, dark: 0xF0B0A9)
-        static let actionHover = ColorPair(light: 0x574878, dark: 0xCDC1E7)
-        static let actionPressed = ColorPair(light: 0x483A68, dark: 0xAD9DCD)
+        static let rail = ColorPair(light: 0xECEDEF, dark: 0x131416)
+        static let canvas = ColorPair(light: 0xF8F8F9, dark: 0x1C1D20)
+        static let panel = ColorPair(light: 0xFFFFFF, dark: 0x232529)
+        static let inset = ColorPair(light: 0xFFFFFF, dark: 0x2D2F34)
+        static let hover = ColorPair(light: 0xF1F2F4, dark: 0x34373D)
+        static let pressed = ColorPair(light: 0xE4E6E9, dark: 0x3C4046)
+        static let selection = ColorPair(light: 0xDCDEE2, dark: 0x2A2C30)
+        static let track = ColorPair(light: 0xE9EBEE, dark: 0x17181A)
+        static let segment = ColorPair(light: 0xFFFFFF, dark: 0x373A40)
+        static let desktop = ColorPair(light: 0xD5D8DD, dark: 0x303236)
+        static let text = ColorPair(light: 0x17181A, dark: 0xF4F5F6)
+        static let secondary = ColorPair(light: 0x4A4E55, dark: 0xB4B7BD)
+        static let muted = ColorPair(light: 0x62666E, dark: 0x9DA1A9)
+        static let edge = ColorPair(light: 0xE0E1E4, dark: 0x37393D)
+        static let divider = ColorPair(light: 0xECEDEF, dark: 0x323438)
+        static let controlEdge = ColorPair(light: 0x7D818A, dark: 0x80848C)
+        static let focus = ColorPair(light: 0x1F66D6, dark: 0x7DB0FF)
+        static let action = ColorPair(light: 0x17181A, dark: 0xF4F5F6)
+        static let onAction = ColorPair(light: 0xFFFFFF, dark: 0x17181A)
+        static let actionHover = ColorPair(light: 0x2E3035, dark: 0xFFFFFF)
+        static let actionPressed = ColorPair(light: 0x44474E, dark: 0xD5D8DC)
+        static let accent = ColorPair(light: 0x2F7BEE, dark: 0x4A8DF6)
+        static let onAccent = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF)
+        static let link = ColorPair(light: 0x1F66D6, dark: 0x7DB0FF)
+        static let toggleOff = ColorPair(light: 0xC6C9CF, dark: 0x43464D)
+        static let recording = ColorPair(light: 0xE5372E, dark: 0xFF5A52)
+        static let success = ColorPair(light: 0x19713F, dark: 0x6CC892)
+        static let warning = ColorPair(light: 0x8A5A00, dark: 0xF0B95A)
+        static let danger = ColorPair(light: 0xB3261E, dark: 0xFF938A)
+        static let barSurface = ColorPair(light: 0x1B1C1F, dark: 0x1B1C1F)
+        static let barEdge = ColorPair(light: 0x3A3B3E, dark: 0x3A3B3E)
+        static let barText = ColorPair(light: 0xF4F5F6, dark: 0xF4F5F6)
+        static let barMuted = ColorPair(light: 0xA5A8AE, dark: 0xA5A8AE)
+        static let barControl = ColorPair(light: 0x323438, dark: 0x323438)
+        static let barRecording = ColorPair(light: 0xFF5A52, dark: 0xFF5A52)
+        static let barSuccess = ColorPair(light: 0x6CC892, dark: 0x6CC892)
+        static let barShadow = ColorPair(light: 0x000000, dark: 0x000000)
         static let key = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.8, darkAlpha: 0.164)
         static let keyPressed = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 1, darkAlpha: 0.34)
-        static let barControl = ColorPair(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.07, darkAlpha: 0.13)
-        static let liveControl = ColorPair(light: 0xFCFAFF, dark: 0x272237, lightAlpha: 0.17, darkAlpha: 0.13)
-        static let liveQuiet = ColorPair(light: 0xFCFAFF, dark: 0x272237, lightAlpha: 0.86, darkAlpha: 0.8)
-        static let cardButton = ColorPair(light: 0xE1DFD9, dark: 0x454340)
+        static let restControl = ColorPair(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.07, darkAlpha: 0.13)
+        static let liveControl = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.13, darkAlpha: 0.13)
+        static let liveQuiet = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.72, darkAlpha: 0.72)
+        static let cardButton = ColorPair(light: 0xF1F2F4, dark: 0x34373D)
     }
 
     enum Space {
@@ -58,6 +76,30 @@ enum Tokens {
         static let group: CGFloat = 36
         static let setup: CGFloat = 40
         static let block: CGFloat = 48
+    }
+
+    enum Radius {
+        static let card: CGFloat = 12
+        static let signal: CGFloat = 2
+        static let badge: CGFloat = 5
+        static let control: CGFloat = 8
+        static let row: CGFloat = 8
+        static let sample: CGFloat = 12
+        static let menu: CGFloat = 12
+        static let window: CGFloat = 14
+        static let strip: CGFloat = 24
+        static let barSurface: CGFloat = 24
+        static let barSurfaceInner: CGFloat = 23
+        static let barKeycapInner: CGFloat = 4
+    }
+
+    enum Wave {
+        static let waveformRadius: CGFloat = 2
+        static let waveformMin: CGFloat = 4
+        static let waveformMax: CGFloat = 30
+        static let waveformStep: CGFloat = 6
+        static let waveformStrokeMac: CGFloat = 3
+        static let waveformStrokeWindows: CGFloat = 3
     }
 
     enum Size {

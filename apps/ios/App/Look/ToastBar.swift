@@ -36,7 +36,7 @@ private struct ToastBar: ViewModifier {
             .fontWeight(.semibold)
             .padding(.horizontal, 14)
             .frame(minHeight: 36)
-            .background(Palette.barControl, in: .capsule)
+            .background(Palette.restControl, in: .capsule)
             .contentShape(Rectangle().inset(by: -6))
             .buttonStyle(ShrinkStyle())
         }
