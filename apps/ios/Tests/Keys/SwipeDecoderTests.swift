@@ -47,6 +47,18 @@ import Testing
         #expect(guesses(Desk.path("too"), after: "me").first == "too")
     }
 
+    @Test func theWholeLineIsLaidBesideTheWord() throws {
+        func distance(_ swiped: String, _ word: String) -> Float {
+            SwipeLine(Desk.path(swiped)).distance(to: Letters.merged(Letters.of(word)!))
+        }
+        for word in ["hello", "keyboard", "to", "question", "a", "banana"] { #expect(distance(word, word) < 0.05) }
+        // Down to b and back is no part of "the".
+        #expect(distance("table", "tale") > 0.7)
+        #expect(distance("a", "at") > 3)
+        #expect(SwipeLine([]).distance(to: []) == 0)
+        #expect(SwipeLine([SwipePoint(x: 4, y: 1, time: 0)]).distance(to: [5]) < 0.6)
+    }
+
     @Test func swipedSlursAreNotGuessed() {
         let words = Desk.data.words
         for word in (0..<words.wordCount).filter(words.isHidden).enumerated().filter({ $0.offset % 9 == 0 }).map(\.element) {

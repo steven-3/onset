@@ -20,11 +20,11 @@ import Testing
     @Test func everydaySwipesByPeople() throws {
         let result = score(try HumanSwipe.all("everyday-swipes.bin").map { ($0.word, $0.before, $0.path) })
         print("everyday swipes by people: \(result)")
-        #expect(result.first > 0.86 && result.three > 0.91)
+        #expect(result.first > 0.925 && result.three > 0.98)
     }
 
     /// Paths made up to be bad: they cut corners, shake, overshoot and miss the first and last key.
-    @Test(arguments: [(0.6, 0.85, 0.95), (1.0, 0.78, 0.90), (1.5, 0.53, 0.70)])
+    @Test(arguments: [(0.6, 0.90, 0.97), (1.0, 0.84, 0.94), (1.5, 0.65, 0.80)])
     func sloppySwipes(_ sloppiness: Double, first: Double, three: Double) {
         var finger = SloppyFinger(seed: 11, sloppiness: sloppiness)
         let result = score(Self.everydayWords(400).map { ($0, nil, finger.swipe($0)) })
