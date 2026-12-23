@@ -943,6 +943,8 @@ mod windows_impl {
         ClipboardSnapshot, EXCLUDE_FROM_MONITOR_FORMAT, PASTEBOARD_ENV, encode_utf16_clipboard,
         private_pasteboard_path, read_private_pasteboard,
     };
+    use inflect_platform::windows::cursor;
+    use inflect_platform::windows::cursor_logic::CURSOR_BUDGET;
     use inflect_platform::windows::input_logic::ELEVATED_TARGET_ERROR;
     use std::cell::RefCell;
     use std::env;
@@ -963,15 +965,20 @@ mod windows_impl {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EN_CHANGE,
-        ES_AUTOVSCROLL, ES_MULTILINE, GUITHREADINFO, GetForegroundWindow, GetGUIThreadInfo,
-        GetMessageW, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, MSG,
-        PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassW, SW_SHOW,
-        SetForegroundWindow, SetWindowTextW, ShowWindow, TranslateMessage, WM_CLOSE, WM_COMMAND,
-        WM_DESTROY, WM_USER, WNDCLASSW, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        ES_AUTOVSCROLL, ES_MULTILINE, ES_PASSWORD, GUITHREADINFO, GWL_STYLE, GetForegroundWindow,
+        GetGUIThreadInfo, GetMessageW, GetWindowLongW, GetWindowTextLengthW, GetWindowTextW,
+        GetWindowThreadProcessId, MSG, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage,
+        RegisterClassW, SW_SHOW, SendMessageW, SetForegroundWindow, SetWindowLongW, SetWindowTextW,
+        ShowWindow, TranslateMessage, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_SETTEXT, WM_USER,
+        WNDCLASSW, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
 
     const WM_CLEAR_TEXT: u32 = WM_USER + 1;
     const WM_READ_TEXT: u32 = WM_USER + 2;
+    const WM_MAKE_PASSWORD: u32 = WM_USER + 3;
+    const WM_HANG: u32 = WM_USER + 4;
+    const EM_SETSEL: u32 = 0x00B1;
+    const HANG: Duration = Duration::from_millis(1500);
     const PROBE_OWNER_FORMAT: &str = "app.onset.paste-check.owner";
     const NEUTRAL_CUSTOM_FORMAT: &str = "ThirdParty.Custom.Bin";
 
@@ -1352,6 +1359,19 @@ mod windows_impl {
             if no_restore_ok { "PASS" } else { "FAIL" }
         );
 
+        // Last: it writes into the field past the ARRIVED lines the checks above read.
+        let cursor_ok = match verify_char_before_cursor(&mut receiver, &front) {
+            Ok(()) => true,
+            Err(err) => {
+                eprintln!("character before the cursor check error: {err}");
+                false
+            }
+        };
+        println!(
+            "character before the cursor:   {}",
+            if cursor_ok { "PASS" } else { "FAIL" }
+        );
+
         if errors == 0
             && restore_failures == 0
             && multiline_ok
@@ -1359,6 +1379,7 @@ mod windows_impl {
             && user_copy_ok
             && copy_ok
             && no_restore_ok
+            && cursor_ok
         {
             println!("\nPASS");
             ExitCode::SUCCESS
@@ -1660,6 +1681,91 @@ mod windows_impl {
             return Err(format!(
                 "clipboard text mismatch: got={board:?} expected={payload:?}"
             ));
+        }
+        Ok(())
+    }
+
+    fn verify_char_before_cursor(
+        receiver: &mut ReceiverHandle,
+        front: &PlatformFrontApp,
+    ) -> Result<(), String> {
+        const PLENTY: Duration = Duration::from_secs(10);
+        for (text, start, end, expected) in [
+            ("", 0, 0, None),
+            ("The lamp is on.", 15, 15, Some('.')),
+            ("The lamp is on.", 0, 0, None),
+            ("The lamp is on.", 4, 4, Some(' ')),
+            ("The lamp is on.", 4, 8, None),
+            ("Lamp 💡", 7, 7, Some('💡')),
+            ("One.\r\nTwo.", 6, 6, Some('\n')),
+        ] {
+            receiver.put(text, start, end);
+            receiver.ensure_focused()?;
+            let before = cursor::char_before_cursor(PLENTY);
+            // The start of a line is nothing to follow, whichever way the field tells it.
+            let same = before == expected || (expected == Some('\n') && before.is_none());
+            if !same {
+                return Err(format!(
+                    "{text:?} from {start} to {end}: got={before:?} expected={expected:?}"
+                ));
+            }
+        }
+
+        // As a dictation asks, with its time limit.
+        receiver.put("The lamp is on.", 15, 15);
+        let mut told = 0;
+        let mut longest = Duration::ZERO;
+        const ASKED: usize = 20;
+        for _ in 0..ASKED {
+            let started = Instant::now();
+            let before = cursor::char_before_cursor(CURSOR_BUDGET);
+            longest = longest.max(started.elapsed());
+            told += usize::from(before == Some('.'));
+        }
+        println!(
+            "character before the cursor: {told} of {ASKED} in time, longest {:.1} ms",
+            longest.as_secs_f64() * 1000.0
+        );
+        let (app, before) = front
+            .current_and_char_before_cursor()
+            .map_err(|e| e.to_string())?;
+        if told == 0 || app.is_none() || before.is_some_and(|c| c != '.') {
+            return Err(format!("told={told} app={app:?} before={before:?}"));
+        }
+
+        receiver.send_cmd("HANG")?;
+        receiver.wait_line_prefix("HANGING", Duration::from_secs(2))?;
+        let started = Instant::now();
+        for _ in 0..3 {
+            if let Some(before) = cursor::char_before_cursor(CURSOR_BUDGET) {
+                return Err(format!("a hung app told {before:?}"));
+            }
+        }
+        let waited = started.elapsed();
+        println!(
+            "character before the cursor: a hung app held up 3 reads for {:.1} ms",
+            waited.as_secs_f64() * 1000.0
+        );
+        // Far more than three time limits, and far less than the app hangs.
+        if waited > HANG / 3 {
+            return Err(format!("a hung app held up the read for {waited:?}"));
+        }
+        thread::sleep(HANG);
+        let deadline = Instant::now() + PLENTY;
+        while cursor::char_before_cursor(PLENTY) != Some('.') {
+            if Instant::now() > deadline {
+                return Err("no answer after the app came back".to_owned());
+            }
+        }
+
+        receiver.send_cmd("PASSWORD")?;
+        receiver.wait_line_prefix("PASSWORD_ON", Duration::from_secs(2))?;
+        let before = cursor::char_before_cursor(PLENTY);
+        let (app, looked) = front
+            .current_and_char_before_cursor()
+            .map_err(|e| e.to_string())?;
+        if before.is_some() || looked.is_some() || !app.is_some_and(|app| app.is_secure_field) {
+            return Err("a password field was read or not recognized".to_owned());
         }
         Ok(())
     }
@@ -1986,6 +2092,16 @@ mod windows_impl {
             unescape_wire_text(&line["TEXT ".len()..])
         }
 
+        /// Writes `text` into the field and selects from `start` to `end`.
+        fn put(&self, text: &str, start: usize, end: isize) {
+            let edit = self.edit_hwnd as HWND;
+            let text = to_wide(text);
+            unsafe {
+                SendMessageW(edit, WM_SETTEXT, 0, text.as_ptr() as isize);
+                SendMessageW(edit, EM_SETSEL, start, end);
+            }
+        }
+
         fn clear(&mut self) -> Result<(), String> {
             self.send_cmd("CLEAR")?;
             self.wait_line_prefix("CLEARED", Duration::from_secs(2))?;
@@ -2097,6 +2213,22 @@ mod windows_impl {
                 let mut out = io::stdout().lock();
                 let _ = writeln!(out, "TEXT {escaped}");
                 let _ = out.flush();
+                0
+            }
+            WM_MAKE_PASSWORD => {
+                RECEIVER_STATE.with(|cell| {
+                    let edit = cell.borrow().edit_hwnd;
+                    unsafe {
+                        let style = GetWindowLongW(edit, GWL_STYLE);
+                        SetWindowLongW(edit, GWL_STYLE, style | ES_PASSWORD);
+                    }
+                });
+                println!("PASSWORD_ON");
+                0
+            }
+            WM_HANG => {
+                println!("HANGING");
+                thread::sleep(HANG);
                 0
             }
             WM_CLOSE => {
@@ -2228,6 +2360,12 @@ mod windows_impl {
                     },
                     "READ" => unsafe {
                         PostMessageW(target, WM_READ_TEXT, 0, 0);
+                    },
+                    "PASSWORD" => unsafe {
+                        PostMessageW(target, WM_MAKE_PASSWORD, 0, 0);
+                    },
+                    "HANG" => unsafe {
+                        PostMessageW(target, WM_HANG, 0, 0);
                     },
                     "QUIT" => {
                         unsafe {

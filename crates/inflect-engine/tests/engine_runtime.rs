@@ -699,6 +699,8 @@ struct FakeInjectorControl {
     /// macOS turned secure input on after the engine looked at the field, so the paste is
     /// refused there.
     secure_input: Arc<AtomicBool>,
+    /// The app in front changed before the paste keys, so the words stay on the clipboard.
+    app_changed: Arc<AtomicBool>,
     deliver_gate: Arc<Mutex<Option<Gate>>>,
     deliver_started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
 }
@@ -711,6 +713,7 @@ impl FakeInjectorControl {
             fail_paste: Arc::new(AtomicBool::new(false)),
             fail_clipboard: Arc::new(AtomicBool::new(false)),
             secure_input: Arc::new(AtomicBool::new(false)),
+            app_changed: Arc::new(AtomicBool::new(false)),
             deliver_gate: Arc::new(Mutex::new(None)),
             deliver_started: Arc::new(Mutex::new(None)),
         }
@@ -740,6 +743,11 @@ impl TextInjector for FakeInjector {
             }
             if self.ctrl.fail_paste.load(Ordering::SeqCst) {
                 return Err(InflectError::Deliver("paste rejected by target app".into()));
+            }
+            // As the Windows injector leaves them.
+            if self.ctrl.app_changed.load(Ordering::SeqCst) {
+                *self.ctrl.clipboard.lock().unwrap() = Some(text.to_owned());
+                return Ok(DeliveryOutcome::CopiedToClipboard);
             }
             self.ctrl.pasted.lock().unwrap().push(text.to_owned());
             Ok(DeliveryOutcome::Pasted)
@@ -3372,12 +3380,22 @@ fn text_that_ends_up_on_the_clipboard_gets_no_space() {
         Some("The lamp is on.")
     );
 
+    // The paste itself ends as a copy, with the space already in front of the words.
+    rig.injector.fail_paste.store(false, Ordering::SeqCst);
+    rig.injector.app_changed.store(true, Ordering::SeqCst);
+    *rig.injector.clipboard.lock().unwrap() = None;
+    dictate_again(&rig, 2);
+    assert_eq!(
+        rig.injector.clipboard.lock().unwrap().as_deref(),
+        Some("The lamp is on.")
+    );
+
     // Pasting is off. The field is not even read.
     let reads = rig.front_app.cursor_reads.load(Ordering::SeqCst);
     let mut settings = rig.engine.settings();
     settings.paste.paste_at_cursor = false;
     rig.engine.update_settings(settings).unwrap();
-    dictate_again(&rig, 2);
+    dictate_again(&rig, 3);
     assert_eq!(
         rig.injector.clipboard.lock().unwrap().as_deref(),
         Some("The lamp is on.")

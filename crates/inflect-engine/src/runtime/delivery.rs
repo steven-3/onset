@@ -95,6 +95,10 @@ impl EngineActor {
                 } else {
                     Cow::Borrowed(text.as_str())
                 };
+                let clipboard_only = PasteBehavior {
+                    paste_at_cursor: false,
+                    restore_clipboard: false,
+                };
                 let (result, delivery, fallback_error) = match injector.deliver(&pasted, &paste) {
                     Ok(DeliveryOutcome::Pasted) => (Ok(()), LastDelivery::Pasted, None),
                     // Found at the paste itself. The words stay out of the clipboard too.
@@ -116,6 +120,11 @@ impl EngineActor {
                     }
                     Ok(DeliveryOutcome::CopiedToClipboard) => {
                         if paste.paste_at_cursor {
+                            // The words were on the clipboard for the paste, space and all. If
+                            // the second copy fails, they still are.
+                            if matches!(pasted, Cow::Owned(_)) {
+                                let _ = injector.deliver(&text, &clipboard_only);
+                            }
                             let raw = "paste unavailable; text left on clipboard";
                             let reason = FailureReason::new_with_homes(
                                 FailureKind::Delivery,
@@ -138,10 +147,6 @@ impl EngineActor {
                             &err,
                             &[home_root.as_path(), local_root.as_path()],
                         );
-                        let clipboard_only = PasteBehavior {
-                            paste_at_cursor: false,
-                            restore_clipboard: false,
-                        };
                         match injector.deliver(&text, &clipboard_only) {
                             Ok(_) => (
                                 Ok(()),

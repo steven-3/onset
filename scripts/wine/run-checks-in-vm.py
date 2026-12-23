@@ -2569,15 +2569,18 @@ def step_6c_onset_dictation(
         sentinel: str,
         post_release_timeout: float,
         take_screenshots: bool,
+        follows: str = "",
     ) -> dict[str, Any]:
         assert target is not None and probe is not None and sender is not None
         result: dict[str, Any] = {"label": label, "ok": False}
 
-        # 1. Clear target EDIT box, ensure focus, seed clipboard with unique sentinel.
+        # 1. Clear target EDIT box, or keep the text this dictation `follows`. Ensure focus, seed
+        # clipboard with unique sentinel.
         target.drain_nowait()
-        _, kv_clr, _ = target_cmd("CLEAR", "CLEARED")
-        if kv_clr.get("wlen") != "0":
-            failures.append(f"{label}: failed to clear EDIT control ({kv_clr})")
+        _, kv_clr, _ = target_cmd("STATUS", "STATUS") if follows else target_cmd("CLEAR", "CLEARED")
+        if decode_hex_utf8(kv_clr.get("text_hex", "")) != follows:
+            failures.append(f"{label}: EDIT control does not hold {follows!r} before key down ({kv_clr})")
+        wlen_before = kv_clr.get("wlen")
         _, kv_foc, _ = target_cmd("FOCUS", "FOCUSED")
         if kv_foc.get("is_fg") != "1" or kv_foc.get("is_edit_focus") != "1":
             failures.append(f"{label}: paste-target failed to acquire focus before key down ({kv_foc})")
@@ -2720,12 +2723,12 @@ def step_6c_onset_dictation(
             if remaining_hold > 0:
                 time.sleep(remaining_hold)
 
-            # Confirm paste-target still has focus and is still empty right before key release.
+            # Confirm paste-target still has focus and is still unchanged right before key release.
             pre_up_lines = target.drain_nowait()
             _, kv_pre_up, _ = target_cmd("STATUS", "STATUS")
             if kv_pre_up.get("is_fg") != "1" or kv_pre_up.get("is_edit_focus") != "1":
                 failures.append(f"{label}: paste-target lost focus before key release ({kv_pre_up})")
-            if kv_pre_up.get("wlen") != "0" or any(ln.startswith("CHANGED") for ln in pre_up_lines):
+            if kv_pre_up.get("wlen") != wlen_before or any(ln.startswith("CHANGED") for ln in pre_up_lines):
                 failures.append(
                     f"{label}: text arrived BEFORE key release (AudioSourceExhausted or premature paste?): "
                     f"status={kv_pre_up} events={pre_up_lines}"
@@ -3120,7 +3123,8 @@ def step_6c_onset_dictation(
                         f"dictation #1 expected sound cues ['start', 'stop'], got {d1.get('sound_cues')}"
                     )
 
-                # 5. Dictation 2 (raw, warm speech model, immediately after bar hid).
+                # 5. Dictation 2 (raw, warm speech model, immediately after bar hid), right behind
+                # the first one in the same field. It must start with a space.
                 if onset_proc.poll() is None:
                     d2 = run_single_dictation(
                         label="5. Raw dictation #2 (warm)",
@@ -3134,15 +3138,15 @@ def step_6c_onset_dictation(
                         sentinel="onset-pre-dictation-clipboard-sentinel-2",
                         post_release_timeout=60.0,
                         take_screenshots=False,
+                        follows=pasted1,
                     )
                     timings["dictation2_warm_key_down_to_bar_ms"] = d2.get("key_down_to_bar_ms")
                     timings["dictation2_warm_key_up_to_text_ms"] = d2.get("key_up_to_text_ms")
                     pasted2 = d2.get("pasted_text", "")
                     pasted_records.append(f"[raw dictation 2]\n{pasted2}\n")
-                    if d2.get("ok") and pasted2 != expected_sentence:
-                        failures.append(
-                            f"dictation #2 text mismatch: got={pasted2!r} expected={expected_sentence!r}"
-                        )
+                    expected2 = f"{pasted1} {expected_sentence}" if pasted1 else expected_sentence
+                    if d2.get("ok") and pasted2 != expected2:
+                        failures.append(f"dictation #2 text mismatch: got={pasted2!r} expected={expected2!r}")
                     if d2.get("ok") and d2.get("sound_cues") != ["start", "stop"]:
                         failures.append(
                             f"dictation #2 expected sound cues ['start', 'stop'], got {d2.get('sound_cues')}"
@@ -4682,8 +4686,16 @@ REQUIRED_TESTS: dict[str, tuple[str, ...]] = {
 RELEASE_WORKER_TESTS_DEPS = Path("target/windows-worker-tests/x86_64-pc-windows-gnu/release/deps")
 # Test executables with no test that runs on Windows: the app's binary target, the FFI crate,
 # the engine's Unix-only rewrite cancel test, the live preview test, which needs the real
-# recognizer that this build leaves out, and the release signing tool's binary target.
-NO_TESTS_ON_WINDOWS = {"Onset", "inflect_ffi", "local_llm_cancel", "live_preview", "onset_release_sign"}
+# recognizer that this build leaves out, the release signing tool's binary target, and the check of
+# the character before the cursor in AppKit fields (step 6a reads it in a Windows field).
+NO_TESTS_ON_WINDOWS = {
+    "Onset",
+    "inflect_ffi",
+    "local_llm_cancel",
+    "live_preview",
+    "onset_release_sign",
+    "macos_char_before_cursor",
+}
 
 
 def test_exe_label(exe: Path) -> str:

@@ -36,9 +36,16 @@ impl FrontApp for PlatformFrontApp {
         Ok(crate::macos::front_app::is_secure_field())
     }
 
-    // Windows and Linux keep the default: what stands before the cursor is not known there.
-    #[cfg(target_os = "macos")]
+    // Linux keeps the default: what stands before the cursor is not known there.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     fn current_and_char_before_cursor(&self) -> Result<(Option<AppContext>, Option<char>)> {
-        crate::macos::front_app::current_and_char_before_cursor()
+        #[cfg(target_os = "macos")]
+        {
+            crate::macos::front_app::current_and_char_before_cursor()
+        }
+        #[cfg(target_os = "windows")]
+        {
+            crate::windows::front_app_current_and_char_before_cursor()
+        }
     }
 }
