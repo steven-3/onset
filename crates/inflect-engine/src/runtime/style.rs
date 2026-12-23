@@ -100,6 +100,8 @@ impl EngineActor {
     ) -> Option<String> {
         let meta = self.active_meta.as_mut().filter(|m| m.session == session)?;
         let applied = meta.style.applied()?.clone();
+        // The selected mode's text comes from the rules, with no rewrite asked for.
+        meta.rewrite = None;
         meta.mode = meta.selected.clone();
         meta.style = StyleState::Decided(match reason {
             SetAside::PasswordField => None,

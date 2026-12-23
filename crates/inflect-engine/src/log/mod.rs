@@ -161,7 +161,7 @@ pub struct FallbackLogPayload {
     pub at_ms: u64,
     pub session: u64,
     pub mode: String,
-    pub reason: &'static str,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone)]

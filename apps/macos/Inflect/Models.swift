@@ -114,47 +114,10 @@ struct ModelsPage: View {
                     Text(detail).muted().lineLimit(1).help(model.description ?? detail)
                 }.padding(.trailing, Space.gap).frame(maxWidth: .infinity, alignment: .leading)
                 Text(model.size).frame(width: WorkspaceSize.modelSize, alignment: .trailing).muted()
-                downloadButton(model).frame(width: WorkspaceSize.modelAction, alignment: .trailing)
+                ModelDownloadButton(model: model).frame(width: WorkspaceSize.modelAction, alignment: .trailing)
             }.padding(.vertical, Space.inset).frame(minHeight: WorkspaceSize.modelHeight)
-            downloadStatus(model).motion(store.progress[model.id] != nil)
+            ModelDownloadStatus(model: model).motion(store.progress[model.id] != nil)
             Rule()
-        }
-    }
-
-    @ViewBuilder private func downloadStatus(_ model: ModelSpec) -> some View {
-        if let value = store.progress[model.id] {
-            if case let .failed(message) = value.phase {
-                Label(message, systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(Onset.danger).textSelection(.enabled).padding(.bottom, Space.gap)
-            } else {
-                HStack(spacing: Space.menu) {
-                    ProgressView(value: value.fraction).progressViewStyle(OnsetProgress()).accessibilityLabel(model.name)
-                    if value.phase == .downloading {
-                        let total = value.totalBytes.map { " / " + ModelSpec.format($0) } ?? ""
-                        Text("\(ModelSpec.format(value.downloadedBytes))\(total)  \(value.percent)")
-                    } else { Text(value.activity) }
-                }.font(Type.small).foregroundStyle(Onset.secondary).padding(.bottom, Space.row)
-            }
-        }
-    }
-
-    @ViewBuilder private func downloadButton(_ model: ModelSpec) -> some View {
-        if store.installed.contains(where: { $0.spec.id == model.id }) {
-            if model.kind == .speech {
-                Button("Use") { store.perform { try $0.selectModel(model.id) } }.accessibilityLabel("Use \(model.name)")
-            } else { Text("Installed").pill() }
-        } else if let progress = store.progress[model.id] {
-            switch progress.phase {
-            case .failed:
-                Button("Try again") { store.perform { try $0.download(model) } }.accessibilityLabel("Retry download of \(model.name)")
-            case .verifying, .completed:
-                Text(progress.activity).muted()
-            default:
-                Button("Cancel") { store.cancelDownload(model.id) }.accessibilityLabel("Cancel download of \(model.name)")
-            }
-        } else {
-            Button("Download", systemImage: "arrow.down.to.line") { store.perform { try $0.download(model) } }
-                .accessibilityLabel("Download \(model.name)")
         }
     }
 
@@ -176,9 +139,9 @@ struct ModelsPage: View {
                 }
                 Spacer()
                 Text(model.size).font(Type.small).muted().fixedSize()
-                downloadButton(model).fixedSize()
+                ModelDownloadButton(model: model).fixedSize()
             }.padding(.vertical, Space.inset).frame(minHeight: EditorSize.modelRow)
-            downloadStatus(model).motion(store.progress[model.id] != nil)
+            ModelDownloadStatus(model: model).motion(store.progress[model.id] != nil)
             Rule()
         }
         HStack {
@@ -200,6 +163,59 @@ struct ModelsPage: View {
                 }
             }.padding(.vertical, Space.small).frame(minHeight: Space.block)
             Rule()
+        }
+    }
+}
+
+/// Starts, cancels or retries the download of `model`, or says that it is installed.
+struct ModelDownloadButton: View {
+    @Environment(Store.self) private var store
+    let model: ModelSpec
+    var title = "Download"
+
+    var body: some View {
+        if store.installed.contains(where: { $0.spec.id == model.id }) {
+            if model.kind == .speech {
+                Button("Use") { store.perform { try $0.selectModel(model.id) } }.accessibilityLabel("Use \(model.name)")
+            } else { Text("Installed").pill() }
+        } else if let progress = store.progress[model.id] {
+            switch progress.phase {
+            case .failed:
+                Button("Try again") { store.perform { try $0.download(model) } }.accessibilityLabel("Retry download of \(model.name)")
+            case .verifying, .completed:
+                Text(progress.activity).muted()
+            default:
+                Button("Cancel") { store.cancelDownload(model.id) }.accessibilityLabel("Cancel download of \(model.name)")
+            }
+        } else {
+            Button(title, systemImage: "arrow.down.to.line") { store.perform { try $0.download(model) } }
+                .accessibilityLabel("Download \(model.name)")
+        }
+    }
+}
+
+/// How far the download of `model` is, or why it stopped. Nothing when none runs.
+struct ModelDownloadStatus: View {
+    @Environment(Store.self) private var store
+    let model: ModelSpec
+    var bottom = Space.row
+
+    var body: some View {
+        if let value = store.progress[model.id] {
+            Group {
+                if case let .failed(message) = value.phase {
+                    Label(message, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(Onset.danger).textSelection(.enabled)
+                } else {
+                    HStack(spacing: Space.menu) {
+                        ProgressView(value: value.fraction).progressViewStyle(OnsetProgress()).accessibilityLabel(model.name)
+                        if value.phase == .downloading {
+                            let total = value.totalBytes.map { " / " + ModelSpec.format($0) } ?? ""
+                            Text("\(ModelSpec.format(value.downloadedBytes))\(total)  \(value.percent)")
+                        } else { Text(value.activity) }
+                    }.font(Type.small).foregroundStyle(Onset.secondary)
+                }
+            }.padding(.bottom, bottom)
         }
     }
 }

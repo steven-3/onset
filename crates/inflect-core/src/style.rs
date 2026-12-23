@@ -4,7 +4,8 @@
 
 use crate::history::AppContext;
 use crate::ids::ModeId;
-use crate::mode::{Mode, ModeKind};
+use crate::ids::ProviderId;
+use crate::mode::{Mode, ModeKind, PolishBackend};
 use serde::{Deserialize, Serialize};
 
 /// A way of writing that suits a kind of app.
@@ -213,6 +214,20 @@ impl AppStyles {
             });
         }
         styles
+    }
+
+    /// Whether a dictation in the selected mode, or in the style of a rule that is on, asks the
+    /// language model on this computer for a rewrite. Without one, both are written by rules.
+    pub fn want_local_model(&self, selected: &Mode) -> bool {
+        let wants = |mode: &Mode| mode.polish == PolishBackend::Llm(ProviderId::local());
+        // As in `style_for`: Raw keeps every word, whatever the app.
+        wants(selected)
+            || (self.enabled
+                && !matches!(selected.kind, ModeKind::Raw)
+                && self
+                    .rules()
+                    .iter()
+                    .any(|rule| rule.enabled && wants(&rule.style.mode())))
     }
 
     /// The style for a dictation into `app`, or `None` when the selected mode applies: no rule
@@ -681,6 +696,47 @@ mod tests {
         styles
             .style_for(&ModeKind::Clean, Some(&app(id, title)))
             .map(|applied| applied.rule)
+    }
+
+    #[test]
+    fn the_language_model_is_wanted_by_the_selected_mode_or_by_a_rule_that_is_on() {
+        let on = AppStyles::default();
+        let off = AppStyles {
+            enabled: false,
+            ..AppStyles::default()
+        };
+        let mut casual_only = on.rules();
+        for rule in &mut casual_only {
+            if rule.id == "mail" {
+                rule.enabled = false;
+            } else {
+                rule.style = Style::Casual;
+            }
+        }
+        let casual_only = AppStyles::with_rules(true, &casual_only);
+        for (what, styles, mode, wanted) in [
+            ("Prompt selected", &off, Mode::prompt(), true),
+            ("rules on beside Clean", &on, Mode::clean(), true),
+            ("rules off beside Clean", &off, Mode::clean(), false),
+            (
+                "Casual rules beside Clean",
+                &casual_only,
+                Mode::clean(),
+                false,
+            ),
+            ("rules on beside Raw", &on, Mode::raw(), false),
+            (
+                "a connected service",
+                &off,
+                Mode {
+                    polish: PolishBackend::Llm(ProviderId::new("service")),
+                    ..Mode::prompt()
+                },
+                false,
+            ),
+        ] {
+            assert_eq!(styles.want_local_model(&mode), wanted, "{what}");
+        }
     }
 
     /// The frozen routing set: Mac and Windows apps, browser pages, and look-alikes that must

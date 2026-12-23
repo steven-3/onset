@@ -24,8 +24,8 @@ use crate::log::{LogEvent, LogSender};
 use inflect_audio::VoiceActivityDetector;
 use inflect_core::{
     AppContext, AppliedStyle, CancelledDictation, CancelledStage, HistoryEntry, HistoryId,
-    HistoryStatus, InflectError, Mode, ModelId, SessionId, SessionState, SttEngine, SttInterrupt,
-    SttOptions, Timings, Transcript,
+    HistoryStatus, InflectError, Mode, ModelId, Rewrite, SessionId, SessionState, SttEngine,
+    SttInterrupt, SttOptions, Timings, Transcript,
 };
 use inflect_text::{VocabMatcher, polish_with_matcher_with_hits};
 use std::collections::VecDeque;
@@ -57,6 +57,8 @@ pub(super) struct KeptContext {
     pub(super) model: ModelId,
     pub(super) app: Option<AppContext>,
     pub(super) style: Option<AppliedStyle>,
+    /// How the rewrite went, when it had ended: the words are then the ones it left.
+    pub(super) rewrite: Option<Rewrite>,
     pub(super) ended_at_ms: u64,
     /// What History says happened to the words.
     pub(super) status: HistoryStatus,
@@ -564,6 +566,7 @@ fn entry(
         status: context.status,
         sensitive,
         style: context.style,
+        rewrite: context.rewrite,
     })
 }
 
@@ -622,6 +625,7 @@ impl super::EngineActor {
             model: context.model,
             app: context.app,
             style: context.style,
+            rewrite: context.rewrite,
             ended_at_ms: epoch_ms(),
             status: HistoryStatus::Cancelled,
             timings,

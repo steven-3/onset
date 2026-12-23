@@ -172,6 +172,8 @@ nonisolated struct HistoryEntry: Identifiable, Codable {
     var sensitive = false
     /// The style an app rule chose. `mode` is then that style's mode.
     var style: AppliedStyle?
+    /// How the language model's rewrite went, in a few words. Absent in a mode that asks for none.
+    var rewrite: String?
 }
 
 nonisolated enum HistoryStatus: Equatable, Codable {

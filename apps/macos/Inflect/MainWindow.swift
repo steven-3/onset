@@ -90,7 +90,7 @@ struct Workspace: View {
     @Environment(Store.self) private var store
     var correcting = false
     var editing: Mode?
-    var preset = ProviderPreset.openai
+    var preset = ProviderPreset.builtin
     var connection: ConnectionVerdict?
 
     var body: some View {

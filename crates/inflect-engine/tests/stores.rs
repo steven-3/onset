@@ -58,6 +58,7 @@ fn sample_entry(
         status: HistoryStatus::Delivered,
         sensitive: false,
         style: None,
+        rewrite: None,
     }
 }
 

@@ -4,6 +4,8 @@ import SwiftUI
 enum Scenario: String, CaseIterable {
     case fresh, typical, worst
     case noModel = "no-model", downloading, failed
+    /// A speech model, and no language model for Prompt and Professional.
+    case rulesOnly = "no-language-model"
     case microphone, accessibility, monitoring = "input-monitoring", rejected, engine
 
     static let engineError = "Could not open the audio input. The selected microphone was disconnected while recording. Choose another input in Settings."
@@ -31,7 +33,7 @@ enum Scenario: String, CaseIterable {
                 client.settings.providers = [ProviderConfig(id: preset.id, name: preset.rawValue,
                     kind: .openAiCompatible(baseUrl: preset.endpoint, model: preset.defaultModel, key: "sample"))]
             }
-            for kind in ModelKind.allCases {
+            for kind in ModelKind.allCases where !(self == .rulesOnly && kind == .llm) {
                 if let item = client.catalog.first(where: { $0.kind == kind }) {
                     client.install(item)
                     if kind == .speech { client.settings.speechModel = item.id }
@@ -203,6 +205,32 @@ extension SnapshotRenderer {
                     Onset.desktop
                     StripExamples(store: store, sample: fixtures.sample)
                 }.onset(store)
+            }
+
+            if scenario == .rulesOnly || scenario == .typical, let client = store.engine as? MockEngineClient {
+                client.entries[0].mode = "prompt"
+                client.entries[0].rewrite = scenario == .typical ? "Rewritten on this Mac" : "Word rules only: no language model"
+                store.reload()
+                store.section = .history
+                try render("history-rewrite") {
+                    MainWindow { HistoryPage(raw: true) }.frame(width: LayoutSize.window.width, height: LayoutSize.window.height)
+                }
+            }
+            if scenario == .rulesOnly, let model = store.missingLanguageModel {
+                store.section = .history
+                try render("compact-history") {
+                    Workspace().frame(width: LayoutSize.compactWindow.width, height: LayoutSize.compactWindow.height)
+                }
+                try workspace("local", .providers, preset: .builtin)
+                try workspace("new-mode", .modes, mode: Mode(name: "", kind: .custom(instructions: ""), polish: .llm("local")))
+                for (name, phase) in [("downloading", DownloadPhase.downloading),
+                                      ("failed", .failed(message: "Check your internet connection, then try again."))] {
+                    store.engine.observer?(.downloadProgress(DownloadProgress(modelId: model.id,
+                        downloadedBytes: model.sizeBytes * 38 / 100, totalBytes: model.sizeBytes, phase: phase)))
+                    try menu("menu-" + name)
+                    try workspace("history-" + name, .history)
+                    try workspace("local-" + name, .providers, preset: .builtin)
+                }
             }
 
             guard [.fresh, .typical, .worst].contains(scenario) else { continue }

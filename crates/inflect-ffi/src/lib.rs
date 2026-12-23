@@ -530,6 +530,12 @@ pub fn default_app_styles() -> FfiAppStyles {
     AppStyles::default().into()
 }
 
+/// Whether the selected mode, or a style a rule may choose, asks for the built-in language model.
+#[uniffi::export]
+pub fn wants_local_model(selected: FfiMode, styles: FfiAppStyles) -> bool {
+    AppStyles::from(styles).want_local_model(&selected.into())
+}
+
 #[uniffi::export]
 pub fn provider_presets() -> Vec<FfiProviderPreset> {
     PROVIDER_PRESETS.iter().map(Into::into).collect()
@@ -599,6 +605,13 @@ pub fn shared_copy() -> FfiSharedCopy {
         history_off: copy::HISTORY_OFF.to_owned(),
         history_empty_paste: copy::HISTORY_EMPTY_PASTE.to_owned(),
         history_empty_copy: copy::HISTORY_EMPTY_COPY.to_owned(),
+        language_model_offer: copy::LANGUAGE_MODEL_OFFER.to_owned(),
+        language_model_needed: copy::LANGUAGE_MODEL_NEEDED.to_owned(),
+        language_model_not_installed: copy::LANGUAGE_MODEL_NOT_INSTALLED.to_owned(),
+        language_model_installed: copy::LANGUAGE_MODEL_INSTALLED.to_owned(),
+        language_model_without: copy::LANGUAGE_MODEL_WITHOUT.to_owned(),
+        language_model_about: copy::language_model_about(),
+        language_model_keeps_text: copy::language_model_keeps_text(),
     }
 }
 
@@ -606,6 +619,12 @@ pub fn shared_copy() -> FfiSharedCopy {
 pub fn mode_summary(kind: FfiModeKind) -> String {
     let core: ModeKind = kind.into();
     copy::mode_summary(&core).to_owned()
+}
+
+/// Under a connected service: when Onset uses it.
+#[uniffi::export]
+pub fn service_used_for(name: String) -> String {
+    copy::service_used_for(&name)
 }
 
 #[uniffi::export]
