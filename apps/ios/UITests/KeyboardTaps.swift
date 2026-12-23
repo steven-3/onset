@@ -45,11 +45,99 @@ nonisolated final class KeyboardTaps: XCTestCase {
         ])).firstMatch
     }
 
-    /// The bar says different things with and without Full Access, so our own size key tells which keyboard it is.
+    /// The bar says different things with and without Full Access, so our own keys tell which keyboard it is.
     @MainActor private func showOnsetLetters() {
-        let full = key("Letters, full keyboard"), compact = key("Compact keyboard")
-        for _ in 0..<4 where !compact.exists && !full.waitForExistence(timeout: 5) { app.buttons["Next keyboard"].tap() }
+        let full = key("Letters, full keyboard"), emoji = emojiKey
+        for _ in 0..<4 where !emoji.exists && !full.waitForExistence(timeout: 5) { app.buttons["Next keyboard"].tap() }
         if full.waitForExistence(timeout: 5) { full.tap() }
-        XCTAssert(compact.waitForExistence(timeout: 5) && key("g").exists, "Onset’s letters did not come")
+        XCTAssert(emoji.waitForExistence(timeout: 5) && key("g").exists, "Onset’s letters did not come")
+    }
+
+    @MainActor private var emojiKey: XCUIElement {
+        app.descendants(matching: .any).matching(identifier: "onset-emoji").firstMatch
+    }
+
+    /// A picture of the lower half, where `TEST_RUNNER_PICS` names a folder.
+    @MainActor private func look(_ name: String) {
+        guard let folder = ProcessInfo.processInfo.environment["PICS"] else { return }
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(filePath: folder).appending(path: "\(name).png"))
+    }
+
+    @MainActor private func openField() -> XCUIElement {
+        app.launchArguments = ["-stage", "setup-5"]
+        app.launch()
+        let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
+        XCTAssert(field.waitForExistence(timeout: 20))
+        field.tap()
+        showOnsetLetters()
+        return field
+    }
+
+    @MainActor func testEmojiAndTheWayBack() throws {
+        let field = openField()
+        for letter in "hi" { key(String(letter)).tap() }
+        look("letters")
+        emojiKey.tap()
+        let search = app.buttons["emoji-search"]
+        XCTAssert(search.waitForExistence(timeout: 5), "the emoji did not come")
+        look("emoji")
+        let laugh = app.cells.matching(NSPredicate(format: "label == 'face with tears of joy'")).firstMatch
+        XCTAssert(laugh.waitForExistence(timeout: 5))
+        laugh.tap()
+        XCTAssertEqual(text(of: field), "Hi😂")
+
+        let wave = "waving hand"
+        app.buttons["Smileys & People"].tap()
+        look("emoji-people")
+        search.tap()
+        XCTAssert(key("w").waitForExistence(timeout: 5))
+        for letter in "waving" { key(String(letter)).tap() }
+        let found = app.buttons[wave].firstMatch
+        XCTAssert(found.waitForExistence(timeout: 5), "nothing was found")
+        look("emoji-search")
+        found.tap()
+        XCTAssertEqual(text(of: field), "Hi😂👋")
+        app.buttons["Close search"].tap()
+
+        // Held, a hand offers its skin tones: the finger slides from the yellow one to the fourth.
+        let thumb = app.cells.matching(NSPredicate(format: "label == 'thumbs up'")).firstMatch
+        XCTAssert(thumb.waitForExistence(timeout: 5))
+        let from = thumb.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        from.press(forDuration: 0.8, thenDragTo: from.withOffset(CGVector(dx: 130, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssert(text(of: field).hasPrefix("Hi😂👋👍") && text(of: field).last != "👍", text(of: field))
+
+        app.buttons["Delete"].firstMatch.tap()
+        XCTAssertEqual(text(of: field), "Hi😂👋")
+        app.buttons["Letters"].firstMatch.tap()
+        XCTAssert(key("g").waitForExistence(timeout: 5))
+        look("letters-again")
+    }
+
+    /// Up to every key, back down with the button in the bar.
+    @MainActor func testTheCompactSizeIsInTheBar() throws {
+        _ = openField()
+        key("a").tap(); key("Delete").tap()
+        let compact = app.buttons["compact"]
+        XCTAssert(compact.waitForExistence(timeout: 12), "no button for the compact size")
+        look("compact-button")
+        compact.tap()
+        XCTAssert(key("Letters, full keyboard").waitForExistence(timeout: 5))
+        look("compact")
+    }
+
+    @MainActor func testHeldKeysDoWhatApplesDo() throws {
+        let field = openField()
+        for letter in "one" { key(String(letter)).tap() }
+        key("Space").tap()
+        for letter in "two" { key(String(letter)).tap() }
+        XCTAssertEqual(text(of: field), "One two")
+        // The cursor goes back by a word, on the space bar.
+        let space = key("Space").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        space.press(forDuration: 0.6, thenDragTo: space.withOffset(CGVector(dx: -21, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        key("Return").tap()
+        XCTAssertEqual(text(of: field), "One\n two")
+        space.press(forDuration: 0.6, thenDragTo: space.withOffset(CGVector(dx: 0, dy: -20)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        key("Delete").press(forDuration: 1.2)
+        XCTAssert(text(of: field).hasSuffix("\n two") || text(of: field) == " two", text(of: field))
     }
 }

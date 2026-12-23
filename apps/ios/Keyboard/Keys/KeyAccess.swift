@@ -16,6 +16,8 @@ final class KeyElement: UIAccessibilityElement {
         accessibilityFrameInContainerSpace = key.touchArea
         accessibilityLabel = kind.spokenName(isCapital: isCapital, returnKey: surface.returnKey)
         accessibilityTraits = .keyboardKey
+        // Apple’s keyboard has a key of the same name.
+        if kind == .emoji { accessibilityIdentifier = "onset-emoji" }
         if kind == .returnKey, !surface.returnKey.isEnabled { accessibilityTraits.insert(.notEnabled) }
         if case .shift = kind {
             accessibilityValue = surface.isCapsLocked ? "Caps lock" : surface.isShifted ? "On" : nil

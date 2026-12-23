@@ -4,6 +4,8 @@ import SwiftUI
 struct TalkBar: View {
     let model: BarModel
     let metrics: BarMetrics
+    /// Its search takes the bar’s left side while the emoji are open.
+    var desk: EmojiDesk?
     /// Pulled up or down by a finger: distance and speed upwards. Returns whether that was enough.
     var onPull: (CGFloat, CGFloat) -> Bool = { _, _ in false }
     var onChoose: (Suggestion) -> Void = { _ in }
@@ -18,7 +20,7 @@ struct TalkBar: View {
                 SideButton(side: side, metrics: metrics, onRead: model.readText) { model.handle(.sideTapped) }
                     .transition(.opacity)
             }
-            BarBody(model: model, metrics: metrics, onPull: onPull, onChoose: onChoose, onCompact: onCompact)
+            BarBody(model: model, metrics: metrics, desk: desk, onPull: onPull, onChoose: onChoose, onCompact: onCompact)
         }
         .background { BarGlass(side: side, isTall: model.state.isTall, metrics: metrics) }
         .animation(Moves.grow(reducesMotion), value: side)
@@ -115,6 +117,7 @@ enum BarFace: Equatable {
 struct BarBody: View {
     let model: BarModel
     let metrics: BarMetrics
+    let desk: EmojiDesk?
     var onPull: (CGFloat, CGFloat) -> Bool
     var onChoose: (Suggestion) -> Void
     var onCompact: () -> Void
@@ -128,9 +131,10 @@ struct BarBody: View {
 
     /// Dictate as a microphone alone, when the word would push something else away.
     private var isNarrow: Bool {
-        showsSuggestions
+        showsSuggestions || face == .rest && emoji != .away
             || model.state.side != nil && !metrics.isLandscape && (metrics.textStep > 0 || hasLongMode)
     }
+    private var emoji: EmojiDesk.Place { desk?.place ?? .away }
     private var hasLongMode: Bool { ModeList.name(model.mode).count > 8 }
 
     var body: some View {
@@ -142,13 +146,14 @@ struct BarBody: View {
             content
         }
         .overlay(alignment: .trailing) {
-            if face.hasDictate || face.isOpen {
+            if face.hasDictate && !(face == .rest && emoji == .search) || face.isOpen {
                 TalkControl(model: model, metrics: metrics, face: face, isNarrow: isNarrow)
                     .transition(.opacity)
             }
         }
         .animation(Moves.change(reducesMotion), value: face)
         .animation(Moves.change(reducesMotion), value: showsSuggestions)
+        .animation(Moves.change(reducesMotion), value: emoji)
         .animation(Moves.change(reducesMotion), value: model.state)
         .frame(maxWidth: .infinity)
         .frame(height: metrics.height(isTall: isTall))
@@ -166,6 +171,8 @@ struct BarBody: View {
 
     @ViewBuilder private var content: some View {
         switch face {
+        case .rest where desk != nil && emoji != .away:
+            BarEmoji(desk: desk!, metrics: metrics).transition(.opacity)
         case .rest: BarRest(
             model: model, metrics: metrics, suggestions: showsSuggestions ? model.shownSuggestions : [],
             // Beside a long name or Undo there is no room for it.

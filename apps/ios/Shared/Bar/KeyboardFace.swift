@@ -5,6 +5,7 @@ import SwiftUI
 struct KeyboardFace: View {
     let model: BarModel
     let shape: KeyboardShape
+    var desk: EmojiDesk?
     var onPull: (CGFloat, CGFloat) -> Bool = { _, _ in false }
     var onChoose: (Suggestion) -> Void = { _ in }
     var onCompact: () -> Void = {}
@@ -13,7 +14,7 @@ struct KeyboardFace: View {
     var body: some View {
         let metrics = shape.metrics
         VStack(spacing: 0) {
-            TalkBar(model: model, metrics: metrics, onPull: onPull, onChoose: onChoose, onCompact: onCompact)
+            TalkBar(model: model, metrics: metrics, desk: desk, onPull: onPull, onChoose: onChoose, onCompact: onCompact)
                 .padding(.top, metrics.top)
                 .frame(height: metrics.stripHeight(isTall: model.state.isTall), alignment: .top)
             GeometryReader { _ in
