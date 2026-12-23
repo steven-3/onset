@@ -167,9 +167,12 @@ struct NoteIsItsOwnTests {
         await world.says("two", in: listener)
         talk.stop()
         await until("done") { !listener.isActive }
+        talk.choose(mode: "casual")
+        await until("written again") { talk.outcome?.shown == "casual:two" }
+        #expect(Set(texts) == ["clean:one", "casual:two"])
         await pressShortcut("three")
         await listener.finish()
-        #expect(Set(texts) == ["clean:one", "clean:two"])
+        #expect(Set(texts) == ["clean:one", "casual:two"])
     }
 
     @Test func theShortcutLeavesTheOpenNoteAlone() async throws {
