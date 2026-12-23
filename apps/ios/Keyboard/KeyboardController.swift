@@ -60,7 +60,10 @@ final class KeyboardController: UIInputViewController {
         keys.onKeyboardList = { [weak self] in self?.handleInputModeList(from: $0, with: $1) }
         keys.onNextKeyboard = { [weak self] in self?.advanceToNextInputMode() }
         keys.globe.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
-        typing.onChange = { [keys] in keys.follow($0) }
+        typing.onChange = { [weak self] in
+            self?.keys.follow($0)
+            self?.readReturnKey()
+        }
         // iOS answers on a queue of its own.
         requestSupplementaryLexicon { @Sendable [spelling] lexicon in
             Task { @MainActor in spelling.learn(lexicon) }
@@ -216,7 +219,8 @@ final class KeyboardController: UIInputViewController {
         if keys.showsGlobe != needsInputModeSwitchKey { keys.showsGlobe = needsInputModeSwitchKey }
         let metrics = shape.metrics
         let room = view.bounds.inset(by: view.safeAreaInsets)
-        let width = min(room.width, Tokens.Size.keyboardWidth)
+        // A phone lying down has the whole width, like Apple’s keyboard. An iPad does not.
+        let width = shape.isLandscape ? room.width : min(room.width, Tokens.Size.keyboardWidth)
         let left = room.midX - width / 2
         // From the bottom up: iOS sometimes adds a strip above, and the bar stays with its keys.
         let whole = metrics.keyboardHeight(isTall: bar.state.isTall)
@@ -228,6 +232,7 @@ final class KeyboardController: UIInputViewController {
 
     private func readTraits() {
         shape.isLandscape = traitCollection.userInterfaceIdiom == .phone && traitCollection.verticalSizeClass == .compact
+        shape.isPad = traitCollection.userInterfaceIdiom == .pad
         shape.textStep = switch traitCollection.preferredContentSizeCategory {
         case let size where size >= .extraExtraExtraLarge: 3
         case .extraExtraLarge: 2
@@ -248,9 +253,17 @@ final class KeyboardController: UIInputViewController {
         case .resize(let size):
             resize(to: size)
             show(size == .compact ? .compact : .letters)
-        default: typing.press(event)
+        case .returnKey where !returnKey.isEnabled:
+            break
+        default:
+            typing.press(event)
+            // iOS does not say when our own delete emptied the field.
+            if field.proxy?.enablesReturnKeyAutomatically == true { lookSoon() }
         }
     }
+
+    private var returnKey: ReturnKey { field.returnKey(hasTyped: typing.hasTextBefore) }
+    private func readReturnKey() { keys.returnKey = returnKey }
 
     private func pull(up distance: CGFloat, speed: CGFloat) -> Bool {
         let before = shape.size
@@ -310,7 +323,7 @@ final class KeyboardController: UIInputViewController {
 
     private func readField() {
         typing.readRules()
-        if keys.returnKeyLabel != field.returnKeyLabel { keys.returnKeyLabel = field.returnKeyLabel }
+        readReturnKey()
         guard field.wantsNumbers else {
             if numbersFor != nil {
                 numbersFor = nil

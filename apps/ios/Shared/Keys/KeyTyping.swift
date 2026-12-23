@@ -44,6 +44,9 @@ final class KeyTyping {
         if edit == TextEdit() { show() } else { apply(edit) }
     }
 
+    /// There is text before the cursor, also what iOS has not reported yet.
+    var hasTextBefore: Bool { !context.before(field.textBeforeCursor, at: now).isEmpty }
+
     func choose(_ suggestion: Suggestion) {
         bar.handle(.typed)
         apply(engine.edit(choosing: suggestion, before: context.before(field.textBeforeCursor, at: now)))
@@ -87,8 +90,7 @@ final class KeyTyping {
     }
 
     private func show() {
-        let hasText = !context.before(field.textBeforeCursor, at: now).isEmpty
-        bar.suggestions = engine.rules.corrects && hasText ? engine.suggestions : []
+        bar.suggestions = engine.rules.corrects && hasTextBefore ? engine.suggestions : []
         onChange(engine)
     }
 }

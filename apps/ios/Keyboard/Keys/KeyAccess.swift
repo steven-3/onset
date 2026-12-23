@@ -14,8 +14,9 @@ final class KeyElement: UIAccessibilityElement {
         super.init(accessibilityContainer: surface)
         let isCapital = surface.isShifted || surface.isCapsLocked
         accessibilityFrameInContainerSpace = key.touchArea
-        accessibilityLabel = kind.spokenName(isCapital: isCapital, returnLabel: surface.returnKeyLabel)
+        accessibilityLabel = kind.spokenName(isCapital: isCapital, returnKey: surface.returnKey)
         accessibilityTraits = .keyboardKey
+        if kind == .returnKey, !surface.returnKey.isEnabled { accessibilityTraits.insert(.notEnabled) }
         if case .shift = kind {
             accessibilityValue = surface.isCapsLocked ? "Caps lock" : surface.isShifted ? "On" : nil
             if isCapital { accessibilityTraits.insert(.selected) }
@@ -34,7 +35,7 @@ final class KeyElement: UIAccessibilityElement {
         get {
             guard let surface, let index = surface.layout.index(of: kind),
                   let options = KeyOptions(for: surface.layout.keys[index], uppercase: surface.isShifted || surface.isCapsLocked,
-                                           in: surface.bounds.width, letterWidth: surface.layout.letterWidth) else { return nil }
+                                           in: surface.layout) else { return nil }
             return options.items.filter { $0.lowercased() != kind.spokenCharacter }.map { text in
                 UIAccessibilityCustomAction(name: text) { [weak surface] _ in
                     surface?.onEvent?(.character(text, candidates: [:]))

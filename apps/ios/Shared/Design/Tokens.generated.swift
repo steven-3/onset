@@ -54,8 +54,18 @@ nonisolated enum Tokens {
         static let barSuccess = ColorPair(light: 0x6CC892, dark: 0x6CC892)
         static let barShadow = ColorPair(light: 0x000000, dark: 0x000000)
         static let barWarning = ColorPair(light: 0xF0B95A, dark: 0xF0B95A)
-        static let key = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.8, darkAlpha: 0.164)
-        static let keyPressed = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 1, darkAlpha: 0.34)
+        static let key = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.95, darkAlpha: 0.164)
+        static let keyPressed = ColorPair(light: 0x565656, dark: 0xF6F6F6, lightAlpha: 0.207, darkAlpha: 0.458)
+        static let letterPressed = ColorPair(light: 0xE3E3E3, dark: 0xD9D9D9, lightAlpha: 0.76, darkAlpha: 0.4)
+        static let keyPopover = ColorPair(light: 0xFFFFFF, dark: 0x565656, lightAlpha: 1, darkAlpha: 1)
+        static let accentChosen = ColorPair(light: 0xE4E4E6, dark: 0x616164, lightAlpha: 1, darkAlpha: 1)
+        static let returnMain = ColorPair(light: 0x007AFF, dark: 0x007AFF, lightAlpha: 1, darkAlpha: 1)
+        static let returnOff = ColorPair(light: 0x565656, dark: 0xF6F6F6, lightAlpha: 0.24, darkAlpha: 0.416)
+        static let symbolOff = ColorPair(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.1, darkAlpha: 0.1)
+        static let suggestion = ColorPair(light: 0x4A4A4C, dark: 0xA2A2A2, lightAlpha: 1, darkAlpha: 1)
+        static let suggestionNext = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.6, darkAlpha: 0.37)
+        static let tile = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.8, darkAlpha: 0.164)
+        static let tileChosen = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 1, darkAlpha: 0.34)
         static let restControl = ColorPair(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.07, darkAlpha: 0.13)
         static let swipeDelete = ColorPair(light: 0xB3261E, dark: 0xB3261E, lightAlpha: 1, darkAlpha: 1)
         static let swipeCopy = ColorPair(light: 0x62666E, dark: 0x62666E, lightAlpha: 1, darkAlpha: 1)
@@ -107,14 +117,17 @@ nonisolated enum Tokens {
     }
 
     enum Size {
-        static let keyWidth: CGFloat = 32.8
         static let keyHeight: CGFloat = 43
-        static let keyGap: CGFloat = 6.7
+        static let keyGap: CGFloat = 6
         static let rowGap: CGFloat = 11
-        static let keyMargin: CGFloat = 6.8
-        static let keyRadius: CGFloat = 7
-        static let compactHeight: CGFloat = 164
-        static let fullHeight: CGFloat = 265
+        static let keyMargin: CGFloat = 6.5
+        static let keyRadius: CGFloat = 8
+        static let keyMarginLandscape: CGFloat = 4
+        static let popoverRadius: CGFloat = 13.5
+        static let accentsRadius: CGFloat = 20
+        static let accentRadius: CGFloat = 10
+        static let compactHeight: CGFloat = 156
+        static let fullHeight: CGFloat = 270
         static let barCompact: CGFloat = 48
         static let barFull: CGFloat = 42
         static let barTall: CGFloat = 76
@@ -161,7 +174,6 @@ nonisolated enum Tokens {
         static let suggestion: CGFloat = 68
         static let suggestionMode: CGFloat = 110
         static let keyboardWidth: CGFloat = 620
-        static let keyRadiusLandscape: CGFloat = 6
         static let trail: CGFloat = 7
         static let trailTip: CGFloat = 18
         static let trailLength: CGFloat = 420

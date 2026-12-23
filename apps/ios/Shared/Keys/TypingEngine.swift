@@ -275,7 +275,7 @@ final class TypingEngine: Typing {
         }
         var result: [Suggestion] = []
         if let written = correction(in: context) {
-            result = [Suggestion(text: context.word, isVerbatim: true), Suggestion(text: written)]
+            result = [Suggestion(text: context.word, isVerbatim: true), Suggestion(text: written, isNext: true)]
         } else if isKnown(context.word) || kept.contains(context.word.lowercased()) {
             result = [Suggestion(text: context.word)]
         }

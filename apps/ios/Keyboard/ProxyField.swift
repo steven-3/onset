@@ -60,20 +60,10 @@ final class ProxyField: TypingField {
         }
     }
 
-    /// The word on the return key, or nothing for its symbol.
-    var returnKeyLabel: String? {
-        switch proxy?.returnKeyType {
-        case .go: "go"
-        case .google, .yahoo, .search: "search"
-        case .join: "join"
-        case .next: "next"
-        case .route: "route"
-        case .send: "send"
-        case .done: "done"
-        case .emergencyCall: "SOS"
-        case .continue: "continue"
-        default: nil
-        }
+    /// `hasTyped`: iOS tells late about what this keyboard wrote.
+    func returnKey(hasTyped: Bool) -> ReturnKey {
+        guard let proxy else { return ReturnKey() }
+        return ReturnKey(proxy, hasText: hasTyped || proxy.hasText || textAfterCursor?.isEmpty == false || selectedText?.isEmpty == false)
     }
 
     private static let privateContent: Set<UITextContentType> = [

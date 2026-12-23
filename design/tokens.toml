@@ -219,22 +219,37 @@ text_area = 112.0       # a field of several lines
 
 # iPhone app and keyboard, in points at a 402 wide screen. `*_alpha` is the opacity over what iOS draws.
 [ios_colors]
-key          = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 0.80, dark_alpha = 0.164 } # (measure)
-key_pressed  = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 1.00, dark_alpha = 0.34 }
+# The keys, as on Apple's keyboard in iOS 27.2. Each fill takes the place of the one before it.
+key            = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 0.95, dark_alpha = 0.164 }
+key_pressed    = { light = 0x565656, dark = 0xF6F6F6, light_alpha = 0.207, dark_alpha = 0.458 }
+letter_pressed = { light = 0xE3E3E3, dark = 0xD9D9D9, light_alpha = 0.76, dark_alpha = 0.40 }  # below its popover
+key_popover    = { light = 0xFFFFFF, dark = 0x565656, light_alpha = 1.00, dark_alpha = 1.00 }
+accent_chosen  = { light = 0xE4E4E6, dark = 0x616164, light_alpha = 1.00, dark_alpha = 1.00 }  # in the row of a held letter
+return_main    = { light = 0x007AFF, dark = 0x007AFF, light_alpha = 1.00, dark_alpha = 1.00 }  # search, send, go, done
+return_off     = { light = 0x565656, dark = 0xF6F6F6, light_alpha = 0.24, dark_alpha = 0.416 } # while the field is empty
+symbol_off     = { light = 0x000000, dark = 0xFFFFFF, light_alpha = 0.10, dark_alpha = 0.10 }
+suggestion      = { light = 0x4A4A4C, dark = 0xA2A2A2, light_alpha = 1.00, dark_alpha = 1.00 }
+suggestion_next = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 0.60, dark_alpha = 0.37 } # behind the word space puts in
+# The mode tiles, which stand in the place of the keys.
+tile         = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 0.80, dark_alpha = 0.164 }
+tile_chosen  = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 1.00, dark_alpha = 0.34 }
 rest_control = { light = 0x000000, dark = 0xFFFFFF, light_alpha = 0.07, dark_alpha = 0.13 }  # plain buttons in a resting bar
 # Behind the white symbol of a swipe action.
 swipe_delete = { light = 0xB3261E, dark = 0xB3261E, light_alpha = 1.00, dark_alpha = 1.00 }
 swipe_copy   = { light = 0x62666E, dark = 0x62666E, light_alpha = 1.00, dark_alpha = 1.00 }
 
 [ios]
-key_width = 32.8        # at 402 wide; formula in section 3
-key_height = 43.0
-key_gap = 6.7
+key_height = 43.0       # Apple's, like the gaps, the margin and the radius
+key_gap = 6.0
 row_gap = 11.0
-key_margin = 6.8
-key_radius = 7.0
-compact_height = 164.0  # ours; 239 with the iOS area
-full_height = 265.0     # ours; 340 with the iOS area, 5 more than Apple's
+key_margin = 6.5
+key_radius = 8.0
+key_margin_landscape = 4.0 # inside the safe area, which iOS makes 13 wider for a keyboard than for an app
+popover_radius = 13.5
+accents_radius = 20.0   # the row of a held letter
+accent_radius = 10.0
+compact_height = 156.0  # ours; 231 with the iOS area
+full_height = 270.0     # ours; 345 with the iOS area
 bar_compact = 48.0
 bar_full = 42.0
 bar_tall = 76.0
@@ -281,7 +296,6 @@ restore_full = 102.0
 suggestion = 68.0       # the least a suggested word gets
 suggestion_mode = 110.0 # the most a mode name gets beside them
 keyboard_width = 620.0  # on an iPad
-key_radius_landscape = 6.0
 trail = 7.0             # the line behind a swiping finger
 trail_tip = 18.0
 trail_length = 420.0    # it fades over this much of the way

@@ -4,7 +4,7 @@
 
 - The drawings ("the board") were an HTML mock-up and are not in the repository. Nothing here has run on an iPhone, only in the simulator. Section 16 lists what a device must settle.
 - All sizes are points at 402 x 874. "Ours" means the extension's view; iOS draws the backdrop, the globe and about 75 pt below it.
-- Values marked (measure) come from third-party measurements. Re-measure on iOS 27 before release.
+- The keys follow Apple’s keyboard. Their numbers were measured in the iOS 27.2 simulator on an iPhone 18 Pro.
 
 ## 1. Rules that hold everywhere
 
@@ -42,24 +42,29 @@ Font: system font only, tracking left to the system. In the app every text has a
 
 Root view: white at alpha 0.004, `UIInputView(inputViewStyle: .keyboard)`, `allowsSelfSizing = true`, one height constraint. iOS gives a keyboard no touch where all of it is fully clear, so with a clear root every tap between two keys is lost: a third of the letter area. Paint nothing anyone could see and do not round corners. Set `hasDictationKey = true` in `init`. Show our own globe (long-press list through `handleInputModeList(from:with:)`) only when `needsInputModeSwitchKey` is true at layout time; it then takes the place left of space.
 
-For any width `W`: `key_width = (W - 2 x 6.8 - 9 x 6.7) / 10`. Everything below follows from it. Sizes are never hard-coded to 402.
+The keys stand where Apple’s stand, to a third of a point, upright and lying down. `KeyRows` has the heights, `KeyLayout` the columns. For any width `W` the row is `W - 13 + 6` wide (upright: 6.5 at each side, gaps of 6). A letter has a tenth of it, shift and delete 13%, `123` and the key beside it 12.5% each, return 25%, space the rest, each less the gap. Edges snap to whole pixels. Sizes are never hard-coded to 402.
 
-### Rows, measured from the top of our view
+### Rows, measured from the bottom of our view
 
-| | Compact (164) | Full (265) |
+| | Compact (156) | Full (270) |
 |---|---|---|
-| Bar | y 4, 388.4 x 48, radius 24 | y 3, 388.4 x 42, radius 21 |
-| Row 1 | y 63: `123` `.` `,` `?` `!` `’` delete | y 56: q to p |
-| Row 2 | y 117: `ABC` space return | y 110: a to l, inset half a key |
-| Row 3 | none | y 164: shift, z to m, delete |
-| Row 4 | none | y 218: `123`, Compact key, space, return |
-| Below | 4 empty | 4 empty |
+| Bar | 4 from the top, 389 x 48, radius 24 | 8 from the top, 389 x 42, radius 21 |
+| Row 1 | none | key tops at 201: q to p |
+| Row 2 | none | 147: a to l, inset half a key |
+| Row 3 | 93: `123` `.` `,` `?` `!` `’` delete | 93: shift, z to m, delete |
+| Row 4 | 39: `ABC` space return | 39: `123`, Compact key, space, return |
 
-- The bar's sides line up with the outer keys (6.8 in). It stands 11 above the first row, as far as the rows are apart, and 4 from the top in Compact, 3 in Full.
-- Widths: `123`, `#+=`, shift, delete and the Compact key are 44.8. `ABC` in Compact is 92. Return is 92. The five punctuation keys are 48.6. Space takes the rest.
-- Key text: letters 24 regular, punctuation 23, function keys 17, `space` 16 in `secondaryLabel`. Keys do not scale with Dynamic Type.
-- Fill `key` for every key, no shadow, pressed `key_pressed`.
-- Mostly iOS adds 17 pt above our view, and sometimes not, even for the same field. We cannot detect it, and iOS cuts off what is drawn into it. So our own gap above the bar is small and the one below it is large: 21 over 11 with the strip, 4 over 11 without (Compact).
+- Rows 1 to 3 are 43 high, 11 apart. iOS ends our view 4 above the bottom of Apple’s last row, so the last row is 39 high, begins where Apple’s does, and has nothing below it.
+- A row listens from 2 above its keys to 9 below them, the first one from 8 above, the last one to the end of the view. Thumbs land low, and Apple’s keyboard does the same. `tapPoint` reads a tap by these areas.
+- The bar’s sides line up with the outer keys. In Full it stands 19 above the first row, because the popover of that row has to fit into our view: 65.67 and the 3 below it.
+- `ABC` in Compact is as wide as return. The five punctuation keys share the place of z to m.
+- **Letters:** SF Compact, as on Apple’s keyboard. Lower case 25, between light and regular, capitals and digits 23 regular, on a baseline 28 below the top of the key. Lying down 22 and 20. A few marks have a size and a place of their own (`KeyFace`). iOS has no public name for the font: `KeyFont` is the one place that asks for it, and draws SF Pro when iOS has none.
+- **Symbols:** 19 regular, 18 lying down. Delete is filled while it is held. The space bar is blank. Keys do not scale with Dynamic Type.
+- **Fills:** `key`, radius 8, no shadow. A held key gets darker in light and brighter in dark (`key_pressed`), a letter below its popover pale (`letter_pressed`).
+- **Popover:** a rounded rectangle that floats free, 3 above the key, 24 wider than it and 65.67 high (lying down 64.33), radius 13.5, `key_popover`, a wide soft shadow. The letter is 38 (37), and stays on the key too. It is there at once and stays 50 ms after the finger. At the edges it moves inwards. Lying down the first row has 48 above it, so its popovers are 45 high and their letters smaller.
+- **Held letter:** the accents in Apple’s order, with the key’s own letter where it stands there. Cells as wide as a key and 4 more, 47.67 high, 10 around them, radius 20. The chosen cell is `accent_chosen`, radius 10. “a” has two rows: the finger goes up for the second. They move closer where our view ends.
+- Mostly iOS adds 17 pt above our view, and sometimes not, even for the same field. We cannot detect it, and iOS cuts off what is drawn into it. So our own gap above the bar is small and the one below it is large.
+- An iPad keeps the keys it had: 620 wide at most, centred, gaps of 6.7, all rows 43 high with 4 below, 265 and 164 high. No popovers there.
 
 ### Changing size
 
@@ -73,7 +78,7 @@ For any width `W`: `key_width = (W - 2 x 6.8 - 9 x 6.7) / 10`. Everything below 
 
 Remember the last size in the extension's own `UserDefaults`; it works without Full Access. First launch opens Compact.
 
-Letters layer is standard QWERTY. Numbers: `1`-`0`; `- / : ; ( ) $ & @ ”`; `#+=` `. , ? ! ’` delete; `ABC`, Compact key, space, return. Symbols: as on Apple's keyboard. Return shows the host's return key label ("search", "send", "go") in 17, or the return symbol by default. If the host's return key type is a primary one, it stays grey: blue belongs to the host.
+Letters layer is standard QWERTY. Numbers: `1`-`0`; `- / : ; ( ) $ & @ ”`; `#+=` `. , ? ! ’` delete; `ABC`, Compact key, space, return. Symbols: as on Apple's keyboard. Return shows a symbol: `magnifyingglass`, `arrow.up`, `arrow.right` and `checkmark` for search, send, go and done, white on `return_main` and a plain key under a finger, a chevron for next and the arrow for everything else. While a field that wants text first is empty the key is grey (`return_off`), its symbol faint, and it types nothing.
 
 ## 4. The bar at rest
 
@@ -86,15 +91,15 @@ Left to right, inside one glass capsule:
 Full while there is text to suggest from (`04-full-rest`):
 
 - Mode name and chevrons stay, then a 1 x 20 `separator`.
-- Three suggestions share the middle, 16 regular, centred, separators between them. The typed word in quotes comes first when autocorrect would change it. If a suggestion would get less than 68 pt (long mode names), show two.
+- Three suggestions share the middle, 17 regular in `suggestion`, centred, separators between them. The word that space will put in is in `label` on a capsule, `suggestion_next`. The typed word in quotes comes first when autocorrect would change it. If a suggestion would get less than 68 pt (long mode names), show two.
 - Dictate narrows to 56 x 34 with only the microphone.
 - Suggestions go when the field is empty or after 5 s without a key; the full Dictate button returns.
 
-Touch areas (never drawn): the bar owns the whole strip from the top of our view to halfway between bar and first row: 57.5 high in Compact, 50.5 in Full. X and Stop get 56 wide in Compact and 52 in Full. Dictate reaches the screen edge. Nothing overlaps the top letter row, so O and P keep their full area.
+Touch areas (never drawn): the bar owns the whole strip from the top of our view to where the first row begins to listen: 55 high in Compact, 61 in Full. X and Stop get 56 wide in Compact and 52 in Full. Dictate reaches the screen edge. Nothing overlaps the top letter row, so O and P keep their full area.
 
 ### Mode panel (`st-modes-compact`, `st-modes-full`)
 
-Replaces the keys, same keyboard height. Grid of 3 x 2, 8 between the bar and the cells, across and down, each cell 124 wide, 46 high in Compact and 100 in Full. Not in a scroll view: iOS blurs its top edge under the bar. Order: Clean, Casual, Professional, Prompt, Raw, Insert last. The chosen mode has `key_pressed` fill and a check, at the right end in Full. Names are 16 medium. Full adds `mode_example` in 13, `secondary` (`text` in the chosen one), four lines at most.
+Replaces the keys, same keyboard height. Grid of 3 x 2, 8 between the bar and the cells, across and down, each cell 124 wide, 42 high in Compact and 99 in Full. Not in a scroll view: iOS blurs its top edge under the bar. Order: Clean, Casual, Professional, Prompt, Raw, Insert last. The tiles are `tile`. The chosen mode has `tile_chosen` fill and a check, at the right end in Full. Names are 16 medium. Full adds `mode_example` in 13, `secondary` (`text` in the chosen one), four lines at most.
 Pick a mode, tap the mode button again, or start dictating to close. Choosing a mode while listening is allowed and applies to the whole dictation when it ends.
 **Insert last** inserts the newest History text at the cursor. With History off, words that are in no field yet: those this keyboard still has, or for a minute those of a keyboard that iOS ended. Hidden when there are none, or without Full Access.
 
@@ -286,7 +291,7 @@ Reduce Transparency and Increase Contrast: the system changes its glass and its 
 | Mode panel | Keys and panel crossfade in 180 ms |
 | Tab to recording bar | 62 circle to 360 x 62 in 300 ms. Words rise 24 and fade in |
 | Clean text in the app | Crossfade 180 ms. No letter animation |
-| Press | Scale 0.97, 120 ms, pointer curve. Keys: fill only, no scale |
+| Press | Scale 0.97, 120 ms, pointer curve. Keys: fill only, at once, no scale |
 
 All with the shared curve, without a bounce. Every move can be interrupted and continues from where it is. Recording never waits for an animation.
 
@@ -303,7 +308,7 @@ Haptics (need Full Access in the keyboard; none without it):
 | Size change | impact soft, 0.4 |
 | Keys | none by default. Clicks through `playInputClick()` and `UIInputViewAudioFeedback` |
 
-**Keys.** One multi-touch surface with no gaps between areas. Popover on touch down, letter on lift, a second finger commits the first. Hold space 300 ms: cursor mode, letters fade, as on Apple's keyboard; space never starts a dictation. Hold delete: repeat after 400 ms, whole words after 2 s. Hold a letter: accents. Double space: full stop.
+**Keys.** One multi-touch surface with no gaps between areas. Popover on touch down, gone 50 ms after the lift, letter on lift, a second finger commits the first. Hold space 300 ms: cursor mode, letters fade, as on Apple's keyboard; space never starts a dictation. Hold delete: repeat after 400 ms, whole words after 2 s. Hold a letter: accents. Double space: full stop.
 
 **Swipe typing** (`04b-swipe`). Starts when a finger moves over 12 pt from a letter key. Trail 7 wide, `muted`, fading to 15% at the tail and gone 180 ms after lift. The best three words show in the bar while swiping; the first is inserted on lift with a space. The other two stay to swap it; delete removes the whole word. A swipe that starts on a letter keeps the touch even over the bar. A touch that starts on the bar is never a swipe. Ship Full only with swipe typing working.
 
@@ -339,9 +344,9 @@ Keyboard: keys do not scale. Bar text follows up to `xxxLarge`: bar 60 high, key
 
 ## 14. Landscape and other sizes
 
-Landscape (`17-landscape-*`): the mode tiles have names in 15, all in one row in Compact, two lines of the example in Full. Keys sit inside the safe area, 68 from each side on a 874 wide phone. Bar 36 high, 4 from the top, controls 30, text 15.
-- **Full:** letters 27.3 high, row gap 8, column gap 6, text 20. Ours 181, about 209 in all.
-- **Compact:** one row 32 high: ABC, 123, `. , ? ! ’`, space, delete, return. Ours 82, about 110 in all.
+Landscape (`17-landscape-*`): the mode tiles have names in 15, all in one row in Compact, two lines of the example in Full. The keys have Apple’s places: 4 inside the safe area that iOS gives a keyboard, which is 79 from each side on a 874 wide phone, and no limit to their width. The bar is as wide as they are. Bar 36 high, 4 from the top, controls 30, text 15.
+- **Full:** rows 32 high, 8 apart, column gap 6, 2 below the last one. `123` and the Compact key are as wide as a letter, return as two. Ours 202, about 222 in all.
+- **Compact:** one row 32 high: ABC, 123, `. , ? ! ’`, space, delete, return. Ours 80, about 100 in all.
 - Notices use one line: the title, then the button. The tall bar is 60 with two lines of 15.
 - The app stays in portrait layout, with a 600 maximum text width.
 
@@ -354,13 +359,13 @@ Add to `copy.rs`, not to Swift: every other string in sections 4 to 10 and 13. A
 Change for iOS: strings that say "this Mac" or "this PC". `MIC_BUSY` and `MIC_NONE` stay for the app.
 "Onset never sends what you type" is true only while no iOS mode uses an online provider. If one is added, change this line first.
 
-SF Symbols: `mic.fill`, `mic.slash`, `xmark`, `checkmark`, `arrow.uturn.backward`, `chevron.up.chevron.down`, `chevron.left`, `delete.left`, `return`, `shift`, `shift.fill`, `capslock.fill`, `globe`, `rectangle.compress.vertical`, `clock`, `clock.fill`, `slider.horizontal.3`, `character.book.closed`, `doc.on.doc`, `text.alignleft`, `trash`, `checkmark.shield`, `pencil`, `magnifyingglass`, `gearshape`, `plus`, `square.and.arrow.up`, `phone.down`, `waveform`. Icons on the board are stand-ins drawn by hand.
+SF Symbols: `mic.fill`, `mic.slash`, `xmark`, `checkmark`, `arrow.uturn.backward`, `chevron.up.chevron.down`, `chevron.left`, `delete.left`, `delete.left.fill`, `return`, `arrow.right`, `arrow.up`, `chevron.right`, `shift`, `shift.fill`, `capslock.fill`, `globe`, `rectangle.compress.vertical`, `clock`, `clock.fill`, `slider.horizontal.3`, `character.book.closed`, `doc.on.doc`, `text.alignleft`, `trash`, `checkmark.shield`, `pencil`, `magnifyingglass`, `gearshape`, `plus`, `square.and.arrow.up`, `phone.down`, `waveform`. Icons on the board are stand-ins drawn by hand.
 
 ## 16. Settle on a device first
 
 1. Does in-place capture work with the real speech model, inside the memory limit, on iOS 26 and 27? How long from touch to first sound? Over 300 ms, consider keeping the last start warm.
 2. Glass in the extension: does it render, what does it cost, does the dark capsule cover the glass to its edge?
-3. Key sizes, corner radius, backdrop and the 17 pt strip on iOS 27.
+3. The keys beside Apple’s on the phone itself: rows, letters, popover, and taps between two keys. The 17 pt strip.
 4. Height animation in Messages, Mail, Notes, Safari and WhatsApp. Use the instant change where it jumps.
 5. Live words and replacement in the same five apps, with a long text.
 6. Opening Settings and opening Onset from the keyboard, with and without Full Access, and App Review's view of both.

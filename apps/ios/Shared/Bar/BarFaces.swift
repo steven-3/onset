@@ -37,7 +37,7 @@ struct BarRest: View {
                 Spacer(minLength: 0)
             } else {
                 BarDivider()
-                SuggestionRow(suggestions: suggestions, size: metrics.text, onChoose: onChoose)
+                SuggestionRow(suggestions: suggestions, metrics: metrics, onChoose: onChoose)
                     .padding(.trailing, metrics.microphoneWidth + metrics.inset + Tokens.Space.unit)
             }
         }
@@ -63,7 +63,7 @@ private struct BarDivider: View {
 /// that is inside `ViewThatFits` on a thread of its own, where our code may not run.
 struct SuggestionRow: View {
     let suggestions: [Suggestion]
-    let size: CGFloat
+    let metrics: BarMetrics
     let onChoose: (Suggestion) -> Void
 
     var body: some View {
@@ -89,21 +89,24 @@ struct SuggestionRow: View {
     }
 
     private func word(_ index: Int) -> some View {
-        SuggestionButton(suggestion: suggestions[index], size: size, onChoose: onChoose)
+        SuggestionButton(suggestion: suggestions[index], metrics: metrics, onChoose: onChoose)
     }
 }
 
 private struct SuggestionButton: View {
     let suggestion: Suggestion
-    let size: CGFloat
+    let metrics: BarMetrics
     let onChoose: (Suggestion) -> Void
 
     var body: some View {
         Button { onChoose(suggestion) } label: {
             Text(suggestion.isVerbatim ? "“\(suggestion.text)”" : suggestion.text)
-                .font(.system(size: size)).lineLimit(1).minimumScaleFactor(0.8)
+                .font(.system(size: metrics.suggestionText)).lineLimit(1).minimumScaleFactor(0.8)
+                .foregroundStyle(suggestion.isNext ? AnyShapeStyle(.primary) : AnyShapeStyle(Palette.suggestion))
                 .padding(.horizontal, Tokens.Space.unit)
                 .frame(minWidth: Tokens.Size.suggestion, idealWidth: Tokens.Size.suggestion, maxWidth: .infinity, maxHeight: .infinity)
+                // What space will put in.
+                .background { if suggestion.isNext { Capsule().fill(Palette.suggestionNext).frame(height: metrics.control) } }
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())

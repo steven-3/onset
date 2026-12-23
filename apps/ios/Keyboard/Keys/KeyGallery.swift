@@ -69,7 +69,8 @@ final class KeyGallery: UIViewController {
     }
 
     private func show(_ layer: KeyLayer) {
-        height?.constant = KeyLayout.height(for: layer, isLandscape: traitCollection.verticalSizeClass == .compact)
+        height?.constant = BarMetrics(size: layer == .compact ? .compact : .full, isLandscape: traitCollection.verticalSizeClass == .compact)
+            .keyboardHeight(isTall: false)
         keys.shown = layer
     }
 

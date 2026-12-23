@@ -24,7 +24,7 @@ struct KeyboardFace: View {
             }
             .frame(height: metrics.keysHeight)
         }
-        .padding(.horizontal, Tokens.Size.keyMargin)
+        .padding(.horizontal, metrics.margin)
         .frame(maxHeight: .infinity, alignment: .top)
         .animation(Moves.change(reducesMotion), value: model.isChoosingMode)
         .animation(Moves.change(reducesMotion), value: model.state == .fullAccessSteps)

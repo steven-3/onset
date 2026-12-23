@@ -45,6 +45,8 @@ struct Suggestion: Equatable, Sendable, Identifiable {
     var text: String
     /// What the user typed, offered in quotes because space would correct it.
     var isVerbatim = false
+    /// What space would put in its place.
+    var isNext = false
     var id: String { (isVerbatim ? "=" : "") + text }
 }
 
