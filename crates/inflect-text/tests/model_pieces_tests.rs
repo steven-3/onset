@@ -8,7 +8,7 @@ use inflect_text::{
 
 /// The text Clean sends out when the model wrote `model` for `rules`.
 fn clean(rules: &str, model: &str) -> String {
-    match cuts_from_model(rules, model) {
+    match cuts_from_model(rules, model, &ModeKind::Clean) {
         ModelRewrite::Whole(text) | ModelRewrite::Part { text, .. } => text,
         ModelRewrite::Refused(_) => rules.to_owned(),
     }

@@ -243,7 +243,8 @@ pub fn accept_clean_false_start_output(rules_text: &str, candidate: &str) -> Opt
                     continue;
                 }
                 let cut_start = cand_words.len() - tail.len();
-                if cut_start >= c.start {
+                // "The cook was like, scratch that": the cue is what someone said.
+                if cut_start >= c.start || raw_words[c.start - 1] == "like" {
                     continue;
                 }
                 if cand_words[cut_start..] != *tail
@@ -277,9 +278,21 @@ pub fn accept_clean_false_start_output(rules_text: &str, candidate: &str) -> Opt
                 }
                 if c.kind == FalseStartKind::SoftCue {
                     let replaced_len = c.start - cut_start;
-                    if replaced_len > 3 && raw_words[cut_start] != raw_words[c.end] {
+                    if replaced_len > 1 && raw_words[cut_start] != raw_words[c.end] {
                         continue;
                     }
+                    // "Bright, actually, like a lamp" goes on.
+                    let next = raw_words[c.end].as_str();
+                    if replaced_len == 1 && (next == "like" || !is_content_anchor(next)) {
+                        continue;
+                    }
+                }
+                // "Not the header, I meant the footer" would deny the footer.
+                let kept = &raw_words[sent_start.max(cut_start.saturating_sub(4))..cut_start];
+                if kept.iter().any(|w| w == "not" || w.ends_with("n't"))
+                    || kept.last() == raw_words.get(c.end)
+                {
+                    continue;
                 }
                 cut_start
             }
@@ -588,7 +601,13 @@ fn detect_in_tokens(tokens: &[FsToken<'_>]) -> Vec<FalseStartCandidate> {
             && !tokens[j + 1].ends_sentence()
             && !tokens[j + 1].ends_pause()
             && !tokens[j + 2].has_newline_before()
-            && looks_like_rel_clause_verb(&tokens[j + 2].lower)
+            && (looks_like_rel_clause_verb(&tokens[j + 2].lower)
+                // "It's the one the help page uses."
+                || (!tokens[j + 2].ends_sentence()
+                    && !tokens[j + 2].ends_pause()
+                    && tokens
+                        .get(j + 3)
+                        .is_some_and(|verb| looks_like_rel_clause_verb(&verb.lower))))
         {
             continue;
         }
@@ -596,7 +615,7 @@ fn detect_in_tokens(tokens: &[FsToken<'_>]) -> Vec<FalseStartCandidate> {
         // ("the logs, the metrics, and the traces"), and comma splices whose second noun phrase
         // opens a clause of its own ("Fix the bug, the release can wait.").
         if tokens[i + 1].ends_pause() {
-            if tokens[j + 1].ends_pause() {
+            if tokens[j + 1].ends_pause() || tokens.get(j + 2).is_some_and(FsToken::ends_pause) {
                 continue;
             }
             if is_comma_splice_second_clause(tokens, i, j) {

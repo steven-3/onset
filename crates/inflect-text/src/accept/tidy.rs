@@ -1,10 +1,11 @@
 //! The Prompt style's own cuts, for a dictation no model rewrites: greetings, sign-offs, the
 //! words a sentence starts with while the speaker thinks ("okay so", "oh yeah"), and softeners
-//! that say nothing ("honestly", "kind of"). A small part of `FLUFF`: frames such as "can you"
+//! that say nothing ("honestly", "basically"). A small part of `FLUFF`: frames such as "can you"
 //! and hedges such as "maybe" stay, and so does any cut the acceptance check would refuse.
 
 use super::prompt::{
-    check_prompt_edit, corrects_itself, list_marker_len, lower_words, sentence_len, word_spans,
+    check_prompt_edit, corrects_itself, empty_tag, list_marker_len, lower_words, sentence_len,
+    word_spans,
 };
 use super::{AcceptanceDecision, Formatting};
 use crate::fillers::{is_mention_word, opens_with_a_verb};
@@ -121,13 +122,19 @@ pub(super) fn cut_each(sentences: &[Sentence<'_>]) -> Vec<Option<String>> {
             if quoted {
                 return None;
             }
-            cut_sentence(sentence.text, at == 0, at == last, about_words)
+            let next = sentences.get(at + 1).map(|next| next.text);
+            cut_sentence(sentence.text, at == 0, next, about_words)
                 .filter(|cut| !cut.is_empty() || last > 0)
         })
         .collect()
 }
 
-fn cut_sentence(sentence: &str, first: bool, last: bool, about_words: bool) -> Option<String> {
+fn cut_sentence(
+    sentence: &str,
+    first: bool,
+    next: Option<&str>,
+    about_words: bool,
+) -> Option<String> {
     let opened = cut_openers(sentence, first, about_words);
     let mut text = opened.unwrap_or_else(|| sentence.to_owned());
     if text.is_empty() {
@@ -135,8 +142,9 @@ fn cut_sentence(sentence: &str, first: bool, last: bool, about_words: bool) -> O
     }
     if !about_words {
         text = cut_softeners(&text);
+        text = cut_tail(&text, next);
     }
-    if last {
+    if next.is_none() {
         text = cut_sign_off(&text);
     }
     (text != sentence).then_some(text)
@@ -323,10 +331,6 @@ fn softener_len(
     words: &[String],
     at: usize,
 ) -> Option<usize> {
-    const LINKING: &[&str] = &[
-        "am", "be", "been", "feel", "feels", "felt", "get", "gets", "got", "look", "looked",
-        "looks", "seem", "seems",
-    ];
     let word = |k: usize| words.get(k).map(String::as_str);
     let prev = word(at - 1)?;
     if is_mention_word(prev) {
@@ -354,11 +358,6 @@ fn softener_len(
             let between = comma_before && comma_after(1) && !BE.contains(&prev);
             let before_a_verb = matches!(prev, "gonna" | "wanna" | "to" | "just" | "should");
             (between || (before_a_verb && verb_after(1))).then_some(1)
-        }
-        ("kind" | "sort", Some("of")) => {
-            let describes = word(at + 2).is_some_and(|w| !NOUN_OPENERS.contains(&w));
-            let after_link = LINKING.contains(&prev) || (prev == "to" && verb_after(2));
-            (!comma_before && plain_after(2) && describes && after_link).then_some(2)
         }
         ("you", Some("know")) => {
             let says_nothing = word(at + 2).is_some_and(|w| {
@@ -408,6 +407,26 @@ fn without_words(
         " "
     };
     format!("{}{gap}{}", &text[..before], &text[next..])
+}
+
+/// `text` without the words at its end that ask or add nothing: "it's big, you know what I
+/// mean?", "paint it blue or whatever".
+fn cut_tail(text: &str, next: Option<&str>) -> String {
+    if let Some(at) = empty_tag(text, next) {
+        return format!("{}.", &text[..at]);
+    }
+    let body = text.trim_end_matches('.');
+    let Some(at) = body.len().checked_sub(" or whatever".len()) else {
+        return text.to_owned();
+    };
+    if at > 0 && body.is_char_boundary(at) && body[at..].eq_ignore_ascii_case(" or whatever") {
+        return format!(
+            "{}{}",
+            body[..at].trim_end_matches(','),
+            &text[body.len()..]
+        );
+    }
+    text.to_owned()
 }
 
 /// `text` without the thanks its last words add after a comma ("rename the file, thanks").

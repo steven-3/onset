@@ -3,9 +3,10 @@
 //! a list, and none inside a clause ("the, um, shared folder").
 
 use super::like::{may_take_an_object, starts_a_noun_phrase};
+use super::restarts::{collide, two_subjects};
 use super::{
-    LIKE_OBJECT_FOLLOWERS, MODALS, NUMBER_WORDS, SUBJECTS, Token, is_function_stutter_word,
-    is_sentence_start, opens_with_a_verb,
+    LIKE_OBJECT_FOLLOWERS, MODALS, NP_OPENERS, NUMBER_WORDS, SUBJECTS, Token,
+    is_function_stutter_word, is_sentence_start, opens_with_a_verb,
 };
 
 /// Runs on compacted tokens, so the word after a cut is the next token.
@@ -16,6 +17,16 @@ pub(super) fn settle_commas(tokens: &mut [Token<'_>], arena: &str) {
             continue;
         }
         if opens_before_a_pause(tokens, i, arena) {
+            continue;
+        }
+        let (word, next) = (tokens[i].lower_str(arena), tokens[i + 1].lower_str(arena));
+        // "Is there a way to, um, how do I open it?"
+        let asks_anew = word == "to"
+            && matches!(next, "how" | "what" | "why" | "where" | "who")
+            && tokens
+                .get(i + 2)
+                .is_some_and(|t| is_auxiliary(t.lower_str(arena)));
+        if collide(word, next) || two_subjects(word, next) || asks_anew {
             continue;
         }
         let between_two_pauses = tokens[i].paused_after_cut;
@@ -149,12 +160,19 @@ fn new_clause_after(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
     if lists(&tokens[i]) && lists(next) {
         return true;
     }
+    // "That's what he said, um, he said it twice."
+    if i > 0 && tokens[i - 1].lower_str(arena) == next_word && after == Some(word) {
+        return true;
+    }
     if TAKES_A_CLAUSE.contains(&word) {
         // "Saying, like, Hello" quotes.
         return next.starts_uppercase()
             && !next_word.starts_with("i'")
             && next_word != "i"
             && matches!(word, "say" | "says" | "said" | "saying" | "ask" | "asked");
+    }
+    if names_who(tokens, i, arena) || starts_with_its_verb(tokens, i, next_word, after) {
+        return true;
     }
     let own_pause = tokens[i + 1..]
         .iter()
@@ -218,6 +236,36 @@ fn new_clause_after(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
         return opens_with_a_subject(tokens, i + 1, arena);
     }
     !word.ends_with("ly") && word != "also" && opens_with_a_verb(next_word, after)
+}
+
+/// "Ask the neighbours, um, Pat and Lee": a name after a noun says who that is.
+fn names_who(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
+    let (word, next) = (tokens[i].lower_str(arena), &tokens[i + 1]);
+    let is_name = next.starts_uppercase() && !SUBJECTS.contains(&next.lower_str(arena));
+    is_name
+        && i > 0
+        && NP_OPENERS
+            .binary_search(&tokens[i - 1].lower_str(arena))
+            .is_ok()
+        && !starts_a_noun_phrase(word)
+        && !is_function_stutter_word(word)
+}
+
+/// "It rained, you know, people stayed home": a word for people, or any word after a phrase that
+/// was cut, with its verb right behind it.
+fn starts_with_its_verb(tokens: &[Token<'_>], i: usize, next: &str, after: Option<&str>) -> bool {
+    let people = matches!(
+        next,
+        "people" | "everyone" | "everybody" | "someone" | "somebody" | "nobody"
+    );
+    (people || tokens[i].phrase_after)
+        && !is_function_stutter_word(next)
+        && after.is_some_and(|verb| {
+            is_auxiliary(verb)
+                || (people
+                    && (verb.ends_with("ed")
+                        || matches!(verb, "went" | "came" | "left" | "said" | "got" | "just")))
+        })
 }
 
 /// "The tests pass" and "my build is red": a noun with its verb soon after.

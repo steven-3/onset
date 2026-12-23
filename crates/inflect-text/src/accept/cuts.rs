@@ -3,18 +3,22 @@
 //! again right after. Every other word of the source stays, in its place: a word the model
 //! added, changed or moved is not used.
 
+use super::own_words::line_up;
 use super::prompt::{
-    check_prompt_edit, corrects_itself, lower_words, without_opener, word_spans, word_stem,
+    check_prompt_edit, corrects_itself, lower_words, opens_a_question, without_opener, word_spans,
+    word_stem,
 };
 use super::tidy::{capitalized, join, split_sentences};
 use super::{
-    AcceptanceDecision, Formatting, GRAMMAR_WORDS, NEGATION_WORDS, RejectReason,
-    STOP_AND_FILLER_WORDS, check_model_output, expanded_words, has_preamble_or_meta,
-    small_number_word,
+    AcceptanceDecision, Formatting, NEGATION_WORDS, RejectReason, check_model_output,
+    expanded_words, has_preamble_or_meta, small_number_word,
 };
 use crate::common_words::is_common_english_word;
 use crate::false_starts::{accept_clean_false_start_output, has_false_start_candidate};
-use crate::fillers::{drops_a_named_word, is_mention_word, opens_with_a_verb};
+use crate::fillers::{
+    collide, drops_a_named_word, is_function_stutter_word, is_mention_word, is_plain_action,
+    opens_with_a_verb,
+};
 use inflect_core::ModeKind;
 
 /// What of a model's edit goes out.
@@ -55,26 +59,41 @@ pub fn rewrite_from_model(
     }
 }
 
-/// What Clean takes of a model's edit of its own text: only words it leaves out.
-pub fn cuts_from_model(rules: &str, candidate: &str) -> ModelRewrite {
+/// What Clean and Prompt take of the built-in model's edit of their own text: only words it
+/// leaves out.
+pub fn cuts_from_model(rules: &str, candidate: &str, mode: &ModeKind) -> ModelRewrite {
     if has_preamble_or_meta(rules, candidate) {
         return ModelRewrite::Refused(RejectReason::PreambleOrMeta);
     }
     let wrote = lower_words(candidate);
-    let same = |text: &str| lower_words(text) == wrote;
-    match safe_cuts(rules, candidate, &ModeKind::Clean) {
-        Some(text) if same(&text) => ModelRewrite::Whole(text),
-        Some(text) => ModelRewrite::Part {
-            text,
-            reason: RejectReason::DroppedContent,
-        },
-        None if same(rules) => ModelRewrite::Whole(rules.to_owned()),
-        None => ModelRewrite::Refused(RejectReason::DroppedContent),
+    let holds = |all: &[String], some: &[String]| {
+        line_up(some, all).is_some_and(|partners| partners.iter().all(Option::is_some))
+    };
+    // Nothing the model left out is still there, and it wrote no word of its own.
+    let whole =
+        |text: &str| holds(&wrote, &lower_words(text)) && holds(&lower_words(rules), &wrote);
+    let text = match safe_cuts(rules, candidate, mode) {
+        Some(text) if whole(&text) => text,
+        Some(text) => {
+            return ModelRewrite::Part {
+                text,
+                reason: RejectReason::DroppedContent,
+            };
+        }
+        None if whole(rules) => rules.to_owned(),
+        None => return ModelRewrite::Refused(RejectReason::DroppedContent),
+    };
+    // Speech the recognizer wrote without a mark takes the model's marks and capitals.
+    let unmarked = matches!(mode, ModeKind::Prompt) && !rules.contains(['.', ',', '?', '!']);
+    if unmarked
+        && lower_words(&text) == wrote
+        && let AcceptanceDecision::Accept(marked) =
+            check_prompt_edit(rules, candidate.trim(), Formatting::Smart)
+    {
+        return ModelRewrite::Whole(marked);
     }
+    ModelRewrite::Whole(text)
 }
-
-/// Past this many word pairs the two texts are not lined up. About 2,000 words each.
-const MAX_PAIRS: usize = 4_000_000;
 
 /// How far after an abandoned start its words must come back, past its own length.
 const COMES_BACK_WITHIN: usize = 6;
@@ -83,9 +102,7 @@ const COMES_BACK_WITHIN: usize = 6;
 fn safe_cuts(source: &str, candidate: &str, mode: &ModeKind) -> Option<String> {
     let sentences = split_sentences(source);
     let words: Vec<Vec<String>> = sentences.iter().map(|s| lower_words(s.text)).collect();
-    let said: Vec<&String> = words.iter().flatten().collect();
-    let wrote = lower_words(candidate);
-    let gone = left_out(&said, &wrote)?;
+    let gone = left_out(&words.concat(), &lower_words(candidate))?;
 
     let mut from = 0;
     let mut in_quote = false;
@@ -205,7 +222,9 @@ fn cut_sentence(text: &str, words: &[String], gone: &[bool], mode: &ModeKind) ->
                 AcceptanceDecision::Accept(_)
             )
         };
-        if frame > 0 && kept * 4 >= opened.len() * 3 && passes() {
+        // The model took it for an order only when it kept what is asked.
+        let ordered = text.ends_with('?') && !ask.ends_with('?');
+        if frame > 0 && (!ordered || kept * 4 >= opened.len() * 3) && passes() {
             let rest = cut_sentence(&ask, &opened, &gone[frame..], mode);
             return Some(rest.unwrap_or(ask));
         }
@@ -250,6 +269,8 @@ fn cut_run(line: &Line<'_>, from: usize, to: usize, mode: &ModeKind, cut: &mut [
     let mut at = from;
     while at < to {
         match filler_len(line, at, mode).filter(|len| at + len <= to) {
+            // "It seems to, like, with the lid."
+            Some(len) if at > 0 && collide(line.word(at - 1), line.word(at + len)) => at += len,
             Some(len) => {
                 cut[at..at + len].fill(true);
                 at += len;
@@ -278,6 +299,12 @@ fn abandoned(line: &Line<'_>, from: usize, to: usize) -> bool {
     if first(after).as_ref() != Some(&anchor) {
         return false;
     }
+    // "She called it again and it rang" goes on, "and it, and it rang" starts over.
+    let joins =
+        |word: &String| ["and", "but", "so", "or", "then", "because"].contains(&word.as_str());
+    if (joins(&after[0]) && after[0] != dropped[0]) || dropped.last().is_some_and(joins) {
+        return false;
+    }
     if let [word] = dropped {
         // "I'm, I think". The rules cut a word said twice; one they left is meant.
         return word
@@ -293,17 +320,33 @@ fn abandoned(line: &Line<'_>, from: usize, to: usize) -> bool {
             && !LEFT_OPEN.contains(&before)
             && !empty(&line.words[at - 1])
     });
-    if ends_there || dropped.ends_with(&["and".to_owned()]) || dropped[1..].contains(&dropped[0]) {
+    if ends_there || dropped[1..].contains(&dropped[0]) {
         return false;
     }
     if after.starts_with(dropped) {
         return true;
     }
     // "What they want is they want a list."
-    if from > 0 && ["what", "how", "where", "why"].contains(&line.word(from - 1)) {
+    let asks_or_names = |word: &String| ["what", "how", "where", "why"].contains(&word.as_str());
+    if line.words[from.saturating_sub(2)..from]
+        .iter()
+        .any(asks_or_names)
+    {
         return false;
     }
-    let window = after.len().min(dropped.len() + COMES_BACK_WITHIN);
+    // "We should, we could": the helper verb is what changed.
+    let helper = |words: &[String]| {
+        let words = expanded_words(&words.join(" "));
+        words.into_iter().find(|w| HELPERS.contains(&w.as_str()))
+    };
+    if helper(dropped).is_some_and(|verb| helper(after) != Some(verb)) {
+        return false;
+    }
+    // Without a pause a word that does not come back may be meant: "disable the disable button".
+    // "Until the until it's dry" can only be a start said twice.
+    let paused = !line.gap(to).trim().is_empty() || is_function_stutter_word(&anchor);
+    let within = if paused { COMES_BACK_WITHIN } else { 1 };
+    let window = after.len().min(dropped.len() + within);
     let again = expanded_words(&after[..window].join(" "));
     dropped.iter().all(|word| {
         // "The mig the migrations".
@@ -314,17 +357,16 @@ fn abandoned(line: &Line<'_>, from: usize, to: usize) -> bool {
                 .any(|said| said != word && said.starts_with(word.as_str()));
         half_said
             || expanded_words(word).iter().all(|part| {
-                let must_match = NEGATION_WORDS.contains(&part.as_str()) || is_number(part);
+                let must_match = NEGATION_WORDS.contains(&part.as_str())
+                    || CHANGES_THE_REST.contains(&part.as_str())
+                    || is_number(part);
                 again
                     .iter()
                     .any(|said| said == part || (!must_match && word_stem(said) == word_stem(part)))
-                    || (!must_match && WEAK.contains(&part.as_str()))
+                    || (paused && !must_match && WEAK.contains(&part.as_str()))
             })
     })
 }
-
-/// How near a word an edit leaves out must be said again, when the edit keeps it there.
-const SAID_NEARBY: usize = 12;
 
 fn stems(text: &str) -> Vec<String> {
     lower_words(text)
@@ -339,8 +381,7 @@ pub(super) fn leaves_out_a_sentence(said: &str, wrote: &str) -> bool {
         .iter()
         .map(|sentence| stems(sentence.text))
         .collect();
-    let spoken: Vec<&String> = sentences.iter().flatten().collect();
-    let Some(gone) = left_out(&spoken, &stems(wrote)) else {
+    let Some(gone) = left_out(&sentences.concat(), &stems(wrote)) else {
         return true;
     };
     let mut from = 0;
@@ -349,45 +390,6 @@ pub(super) fn leaves_out_a_sentence(said: &str, wrote: &str) -> bool {
         from += words.len();
         let next = sentences.get(at + 1).map_or(&[][..], Vec::as_slice);
         words.len() > 1 && gone.iter().all(|&gone| gone) && !starts_over(words, next)
-    })
-}
-
-/// `wrote`, an edit of `said`, leaves out a word that says something and that the speaker did not
-/// say again there: "I'll call the red team and let that team test it" became "I'll call the red
-/// team and test it". `dropped_content` finds a longer word that is gone from the whole text.
-pub(super) fn loses_a_word(said: &str, wrote: &str) -> bool {
-    let (spoken, edited) = (stems(said), stems(wrote));
-    let Some(gone) = left_out(&spoken.iter().collect::<Vec<_>>(), &edited) else {
-        return true;
-    };
-    let said_again = |at: usize| {
-        let from = (0..at).rev().find(|&k| !gone[k]).map_or(0, |k| k + 1);
-        let to = (at..spoken.len())
-            .find(|&k| !gone[k])
-            .unwrap_or(spoken.len());
-        // Of words said twice either may be the ones the edit kept. The later ones follow at once.
-        let after = to..spoken.len().min(to + (to - from) + 2);
-        let same = |k: usize| !gone[k] && spoken[k] == spoken[at];
-        after.into_iter().any(same)
-            || (at.saturating_sub(SAID_NEARBY)..at).any(|k| {
-                let repeats = |kept: usize| (from..to).any(|j| spoken[j] == spoken[kept]);
-                same(k) && (k + 1..at).filter(|&j| !gone[j]).all(repeats)
-            })
-    };
-    (0..spoken.len()).filter(|&at| gone[at]).any(|at| {
-        let word = &spoken[at];
-        let says_something = word.chars().count() >= 3
-            && !STOP_AND_FILLER_WORDS.contains(&word.as_str())
-            && !GRAMMAR_WORDS.contains(&word.as_str());
-        let times = |kept: bool| {
-            (0..spoken.len())
-                .filter(|&k| spoken[k] == *word && (!kept || !gone[k]))
-                .count()
-        };
-        says_something
-            && !said_again(at)
-            && edited.iter().filter(|other| *other == word).count() <= times(true)
-            && (times(false) > 1 || word.chars().count() == 3)
     })
 }
 
@@ -415,6 +417,8 @@ fn filler_len(line: &Line<'_>, at: usize, mode: &ModeKind) -> Option<usize> {
     }
     let joined = JOINS.contains(&prev);
     match (word(0), word(1)) {
+        // What "but" leads to is not said.
+        ("you" | "right", _) if matches!(prev, "and" | "but" | "so") && line.pause(at) => None,
         ("like", _) => (!like_means_something(line, at)).then_some(1),
         ("basically" | "honestly", _) => {
             let says_how = BE.contains(&prev) || word(1) == "the" && word(2) == "same";
@@ -453,10 +457,13 @@ fn filler_len(line: &Line<'_>, at: usize, mode: &ModeKind) -> Option<usize> {
                 word(2),
                 "a" | "an" | "the" | "this" | "that" | "these" | "those" | "it" | "my" | "our"
             );
-            (!names && !object && at > 0).then_some(2)
+            // "He's kind of slow" is a hedge the speaker means.
+            (!names && !object && is_plain_action(word(2)) && at > 0).then_some(2)
         }
         ("yeah" | "okay" | "ok", _) => {
-            let aside = joined || (at > 0 && line.pause(at) && line.pause(at + 1));
+            let said = matches!(prev, "like" | "oh") || BE.contains(&prev);
+            let aside =
+                (joined && !said) || (at > 0 && !said && line.pause(at) && line.pause(at + 1));
             (aside && prev != word(0) && word(1) != word(0)).then_some(1)
         }
         ("oh", "yeah") if at == 0 && line.pause(2) => Some(2),
@@ -486,6 +493,21 @@ fn like_means_something(line: &Line<'_>, at: usize) -> bool {
             prev,
             "good" | "bad" | "a" | "the" | "or" | "and" | "but" | "so"
         );
+    }
+    // "To me it's like, okay, rent could go up": what was thought follows.
+    let who = WHO_IS.contains(&prev)
+        || (at > 1 && BE.contains(&prev) && WHO.contains(&line.word(at - 2)));
+    let thought = [WHO, WHO_IS, THOUGHTS]
+        .iter()
+        .any(|words| words.contains(&next));
+    let reports = line.pause(at + 1)
+        && if line.pause(at) {
+            who && thought
+        } else {
+            BE.contains(&prev)
+        };
+    if reports {
+        return true;
     }
     if line.pause(at + 1) && line.pause(at) {
         return false;
@@ -539,7 +561,9 @@ fn like_means_something(line: &Line<'_>, at: usize) -> bool {
         && (prev.ends_with("ed")
             || (matches!(prev, "it" | "them" | "this" | "that" | "him" | "her" | "me")
                 && OBJECTS.contains(&next)));
-    if as_said || points || asks_how_it_is || compares || is_number(next) {
+    // "Kind of like the old one".
+    let kind_of = prev == "of" && at > 1 && matches!(line.word(at - 2), "kind" | "sort");
+    if kind_of || as_said || points || asks_how_it_is || compares || is_number(next) {
         return true;
     }
     if line.pause(at) {
@@ -594,8 +618,11 @@ fn render(line: &Line<'_>, cut: &[bool]) -> Option<String> {
                 .trim_start()
                 .starts_with([',', '—', '–', ';', '-']);
             let both = paused && line.gap(end).trim_start().starts_with(',');
-            let clause = CLAUSE_OPENERS.contains(&line.word(end));
-            if paused && (!both || (clause && !JOINS.contains(&line.word(at - 1)))) {
+            let name = line.text[line.spans[end].0..].starts_with(char::is_uppercase);
+            let clause = name || CLAUSE_OPENERS.contains(&line.word(end));
+            let before = line.word(at - 1);
+            let joined = JOINS.contains(&before) && !matches!(before, "oh" | "okay");
+            if paused && (!both || (clause && !joined)) {
                 out.push(',');
             }
             out.push(' ');
@@ -612,42 +639,18 @@ fn render(line: &Line<'_>, cut: &[bool]) -> Option<String> {
         return Some(String::new());
     }
     let tail = &line.text[line.spans.last()?.1..];
-    out.push_str(tail);
+    // "You know what I mean?" took its question mark with it.
+    if cut.last() == Some(&true) && !opens_a_question(line.words) {
+        out.push_str(&tail.replace('?', "."));
+    } else {
+        out.push_str(tail);
+    }
     Some(out)
 }
 
-/// Which of the words `said` the edit `wrote` leaves out, by the longest run of words both hold
-/// in the same order. `None` when the texts are too long to line up.
-fn left_out(said: &[&String], wrote: &[String]) -> Option<Vec<bool>> {
-    if said.len().checked_mul(wrote.len())? > MAX_PAIRS {
-        return None;
-    }
-    let width = wrote.len() + 1;
-    // longest[i * width + j]: the longest common run of said[i..] and wrote[j..].
-    let mut longest = vec![0u16; (said.len() + 1) * width];
-    for i in (0..said.len()).rev() {
-        for j in (0..wrote.len()).rev() {
-            longest[i * width + j] = if *said[i] == wrote[j] {
-                longest[(i + 1) * width + j + 1] + 1
-            } else {
-                longest[(i + 1) * width + j].max(longest[i * width + j + 1])
-            };
-        }
-    }
-    let mut gone = vec![true; said.len()];
-    let (mut i, mut j) = (0, 0);
-    while i < said.len() && j < wrote.len() {
-        if *said[i] == wrote[j] {
-            gone[i] = false;
-            i += 1;
-            j += 1;
-        } else if longest[(i + 1) * width + j] >= longest[i * width + j + 1] {
-            i += 1;
-        } else {
-            j += 1;
-        }
-    }
-    Some(gone)
+/// Which of the words `said` the edit `wrote` leaves out.
+fn left_out(said: &[String], wrote: &[String]) -> Option<Vec<bool>> {
+    Some(line_up(said, wrote)?.iter().map(Option::is_none).collect())
 }
 
 /// Words a dropped start may open with, and that say nothing about where it was taken up again.
@@ -657,8 +660,18 @@ const LEADS_IN: &[&str] = &[
 
 /// Words of a dropped start that need not come back.
 const WEAK: &[&str] = &[
-    "a", "an", "the", "to", "of", "and", "but", "so", "or", "then", "that", "like", "yeah", "well",
-    "okay", "just", "is", "gonna",
+    "a", "an", "the", "to", "of", "and", "so", "then", "that", "like", "yeah", "well", "okay",
+    "just", "is", "gonna",
+];
+
+/// Verbs that say whether something is so, could be or must be.
+const HELPERS: &[&str] = &[
+    "can", "could", "should", "would", "will", "must", "might", "may", "do", "does", "did", "not",
+];
+
+/// Words of a dropped start that must come back as they were.
+const CHANGES_THE_REST: &[&str] = &[
+    "if", "unless", "until", "only", "except", "without", "instead", "or", "but",
 ];
 
 /// Words that end no clause, so one before a pause was dropped there.
@@ -676,6 +689,15 @@ const JOINS: &[&str] = &[
 const BE: &[&str] = &[
     "is", "was", "are", "were", "be", "it's", "that's", "he's", "she's", "they're", "i'm",
     "you're", "we're", "isn't", "wasn't",
+];
+
+const WHO: &[&str] = &["i", "you", "we", "they", "he", "she", "it"];
+
+const WHO_IS: &[&str] = &["i'm", "you're", "we're", "they're", "he's", "she's", "it's"];
+
+/// Words that open what someone said or thought.
+const THOUGHTS: &[&str] = &[
+    "okay", "ok", "oh", "no", "yes", "yeah", "hey", "wait", "well",
 ];
 
 /// Who or what stands right before the verb "like".

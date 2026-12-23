@@ -66,7 +66,6 @@ fn prompt_rules_cut_greetings_openers_and_empty_softeners() {
             "We're gonna like basically leave it open.",
             "We're gonna leave it open.",
         ),
-        ("The page looks kind of empty.", "The page looks empty."),
         ("The header is you know broken.", "The header is broken."),
         ("Rename the file. Thanks.", "Rename the file."),
         ("Rename the file, thanks.", "Rename the file."),
@@ -96,6 +95,7 @@ fn prompt_rules_keep_what_only_looks_like_fluff() {
         "The two pages are basically the same.",
         "The migration is basically done.",
         "What kind of error is it?",
+        "The page looks kind of empty.",
         "Use the same sort of button.",
         "Do you know where it lives?",
         "Is it okay to delete the branch?",
@@ -114,7 +114,10 @@ fn prompt_rules_keep_what_only_looks_like_fluff() {
 fn only_the_prompt_style_cuts_openers() {
     let said = "Okay so the build fails. Honestly, the log looks kind of empty.";
     assert_eq!(rules(said, &Mode::clean()), said);
-    assert_eq!(prompt(said), "The build fails. The log looks empty.");
+    assert_eq!(
+        prompt(said),
+        "The build fails. The log looks kind of empty."
+    );
 }
 
 #[test]
