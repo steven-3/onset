@@ -27,25 +27,24 @@ enum KeyPress: CaseIterable, Sendable {
 }
 
 extension KeyPress {
-    /// How it feels in the hand, played with Core Haptics.
+    /// How it feels in the hand: one of iOS’s own impacts, and how strong.
     struct Tap: Equatable, Sendable {
-        var strength: CGFloat
-        /// A sharper tap feels harder, a duller one rounder.
-        var sharpness: CGFloat
+        enum Touch: Sendable { case light, round, crisp }
+        var touch = Touch.light
+        var strength: CGFloat = 1
     }
 
-    /// Letters, space, delete and the rest each have a feel of their own, as on Apple’s keyboard,
-    /// whose patterns only iOS has. Chosen by hand on a phone.
+    /// Letters are iOS’s light impact. The other keys differ from them just enough to tell, and none
+    /// is harder. Judged by hand on an iPhone, where sharper taps of our own felt too hard.
     var tap: Tap {
         switch self {
-        case .character: Tap(strength: 0.55, sharpness: 0.6)
-        case .space, .returnKey: Tap(strength: 0.6, sharpness: 0.4)
-        case .delete: Tap(strength: 0.6, sharpness: 0.7)
-        case .deleteAgain: Tap(strength: 0.4, sharpness: 0.7)
-        case .deleteWords: Tap(strength: 0.65, sharpness: 0.5)
-        case .other: Tap(strength: 0.5, sharpness: 0.5)
-        case .accent: Tap(strength: 0.35, sharpness: 0.7)
-        case .cursor: Tap(strength: 0.6, sharpness: 0.3)
+        case .character, .deleteWords: Tap()
+        case .space, .returnKey: Tap(touch: .round)
+        case .delete: Tap(touch: .crisp, strength: 0.4)
+        case .other: Tap(strength: 0.75)
+        // They come many times a second.
+        case .deleteAgain, .accent: Tap(strength: 0.6)
+        case .cursor: Tap(touch: .round, strength: 0.6)
         }
     }
 }

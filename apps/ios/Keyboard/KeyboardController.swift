@@ -182,7 +182,6 @@ final class KeyboardController: UIInputViewController {
         guard isShown else { return }
         isShown = false
         KeyboardMemory().thumbs = keys.thumbs
-        feel.rest()
         dropPanel()
         bar.handle(.hidden)
         // iOS suspends a hidden keyboard at once unless it says that it still has work to do.

@@ -1,22 +1,18 @@
 import AudioToolbox
-import CoreHaptics
 import UIKit
 
 /// What the hand feels and the ear hears. iOS plays no haptic without Full Access.
 ///
 /// The Taptic Engine takes some 50 ms to wake up. So each key keeps it awake for the next one, and
-/// two seconds after the last key it rests, as with Apple’s keyboard.
+/// about two seconds after the last key iOS lets it rest, as with Apple’s keyboard.
 final class KeyboardFeel {
-    /// iOS lets go of a prepared generator after about this long, and Apple’s keyboard of its engine.
-    static let staysAwake: TimeInterval = 2
-
     private unowned let view: UIView
     private lazy var medium = UIImpactFeedbackGenerator(style: .medium, view: view)
     private lazy var light = UIImpactFeedbackGenerator(style: .light, view: view)
+    private lazy var rigid = UIImpactFeedbackGenerator(style: .rigid, view: view)
     private lazy var soft = UIImpactFeedbackGenerator(style: .soft, view: view)
     private lazy var selection = UISelectionFeedbackGenerator(view: view)
     private lazy var notice = UINotificationFeedbackGenerator(view: view)
-    private lazy var taps = KeyTaps()
 
     var keysTap = false
     /// iOS plays the clicks for delete and space only with Full Access.
@@ -26,15 +22,16 @@ final class KeyboardFeel {
     init(_ view: UIView) { self.view = view }
 
     /// The keyboard is there: the first key should not wait for the engine.
-    func wake() { if keysTap { taps.wake() } }
-
-    /// The keyboard went away.
-    func rest() { if keysTap { taps.rest() } }
+    func wake() { if keysTap { light.prepare() } }
 
     func play(_ press: KeyPress) {
         if keysTap {
-            // While its engine starts, iOS's own light impact stands in.
-            if !taps.play(press.tap) { light.impactOccurred(intensity: 1) }
+            let tap = press.tap
+            switch tap.touch {
+            case .light: light.impactOccurred(intensity: tap.strength)
+            case .round: soft.impactOccurred(intensity: tap.strength)
+            case .crisp: rigid.impactOccurred(intensity: tap.strength)
+            }
             wake()
         }
         if playsClicks, let click = press.click { play(click) }
@@ -64,74 +61,5 @@ final class KeyboardFeel {
         case .warning: notice.notificationOccurred(.warning)
         case .resized: soft.impactOccurred(intensity: 0.4)
         }
-    }
-}
-
-/// Taps made with Core Haptics, which has sharpness beside strength.
-private final class KeyTaps {
-    private var engine: CHHapticEngine?
-    private var isRunning = false
-    private var isStarting = false
-    private var players: [String: any CHHapticPatternPlayer] = [:]
-    private var idle: Timer?
-
-    /// False when this phone or this moment allows none.
-    func play(_ tap: KeyPress.Tap) -> Bool {
-        guard isRunning, let engine else { return false }
-        do {
-            let name = "\(tap.strength) \(tap.sharpness)"
-            let player = try players[name] ?? engine.makePlayer(with: CHHapticPattern(events: [
-                CHHapticEvent(eventType: .hapticTransient, parameters: [
-                    CHHapticEventParameter(parameterID: .hapticIntensity, value: Float(tap.strength)),
-                    CHHapticEventParameter(parameterID: .hapticSharpness, value: Float(tap.sharpness)),
-                ], relativeTime: 0),
-            ], parameters: []))
-            players[name] = player
-            try player.start(atTime: CHHapticTimeImmediate)
-            return true
-        } catch {
-            drop()
-            return false
-        }
-    }
-
-    func wake() {
-        idle?.invalidate()
-        idle = Timer.scheduledTimer(withTimeInterval: KeyboardFeel.staysAwake, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.rest() }
-        }
-        guard !isRunning, !isStarting, CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return }
-        if engine == nil { engine = make() }
-        isStarting = true
-        engine?.start { @Sendable [weak self] error in
-            Task { @MainActor in
-                guard let self else { return }
-                self.isStarting = false
-                self.isRunning = error == nil
-                if error != nil { self.drop() }
-            }
-        }
-    }
-
-    func rest() {
-        idle?.invalidate()
-        idle = nil
-        isRunning = false
-        engine?.stop()
-    }
-
-    private func make() -> CHHapticEngine? {
-        guard let engine = try? CHHapticEngine() else { return nil }
-        // Without sound it leaves the microphone and other apps’ music alone.
-        engine.playsHapticsOnly = true
-        // iOS stops it for a call or when the keyboard sleeps, and starts its service over at times.
-        engine.stoppedHandler = { @Sendable [weak self] _ in Task { @MainActor in self?.isRunning = false } }
-        engine.resetHandler = { @Sendable [weak self] in Task { @MainActor in self?.drop() } }
-        return engine
-    }
-
-    private func drop() {
-        (engine, isRunning, isStarting) = (nil, false, false)
-        players = [:]
     }
 }
