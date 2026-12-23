@@ -77,7 +77,7 @@ pub(crate) struct Respelled<'a> {
 }
 
 /// Puts right what the recognizer wrote in pieces, whatever the formatting: product names ("post
-/// hog") and numbers with their unit ("$14 50 cents"). Runs before the vocabulary, which may
+/// hog"), numbers with their unit ("$14 50 cents") and hundreds ("two fifty five"). Runs before the vocabulary, which may
 /// overrule a name.
 pub(crate) fn repair(text: &str) -> Cow<'_, str> {
     let found = cues(text);

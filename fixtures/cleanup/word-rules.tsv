@@ -538,6 +538,17 @@ numbers-apart01	numbers	Between two hundred, three hundred people came.	Between 
 numbers-apart02	numbers	We sold one hundred, uh, one hundred and five.	We sold 100, 105.
 numbers-apart03	numbers	It was 250, 300 at most.	=
 numbers-apart04	numbers	It holds 1,000 pages.	=
+hundreds-go01	numbers	I said two fifty five and three oh two.	I said 255 and 302.
+hundreds-go02	numbers	Two fifty-five and three-oh-two passed.	255 and 302 passed.
+hundreds-go03	numbers	It shows a four oh four page.	It shows a 404 page.
+hundreds-go04	numbers	The answer is, um, one twenty seven.	The answer is 127.
+hundreds-stay01	numbers	Let's meet at two fifty five.	=
+hundreds-stay02	numbers	It runs from two fifty five to three oh two.	=
+hundreds-go05	numbers	It starts two fifty five PM.	It starts 2:55 PM.
+hundreds-stay04	numbers	Bring two twenty five pound plates.	=
+hundreds-stay05	numbers	The flight is three thirty from Seattle.	=
+hundreds-stay06	numbers	Call five five five oh one two three.	=
+hundreds-stay07	numbers	I took two, oh, five of them.	I took two, oh, five of them.
 know-stay01	commas	If you know, you know.	=
 know-stay02	commas	Well, when you know, you know.	=
 know-go01	commas	It was cold, you know.	It was cold.
