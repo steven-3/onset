@@ -141,8 +141,8 @@ If "Text inserted" does not fit (narrow phones, long translations), show the che
 
 ## 6. Waveform
 
-- `RecordingWave` draws it everywhere: bars 3 wide, 6 from one to the next, round ends, 4 to 30 high (28 in Full, 22 in landscape), in `bar_text`, centred on one line.
-- The row is as wide as its room from the start: 4 high dots where nothing was said yet. One new bar every 50 ms from a real level, growing at the right end while the oldest leaves at the left.
+- `RecordingWave` draws it everywhere: bars 3 wide, 6 from one to the next, round ends, 4 to 30 high (28 in Full, 22 in landscape, 44 in the app), in `bar_text`, centred on one line.
+- The bars stay where they are, 4 high dots in silence. The voice lifts the middle first and spreads to both ends within 0.17 s, the further the louder it is. It is no recording that runs past. Each bar moves a little on its own, so no two neighbours are equally high.
 - The scale follows the voice (`LoudnessMeter`): the loudest syllables of the last seconds reach the top, quiet ones stay low, and the room alone draws dots. On a fixed scale a normal voice moved the bars by a third of their height at most, because a phone in the hand hears it quietly.
 - Drawn with one `Canvas` in a `TimelineView(.animation)` that is paused unless the microphone is open. The `Canvas` gets values only and its closure is `@Sendable`: SwiftUI may draw on another thread, and Swift ends the process when that closure belongs to the main actor.
 - When the microphone closes, the same row settles to dots in `bar_muted` within 180 ms. Beside "Cleaning up" it is 105 wide.

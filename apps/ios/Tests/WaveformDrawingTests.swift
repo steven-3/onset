@@ -18,14 +18,14 @@ struct WaveformDrawingTests {
     /// the closure belongs to the main actor.
     @Test func theBarsCanBeDrawnOnEveryThread() async throws {
         // Without a bar: outside of a real drawing, the Mac waits for ever for a colour.
-        let bars = WaveBars(picture: WavePicture(levels: []), strength: 1)
+        let bars = WaveBars(picture: WavePicture(), strength: 1)
         nonisolated(unsafe) let draw = try #require(drawing(in: bars.body))
         let kept = Kept()
         let canvas = Canvas { @Sendable context, _ in kept.context = context }
         #expect(ImageRenderer(content: canvas.frame(width: 60, height: 30)).cgImage != nil)
         let wasDrawn = await Task.detached {
             guard var context = kept.context else { return false }
-            draw(&context, CGSize(width: 60, height: 30))
+            draw(&context, CGSize(width: 1, height: 30))
             return true
         }.value
         #expect(wasDrawn)

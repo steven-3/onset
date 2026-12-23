@@ -115,7 +115,7 @@ private struct RecordingControls: View {
                     RecordingWave(
                         session: session,
                         microphone: isFinishing ? .closed : session.phase == .listening ? .open : .opening)
-                        .frame(height: Tokens.Wave.waveformMax)
+                        .frame(height: Tokens.Size.appWave)
                         .transition(.opacity)
                 }
             }

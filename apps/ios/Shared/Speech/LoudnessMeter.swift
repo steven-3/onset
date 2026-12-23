@@ -15,8 +15,6 @@ nonisolated struct LoudnessMeter {
     private static let headroom: Float = 2
     /// How far above the noise of the room a voice begins.
     private static let overNoise: Float = 5
-    /// Above 1: short bars get shorter and the tall ones stand out.
-    private static let contrast: Float = 1.4
     /// How the measures move with every piece, in decibels: a loud word is forgotten within a few
     /// seconds, and the noise comes up slowly.
     private static let forgetting: Float = 0.15, noiseUp: Float = 0.2
@@ -50,7 +48,6 @@ nonisolated struct LoudnessMeter {
         loudest = max(loudness, loudest - Self.forgetting)
         let top = loudest + Self.headroom
         let bottom = max(noise + Self.overNoise, top - Self.span)
-        let height = (loudness - bottom) / max(10, top - bottom)
-        return pow(min(1, max(0, height)), Self.contrast)
+        return min(1, max(0, (loudness - bottom) / max(10, top - bottom)))
     }
 }
