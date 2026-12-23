@@ -23,6 +23,8 @@ final class WebMicrophone: NSObject, AudioSource {
         var isOwn: Bool?
     }
     private(set) var opening = Opening()
+    /// How long the last dictation took to give the phone's sound back after its end.
+    private(set) var closing: Duration?
     /// How often iOS ended the page since somebody last set this to 0.
     var endings = 0
     /// Ask for the iPhone's own microphone, even when iOS would take the one of a headset.
@@ -47,6 +49,7 @@ final class WebMicrophone: NSObject, AudioSource {
         var lastSound = ContinuousClock.now
         var lastBeat = ContinuousClock.now
         var watch: Task<Void, Never>?
+        var closing: Task<Void, Never>?
         init(sound: AsyncThrowingStream<Samples, any Error>.Continuation) { self.sound = sound }
     }
 
@@ -166,17 +169,30 @@ final class WebMicrophone: NSObject, AudioSource {
 
     func stop() async {
         guard let run else { return }
-        let closed: Void? = await DictationSession.within(.seconds(1)) {
-            _ = try? await self.view.callAsyncJavaScript(
-                "await closeMicrophone()", contentWorld: .page)
-            await self.view.setMicrophoneCaptureState(.none)
-        }
+        let isClosed = await close(run)
         guard self.run === run else { return }
         self.run = nil
         run.watch?.cancel()
         // A page that does not answer may still hold the microphone. Without a page nothing does.
-        if closed == nil { reload() }
+        if !isClosed { reload() }
         run.sound.finish()
+    }
+
+    /// Whether the page closed the microphone and gave the phone's sound back. It is asked before
+    /// anything else happens to the page: one that is loaded anew or removed instead can leave the app
+    /// underneath without sound.
+    private func close(_ run: Run) async -> Bool {
+        // Holds on to the page until it is done, also when the keyboard is gone by then.
+        let closing = run.closing ?? Task {
+            let began = ContinuousClock.now
+            _ = try? await view.callAsyncJavaScript("await closeMicrophone()", contentWorld: .page)
+            await view.setMicrophoneCaptureState(.none)
+            self.closing = .now - began
+        }
+        run.closing = closing
+        // iOS may take seconds to open a microphone nobody wants any more. The page closes it then.
+        guard run.isOpen else { return true }
+        return await DictationSession.within(.seconds(1)) { await closing.value } != nil
     }
 
     /// Whether `view` may record. Only our own page, only sound, and only while a dictation wants it.
@@ -236,7 +252,10 @@ final class WebMicrophone: NSObject, AudioSource {
         run.lastBeat = now
         let isSilent = run.isOpen && now - run.lastSound > (run.isHeard ? silenceBudget : openingBudget)
         if isSilent || (run.isInWindow && view.window == nil) {
-            fail(run, reloads: true)
+            Task {
+                let isClosed = await close(run)
+                fail(run, reloads: isSilent || !isClosed)
+            }
             return false
         }
         view.evaluateJavaScript("beat()", completionHandler: nil)

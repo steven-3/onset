@@ -16,10 +16,11 @@ struct StartNoteTests {
     @Test func aSlowStartExplainsItself() {
         let slow = StartNote(
             at: Date(timeIntervalSince1970: 0), total: 1.84, waited: 0, page: .missing, pageReady: 1.21, recognizer: 0.02,
-            microphone: 1.62, outlet: 1.3, isOwnMicrophone: false, warnings: 1, endings: 2)
+            microphone: 1.62, outlet: 1.3, isOwnMicrophone: false, warnings: 1, endings: 2,
+            gaveBack: 0.21)
         #expect(slow.time == "1.8 s")
         #expect(slow.steps == "page loaded anew 1.2, recognizer 0.02, microphone 1.6, sound path 1.3, "
-            + "headset microphone, low memory 1×, iOS ended the page 2×")
+            + "headset microphone, low memory 1×, iOS ended the page 2×, the one before gave the sound back in 0.2")
         #expect(StartNotes.text([slow], build: "0.1.0 (7)").hasSuffix(": 1.8 s, \(slow.steps)"))
         #expect(StartNote(way: .app, end: .failed, total: 1, waited: 0.4).steps == "failed, the Onset app listened, waited 0.4")
     }

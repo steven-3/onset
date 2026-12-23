@@ -92,8 +92,10 @@ struct WebMicrophoneTests {
             let stream = try await microphone.start()
             #expect(try await listen(stream).count == 8)
             #expect(try await microphone.track() == "live")
+            try await microphone.run("window.last = live")
             await microphone.stop()
             #expect(try await microphone.track() == "ended")
+            #expect(try await microphone.givesTheSoundBack())
             #expect(await ending(stream) == nil)
         }
         #expect(try await microphone.run("return opened.length") as? Int == 2)
@@ -175,9 +177,42 @@ struct WebMicrophoneTests {
         let microphone = try await microphone(asking: "await new Promise(done => setTimeout(done, 300))")
         async let start = problem(microphone)
         try await Task.sleep(for: .milliseconds(100))
+        try await microphone.run("window.last = live")
         await microphone.stop()
+        #expect(try await !microphone.givesTheSoundBack())
         #expect(await start == nil)
         try await Task.sleep(for: .milliseconds(400))
+        #expect(try await microphone.track() == "ended")
+        #expect(try await microphone.givesTheSoundBack())
+    }
+
+    /// The app underneath gets its sound back when the page closes the microphone, and may not when the
+    /// page is loaded anew instead.
+    @Test(arguments: [0, 300])
+    func leavingTheScreenGivesTheSoundBackAndKeepsThePage(_ openingTime: Int) async throws {
+        let microphone = try await microphone(
+            asking: "await new Promise(done => setTimeout(done, \(openingTime)))")
+        let start = Task { try await microphone.start() }
+        if openingTime == 0 { _ = try await listen(start.value) }
+        try await Task.sleep(for: .milliseconds(100))
+        try await microphone.run("window.last = live")
+        microphone.view.removeFromSuperview()
+        try await Task.sleep(for: .milliseconds(800))
+        #expect(try await microphone.track() == "ended")
+        #expect(try await microphone.givesTheSoundBack())
+        #expect(microphone.isReady && microphone.closing != nil)
+        if openingTime > 0 { await #expect(throws: ListeningProblem.needsApp) { try await start.value } }
+    }
+
+    @Test func aMicrophoneThatNeverOpensDoesNotHoldUpTheNextOne() async throws {
+        let microphone = try await microphone(
+            asking: "if (!window.isAsked) { window.isAsked = true; await new Promise(() => {}) }")
+        async let first = problem(microphone)
+        try await Task.sleep(for: .milliseconds(100))
+        await microphone.stop()
+        #expect(await first == nil)
+        #expect(try await listen(microphone.start()).count == 8)
+        await microphone.stop()
         #expect(try await microphone.track() == "ended")
     }
 
@@ -379,6 +414,11 @@ extension WebMicrophone {
     /// Whether the last microphone the page opened is "live" or "ended".
     func track() async throws -> String? {
         try await run("return opened.at(-1).readyState") as? String
+    }
+
+    /// Whether the page closed the context of `last`, which is what makes WebKit give the sound up.
+    func givesTheSoundBack() async throws -> Bool {
+        try await run("return last.context.state") as? String == "closed"
     }
 
     /// Gives the page a microphone that hears a tone. `asking` runs when it is asked for.

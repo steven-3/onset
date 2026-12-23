@@ -195,6 +195,8 @@ Secure fields: iOS shows its own keyboard. Not for a password that is shown, a o
 - From the second dictation on the page asks for the iPhone's own microphone, unless a wired headset is in. WebKit would take the one of a Bluetooth headset, and changing a headset to its call profile takes a second or more. A page may not ask for a certain microphone before it has had one.
 - How each start went is in Settings, About Onset, Dictation starts (`StartNote`): the last 20, with the seconds after the tap for each step.
 
+**The sound goes back at the end.** iOS turns other apps' sound off while the keyboard records, and WebKit gives it back when the page closes its audio context. So every end closes the microphone and then the context, also when the keyboard leaves the screen or iOS is still opening the microphone. A page is loaded anew only when it does not answer. WebKit does not tell the other app that it may play again: each app notices by itself.
+
 ## 8. Live words in the field
 
 1. At start keep `documentContextBeforeInput`, `documentContextAfterInput`, `selectedText`, `documentIdentifier`.

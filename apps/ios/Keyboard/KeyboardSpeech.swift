@@ -87,6 +87,7 @@ final class KeyboardSpeech {
             note.isOwnMicrophone = opening.isOwn
             note.recognizer = afterTap(inPlace.recognizerReady)
             note.endings = microphone.endings
+            note.gaveBack = microphone.closing.map { $0 / .seconds(1) }
             microphone.endings = 0
         }
         let notes = StartNotes(folder: .shared)

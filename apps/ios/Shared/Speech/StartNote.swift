@@ -30,6 +30,8 @@ nonisolated struct StartNote: Codable, Equatable, Sendable {
     /// Since the dictation before: how often iOS said that memory is short, and ended the page.
     var warnings = 0
     var endings = 0
+    /// How long the dictation before took to give the phone's sound back.
+    var gaveBack: Double?
 
     /// Such as "0.3 s".
     var time: String { "\(Self.seconds(total)) s" }
@@ -57,6 +59,7 @@ nonisolated struct StartNote: Codable, Equatable, Sendable {
         if let isOwnMicrophone { steps.append(isOwnMicrophone ? "iPhone microphone" : "headset microphone") }
         if warnings > 0 { steps.append("low memory \(warnings)×") }
         if endings > 0 { steps.append("iOS ended the page \(endings)×") }
+        step("the one before gave the sound back in", gaveBack)
         return steps.joined(separator: ", ")
     }
 
