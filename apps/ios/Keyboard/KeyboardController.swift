@@ -10,11 +10,13 @@ final class KeyboardController: UIInputViewController {
         isFieldPrivate: { [weak self] in self?.field.isPrivate ?? false })
     private let spelling = SystemSpelling()
     private let keys = KeySurface()
-    private let feel = KeyboardFeel()
+    private lazy var feel = KeyboardFeel(view)
     private lazy var field = ProxyField(self)
     private lazy var typing = KeyTyping(
         field: field, engine: TypingEngine(vocabulary: Vocabulary().load(), spelling: spelling),
         bar: bar)
+    private let desk = EmojiDesk { EmojiList.bundled() }
+    private var panel: EmojiPanel?
     private lazy var opener = AppOpener { [weak self] in self }
     private lazy var bar = BarModel(.init(
         field: ProxyField(self, onWrite: { [weak self] in self?.lookSoon() }), inPlace: { [speech] in speech.inPlace }, app: speech.app,
@@ -28,12 +30,17 @@ final class KeyboardController: UIInputViewController {
         practiced: { Preferences().note($0) },
         announce: { UIAccessibility.post(notification: .announcement, argument: $0) }))
     private lazy var face = UIHostingController(rootView: KeyboardFace(
-        model: bar, shape: shape,
+        model: bar, shape: shape, desk: desk,
         onPull: { [weak self] in self?.pull(up: $0, speed: $1) ?? false },
-        onChoose: { [weak self] in self?.typing.choose($0) }))
+        onChoose: { [weak self] in
+            self?.feel.play(.character)
+            self?.typing.choose($0)
+        },
+        onCompact: { [weak self] in self?.handle(.resize(.compact)) }))
     private lazy var height = view.heightAnchor.constraint(equalToConstant: Tokens.Size.compactHeight)
 
     private var isShown = false
+    private var swipes = true
     /// Whether the field was private when the keyboard last asked the app for its words.
     private var wasPrivate = false
     private var numbersFor: UUID?
@@ -58,9 +65,12 @@ final class KeyboardController: UIInputViewController {
         keys.shown = shape.size == .compact ? .compact : .letters
         keys.thumbs = KeyboardMemory().thumbs
         keys.onEvent = { [weak self] in self?.handle($0) }
+        keys.onPress = { [weak self] in self?.feel.play($0) }
         keys.onKeyboardList = { [weak self] in self?.handleInputModeList(from: $0, with: $1) }
         keys.onNextKeyboard = { [weak self] in self?.advanceToNextInputMode() }
         keys.globe.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
+        desk.onChoose = { [weak self] in self?.typing.press(.character($0, candidates: [:])) }
+        desk.isPrivate = { [weak self] in self?.field.isPrivate ?? false }
         typing.onChange = { [weak self] in
             self?.keys.follow($0)
             self?.readReturnKey()
@@ -112,9 +122,13 @@ final class KeyboardController: UIInputViewController {
         // Dictate is the microphone here. iOS leaves its own out, but not when told any earlier.
         hasDictationKey = true
         let preferences = Preferences()
-        keys.allowsSwiping = preferences.swipeToType
+        swipes = preferences.swipeToType
+        keys.allowsSwiping = swipes
         typing.capitalizes = preferences.autoCapitalization
         (view as? KeyboardView)?.enableInputClicksWhenVisible = preferences.keyClicks
+        feel.playsClicks = preferences.keyClicks
+        feel.hasFullAccess = hasFullAccess
+        feel.keys = hasFullAccess && preferences.haptics ? preferences.keyFeel : nil
         readTraits()
         readField()
         typing.fieldChanged()
@@ -143,11 +157,13 @@ final class KeyboardController: UIInputViewController {
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
         if !bar.isBusy { speech.release() }
+        if desk.place == .away { dropPanel() }
     }
 
     private func arrive() {
         guard !isShown else { return }
         isShown = true
+        feel.wake()
         bar.isVoiceOverRunning = UIAccessibility.isVoiceOverRunning
         askApp()
         guard hasFullAccess else { return }
@@ -166,6 +182,8 @@ final class KeyboardController: UIInputViewController {
         guard isShown else { return }
         isShown = false
         KeyboardMemory().thumbs = keys.thumbs
+        feel.rest()
+        dropPanel()
         bar.handle(.hidden)
         // iOS suspends a hidden keyboard at once unless it says that it still has work to do.
         let isDone = DispatchSemaphore(value: 0)
@@ -189,7 +207,9 @@ final class KeyboardController: UIInputViewController {
     /// iOS calls this again whenever something read here changes.
     override func updateProperties() {
         super.updateProperties()
-        let isCovered = bar.isChoosingMode || bar.state == .fullAccessSteps
+        let isCovered = bar.isChoosingMode || bar.state == .fullAccessSteps || desk.place == .panel
+        showPanel(desk.place == .panel && !bar.isChoosingMode && bar.state != .fullAccessSteps)
+        if keys.allowsSwiping != (swipes && desk.place != .search) { keys.allowsSwiping = swipes && desk.place != .search }
         if keys.isUserInteractionEnabled == isCovered {
             keys.isUserInteractionEnabled = !isCovered
             keys.accessibilityElementsHidden = isCovered
@@ -230,6 +250,7 @@ final class KeyboardController: UIInputViewController {
         // Over the bar too, for the popovers of the top row. Not taller with the bar: the keys would jump.
         let resting = metrics.keyboardHeight(isTall: false)
         keys.frame = CGRect(x: left, y: view.bounds.maxY - resting, width: width, height: resting)
+        placePanel()
     }
 
     private func readTraits() {
@@ -247,7 +268,13 @@ final class KeyboardController: UIInputViewController {
     // MARK: Keys
 
     private func handle(_ event: KeyEvent) {
+        if desk.take(event) { return }
         switch event {
+        case .emoji:
+            keys.shown = .letters
+            // A message makes room for the search, as it does for a letter. A dictation goes on.
+            if bar.state.talk == nil, !bar.state.isFinishing { bar.handle(.typed) }
+            desk.open()
         case .show(let layer):
             // Numbers need more rows than the compact keyboard has.
             if layer != .compact, shape.size == .compact { resize(to: .full) }
@@ -271,6 +298,7 @@ final class KeyboardController: UIInputViewController {
         let before = shape.size
         guard shape.pull(up: distance, speed: speed) else { return false }
         if shape.size != before {
+            desk.close()
             show(shape.size == .compact ? .compact : .letters)
             play(.resized)
         }
@@ -292,6 +320,35 @@ final class KeyboardController: UIInputViewController {
 
     private func play(_ moment: BarFeel) {
         if hasFullAccess, Preferences().haptics { feel.play(moment) }
+    }
+
+    // MARK: Emoji
+
+    /// Made each time, in about 50 ms: kept, its pictures would take 6 MB that a dictation may need.
+    private func showPanel(_ isOn: Bool) {
+        guard isOn != (panel != nil) else { return }
+        guard isOn else {
+            panel?.removeFromSuperview()
+            panel = nil
+            return
+        }
+        let made = EmojiPanel(desk)
+        made.onLetters = { [weak self] in self?.desk.close() }
+        made.onEvent = { [weak self] in self?.handle($0) }
+        made.onPress = { [weak self] in self?.feel.play($0) }
+        view.insertSubview(made, belowSubview: keys)
+        panel = made
+        placePanel()
+    }
+
+    private func placePanel() {
+        let top = keys.layout.top
+        panel?.frame = CGRect(x: keys.frame.minX, y: keys.frame.minY + top, width: keys.frame.width, height: keys.frame.height - top)
+    }
+
+    private func dropPanel() {
+        showPanel(false)
+        desk.release()
     }
 
     // MARK: The field
@@ -326,6 +383,7 @@ final class KeyboardController: UIInputViewController {
     private func readField() {
         typing.readRules()
         readReturnKey()
+        keys.field = field.proxy.map { FieldKind($0) } ?? .text
         guard field.wantsNumbers else {
             if numbersFor != nil {
                 numbersFor = nil
@@ -339,6 +397,7 @@ final class KeyboardController: UIInputViewController {
         let id = field.fieldID ?? UUID()
         guard numbersFor == nil || field.fieldID != nil && numbersFor != id else { return }
         numbersFor = id
+        desk.close()
         shape.change(to: .full, isRemembered: false)
         show(.numbers)
     }

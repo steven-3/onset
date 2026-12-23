@@ -103,9 +103,9 @@ final class TypingEngine: Typing {
         case .shift(let isOn, let isLocked):
             isShifted = isOn
             isCapsLocked = isLocked
-        case .moveCursor:
+        case .moveCursor, .moveLines:
             forgetWord()
-        case .show, .resize:
+        case .show, .resize, .emoji:
             break
         }
         return TextEdit()
@@ -124,6 +124,14 @@ final class TypingEngine: Typing {
         if case .word = last, before.last == " ", text == "’" || text == "'" {
             last = .nothing
             return TextEdit(delete: 1, insert: rules.curlsQuotes ? "’" : "'")
+        }
+        if text == "-", rules.joinsDashes, before.last == "-" {
+            last = .nothing
+            return TextEdit(delete: 1, insert: "—")
+        }
+        if text == ".", rules.joinsDots, before.hasSuffix("..") {
+            last = .nothing
+            return TextEdit(delete: 2, insert: "…")
         }
         let mark = curled(text, before: before)
         // Marks that end a word also settle it, as space does.
@@ -279,6 +287,9 @@ final class TypingEngine: Typing {
         settle(before: before, after: after)
     }
 
+    /// The next space is a second one too late to make a full stop.
+    func forgetSpace() { if last == .space { last = .nothing } }
+
     private func forgetWord() {
         taps = []
         earlier = nil
@@ -309,7 +320,7 @@ final class TypingEngine: Typing {
         if let change = change(in: context, looksBack: false) {
             result = [Suggestion(text: change.typed, isVerbatim: true), Suggestion(text: change.written, isNext: true)]
         } else if isKnown(context.word) || kept.contains(context.word.lowercased()) {
-            result = [Suggestion(text: context.word)]
+            result = [Suggestion(text: context.word, isVerbatim: true)]
         }
         // Words that go on from exactly what was typed come before other corrections.
         let found = readings(in: context, goingOn: true, limit: 8)

@@ -7,6 +7,9 @@ struct FieldRules: Equatable {
     var corrects = true
     /// Curly quotes. Off for code, addresses and passwords.
     var curlsQuotes = true
+    /// Two hyphens become a dash, three full stops an ellipsis.
+    var joinsDashes = true
+    var joinsDots = true
 }
 
 /// Reads the text around the cursor: which word is being written and what it follows.

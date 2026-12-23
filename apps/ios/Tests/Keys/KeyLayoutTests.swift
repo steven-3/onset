@@ -46,7 +46,7 @@ import Testing
             (147, 43, [.init("a", 26.33, 33.33), .init("s", 65.67, 33.67), .init("g", 184.33, 33.33), .init("l", 342.33, 33.33)]),
             (93, 43, [.init(.shift, 6.67, 45.33), .init("z", 65.67, 33.67), .init("m", 302.67, 33.67), .init(.delete, 350, 45.67)]),
             // iOS ends our view 4 above the bottom of Apple’s last row.
-            (39, 39, [.init(.layer(.numbers), 6.67, 43.33), .init(.resize(.compact), 56, 43.33),
+            (39, 39, [.init(.layer(.numbers), 6.67, 43.33), .init(.emoji, 56, 43.33),
                       .init(.space, 105.33, 191.33), .init(.returnKey, 302.67, 93)]),
         ].map(rounded), in: layout(.letters))
     }
@@ -65,13 +65,29 @@ import Testing
             (154, 32, [.init("q", 79, 66.33), .init("w", 151.33, 66), .init("t", 367.67, 66.33), .init("p", 728.67, 66.33)]),
             (114, 32, [.init("a", 115, 66.33), .init("g", 404, 66), .init("l", 692.67, 66.33)]),
             (74, 32, [.init(.shift, 79, 88), .init("z", 187.33, 66.33), .init("m", 620.67, 66), .init(.delete, 707, 88)]),
-            (34, 32, [.init(.layer(.numbers), 79, 66.33), .init(.resize(.compact), 151.33, 66),
+            (34, 32, [.init(.layer(.numbers), 79, 66.33), .init(.emoji, 151.33, 66),
                       .init(.space, 223.33, 427.33), .init(.returnKey, 656.67, 138.33)]),
         ].map(rounded), in: layout(.letters, width: 874, landscape: true))
         try compare([
             (74, 32, [.init(".", 187.33, 95), .init(",", 288.33, 95), .init("?", 389.33, 95.33), .init("!", 490.67, 95),
                       .init("’", 591.67, 95)]),
         ].map(rounded), in: layout(.numbers, width: 874, landscape: true))
+    }
+
+    /// 123 and emoji share the place that 123 has alone when no other keyboard is switched on.
+    @Test func fieldsForAddressesHaveTheirMarksWhereAppleHasThem() throws {
+        let height = KeyRows(.letters, isLandscape: false).touchHeight
+        for (field, keys) in [
+            (FieldKind.email, [Apple(.space, 105.33, 92.67), .init("@", 204, 43.33), .init(".", 253.33, 43.33), .init(.returnKey, 302.67, 93)]),
+            (.address, [.init(".", 105.33, 59.67), .init("/", 171, 60), .init(".com", 237, 59.67), .init(.returnKey, 302.67, 93)]),
+            (.webSearch, [.init(.space, 105.33, 181.67), .init(".", 293, 33.33), .init(.returnKey, 332.33, 63.33)]),
+        ] {
+            let layout = KeyLayout(.letters, in: .init(size: CGSize(width: 402, height: height), field: field))
+            for key in keys {
+                let ours = try frame(key.kind, in: layout)
+                #expect(abs(ours.minX - key.x) < 0.7 && abs(ours.width - key.width) < 0.7, "\(field) \(key.kind) \(ours)")
+            }
+        }
     }
 
     /// The table has two digits, the screen thirds of a point.

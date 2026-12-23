@@ -48,6 +48,28 @@ import Testing
         #expect(desk.before == "See you. Bye")
     }
 
+    @Test func dashesAndDotsJoinWhereTheFieldWantsIt() {
+        let desk = Desk("Well ")
+        desk.type("--")
+        #expect(desk.before == "Well —")
+        desk.type("--")
+        #expect(desk.before == "Well ——")
+        let dots = Desk("Well")
+        dots.type("....")
+        #expect(dots.before == "Well….")
+        let plain = Desk("Well", rules: FieldRules(joinsDashes: false, joinsDots: false))
+        plain.type("--...")
+        #expect(plain.before == "Well--...")
+    }
+
+    @Test func theTypedWordStandsFirstAndInQuotes() {
+        for word in ["house", "teh"] {
+            let desk = Desk("I saw the ")
+            desk.type(word)
+            #expect(desk.engine.suggestions.first == Suggestion(text: word, isVerbatim: true))
+        }
+    }
+
     @Test func spacesAfterAMarkOrAtTheStartStaySpaces() {
         let desk = Desk()
         desk.type("  ")

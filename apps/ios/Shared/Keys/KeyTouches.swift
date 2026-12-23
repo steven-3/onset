@@ -27,9 +27,9 @@ final class KeyTouches {
     var thumbs = ThumbMiss()
 
     var onEvent: ((KeyEvent) -> Void)?
-    /// A key went down: time for the click.
-    var onPress: (() -> Void)?
-    /// The Compact key was held: the list of keyboards should open.
+    /// Something to hear and to feel: a key went down, or what is held went on.
+    var onPress: ((KeyPress) -> Void)?
+    /// The emoji key was held: the list of keyboards should open.
     var onKeyboardList: (() -> Void)?
 
     private enum Role {
@@ -37,7 +37,9 @@ final class KeyTouches {
         case options
         case swipe(lastGuess: TimeInterval)
         /// With the letters it could have been.
-        case space(LetterTouch?), cursor(CGFloat)
+        case space(LetterTouch?)
+        /// The cursor counts from there. Until it has moved, an early lift is still a slow space.
+        case cursor(CGPoint, slowSpace: LetterTouch?, hasMoved: Bool)
         case delete(since: TimeInterval)
         /// Turns off when lifted: it was on before, or a letter was typed while it was held.
         case shift(turnsOff: Bool)
@@ -69,6 +71,8 @@ final class KeyTouches {
     /// The letters of the word so far, and where the fingers landed for them.
     private var landed: [(letter: Int, point: CGPoint)] = []
     private var lastShiftTap = -TimeInterval.infinity
+    /// Nothing was typed since, so another tap on shift locks it.
+    private var mayLock = false
     /// A character was typed on the numbers since they were shown, so space goes back to letters.
     private var typedOnNumbers = false
 
@@ -125,7 +129,7 @@ final class KeyTouches {
 
         var touch = Touch(id: id, key: key, start: point, began: time, role: .plain)
         look.pressed.insert(key)
-        onPress?()
+        onPress?(layout.keys[key].kind.press)
         switch layout.keys[key].kind {
         case .character:
             touch.role = .character(letter)
@@ -143,7 +147,7 @@ final class KeyTouches {
             pressShift(&touch, time: time)
         case .layer(let layer):
             pressLayer(layer, touch: &touch, at: point)
-        case .resize(.compact):
+        case .emoji:
             touch.deadline = time + KeyTiming.listAfter
         case .resize, .returnKey, .globe:
             break
@@ -173,12 +177,17 @@ final class KeyTouches {
                 onEvent?(.swipe(path, isFinal: false))
             }
         case .options:
+            let chosen = look.options?.chosen
             look.options?.choose(at: point)
-        case .cursor(let x):
-            let steps = Int((point.x - x) / KeyTiming.pointsPerCharacter)
-            guard steps != 0 else { return }
-            touches[index].role = .cursor(x + CGFloat(steps) * KeyTiming.pointsPerCharacter)
-            onEvent?(.moveCursor(by: steps))
+            if look.options?.chosen != chosen { onPress?(.accent) }
+        case .cursor(var from, let slowSpace, let hasMoved):
+            let steps = Int((point.x - from.x) / KeyTiming.pointsPerCharacter)
+            let lines = Int((point.y - from.y) / KeyTiming.pointsPerLine)
+            from.x += CGFloat(steps) * KeyTiming.pointsPerCharacter
+            from.y += CGFloat(lines) * KeyTiming.pointsPerLine
+            touches[index].role = .cursor(from, slowSpace: slowSpace, hasMoved: hasMoved || steps != 0 || lines != 0)
+            if lines != 0 { onEvent?(.moveLines(lines)) }
+            if steps != 0 { onEvent?(.moveCursor(by: steps)) }
         case .delete, .plain, .space:
             guard isFar(point, from: touches[index].key) else { return }
             release(index)
@@ -205,7 +214,7 @@ final class KeyTouches {
         case .shift(let turnsOff):
             guard turnsOff, !isCapsLocked else { break }
             // Held, not tapped: a letter another finger still holds belongs to it.
-            if time - lastShiftTap >= KeyTiming.doubleTap {
+            if time - lastShiftTap >= KeyTiming.heldShift {
                 for index in touches.indices {
                     if case .character = touches[index].role { finishEarly(index) }
                 }
@@ -246,16 +255,21 @@ final class KeyTouches {
                 touches[index].role = .options
                 look.popover = nil
                 look.options = options
-            case .space:
-                touches[index].role = .cursor(touches[index].start.x)
+                onPress?(.accent)
+            case .space(let letter):
+                touches[index].role = .cursor(touches[index].start, slowSpace: letter, hasMoved: false)
                 look.pressed.remove(touches[index].key)
                 look.isMovingCursor = true
+                onPress?(.cursor)
             case .delete(let since):
                 let isWords = time - since >= KeyTiming.wordsAfter
-                onPress?()
+                onPress?(isWords ? .deleteWords : .deleteAgain)
                 landed.removeAll(keepingCapacity: true)
                 onEvent?(isWords ? .deleteWord : .deleteCharacter)
-                touches[index].deadline = time + (isWords ? KeyTiming.wordsEvery : KeyTiming.repeatEvery)
+                if isWords { onEvent?(.deleteWord) }
+                // From when it was due, or each late timer would slow the rest down.
+                let every = isWords ? KeyTiming.wordsEvery : KeyTiming.repeatEvery
+                touches[index].deadline = max(deadline + every, time + every / 2)
             case .plain:
                 release(index)
                 touches[index].role = .spent
@@ -315,6 +329,7 @@ final class KeyTouches {
     }
 
     private func afterCharacter(_ text: String) {
+        mayLock = false
         if layout.layer == .numbers || layout.layer == .symbols {
             typedOnNumbers = true
             // it’s: the apostrophe is the one mark in the middle of a word.
@@ -399,7 +414,7 @@ final class KeyTouches {
         touch.role = .shift(turnsOff: false)
         if isCapsLocked {
             setShift(false)
-        } else if time - lastShiftTap < KeyTiming.doubleTap {
+        } else if mayLock, time - lastShiftTap < KeyTiming.doubleTap {
             setShift(true, locked: true)
         } else if isShifted {
             // Held at the start of a sentence it still makes capitals.
@@ -408,6 +423,7 @@ final class KeyTouches {
             setShift(true)
         }
         lastShiftTap = time
+        mayLock = true
     }
 
     private func setShift(_ isOn: Bool, locked: Bool = false) {
@@ -473,14 +489,16 @@ final class KeyTouches {
             onEvent?(.character(text, candidates: [:]))
             afterCharacter(text)
         case .space(let letter):
-            lastLetter = -.infinity
-            onEvent?(letter.map { .character(" ", candidates: $0.candidates) } ?? .space)
-            landed.removeAll(keepingCapacity: true)
-            if typedOnNumbers { change(to: .letters) }
+            typeSpace(letter)
+        case .cursor(_, let letter, hasMoved: false) where latest - touch.began <= KeyTiming.slowSpace:
+            typeSpace(letter)
         case .plain:
             switch layout.keys[touch.key].kind {
-            case .returnKey: onEvent?(.returnKey)
+            case .returnKey:
+                onEvent?(.returnKey)
+                if typedOnNumbers { change(to: .letters) }
             case .resize(let size): onEvent?(.resize(size))
+            case .emoji: onEvent?(.emoji)
             default: break
             }
         default:
@@ -488,11 +506,19 @@ final class KeyTouches {
         }
     }
 
+    private func typeSpace(_ letter: LetterTouch?) {
+        lastLetter = -.infinity
+        onEvent?(letter.map { .character(" ", candidates: $0.candidates) } ?? .space)
+        landed.removeAll(keepingCapacity: true)
+        if typedOnNumbers { change(to: .letters) }
+    }
+
     /// A second finger came down: what the first one holds is typed now, in the right order.
     private func finishEarly(_ index: Int) {
         let touch = touches[index]
         switch touch.role {
         case .character, .options, .space, .swipe, .delete: break
+        case .cursor(_, _, hasMoved: false) where latest - touch.began <= KeyTiming.slowSpace: break
         case .plain where layout.keys[touch.key].kind == .returnKey: break
         default: return
         }

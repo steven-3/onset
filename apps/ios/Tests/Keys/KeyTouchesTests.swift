@@ -7,13 +7,15 @@ import Testing
     private final class Hands {
         let touches: KeyTouches
         var events: [KeyEvent] = []
-        var clicks = 0, lists = 0
+        var clicks: Int { presses.count { $0.click != nil } }
+        var presses: [KeyPress] = []
+        var lists = 0
         var now = 0.0
 
         init(_ layer: KeyLayer = .letters) {
             touches = KeyTouches(layer, in: .init(size: CGSize(width: 402, height: KeyRows(layer, isLandscape: false).touchHeight + 60)))
             touches.onEvent = { [weak self] in self?.events.append($0) }
-            touches.onPress = { [weak self] in self?.clicks += 1 }
+            touches.onPress = { [weak self] in self?.presses.append($0) }
             touches.onKeyboardList = { [weak self] in self?.lists += 1 }
         }
 
@@ -110,7 +112,7 @@ import Testing
 
     /// The app asks for numbers, the bar is pulled down, or a globe comes while a finger is on a key.
     @Test func aKeyHeldWhileOtherKeysComeDoesNothingMore() {
-        let kinds: [KeyKind] = [.returnKey, .space, .delete, .resize(.compact), letter("m"), letter("e")]
+        let kinds: [KeyKind] = [.returnKey, .space, .delete, .emoji, letter("m"), letter("e")]
         let changes: [(KeyTouches) -> Void] = [
             { $0.show(.numbers) }, { $0.show(.compact) }, { $0.place.showsGlobe = true },
         ]
@@ -241,11 +243,12 @@ import Testing
         #expect(hands.events == [.deleteCharacter])
         hands.wait(0.49)
         #expect(hands.events.count == 1)
-        hands.wait(1.5)
-        let letters = hands.events.count
-        #expect(letters > 10 && hands.events.allSatisfy { $0 == .deleteCharacter })
-        hands.wait(1.5)
-        #expect(hands.events.last == .deleteWord)
+        // Apple’s: 21 characters in 2.45 seconds, then two words every 0.35 seconds.
+        hands.wait(1.955)
+        #expect(hands.events == Array(repeating: .deleteCharacter, count: 21))
+        hands.wait(1.12)
+        #expect(hands.events.dropFirst(21) == Array(repeating: .deleteWord, count: 8)[...])
+        #expect(hands.presses == [.delete] + Array(repeating: .deleteAgain, count: 20) + Array(repeating: .deleteWords, count: 4))
         hands.up(.delete)
         let all = hands.events.count
         hands.wait(1)
@@ -255,17 +258,94 @@ import Testing
     @Test func holdingSpaceMovesTheCursorAndTypesNothing() {
         let hands = Hands()
         hands.down(.space)
-        hands.wait(0.49)
-        #expect(!hands.touches.look.isMovingCursor, "a slow thumb still types a space, as on Apple’s keyboard")
+        hands.wait(0.33)
+        #expect(!hands.touches.look.isMovingCursor)
         hands.wait(0.02)
-        #expect(hands.touches.look.isMovingCursor)
+        #expect(hands.touches.look.isMovingCursor && hands.presses == [.space, .cursor])
         let start = hands.middle(.space)
         hands.move(to: CGPoint(x: start.x + 30, y: start.y))
         hands.move(to: start)
         hands.up(start)
         let moved = hands.events.reduce(0) { if case .moveCursor(let by) = $1 { $0 + by } else { $0 } }
-        #expect(moved == 0 && hands.events.first == .moveCursor(by: 3) && !hands.events.contains(.space))
+        #expect(moved == 0 && hands.events.first == .moveCursor(by: 6) && !hands.events.contains(.space))
         #expect(!hands.touches.look.isMovingCursor)
+    }
+
+    /// Apple’s keyboard moves the cursor with a finger that rested 0.36 seconds, and still types the
+    /// space of one that lifts within half a second and has not moved.
+    @Test func aSlowSpaceIsASpaceUntilTheCursorMoves() {
+        for (rest, isSpace) in [(0.4, true), (0.5, true), (0.55, false)] {
+            let hands = Hands()
+            hands.down(.space); hands.wait(rest)
+            #expect(hands.touches.look.isMovingCursor)
+            hands.up(.space)
+            #expect(hands.typed == (isSpace ? " " : "") && !hands.touches.look.isMovingCursor)
+        }
+        let two = Hands()
+        two.down(.space); two.wait(0.4); two.down(letter("g"), finger: 2)
+        two.up(.space); two.up(letter("g"), finger: 2)
+        #expect(two.typed == " g")
+        let moved = Hands(), start = moved.middle(.space)
+        moved.down(.space); moved.wait(0.36); moved.move(to: CGPoint(x: start.x - 11, y: start.y)); moved.up(start)
+        #expect(moved.events == [.moveCursor(by: -2)])
+    }
+
+    @Test func theCursorGoesUpAndDownToo() {
+        let hands = Hands()
+        let start = hands.middle(.space)
+        hands.down(.space)
+        hands.wait(0.4)
+        hands.move(to: CGPoint(x: start.x + 4, y: start.y - 40))
+        hands.move(to: CGPoint(x: start.x + 4, y: start.y - 10))
+        hands.up(CGPoint(x: start.x + 4, y: start.y - 10))
+        #expect(hands.events == [.moveLines(-2), .moveLines(1)])
+    }
+
+    @Test func eachKeySoundsAndFeelsLikeItsKind() {
+        for (kind, press) in [(letter("g"), KeyPress.character), (.space, .space), (.returnKey, .returnKey), (.delete, .delete),
+                              (.shift, .other), (.layer(.numbers), .other), (.emoji, .other)] {
+            let hands = Hands(), point = hands.middle(kind)
+            hands.down(kind)
+            // With the finger, not after it.
+            #expect(hands.presses == [press])
+            hands.up(point)
+            #expect(hands.presses.count == 1)
+        }
+        #expect([KeyPress.character, .space, .delete, .cursor].map(\.click) == [.letter, .modifier, .delete, nil])
+        for feel in KeyFeel.allCases {
+            for press in KeyPress.allCases { #expect((0.2...1).contains(feel.tap(for: press).strength)) }
+        }
+    }
+
+    @Test func theRowOfAccentsIsFelt() throws {
+        let hands = Hands()
+        hands.down(letter("e")); hands.wait(0.4)
+        let options = try #require(hands.touches.look.options)
+        #expect(hands.presses == [.character, .accent])
+        let next = options.cell(options.chosen == 0 ? 1 : options.chosen - 1)
+        for _ in 0..<3 { hands.move(to: CGPoint(x: next.midX, y: next.midY)) }
+        #expect(hands.presses == [.character, .accent, .accent])
+    }
+
+    @Test func aReturnAfterDigitsGoesBackToTheLetters() {
+        let hands = Hands(.numbers)
+        hands.tap(letter("1")); hands.tap(.returnKey)
+        #expect(hands.events.suffix(2) == [.returnKey, .show(.letters)])
+        let other = Hands(.numbers)
+        other.tap(.returnKey)
+        #expect(other.events == [.returnKey])
+    }
+
+    @Test func shiftLocksWhenItIsTappedTwiceButNotWithALetterBetween() {
+        let hands = Hands()
+        hands.tap(.shift); hands.now += 0.1; hands.tap(.shift)
+        #expect(hands.touches.isCapsLocked)
+        let slow = Hands()
+        slow.tap(.shift); slow.now += 0.35; slow.tap(.shift)
+        #expect(!slow.touches.isCapsLocked && !slow.touches.isShifted)
+        let other = Hands()
+        other.tap(.shift); other.tap(letter("a")); other.tap(.shift)
+        #expect(!other.touches.isCapsLocked && other.touches.isShifted)
     }
 
     @Test func shiftMakesOneCapitalAndADoubleTapKeepsIt() {
@@ -323,12 +403,12 @@ import Testing
         #expect(hands.touches.layout.layer == .compact)
     }
 
-    @Test func holdingTheCompactKeyOpensTheKeyboardList() {
+    @Test func holdingTheEmojiKeyOpensTheKeyboardList() {
         let hands = Hands()
-        hands.down(.resize(.compact)); hands.wait(0.6); hands.up(.resize(.compact))
+        hands.down(.emoji); hands.wait(0.6); hands.up(.emoji)
         #expect(hands.lists == 1 && hands.events.isEmpty)
-        hands.tap(.resize(.compact))
-        #expect(hands.events == [.resize(.compact)])
+        hands.tap(.emoji)
+        #expect(hands.events == [.emoji])
     }
 
     @Test func aFingerThatTravelsIsASwipe() throws {

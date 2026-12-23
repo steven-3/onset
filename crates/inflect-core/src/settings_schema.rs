@@ -201,12 +201,18 @@ pub const IOS_SETTINGS: &[IosSetting] = &[
     IosSetting {
         id: "key_clicks",
         label: "Key clicks",
-        help: "A click for each key, if keyboard clicks are on in Settings.",
+        help: "Apple's sounds for the keys. Turn this off if you turned off keyboard sounds in Settings.",
     },
     IosSetting {
         id: "haptics",
         label: "Haptics",
-        help: "A tap in your hand when Onset starts listening and when your text is in.",
+        help: "A tap in your hand for each key, when Onset starts listening and when your text is in.",
+    },
+    // To compare on a phone. Goes, with the feels nobody chose, once one is chosen.
+    IosSetting {
+        id: "key_feel",
+        label: "Feel of the keys",
+        help: "Try each one in the keyboard and keep the one that feels most like Apple's.",
     },
     IosSetting {
         id: "swipe_to_type",

@@ -17,6 +17,8 @@ enum BarCopy {
     static let interrupted = "Interrupted"
     static let cancelled = shared.cancelled
     static let slideToCancel = "Slide to cancel"
+    static let searchEmoji = "Search Emoji"
+    static let noEmoji = "No emoji found"
     static let insertLast = "Insert last"
     static let fullAccessTitle = "Turn on Full Access"
     static let openSettings = "Open Settings"
@@ -81,6 +83,8 @@ enum BarCopy {
         static let restore = "Restore words"
         static let liveWords = "Live words"
         static let readText = "Read text"
+        static let compact = "Compact keyboard"
+        static let closeSearch = "Close search"
         static let resize = "Change keyboard size"
         static func spoken(_ seconds: Int) -> String {
             Duration.seconds(seconds).formatted(.units(allowed: [.minutes, .seconds], width: .wide))
