@@ -136,7 +136,7 @@ struct HandoffBar: View {
                 .accessibilityLabel(OutsideWords.cancel)
                 .accessibilityHint(OutsideWords.cancelHint)
             RecordingWave(session: listener, microphone: listener.phase == .listening ? .open : .opening)
-                .frame(height: Tokens.Wave.waveformMax)
+                .frame(height: Tokens.Size.appWave)
             RecordingTime(session: listener)
             Button(action: stop) { RecordingButtonLabel(kind: .stop, size: Tokens.Size.appBarControl) }
                 .accessibilityLabel(OutsideWords.stop)

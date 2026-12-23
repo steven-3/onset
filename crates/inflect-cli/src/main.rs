@@ -586,6 +586,7 @@ fn handle_vocab(engine: &Engine, action: VocabCommand) -> Result<()> {
                 source: VocabSource::Manual,
                 enabled: true,
                 hits: 0,
+                in_names: Vec::new(),
             })?;
             println!("added {} ({})", created.id, created.term);
             Ok(())

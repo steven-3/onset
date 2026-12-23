@@ -182,6 +182,7 @@ pub fn sample_model() -> Model {
         },
         enabled: true,
         hits: 0,
+        in_names: Vec::new(),
     })
     .collect();
     model.words_read = Past::Read;

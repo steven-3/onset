@@ -9,6 +9,10 @@ rust-version.workspace = true
 name = "macos_char_before_cursor"
 harness = false
 
+[[test]]
+name = "macos_pasted_field"
+harness = false
+
 [dependencies]
 inflect-core.workspace = true
 

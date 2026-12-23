@@ -14,6 +14,7 @@ struct SpeechSettings: View {
             AppleRewriting()
         }
         .navigationTitle("Speech")
+        .navigationBarTitleDisplayMode(.inline)
         .task { await model.speech.check() }
     }
 }

@@ -256,6 +256,7 @@ mod tests {
                 source: VocabSource::Manual,
                 enabled: true,
                 hits: 0,
+                in_names: Vec::new(),
             };
             apply(engine, Edit::SaveWord(word("", "note sector"))).unwrap();
             let made = engine.list_vocab().unwrap();

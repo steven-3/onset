@@ -30,7 +30,7 @@ struct AppModelTests {
         await model.activate()
         model.delete(dictation)
         #expect(model.library.dictations.isEmpty && scratch.history.all().isEmpty)
-        try #require(model.toast).takeBack()
+        try model.tapToast()
         #expect(model.library.dictations == [dictation] && scratch.history.all() == [dictation])
     }
 
@@ -39,7 +39,7 @@ struct AppModelTests {
         try model.library.save(term)
         model.delete(term)
         #expect(model.library.terms.isEmpty)
-        try #require(model.toast).takeBack()
+        try model.tapToast()
         #expect(model.library.terms == [term])
     }
 
@@ -47,7 +47,7 @@ struct AppModelTests {
         model.dictate()
         session.words = HeardWords(settled: "see you")
         model.cancelDictation()
-        try #require(model.toast).takeBack()
+        try model.tapToast()
         #expect(await until { model.talk.outcome?.shown == "see you" })
         #expect(model.place == .dictate)
     }

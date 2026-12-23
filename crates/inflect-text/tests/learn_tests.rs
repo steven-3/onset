@@ -116,6 +116,7 @@ fn merge_correction_adds_alias_creates_learned_entry_and_deduplicates() {
         source: VocabSource::Manual,
         enabled: true,
         hits: 3,
+        in_names: Vec::new(),
     }];
 
     let outcome = merge_correction(

@@ -141,8 +141,8 @@ If "Text inserted" does not fit (narrow phones, long translations), show the che
 
 ## 6. Waveform
 
-- `RecordingWave` draws it everywhere: bars 3 wide, 6 from one to the next, round ends, 4 to 30 high (28 in Full, 22 in landscape), in `bar_text`, centred on one line.
-- The row is as wide as its room from the start: 4 high dots where nothing was said yet. One new bar every 50 ms from a real level, growing at the right end while the oldest leaves at the left.
+- `RecordingWave` draws it everywhere: bars 3 wide, 6 from one to the next, round ends, 4 to 30 high (28 in Full, 22 in landscape, 44 in the app), in `bar_text`, centred on one line.
+- The bars stay where they are, 4 high dots in silence. The voice lifts the middle first and spreads to both ends within 0.17 s, the further the louder it is. It is no recording that runs past. Each bar moves a little on its own, so no two neighbours are equally high.
 - The scale follows the voice (`LoudnessMeter`): the loudest syllables of the last seconds reach the top, quiet ones stay low, and the room alone draws dots. On a fixed scale a normal voice moved the bars by a third of their height at most, because a phone in the hand hears it quietly.
 - Drawn with one `Canvas` in a `TimelineView(.animation)` that is paused unless the microphone is open. The `Canvas` gets values only and its closure is `@Sendable`: SwiftUI may draw on another thread, and Swift ends the process when that closure belongs to the main actor.
 - When the microphone closes, the same row settles to dots in `bar_muted` within 180 ms. Beside "Cleaning up" it is 105 wide.
@@ -183,7 +183,7 @@ Secure fields: iOS shows its own keyboard. Not for a password that is shown, a o
 
 ## 9. App
 
-Lists are the system's inset groups: `canvas` behind, `panel` for rows, `divider` between them. Corners, margins and row heights are the system's. A card outside a list has radius 26 like those. No glass and no shadow on cards. Titles come from the navigation bar.
+Lists are the system's inset groups: `canvas` behind, `panel` for rows, `divider` between them. Corners, margins and row heights are the system's. A card outside a list has radius 26 like those. No glass and no shadow on cards. Titles come from the navigation bar and never stand under an empty row: a tab has its large title level with its toolbar button (`tabTitle`), a page of Settings has a small one beside Back.
 
 **Navigation.** `TabView` with History, Notes, Modes, Vocabulary and Dictate as `Tab(role: .prominent)` (iOS 27), tinted `action`. On iOS 26 use the separate trailing slot of `Tab(role: .search)` with `mic.circle.fill`, which fills the round button in `action`, and intercept the selection. One bar at the bottom, never two: do not use `tabViewBottomAccessory`. `tabBarMinimizeBehavior(.onScrollDown)`. Lists scroll under the bar with a soft scroll edge effect, so no row is cut by it.
 
@@ -198,12 +198,12 @@ Search: "Search history", results replace the list, none: the system's own page 
 Empty: `clock`, "No dictations yet", "Your first dictation will appear here." History off: "History is off", "Onset won’t save new dictations.", button "Turn on History".
 
 ### 9.1b Notes
-Dictate in the app makes a note, so Notes is where the talk screen's words live. There is no second button for it.
-- **List.** Days as in History, newest first. A row is the first line in `words`, up to two lines, how the note goes on in `help`, `muted`, and the time at the right. Search is always there. Swipe left: Delete, with Undo. Swipe right: Copy. Long press: Copy, Share, Delete. Empty: `note.text`, "No notes yet", "Tap Dictate and talk. Your words stay here."
+Dictate in the app makes a note, so Notes is where the talk screen's words live. Stop opens it: nobody has to leave a result and look for the note.
+- **List.** Days as in History, newest first. A row is the first line in `words`, up to two lines, how the note goes on in `help`, `muted`, and the time at the right. Search is always there. Swipe left: Delete, with Undo. Swipe right: Copy. Long press: Copy, Share, Delete. Toolbar: New note, `square.and.pencil`, an empty note with the keyboard up. Empty: `note.text`, "No notes yet", "Tap Dictate and talk, or type one yourself.", New note.
 - **A note.** The system's text editor, the date as the title. Toolbar: Copy, Share, Delete. Dictate in the tab bar goes on at the end, on a new line. Dictate above the keyboard writes at the cursor. Both show 9.2, and Stop goes straight back into the note, with the new words in sight. A note left without a word is deleted.
 - **Saved while talking.** The words as spoken are in the file four times a second, the clean text replaces them after Stop. Cancel takes them out, Restore puts them back.
 - **One place.** A note is not in History too. The keyboard, the Action Button and "Try it" write to History, never to Notes.
-- The screen after Stop (9.3) says **Open note** beside "Copied to clipboard". Adding to a note leaves the clipboard alone.
+- **A new note after Stop.** Open, with a line at the bottom like the one for Undo: "Copied to clipboard", and What you said when cleaning changed the words. That puts the words as spoken into the note and on the clipboard, and offers Undo. The line leaves when the user types. Adding to a note leaves the clipboard alone.
 - The shortcut "New note" opens the app and listens.
 
 ### 9.2 Dictating (`08-dictating`)
@@ -214,6 +214,7 @@ Bar: 360 x 62, radius 31, 21 from the sides and bottom: X 50, red dot, waveform,
 Silence, interruption and permission use the same words as section 7, shown in the bar.
 
 ### 9.3 After Stop (`08b-result`)
+For what is no note: a mode that was tried out, the Action Button with this screen open, and words whose note could not be saved.
 Clean text replaces the live words. It is already copied: a check in `success` and "Copied to clipboard" in `button`, `muted`, above the bar. Bottom: What you said, Share (glass, 62 high), Dictate 62. Close at the top right. Dictate starts a new one. If writing to the clipboard fails, the line becomes a Copy button.
 
 ### 9.4 Modes

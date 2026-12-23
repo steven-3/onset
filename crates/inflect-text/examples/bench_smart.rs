@@ -59,6 +59,7 @@ fn main() {
         source: VocabSource::Manual,
         enabled: true,
         hits: 0,
+        in_names: Vec::new(),
     }]);
     let mode = Mode::clean();
     println!("load {}", load_average());

@@ -149,7 +149,7 @@ extension SnapshotRenderer {
                 }
             }
             func menu(_ name: String) throws {
-                try render(name) { MenuPopover(open: { _ in }, setup: {}, demo: {}, correct: {}) }
+                try render(name) { MenuPopover(open: { _ in }, setup: {}, demo: {}) }
             }
             func window(_ name: String, size: CGSize = LayoutSize.window, @ViewBuilder _ view: () -> some View) throws {
                 try writePair(to: folder, name: name, size: CGSize(width: size.width + Space.section, height: size.height + Space.section)) {
@@ -241,14 +241,11 @@ extension SnapshotRenderer {
                 try render("preview") { ModePreview(mode: mode) }
             }
             try render("add-word") { WordEditor(word: VocabEntry(term: "", heardAs: [""]), remove: {}) }
-            if let word = store.vocabulary.first, let entry = store.history.first {
+            if let word = store.vocabulary.first, !store.history.isEmpty {
                 try workspace("fix-word", .history, correcting: true)
                 try render("edit-word") { WordEditor(word: word, remove: {}) }
                 try render("delete-word") { DeleteWord(word: word) }
-                try render("correction") {
-                    CorrectionView(state: .correction(entry.id, heard: word.heardAs[0], replacement: word.term)).fixedSize()
-                }
-                try render("remembered") { CorrectionView(state: .remembered(word.term)).fixedSize() }
+                try render("remembered") { RememberedView(term: word.term).fixedSize() }
             }
             try render("storage") { StorageManager() }
             try render("add-model") {

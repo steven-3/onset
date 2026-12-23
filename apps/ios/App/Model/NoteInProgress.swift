@@ -29,7 +29,4 @@ struct NoteInProgress: Equatable {
         if piece.isNew { try? notes.delete(written.id) } else { try? notes.save(piece.note) }
         self.written = nil
     }
-
-    /// Where the words of another dictation go after this one.
-    var next: NotePiece { piece.isNew ? NotePiece() : NotePiece(in: written ?? piece.note) }
 }

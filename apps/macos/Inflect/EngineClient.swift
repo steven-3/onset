@@ -22,6 +22,7 @@ typealias StyleRule = FfiStyleRule
 typealias AppStyles = FfiAppStyles
 typealias AppliedStyle = FfiAppliedStyle
 typealias StyleChoice = FfiStyleChoice
+typealias LearnedWord = FfiLearnedWord
 typealias UpdateChannel = FfiUpdateChannel
 typealias BuildChannel = FfiBuildChannel
 typealias UpdateSettings = FfiUpdateSettings
@@ -132,7 +133,7 @@ nonisolated struct Settings: Codable {
     var history = HistoryPolicy()
     var sounds = true
     var launchAtLogin = false
-    var learnFromCorrections = false
+    var learnFromEdits = true
     var smartFormatting = false
     /// The bar's words keep up while the user talks, instead of arriving at pauses.
     var liveWords = false
@@ -267,7 +268,10 @@ nonisolated enum EngineEvent: Codable {
     case dictationFinished(HistoryEntry), downloadProgress(DownloadProgress), error(String)
     /// A dictation that was not pasted was saved to History. It can arrive after the next dictation started.
     case dictationSaved(HistoryEntry)
-    case correction(HistoryId, heard: String, replacement: String)
+    /// The user corrected a name in the text Onset had just pasted. Never sent while a dictation runs.
+    case wordLearned(LearnedWord)
+    /// Undo in the recording bar took a learned word out again.
+    case learnedWordUndone
     /// The style of the dictation under way, once the app it goes to is known.
     case styleChosen(StyleChoice)
     /// The app updater state changed in the owner process.
@@ -290,6 +294,8 @@ nonisolated enum EngineEvent: Codable {
     func updateWord(_ entry: VocabEntry) throws
     func deleteWord(_ id: VocabId) throws
     func learnCorrection(_ id: HistoryId, heard: String, replacement: String) throws -> VocabEntry
+    /// Takes out exactly what `wordLearned` told.
+    func undoLearned(_ word: LearnedWord) throws
     /// The newest dictations first, at most `limit` of them.
     /// The newest dictations matching `search`, older than `before` when it is given.
     func history(search: String, before: HistoryId?, limit: Int?) throws -> [HistoryEntry]

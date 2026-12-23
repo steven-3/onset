@@ -13,7 +13,6 @@ private struct TalkFeel: ViewModifier {
                 default: nil
                 }
             }
-            .sensoryFeedback(.success, trigger: talk.outcome?.dictation.id) { $1 != nil }
             .sensoryFeedback(.warning, trigger: talk.problem) { $1 != nil }
     }
 }
@@ -44,7 +43,7 @@ struct TalkScreen: View {
     private var words: some View {
         ScrollView {
             Group {
-                if let outcome = talk.outcome {
+                if let outcome = talk.result {
                     Text(outcome.shown)
                         .talkWords()
                         .textSelection(.enabled)
@@ -63,17 +62,17 @@ struct TalkScreen: View {
         .scrollIndicators(.hidden)
         .fadesAtTop()
         .offset(y: isGrown || reduceMotion ? 0 : Tokens.Space.section)
-        .animation(Moves.change, value: talk.outcome?.shown)
+        .animation(Moves.change, value: talk.result?.shown)
     }
 
     private var bottom: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.row) {
-            if let outcome = talk.outcome, isGrown {
+            if let outcome = talk.result, isGrown {
                 CopiedLine(outcome: outcome).padding(.leading, Tokens.Space.unit).transition(.opacity)
             }
             TalkScreenBar(isGrown: isGrown)
         }
-        .animation(Moves.change(reduceMotion), value: talk.outcome == nil)
+        .animation(Moves.change(reduceMotion), value: talk.result == nil)
         .padding(.horizontal, Tokens.Size.appMargin)
         .padding(.bottom, Tokens.Size.appMargin)
         .frame(maxWidth: .infinity)
@@ -145,14 +144,6 @@ private struct CopiedLine: View {
     }
 
     @ViewBuilder private var parts: some View {
-        if let note = outcome.note {
-            Button { model.openNote(note) } label: {
-                Label("Open note", systemImage: "note.text")
-                    .foregroundStyle(Palette.text)
-                    .contentShape(Rectangle().inset(by: -Tokens.Space.gap))
-            }
-            .buttonStyle(PressStyle())
-        }
         if outcome.isNoteLost { Label("Note not saved", systemImage: "exclamationmark.triangle").foregroundStyle(Palette.warning) }
         if outcome.wasInterrupted { Label("Interrupted", systemImage: "phone.down") }
         if outcome.isCopied {

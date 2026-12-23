@@ -23,7 +23,10 @@ pub use false_starts::{
 };
 pub use fillers::remove_fillers;
 pub use format::apply_formatting;
-pub use learn::{CorrectionCandidate, MergeOutcome, extract_correction, merge_correction};
+pub use learn::{
+    CorrectionCandidate, Look, MergeOutcome, Noticed, Watched, extract_correction, forget,
+    merge_correction, teach,
+};
 pub use pieces::{Piece, fit_between, pieces};
 pub use pipeline::{
     polish_with_matcher, polish_with_matcher_with_hits, polish_with_rules, prepare_for_model,

@@ -25,6 +25,7 @@ fn vocab_entry(id: &str, term: &str, heard_as: &[&str]) -> VocabEntry {
         source: VocabSource::Manual,
         enabled: true,
         hits: 0,
+        in_names: Vec::new(),
     }
 }
 
@@ -84,6 +85,30 @@ fn build_mode_prompt_covers_clean_professional_custom_vocab_and_app_context() {
             .contains("Format key points concisely in plain sentences.")
     );
     assert!(custom.system.contains("NoteSector"));
+}
+
+/// The matcher has put the name where the text shows one. A model that is told "Marc may be heard
+/// as mark" would put it into "mark the date" too.
+#[test]
+fn a_name_that_is_an_ordinary_word_is_not_offered_to_the_model_for_the_word() {
+    let mut marc = vocab_entry("1", "Marc", &["mark", "Marck"]);
+    marc.in_names = vec!["mark".to_owned()];
+    let system = |text: &str| {
+        let transcript = sample_transcript(text);
+        let vocab = std::slice::from_ref(&marc);
+        build_mode_prompt(
+            &Mode::professional(),
+            &transcript,
+            None,
+            vocab,
+            Formatting::Smart,
+        )
+        .unwrap()
+        .system
+    };
+    assert!(!system("please mark the date").contains("Marc"));
+    let named = system("please ask Marc about the date");
+    assert!(named.contains("- Marc (may be heard as: Marck)"), "{named}");
 }
 
 #[test]

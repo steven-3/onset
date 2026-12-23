@@ -77,6 +77,7 @@ impl EngineActor {
                             InflectError::Deliver(raw.to_owned()),
                         )),
                         delivery: LastDelivery::Failed { reason },
+                        pasted: None,
                         app,
                         set_aside,
                         fallback_error: None,
@@ -178,6 +179,7 @@ impl EngineActor {
                 let _ = tx.send(EngineMsg::DeliverDone {
                     session,
                     result,
+                    pasted: (delivery == LastDelivery::Pasted).then(|| pasted.into_owned()),
                     delivery,
                     app,
                     set_aside,

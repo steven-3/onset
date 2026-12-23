@@ -19,6 +19,7 @@ nonisolated enum EngineOperation: Codable {
     case updateWord(VocabEntry)
     case deleteWord(VocabId)
     case learnCorrection(HistoryId, String, String)
+    case undoLearned(LearnedWord)
     case history(String, HistoryId?, Int?)
     case deleteHistory(HistoryId)
     case clearHistory
@@ -66,6 +67,7 @@ nonisolated enum EngineOperation: Codable {
         case let .updateWord(entry): try engine.updateWord(entry)
         case let .deleteWord(id): try engine.deleteWord(id)
         case let .learnCorrection(id, heard, replacement): return try encoder.encode(try engine.learnCorrection(id, heard: heard, replacement: replacement))
+        case let .undoLearned(word): try engine.undoLearned(word)
         case let .history(search, before, limit):
             return try encoder.encode(try engine.history(search: search, before: before, limit: limit))
         case let .deleteHistory(id): try engine.deleteHistory(id)
@@ -124,6 +126,7 @@ final class PanelClient: EngineClient {
     func updateWord(_ entry: VocabEntry) throws { try connection.perform(.updateWord(entry)) }
     func deleteWord(_ id: VocabId) throws { try connection.perform(.deleteWord(id)) }
     func learnCorrection(_ id: HistoryId, heard: String, replacement: String) throws -> VocabEntry { try connection.call(.learnCorrection(id, heard, replacement)) }
+    func undoLearned(_ word: LearnedWord) throws { try connection.perform(.undoLearned(word)) }
     func history(search: String, before: HistoryId?, limit: Int?) throws -> [HistoryEntry] {
         try connection.call(.history(search, before, limit))
     }

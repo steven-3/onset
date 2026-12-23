@@ -117,6 +117,10 @@ final class MockEngineClient: EngineClient {
         createWord(word)
         return word
     }
+    func undoLearned(_ word: LearnedWord) {
+        guard let i = vocabulary.firstIndex(where: { $0.id.value == word.entryId }) else { return }
+        if word.created { vocabulary.remove(at: i) } else { vocabulary[i].heardAs.removeAll { $0 == word.heard } }
+    }
     func models() -> (catalog: [ModelSpec], installed: [InstalledModel], diskBytes: UInt64) {
         (catalog, installed, installed.reduce(0) { $0 + $1.sizeBytes })
     }

@@ -29,6 +29,9 @@ private nonisolated final class LiveObserver: FfiEngineObserver {
     func onStyleChosen(choice: FfiStyleChoice) {
         DispatchQueue.main.async { [receive] in receive(.styleChosen(choice)) }
     }
+    func onWordLearned(word: FfiLearnedWord) {
+        DispatchQueue.main.async { [receive] in receive(.wordLearned(word)) }
+    }
     func onDownloadProgress(progress: FfiDownloadProgress) {
         DispatchQueue.main.async { [receive] in
             receive(.downloadProgress(DownloadProgress(modelId: ModelId(progress.modelId),
@@ -111,6 +114,7 @@ final class LiveEngineClient: EngineClient {
         }
         return VocabEntry(word)
     }
+    func undoLearned(_ word: LearnedWord) throws { _ = try handle.undoLearned(word: word) }
     func history(search: String, before: HistoryId?, limit: Int?) throws -> [HistoryEntry] {
         let query = FfiHistoryQuery(search: search.isEmpty ? nil : search, modeId: nil,
                                     limit: limit.map { UInt32(clamping: $0) }, offset: nil, beforeId: before?.value)

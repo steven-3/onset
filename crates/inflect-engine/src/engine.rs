@@ -5,8 +5,8 @@ use crate::runtime::{EngineMsg, spawn_runtime};
 use inflect_core::{
     AudioDevice, DataPaths, DiagnosticsProcess, DiagnosticsSnapshot, DownloadProgress,
     EngineObserver, EngineStatus, FailureKind, FailureReason, HistoryEntry, HistoryId,
-    HotkeyArmState, InflectError, InstalledModel, Mode, ModeId, ModelCapabilities, ModelId,
-    ModelKind, ModelSpec, PermissionKind, PermissionState, ProviderConfig, ProviderId,
+    HotkeyArmState, InflectError, InstalledModel, LearnedWord, Mode, ModeId, ModelCapabilities,
+    ModelId, ModelKind, ModelSpec, PermissionKind, PermissionState, ProviderConfig, ProviderId,
     RecordingTrigger, Result, SecretRef, Settings, Timings, VocabEntry, VocabId,
 };
 use inflect_llm::ConnectionVerdict;
@@ -330,6 +330,13 @@ impl Engine {
             edited_text,
             reply,
         })
+    }
+
+    /// Undo for `EngineObserver::on_word_learned`: takes out exactly what was added. `false` when
+    /// it is not in the vocabulary any more.
+    pub fn undo_learned(&self, word: &LearnedWord) -> Result<bool> {
+        let word = word.clone();
+        self.call_res(|reply| EngineMsg::UndoLearned { word, reply })
     }
 
     pub fn query_history(&self, query: &HistoryQuery) -> Result<Vec<HistoryEntry>> {

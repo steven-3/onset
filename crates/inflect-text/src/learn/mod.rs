@@ -1,3 +1,18 @@
+//! Learning a spelling from a correction. `extract_correction` answers for somebody who says it is
+//! one (Fix a word in History). `Watched` notices one in the text field after a paste, where nobody
+//! said so, and is much stricter (`judge`). `teach` puts either into the vocabulary.
+
+mod judge;
+mod ordinary;
+mod sound;
+mod teach;
+mod watch;
+
+pub(crate) use judge::is_calendar_word;
+pub(crate) use ordinary::{is_function_word, is_ordinary};
+pub use teach::{forget, teach};
+pub use watch::{Look, Noticed, Watched};
+
 use crate::phonetic::{
     ascii_letters_lower, damerau_levenshtein, is_common_english_word, normalize_spelling,
     phonetic_code,
@@ -153,6 +168,7 @@ pub fn merge_correction(
         source: VocabSource::Learned,
         enabled: true,
         hits: 0,
+        in_names: Vec::new(),
     });
 
     MergeOutcome::CreatedEntry { entry_id: id }

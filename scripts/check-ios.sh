@@ -47,15 +47,20 @@ echo "==> Testing what the app and the keyboard share"
 # Swift's backtracer waits for ever on a Mac whose developer mode is off. A crash then never ends.
 export SWIFT_BACKTRACE=enable=no
 # Apart, because the typing tests keep the main thread busy for seconds, and the others wait for it
-# by the clock. Each group is a program of its own with its own main thread, so two run side by side.
+# by the clock. Those run alone, or a loaded machine fails them. The typing tests only compute, so
+# they run side by side, each group a program of its own. Everything is built by then, and without
+# `--ignore-lock` SwiftPM would let one wait for the other.
 swift build --build-tests --package-path apps/ios
-heavy="SwipeDecoderTests|TypingAccuracyTests|TypingEngineTests|KeyTypingTests"
+run() { swift test --skip-build --ignore-lock --package-path apps/ios "$@"; }
+swipes="SwipeDecoderTests"
+taps="TypingAccuracyTests|TypingEngineTests|KeyTypingTests"
 sound="RealSpeechTests|WebMicrophoneTests"
-swift test --skip-build --package-path apps/ios --filter "$heavy" &
-typing=$!
-swift test --skip-build --package-path apps/ios --filter "$sound" || { wait "$typing" || true; exit 1; }
-wait "$typing"
-swift test --skip-build --package-path apps/ios --skip "$heavy|$sound"
+run --filter "$swipes" &
+swiping=$!
+run --filter "$taps" || { wait "$swiping" || true; exit 1; }
+wait "$swiping"
+run --filter "$sound"
+run --skip "$swipes|$taps|$sound"
 swift test --package-path apps/ios/AppTests
 
 cd apps/ios

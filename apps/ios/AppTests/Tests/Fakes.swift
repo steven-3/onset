@@ -1,4 +1,5 @@
 import Foundation
+import Testing
 @testable import Onset
 
 /// A folder and a settings store nothing else uses.
@@ -74,4 +75,12 @@ final class FakeSession: Dictating {
 func until(_ condition: () -> Bool) async -> Bool {
     for _ in 0..<400 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
     return condition()
+}
+
+extension AppModel {
+    /// The button of the line at the bottom.
+    func tapToast() throws {
+        let takeBack = try #require(toast?.takeBack)
+        takeBack()
+    }
 }

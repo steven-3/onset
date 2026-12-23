@@ -130,6 +130,7 @@ nonisolated enum Tokens {
         static let stopGlyphRadius: CGFloat = 4
         static let recordingDot: CGFloat = 8
         static let barCross: CGFloat = 15
+        static let appWave: CGFloat = 44
         static let settledWave: CGFloat = 105
         static let readableWidth: CGFloat = 600
         static let appBarWidth: CGFloat = 440
