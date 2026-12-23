@@ -46,10 +46,10 @@ python3 scripts/generate-tokens.py --check
 echo "==> Testing what the app and the keyboard share"
 # Swift's backtracer waits for ever on a Mac whose developer mode is off. A crash then never ends.
 export SWIFT_BACKTRACE=enable=no
-# Apart, because the first two keep the main thread busy and the others wait for it by the clock.
-# Those two are programs of their own, each with its own main thread, so they run side by side.
+# Apart, because the typing tests keep the main thread busy for seconds, and the others wait for it
+# by the clock. Each group is a program of its own with its own main thread, so two run side by side.
 swift build --build-tests --package-path apps/ios
-heavy="SwipeDecoderTests|TypingAccuracyTests"
+heavy="SwipeDecoderTests|TypingAccuracyTests|TypingEngineTests|KeyTypingTests"
 sound="RealSpeechTests|WebMicrophoneTests"
 swift test --skip-build --package-path apps/ios --filter "$heavy" &
 typing=$!
