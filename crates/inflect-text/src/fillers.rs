@@ -499,19 +499,23 @@ fn named_by_the_talk(
 /// "I did want the word, um, in it": the sound is the word they wanted. Without it nothing says
 /// which word that was, unlike in "change the word, um, in the title".
 fn is_the_wanted_word(tokens: &[Token<'_>], idx: usize, arena: &str) -> bool {
-    let Some([verb, the, word]) = idx.checked_sub(3).and_then(|from| tokens.get(from..idx)) else {
-        return false;
+    let word_at = |back: usize| {
+        idx.checked_sub(back)
+            .map_or("", |at| tokens[at].lower_str(arena))
     };
-    let goes_on = !tokens[idx].ends_sentence()
-        && tokens.get(idx + 1).is_some_and(|next| {
-            !MENTION_AFTER_COMMA_CONTINUATIONS.contains(&next.lower_str(arena))
-                && next.lower_str(arena) != "because"
+    if word_at(1) != "word" || word_at(2) != "the" || !tokens[idx - 1].ends_comma() {
+        return false;
+    }
+    let wanted = WANTS_A_WORD.contains(&word_at(3))
+        || matches!(word_at(3), "have" | "keep" | "leave" | "see")
+            && word_at(4) == "to"
+            && WANTS_A_WORD.contains(&word_at(5));
+    let ends_there = tokens[idx].ends_sentence()
+        || tokens.get(idx + 1).is_none_or(|next| {
+            let next = next.lower_str(arena);
+            next == "because" || MENTION_AFTER_COMMA_CONTINUATIONS.contains(&next)
         });
-    word.lower_str(arena) == "word"
-        && word.ends_comma()
-        && the.lower_str(arena) == "the"
-        && WANTS_A_WORD.contains(&verb.lower_str(arena))
-        && !goes_on
+    wanted && ends_there
 }
 
 /// `word` names a word or says one ("the word", "say"), so the one after it is what it names.
