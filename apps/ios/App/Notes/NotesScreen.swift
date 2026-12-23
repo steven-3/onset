@@ -13,7 +13,7 @@ struct NotesScreen: View {
         @Bindable var model = model
         NavigationStack(path: $model.notesPath) {
             page
-                .navigationTitle("Notes")
+                .tabTitle("Notes")
                 .navigationDestination(for: UUID.self) { NoteScreen(id: $0) }
         }
         .onChange(of: notes.all, initial: true) { group(animated: notes.isLoaded) }

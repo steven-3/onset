@@ -183,7 +183,7 @@ Secure fields: iOS shows its own keyboard. Not for a password that is shown, a o
 
 ## 9. App
 
-Lists are the system's inset groups: `canvas` behind, `panel` for rows, `divider` between them. Corners, margins and row heights are the system's. A card outside a list has radius 26 like those. No glass and no shadow on cards. Titles come from the navigation bar.
+Lists are the system's inset groups: `canvas` behind, `panel` for rows, `divider` between them. Corners, margins and row heights are the system's. A card outside a list has radius 26 like those. No glass and no shadow on cards. Titles come from the navigation bar and never stand under an empty row: a tab has its large title level with its toolbar button (`tabTitle`), a page of Settings has a small one beside Back.
 
 **Navigation.** `TabView` with History, Notes, Modes, Vocabulary and Dictate as `Tab(role: .prominent)` (iOS 27), tinted `action`. On iOS 26 use the separate trailing slot of `Tab(role: .search)` with `mic.circle.fill`, which fills the round button in `action`, and intercept the selection. One bar at the bottom, never two: do not use `tabViewBottomAccessory`. `tabBarMinimizeBehavior(.onScrollDown)`. Lists scroll under the bar with a soft scroll edge effect, so no row is cut by it.
 

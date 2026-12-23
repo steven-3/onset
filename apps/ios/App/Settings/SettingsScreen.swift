@@ -44,6 +44,7 @@ struct SettingsScreen: View {
             Section { NavigationLink("About Onset", value: SettingsPage.about) }
         }
         .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.hidden, for: .tabBar)
         .confirmationDialog(question, isPresented: $asksToDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { keep(shorter) }

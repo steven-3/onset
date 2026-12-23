@@ -13,7 +13,7 @@ struct HistoryScreen: View {
         @Bindable var model = model
         NavigationStack(path: $model.settingsPath) {
             page
-                .navigationTitle("History")
+                .tabTitle("History")
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Settings", systemImage: "gearshape") { model.settingsPath = [.all] }
