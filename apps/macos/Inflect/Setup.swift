@@ -250,7 +250,7 @@ struct Setup: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "checkmark").font(Type.control).opacity(chosen ? 1 : 0)
             }.padding(.horizontal, Space.row).padding(.vertical, Space.inset).contentShape(Rectangle())
-        }.buttonStyle(.bare).accessibilityAddTraits(chosen ? .isSelected : [])
+        }.buttonStyle(.row).accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
     @ViewBuilder private var test: some View {

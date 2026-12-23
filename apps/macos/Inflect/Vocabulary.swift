@@ -63,7 +63,7 @@ struct VocabularyPage: View {
             HStack(spacing: 0) {
                 Button("Edit \(word.term)", systemImage: "pencil") { editing = word }
                 Button("Delete \(word.term)", systemImage: "trash") { removing = word }
-            }.buttonStyle(.icon).revealed(over)
+            }.buttonStyle(.icon).revealed(over).rowEnd()
         }.cardRow().contentShape(Rectangle())
             .motion(over, curve: Motion.pointer)
             .onHover { hover = $0 ? word.id : nil }
@@ -99,7 +99,7 @@ struct WordEditor: View {
                                 set: { word.heardAs[i] = $0 }
                             ))
                             Button("Remove mishearing \(i + 1)", systemImage: "minus.circle") { word.heardAs.remove(at: i) }
-                                .buttonStyle(.icon).disabled(word.heardAs.count == 1)
+                                .buttonStyle(.icon).rowEnd().disabled(word.heardAs.count == 1)
                         }
                     }
                 }

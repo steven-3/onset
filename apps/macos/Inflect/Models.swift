@@ -55,10 +55,12 @@ struct ModelsPage: View {
                         speech.id(ModelKind.speech)
                         rewriting.id(ModelKind.llm)
                         ConnectedServices()
-                        HStack {
-                            Text("\(ModelSpec.format(store.diskBytes)) on this Mac").muted()
-                            Spacer()
-                            Button("Manage storage") { storage = true }
+                        if store.diskBytes > 0 {
+                            HStack {
+                                Text("\(ModelSpec.format(store.diskBytes)) on this Mac").muted()
+                                Spacer()
+                                Button("Manage storage") { storage = true }
+                            }
                         }
                     }.padding(.top, Space.inset).padding(.bottom, Space.section)
                 }.scrollerInMargin()

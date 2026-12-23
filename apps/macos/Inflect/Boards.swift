@@ -202,7 +202,7 @@ private struct PartExamples: View {
             }
             HStack(alignment: .top, spacing: Space.setup) {
                 VStack(alignment: .leading, spacing: Space.section) {
-                    Notice("sparkles", "Prompt and Professional need a language model.", dismiss: ("Dismiss", {})) {
+                    Notice("arrow.down.circle", "Prompt and Professional need a language model.", dismiss: ("Dismiss", {})) {
                         Button("Download 1.1 GB") {}
                     } more: {
                         ProgressView(value: 0.62).progressViewStyle(OnsetProgress())

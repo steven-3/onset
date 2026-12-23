@@ -66,7 +66,13 @@ struct MenuPopover: View {
             header
             if blocked && !store.paused { blocker } else { ModeBar { open(.modes) } }
             if updating {
-                Notice("arrow.down.circle", store.updateState.line) { UpdateActions() }
+                if store.updateState.stuck {
+                    Notice("exclamationmark.triangle", store.updateState.line, tint: Onset.warning) {} more: {
+                        UpdateActions().padding(.leading, Space.menu + Space.inset)
+                    }
+                } else {
+                    Notice("arrow.down.circle", store.updateState.line) { UpdateActions() }
+                }
             }
             if !blocked || store.paused {
                 recent
@@ -110,7 +116,7 @@ struct MenuPopover: View {
                     Button("Demo correction", action: correct).disabled(store.history.isEmpty)
                 }
             } label: { Label("Onset options", systemImage: "ellipsis") }
-                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.icon).fixedSize()
+                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.icon).fixedSize().rowEnd()
                 .accessibilityLabel("Onset options")
         }.padding(.leading, Space.unit)
     }
@@ -255,19 +261,9 @@ struct ModeBar: View {
         if items.contains(where: { $0.id == store.settings.mode }) {
             HStack(spacing: 0) {
                 ForEach(items) { item in
-                    let active = item.id == store.settings.mode
-                    Button { store.update { $0.mode = item.id } } label: {
-                        Text(item.name).font(Type.control).lineLimit(1).fixedSize()
-                            .foregroundStyle(active ? Onset.text : Onset.secondary)
-                            .padding(.horizontal, Space.inset)
-                            .frame(maxWidth: .infinity, minHeight: LayoutSize.control - 2 * Space.optical)
-                            .background {
-                                if active {
-                                    RoundedRectangle(cornerRadius: Radius.segment).fill(Onset.segment)
-                                        .matchedGeometryEffect(id: "mode", in: highlight)
-                                }
-                            }.contentShape(Rectangle())
-                    }.buttonStyle(.bare).accessibilityAddTraits(active ? .isSelected : [])
+                    Segment(title: item.name, active: item.id == store.settings.mode, highlight: highlight, wide: true) {
+                        store.update { $0.mode = item.id }
+                    }
                 }
                 all {
                     UpDown().frame(width: LayoutSize.target, height: LayoutSize.control - 2 * Space.optical).contentShape(Rectangle())

@@ -134,9 +134,10 @@ struct HistoryPage: View {
             }.frame(maxWidth: .infinity, alignment: .leading)
             let copies = !open && (hover == entry.id || copied == entry.id)
             Text(entry.time).font(Type.body).monospacedDigit().muted().fixedSize()
+                .padding(.top, Type.entryLeading / 2)
                 .opacity(copies ? 0 : 1)
                 .overlay(alignment: .trailing) {
-                    if !open { copyButton(entry).buttonStyle(.icon).revealed(copies) }
+                    if !open { copyButton(entry).buttonStyle(.icon).revealed(copies).rowEnd() }
                 }
                 .motion(copies, curve: Motion.pointer)
         }.cardRow().contentShape(Rectangle())
@@ -233,8 +234,8 @@ struct HistoryPage: View {
         VStack(alignment: .leading, spacing: Space.unit) {
             Text(entry.rawText).words().foregroundStyle(Onset.secondary).textSelection(.enabled)
                 .accessibilityHidden(entry.keptFromPasswordField)
-            if let rewrite = entry.rewrite { Text(rewrite).muted() }
             HStack(spacing: Space.gap) {
+                if let rewrite = entry.rewrite { Text(rewrite) }
                 if entry.audioMs > 0 {
                     Text(Readout.clock(Int(entry.audioMs / 1000))).help("Recording duration")
                 }
@@ -267,7 +268,9 @@ struct HistoryMark: View {
 
     var body: some View {
         if let label = status.label {
-            Label(label, systemImage: status == .cancelled ? "arrow.uturn.backward" : "tray.and.arrow.down")
+            Label { Text(label) } icon: {
+                Image(systemName: status == .cancelled ? "arrow.uturn.backward" : "tray.and.arrow.down").frame(width: Space.row)
+            }
                 .font(Type.body).foregroundStyle(Onset.warning).fixedSize()
                 .help(status.reason ?? label)
         }

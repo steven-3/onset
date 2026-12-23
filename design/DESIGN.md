@@ -44,14 +44,14 @@ iPhone text follows Dynamic Type. No text below 13, except key labels that iOS s
 
 - **Card.** `panel` with a 1 pt `edge`, radius 12. Holds rows of one kind, with a `divider` between them. A group name stands above it, with one line in `muted` under it when the group needs explaining. Never a card in a card.
 - **Setting row.** Label left, one control right. A help line only when the label alone is not enough. 50 high, 62 with help.
-- **Buttons.** 30 high, radius 8, 13 medium. Main: `action`. Other: `inset` with `edge`. Quiet: text only, `secondary`, `hover` behind it on hover. Pressed scales to 0.97. Disabled fades to 46%.
+- **Buttons.** 30 high, radius 8, 13 medium. Main: `action`. Other: `inset` with `edge`. Quiet: text only, `secondary`, `hover` behind it on hover. Pressed scales to 0.97. Disabled fades to 46%, fields too. A link gets a line under it on hover. At the right end of a row the symbol of a button ends where the text does.
 - **Switch.** 38 x 22, `accent` when on, `toggle_off` when off, white thumb of 18.
-- **Segmented control.** `track` with `edge`, the chosen part `segment`. For two to four short choices. More than that is a menu button.
+- **Segmented control.** `track` with `edge`, the chosen part `segment`. The others turn from `secondary` to `text` on hover. For two to four short choices. More than that is a menu button.
 - **Menu button.** An other button with the chosen value and a small up and down chevron.
 - **Field.** 34 high, `inset` with `edge`, the focus ring replaces the edge.
 - **Sidebar.** 212 wide: logo and name, then History, Modes, Vocabulary, Models, Settings, 34 high each. At the bottom the state (a dot and a word) and the shortcut. Providers is a part of Models, not a page. On Mac it shrinks to symbols, 96 wide, in a window narrower than 1040 and with View > Hide Sidebar.
 - **Empty page.** One symbol, one line that says what will be here, one line that says how, at most one button.
-- **Notice.** A row at the top of the page in a card: symbol, one sentence, one button, and a cross when it can wait.
+- **Notice.** A row at the top of the page in a card: symbol, one sentence, one button, and a cross when it can wait. In the popover the button of a failed update stands under its sentence.
 - **Sheet.** `canvas`, 480 wide with 24 around: a title of 20 semibold, the content 16 apart, then the buttons at the right with the main one last.
 
 ## Pages

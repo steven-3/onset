@@ -109,17 +109,19 @@ struct Notice<Action: View, More: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.inset) {
             HStack(spacing: Space.small) {
-                Image(systemName: symbol).font(Type.label).foregroundStyle(tint).frame(width: Space.menu)
-                    .accessibilityHidden(true)
-                Text(text).font(Type.body).fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(alignment: .firstTextBaseline, spacing: Space.inset) {
+                    Image(systemName: symbol).font(Type.label).foregroundStyle(tint).frame(width: Space.menu)
+                        .accessibilityHidden(true)
+                    Text(text).font(Type.body).fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 action().fixedSize()
                 if let dismiss {
-                    Button(dismiss.name, systemImage: "xmark", action: dismiss.act).buttonStyle(.icon).help(dismiss.name)
+                    Button(dismiss.name, systemImage: "xmark", action: dismiss.act).buttonStyle(.icon).help(dismiss.name).rowEnd()
                 }
             }
             more()
-        }.padding(.horizontal, Space.row).padding(.vertical, Space.inset).card()
+        }.padding(.horizontal, Space.row).padding(.vertical, Space.inset).frame(minHeight: LayoutSize.settingRow).card()
     }
 }
 

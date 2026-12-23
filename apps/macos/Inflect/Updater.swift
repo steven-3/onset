@@ -137,6 +137,14 @@ nonisolated enum UpdateState: Equatable, Codable, Sendable {
         }
     }
 
+    /// Onset cannot go on with the update by itself.
+    var stuck: Bool {
+        switch self {
+        case .unsupportedSchema, .failed: true
+        default: false
+        }
+    }
+
     var busy: Bool {
         switch self {
         case .waitingToCheck, .checking, .downloading, .waitingToInstall, .applying: true

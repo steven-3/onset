@@ -16,13 +16,13 @@ struct LanguageModelOffer: View {
                     download
                     Spacer()
                     if let dismiss {
-                        Button(dismiss.name, systemImage: "xmark", action: dismiss.act).buttonStyle(.icon).help(dismiss.name)
+                        Button(dismiss.name, systemImage: "xmark", action: dismiss.act).buttonStyle(.icon).help(dismiss.name).rowEnd()
                     }
                 }
                 ModelDownloadStatus(model: model)
             }.padding(Space.gap).card()
         } else {
-            Notice("sparkles", CoreCopy.languageModelOffer, dismiss: dismiss) { download } more: {
+            Notice("arrow.down.circle", CoreCopy.languageModelOffer, dismiss: dismiss) { download } more: {
                 ModelDownloadStatus(model: model)
             }
         }

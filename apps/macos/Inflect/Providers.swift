@@ -174,7 +174,7 @@ struct ServiceSheet: View {
                     else { SecureField("API key", text: $key, prompt: prompt).accessibilityLabel("API key") }
                     Button(reveal ? "Hide key" : "Show key", systemImage: reveal ? "eye.slash" : "eye") {
                         reveal.toggle()
-                    }.labelStyle(.iconOnly).buttonStyle(.bare).muted()
+                    }.buttonStyle(.icon).fieldEnd().help(reveal ? "Hide key" : "Show key")
                 }.field().labeled("API key", group: true)
             }
             LineField("Model", text: $model).labeled("Model")

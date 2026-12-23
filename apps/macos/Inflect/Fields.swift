@@ -3,6 +3,7 @@ import SwiftUI
 /// The edge of a field, which the focus ring replaces while the caret is in it.
 struct FieldOutline: ViewModifier {
     @Environment(\.previewInteraction) private var interaction
+    @Environment(\.isEnabled) private var enabled
     @FocusState private var focused: Bool
     func body(content: Content) -> some View {
         let ring = focused || interaction == .focus
@@ -11,6 +12,7 @@ struct FieldOutline: ViewModifier {
             .overlay(RoundedRectangle(cornerRadius: Radius.control)
                 .strokeBorder(ring ? Onset.focus : Onset.edge, lineWidth: ring ? Space.optical : Space.hairline)
                 .allowsHitTesting(false))
+            .opacity(enabled ? 1 : DesignTokens.Motion.disabledOpacity)
     }
 }
 
@@ -38,6 +40,8 @@ extension View {
         textFieldStyle(.plain).font(Type.label).padding(.horizontal, Space.gap)
             .frame(height: LayoutSize.field).modifier(FieldOutline())
     }
+    /// A symbol button at the right end of a field, as far from its edge as from the top.
+    func fieldEnd() -> some View { padding(.trailing, Space.optical - Space.gap) }
     /// Text of several lines to type in.
     func fieldArea() -> some View {
         textFieldStyle(.plain).font(Type.label).lineSpacing(Space.unit).scrollContentBackground(.hidden)
@@ -69,7 +73,7 @@ struct SearchField: View {
                 .onAppear(perform: find).onChange(of: store.findInHistory, find)
             if !query.isEmpty {
                 Button("Clear search", systemImage: "xmark.circle.fill") { query = "" }
-                    .labelStyle(.iconOnly).buttonStyle(.bare).muted()
+                    .buttonStyle(.icon).fieldEnd()
             }
         }.font(Type.body).padding(.horizontal, Space.gap)
             .frame(width: LayoutSize.search, height: LayoutSize.field)

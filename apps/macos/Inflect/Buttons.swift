@@ -81,6 +81,7 @@ private struct ButtonFeedback: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: Radius.control)
         content
+            .underline(kind == .link && over)
             .foregroundStyle(ink)
             .background(fill, in: shape)
             .overlay { if kind == .other { shape.strokeBorder(Onset.edge).allowsHitTesting(false) } }
@@ -109,6 +110,8 @@ extension EnvironmentValues {
 }
 
 extension View {
+    /// For symbol buttons at the right end of a row: the symbol, not its square, ends where the text does.
+    func rowEnd() -> some View { padding(.trailing, -Space.small) }
     /// For the buttons of a row that show while the pointer is over it. The keyboard shows the one it
     /// is on, and VoiceOver reads them always.
     func revealed(_ over: Bool) -> some View { environment(\.revealed, over) }
@@ -135,32 +138,49 @@ struct SwitchControl: ToggleStyle {
     }
 }
 
+/// One choice of a segmented control. `wide` shares the width with the others.
+struct Segment: View {
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.previewInteraction) private var interaction
+    @State private var hovered = false
+    let title: String
+    let active: Bool
+    let highlight: Namespace.ID
+    var wide = false
+    let choose: () -> Void
+
+    var body: some View {
+        let over = enabled && (hovered || interaction == .hover)
+        Button(action: choose) {
+            Text(title).font(Type.control).lineLimit(1).fixedSize()
+                .foregroundStyle(active || over ? Onset.text : Onset.secondary)
+                .padding(.horizontal, wide ? Space.inset : Space.gap)
+                .frame(maxWidth: wide ? .infinity : nil, minHeight: LayoutSize.control - 2 * Space.optical)
+                .background {
+                    if active {
+                        RoundedRectangle(cornerRadius: Radius.segment).fill(Onset.segment)
+                            .matchedGeometryEffect(id: "selection", in: highlight)
+                    }
+                }
+                .contentShape(Rectangle())
+        }.buttonStyle(.bare).accessibilityAddTraits(active ? .isSelected : [])
+            .environment(\.previewInteraction, active ? interaction : .normal)
+            .onHover { hovered = $0 }
+            .motion(hovered, curve: Motion.pointer)
+    }
+}
+
 /// Two to four short choices. More than that is a `MenuButton`.
 struct Segments<Item: Hashable & RawRepresentable>: View where Item.RawValue == String {
     @Namespace private var highlight
     let items: [Item]
     @Binding var selection: Item
     let label: String
-    @Environment(\.isEnabled) private var enabled
-    @Environment(\.previewInteraction) private var interaction
 
     var body: some View {
         HStack(spacing: 0) {
             ForEach(items, id: \.self) { item in
-                let active = item == selection
-                Button { selection = item } label: {
-                    Text(item.rawValue).font(Type.control).lineLimit(1).fixedSize()
-                        .foregroundStyle(active ? Onset.text : Onset.secondary)
-                        .padding(.horizontal, Space.gap).frame(height: LayoutSize.control - 2 * Space.optical)
-                        .background {
-                            if active {
-                                RoundedRectangle(cornerRadius: Radius.segment).fill(Onset.segment)
-                                    .matchedGeometryEffect(id: "selection", in: highlight)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }.buttonStyle(.bare).accessibilityAddTraits(active ? .isSelected : [])
-                    .environment(\.previewInteraction, active ? interaction : .normal)
+                Segment(title: item.rawValue, active: item == selection, highlight: highlight) { selection = item }
             }
         }.padding(Space.optical).groove()
             .motion(selection)
