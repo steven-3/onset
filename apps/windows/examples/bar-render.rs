@@ -1,4 +1,4 @@
-//! Pictures of the recording bar in every state, at 100% and 200%, and of the tray icon.
+//! Pictures of the recording bar in every state, at 100%, 150% and 200%, and of the tray icon.
 use inflect_core::copy::{MODEL_NOT_CHOSEN, MODEL_SPEECH_CONNECTING, model_speech_downloading};
 use inflect_core::tokens::{bar, colors, space};
 use inflect_windows::{
@@ -74,10 +74,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         on_taskbar.save_png(dir.join(format!("tray-icon-{name}.png")))?;
     }
-    for scale in [1_u32, 2] {
-        let gap = space::GAP as u32 * scale;
-        let column = (bar::WINDOWS_WIDTH + 2.0 * bar::WINDOWS_PAD) as u32 * scale;
-        let row = (bar::WINDOWS_HEIGHT + 2.0 * bar::WINDOWS_PAD) as u32 * scale;
+    for scale in [1.0_f32, 1.5, 2.0] {
+        let px = |dip: f32| (dip * scale) as u32;
+        let gap = px(space::GAP);
+        let column = px(bar::WINDOWS_WIDTH + 2.0 * bar::WINDOWS_PAD);
+        let row = px(bar::WINDOWS_HEIGHT + 2.0 * bar::WINDOWS_PAD);
         let width = 2 * column + 3 * gap;
         let height = states.len() as u32 * row + 2 * gap;
         let mut sheet = Pixmap::new(width, height).ok_or("no sheet")?;
@@ -91,7 +92,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             sheet.fill_rect(half, &paint, Transform::identity(), None);
         }
         for (index, (name, state)) in states.iter().enumerate() {
-            let frame = draw(state, scale as f32)?.pixels;
+            let frame = draw(state, scale)?.pixels;
             frame.save_png(dir.join(format!("{name}@{scale}x.png")))?;
             for side in 0..2 {
                 let middle = side * width / 2 + width / 4;
