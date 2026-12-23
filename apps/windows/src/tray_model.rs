@@ -4,10 +4,12 @@ use crate::model_setup::{ModelRole, ModelState, ModelStates, Problem};
 use crate::recent::{RECENT_COUNT, escape_mnemonics};
 use crate::settings_menu::{MAX_MENU_MODES, MAX_SETTING_CHANGES, MODE_SUBMENU_LABEL, MenuSettings};
 use inflect_core::copy::{
-    MODEL_CANCEL_DOWNLOAD, MODEL_NOT_CHOSEN, MODEL_REWRITE_CHECKING, MODEL_REWRITE_CONNECTING,
-    MODEL_REWRITE_QUEUED, MODEL_SPEECH_CHECKING, MODEL_SPEECH_CONNECTING, MODEL_SPEECH_QUEUED,
-    STATUS_NO_SPEECH_MODEL, STATUS_READY, model_rewrite_download, model_rewrite_downloading,
-    model_speech_download, model_speech_download_again, model_speech_downloading,
+    MICROPHONE_ACCESS_OFF, MODEL_CANCEL_DOWNLOAD, MODEL_NOT_CHOSEN, MODEL_REWRITE_CHECKING,
+    MODEL_REWRITE_CONNECTING, MODEL_REWRITE_QUEUED, MODEL_SPEECH_CHECKING, MODEL_SPEECH_CONNECTING,
+    MODEL_SPEECH_QUEUED, STATUS_COPYING, STATUS_INSERTING, STATUS_NO_SPEECH_MODEL, STATUS_READY,
+    STATUS_REWRITING, STATUS_TRANSCRIBING, format_delivery_confirmation, model_rewrite_download,
+    model_rewrite_downloading, model_speech_download, model_speech_download_again,
+    model_speech_downloading,
 };
 use inflect_core::{EngineStatus, HotkeyBinding, Modifier, PermissionKind};
 use inflect_platform::windows::permissions_logic::MicrophoneSwitch;
@@ -39,8 +41,6 @@ pub const SUPPRESSED_ERROR_MODE_FLAGS: u32 = 0x0001 | 0x0002;
 /// The menu item that opens Windows' own page for it.
 pub const OPEN_MICROPHONE_SETTINGS: &str = "Open microphone settings";
 
-const MICROPHONE_ACCESS_OFF: &str = "Microphone access is off";
-
 /// What to do on that page, with the names Windows 11 gives its switches. When Windows refused
 /// the microphone and no switch is off, it is the one for desktop apps that most people miss.
 fn microphone_advice(switch: Option<MicrophoneSwitch>) -> &'static str {
@@ -53,9 +53,6 @@ fn microphone_advice(switch: Option<MicrophoneSwitch>) -> &'static str {
         }
     }
 }
-
-/// The bar when Windows does not let Onset have the microphone.
-pub const MICROPHONE_OFF: &str = "Microphone is off: click the Onset icon";
 
 /// Win32 `ERROR_ALREADY_EXISTS`.
 pub const ERROR_ALREADY_EXISTS_CODE: u32 = 183;
@@ -610,9 +607,10 @@ pub fn tray_status_label(ctx: &TrayStatusContext) -> String {
     }
     if let Some(conf) = &ctx.active_confirmation {
         match conf {
-            TrayConfirmation::Inserted(Some(app)) => return format!("Inserted in {app}"),
-            TrayConfirmation::Inserted(None) => return "Text inserted".to_owned(),
-            TrayConfirmation::Copied => return "Copied to clipboard".to_owned(),
+            TrayConfirmation::Inserted(app) => {
+                return format_delivery_confirmation(true, app.as_deref(), None);
+            }
+            TrayConfirmation::Copied => return format_delivery_confirmation(false, None, None),
         }
     }
     if let Some(err) = ctx.last_error.as_deref() {
@@ -675,13 +673,13 @@ pub fn tray_status_label(ctx: &TrayStatusContext) -> String {
         }
         Some(EngineStatus::LoadingModel(_)) => "Loading model…".to_owned(),
         Some(EngineStatus::Recording { .. }) => "Listening".to_owned(),
-        Some(EngineStatus::Transcribing) => "Transcribing…".to_owned(),
-        Some(EngineStatus::Polishing) => "Rewriting…".to_owned(),
+        Some(EngineStatus::Transcribing) => STATUS_TRANSCRIBING.to_owned(),
+        Some(EngineStatus::Polishing) => STATUS_REWRITING.to_owned(),
         Some(EngineStatus::Delivering) => {
             if ctx.paste_at_cursor {
-                "Inserting…".to_owned()
+                STATUS_INSERTING.to_owned()
             } else {
-                "Copying…".to_owned()
+                STATUS_COPYING.to_owned()
             }
         }
     }
@@ -1991,14 +1989,14 @@ mod tests {
                 "Listening",
             ),
             (EngineStatus::Transcribing, true, None, "Transcribing…"),
-            (EngineStatus::Polishing, true, None, "Rewriting…"),
+            (EngineStatus::Polishing, true, None, "Cleaning up"),
             (EngineStatus::Delivering, true, None, "Inserting…"),
             (EngineStatus::Delivering, false, None, "Copying…"),
             (
                 EngineStatus::Ready,
                 true,
                 Some(TrayConfirmation::Inserted(Some("Notepad".to_owned()))),
-                "Inserted in Notepad",
+                "Added to Notepad",
             ),
             (
                 EngineStatus::Ready,

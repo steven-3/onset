@@ -1,5 +1,6 @@
 use super::tests::ready_presenter;
 use super::*;
+use crate::BarButton;
 use crate::tray_model::{TrayCommand, TrayMenuItem};
 use inflect_models::SpaceShort;
 
@@ -214,10 +215,7 @@ fn a_new_shortcut_is_named_by_the_bar() {
 #[test]
 fn a_key_press_without_a_model_says_where_it_is_or_how_far() {
     for (state, expected) in [
-        (
-            ModelState::Missing(None),
-            BarState::NoModel("No speech model: click the Onset icon".to_owned()),
-        ),
+        (ModelState::Missing(None), BarState::ModelMissing),
         (
             ModelState::Downloading(Some(43)),
             BarState::Notice("Downloading speech model: 43%".to_owned()),
@@ -239,8 +237,30 @@ fn a_key_press_without_a_model_says_where_it_is_or_how_far() {
     let mut p = fresh_pc();
     assert!(matches!(
         news(&mut p, News::StillMissing).bar,
-        BarAction::Show(BarState::NoModel(_))
+        BarAction::Show(BarState::ModelMissing)
     ));
+}
+
+// Failure mode: Windows Settings open, and the bar goes on asking for what the person now does. Or
+// a late answer takes down the bar of a dictation.
+#[test]
+fn a_notice_leaves_when_its_button_was_used_and_a_dictation_stays() {
+    let mut p = fresh_pc();
+    let refused = InflectError::Permission(PermissionKind::Microphone);
+    p.handle(AppEvent::EngineError(refused), NOW);
+    assert_eq!(
+        p.visible_bar().and_then(BarState::button),
+        Some(BarButton::OpenMicrophoneSettings)
+    );
+    assert_eq!(p.handle(AppEvent::NoticeAnswered, NOW).bar, BarAction::Hide);
+
+    let trigger = RecordingTrigger::Hold;
+    let recording = AppEvent::StatusChanged(EngineStatus::Recording { trigger });
+    p.handle(recording, NOW);
+    assert_eq!(
+        p.handle(AppEvent::NoticeAnswered, NOW).bar,
+        BarAction::Unchanged
+    );
 }
 
 #[test]

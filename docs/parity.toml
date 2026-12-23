@@ -103,7 +103,7 @@ id = "mic-capture"
 group = "dictation"
 title = "Microphone capture"
 mac = { status = "done", note = "", checked = "unchecked" }
-windows = { status = "partial", note = "capture code builds for Windows and has never heard a microphone. No microphone, a chosen one that is not connected, one another app uses and one unplugged while recording are each said in plain words. A chosen one that is gone is never replaced by another. With Windows' microphone switch off, the bar says so and a menu item opens that Settings page", checked = "Unit tests of the words (`mic.rs`). Wine step 6e: the words for no microphone and for the switch, and the menu item. Capture itself: not checked, Wine runs feed a WAV file" }
+windows = { status = "partial", note = "capture code builds for Windows and has never heard a microphone. No microphone, a chosen one that is not connected, one another app uses and one unplugged while recording are each said in plain words. A chosen one that is gone is never replaced by another. With Windows' microphone switch off, the bar says so, and its button and a menu item open that Settings page", checked = "Unit tests of the words (`mic.rs`). Wine step 6e: the words for no microphone and for the switch, the button and the menu item. Capture itself: not checked, Wine runs feed a WAV file" }
 ios = { status = "partial", note = "in the keyboard through a hidden web view (`WebMicrophone.swift`), in the app with Apple's audio engine (`AppMicrophone.swift`). A microphone that is refused, silent or taken away is said", checked = "Tests on the Mac: `WebMicrophoneTests.swift` with a real web view and made-up sound, `DictationSessionTests.swift`. No real microphone" }
 
 [[features]]
@@ -294,7 +294,7 @@ id = "recording-bar"
 group = "ui"
 title = "Recording bar"
 mac = { status = "done", note = "under the notch, waveform, timer, Cancel, Stop", checked = "Behavior check (`apps/macos/Checks/Behavior.swift`)" }
-windows = { status = "partial", note = "waveform, timer, Stop. No Cancel button. The user approved its look on 2026-12-21", checked = "Rendered on the Mac. Shown and hidden under Wine (step 6c)" }
+windows = { status = "partial", note = "red dot, waveform, time and mode name, the same dark bar in light and dark. Stop shows while recording hands-free. With the microphone switched off it offers Open Settings, and without a speech model Download. No Cancel button. It does not fade or grow", checked = "Bar tests (`apps/windows/tests/bar.rs`). Rendered on the Mac at 100% and 200%. Shown, hidden and its Open Settings clicked under Wine (steps 6c and 6e)" }
 ios = { status = "partial", note = "the bar is the keyboard's top row, and the same bar is in the app", checked = "Tests on the Mac: `BarModelTests.swift`, and drawings made on the Mac" }
 
 [[features]]
@@ -303,7 +303,7 @@ group = "ui"
 title = "Live words in the bar"
 settings = ["live_words"]
 mac = { status = "done", note = ", off by default: the \"Live words keep up while you talk\" switch in Settings > General. On, the words appear while the user speaks, about every 400 ms, and the bar shows the whole take on two lines. A preview decodes at most 1.25 s, so a release in the middle of speech waits 5 to 16 ms more for one at the median, and 12 to 46 ms more in the slowest tenth (46 to 142 ms when previews decoded all the pending speech). Off, the words appear at pauses and a release waits nothing more. With Parakeet and a vocabulary they appear at pauses, with Whisper only at release", checked = "Live dictation check (every live text must reach the visible bar), behavior check, engine test that only the setting and a bar that shows live words ask for previews, tests with the real model (`crates/inflect-stt/tests/live_preview.rs`), live text beside interrupted passes (`proxy_failures.rs`). Settings row rendered in the typical scenario" }
-windows = { status = "partial", note = "the Windows bar shows only the waveform, timer and Stop. So the setting is not offered in the tray menu's Settings. Its observer does not say it shows live words (`EngineObserver::shows_live_text`), so the shared engine asks the helper for no previews even with `live_words` on, and the words decoded at pauses reach an empty `on_partial_text` in `apps/windows/src/observer.rs`", checked = "Shared engine tests on the Mac. Windows lint (`make check-windows`). Never shown on a Windows bar" }
+windows = { status = "partial", note = "the Windows bar shows the waveform, time and mode, not the words. So the setting is not offered in the tray menu's Settings. Its observer does not say it shows live words (`EngineObserver::shows_live_text`), so the shared engine asks the helper for no previews even with `live_words` on, and the words decoded at pauses reach an empty `on_partial_text` in `apps/windows/src/observer.rs`", checked = "Shared engine tests on the Mac. Windows lint (`make check-windows`). Never shown on a Windows bar" }
 ios = { status = "partial", note = "live words go into the text field, or into the bar where that is not possible or not wanted. \"Live words keep up while you talk\" is about Onset's own recognizer and is not offered", checked = "Tests on the Mac: `LiveFieldTests.swift`, `BarModelTests.swift`" }
 
 [[features]]

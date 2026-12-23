@@ -11,6 +11,7 @@ use inflect_core::copy::{
     MODEL_NOT_CHOSEN, MODEL_SPEECH_CHECKING, MODEL_SPEECH_CONNECTING, MODEL_SPEECH_QUEUED,
     STATUS_NO_SPEECH_MODEL_SELECTED, model_speech_downloading,
 };
+use inflect_core::tokens::duration_ms;
 use inflect_core::{EngineStatus, HistoryEntry, InflectError, PermissionKind, RecordingTrigger};
 use inflect_platform::windows::permissions_logic::MicrophoneSwitch;
 use std::collections::VecDeque;
@@ -18,17 +19,17 @@ use std::time::Duration;
 
 /// Wait before switching from Recording to a Working banner so sub-150 ms decode-ahead
 /// dictations transition straight to Inserted/Copied without a single-frame flash.
-pub const PROCESSING_DELAY: Duration = Duration::from_millis(150);
+pub const PROCESSING_DELAY: Duration = Duration::from_millis(duration_ms::PROCESSING_DELAY);
 
 /// How long the Inserted / Copied confirmation stays visible (matches macOS RecordingPill).
-pub const CONFIRMATION_DURATION: Duration = Duration::from_millis(900);
+pub const CONFIRMATION_DURATION: Duration = Duration::from_millis(duration_ms::CONFIRMATION);
 
 /// How long error, no-model, permission, and hint notices stay visible on the bar.
-/// The Windows bar is click-through with no dismiss button, so notices hide after this delay.
+/// The Windows bar has no dismiss button, so notices hide after this delay.
 /// No-model and permission states stay in the tray until resolved. The last error is kept until
 /// the next recording starts or a dictation finishes. The tray shows it whenever nothing more
 /// pressing (paused, shortcut unavailable, starting, a paste confirmation) has the status line.
-pub const NOTICE_DURATION: Duration = Duration::from_secs(4);
+pub const NOTICE_DURATION: Duration = Duration::from_millis(duration_ms::NOTICE);
 
 /// Poll interval for updating the mm:ss recording timer while actively recording.
 /// Only redraws when the whole-second count changes, and is cancelled immediately on leaving
@@ -42,9 +43,6 @@ pub const HOTKEY_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(5),
     Duration::from_secs(15),
 ];
-
-/// The bar's answer to a key press while there is no speech model.
-pub(crate) const NO_SPEECH_MODEL: &str = "No speech model: click the Onset icon";
 
 /// Unique identifier for an armed presenter timer.
 /// Monotonic IDs prevent a delayed or re-queued `WM_TIMER` callback from matching a newer
@@ -132,6 +130,8 @@ pub enum AppEvent {
     ActionError(String),
     BarFailed(String),
     BarRecovered,
+    /// The button of the notice on the bar did what it says.
+    NoticeAnswered,
     ShowExistingInstance,
     /// The engine's settings at start-up, as the menu opens, or after a change made there.
     MenuSettingsRead {
@@ -214,7 +214,7 @@ pub fn user_error_message(error: &InflectError) -> String {
     }
 }
 
-/// Extract the target app name for the "Inserted in <App>" confirmation, mirroring macOS
+/// Extract the target app name for the "Added to <App>" confirmation, mirroring macOS
 /// `HistoryEntry.destinationName`.
 pub fn destination_name(entry: &HistoryEntry) -> Option<String> {
     let app = entry.app.as_ref()?;
@@ -528,6 +528,11 @@ impl AppPresenter {
             AppEvent::BarRecovered => {
                 self.bar_error = None;
             }
+            AppEvent::NoticeAnswered => {
+                if !self.is_session_in_progress() {
+                    self.hide_bar(&mut effects);
+                }
+            }
             AppEvent::ShowExistingInstance => {
                 self.handle_show_existing(&mut effects);
             }
@@ -782,6 +787,7 @@ impl AppPresenter {
                         trigger: current_trigger,
                         seconds,
                         levels,
+                        mode,
                     }) = &mut self.visible_bar
                 {
                     if *current_trigger == trigger {
@@ -793,6 +799,7 @@ impl AppPresenter {
                         trigger,
                         seconds: *seconds,
                         levels: levels.clone(),
+                        mode: mode.clone(),
                     });
                     return;
                 }
@@ -807,16 +814,13 @@ impl AppPresenter {
                 self.level_limiter.reset();
                 self.delivery = DeliveryTrack::Pending;
                 self.set_recording_tick(effects);
-                self.visible_bar = Some(BarState::Recording {
+                let listening = BarState::Recording {
                     trigger,
                     seconds: 0,
                     levels: Levels::default(),
-                });
-                effects.bar = BarAction::Show(BarState::Recording {
-                    trigger,
-                    seconds: 0,
-                    levels: Levels::default(),
-                });
+                    mode: self.menu_settings.mode_name.clone(),
+                };
+                self.show_bar(listening, effects);
             }
             EngineStatus::Transcribing => {
                 self.enter_processing(Stage::Transcribing, effects);
@@ -845,7 +849,10 @@ impl AppPresenter {
                 self.recording_started = None;
                 let over = match self.visible_bar {
                     Some(
-                        BarState::Recording { .. } | BarState::Working(_) | BarState::NoModel(_),
+                        BarState::Recording { .. }
+                        | BarState::Working(_)
+                        | BarState::ModelMissing
+                        | BarState::NoModel(_),
                     ) => true,
                     // Windows' settings allow the microphone, and it could not be opened. That is
                     // why this dictation ended, so it stays to be read.
@@ -871,7 +878,7 @@ impl AppPresenter {
         let notice = |text: String| BarState::Notice(text);
         let missing = |text: &str| BarState::NoModel(text.to_owned());
         match self.models.speech {
-            ModelState::Missing(_) => missing(NO_SPEECH_MODEL),
+            ModelState::Missing(_) => BarState::ModelMissing,
             ModelState::Downloading(None) => notice(MODEL_SPEECH_CONNECTING.to_owned()),
             ModelState::Downloading(Some(percent)) => notice(model_speech_downloading(percent)),
             ModelState::Checking => notice(MODEL_SPEECH_CHECKING.to_owned()),
@@ -919,6 +926,7 @@ impl AppPresenter {
             trigger,
             seconds,
             levels,
+            mode,
         }) = &mut self.visible_bar
         {
             levels.push(level);
@@ -927,6 +935,7 @@ impl AppPresenter {
                 trigger: *trigger,
                 seconds: *seconds,
                 levels: levels.clone(),
+                mode: mode.clone(),
             });
         }
     }
@@ -1045,6 +1054,7 @@ impl AppPresenter {
                     trigger,
                     seconds,
                     levels,
+                    mode,
                 }) = &mut self.visible_bar
                 {
                     *seconds = next_seconds;
@@ -1052,6 +1062,7 @@ impl AppPresenter {
                         trigger: *trigger,
                         seconds: *seconds,
                         levels: levels.clone(),
+                        mode: mode.clone(),
                     });
                 }
             }

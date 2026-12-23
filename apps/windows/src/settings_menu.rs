@@ -9,8 +9,9 @@ use crate::tray_model::{
     TrayCommand, TrayMenuItem, TrayRadioItem, model_items, model_progress, windows_hotkey_label,
 };
 use inflect_core::{
-    HotkeyBinding, InflectError, ModeId, Result, SettingDescriptor, SettingKind, SettingListSource,
-    SettingPlatform, SettingValue, Settings, get_setting, set_setting, setting_descriptors,
+    HotkeyBinding, InflectError, Mode, ModeId, Result, SettingDescriptor, SettingKind,
+    SettingListSource, SettingPlatform, SettingValue, Settings, get_setting, set_setting,
+    setting_descriptors,
 };
 use inflect_engine::Engine;
 use std::ops::RangeInclusive;
@@ -71,6 +72,8 @@ pub struct MenuMode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuSettings {
     pub mode: ModeId,
+    /// The selected mode's name in one line, for the bar.
+    pub mode_name: String,
     pub modes: Vec<MenuMode>,
 }
 
@@ -86,19 +89,15 @@ impl MenuSettings {
             .modes
             .iter()
             .take(MAX_MENU_MODES)
-            .map(|mode| {
-                let name = match one_line_preview(&mode.name) {
-                    name if name.is_empty() => one_line_preview(mode.id.as_str()),
-                    name => name,
-                };
-                MenuMode {
-                    id: mode.id.clone(),
-                    label: escape_mnemonics(&name),
-                }
+            .map(|mode| MenuMode {
+                id: mode.id.clone(),
+                label: escape_mnemonics(&shown_name(mode)),
             })
             .collect();
+        let selected = settings.modes.iter().find(|mode| mode.id == settings.mode);
         Self {
             mode: settings.mode.clone(),
+            mode_name: selected.map(shown_name).unwrap_or_default(),
             modes,
         }
     }
@@ -109,6 +108,13 @@ impl MenuSettings {
 
     pub fn selected_mode_slot(&self) -> Option<usize> {
         self.modes.iter().position(|mode| mode.id == self.mode)
+    }
+}
+
+fn shown_name(mode: &Mode) -> String {
+    match one_line_preview(&mode.name) {
+        name if name.is_empty() => one_line_preview(mode.id.as_str()),
+        name => name,
     }
 }
 

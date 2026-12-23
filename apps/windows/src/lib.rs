@@ -42,24 +42,36 @@ pub enum BarState {
         trigger: RecordingTrigger,
         seconds: u32,
         levels: Levels,
+        /// The name of the mode the words will be written in.
+        mode: String,
     },
     Working(Stage),
     Inserted(Option<String>),
     Copied,
     Permission(PermissionKind),
-    /// Onset has no speech model, and what to do about it.
+    /// Onset has no speech model, and one click gets it.
+    ModelMissing,
+    /// Onset has no speech model for another reason, and what to do about it.
     NoModel(String),
     /// Something that goes on by itself, such as a download.
     Notice(String),
     Error(String),
 }
 
-/// Oldest sample first. An empty history means the microphone hasn't reported yet.
+/// What the button on the bar does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarButton {
+    Stop,
+    OpenMicrophoneSettings,
+    GetSpeechModel,
+}
+
+/// Oldest sample first.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Levels(VecDeque<f32>);
 
 impl Levels {
-    const COUNT: usize = 33;
+    const COUNT: usize = inflect_core::tokens::bar::WAVEFORM_COUNT as usize;
 
     /// Append one normalized microphone level, including silence (0).
     pub fn push(&mut self, level: f32) {
@@ -72,12 +84,19 @@ impl Levels {
             0.0
         });
     }
+
+    /// One level for each bar of the waveform, the newest at the right. Silence before the first.
+    fn newest(&self) -> Vec<f32> {
+        let silent = Self::COUNT - self.0.len();
+        let before = std::iter::repeat_n(0.0, silent);
+        before.chain(self.0.iter().copied()).collect()
+    }
 }
 
 pub struct Frame {
     pub pixels: Pixmap,
     /// The only interactive bounds in the image, in physical pixels.
-    pub stop: Option<IntRect>,
+    pub button: Option<IntRect>,
 }
 
 #[cfg(windows)]

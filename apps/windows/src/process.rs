@@ -313,11 +313,9 @@ fn read_personalize_dword(value_name: &str) -> Option<u32> {
     Some(u32::from_ne_bytes(raw))
 }
 
-/// Returns `(bar_theme, tray_theme)` from Windows personalization settings.
-pub fn read_windows_themes() -> (Theme, Theme) {
-    let bar = theme_from_light_dword(read_personalize_dword("AppsUseLightTheme"), Theme::Light);
-    let tray = theme_from_light_dword(read_personalize_dword("SystemUsesLightTheme"), Theme::Light);
-    (bar, tray)
+/// The theme of the taskbar, which Windows sets apart from the theme of apps.
+pub fn read_tray_theme() -> Theme {
+    theme_from_light_dword(read_personalize_dword("SystemUsesLightTheme"), Theme::Light)
 }
 
 /// Ensure the log directory exists and open it in File Explorer.

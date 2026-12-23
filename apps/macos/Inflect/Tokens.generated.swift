@@ -50,6 +50,7 @@ enum DesignTokens {
         static let barRecording = ColorPair(light: 0xFF5A52, dark: 0xFF5A52)
         static let barSuccess = ColorPair(light: 0x6CC892, dark: 0x6CC892)
         static let barShadow = ColorPair(light: 0x000000, dark: 0x000000)
+        static let barWarning = ColorPair(light: 0xF0B95A, dark: 0xF0B95A)
         static let close = ColorPair(light: 0xFF5F57, dark: 0xFF5F57)
         static let minimize = ColorPair(light: 0xFEBC2E, dark: 0xFEBC2E)
         static let zoom = ColorPair(light: 0x28C840, dark: 0x28C840)
@@ -167,9 +168,9 @@ enum DesignTokens {
         static let height: CGFloat = 64
         static let compactWidth: CGFloat = 352
         static let compactHeight: CGFloat = 48
-        static let windowsWidth: CGFloat = 320
+        static let windowsWidth: CGFloat = 480
         static let windowsHeight: CGFloat = 48
-        static let windowsPad: CGFloat = 16
+        static let windowsPad: CGFloat = 24
         static let control: CGFloat = 32
         static let stopGlyph: CGFloat = 12
         static let stopGlyphRadius: CGFloat = 2
@@ -178,6 +179,16 @@ enum DesignTokens {
         static let waveformStep: CGFloat = 6
         static let waveformStrokeMac: CGFloat = 3
         static let waveformStrokeWindows: CGFloat = 3
+        static let waveformCount: CGFloat = 28
+        static let waveformRestCount: CGFloat = 18
+        static let inset: CGFloat = 18
+        static let gap: CGFloat = 14
+        static let dot: CGFloat = 8
+        static let symbol: CGFloat = 16
+        static let symbolStroke: CGFloat = 1.75
+        static let shadowDrop: CGFloat = 6
+        static let shadowBlur: CGFloat = 18
+        static let shadowAlpha: CGFloat = 0.32
     }
 
     enum Layout {
