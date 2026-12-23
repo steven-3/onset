@@ -89,7 +89,8 @@ def glue(words, others):
         for n in (4, 3, 2):
             run = words[i:i + n]
             joined = "".join(w.norm for w in run)
-            if len(run) == n and len(joined) >= 3 and joined in known and not any(w.mark for w in run[:-1]):
+            if len(run) == n and len(joined) >= 3 and joined in known and (
+                    not any(w.mark for w in run[:-1]) or all(len(w.norm) == 1 for w in run)):
                 out.append(Word(joined, " ".join(w.text for w in run if w.text), run[-1].mark, run[0].line, run[0].first))
                 i += n
                 break
