@@ -30,10 +30,10 @@ struct TalkScreen: View {
 
     var body: some View {
         words
-            .safeAreaInset(edge: .bottom, spacing: talk.outcome == nil ? 37 : 24) { bottom }
+            .safeAreaBar(edge: .bottom, spacing: Tokens.Space.section) { bottom }
+            .safeAreaBar(edge: .top) { top }
             .ignoresSafeArea(.container, edges: .bottom)
             .background { Palette.canvas.ignoresSafeArea() }
-            .overlay(alignment: .top) { top }
             .modifier(TalkFeel(talk: talk))
             .onChange(of: talk.outcome?.dictation.id) { announce() }
             .accessibilityAddTraits(.isModal)
@@ -55,22 +55,20 @@ struct TalkScreen: View {
             }
             .transition(.opacity)
             .frame(maxWidth: Tokens.Size.readableWidth)
-            .padding(.horizontal, 24)
-            .padding(.top, 72)
+            .padding(.horizontal, Tokens.Space.section)
             .frame(maxWidth: .infinity)
         }
         .defaultScrollAnchor(.bottom)
         .scrollBounceBehavior(.basedOnSize)
         .scrollIndicators(.hidden)
-        .mask(alignment: .top) { TopFade() }
-        .offset(y: isGrown || reduceMotion ? 0 : 24)
+        .offset(y: isGrown || reduceMotion ? 0 : Tokens.Space.section)
         .animation(Moves.change, value: talk.outcome?.shown)
     }
 
     private var bottom: some View {
-        VStack(alignment: .leading, spacing: 21) {
+        VStack(alignment: .leading, spacing: Tokens.Space.row) {
             if let outcome = talk.outcome, isGrown {
-                CopiedLine(outcome: outcome).padding(.leading, 3).transition(.opacity)
+                CopiedLine(outcome: outcome).padding(.leading, Tokens.Space.unit).transition(.opacity)
             }
             TalkScreenBar(isGrown: isGrown)
         }
@@ -84,19 +82,13 @@ struct TalkScreen: View {
         HStack {
             ModeMenu()
             Spacer()
-            if talk.session.isActive {
-                Text(Dictation.clock(talk.session.seconds))
-                    .font(.body.weight(.medium).monospacedDigit())
-                    .foregroundStyle(Palette.muted)
-                    .padding(.trailing, 6)
-                    .accessibilityHidden(true)
-            } else {
+            if !talk.session.isActive {
                 Button("Close", systemImage: "xmark") { talk.close() }
                     .buttonStyle(.floating)
             }
         }
-        .frame(minHeight: 44)
-        .padding(.horizontal, 16)
+        .frame(minHeight: Tokens.Size.touch)
+        .padding(.horizontal, Tokens.Space.row)
         .opacity(isGrown ? 1 : 0)
     }
 
@@ -119,13 +111,13 @@ private struct ModeMenu: View {
             }
             .pickerStyle(.inline)
         } label: {
-            HStack(spacing: 9) {
+            HStack(spacing: Tokens.Space.small) {
                 Text(AppModes.name(mode.wrappedValue)).font(.name).foregroundStyle(Palette.text)
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 12, weight: .semibold))
+                Image(systemName: "chevron.up.chevron.down").font(.help.weight(.semibold))
                     .foregroundStyle(Palette.muted)
             }
-            .padding(.horizontal, 15)
-            .frame(minHeight: 44)
+            .padding(.horizontal, Tokens.Space.row)
+            .frame(minHeight: Tokens.Size.touch)
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
@@ -141,27 +133,16 @@ private struct CopiedLine: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: Tokens.Space.row) {
             if outcome.wasInterrupted { Label("Interrupted", systemImage: "phone.down") }
             if outcome.isCopied {
-                Label(said.copiedToClipboard, systemImage: "checkmark")
+                ReadyLabel(said.copiedToClipboard)
             } else {
-                Button("Copy", systemImage: "doc.on.doc") { model.talk.copyAgain() }.buttonStyle(.inRow)
+                Button(said.copy, systemImage: "doc.on.doc") { model.talk.copyAgain() }.buttonStyle(.inRow)
             }
         }
         .font(.button)
         .foregroundStyle(Palette.muted)
-    }
-}
-
-/// The words fade out before they reach the buttons at the top.
-private struct TopFade: View {
-    var body: some View {
-        VStack(spacing: 0) {
-            Color.clear.frame(height: 40)
-            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 90)
-            Color.black
-        }
     }
 }
 

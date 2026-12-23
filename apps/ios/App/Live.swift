@@ -28,7 +28,7 @@ final class Live {
             talk: .init(
                 session: listener,
                 clean: { await cleaner.clean($0, mode: $1) },
-                copy: Clipboard.copy,
+                copy: Phone.copy,
                 kept: { listener.outcome.map { ($0.id, $0.delivered) } }),
             speech: .apple())
     }

@@ -40,6 +40,30 @@ struct CardTitle: View {
     var body: some View { Text(title).foregroundStyle(Palette.secondary) }
 }
 
+/// The name of a thing and a quieter line under it.
+struct TwoLines: View {
+    let name: String
+    let line: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.optical) {
+            Text(name).font(.words).foregroundStyle(Palette.text)
+            if !line.isEmpty { Text(line).font(.help).foregroundStyle(Palette.muted) }
+        }
+        .multilineTextAlignment(.leading)
+    }
+}
+
+/// Something is done or in place: a green check before the words.
+struct ReadyLabel: View {
+    let title: String
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        Label { Text(title) } icon: { Image(systemName: "checkmark").foregroundStyle(Palette.success) }
+    }
+}
+
 /// The help under a group.
 struct Footnote: View {
     let text: String

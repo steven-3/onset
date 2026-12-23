@@ -36,7 +36,7 @@ struct RootView: View {
             if scenePhase == .active { Task { await model.activate() } }
         }
         .onChange(of: voiceOver, initial: true) {
-            model.undoSeconds = voiceOver ? 20 : Tokens.Seconds.undo
+            model.undoSeconds = voiceOver ? Tokens.Seconds.undoSpoken : Tokens.Seconds.undo
         }
         .onChange(of: model.talk.isOver) { if model.talk.isOver { model.talk.close() } }
         // Setup may be done while its last screen still moves away.

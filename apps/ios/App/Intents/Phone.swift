@@ -1,9 +1,10 @@
 import UIKit
 
-/// The two things the listener needs from UIKit.
+/// What Onset needs from UIKit outside its screens.
 enum Phone {
     /// Whether the text is on the clipboard. iOS says nothing when it refuses, which it may do
     /// while the app is in the background, but its counter stands still.
+    @discardableResult
     static func copy(_ text: String) -> Bool {
         let before = UIPasteboard.general.changeCount
         UIPasteboard.general.string = text

@@ -19,7 +19,7 @@ struct TalkWords: View {
             .onChange(of: length, initial: true) { _, new in
                 // Fewer characters than before is the recognizer thinking again: no replay.
                 if new < shown { shown = new }
-                withAnimation(.easeOut(duration: 0.28)) { shown = new }
+                withAnimation(Moves.grow(false)) { shown = new }
             }
             .accessibilityLabel("Live words")
             .accessibilityValue(words.text)
@@ -28,7 +28,7 @@ struct TalkWords: View {
 }
 
 extension View {
-    /// The words on the talk and result screens. They stop growing at 53 points.
+    /// The words on the talk and result screens. They stop growing before a line holds only one word.
     func talkWords() -> some View {
         font(.liveWords)
             .dynamicTypeSize(...DynamicTypeSize.accessibility4)
@@ -44,6 +44,7 @@ private struct WordsRenderer: TextRenderer {
     var shown: Double
     var length: Double
     var caret: Color?
+    let caretWidth = Tokens.Space.bar
 
     nonisolated var animatableData: Double {
         get { shown }
@@ -51,7 +52,7 @@ private struct WordsRenderer: TextRenderer {
     }
 
     /// Room for the caret when a line is full.
-    nonisolated var displayPadding: EdgeInsets { EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 8) }
+    nonisolated var displayPadding: EdgeInsets { EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: caretWidth * 2) }
 
     nonisolated func draw(layout: Text.Layout, in context: inout GraphicsContext) {
         let arriving = max(0, length - shown)
@@ -77,8 +78,8 @@ private struct WordsRenderer: TextRenderer {
         let bounds = last.typographicBounds
         let height = (bounds.ascent + bounds.descent) * 0.89
         let box = CGRect(
-            x: bounds.origin.x + bounds.width + 3, y: bounds.origin.y - bounds.ascent + (bounds.ascent + bounds.descent - height) / 2,
-            width: 3, height: height)
-        context.fill(Path(roundedRect: box, cornerRadius: 1.5), with: .color(caret))
+            x: bounds.origin.x + bounds.width + caretWidth, y: bounds.origin.y - bounds.ascent + (bounds.ascent + bounds.descent - height) / 2,
+            width: caretWidth, height: height)
+        context.fill(Path(roundedRect: box, cornerRadius: caretWidth / 2), with: .color(caret))
     }
 }

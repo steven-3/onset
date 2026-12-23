@@ -12,30 +12,23 @@ struct PracticeStep: View {
     var body: some View {
         let settings = model.settings
         ScrollView {
-            VStack(spacing: 16) {
-                VStack(spacing: 6) {
-                    Text(hasSpoken ? "That’s it." : "Try it")
-                        .font(.pageTitle)
-                        .foregroundStyle(Palette.text)
-                        .contentTransition(.opacity)
-                        .accessibilityAddTraits(.isHeader)
-                    Text(hasSpoken ? "Now the rest, if you like." : "Tap Dictate and say something.")
-                        .font(.body).foregroundStyle(Palette.muted)
-                }
-                .multilineTextAlignment(.center)
+            VStack(spacing: Tokens.Space.row) {
+                SetupTitle(
+                    title: hasSpoken ? "That’s it." : "Try it",
+                    message: hasSpoken ? "Now the rest, if you like." : "Tap Dictate and say something.")
 
                 TextField("Your words appear here", text: $text, axis: .vertical)
-                    .font(.title3)
+                    .font(.words)
                     .foregroundStyle(Palette.text)
                     .lineLimit(2...5)
                     .focused($isWriting)
-                    .padding(16)
-                    .background(Palette.panel, in: .rect(cornerRadius: Tokens.Size.cardRadius))
+                    .padding(Tokens.Space.row)
+                    .setupCard()
 
                 if !setup.isKeyboardOn {
                     Label("Hold the globe key, then choose Onset.", systemImage: "globe")
-                        .font(.subheadline)
-                        .foregroundStyle(Palette.text)
+                        .font(.help)
+                        .foregroundStyle(Palette.muted)
                         .transition(.opacity)
                 }
                 if hasSpoken {
@@ -44,20 +37,15 @@ struct PracticeStep: View {
                         move(.cancel, "Hold, then slide left to cancel")
                         move(.undo, "Tap Undo to get your exact words")
                     }
-                    .padding(.vertical, 6)
-                    .background(Palette.panel, in: .rect(cornerRadius: Tokens.Size.cardRadius))
+                    .padding(.vertical, Tokens.Space.unit)
+                    .setupCard()
                     .transition(.opacity)
-                }
-                if hasSpoken {
                     Button("Done") { setup.next() }.buttonStyle(.main)
                 } else {
                     Button("Not now") { setup.next() }.buttonStyle(.quiet)
                 }
             }
-            .frame(maxWidth: 520)
-            .padding(.horizontal, 24)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity)
+            .setupMargins()
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.never)
@@ -77,16 +65,16 @@ struct PracticeStep: View {
 
     private func move(_ move: Practice, _ title: String) -> some View {
         let isDone = model.settings.practiced.contains(move)
-        return HStack(spacing: 12) {
+        return HStack(spacing: Tokens.Space.gap) {
             Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
                 .contentTransition(.symbolEffect(.replace))
-                .foregroundStyle(isDone ? Palette.text : Palette.muted)
+                .foregroundStyle(isDone ? Palette.success : Palette.muted)
             Text(title).foregroundStyle(Palette.text)
             Spacer(minLength: 0)
         }
-        .font(.subheadline)
-        .padding(.horizontal, 16)
-        .frame(minHeight: 40)
+        .font(.words)
+        .padding(.horizontal, Tokens.Space.row)
+        .frame(minHeight: Tokens.Size.touch)
         .accessibilityElement(children: .combine)
         .accessibilityValue(isDone ? "Done" : "Not yet")
     }

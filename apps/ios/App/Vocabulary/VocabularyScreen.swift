@@ -20,7 +20,7 @@ struct VocabularyScreen: View {
                 .navigationTitle("Vocabulary")
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("Add word", systemImage: "plus") { model.editWord() }
+                        Button("Add a word", systemImage: "plus") { model.editWord() }
                     }
                 }
         }
@@ -33,20 +33,12 @@ struct VocabularyScreen: View {
                 symbol: "character.book.closed", title: "Add your first word",
                 message: "Add a name or phrase, then enter the ways Onset hears it. You can also fix a word in History."
             ) {
-                Button("Add word", systemImage: "plus") { model.editWord() }.buttonStyle(.mainInRow)
+                Button("Add a word", systemImage: "plus") { model.editWord() }.buttonStyle(.mainInRow)
             }
             .toastBar()
         } else {
             let found = found
             CardList {
-                Section {
-                    Text("Teach Onset how to spell words and names it often mishears.")
-                        .font(.subheadline)
-                        .foregroundStyle(Palette.muted)
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
-                }
-                .listSectionSpacing(14)
                 Section {
                     ForEach(found, id: \.id, content: row)
                 }
@@ -59,21 +51,22 @@ struct VocabularyScreen: View {
 
     private func row(_ term: Term) -> some View {
         Button { model.editWord(term) } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(term.term).font(.name).foregroundStyle(Palette.text)
-                if !term.heardAs.isEmpty {
-                    Text("Heard as \(term.heardAs.joined(separator: ", "))")
-                        .font(.help).foregroundStyle(Palette.muted)
-                }
-            }
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(.rect)
+            TwoLines(
+                name: term.term,
+                line: term.heardAs.isEmpty ? "" : "Heard as \(term.heardAs.joined(separator: ", "))")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityHint("Edits the word")
-        .swipeActions(edge: .trailing) {
-            Button("Delete", systemImage: "trash", role: .destructive) { withAnimation { model.delete(term) } }
+        .swipeActions(edge: .trailing) { deleteButton(term) }
+        .contextMenu {
+            Button("Edit", systemImage: "pencil") { model.editWord(term) }
+            deleteButton(term)
         }
+    }
+
+    private func deleteButton(_ term: Term) -> some View {
+        Button(said.delete, systemImage: "trash", role: .destructive) { withAnimation { model.delete(term) } }
     }
 }

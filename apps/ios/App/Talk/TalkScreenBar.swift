@@ -26,11 +26,11 @@ struct TalkScreenBar: View {
         let content = content
         let isButton = content == .button
         let shape = RoundedRectangle(cornerRadius: Tokens.Size.appBar / 2)
-        GlassEffectContainer(spacing: 8) {
+        GlassEffectContainer(spacing: Tokens.Space.small) {
             ZStack(alignment: .bottomTrailing) {
                 if isResult {
                     ResultButtons()
-                        .padding(.trailing, Tokens.Size.appBar + 8)
+                        .padding(.trailing, Tokens.Size.appBar + Tokens.Space.small)
                         .transition(.opacity)
                 }
                 // One piece that changes its width: without the stack around it each content would
@@ -47,8 +47,7 @@ struct TalkScreenBar: View {
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .bottomTrailing)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        // As wide as the waveform has sound to show.
-        .frame(maxWidth: 440)
+        .frame(maxWidth: Tokens.Size.appBarWidth)
         .animation(Moves.grow(reduceMotion), value: isGrown)
         .animation(Moves.change(reduceMotion), value: content)
     }
@@ -58,7 +57,7 @@ struct TalkScreenBar: View {
         case .button:
             Button { model.dictate() } label: {
                 Image(systemName: "mic.fill")
-                    .font(.system(size: 28))
+                    .font(.system(size: Tokens.Size.appBarSymbol))
                     .foregroundStyle(Palette.onAction)
                     .frame(width: Tokens.Size.appBar, height: Tokens.Size.appBar)
                     .contentShape(.circle)
@@ -96,7 +95,7 @@ private struct RecordingControls: View {
         let session = model.talk.session
         let isFinishing = session.phase == .finishing
         let isSlow = slowWhileFinishing == isFinishing
-        HStack(spacing: Tokens.Space.row) {
+        HStack(spacing: Tokens.Space.gap) {
             if !isFinishing {
                 Button { model.cancelDictation() } label: {
                     RecordingButtonLabel(kind: .cancel, size: Tokens.Size.appBarControl)
@@ -129,6 +128,7 @@ private struct RecordingControls: View {
                         .transition(.opacity)
                 }
             } else {
+                RecordingTime(session: session).transition(.opacity)
                 Button { model.talk.stop() } label: {
                     RecordingButtonLabel(kind: .stop, size: Tokens.Size.appBarControl)
                         .contentShape(Circle().inset(by: -Tokens.Space.tight))
@@ -157,14 +157,16 @@ private struct NoticeContent: View {
 
     var body: some View {
         let isLarge = typeSize.isAccessibilitySize
-        let layout = isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+        let layout = isLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Tokens.Space.gap))
+            : AnyLayout(HStackLayout(spacing: Tokens.Space.gap))
         layout {
-            HStack(spacing: 12) {
-                Image(systemName: notice.symbol).font(.system(size: 22)).foregroundStyle(Palette.muted)
+            HStack(spacing: Tokens.Space.gap) {
+                Image(systemName: notice.symbol).font(.title3).foregroundStyle(Palette.barMuted)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(notice.title).font(.button).foregroundStyle(Palette.text)
-                    Text(notice.line).font(.help).foregroundStyle(Palette.muted)
+                VStack(alignment: .leading, spacing: Tokens.Space.optical) {
+                    Text(notice.title).font(.button).foregroundStyle(Palette.barText)
+                    Text(notice.line).font(.help).foregroundStyle(Palette.barMuted)
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
@@ -172,9 +174,8 @@ private struct NoticeContent: View {
             .accessibilityElement(children: .combine)
             Button(notice.button, action: act).buttonStyle(.mainInRow)
         }
-        .padding(.leading, 16)
-        .padding(.trailing, isLarge ? 16 : 11)
-        .padding(.vertical, isLarge ? 16 : 11)
+        .padding(.leading, Tokens.Space.row)
+        .padding([.trailing, .vertical], isLarge ? Tokens.Space.row : Tokens.Space.gap)
         .onAppear { AccessibilityNotification.Announcement("\(notice.title). \(notice.line)").post() }
     }
 }
@@ -184,31 +185,28 @@ private struct ResultButtons: View {
 
     var body: some View {
         if let outcome = model.talk.outcome {
-            HStack(spacing: 8) {
-                Button { withAnimation(Moves.change) { model.talk.toggleOriginal() } } label: {
-                    label(outcome.showsOriginal ? "Cleaned" : "Original", "arrow.left.arrow.right")
-                }
-                .buttonStyle(PressStyle())
-                .accessibilityHint(outcome.showsOriginal ? "Shows the text Onset wrote" : "Shows your exact words")
-                ShareLink(item: outcome.shown) { label("Share", "square.and.arrow.up") }
-                    .buttonStyle(PressStyle())
+            HStack(spacing: Tokens.Space.small) {
+                SpokenButton(isOn: Binding { outcome.showsOriginal } set: { _ in model.talk.toggleOriginal() })
+                ShareLink(item: outcome.shown) { Text("Share") }
             }
+            .buttonStyle(ResultButtonStyle())
         }
     }
+}
 
-    private func label(_ title: String, _ symbol: String) -> some View {
-        ViewThatFits(in: .horizontal) {
-            Label(title, systemImage: symbol).fixedSize()
-            Image(systemName: symbol).accessibilityLabel(title)
-        }
-        .font(.name)
-        .foregroundStyle(Palette.text)
-        .frame(maxWidth: .infinity)
-        .frame(height: Tokens.Size.appBar)
-        .contentShape(.capsule)
-        .glassEffect(.regular.interactive(), in: .capsule)
-        // The bar keeps its height. A long press shows the word large.
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .accessibilityShowsLargeContentViewer { Label(title, systemImage: symbol) }
+/// A piece of glass as high as the bar beside it.
+private struct ResultButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        PressStyle().makeBody(configuration: configuration)
+            .font(.button)
+            .foregroundStyle(Palette.text)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .frame(height: Tokens.Size.appBar)
+            .contentShape(.capsule)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            // The bar keeps its height. A long press shows the word large.
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .accessibilityShowsLargeContentViewer { configuration.label }
     }
 }

@@ -21,9 +21,9 @@ struct HistoryDay: Identifiable, Equatable {
     }
 
     private static func title(_ day: Date, now: Date, calendar: Calendar) -> String {
-        if calendar.isDate(day, inSameDayAs: now) { return "Today" }
+        if calendar.isDate(day, inSameDayAs: now) { return said.today }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
-           calendar.isDate(day, inSameDayAs: yesterday) { return "Yesterday" }
+           calendar.isDate(day, inSameDayAs: yesterday) { return said.yesterday }
         let isThisYear = calendar.isDate(day, equalTo: now, toGranularity: .year)
         let style = Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).weekday(.wide).day().month(.wide)
         return day.formatted(isThisYear ? style : style.year())
@@ -31,11 +31,11 @@ struct HistoryDay: Identifiable, Equatable {
 }
 
 extension Dictation {
-    /// “9:41 · Clean · 0:08”
-    var details: String {
-        [date.formatted(date: .omitted, time: .shortened), AppModes.name(mode), Self.clock(seconds)]
-            .joined(separator: " · ")
-    }
+    var time: String { date.formatted(date: .omitted, time: .shortened) }
+
+    /// Where the words were for, and the mode. iOS does not tell a keyboard which app it is in, so
+    /// only Onset itself has a name here.
+    var place: String { (origin == .app ? "Onset · " : "") + AppModes.name(mode) }
 
     static func clock(_ seconds: Double) -> String {
         let seconds = Int(max(0, seconds).rounded(.down))

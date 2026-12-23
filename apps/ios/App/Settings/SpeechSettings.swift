@@ -49,7 +49,7 @@ struct LanguageDownload: View {
             case .checking:
                 Text("Checking \(name)…").foregroundStyle(Palette.muted)
             case .ready:
-                Label("\(name) is ready", systemImage: "checkmark")
+                ReadyLabel("\(name) is ready")
             case .downloading(let done):
                 ProgressView(value: done) {
                     Text("Downloading \(name): \(Int(done * 100))%").monospacedDigit()

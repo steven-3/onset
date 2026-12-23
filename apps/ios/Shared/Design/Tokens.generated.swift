@@ -125,6 +125,9 @@ enum Tokens {
         static let barCross: CGFloat = 15
         static let settledWave: CGFloat = 105
         static let readableWidth: CGFloat = 600
+        static let appBarWidth: CGFloat = 440
+        static let appBarSymbol: CGFloat = 28
+        static let setupRow: CGFloat = 52
     }
 
     enum Seconds {
@@ -138,6 +141,7 @@ enum Tokens {
         static let slowStart: Double = 0.5
         static let noSpeech: Double = 8
         static let reduced: Double = 0.14
+        static let undoSpoken: Double = 20
     }
 
     enum Motion {

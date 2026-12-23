@@ -23,33 +23,26 @@ struct SettingsScreen: View {
         @Bindable var settings = model.settings
         CardList {
             Section {
-                link("Keyboard", "keyboard", settings.keyboardSeen == nil ? "Off" : "On", .keyboard)
-                link("Microphone", "mic", MicrophoneSettings.summary(settings.readyMinutes), .microphone)
-                link("Speech", "waveform", SpeechLanguage.name(settings.language, withRegion: false), .speech)
+                link("Keyboard", settings.keyboardSeen == nil ? "Off" : "On", .keyboard)
+                link("Microphone", MicrophoneSettings.summary(settings.readyMinutes), .microphone)
+                link("Speech", SpeechLanguage.name(settings.language, withRegion: false), .speech)
+                SettingSwitch("smart_formatting", isOn: $settings.smartFormatting)
+            } header: {
+                CardTitle(said.dictation)
             }
             Section {
-                Toggle(isOn: $settings.smartFormatting) {
-                    SettingLabelView(SettingWords.label("smart_formatting"), "pencil")
-                }
-            } footer: {
-                Footnote(SettingWords.help("smart_formatting"))
-            }
-            Section {
-                Toggle(isOn: $settings.saveHistory) {
-                    SettingLabelView(SettingWords.label("history.enabled"), "clock")
-                }
-                Picker(selection: keepDays) {
+                Toggle(SettingWords.label("history.enabled"), isOn: $settings.saveHistory)
+                Picker(SettingWords.label("history.retention_days"), selection: keepDays) {
                     ForEach(AppSettings.keepChoices, id: \.self) { Text(Self.name(days: $0)).tag($0) }
-                } label: {
-                    SettingLabelView(SettingWords.label("history.retention_days"), "checkmark.shield")
                 }
                 .tint(Palette.muted)
+            } header: {
+                CardTitle(said.history)
             } footer: {
                 Footnote(SettingWords.help("history.enabled"))
             }
-            Section { link("About Onset", "info.circle", "", .about) }
+            Section { NavigationLink("About Onset", value: SettingsPage.about) }
         }
-        .listSectionSpacing(22)
         .navigationTitle("Settings")
         .toolbarVisibility(.hidden, for: .tabBar)
         .confirmationDialog(question, isPresented: $asksToDelete, titleVisibility: .visible) {
@@ -82,23 +75,20 @@ struct SettingsScreen: View {
         }
     }
 
-    private func link(_ title: String, _ symbol: String, _ value: String, _ page: SettingsPage) -> some View {
+    private func link(_ title: String, _ value: String, _ page: SettingsPage) -> some View {
         NavigationLink(value: page) {
-            LabeledContent {
-                Text(value).foregroundStyle(Palette.muted)
-            } label: {
-                SettingLabelView(title, symbol)
-            }
+            LabeledContent(title) { Text(value).foregroundStyle(Palette.muted) }
         }
     }
 }
 
-struct SettingLabelView: View {
-    let title: String
-    let symbol: String
-    init(_ title: String, _ symbol: String) { (self.title, self.symbol) = (title, symbol) }
+/// A switch with its label and help line from the engine.
+struct SettingSwitch: View {
+    let id: String
+    @Binding var isOn: Bool
+    init(_ id: String, isOn: Binding<Bool>) { (self.id, _isOn) = (id, isOn) }
 
     var body: some View {
-        Label { Text(title) } icon: { Image(systemName: symbol).foregroundStyle(Palette.muted) }
+        Toggle(isOn: $isOn) { TwoLines(name: SettingWords.label(id), line: SettingWords.help(id)) }
     }
 }

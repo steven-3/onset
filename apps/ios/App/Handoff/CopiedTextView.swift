@@ -11,24 +11,22 @@ struct CopiedTextView: View {
         NavigationStack {
             ScrollView {
                 Text(listener.outcome?.result.text ?? "")
-                    .font(.title.weight(.semibold))
-                    .foregroundStyle(Palette.text)
+                    .talkWords()
                     .textSelection(.enabled)
-                    .frame(maxWidth: 600, alignment: .leading)
+                    .frame(maxWidth: Tokens.Size.readableWidth, alignment: .leading)
                     .frame(maxWidth: .infinity)
-                    .padding(24)
+                    .padding(Tokens.Space.section)
             }
             .background(Palette.canvas)
-            .safeAreaInset(edge: .bottom) {
+            .safeAreaBar(edge: .bottom) {
                 Group {
                     if isCopied {
-                        Label(OutsideWords.copiedToClipboard, systemImage: "checkmark")
-                            .font(.subheadline.weight(.medium)).foregroundStyle(Palette.muted)
+                        ReadyLabel(said.copiedToClipboard).font(.button).foregroundStyle(Palette.muted)
                     } else {
-                        CopyButton(text: listener.outcome?.result.text ?? "")
+                        CopyTextButton(text: listener.outcome?.result.text ?? "").buttonStyle(.main)
                     }
                 }
-                .padding(.horizontal, 21).padding(.bottom, 12)
+                .padding(.horizontal, Tokens.Size.appMargin).padding(.bottom, Tokens.Space.gap)
             }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button(OutsideWords.done, action: close) }
