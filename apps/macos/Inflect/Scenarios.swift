@@ -232,7 +232,7 @@ extension SnapshotRenderer {
 
             guard [.fresh, .typical, .worst].contains(scenario) else { continue }
             try service("endpoint", .custom)
-            try render("new-mode") { ModeEditor(mode: Mode(name: "", kind: .custom(instructions: ""))) }
+            try render("new-mode") { ModeEditor(mode: Mode(name: "", kind: .custom(instructions: ""), polish: .llm("local"))) }
             if let mode = store.settings.modes.first(where: { $0.kind == .professional }) {
                 try render("edit-built-in-mode") { ModeEditor(mode: mode) }
             }
@@ -284,8 +284,13 @@ extension SnapshotRenderer {
                 store.engine.observer?(.statusChanged(.ready))
                 let update = StagedUpdate(channel: .stable, version: "0.2.0", build: 202612221200, commit: "", notesUrl: "",
                                           assetPath: "", size: 0, sha256: "")
-                store.engine.observer?(.updateStateChanged(.ready(update)))
-                try menu("menu-update")
+                store.tab = .general
+                for (name, state) in [("update", UpdateState.ready(update)), ("updating", .downloading(version: "0.2.0")),
+                                      ("update-failed", .failed(.replaceByHand, releasesUrl: ""))] {
+                    store.engine.observer?(.updateStateChanged(state))
+                    try menu("menu-" + name)
+                    try workspace("general-" + name, .settings, height: Self.wholePage)
+                }
                 store.engine.observer?(.updateStateChanged(.idle))
                 if let client = store.engine as? MockEngineClient {
                     store.section = .history
