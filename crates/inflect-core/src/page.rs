@@ -375,7 +375,7 @@ mod tests {
             ("https://mail.google.com@evil.test/", Some("evil.test")),
             ("https://evil.test\\@mail.google.com/", Some("evil.test")),
             ("https://evil.test?u=@mail.google.com", Some("evil.test")),
-            ("file:///Users/sam/mail.google.com", None),
+            ("file:///Users/me/mail.google.com", None),
             ("chrome://newtab/", None),
             ("about:blank", None),
             ("https://", None),
