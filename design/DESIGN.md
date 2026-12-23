@@ -63,6 +63,10 @@ iPhone text follows Dynamic Type. No text below 13, except key labels that iOS s
 - **Settings.** General, Privacy, About as a segmented control beside the title. Groups as in the picture.
 - **Setup.** One step at a time in the middle of a page: a title, one sentence, one control, Continue as the main button.
 
+## Menu bar popover (Mac)
+
+376 wide, 16 around, 16 between its parts. From the top: the state with its dot and the shortcut, Pause and a small menu at the right. The mode as a segmented control, with all modes in a menu at its end. The three newest dictations in a card, 40 a row: a small app icon (24), one line of words, the time. A click copies, and the copy symbol takes the place of the time under the pointer. Microphone and speech model in a card. Then Open Onset (main), Settings, and Quit at the right. When dictation cannot start, one card says why with the button that fixes it, which is then the main one.
+
 ## Recording bar
 
 A dark capsule, 48 high, the same in light and dark, wherever it shows.
@@ -71,6 +75,9 @@ A dark capsule, 48 high, the same in light and dark, wherever it shows.
 - **Rewriting:** the bars settle to 4 high in `bar_muted`, with "Cleaning up".
 - **Done:** a check in `bar_success` and "Added to Notes". It leaves after 0.9 s.
 - **Trouble:** a symbol, one sentence, and one button when there is something to do. It stays until it is dealt with or 4 s have passed.
+- **Hands-free:** Cancel at the left end and Stop at the right end, round and 32 wide. Stop is the white one. While the shortcut is held, Cancel shows in place of the mode name when the pointer comes to the right end.
+- **Live words (Mac):** the red dot, the words in 14/20 regular, and five bars of the waveform at the right. One line in a bar of 352, then up to two lines in one of 544, 64 high. When the microphone closes the words turn `bar_muted` and the bars lie still.
+- On Mac it hangs 8 below the menu bar, under the notch when there is one.
 
 ## Motion
 

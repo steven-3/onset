@@ -6,10 +6,10 @@ Follow [SHELL.md](SHELL.md) to generate the screen captures under `apps/macos/.a
 
 | Capture | What to check |
 |---|---|
-| `typical/menu` | The Pitch menu, shortcut, modes, model, microphone, and recent dictations share one background. Click a recent entry to copy its full text. |
+| `typical/menu` | State and shortcut, modes, three recent dictations, microphone and model, then Open Onset, Settings and Quit. Click a recent entry to copy its full text. |
 | `worst/menu` | Long names and transcripts keep the beginning of the text. Times distinguish similar previews. Hover to read the full text. |
-| `fresh/menu` and `microphone/menu` | First use asks for the microphone. A denial directs the user to System Settings. Pause is disabled until Onset can record. |
-| `typical/pills` and `engine/error` | Both recording modes have Cancel, a waveform, a timer, and Stop. Processing and delivery each show one message. An error stays at the same height. Hover or use the accessibility label for the full message. |
+| `fresh/menu` and `microphone/menu` | First use asks for the microphone. A denial directs the user to System Settings. Pause is hidden until Onset can record. |
+| `typical/pills` and `engine/error` | Listening shows a red dot, the waveform, the time and the mode. Hands-free adds Cancel and Stop. Processing and delivery each show one message. An error stays at the same height and shows its first sentence. Hover or use the accessibility label for the full message. `--render-motion` draws every state and the steps between them. |
 | `typical/history` | A card for each day. The open row has its actions. What you said adds the speech as heard, the recording duration, and the measured delivery time when available. |
 | `typical/general`, `compact-general`, `compact-privacy` and `compact-settings` | Groups of rows in cards, with the three tabs beside the title. At 924 × 564, check the sound switch, unload timer and both footers. |
 | `fresh/setup-welcome` and `fresh/setup-access` | The welcome screen offers both delivery choices. The next screen aligns the two permission icons and gives one instruction for the current permission. |
@@ -21,7 +21,7 @@ Follow [SHELL.md](SHELL.md) to generate the screen captures under `apps/macos/.a
 
 The Rust catalog and default settings feed the renderer. The scenario stores provide example records and simulated permissions, downloads, and provider responses. The stress case includes mixed scripts, emoji, and 1,000 entries.
 
-The optional WAV fixture supplies measured levels, a transcript, duration, and delivery timing. The recording bar draws round strokes from the last 1.2 seconds of RMS levels. Silence produces short marks. With no measurements, the bar says **Listening…** and History omits the waveform. The app keeps levels only for the latest matching history ID in memory.
+The optional WAV fixture supplies measured levels, a transcript, duration, and delivery timing. The pictures of the recording bar use an invented waveform. Silence is drawn as bars 4 points high.
 
 A successful paste names the app when the engine supplies a nonsecure destination. An unknown destination shows **Text inserted**. Clipboard delivery shows **Copied to clipboard**. The insertion example uses a named scenario record. The WAV check verifies clipboard delivery only.
 
