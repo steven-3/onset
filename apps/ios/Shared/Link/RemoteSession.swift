@@ -311,7 +311,7 @@ final class RemoteSession: Dictating {
     }
 }
 
-private extension SharedDictation.End {
+extension SharedDictation.End {
     func result(mode: String) -> DictationResult {
         DictationResult(heard: heard, text: text, mode: mode, seconds: seconds, problem: problem?.problem)
     }

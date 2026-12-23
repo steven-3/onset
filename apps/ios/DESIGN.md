@@ -253,7 +253,7 @@ Start: Action Button, Control Center control or Shortcut, through one `AudioReco
 - **Collapsed:** logo 16 leading, timer trailing (`Text(timerInterval:)`, `button`, tabular digits). About 30 and 44 pt beside the camera, so time and status icons stay clear. Minimal: the logo. Finishing: `ProgressView`. No waveform: updates are too slow to be true.
 - **Expanded and Lock Screen:** `bar_surface` on the Lock Screen, the colours of the recording bar on both. Logo, "Listening…", red dot, timer; last two lines of words 17 medium; Cancel 112 x 44, Stop 44 high in `bar_text`. iOS cuts the open Island at 160 high, so while it runs the title stays beside the camera. Update the words once a second at most.
 - Done: check in `bar_success`, "Copied to clipboard", "Hold the text field, then tap Paste." for 4 s. If the background copy fails: "Tap to copy", which opens the result.
-- iOS ended the app while the user talked: "Onset stopped", "Tap to see your words in Onset." The words are in History. With History off the app opens on them, under "Onset stopped", with Copy and Done. Nothing is copied by itself. Copy or Done forgets them.
+- iOS ended the app while the user talked: "Onset stopped", "Tap to see your words in Onset." The words are in History. With History off the app opens on them, under "Onset stopped", with Copy and Done. Nothing is copied by itself. Copy or Done forgets them. Words that waited for the keyboard when the next dictation began are there too, with History off.
 
 ## 11. Glass
 

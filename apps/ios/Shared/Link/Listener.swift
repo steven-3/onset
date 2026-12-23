@@ -10,7 +10,8 @@ final class Listener {
     private(set) var outcome: Outcome?
     /// The one that runs, unless no screen but the handoff's may show it.
     var dictation: UUID? { purpose?.isPrivate == false ? run?.id : nil }
-    /// With History off: words that iOS cut short by ending the app, until the user has seen them.
+    /// With History off: words that iOS cut short by ending the app, or that still waited for the keyboard
+    /// when another dictation began, until the user has seen them.
     private(set) var rescued: [Outcome] = [] {
         didSet { keeper.offer(rescued) }
     }
@@ -144,6 +145,7 @@ final class Listener {
     }
 
     private func begin(_ purpose: DictationPurpose, mode: String, id: UUID) {
+        keepUnclaimed()
         let shared = SharedDictation(id: id, mode: mode, purpose: purpose)
         run = Run(shared: shared)
         next = nil
@@ -260,10 +262,7 @@ final class Listener {
         if feed.isShowing { conclude(outcome, isTrial: run.isTrial) }
         onFinish?(result)
         onRunningChange?()
-        guard let next else { return }
-        // No keyboard gets them any more, and they are not in History.
-        if hasText, run.shared.purpose.isForKeyboard, !isPrivate, !parts.savesHistory() { rescued.append(outcome) }
-        begin(next.purpose, mode: next.mode, id: UUID())
+        if let next { begin(next.purpose, mode: next.mode, id: UUID()) }
     }
 
     /// The words are not wanted. Returns them, for whoever offers to restore them.
@@ -414,15 +413,36 @@ final class Listener {
         guard !heard.isEmpty, left.purpose != .note else { return link.show(nil) }
         // Later the user may be in another chat.
         let isForKeyboard = left.purpose.isForKeyboard && link.leftoverAge < parts.timing.resultFresh
-        rescue = Task {
+        func keep(_ text: String) -> DictationResult {
             let result = DictationResult(
-                heard: heard, text: await parts.speech.clean(heard, left.mode), mode: left.mode,
-                seconds: 0, problem: .interrupted)
+                heard: heard, text: text, mode: left.mode, seconds: 0, problem: .interrupted)
             let outcome = Outcome(id: left.id, purpose: left.purpose, result: result, delivered: false)
-            if parts.savesHistory() { keeper.keep(outcome) } else { rescued.append(outcome) }
-            guard run == nil else { return }
+            if parts.savesHistory() { keeper.keep(outcome) } else { offer(outcome) }
+            return result
+        }
+        // As spoken for now: iOS may end the app again at any moment.
+        _ = keep(heard)
+        rescue = Task {
+            let text = await parts.speech.clean(heard, left.mode)
+            // The keyboard may have come for them meanwhile. `answer` deletes them.
+            guard !link.taken.contains(left.id) else { return }
+            let result = keep(text)
+            // Another dictation may have run, and its words may wait for the keyboard.
+            guard link.shown?.id == left.id else { return }
             if isForKeyboard { hand(result, of: Run(shared: left)) } else { link.show(nil) }
         }
+    }
+
+    /// Finished words that no keyboard came for yet make room for the next dictation. With History on
+    /// they are in there.
+    private func keepUnclaimed() {
+        guard let last = link.shown, let end = last.end, !end.text.isEmpty, !last.purpose.isPrivate,
+              !link.isSettled(last.id), !parts.savesHistory() else { return }
+        offer(Outcome(id: last.id, purpose: last.purpose, result: end.result(mode: last.mode), delivered: false))
+    }
+
+    private func offer(_ outcome: Outcome) {
+        rescued = rescued.filter { $0.id != outcome.id } + [outcome]
     }
 
     /// The user has read the rescued words, or copied them.
