@@ -53,9 +53,11 @@ bar_edge = { light = 0x3A3B3E, dark = 0x3A3B3E }
 bar_text = { light = 0xF4F5F6, dark = 0xF4F5F6 }    # the waveform too
 bar_muted = { light = 0xA5A8AE, dark = 0xA5A8AE }
 bar_control = { light = 0x323438, dark = 0x323438 }
+bar_control_hover = { light = 0x43464D, dark = 0x43464D }
 bar_recording = { light = 0xFF5A52, dark = 0xFF5A52 }
 bar_success = { light = 0x6CC892, dark = 0x6CC892 }
 bar_shadow = { light = 0x000000, dark = 0x000000 }
+bar_warning = { light = 0xF0B95A, dark = 0xF0B95A } # the symbol of trouble
 
 # Window traffic-light controls (macOS proof chrome)
 close = { light = 0xFF5F57, dark = 0xFF5F57 }
@@ -147,6 +149,7 @@ pointer_c2_y = 1.0
 waveform_radius = 2.0
 waveform_min = 4.0
 waveform_max = 30.0
+waveform_words_count = 5.0 # bars beside live words
 width = 544.0
 height = 64.0
 compact_width = 352.0
@@ -162,11 +165,22 @@ recovery_width = 126.0
 waveform_step = 6.0
 waveform_stroke_mac = 3.0
 waveform_stroke_windows = 3.0
+waveform_count = 28.0      # bars while listening
+waveform_rest_count = 18.0 # bars while the words are cleaned up
+inset = 18.0               # from the round end to what it shows
+gap = 14.0                 # between two things it shows
+dot = 8.0
+symbol = 16.0
+symbol_stroke = 1.75
+shadow_drop = 6.0
+shadow_blur = 18.0
+shadow_alpha = 0.32
 
 [layout]
 page_margin = 36.0
 nav_row = 34.0
 app_icon = 32.0
+app_icon_small = 24.0   # in the menu bar popover
 setting_row = 50.0
 setting_row_help = 62.0
 status_item = 32.0

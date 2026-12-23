@@ -42,9 +42,11 @@ pub mod colors {
     pub const BAR_TEXT: ColorPair = ColorPair::new(0xF4F5F6, 0xF4F5F6);
     pub const BAR_MUTED: ColorPair = ColorPair::new(0xA5A8AE, 0xA5A8AE);
     pub const BAR_CONTROL: ColorPair = ColorPair::new(0x323438, 0x323438);
+    pub const BAR_CONTROL_HOVER: ColorPair = ColorPair::new(0x43464D, 0x43464D);
     pub const BAR_RECORDING: ColorPair = ColorPair::new(0xFF5A52, 0xFF5A52);
     pub const BAR_SUCCESS: ColorPair = ColorPair::new(0x6CC892, 0x6CC892);
     pub const BAR_SHADOW: ColorPair = ColorPair::new(0x000000, 0x000000);
+    pub const BAR_WARNING: ColorPair = ColorPair::new(0xF0B95A, 0xF0B95A);
     pub const CLOSE: ColorPair = ColorPair::new(0xFF5F57, 0xFF5F57);
     pub const MINIMIZE: ColorPair = ColorPair::new(0xFEBC2E, 0xFEBC2E);
     pub const ZOOM: ColorPair = ColorPair::new(0x28C840, 0x28C840);
@@ -140,6 +142,7 @@ pub mod bar {
     pub const WAVEFORM_RADIUS: f32 = 2.0;
     pub const WAVEFORM_MIN: f32 = 4.0;
     pub const WAVEFORM_MAX: f32 = 30.0;
+    pub const WAVEFORM_WORDS_COUNT: f32 = 5.0;
     pub const WIDTH: f32 = 544.0;
     pub const HEIGHT: f32 = 64.0;
     pub const COMPACT_WIDTH: f32 = 352.0;
@@ -155,12 +158,23 @@ pub mod bar {
     pub const WAVEFORM_STEP: f32 = 6.0;
     pub const WAVEFORM_STROKE_MAC: f32 = 3.0;
     pub const WAVEFORM_STROKE_WINDOWS: f32 = 3.0;
+    pub const WAVEFORM_COUNT: f32 = 28.0;
+    pub const WAVEFORM_REST_COUNT: f32 = 18.0;
+    pub const INSET: f32 = 18.0;
+    pub const GAP: f32 = 14.0;
+    pub const DOT: f32 = 8.0;
+    pub const SYMBOL: f32 = 16.0;
+    pub const SYMBOL_STROKE: f32 = 1.75;
+    pub const SHADOW_DROP: f32 = 6.0;
+    pub const SHADOW_BLUR: f32 = 18.0;
+    pub const SHADOW_ALPHA: f32 = 0.32;
 }
 
 pub mod layout {
     pub const PAGE_MARGIN: f32 = 36.0;
     pub const NAV_ROW: f32 = 34.0;
     pub const APP_ICON: f32 = 32.0;
+    pub const APP_ICON_SMALL: f32 = 24.0;
     pub const SETTING_ROW: f32 = 50.0;
     pub const SETTING_ROW_HELP: f32 = 62.0;
     pub const STATUS_ITEM: f32 = 32.0;

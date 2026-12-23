@@ -47,9 +47,11 @@ enum DesignTokens {
         static let barText = ColorPair(light: 0xF4F5F6, dark: 0xF4F5F6)
         static let barMuted = ColorPair(light: 0xA5A8AE, dark: 0xA5A8AE)
         static let barControl = ColorPair(light: 0x323438, dark: 0x323438)
+        static let barControlHover = ColorPair(light: 0x43464D, dark: 0x43464D)
         static let barRecording = ColorPair(light: 0xFF5A52, dark: 0xFF5A52)
         static let barSuccess = ColorPair(light: 0x6CC892, dark: 0x6CC892)
         static let barShadow = ColorPair(light: 0x000000, dark: 0x000000)
+        static let barWarning = ColorPair(light: 0xF0B95A, dark: 0xF0B95A)
         static let close = ColorPair(light: 0xFF5F57, dark: 0xFF5F57)
         static let minimize = ColorPair(light: 0xFEBC2E, dark: 0xFEBC2E)
         static let zoom = ColorPair(light: 0x28C840, dark: 0x28C840)
@@ -167,6 +169,7 @@ enum DesignTokens {
         static let waveformRadius: CGFloat = 2
         static let waveformMin: CGFloat = 4
         static let waveformMax: CGFloat = 30
+        static let waveformWordsCount: CGFloat = 5
         static let width: CGFloat = 544
         static let height: CGFloat = 64
         static let compactWidth: CGFloat = 352
@@ -182,12 +185,23 @@ enum DesignTokens {
         static let waveformStep: CGFloat = 6
         static let waveformStrokeMac: CGFloat = 3
         static let waveformStrokeWindows: CGFloat = 3
+        static let waveformCount: CGFloat = 28
+        static let waveformRestCount: CGFloat = 18
+        static let inset: CGFloat = 18
+        static let gap: CGFloat = 14
+        static let dot: CGFloat = 8
+        static let symbol: CGFloat = 16
+        static let symbolStroke: CGFloat = 1.75
+        static let shadowDrop: CGFloat = 6
+        static let shadowBlur: CGFloat = 18
+        static let shadowAlpha: CGFloat = 0.32
     }
 
     enum Layout {
         static let pageMargin: CGFloat = 36
         static let navRow: CGFloat = 34
         static let appIcon: CGFloat = 32
+        static let appIconSmall: CGFloat = 24
         static let settingRow: CGFloat = 50
         static let settingRowHelp: CGFloat = 62
         static let statusItem: CGFloat = 32
