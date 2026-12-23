@@ -8,7 +8,7 @@
 
 ## 1. Rules that hold everywhere
 
-1. Dictate is the main button, in `action`. While the microphone is open the bar is the dark recording bar with the red dot. The dot goes with the microphone. Blue is for switches that are on, links and progress.
+1. Dictate is the main button, in `action`, and the only one on a page with the tab bar. While the microphone is open the bar is the dark recording bar with the red dot. The dot goes with the microphone. Blue is for switches that are on, links and progress.
 2. Bars move only while the microphone is open. Before and after they are still dots.
 3. The mode name is visible at rest and while listening, in both sizes.
 4. One word per action: **Dictate** starts, **Stop** ends, **Cancel** (X) discards. X never means anything else during a dictation.
@@ -109,7 +109,7 @@ One enum, one owner (`BarModel`), one `transition(event)`. The microphone, the t
 | `listening(handsFree)` | Recording bar. X 40, red dot, waveform, time, mode name 15 medium, Stop 40 | Stop or tap on the waveform: `finishing`. X: `cancelled`. Any typing key: words kept, `rest`, then the key types. No word for 8 s: `notice(nothingHeard)`. 30 s of silence after words, or 5 minutes in all: `finishing`. Interruption: `finishing(interrupted)` |
 | `listening(holding)` | Recording bar. "Slide to cancel" with chevron, red dot, waveform, time, light circle with microphone under the finger | Lift: `finishing`. Finger 80 pt left: `cancelled`. From 20 pt the label follows at 0.6 of the finger's distance |
 | `listening(inBar)` | Recording bar 76 high. X, red dot and a 7-bar meter with time and mode name, two lines of live words, Stop | As `handsFree` |
-| `finishing` | Recording bar. The bars settle to dots. After 150 ms also "Rewriting…" and **Keep as spoken** | Clean text ready: `inserted`. Keep as spoken: words stay, `rest`. Field changed: `notice(wordsSafe)`. Rewriter over 2 s or failing: use the rules-only text |
+| `finishing` | Recording bar. The bars settle to dots. After 150 ms also "Cleaning up" and **Keep as spoken** | Clean text ready: `inserted`. Keep as spoken: words stay, `rest`. Field changed: `notice(wordsSafe)`. Rewriter over 2 s or failing: use the rules-only text |
 | `inserted` | **Undo** piece, 8 gap, recording bar with check in `bar_success`, "Text inserted", Dictate | After 0.9 s: `undoable`. Touch on Dictate: `opening` |
 | `undoable` | **Undo** piece, 8 gap, bar with mode and Dictate | Undo: exact spoken words return, `rest`. Any key, cursor move, field change or 8 s: `rest`. With VoiceOver 20 s |
 | `cancelled` | **Restore** piece, recording bar with X, "Cancelled", Dictate; after 0.9 s mode replaces the message | Restore: spoken words return, `rest`. Any key or 8 s: `rest` |
@@ -142,7 +142,7 @@ If "Text inserted" does not fit (narrow phones, long translations), show the che
 - `RecordingWave` draws it everywhere: bars 3 wide, 6 from one to the next, round ends, 4 to 30 high (28 in Full, 22 in landscape), in `bar_text`, centred on one line.
 - The row is as wide as its room from the start: 4 high dots where nothing was said yet. One new bar every 50 ms from a real level, growing at the right end while the oldest leaves at the left.
 - Drawn with one `Canvas` in a `TimelineView(.animation)` that is paused unless the microphone is open.
-- When the microphone closes, the same row settles to dots in `bar_muted` within 180 ms. Beside "Rewriting…" it is 105 wide.
+- When the microphone closes, the same row settles to dots in `bar_muted` within 180 ms. Beside "Cleaning up" it is 105 wide.
 - The logo's shape is only in the Island and on the Lock Screen, where it says whose activity it is.
 
 ## 7. Notices
@@ -176,7 +176,7 @@ Secure fields: iOS shows its own keyboard. Phone pads: iOS may do the same.
 5. At the end save raw and clean text to History, check again, replace from the first difference in one turn of the run loop. If the check fails: `wordsSafe`. A field that shows only the end of our words is cleared from the end, one visible part after the other, and gets the text once the rest can be checked. If that stops half way, all the words count as not inserted. The text keeps a space from a word right behind it.
 6. The field shows partial words in its own style. No underline, no animation.
 7. Undo runs the same check with the clean text. If it fails, remove Undo instead of guessing.
-8. Raw mode inserts the final words and skips "Rewriting…".
+8. Raw mode inserts the final words and skips "Cleaning up".
 
 ## 9. App
 
@@ -187,7 +187,7 @@ Lists are the system's inset groups: `canvas` behind, `panel` for rows, `divider
 ### 9.1 History
 Toolbar: settings. The search field is always under the title. One card for each day: Today, Yesterday, then dates.
 A row: text in `words`, two lines, the time at its right and the mode under it, both in `help`, `muted`. A dictation made in the app says "Onset · Clean".
-The newest dictation is open, and a tap opens another: the whole text and three buttons, Copy (main), Fix a word, What you said. "What you said" swaps the text in place for the exact spoken words, gets a check, and adds how long they took to the quiet line. Copy says "Copied" for 0.9 s. The buttons have no symbols, so all three fit on one line.
+The newest dictation is open, and a tap opens another: the whole text and three buttons, Copy, Fix a word, What you said. All three are plain, because Dictate in the tab bar is the main button of the page. "What you said" swaps the text in place for the exact spoken words, gets a check, and adds how long they took to the quiet line. Copy says "Copied" for 0.9 s. The buttons have no symbols, so all three fit on one line.
 Swipe right: Copy. Swipe left: Delete, with Undo in a bar for 8 s. Long press: Copy, Share, Fix a word, What you said, Delete.
 Undelivered: **Not pasted** in `warning` in place of the mode.
 No app name and no app symbol for what the keyboard wrote: iOS does not tell a keyboard which app it is in.
@@ -214,12 +214,12 @@ Toolbar: plus. The search field is always under the title. Rows: the word, "Hear
 ### 9.6 Settings
 Opened from History, as the app has no place for a fifth tab. No symbols in front of the rows. A switch has its help line under its label, in the same row.
 - **Dictation**
-  - **Keyboard** (On or Off): Keyboard (goes to setup), Size when it opens (Last used, Compact, Full). Then Words appear while you talk, Auto-capitalization, Key clicks, Haptics, Swipe to type.
+  - **Keyboard** (On or Off): Onset keyboard (goes to setup), Size when it opens (Last used, Compact, Full). Then Words appear while you talk, Auto-capitalization, Key clicks, Haptics, Swipe to type.
   - **Microphone**: Stay ready after a dictation (Off, 5 minutes, 15 minutes, 1 hour; default 5 minutes). Help: "While it is ready, iOS shows the orange dot. Nothing is recorded until you tap Dictate." Another choice counts at once. The app listens through the iPhone's own microphone, also with a Bluetooth headset, so music keeps its quality.
   - **Speech**: language, its download, "Rewrite with Apple Intelligence" where available, for Professional and Prompt.
   - Smart formatting.
 - **History**: Save history. Keep dictations for. Foot: "Your history is stored on this iPhone."
-- **About Onset**: version, licences, privacy, credits.
+- **About Onset**: version, privacy, credits, and the licenses, read from `LICENSE` and `THIRD_PARTY.md`: a card for each heading, a row for each line of a table.
 
 Labels and help come from `settings_schema.rs`; add an `Ios` platform and tag settings one by one. Hide the shortcut, paste, launch and update settings.
 
@@ -266,7 +266,7 @@ Reduce Transparency and Increase Contrast: the system changes its glass and its 
 | Move | Spec |
 |---|---|
 | Dictate becomes the recording bar | The dark capsule grows out of Dictate to the width of the bar and fades in, Dictate shrinks to Stop where it is, the contents fade. 180 ms. Back the same way |
-| Stop | The bars settle to dots in 180 ms. "Rewriting…" after 150 ms |
+| Stop | The bars settle to dots in 180 ms. "Cleaning up" after 150 ms |
 | Undo splits off | 300 ms. The bar's left edge moves 106 (98 in Full) |
 | Size change | 300 ms on height. If the host does not follow in step, set the height at once and only fade the rows |
 | Mode panel | Keys and panel crossfade in 180 ms |
@@ -335,7 +335,7 @@ Widths from 375 to 440: use the formula in section 3; the bar stretches, buttons
 
 ## 15. Copy
 
-In `copy.rs` already: Listening…, Rewriting…, Text inserted, Copied to clipboard, Not pasted, Cancelled, History is off, "Your first dictation will appear here.", No speech model, "Downloading speech model: 42%", mode names, `mode_summary`, `mode_example`.
+In `copy.rs` already: Listening…, Cleaning up, Text inserted, Copied to clipboard, Not pasted, Cancelled, History is off, "Your first dictation will appear here.", No speech model, "Downloading speech model: 42%", mode names, `mode_summary`, `mode_example`.
 Add to `copy.rs`, not to Swift: every other string in sections 4 to 10 and 13. Also "Starting…", "Interrupted", "Insert last", "Slide to cancel", "Keep as spoken", "Restore". Example names and messages on the board are invented and stay out of the product.
 Change for iOS: strings that say "this Mac" or "this PC". `MIC_BUSY` and `MIC_NONE` stay for the app.
 "Onset never sends what you type" is true only while no iOS mode uses an online provider. If one is added, change this line first.

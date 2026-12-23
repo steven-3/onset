@@ -65,14 +65,18 @@ struct QuietButtonStyle: ButtonStyle {
 }
 
 /// A round button with a symbol that floats over the page, like those of a navigation bar.
-struct FloatingButtonStyle: PrimitiveButtonStyle {
+struct FloatingButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        Button(role: configuration.role, action: configuration.trigger) {
-            configuration.label.labelStyle(.iconOnly).foregroundStyle(Palette.text)
-        }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
-        .controlSize(.large)
+        configuration.label
+            .labelStyle(.iconOnly)
+            .font(.title3.weight(.medium))
+            .foregroundStyle(Palette.text)
+            // As large as those, whatever the text size.
+            .dynamicTypeSize(.large)
+            .frame(width: Tokens.Size.touch, height: Tokens.Size.touch)
+            .contentShape(.circle)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .accessibilityShowsLargeContentViewer { configuration.label }
     }
 }
 
@@ -89,6 +93,6 @@ extension ButtonStyle where Self == QuietButtonStyle {
     static var quiet: QuietButtonStyle { QuietButtonStyle() }
 }
 
-extension PrimitiveButtonStyle where Self == FloatingButtonStyle {
+extension ButtonStyle where Self == FloatingButtonStyle {
     static var floating: FloatingButtonStyle { FloatingButtonStyle() }
 }

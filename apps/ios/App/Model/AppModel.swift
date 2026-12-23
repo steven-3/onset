@@ -4,7 +4,7 @@ import OnsetText
 
 enum Place: Hashable { case history, modes, vocabulary, dictate }
 
-enum SettingsPage: Hashable { case all, keyboard, microphone, speech, about, licences }
+enum SettingsPage: Hashable { case all, keyboard, microphone, speech, about, licenses }
 
 /// What the whole app shares: the data, the dictation, and where the user is.
 @Observable

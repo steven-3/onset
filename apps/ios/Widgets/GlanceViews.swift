@@ -102,9 +102,9 @@ struct GlanceStatus: View {
             case .listening:
                 GlanceTime(since: glance.since)
             case .copied:
-                Text(OutsideWords.copied).font(.button).foregroundStyle(Palette.barText)
+                Text(words().copied).font(.button).foregroundStyle(Palette.barText)
             case .copyFailed:
-                Text(OutsideWords.copy).font(.button).foregroundStyle(Palette.barText)
+                Text(words().copy).font(.button).foregroundStyle(Palette.barText)
             case .nothingHeard, .failed:
                 Image(systemName: "mic.slash").font(.button).foregroundStyle(Palette.barWarning)
             }

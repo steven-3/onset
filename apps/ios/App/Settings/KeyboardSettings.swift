@@ -8,12 +8,12 @@ struct KeyboardSettings: View {
         CardList {
             Section {
                 Button { model.openSetup(at: .keyboard) } label: {
-                    LabeledContent(settings.keyboardSeen == nil ? "Turn on the keyboard" : "Keyboard") {
+                    LabeledContent(settings.keyboardSeen == nil ? "Turn on the keyboard" : "Onset keyboard") {
                         HStack(spacing: Tokens.Space.small) {
-                            Text(settings.keyboardSeen == nil ? "Off" : "On")
-                            Image(systemName: "chevron.right").font(.help.weight(.semibold)).accessibilityHidden(true)
+                            Text(settings.keyboardSeen == nil ? "Off" : "On").foregroundStyle(Palette.muted)
+                            Image(systemName: "chevron.right").font(.help.weight(.semibold)).foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
                         }
-                        .foregroundStyle(Palette.muted)
                     }
                     .contentShape(.rect)
                 }

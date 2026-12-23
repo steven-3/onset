@@ -41,7 +41,7 @@ private struct SwitchesToTurnOn: View {
     var body: some View {
         VStack(spacing: 0) {
             row(1, "Keyboards") {
-                Image(systemName: "chevron.right").font(.help.weight(.semibold)).foregroundStyle(Palette.muted)
+                Image(systemName: "chevron.right").font(.help.weight(.semibold)).foregroundStyle(.tertiary)
             }
             CardDivider()
             row(2, "Onset") { switchOn }
@@ -67,6 +67,7 @@ private struct SwitchesToTurnOn: View {
             end()
         }
         .font(.words)
+        .padding(.vertical, Tokens.Space.small)
         .padding(.horizontal, Tokens.Space.row)
         .frame(minHeight: Tokens.Size.setupRow)
     }

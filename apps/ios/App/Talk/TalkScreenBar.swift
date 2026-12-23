@@ -162,7 +162,7 @@ private struct NoticeContent: View {
             : AnyLayout(HStackLayout(spacing: Tokens.Space.gap))
         layout {
             HStack(spacing: Tokens.Space.gap) {
-                Image(systemName: notice.symbol).font(.title3).foregroundStyle(Palette.barMuted)
+                Image(systemName: notice.symbol).font(.title3).foregroundStyle(Palette.barWarning)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: Tokens.Space.optical) {
                     Text(notice.title).font(.button).foregroundStyle(Palette.barText)

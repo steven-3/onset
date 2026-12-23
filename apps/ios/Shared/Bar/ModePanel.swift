@@ -58,7 +58,7 @@ private struct ModeCell: View {
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: Tokens.Space.unit) {
-                HStack(spacing: example == nil ? Tokens.Space.tight : 0) {
+                HStack(spacing: example == nil ? Tokens.Space.tight : Tokens.Space.optical) {
                     if example == nil { sign }
                     Text(title)
                         .font(.system(size: example == nil ? Tokens.Size.barText : Tokens.Size.barTextFull, weight: .medium))
