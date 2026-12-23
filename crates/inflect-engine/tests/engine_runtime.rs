@@ -1739,6 +1739,68 @@ fn words_spoken_softly_reach_the_recognizer() {
     );
 }
 
+/// Holds the key through `before`, lets go, and goes on sending `after` in pieces of 10 ms at
+/// speaking pace, `late` after the release. Returns how many samples the recognizer heard, and how long after the release
+/// the microphone closed.
+fn release_into(
+    label: &str,
+    before: Vec<f32>,
+    after: Vec<f32>,
+    late: Duration,
+) -> (usize, Duration) {
+    let rig = Rig::new(label, "the whole sentence");
+    rig.audio.push_chunk(before);
+    rig.hotkey.emit(HotkeyEventKind::Down, 100);
+    wait_until("all sound read", || {
+        rig.audio.chunks.lock().unwrap().is_empty()
+    });
+    let released = Instant::now();
+    rig.hotkey.emit(HotkeyEventKind::Up, 2_100);
+    std::thread::sleep(late);
+    for (n, piece) in after.chunks(160).enumerate() {
+        rig.audio.push_chunk(piece.to_vec());
+        while released.elapsed() < late + Duration::from_millis(10 * (n as u64 + 1)) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        if rig.audio.stop_count.load(Ordering::SeqCst) > 0 {
+            break;
+        }
+    }
+    wait_until("the microphone closed", || {
+        rig.audio.stop_count.load(Ordering::SeqCst) > 0
+    });
+    let open = released.elapsed();
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
+    }));
+    let fed = *rig.stt.fed_sample_counts.lock().unwrap().last().unwrap();
+    (fed, open)
+}
+
+#[test]
+fn a_word_under_way_at_the_release_is_heard_to_its_end() {
+    let before = [silence_samples(3_200), voice(8_000, 0.1)].concat();
+    let after = [voice(2_400, 0.1), silence_samples(16_000)].concat();
+    let (fed, _) = release_into("tail-word", before, after, Duration::ZERO);
+    assert!(fed >= 8_000 + 2_400, "only {fed} samples were heard");
+}
+
+#[test]
+fn the_microphone_closes_soon_after_the_release_even_when_the_talking_goes_on() {
+    let before = [silence_samples(3_200), voice(8_000, 0.1)].concat();
+    let on = voice(32_000, 0.1);
+    let (_, open) = release_into("tail-limit", before, on, Duration::ZERO);
+    assert!(open < Duration::from_millis(900), "open for {open:?}");
+}
+
+#[test]
+fn the_microphone_closes_at_the_release_when_the_talking_was_over() {
+    let before = [voice(8_000, 0.1), silence_samples(3_200)].concat();
+    let after = voice(16_000, 0.1);
+    let (fed, _) = release_into("no-tail", before, after, Duration::from_millis(40));
+    assert!(fed <= 8_000 + 3_200, "{fed} samples: it stayed open");
+}
+
 #[test]
 fn release_before_any_audio_discards_without_transcribing() {
     let rig = Rig::new("no-audio", "should not transcribe");

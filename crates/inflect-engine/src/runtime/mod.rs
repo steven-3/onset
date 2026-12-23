@@ -39,6 +39,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 struct StopCaptureCmd {
     discard: bool,
+    /// Let the speaker finish the word they are saying first.
+    hear_out: bool,
+}
+
+impl StopCaptureCmd {
+    const DISCARD: Self = Self {
+        discard: true,
+        hear_out: false,
+    };
 }
 
 struct CaptureOutput {
@@ -486,7 +495,7 @@ impl EngineActor {
         }
         self.active_downloads.clear();
         if let Some(capture) = self.active_capture.take() {
-            let _ = capture.stop_tx.send(StopCaptureCmd { discard: true });
+            let _ = capture.stop_tx.send(StopCaptureCmd::DISCARD);
             if let Ok(output) = capture.handle.join() {
                 self.audio = Some(output.audio);
             }

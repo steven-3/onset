@@ -118,8 +118,8 @@ ios = { status = "partial", note = "Apple's recognizer hears all sound the micro
 id = "mic-closes-on-end"
 group = "dictation"
 title = "Microphone closes when the dictation ends"
-mac = { status = "done", note = "(`ba8a4c5`)", checked = "Test in the audio crate (`inflect-audio`, `mic.rs`)" }
-windows = { status = "shared", note = "", checked = "The same audio crate test, run under Wine" }
+mac = { status = "done", note = "at once on a cancel, and at the release when you had stopped talking. When a word is still being spoken, once it ends, 0.3 s after the release at most", checked = "Test in the audio crate (`inflect-audio`, `mic.rs`). Engine tests of the release in the middle of a word, with a fake microphone (`engine_runtime.rs`)" }
+windows = { status = "shared", note = "", checked = "The same tests. The audio crate's also under Wine" }
 ios = { status = "partial", note = "the dictation closes it at the end, on a cancel and when it is stopped while opening. The app first waits for the sound that is on its way when you tap Stop, a fifth of a second at most", checked = "Tests on the Mac: `DictationSessionTests.swift`, `ReadyMicrophoneTests.swift`, with a fake microphone" }
 
 [[features]]
