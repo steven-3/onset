@@ -147,11 +147,23 @@ class Loss:
             self.items.append({"part": part, "kind": kind, "share": share, "detail": detail, "stage": stage})
 
 
+ASSISTANTS = ("cursor", "vscode", "claude", "agent")
+
+
+def told(want):
+    """The same request told rather than asked: "Can you look into it?" and "Look into it." """
+    return re.sub(r"(^|[.?!:]\s+|\n|- )(?:\[?And\]? )?(?:Can|Could) you (?:please )?(\w)([^.?!\n]*)\?",
+                  lambda m: m[1] + m[2].upper() + m[3] + ".", want)
+
+
 def judge(case, heard, final):
     """The best judgement over the texts that would be right. `heard` is what the speech model
     wrote, or the case's own words when no speech was heard."""
     best = None
-    for want in case["wants"]:
+    wants = case["wants"]
+    if case["place"] in ASSISTANTS:
+        wants = wants + [w for w in (told(w) for w in wants) if w not in wants]
+    for want in wants:
         result = judge_one(case, want, heard, final)
         if best is None or result["points"] > best["points"]:
             best = result
