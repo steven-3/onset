@@ -76,6 +76,12 @@ const BEFORE_VOICE_FRAMES: usize = 100;
 const AFTER_VOICE_FRAMES: usize = 70;
 /// The consonants after the last vowel of a word take no longer than this.
 const CONSONANTS_FRAMES: usize = 25;
+/// But a soft "s" can come later, after a vowel that fades away ("veils"), and be more than 30 dB
+/// under that vowel. It hisses: above `HISS_HZ` it stands this far out of the room (12 dB), and
+/// this much of its power is up there. A breath and an echo are lower.
+const HISS_OVER: f32 = 4.0;
+const HISS_SHARE: f32 = 2.0 / 3.0;
+const HISS_HZ: f64 = 3_500.0;
 /// Rumble below the voice says nothing about speech and hides soft consonants.
 const HIGH_PASS_HZ: f64 = 150.0;
 
@@ -85,6 +91,9 @@ const HIGH_PASS_HZ: f64 = 150.0;
 pub struct VoiceTracker {
     filter: HighPass,
     power: f64,
+    /// The same above `HISS_HZ`.
+    hiss_filter: HighPass,
+    hiss_power: f64,
     in_frame: usize,
     /// Whole frames heard.
     frames: usize,
@@ -92,8 +101,8 @@ pub struct VoiceTracker {
     recent: VecDeque<Frame>,
     /// Frames since the microphone began to send sound.
     awake: usize,
-    /// The quietest 60 ms of each block, the newest block last.
-    floors: VecDeque<f32>,
+    floor: Floor,
+    hiss_floor: Floor,
     /// The end of the newest sound that stands out from the room, in frames, and where the
     /// stretch began that it belongs to.
     sound_end: Option<usize>,
@@ -107,8 +116,36 @@ pub struct VoiceTracker {
 #[derive(Debug, Clone, Copy)]
 struct Frame {
     rms: f32,
+    /// The RMS above `HISS_HZ`.
+    hiss: f32,
     /// The `period` of the vocal cords that sound in it.
     voiced: Option<usize>,
+}
+
+/// The quietest 60 ms of each block, the newest block last.
+#[derive(Debug, Clone, Default)]
+struct Floor(VecDeque<f32>);
+
+impl Floor {
+    fn next_block(&mut self) {
+        self.0.push_back(f32::INFINITY);
+        if self.0.len() > FLOOR_BLOCKS {
+            self.0.pop_front();
+        }
+    }
+
+    /// Takes in the RMS of the newest `FLOOR_FRAMES`.
+    fn follow(&mut self, newest: impl Iterator<Item = f32>) {
+        let mean = newest.map(|rms| rms * rms).sum::<f32>() / FLOOR_FRAMES as f32;
+        if let Some(floor) = self.0.back_mut() {
+            *floor = floor.min(mean.sqrt());
+        }
+    }
+
+    /// The RMS of the quietest moments of the last seconds.
+    fn rms(&self) -> f32 {
+        self.0.iter().copied().fold(f32::INFINITY, f32::min)
+    }
 }
 
 /// Follows where somebody talks. A sound beside a voice counts as speech, a breath and the echo
@@ -131,6 +168,10 @@ struct Talk {
     voice: Option<Range<usize>>,
     /// The newest frame that was clear. One alone can be a click.
     clear: Option<usize>,
+    /// The newest frame that hissed like an "s", and the end of the newest such sound. It is
+    /// followed apart, because an "s" in the middle of whispered words is not their end.
+    hiss: Option<usize>,
+    hiss_end: Option<usize>,
     /// The end of the newest clear speech, in frames.
     end: Option<usize>,
     /// Frames since then that stand well out from the room.
@@ -199,8 +240,8 @@ impl Talk {
     }
 
     /// `frame` stands out from the room. `loudest` is the loudest frame of the second up to it.
-    /// `least` is the RMS from which on a frame stands out.
-    fn judge(&mut self, frame: usize, heard: Frame, loudest: f32, least: f32) {
+    /// `least` is the RMS from which on a frame stands out. `hisses` says that it is an "s".
+    fn judge(&mut self, frame: usize, heard: Frame, loudest: f32, least: f32, hisses: bool) {
         self.distinct += usize::from(heard.rms >= least * OVER_FLOOR);
         if let Some(period) = heard.voiced {
             let before = self.voiced.filter(|(before, _)| before + 1 == frame);
@@ -220,10 +261,18 @@ impl Talk {
         {
             self.voice = Some(self.loud.at.clone());
         }
-        let beside = self
-            .voice
-            .as_ref()
-            .is_some_and(|voice| frame < voice.end + CONSONANTS_FRAMES);
+        let after = |within| {
+            self.voice
+                .as_ref()
+                .is_some_and(|voice| frame < voice.end + within)
+        };
+        let beside = after(CONSONANTS_FRAMES);
+        if hisses && after(AFTER_VOICE_FRAMES) {
+            if self.hiss.is_some_and(|before| before + 1 == frame) {
+                self.hiss_end = Some(frame + 1);
+            }
+            self.hiss = Some(frame);
+        }
         if !(heard.voiced.is_some() || beside && heard.rms >= loudest * CLEARLY) {
             return;
         }
@@ -330,13 +379,16 @@ impl Default for VoiceTracker {
 impl VoiceTracker {
     pub fn new() -> Self {
         Self {
-            filter: HighPass::new(),
+            filter: HighPass::new(HIGH_PASS_HZ),
             power: 0.0,
+            hiss_filter: HighPass::new(HISS_HZ),
+            hiss_power: 0.0,
             in_frame: 0,
             frames: 0,
             recent: VecDeque::with_capacity(RECENT_FRAMES),
             awake: 0,
-            floors: VecDeque::with_capacity(FLOOR_BLOCKS + 1),
+            floor: Floor::default(),
+            hiss_floor: Floor::default(),
             sound_end: None,
             stretch: 0,
             end: None,
@@ -366,7 +418,10 @@ impl VoiceTracker {
 
     /// Samples since somebody last clearly talked. A breath or an echo is no reason to wait.
     pub fn since_talk(&self) -> Option<usize> {
-        let end = self.talk.as_ref().and_then(|talk| talk.end).or(self.end)?;
+        let talk = self.talk.as_ref();
+        let end = talk
+            .and_then(|talk| talk.end.max(talk.hiss_end))
+            .or(self.end)?;
         Some((self.frames - end) * VOICE_FRAME_SAMPLES)
     }
 
@@ -374,15 +429,13 @@ impl VoiceTracker {
     /// word. When in doubt for long, all of it counts.
     pub fn words_end(&self) -> Option<usize> {
         let end = self.end?;
-        let Some((clear, distinct)) = self
-            .talk
-            .as_ref()
-            .and_then(|talk| Some((talk.end?, talk.distinct)))
+        let Some((talk, clear)) = self.talk.as_ref().and_then(|talk| Some((talk, talk.end?)))
         else {
             return self.end();
         };
         let doubtful = end.saturating_sub(clear);
-        let whispered = doubtful >= WHISPERED_FRAMES && distinct * 4 >= doubtful * 3;
+        let whispered = doubtful >= WHISPERED_FRAMES && talk.distinct * 4 >= doubtful * 3;
+        let clear = talk.hiss_end.map_or(clear, |hiss| clear.max(hiss));
         let frames = if whispered {
             end
         } else {
@@ -406,6 +459,8 @@ impl VoiceTracker {
             let sample = if sample.is_finite() { sample } else { 0.0 };
             let passed = self.filter.pass(f64::from(sample));
             self.power += passed * passed;
+            let high = self.hiss_filter.pass(passed);
+            self.hiss_power += high * high;
             if let Some(talk) = &mut self.talk {
                 talk.hear(passed as f32);
             }
@@ -413,10 +468,12 @@ impl VoiceTracker {
             if self.in_frame < VOICE_FRAME_SAMPLES {
                 continue;
             }
-            let rms = (self.power / VOICE_FRAME_SAMPLES as f64).sqrt() as f32;
-            self.power = 0.0;
+            let rms = |power: &mut f64| {
+                (std::mem::take(power) / VOICE_FRAME_SAMPLES as f64).sqrt() as f32
+            };
+            let (rms, hiss) = (rms(&mut self.power), rms(&mut self.hiss_power));
             self.in_frame = 0;
-            if let Some(new) = self.frame(rms) {
+            if let Some(new) = self.frame(rms, hiss) {
                 let start = found.map_or(new.start, |f| f.start);
                 found = Some(start..new.end);
             }
@@ -424,16 +481,17 @@ impl VoiceTracker {
         found.map(|f| f.start * VOICE_FRAME_SAMPLES..f.end * VOICE_FRAME_SAMPLES)
     }
 
-    fn frame(&mut self, rms: f32) -> Option<Range<usize>> {
+    fn frame(&mut self, rms: f32, hiss: f32) -> Option<Range<usize>> {
         if self.recent.len() == RECENT_FRAMES {
             self.recent.pop_front();
         }
         let voiced = self.talk.as_ref().and_then(|talk| talk.voiced(rms));
-        self.recent.push_back(Frame { rms, voiced });
+        self.recent.push_back(Frame { rms, hiss, voiced });
         self.follow_floor();
         self.frames += 1;
 
         let least = self.least_speech();
+        let (floor, hiss_floor) = (self.floor.rms(), self.hiss_floor.rms());
         let first = self.frames - self.recent.len();
         let from = self.sound_end.unwrap_or(0).max(first);
         let mut run = 0;
@@ -455,13 +513,19 @@ impl VoiceTracker {
                 };
                 for frame in new..=frame {
                     let at = frame - first;
+                    let heard = self.recent[at];
                     let second = self.recent.iter().take(at + 1);
-                    let loudest = second.map(|frame| frame.rms).fold(0.0, f32::max);
-                    talk.judge(frame, self.recent[at], loudest, least);
+                    let loudest = second.clone().map(|f| f.rms).fold(0.0, f32::max);
+                    let loudest_hiss = second.map(|f| f.hiss).fold(0.0, f32::max);
+                    let over = heard.rms * heard.rms - floor * floor;
+                    let hisses = heard.hiss >= hiss_floor * HISS_OVER
+                        && heard.hiss >= loudest_hiss * CLEARLY
+                        && heard.hiss * heard.hiss >= over * HISS_SHARE;
+                    talk.judge(frame, heard, loudest, least, hisses);
                 }
             }
         }
-        let whisper = (self.floor() * WHISPER_OVER_FLOOR).clamp(LEAST_WHISPER, ALWAYS_SPEECH);
+        let whisper = (self.floor.rms() * WHISPER_OVER_FLOOR).clamp(LEAST_WHISPER, ALWAYS_SPEECH);
         if let Some(talk) = &mut self.talk {
             talk.listen_for_whisper(self.frames - 1, rms, whisper);
         }
@@ -495,10 +559,8 @@ impl VoiceTracker {
 
     fn follow_floor(&mut self) {
         if self.frames.is_multiple_of(FLOOR_BLOCK_FRAMES) {
-            self.floors.push_back(f32::INFINITY);
-            if self.floors.len() > FLOOR_BLOCKS {
-                self.floors.pop_front();
-            }
+            self.floor.next_block();
+            self.hiss_floor.next_block();
         }
         if self.awake > 0 || self.recent.back().is_some_and(|f| f.rms > DIGITAL_SILENCE) {
             self.awake += 1;
@@ -507,15 +569,8 @@ impl VoiceTracker {
             return;
         }
         let newest = self.recent.iter().rev().take(FLOOR_FRAMES);
-        let mean = newest.map(|f| f.rms * f.rms).sum::<f32>() / FLOOR_FRAMES as f32;
-        if let Some(floor) = self.floors.back_mut() {
-            *floor = floor.min(mean.sqrt());
-        }
-    }
-
-    /// The RMS of the quietest moments of the last seconds.
-    fn floor(&self) -> f32 {
-        self.floors.iter().copied().fold(f32::INFINITY, f32::min)
+        self.floor.follow(newest.clone().map(|f| f.rms));
+        self.hiss_floor.follow(newest.map(|f| f.hiss));
     }
 
     /// The RMS from which on a frame stands out.
@@ -525,7 +580,7 @@ impl VoiceTracker {
         } else {
             ALWAYS_SPEECH
         };
-        (self.floor() * OVER_FLOOR).clamp(LEAST_SPEECH, most)
+        (self.floor.rms() * OVER_FLOOR).clamp(LEAST_SPEECH, most)
     }
 }
 
@@ -573,7 +628,7 @@ pub fn holds_voice(samples: &[f32]) -> bool {
     const LOUD_OVER_FLOOR: f32 = 2.5;
     const LOUD_RUN: usize = 4;
 
-    let mut filter = HighPass::new();
+    let mut filter = HighPass::new(HIGH_PASS_HZ);
     let sound: Vec<f32> = samples
         .iter()
         .map(|&s| filter.pass(f64::from(if s.is_finite() { s } else { 0.0 })) as f32)
@@ -671,8 +726,8 @@ struct HighPass {
 }
 
 impl HighPass {
-    fn new() -> Self {
-        let w = std::f64::consts::TAU * HIGH_PASS_HZ / f64::from(SAMPLE_RATE);
+    fn new(hz: f64) -> Self {
+        let w = std::f64::consts::TAU * hz / f64::from(SAMPLE_RATE);
         let alpha = w.sin() * std::f64::consts::FRAC_1_SQRT_2;
         let a0 = 1.0 + alpha;
         Self {
@@ -906,6 +961,49 @@ mod tests {
             .collect();
         let own = (energy(&sound) / sound.len() as f32).sqrt();
         sound.iter().map(|s| s * rms / own).collect()
+    }
+
+    /// The end of "veils" in a quiet room: a vowel that fades away over 600 ms, 260 ms in which
+    /// hardly anything sounds, then `after`. Returns the tracker 300 ms later, and where `after`
+    /// ended.
+    fn after_a_fading_vowel(after: Vec<f32>) -> (VoiceTracker, usize) {
+        let fades = |i: usize| db(-32.0 * i as f32 / (600 * MS) as f32);
+        let vowel = (0..600 * MS).map(|i| {
+            let tone = |hz: f32| (std::f32::consts::TAU * hz * i as f32 / 16_000.0).sin();
+            db(-26.0) * fades(i) * (tone(190.0) + 0.6 * tone(570.0))
+        });
+        let before = [silence(300), talk(880, db(-26.0)), vowel.collect()].concat();
+        let said = [before, silence(260), after].concat();
+        let end = said.len() / MS;
+        let mut voice = VoiceTracker::new();
+        let sound = [said, silence(300)].concat();
+        voice.push(&over(&low_room(end + 300, db(-68.0), 300.0), &sound));
+        (voice, end)
+    }
+
+    #[test]
+    fn a_soft_s_after_a_vowel_that_fades_away_belongs_to_the_word() {
+        // Two differences leave the top of the sound.
+        let mut hiss = room(50, 1.0);
+        for _ in 0..2 {
+            for i in (1..hiss.len()).rev() {
+                hiss[i] -= hiss[i - 1];
+            }
+        }
+        let own = (energy(&hiss) / hiss.len() as f32).sqrt();
+        let hiss = hiss.iter().map(|s| s * db(-46.0) / own).collect();
+        let (voice, end) = after_a_fading_vowel(hiss);
+        let words_end = voice.words_end().unwrap();
+        assert!(near(words_end, end) && words_end >= end * MS, "{words_end}");
+        assert!(voice.since_talk().unwrap() <= 310 * MS, "{voice:?}");
+    }
+
+    #[test]
+    fn a_breath_after_a_vowel_that_fades_away_is_no_word() {
+        let (voice, end) = after_a_fading_vowel(low_room(300, db(-56.0), 1_500.0));
+        assert!(voice.end().unwrap() >= end * MS, "in doubt sound counts");
+        let words_end = voice.words_end().unwrap();
+        assert!(words_end <= (end - 300) * MS, "{}", words_end / MS);
     }
 
     /// `sound` heard as it comes. Whether anybody spoke, and for how much of it, in percent,
