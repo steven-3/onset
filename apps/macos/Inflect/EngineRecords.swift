@@ -23,6 +23,7 @@ extension Settings {
         readScreen = value.readScreen
         appStyles = value.appStyles
         liveWords = value.liveWords
+        ownVoice = value.ownVoice
         updates = value.updates
     }
 
@@ -46,6 +47,7 @@ extension Settings {
         value.readScreen = readScreen
         value.appStyles = appStyles
         value.liveWords = liveWords
+        value.ownVoice = ownVoice
         value.updates = updates
     }
 
@@ -134,13 +136,13 @@ extension HistoryStatus {
 
 extension ModelSpec {
     init(_ value: FfiModelSpec) {
-        self.init(id: ModelId(value.id), kind: value.kind == .speech ? .speech : .llm, name: value.name,
+        self.init(id: ModelId(value.id), kind: ModelKind(value.kind), name: value.name,
                   source: value.source, sha256: value.sha256, sizeBytes: value.sizeBytes, license: value.license,
                   languages: value.languages, description: value.description, recommended: value.recommended,
                   benchmarks: value.benchmarks, capabilities: value.capabilities)
     }
     var record: FfiModelSpec {
-        FfiModelSpec(id: id.value, kind: kind == .speech ? .speech : .llm, name: name, source: source,
+        FfiModelSpec(id: id.value, kind: kind.record, name: name, source: source,
                      sha256: sha256, sizeBytes: sizeBytes, license: license, languages: languages,
                      capabilities: capabilities, description: description, recommended: recommended, benchmarks: benchmarks)
     }

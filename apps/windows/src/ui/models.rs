@@ -74,6 +74,7 @@ fn in_use(model: &Model, kind: ModelKind) -> Option<&ModelId> {
     let chosen = match kind {
         ModelKind::Speech => settings.speech_model.as_ref(),
         ModelKind::Llm => chosen_rewriting_model(settings),
+        ModelKind::Speaker => None,
     };
     let found = match chosen {
         Some(chosen) => here.find(|it| it.id == *chosen),
@@ -126,6 +127,7 @@ fn role_of(model: &Model, at: usize, spec: &ModelSpec, none_here: bool) -> Model
     let own = match spec.kind {
         ModelKind::Speech => ModelRole::Speech,
         ModelKind::Llm => ModelRole::Rewrite,
+        ModelKind::Speaker => return other,
     };
     let state = model.host.models.state(own);
     let other_runs = model.host.models.state(other).is_busy();
@@ -169,7 +171,10 @@ fn installed_row(model: &Model, spec: &ModelSpec) -> Node {
                 id: SPEECH_MODEL_ID,
                 value: SettingValue::ListItem(Some(id.to_owned())),
             }),
-            ModelKind::Llm => Msg::Edit(Edit::UseRewritingModel(spec.id.clone())),
+            // The page has no rows for the speaker model, which nobody chooses.
+            ModelKind::Llm | ModelKind::Speaker => {
+                Msg::Edit(Edit::UseRewritingModel(spec.id.clone()))
+            }
         };
         labelled_button(
             format!("use.{id}"),

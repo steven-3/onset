@@ -108,6 +108,14 @@ fn main() {
             }
         };
 
+        if let Request::OwnVoice { model_path } = req {
+            engine.set_own_voice(model_path.as_deref().map(Path::new));
+            continue;
+        }
+        if let Request::KnownVoice { sound } = req {
+            engine.set_known_voice(sound);
+            continue;
+        }
         let should_exit = matches!(req, Request::Shutdown);
         if matches!(req, Request::StreamBegin { .. }) {
             live_sent = 0;
@@ -125,6 +133,12 @@ fn main() {
         }
         if should_exit {
             break;
+        }
+        if let Some(sound) = engine.learned_voice() {
+            let learned = Response::LearnedVoice { sound };
+            if write_response(&mut writer, &learned, DEFAULT_MAX_FRAME_BYTES).is_err() {
+                break;
+            }
         }
     }
 
@@ -259,5 +273,8 @@ fn handle_request(
         }
         // The reader thread handles it and never passes it on.
         Request::Interrupt => unreachable!("an interruption is read beside the requests"),
+        Request::OwnVoice { .. } | Request::KnownVoice { .. } => {
+            unreachable!("handled before, as they have no answer")
+        }
     }
 }

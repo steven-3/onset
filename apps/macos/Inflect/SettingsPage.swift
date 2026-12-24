@@ -139,6 +139,32 @@ struct LanguageRow: View {
     }
 }
 
+/// Leaves out what others say. The model it needs comes when it is turned on, and shows here how far
+/// it is.
+struct OwnVoiceRow: View {
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        let id = "own_voice"
+        let about = ownVoiceAbout(on: store.settings.ownVoice, model: store.activeModel?.record,
+                                  installed: store.installed.map(\.spec.id.value))
+        let model = store.catalog.first { $0.id.value == about.modelId }
+        let missing = about.available && store.settings.ownVoice && !store.installed.contains { $0.spec.id.value == about.modelId }
+        VStack(alignment: .leading, spacing: 0) {
+            SettingItem(id, help: about.help) {
+                HStack(spacing: Space.small) {
+                    if missing, let model { ModelDownloadButton(model: model) }
+                    Toggle(SettingMeta.label(id), isOn: about.available ? store.binding(\.ownVoice) : .constant(false))
+                        .disabled(!about.available).accessibilityIdentifier(id)
+                }.fixedSize()
+            }
+            if missing, let model, store.progress[model.id] != nil {
+                ModelDownloadStatus(model: model).padding([.horizontal, .bottom], Space.row)
+            }
+        }
+    }
+}
+
 struct SettingsPage: View {
     @Environment(Store.self) private var store
     @State private var license = false
@@ -203,6 +229,8 @@ struct SettingsPage: View {
             SettingToggle("read_screen", store.binding(\.readScreen))
             Rule()
             SettingToggle("live_words", store.binding(\.liveWords))
+            Rule()
+            OwnVoiceRow()
             Rule()
             SettingToggle("learn_from_edits", help: store.settings.history.enabled ? nil : CoreCopy.learnNeedsHistory,
                           store.binding(\.learnFromEdits))

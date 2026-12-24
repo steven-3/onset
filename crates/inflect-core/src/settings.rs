@@ -525,6 +525,9 @@ pub struct Settings {
     /// pause look as if Onset had stopped listening. Off, the bar gets its words at pauses, and
     /// a release in the middle of a sentence never waits for a preview's last few milliseconds.
     pub live_words: bool,
+    /// Dictations leave out what other people in the room and a television say. Off until the user
+    /// turns it on, because it needs a download ([`crate::SPEAKER_MODEL`]).
+    pub own_voice: bool,
     /// Release channel and background update check switch. Defaults to the channel the
     /// installed build came from and `auto_check` on.
     pub updates: UpdateSettings,
@@ -553,6 +556,7 @@ impl Default for Settings {
             read_screen: true,
             app_styles: AppStyles::default(),
             live_words: true,
+            own_voice: false,
             updates: UpdateSettings::default(),
         }
     }

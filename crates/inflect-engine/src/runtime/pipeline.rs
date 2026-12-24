@@ -63,6 +63,7 @@ impl EngineActor {
             }
             self.loaded_model = None;
             self.loaded_capabilities = None;
+            self.own_voice.helper_died();
         }
 
         let installed = match self.models.find_installed(&model_id) {
@@ -91,12 +92,16 @@ impl EngineActor {
         self.kept.set_model(None);
         let stt = self.stt.clone();
         let tx = self.self_tx.clone();
+        let own_voice = self.own_voice.model();
         let _ = thread::Builder::new()
             .name("inflect-model-load".to_owned())
             .spawn(move || {
                 let started = Instant::now();
                 let result = match stt.lock() {
-                    Ok(mut engine) => engine.load(&path).map(|()| engine.capabilities()),
+                    Ok(mut engine) => {
+                        engine.set_own_voice(own_voice.as_deref());
+                        engine.load(&path).map(|()| engine.capabilities())
+                    }
                     Err(_) => Err(InflectError::Stt("stt lock poisoned".to_owned())),
                 };
                 let _ = tx.send(EngineMsg::ModelLoaded {
@@ -224,10 +229,12 @@ impl EngineActor {
         stream_tx: mpsc::Sender<Box<dyn SttStream>>,
     ) -> bool {
         let opts = self.build_stt_options();
+        let own_voice = self.own_voice.model();
         if let Ok(mut stt) = self.stt.try_lock() {
             if !stt.is_loaded() {
                 return false;
             }
+            stt.set_own_voice(own_voice.as_deref());
             if let Ok(stream) = stt.start_stream(&opts) {
                 let _ = stream_tx.send(stream);
                 return true;
@@ -252,6 +259,7 @@ impl EngineActor {
                     if cancel_flag.load(Ordering::SeqCst) || !engine.is_loaded() {
                         return;
                     }
+                    engine.set_own_voice(own_voice.as_deref());
                     if let Ok(stream) = engine.start_stream(&opts) {
                         let _ = stream_tx.send(stream);
                     }

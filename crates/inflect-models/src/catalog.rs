@@ -10,6 +10,8 @@ struct CatalogDocument {
     speech: Vec<ModelSpec>,
     #[serde(default)]
     llm: Vec<ModelSpec>,
+    #[serde(default)]
+    speaker: Vec<ModelSpec>,
 }
 
 pub fn builtin_catalog() -> Result<Vec<ModelSpec>> {
@@ -51,10 +53,11 @@ pub fn parse_catalog_json(raw: &str) -> Result<Vec<ModelSpec>> {
         .map_err(|err| InflectError::Io(format!("invalid model catalog json: {err}")))?;
 
     let mut seen_ids = HashSet::new();
-    let mut specs = Vec::with_capacity(doc.speech.len() + doc.llm.len());
+    let mut specs = Vec::with_capacity(doc.speech.len() + doc.llm.len() + doc.speaker.len());
 
     validate_section(doc.speech, ModelKind::Speech, &mut seen_ids, &mut specs)?;
     validate_section(doc.llm, ModelKind::Llm, &mut seen_ids, &mut specs)?;
+    validate_section(doc.speaker, ModelKind::Speaker, &mut seen_ids, &mut specs)?;
 
     Ok(specs)
 }
@@ -100,7 +103,7 @@ mod tests {
         let catalog = builtin_catalog().expect("load builtin catalog");
         let speech = builtin_catalog_by_kind(ModelKind::Speech).expect("speech catalog");
         assert_eq!(speech.len(), 4);
-        assert_eq!(catalog.len(), 6);
+        assert_eq!(catalog.len(), 7);
 
         let recommended: Vec<&ModelSpec> = speech.iter().filter(|m| m.recommended).collect();
         assert_eq!(recommended.len(), 1);
@@ -244,6 +247,22 @@ mod tests {
                 other => panic!("expected HuggingFace source, got {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn the_speaker_model_the_setting_fetches_is_pinned() {
+        let speakers = builtin_catalog_by_kind(ModelKind::Speaker).expect("speaker catalog");
+        assert_eq!(speakers.len(), 1);
+        let model = &speakers[0];
+        assert_eq!(model.id.as_str(), inflect_core::SPEAKER_MODEL);
+        assert_eq!(model.license, "OpenMDW 1.1");
+        // The help line of the setting names the size.
+        assert_eq!(model.size_bytes.div_ceil(1_000_000), 109);
+        assert!(is_hex(model.sha256.as_deref().unwrap_or(""), 64));
+        let ModelSource::HuggingFace { revision, .. } = &model.source else {
+            panic!("{:?}", model.source);
+        };
+        assert!(is_hex(revision, 40));
     }
 
     #[test]

@@ -115,6 +115,15 @@ windows = { status = "shared", note = "", checked = "The same tests" }
 ios = { status = "partial", note = "Apple's recognizer hears all sound the microphone sends. Speech much quieter than the rest is made louder first (`Leveler.swift`)", checked = "Tests on the Mac: `LevelerTests.swift`, `RealSpeechTests.swift` with computer voices trailing off. No iPhone's microphone" }
 
 [[features]]
+id = "own-voice"
+group = "dictation"
+title = "Other people in the room and a television are not written down"
+settings = ["own_voice"]
+mac = { status = "done", note = ", off by default: the \"Write only my voice\" switch in Settings > General. Turning it on fetches the speaker model (108 MB) with progress, and everybody is written down until it is there. It works with the Cohere models. With Parakeet and Whisper the switch is off and says so. After each start it first has to hear at least two dictations in which nobody else talks, and until then everybody is written down. How the user sounds is only kept in memory. Somebody about as loud as the user or louder, or who speaks at the same time, is still written down. A dictation made again from its recording has everybody in it", checked = "Tests of the rules (`inflect-core/src/own_voice.rs`), of the helper (`inflect-stt/src/native/own_voice.rs`) and of the engine: the download, a helper that dies, turning it off (`engine_runtime.rs`). A test with two macOS voices and both models (`inflect-stt/tests/own_voice.rs`). Recordings of people reading and of real meetings through the real recognizer. The real download and two dictations from recordings through the whole engine with `inflect`. Behavior check, the row rendered in every state. No live microphone" }
+windows = { status = "partial", note = "the same helper and engine. The setting is not offered yet, because it was never tried on Windows", checked = "" }
+ios = { status = "not-started", note = "", checked = "" }
+
+[[features]]
 id = "mic-closes-on-end"
 group = "dictation"
 title = "Microphone closes when the dictation ends"

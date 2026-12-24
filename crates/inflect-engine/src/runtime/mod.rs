@@ -11,6 +11,7 @@ mod management;
 mod memory;
 mod messages;
 mod nearby;
+mod own_voice;
 mod pipeline;
 mod rewrite;
 mod style;
@@ -307,6 +308,7 @@ pub(crate) fn spawn_runtime(
         delivery_warmed: false,
         idle_unload_at: None,
         memory: memory::Memory::watch(adapters.memory.as_ref(), tx.clone()),
+        own_voice: own_voice::OwnVoice::default(),
         writer_loaded: false,
         hotkey_started: false,
         hotkey_generation: 0,
@@ -395,6 +397,7 @@ struct EngineActor {
     delivery_warmed: bool,
     idle_unload_at: Option<Instant>,
     memory: memory::Memory,
+    own_voice: own_voice::OwnVoice,
     /// The language model's helper has loaded its model.
     writer_loaded: bool,
     hotkey_started: bool,
@@ -437,6 +440,7 @@ struct EngineActor {
 impl EngineActor {
     fn run(mut self, rx: mpsc::Receiver<EngineMsg>) {
         self.emit_launch_readiness();
+        self.refresh_own_voice();
         loop {
             let msg = match self.next_deadline() {
                 None => match rx.recv() {
@@ -1190,6 +1194,7 @@ impl EngineActor {
 
     pub(super) fn begin_session_meta(&mut self, session: SessionId, model: ModelId) {
         self.idle_unload_at = None;
+        self.own_voice.dictation_starts();
         let selected = self.resolve_mode(&self.settings.mode);
         let auto = self.settings.picked() == ModePick::Auto;
         // Professional lays a mail out as one, so it asks the app whether it takes a mail.

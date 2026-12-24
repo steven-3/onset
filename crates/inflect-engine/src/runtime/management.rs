@@ -7,7 +7,8 @@ use inflect_audio::{MicAudioSource, WavAudioSource};
 use inflect_core::{
     DownloadPhase, DownloadProgress, HotkeyState, HotkeyTapKind, InflectError, InstalledModel,
     LlmProvider, Mode, ModeId, ModelCapabilities, ModelId, ModelKind, ModelSpec, PolishBackend,
-    ProviderConfig, ProviderId, ProviderKind, Result, SessionState, Settings, VocabEntry, VocabId,
+    ProviderConfig, ProviderId, ProviderKind, Result, SPEAKER_MODEL, SessionState, Settings,
+    VocabEntry, VocabId,
 };
 use inflect_llm::ConnectionVerdict;
 use inflect_models::{
@@ -42,6 +43,7 @@ impl EngineActor {
         let model_changed = settings.speech_model != self.settings.speech_model;
         let history_policy_changed = settings.history != self.settings.history;
         let warm_changed = settings.warm != self.settings.warm;
+        let own_voice_changed = settings.own_voice != self.settings.own_voice;
         let providers_changed = settings.providers != self.settings.providers;
         let next_needs_another_model = warm_changed
             || providers_changed
@@ -113,6 +115,11 @@ impl EngineActor {
             && let Ok(Some(installed)) = self.models.find_installed(selected_id)
         {
             self.schedule_speech_warm_up(&installed);
+        }
+
+        if own_voice_changed || model_changed {
+            self.refresh_own_voice();
+            self.own_voice_wanted();
         }
 
         if history_policy_changed {
@@ -539,6 +546,7 @@ impl EngineActor {
             self.emit_observer(ObserverEvent::Error(err));
         } else if let Ok(installed) = result {
             self.schedule_speech_warm_up(&installed);
+            self.refresh_own_voice();
         }
         self.emit_status_if_changed();
     }
@@ -560,6 +568,12 @@ impl EngineActor {
             self.idle_unload_at = None;
         }
         self.observed_capabilities.remove(id);
+        // The setting goes with the model it needs, and the helper lets go of the file.
+        if id.as_str() == SPEAKER_MODEL && self.settings.own_voice {
+            let mut next = self.settings.clone();
+            next.own_voice = false;
+            self.update_settings(next)?;
+        }
         self.unload_cached_llm("deleted");
         // The selection changes only after a remove that succeeded. A remove that failed says
         // nothing reliable about the store: a models folder on a drive that is offline reads as

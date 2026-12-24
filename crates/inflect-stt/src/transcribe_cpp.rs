@@ -147,6 +147,14 @@ impl SttEngine for TranscribeCppEngine {
         }
     }
 
+    fn set_own_voice(&mut self, model: Option<&Path>) {
+        match &mut self.inner {
+            EngineBackend::Proxy(proxy) => proxy.set_own_voice(model),
+            #[cfg(feature = "native")]
+            EngineBackend::InProcess(native) => native.set_own_voice(model),
+        }
+    }
+
     fn is_loaded(&self) -> bool {
         match &self.inner {
             EngineBackend::Proxy(proxy) => proxy.is_loaded(),

@@ -34,7 +34,7 @@ enum Scenario: String, CaseIterable {
                 client.settings.providers = [ProviderConfig(id: preset.id, name: preset.rawValue,
                     kind: .openAiCompatible(baseUrl: preset.endpoint, model: preset.defaultModel, key: "sample"))]
             }
-            for kind in ModelKind.allCases where !(self == .rulesOnly && kind == .llm) {
+            for kind in ModelKind.choices where !(self == .rulesOnly && kind == .llm) {
                 if let item = client.catalog.first(where: { $0.kind == kind }) {
                     client.install(item)
                     if kind == .speech { client.settings.speechModel = item.id }
@@ -302,6 +302,26 @@ extension SnapshotRenderer {
                     try workspace("general-" + name, .settings, height: Self.wholePage)
                 }
                 store.engine.observer?(.updateStateChanged(.idle))
+                if let client = store.engine as? MockEngineClient,
+                   let model = store.catalog.first(where: { $0.kind == .speaker }),
+                   let other = store.catalog.first(where: { $0.kind == .speech && !$0.capabilities.wordTimings }) {
+                    store.update { $0.ownVoice = true }
+                    for (name, phase) in [("downloading", DownloadPhase.downloading),
+                                          ("failed", .failed(message: "Check your internet connection, then try again."))] {
+                        store.engine.observer?(.downloadProgress(DownloadProgress(modelId: model.id,
+                            downloadedBytes: model.sizeBytes * 38 / 100, totalBytes: model.sizeBytes, phase: phase)))
+                        try workspace("general-own-voice-" + name, .settings, height: Self.wholePage)
+                    }
+                    store.engine.observer?(.downloadProgress(DownloadProgress(modelId: model.id,
+                        downloadedBytes: model.sizeBytes, totalBytes: model.sizeBytes, phase: .completed)))
+                    store.perform { try $0.deleteModel(model.id) }
+                    let speech = store.settings.speechModel
+                    client.install(other)
+                    store.update { $0.speechModel = other.id }
+                    try workspace("general-own-voice-unavailable", .settings, height: Self.wholePage)
+                    store.update { $0.speechModel = speech }
+                    store.perform { try $0.deleteModel(other.id) }
+                }
                 if let client = store.engine as? MockEngineClient {
                     store.section = .history
                     client.entries[0].status = .cancelled

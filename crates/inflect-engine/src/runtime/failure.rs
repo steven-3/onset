@@ -157,6 +157,7 @@ impl EngineActor {
             self.loaded_model = None;
             self.loaded_capabilities = None;
             self.kept.set_model(None);
+            self.own_voice.helper_died();
         }
     }
 }

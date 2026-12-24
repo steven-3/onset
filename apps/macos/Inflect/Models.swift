@@ -217,7 +217,7 @@ struct AddModel: View {
         SheetPage("Add from Hugging Face") {
             Text(store.engine.isDemo ? "Paste the link to a public model. Onset will check the files before you download anything." : "Paste a public Hugging Face link or search for a model by name. Choose a GGUF file to check before downloading.")
                 .muted().fixedSize(horizontal: false, vertical: true)
-            Segments(items: ModelKind.allCases, selection: $kind, label: "Model type")
+            Segments(items: ModelKind.choices, selection: $kind, label: "Model type")
             LineField("Model link", text: $link, example: "https://huggingface.co/…").labeled("Model link")
             if !results.isEmpty {
                 MenuButton("Choose a public repository", value: "Choose a public repository") {
