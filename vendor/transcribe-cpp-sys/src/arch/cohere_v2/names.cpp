@@ -17,6 +17,12 @@ constexpr float kBegin = 4.0f;
 constexpr float kAll   = 6.0f;
 // Pieces the name may stand in for, besides as many as it has itself.
 constexpr size_t kMostPieces = 8;
+// Without them a sentence says the opposite: "no JS file" is not "Node.js file".
+constexpr const char * kNegations[] = {
+    "no",     "not",    "nor",   "never",  "none",  "cannot", "cant",    "dont",    "doesnt",   "didnt", "wont",
+    "isnt",   "arent",  "wasnt", "werent", "havent", "hasnt", "hadnt",   "couldnt", "wouldnt",  "shouldnt",
+    "nein",   "nicht",  "kein",  "keine",  "pas",   "non",    "ni",      "nunca",   "niet",     "geen",
+};
 
 }  // namespace
 
@@ -33,9 +39,10 @@ int NameList::child(int node, int32_t token) const {
 void NameList::move(Cursor & c, int32_t token) const {
     int to = child(c.node, token);
     if (c.node == 0 || to < 0) {
-        to     = child(0, token);
-        c.head = token;
+        to = child(0, token);
+        c.pieces.clear();
     }
+    c.pieces.push_back(token);
     c.node = std::max(to, 0);
 }
 
@@ -63,9 +70,53 @@ size_t NameList::letters(int32_t token) const {
     }));
 }
 
+// The words `pieces` spell, in lower case: "Node.js, don't" is "node", "js", "dont".
+std::vector<std::string> NameList::words(const std::vector<int32_t> & pieces) const {
+    std::vector<std::string> out(1);
+    for (const int32_t token : pieces) {
+        const std::string & piece = text_->token(token);
+        for (size_t i = starts_word(token) ? 3 : 0; i <= piece.size(); ++i) {
+            const auto c      = i < piece.size() ? static_cast<unsigned char>(piece[i]) : 0;
+            const bool begins = i == 3 && starts_word(token);
+            if ((begins || (c != 0 && c < 0x80 && c != '\'' && !std::isalnum(c))) && !out.back().empty()) {
+                out.emplace_back();
+            }
+            if (c >= 0x80 || std::isalnum(c)) {
+                out.back() += static_cast<char>(c < 0x80 ? std::tolower(c) : c);
+            }
+        }
+    }
+    if (out.back().empty()) {
+        out.pop_back();
+    }
+    return out;
+}
+
+// Whether `own`, which the model wrote, was said and is not to become `name`.
+bool NameList::was_said(const std::vector<std::string> & own, const std::vector<std::string> & name) const {
+    const auto has = [](const std::vector<std::string> & words, const char * word) {
+        return std::find(words.begin(), words.end(), word) != words.end();
+    };
+    for (const char * no : kNegations) {
+        if (has(own, no) && !has(name, no)) {
+            return true;
+        }
+    }
+    if (own.size() != name.size()) {
+        return false;
+    }
+    for (size_t i = 0; i < own.size(); ++i) {
+        if (own[i] != name[i] && stay_.find("\n" + own[i] + "\n") != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void NameList::build(const TextProcessor & text, const char * const * names, int n) {
     text_ = &text;
     nodes_.assign(1, Node{});
+    stay_.clear();
     auto add = [&](const std::string & name) {
         const std::vector<int32_t> pieces = text.encode(name);
         if (std::any_of(pieces.begin(), pieces.end(), [&](int32_t piece) { return text.is_special(piece); })) {
@@ -85,6 +136,10 @@ void NameList::build(const TextProcessor & text, const char * const * names, int
     };
     for (int i = 0; i < n; ++i) {
         std::string name = names[i];
+        if (name.compare(0, 1, "\n") == 0) {
+            stay_ = std::move(name);
+            continue;
+        }
         // "C" and "UI" sound like words that are said all the time.
         if (name.size() < 3) {
             continue;
@@ -103,11 +158,8 @@ void NameList::build(const TextProcessor & text, const char * const * names, int
 // The name is not taken. What the model wanted goes where it was begun.
 NameList::Choice NameList::leave(Cursor & c) const {
     const Choice back{ c.instead, true, c.at };
-    Cursor       after;
-    after.node = c.node_at;
-    after.head = c.head;
-    move(after, c.instead);
-    c = after;
+    // No listed name goes on or begins with that, or the list would not have changed it.
+    c = Cursor{};
     return back;
 }
 
@@ -117,19 +169,25 @@ NameList::Choice NameList::check(Cursor & c, const float * logits, int32_t best)
         for (const int32_t piece : c.name) {
             of_name += letters(piece);
         }
-        if (c.letters > 2 * of_name + 3) {
+        size_t of_own = 0;
+        for (const int32_t piece : c.own) {
+            of_own += letters(piece);
+        }
+        // What had come out of the name before belongs to the words on both sides.
+        std::vector<int32_t> own(c.pieces.begin(), c.pieces.end() - static_cast<std::ptrdiff_t>(c.name.size()));
+        own.insert(own.end(), c.own.begin(), c.own.end());
+        if (of_own > 2 * of_name + 3 || was_said(words(own), words(c.pieces))) {
             return leave(c);
         }
         c.doing = Cursor::Doing::Taking;
         c.done  = 1;
         return Choice{ c.name[0], true, c.at };
     }
-    const bool better_place = starts_word(best) && logits[c.head] > logits[best] - kBegin;
-    if (better_place || text_->is_special(best) || c.done > c.name.size() + kMostPieces) {
+    const bool better_place = starts_word(best) && logits[c.pieces[0]] > logits[best] - kBegin;
+    if (better_place || text_->is_special(best) || c.own.size() > c.name.size() + kMostPieces) {
         return leave(c);
     }
-    c.done += 1;
-    c.letters += letters(best);
+    c.own.push_back(best);
     return Choice{ best, false, 0 };
 }
 
@@ -167,8 +225,7 @@ NameList::Choice NameList::choose(Cursor & c, const float * logits, int32_t best
     if (trying && whole && ends_word(best) && best != c.instead) {
         c.doing   = Cursor::Doing::Checking;
         c.follows = best;
-        c.done    = 1;
-        c.letters = letters(c.instead);
+        c.own.assign(1, c.instead);
         return Choice{ c.instead, true, c.at };
     }
     if (trying && child(c.node, token) < 0) {
@@ -177,7 +234,6 @@ NameList::Choice NameList::choose(Cursor & c, const float * logits, int32_t best
     if (!trying && token != best) {
         c.doing   = Cursor::Doing::Trying;
         c.at      = length;
-        c.node_at = c.node;
         c.instead = best;
         c.cost    = 0.0f;
         c.name.clear();

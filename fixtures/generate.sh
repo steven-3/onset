@@ -40,3 +40,4 @@ generate_fixture "fast-320" 320
 generate_fixture "filler-heavy" 200
 generate_fixture "vocab-notesector" 270
 generate_fixture "names" 200
+generate_fixture "names-heard-right" 180

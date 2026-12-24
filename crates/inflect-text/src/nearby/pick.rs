@@ -240,9 +240,9 @@ fn is_hash(word: &str) -> bool {
 fn words(line: &str) -> Vec<Word<'_>> {
     let mut out: Vec<Word> = Vec::new();
     let mut breaks = true;
-    // Columns are apart: "Assistant    Opus 5.6".
+    // Columns are apart: "Assistant    Opus 5.6". So is what a tab or a null character parts.
     for (at, chunk) in line
-        .split(['\t', '|'])
+        .split(|c: char| c == '|' || c.is_control())
         .flat_map(|column| column.split("   "))
         .flat_map(|column| column.split_whitespace().enumerate())
     {

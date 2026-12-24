@@ -83,6 +83,9 @@ pub(super) fn put_right(
                 if two && way.words.len() == 1 && !run.iter().all(Token::is_a_name) {
                     continue;
                 }
+                if drops_a_no(way, run) {
+                    continue;
+                }
                 if reads(run, likely.text()) {
                     if !is_written(text, run, likely.text()) && restyles(likely, way, run) {
                         best.push(Swap {
@@ -228,6 +231,14 @@ fn farthest(weight: f32) -> f32 {
         w if w >= 4.0 => 0.3,
         _ => 0.25,
     }
+}
+
+/// With "node.js" on the screen "there is no JS file" would say the opposite.
+fn drops_a_no(way: &Way, run: &[Token]) -> bool {
+    run.iter().any(|token| {
+        let word = token.word.to_lowercase();
+        matches!(&*word, "no" | "not" | "nor" | "never" | "none") && !way.words.contains(&word)
+    })
 }
 
 /// Whether `run` is what the recognizer made of `likely`.
@@ -779,6 +790,21 @@ mod tests {
             let said = format!("I asked {}{rest} about the server.", first.to_uppercase());
             assert_eq!(near.put_right(&said, |_| false), None);
         }
+    }
+
+    #[test]
+    fn a_no_is_not_the_start_of_a_name() {
+        let near = with("Upgrade node.js and node.js types, then ask Novak");
+        stays(
+            &near,
+            &[
+                "There is no JS file in the folder.",
+                "We want no JS on this page.",
+                "There is no vac in the closet.",
+            ],
+        );
+        let said = "We run it in node JS here.";
+        assert!(near.put_right(said, |_| false).is_some());
     }
 
     #[test]

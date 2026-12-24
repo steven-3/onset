@@ -10,7 +10,7 @@ About 7,600 of the words above, the ones with a score of 95 or more: what people
 
 # `peoples_names.txt`
 
-About 4,900 first names and surnames from many countries in lower case, sorted, that are neither in `known_names.txt` nor ordinary words, written down for Onset. Only `src/nearby/place.rs` asks for them: with "Jonas" in the window in front, "Jonah" is somebody else, and nobody called "Quinn" is written as "Qwen". They are apart from the names above because learning a name and the vocabulary ask those.
+About 4,900 first names and surnames from many countries in lower case, sorted, that are neither in `known_names.txt` nor ordinary words, written down for Onset. `src/nearby/place.rs` asks for them: with "Jonas" in the window in front, "Jonah" is somebody else, and nobody called "Quinn" is written as "Qwen". So does `inflect-stt`, with `known_names.txt`: a recognizer that wrote one of them heard it, and does not take a name it listens for instead. They are apart from the names above because learning a name and the vocabulary ask those.
 
 # `known_names.txt`
 

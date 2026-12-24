@@ -1,5 +1,5 @@
---- a/src/CMakeLists.txt	2026-12-24 05:47:02
-+++ b/src/CMakeLists.txt	2026-12-24 06:03:11
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
 @@ -54,6 +54,7 @@
      arch/cohere/encoder.cpp
      arch/cohere/decoder.cpp
@@ -8,8 +8,8 @@
      arch/cohere_v2/capabilities.cpp
      arch/cohere_v2/weights.cpp
      arch/cohere_v2/encoder.cpp
---- a/src/arch/cohere_v2/capabilities.cpp	2026-12-24 05:47:02
-+++ b/src/arch/cohere_v2/capabilities.cpp	2026-12-24 06:03:11
+--- a/src/arch/cohere_v2/capabilities.cpp
++++ b/src/arch/cohere_v2/capabilities.cpp
 @@ -21,6 +21,7 @@
      transcribe::set_feature(&model, TRANSCRIBE_FEATURE_CANCELLATION, true);
      transcribe::set_feature(&model, TRANSCRIBE_FEATURE_LONG_FORM, true);
@@ -116,7 +116,7 @@
          const int64_t dt   = ggml_time_us() - t_dec0;
 --- a/src/arch/cohere_v2/names.cpp
 +++ b/src/arch/cohere_v2/names.cpp
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,249 @@
 +// arch/cohere_v2/names.cpp - see names.h.
 +
 +#include "names.h"
@@ -136,6 +136,12 @@
 +constexpr float kAll   = 6.0f;
 +// Pieces the name may stand in for, besides as many as it has itself.
 +constexpr size_t kMostPieces = 8;
++// Without them a sentence says the opposite: "no JS file" is not "Node.js file".
++constexpr const char * kNegations[] = {
++    "no",     "not",    "nor",   "never",  "none",  "cannot", "cant",    "dont",    "doesnt",   "didnt", "wont",
++    "isnt",   "arent",  "wasnt", "werent", "havent", "hasnt", "hadnt",   "couldnt", "wouldnt",  "shouldnt",
++    "nein",   "nicht",  "kein",  "keine",  "pas",   "non",    "ni",      "nunca",   "niet",     "geen",
++};
 +
 +}  // namespace
 +
@@ -152,9 +158,10 @@
 +void NameList::move(Cursor & c, int32_t token) const {
 +    int to = child(c.node, token);
 +    if (c.node == 0 || to < 0) {
-+        to     = child(0, token);
-+        c.head = token;
++        to = child(0, token);
++        c.pieces.clear();
 +    }
++    c.pieces.push_back(token);
 +    c.node = std::max(to, 0);
 +}
 +
@@ -182,9 +189,53 @@
 +    }));
 +}
 +
++// The words `pieces` spell, in lower case: "Node.js, don't" is "node", "js", "dont".
++std::vector<std::string> NameList::words(const std::vector<int32_t> & pieces) const {
++    std::vector<std::string> out(1);
++    for (const int32_t token : pieces) {
++        const std::string & piece = text_->token(token);
++        for (size_t i = starts_word(token) ? 3 : 0; i <= piece.size(); ++i) {
++            const auto c      = i < piece.size() ? static_cast<unsigned char>(piece[i]) : 0;
++            const bool begins = i == 3 && starts_word(token);
++            if ((begins || (c != 0 && c < 0x80 && c != '\'' && !std::isalnum(c))) && !out.back().empty()) {
++                out.emplace_back();
++            }
++            if (c >= 0x80 || std::isalnum(c)) {
++                out.back() += static_cast<char>(c < 0x80 ? std::tolower(c) : c);
++            }
++        }
++    }
++    if (out.back().empty()) {
++        out.pop_back();
++    }
++    return out;
++}
++
++// Whether `own`, which the model wrote, was said and is not to become `name`.
++bool NameList::was_said(const std::vector<std::string> & own, const std::vector<std::string> & name) const {
++    const auto has = [](const std::vector<std::string> & words, const char * word) {
++        return std::find(words.begin(), words.end(), word) != words.end();
++    };
++    for (const char * no : kNegations) {
++        if (has(own, no) && !has(name, no)) {
++            return true;
++        }
++    }
++    if (own.size() != name.size()) {
++        return false;
++    }
++    for (size_t i = 0; i < own.size(); ++i) {
++        if (own[i] != name[i] && stay_.find("\n" + own[i] + "\n") != std::string::npos) {
++            return true;
++        }
++    }
++    return false;
++}
++
 +void NameList::build(const TextProcessor & text, const char * const * names, int n) {
 +    text_ = &text;
 +    nodes_.assign(1, Node{});
++    stay_.clear();
 +    auto add = [&](const std::string & name) {
 +        const std::vector<int32_t> pieces = text.encode(name);
 +        if (std::any_of(pieces.begin(), pieces.end(), [&](int32_t piece) { return text.is_special(piece); })) {
@@ -204,6 +255,10 @@
 +    };
 +    for (int i = 0; i < n; ++i) {
 +        std::string name = names[i];
++        if (name.compare(0, 1, "\n") == 0) {
++            stay_ = std::move(name);
++            continue;
++        }
 +        // "C" and "UI" sound like words that are said all the time.
 +        if (name.size() < 3) {
 +            continue;
@@ -222,11 +277,8 @@
 +// The name is not taken. What the model wanted goes where it was begun.
 +NameList::Choice NameList::leave(Cursor & c) const {
 +    const Choice back{ c.instead, true, c.at };
-+    Cursor       after;
-+    after.node = c.node_at;
-+    after.head = c.head;
-+    move(after, c.instead);
-+    c = after;
++    // No listed name goes on or begins with that, or the list would not have changed it.
++    c = Cursor{};
 +    return back;
 +}
 +
@@ -236,19 +288,25 @@
 +        for (const int32_t piece : c.name) {
 +            of_name += letters(piece);
 +        }
-+        if (c.letters > 2 * of_name + 3) {
++        size_t of_own = 0;
++        for (const int32_t piece : c.own) {
++            of_own += letters(piece);
++        }
++        // What had come out of the name before belongs to the words on both sides.
++        std::vector<int32_t> own(c.pieces.begin(), c.pieces.end() - static_cast<std::ptrdiff_t>(c.name.size()));
++        own.insert(own.end(), c.own.begin(), c.own.end());
++        if (of_own > 2 * of_name + 3 || was_said(words(own), words(c.pieces))) {
 +            return leave(c);
 +        }
 +        c.doing = Cursor::Doing::Taking;
 +        c.done  = 1;
 +        return Choice{ c.name[0], true, c.at };
 +    }
-+    const bool better_place = starts_word(best) && logits[c.head] > logits[best] - kBegin;
-+    if (better_place || text_->is_special(best) || c.done > c.name.size() + kMostPieces) {
++    const bool better_place = starts_word(best) && logits[c.pieces[0]] > logits[best] - kBegin;
++    if (better_place || text_->is_special(best) || c.own.size() > c.name.size() + kMostPieces) {
 +        return leave(c);
 +    }
-+    c.done += 1;
-+    c.letters += letters(best);
++    c.own.push_back(best);
 +    return Choice{ best, false, 0 };
 +}
 +
@@ -286,8 +344,7 @@
 +    if (trying && whole && ends_word(best) && best != c.instead) {
 +        c.doing   = Cursor::Doing::Checking;
 +        c.follows = best;
-+        c.done    = 1;
-+        c.letters = letters(c.instead);
++        c.own.assign(1, c.instead);
 +        return Choice{ c.instead, true, c.at };
 +    }
 +    if (trying && child(c.node, token) < 0) {
@@ -296,7 +353,6 @@
 +    if (!trying && token != best) {
 +        c.doing   = Cursor::Doing::Trying;
 +        c.at      = length;
-+        c.node_at = c.node;
 +        c.instead = best;
 +        c.cost    = 0.0f;
 +        c.name.clear();
@@ -312,7 +368,7 @@
 +}  // namespace transcribe::cohere_v2
 --- a/src/arch/cohere_v2/names.h
 +++ b/src/arch/cohere_v2/names.h
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,84 @@
 +// arch/cohere_v2/names.h - names the caller expects, for greedy decoding.
 +//
 +// Where the model wavers between a word of its own and one of a listed name,
@@ -322,6 +378,8 @@
 +// only when it is about as long and nothing in it is a better place for the
 +// name. So a list puts in whole listed names and nothing else, and leaves no
 +// word out: "Thank you, Madam President" does not become "Madam President".
++// It does not become another word when it is one the caller says the model hears right, and a
++// "no" in it stays ("no JS file" is not "Node.js file").
 +// With no list decoding is bit-exact.
 +
 +#pragma once
@@ -337,6 +395,8 @@
 +
 +class NameList {
 +  public:
++    // An entry that begins with a line break is no name. It holds words in lower case, each between
++    // two line breaks, that the model hears right: such a word does not become another one.
 +    void build(const TextProcessor & text, const char * const * names, int n);
 +
 +    bool empty() const { return nodes_.size() <= 1; }
@@ -351,16 +411,15 @@
 +        };
 +        Doing                doing = Doing::Listening;
 +        int                  node  = 0;  // how far a name has come out; 0 is none
-+        int32_t              head  = 0;  // the first piece of that name
++        std::vector<int32_t> pieces;     // of that name, as far as it has come out
 +        // Where the list changed the first piece, and what the model wanted there.
 +        size_t               at      = 0;
-+        int                  node_at = 0;
 +        int32_t              instead = 0;
 +        float                cost    = 0.0f;  // how much less likely than the model's own pieces
 +        std::vector<int32_t> name;            // its pieces from `at` on
 +        int32_t              follows = 0;     // the piece after it
-+        size_t               done    = 0;     // pieces written of what is checked or taken
-+        size_t               letters = 0;     // in what is checked
++        std::vector<int32_t> own;             // what the model writes there instead
++        size_t               done    = 0;     // pieces written of a name that is taken
 +    };
 +
 +    struct Choice {
@@ -383,11 +442,14 @@
 +    bool   starts_word(int32_t token) const;
 +    bool   ends_word(int32_t token) const;
 +    size_t letters(int32_t token) const;
++    std::vector<std::string> words(const std::vector<int32_t> & pieces) const;
++    bool   was_said(const std::vector<std::string> & own, const std::vector<std::string> & name) const;
 +    Choice leave(Cursor & c) const;
 +    Choice check(Cursor & c, const float * logits, int32_t best) const;
 +
 +    const TextProcessor * text_ = nullptr;
 +    std::vector<Node>     nodes_;
++    std::string           stay_;
 +};
 +
 +}  // namespace transcribe::cohere_v2

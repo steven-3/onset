@@ -30,12 +30,14 @@ const ROOM_FOR_THE_WINDOW: usize = 20;
 /// What a recognizer that hears names better when it knows them listens for: of the words the user
 /// `taught` Onset, in their order, those that are names, then the names the window shows. A name
 /// that is an ordinary word too ("Linear", "Corrections") is not among them: the recognizer knows
-/// the word, and would write it for others that sound like it.
+/// the word, and would write it for others that sound like it. Nor is one that nobody can say, with
+/// a control character in it.
 pub fn names_to_hear(taught: &[String], nearby: Option<&Nearby>) -> Vec<String> {
     let numbered = |name: &str| name.contains(|c: char| c.is_ascii_digit());
     let shown: Vec<String> = nearby.into_iter().flat_map(Nearby::names).collect();
     taught
         .iter()
+        .filter(|name| !name.contains(char::is_control))
         .filter(|name| numbered(name) || !is_ordinary_phrase(name))
         .take(MAX_NAMES - shown.len().min(ROOM_FOR_THE_WINDOW))
         .cloned()
@@ -353,6 +355,25 @@ mod tests {
         let heard = names_to_hear(&many, Some(&nearby));
         assert_eq!(heard.len(), MAX_NAMES);
         assert_eq!(heard[MAX_NAMES - 4..], names_to_hear(&[], Some(&nearby)));
+    }
+
+    #[test]
+    fn a_name_beside_a_null_character_is_heard_without_it() {
+        let screen = ScreenText {
+            before_cursor: "Quarterly plan for Siobhan\0".to_owned(),
+            pieces: vec!["\0Kaitlyn\u{1b}Meyers and Lor\0can".to_owned()],
+            window_title: Some("Bramblewick\0".to_owned()),
+            ..ScreenText::default()
+        };
+        let nearby = Nearby::new(Some(&screen), &[]);
+        let taught = ["Zustand\0", "Turso"].map(str::to_owned);
+        let heard = names_to_hear(&taught, Some(&nearby));
+        for name in ["Turso", "Siobhan", "Kaitlyn", "Meyers", "Bramblewick"] {
+            assert!(heard.iter().any(|h| h == name), "{name} in {heard:?}");
+        }
+        assert!(!heard.iter().any(|h| h.contains(char::is_control)));
+        let text = nearby.put_right("Ask shivon about it.", |_| false);
+        assert_eq!(text.as_deref(), Some("Ask Siobhan about it."));
     }
 
     #[test]

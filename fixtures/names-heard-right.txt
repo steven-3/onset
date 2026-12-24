@@ -1,0 +1,1 @@
+I spoke with Aaron about it yesterday. We want no JS on this page. Marlon wrote the second part of the plan.
