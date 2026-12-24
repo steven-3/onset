@@ -674,13 +674,20 @@ impl Line<'_> {
         if !self.sign_near(i, "./_") {
             return None;
         }
-        // "To do dot md".
+        // "Open to do dot md", but "I have to do dot ts first".
         if self.is(i, "to")
+            && self.before(i).is_none_or(|w| {
+                w.is_any(&[
+                    "a", "and", "at", "check", "edit", "from", "in", "inside", "into", "my", "of",
+                    "open", "our", "read", "see", "the", "their", "this", "to", "update", "your",
+                ])
+            })
             && self.is(i + 1, "do")
             && (i..i + 3).all(|k| self.joined(k))
             && self.sign(i + 2) == Some('.')
             && let Some((ending, end)) = self.ending(i + 3)
             && ENDINGS.contains(&ending.as_str())
+            && !self.goes_on_about_endings(end)
         {
             return Some((format!("todo.{ending}"), end));
         }
@@ -701,6 +708,21 @@ impl Line<'_> {
             .find_map(|c| self.judged(i, c))
     }
 
+    /// "Dot pdf files", "dot png and dot jpg": the ending before `end` is one kind of file.
+    fn goes_on_about_endings(&self, end: usize) -> bool {
+        self.after(end).is_some_and(|w| {
+            w.is_any(&[
+                "and",
+                "ending",
+                "extension",
+                "file",
+                "files",
+                "format",
+                "or",
+            ])
+        })
+    }
+
     /// Word `i` is the last one of a file's name, though it may also say what comes: "in order
     /// list dot tsx" and "the page dot tsx", but "the page takes dot pdf files".
     fn names_a_file(&self, i: usize) -> bool {
@@ -708,33 +730,29 @@ impl Line<'_> {
             && self.joined(i)
             && self.joined(i + 1)
             && self.ending(i + 2).is_some_and(|(ending, end)| {
-                ENDINGS.contains(&ending.as_str())
-                    && self.after(end).is_none_or(|w| {
-                        !w.is_any(&[
-                            "and",
-                            "ending",
-                            "extension",
-                            "file",
-                            "files",
-                            "format",
-                            "or",
-                        ])
-                    })
+                ENDINGS.contains(&ending.as_str()) && !self.goes_on_about_endings(end)
             });
         let noun = self.is_any(
             i,
             &[
-                "call", "download", "endpoint", "export", "file", "find", "folder", "import",
-                "list", "page", "path", "post", "print", "route", "type", "upload", "url",
+                "endpoint", "file", "folder", "list", "page", "path", "route",
+            ],
+        );
+        // "People upload dot png": only after "the" and the like is it surely no verb.
+        let or_verb = self.is_any(
+            i,
+            &[
+                "call", "download", "export", "find", "import", "post", "print", "type", "upload",
+                "url",
             ],
         );
         of_a_file
-            && noun
+            && (noun || or_verb)
             && self.before(i).is_some_and(|w| {
                 w.is_any(&[
                     "at", "from", "his", "in", "inside", "into", "my", "of", "our", "the", "their",
                     "this", "your",
-                ]) || !w.is_any(JOINING) && !w.is_any(LEADING)
+                ]) || noun && !w.is_any(JOINING) && !w.is_any(LEADING)
             })
     }
 
