@@ -838,8 +838,6 @@ struct FakeFrontApp {
     /// What the window in front shows, and how often it was read.
     screen: Arc<Mutex<Option<ScreenText>>>,
     screen_reads: Arc<AtomicUsize>,
-    /// Times it was told that Onset quits.
-    stops: Arc<AtomicUsize>,
 }
 
 /// The text field a dictation goes into, when it can be read at all.
@@ -971,7 +969,6 @@ impl FakeFrontApp {
             field: Arc::default(),
             screen: Arc::default(),
             screen_reads: Arc::default(),
-            stops: Arc::default(),
         }
     }
 
@@ -1111,10 +1108,6 @@ impl FrontApp for FakeFrontApp {
             screen.app_name = front.as_ref().map(|app| app.app_name.clone())?;
         }
         Some(screen)
-    }
-
-    fn stop_reading_windows(&self) {
-        self.stops.fetch_add(1, Ordering::SeqCst);
     }
 
     fn pasted_field(&self, _app: &AppContext) -> Option<Box<dyn PastedField>> {
@@ -4114,15 +4107,6 @@ fn a_dictation_inside_a_sentence_goes_on_with_it() {
         .unwrap()
         .app_name = "Letters".to_owned();
     assert_eq!(dictate(3), " The lamp is on.");
-}
-
-/// A browser asked for the text of its page is not left with that request.
-#[test]
-fn quitting_ends_the_reading_of_windows() {
-    let rig = Rig::new("screen-quits", "the lamp is on.");
-    let stops = rig.front_app.stops.clone();
-    rig.engine.shutdown().unwrap();
-    assert!(stops.load(Ordering::SeqCst) > 0);
 }
 
 /// "Thanks" can be all breath. A loud sound without a voice goes to the recognizer once the key is

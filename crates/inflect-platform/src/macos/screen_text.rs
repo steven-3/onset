@@ -10,7 +10,8 @@
 //! private browser window. A browser that does not say which of its windows are private is not
 //! read at all. A password field anywhere else in the window is left out.
 
-use crate::macos::{ax, browser_tree, front_app};
+use crate::macos::browser::Browser;
+use crate::macos::{ax, front_app};
 use inflect_core::ScreenText;
 use objc2_application_services::{
     AXCopyMultipleAttributeOptions, AXError, AXUIElement, AXValue, AXValueType,
@@ -85,10 +86,10 @@ pub fn read(budget: Duration) -> Option<ScreenText> {
         .or_else(|| ax::copy_element_attribute(&app, "AXFocusedWindow"))?;
     ax::set_messaging_timeout(&window, QUESTION_SECS);
     let title = ax::copy_string_attribute(&window, "AXTitle").filter(|t| !t.is_empty());
-    match browser_tree::Browser::of_app(bundle, info.is_electron) {
-        Some(browser) if !browser.is_public(title.as_deref()) => return None,
-        Some(browser) => browser.ask_for_tree(&app, info.pid),
-        None => {}
+    if Browser::of_app(bundle, info.is_electron)
+        .is_some_and(|browser| !browser.is_public(title.as_deref()))
+    {
+        return None;
     }
     let mut text = read_window(&window, focused.as_deref(), deadline);
     // The user can have gone to a password field or to another app meanwhile.

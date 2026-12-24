@@ -508,7 +508,6 @@ impl EngineActor {
         }
         self.hotkey.set_tap_hooks(HotkeyTapHooks::default());
         self.learning.stop();
-        self.front_app.stop_reading_windows();
         self.cancel_active_session_internal();
         self.pending_transcribe = None;
         self.cancel_rewriting();
