@@ -171,6 +171,12 @@ pub(super) fn is_item(line: &str) -> bool {
 }
 
 /// A line without its "- " or "2. ".
+/// "A. We wait for legal", as a list by letters is written.
+pub(super) fn is_lettered(line: &str) -> bool {
+    let mut marks = line.chars();
+    marks.next().is_some_and(|c| c.is_ascii_uppercase()) && marks.as_str().starts_with(". ")
+}
+
 pub(super) fn item_text(line: &str) -> &str {
     let line = line.trim();
     if let Some(rest) = ["- ", "* ", "• "]
@@ -178,6 +184,9 @@ pub(super) fn item_text(line: &str) -> &str {
         .find_map(|mark| line.strip_prefix(mark))
     {
         return rest.trim();
+    }
+    if is_lettered(line) {
+        return line[3..].trim();
     }
     let digits = line.bytes().take_while(u8::is_ascii_digit).count();
     match line[digits..].strip_prefix(['.', ')']) {

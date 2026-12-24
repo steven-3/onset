@@ -110,6 +110,15 @@ pub(crate) fn clash(word: &str, next: &str, after: &str) -> bool {
     if matches!(word, "when" | "if" | "because" | "while" | "until") {
         return next == "with";
     }
+    // "Which is, I mean, that's just odd".
+    if matches!(word, "is" | "was" | "are" | "were")
+        && matches!(
+            next,
+            "that's" | "it's" | "they're" | "he's" | "she's" | "we're" | "i'm" | "there's"
+        )
+    {
+        return true;
+    }
     let is_be = is_subject_contraction(word) && (word.ends_with("'s") || word.ends_with("'m"))
         || word.ends_with("'re")
         || matches!(word, "that's" | "there's");

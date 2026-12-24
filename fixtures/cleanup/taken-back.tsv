@@ -855,3 +855,7 @@ z014	strict	keep	one-word	The card should have rounded corners, no, square.	=
 z015	strict	keep	one-word	They bought a wooden table, no, round.	=
 z016	strict	fix	one-word	They bought a red car, no, truck.	They bought a red truck.
 z017	strict	keep	one-word	Show small icons, no, text.	=
+z018	strict	keep	one-word	The page is, no, that's the problem.	=
+z019	strict	keep	one-word	The error is, sorry, that's the old one.	=
+z020	strict	fix	one-word	The meeting is on Monday, no, it's Tuesday.	The meeting is on Tuesday.
+z021	strict	fix	one-word	Maybe try something more like a poster. Actually no, not like a poster, more like a postcard with a line on it.	Maybe try something more like a postcard with a line on it.

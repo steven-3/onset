@@ -394,9 +394,11 @@ pub(super) fn is_figure(
 ) -> bool {
     let next = words.get(i + 1).filter(|_| words[i].trail.is_empty());
     if next.is_some_and(|n| {
+        // "Two or three ways" counts them.
         IDIOMS
             .iter()
             .any(|(number, noun)| words[i].is(number) && n.is(noun))
+            && range_around(words, i).is_none()
             || n.is_any(SHARES)
     }) || i > 0 && words[i - 1].is_any(&["square", "cloud", "number", "high"])
         // "One or two" is a few.

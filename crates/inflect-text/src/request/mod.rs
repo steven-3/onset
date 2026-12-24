@@ -1,17 +1,20 @@
-//! A dictation as a prompt for an AI assistant: one plain line that says what to do, then the
-//! details, each a line of its own. The rules write one by themselves (`lines.rs`). A language
+//! A dictation as a prompt for an AI assistant. A short request is one paragraph, a few things to do
+//! are one plain line and a list, and what tells more is paragraphs, one for each point
+//! (`points.rs`). The rules write it by themselves (`lines.rs`). A language
 //! model says the lines the way people type (`ask.rs`), and each line it writes is used only
 //! when it says what was said, no more and no less (`check.rs`).
 
 mod ask;
 mod check;
 mod lines;
+mod points;
 mod words;
 
 use crate::accept::{RejectReason, capitalized};
 use crate::smart::Formatting;
 use check::{Checked, Out};
 use lines::{Line, ended, lines};
+use points::Shape;
 use std::ops::Range;
 use words::{is_a_finite_verb, is_empty_word, is_order, wishes, words_of};
 
@@ -107,8 +110,78 @@ impl PromptDraft {
         if self.is_one_line() {
             return self.one_line();
         }
-        let items = self.rule_items(0..self.lines.len());
-        self.assemble(None, items)
+        let points = points::points(&self.lines);
+        match points::shape(&self.lines, &points) {
+            Shape::Paragraph => self.told(vec![points.concat()]),
+            Shape::Paragraphs => self.told(points::paragraphs(&self.lines, points)),
+            Shape::List => {
+                let items = points
+                    .into_iter()
+                    .map(|point| Out {
+                        text: self.said_together(&point),
+                        step: self.lines[point[0]].step,
+                        from: point,
+                        by_model: false,
+                    })
+                    .collect();
+                self.assemble(None, items)
+            }
+        }
+    }
+
+    /// The lines of a point as the speaker said them.
+    fn said_together(&self, point: &[usize]) -> String {
+        let mut out = self.lines[point[0]].text.clone();
+        for &at in &point[1..] {
+            let line = &self.lines[at];
+            // "The search: it's better, but not great."
+            if self.lines[point[0]].topic && at == point[1] {
+                let name = out.trim_end_matches(['.', ':']);
+                out = format!("{name}: {}", lines::decapitalized(&line.text));
+                continue;
+            }
+            out = format!("{out} {}", line.joined);
+        }
+        out
+    }
+
+    /// The prompt as paragraphs, without a line said twice.
+    fn told(&self, points: Vec<Vec<usize>>) -> String {
+        let all = self.rule_items(0..self.lines.len());
+        let (_, once) = without_doubles(String::new(), all, false);
+        let mut kept: Vec<usize> = once.iter().flat_map(|item| item.from.clone()).collect();
+        kept.extend((0..self.lines.len()).filter(|&at| self.lines[at].topic));
+        points
+            .into_iter()
+            .map(|point| {
+                point
+                    .into_iter()
+                    .filter(|at| kept.contains(at))
+                    .collect::<Vec<_>>()
+            })
+            .filter(|point| !point.is_empty())
+            .fold(String::new(), |out, point| self.with_paragraph(out, &point))
+    }
+
+    /// Steps stand under the line that leads to them.
+    fn with_paragraph(&self, mut out: String, point: &[usize]) -> String {
+        let text = self.said_together(point);
+        if !self.lines[point[0]].step {
+            let gap = if out.is_empty() { "" } else { "\n\n" };
+            return format!("{out}{gap}{text}");
+        }
+        let first = point[0] == 0 || !self.lines[point[0] - 1].step;
+        let number = 1 + self.lines[..point[0]]
+            .iter()
+            .rev()
+            .take_while(|line| line.step)
+            .count();
+        if first && out.ends_with('.') {
+            out.pop();
+            out.push(':');
+        }
+        let gap = if out.is_empty() { "" } else { "\n" };
+        format!("{out}{gap}{number}. {text}")
     }
 
     /// What to ask a model, each text to be sent beside `prompt_instructions`, the most useful
@@ -238,8 +311,18 @@ impl PromptDraft {
         items: Vec<Out>,
         checked: &Checked<'_>,
     ) -> PromptRewrite {
-        if lead.is_none() && items.iter().all(|item| !item.by_model) {
-            return self.by_rules(checked.refused);
+        // With every line as the speaker said it, the rules know best what belongs together.
+        let as_said = items.len() == self.lines.len()
+            && items
+                .iter()
+                .zip(&self.lines)
+                .all(|(item, line)| item.text == line.text);
+        let used = items.iter().any(|item| item.by_model);
+        if lead.is_none() && (!used || as_said) {
+            return PromptRewrite {
+                used,
+                ..self.by_rules(checked.refused)
+            };
         }
         PromptRewrite {
             text: self.assemble(lead, items),
@@ -484,6 +567,8 @@ fn takes_back(text: &str) -> bool {
             .is_some_and(|word| text[word.end..].starts_with(','))
     };
     match (word(0), word(1)) {
+        // "Wait, one more thing."
+        ("wait", "one" | "another") => false,
         ("no" | "wait" | "sorry", _) => comma(0) || matches!(word(1), "wait" | "sorry" | "no"),
         ("or", "no" | "not" | "rather" | "actually") => true,
         ("actually", "no" | "wait") => true,

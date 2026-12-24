@@ -1,5 +1,5 @@
-//! What a dictation in the Prompt mode looks like: one plain line that says what to do, then the
-//! details as a list. The words themselves are in `prompt_cleanup_tests.rs`.
+//! What a dictation in the Prompt mode looks like: a paragraph for a short request, one plain line
+//! and a list for things to do, and paragraphs for what tells more. The words themselves are in `prompt_cleanup_tests.rs`.
 
 use inflect_core::{CodePlace, Mode};
 use inflect_text::{Formatting, PromptRewrite, VocabMatcher, prompt_draft_for_place};
@@ -44,7 +44,7 @@ fn a_request_says_what_to_do_and_then_lists_the_details() {
     check(&[
         (
             "Okay so the timer keeps running when I close the lid. Can you stop it then? And, um, when I open it again it should ask me if I want to go on.",
-            "The timer keeps running when I close the lid.\n- Stop it then.\n- When I open it again it should ask me if I want to go on.",
+            "The timer keeps running when I close the lid. Stop it then. When I open it again it should ask me if I want to go on.",
         ),
         // One thought stays one line, and so does a short second one.
         ("Um, run the tests again.", "Run the tests again."),
@@ -64,6 +64,37 @@ fn a_request_says_what_to_do_and_then_lists_the_details() {
         (
             "Which file, which file decides what goes into the installer?",
             "Which file decides what goes into the installer?",
+        ),
+    ]);
+}
+
+#[test]
+fn what_belongs_together_stays_together() {
+    check(&[
+        // What tells something is paragraphs, one for each thing.
+        (
+            "So I tried the reading list on the train this morning and I have some thoughts. The, the offline part is really nice. It just works, you don't even notice it. But the search is a mess. You type a title, you hit enter, and it shows you every book by that author instead. That's not what anybody wants. So it should show the exact title first. And then the notes. When you write a long note and you turn the phone, the note is gone. I lost two of them like that, and it made me really angry. Can you find out why that happens and save the note while I'm typing? Oh wait, one more thing, can it remember where I stopped reading?",
+            "I tried the reading list on the train this morning and I have some thoughts.\n\nThe offline part is really nice. It just works, you don't even notice it.\n\nThe search is a mess. You type a title, you hit enter, and it shows you every book by that author instead. That's not what anybody wants. So it should show the exact title first.\n\nThe notes: when you write a long note and you turn the phone, the note is gone. I lost 2 of them like that, and it made me really angry. Find out why that happens and save the note while I'm typing.\n\nCan it remember where I stopped reading?",
+        ),
+        // Things to do are a list, and each keeps what was said about it.
+        (
+            "Fix the header on the landing page. Make the save button bigger. It's hard to hit on a phone. Remove the old banner. Rename the tab to Billing.",
+            "Fix the header on the landing page.\n- Make the save button bigger. It's hard to hit on a phone.\n- Remove the old banner.\n- Rename the tab to Billing.",
+        ),
+        // What is about all of them stands by itself.
+        (
+            "Three things. The date on the invoice is the day it was made and not the day it was sent. The file is huge, like four megabytes for one page. The email has no subject. Fix all of them and send me a picture.",
+            "3 things:\n- The date on the invoice is the day it was made and not the day it was sent.\n- The file is huge, like 4 megabytes for one page.\n- The email has no subject.\n- Fix all of them and send me a picture.",
+        ),
+        // Steps in the middle of a longer dictation.
+        (
+            "We need to talk about the backup. It stopped for some people last week and nobody noticed until they lost a file. From what I can see the disk is full and nobody gets a message. That's really bad. I want two things. First, delete the backups that are older than a month. Second, if a backup fails, show a message in the app. Do the first one today, the second one can wait.",
+            "We need to talk about the backup. It stopped for some people last week and nobody noticed until they lost a file.\n\nFrom what I can see the disk is full and nobody gets a message. That's really bad.\n\nI want two things:\n1. Delete the backups that are older than a month.\n2. If a backup fails, show a message in the app.\n\nDo the first one today, the second one can wait.",
+        ),
+        // The cancel button is not the save button.
+        (
+            "The settings form needs some work before we ship it next week. The save button is too small on every phone I tried. The cancel button should be gray instead of red, like in the other forms. The labels need more space.",
+            "The settings form needs some work before we ship it next week.\n- The save button is too small on every phone I tried.\n- The cancel button should be gray instead of red, like in the other forms.\n- The labels need more space.",
         ),
     ]);
 }
@@ -104,7 +135,7 @@ fn steps_in_their_order_are_numbered() {
         // What happened is no list of steps.
         (
             "The test fails, then it passes, then it fails again. Find out why. Don't add a retry.",
-            "The test fails, then it passes, then it fails again.\n- Find out why.\n- Don't add a retry.",
+            "The test fails, then it passes, then it fails again. Find out why. Don't add a retry.",
         ),
     ]);
 }
@@ -148,7 +179,7 @@ fn a_correction_in_doubt_keeps_every_word() {
         ),
         (
             "Send it by email, no, just in the app. And log it. Don't add a setting.",
-            "Send it by email, no, just in the app.\n- Log it.\n- Don't add a setting.",
+            "Send it by email, no, just in the app. Log it. Don't add a setting.",
         ),
         // The color was not taken back with the place.
         (
@@ -176,7 +207,7 @@ fn code_labels_and_commands_stand_as_the_other_steps_wrote_them() {
         // What is in quotes is a label and no "please" to anybody.
         (
             "The error says, quote, please try again, end quote. Change that. Can you make it say, quote, could you try later, end quote.",
-            "The error says \"please try again\".\n- Change that.\n- Make it say \"could you try later\".",
+            "The error says \"please try again\". Change that. Make it say \"could you try later\".",
         ),
         (
             "Git push dash dash force with lease.",
@@ -237,11 +268,11 @@ fn nothing_that_was_meant_goes_for_the_sake_of_the_layout() {
         // Three things, and an answer to one's own question.
         (
             "The button, the button label and the icon should be blue. Leave the rest alone. Test it on a phone.",
-            "The button, the button label and the icon should be blue.\n- Leave the rest alone.\n- Test it on a phone.",
+            "The button, the button label and the icon should be blue. Leave the rest alone. Test it on a phone.",
         ),
         (
             "Do we need the cache? Yes. Then keep it. But make it smaller. Not sure how much.",
-            "Do we need the cache? Yes.\n- Then keep it.\n- Make it smaller. Not sure how much.",
+            "Do we need the cache? Yes. Then keep it. But make it smaller. Not sure how much.",
         ),
         (
             "Is it the proxy? I don't know. Check the logs. Don't restart anything.",
@@ -258,7 +289,7 @@ fn nothing_that_was_meant_goes_for_the_sake_of_the_layout() {
         ),
         (
             "The login. Why does it fail? Is it the proxy?",
-            "The login:\n- Why does it fail?\n- Is it the proxy?",
+            "The login: why does it fail? Is it the proxy?",
         ),
         (
             "We ship on Monday, not Friday, right?",
@@ -266,29 +297,29 @@ fn nothing_that_was_meant_goes_for_the_sake_of_the_layout() {
         ),
         (
             "Write a slogan for a bakery. I need three ideas. Make them short. No puns.",
-            "Write a slogan for a bakery.\n- I need 3 ideas.\n- Make them short.\n- No puns.",
+            "Write a slogan for a bakery.\n- I need 3 ideas. Make them short.\n- No puns.",
         ),
         (
             "I need a test user for staging. Give it admin rights. Call it demo.",
-            "I need a test user for staging.\n- Give it admin rights.\n- Call it demo.",
+            "I need a test user for staging. Give it admin rights. Call it demo.",
         ),
         // Two orders about one thing are no double.
         (
             "Scroll the list up. Scroll the list down. See if it jumps.",
-            "Scroll the list up.\n- Scroll the list down.\n- See if it jumps.",
+            "Scroll the list up. Scroll the list down. See if it jumps.",
         ),
         (
             "Use the cache. Clear the cache on logout. Keep the timeout.",
-            "Use the cache.\n- Clear the cache on logout.\n- Keep the timeout.",
+            "Use the cache. Clear the cache on logout. Keep the timeout.",
         ),
         // How sure, how much and when.
         (
             "The plans are basically the same, but the second one is kind of slow. The moment I log in, it crashes. Find out why.",
-            "The plans are basically the same, but the second one is kind of slow.\n- The moment I log in, it crashes.\n- Find out why.",
+            "The plans are basically the same, but the second one is kind of slow. The moment I log in, it crashes. Find out why.",
         ),
         (
             "The list was, I don't know, eight pages long. Cut it down. Keep the first page.",
-            "The list was, I don't know, 8 pages long.\n- Cut it down.\n- Keep the first page.",
+            "The list was, I don't know, 8 pages long. Cut it down. Keep the first page.",
         ),
     ]);
 }
@@ -302,20 +333,20 @@ fn a_step_taken_back_and_a_word_said_twice_read_well() {
         ),
         (
             "The status page is too quiet. It should check the server every ten seconds, no, every minute is fine. Show the time of the last check.",
-            "The status page is too quiet.\n- It should check the server every minute.\n- Show the time of the last check.",
+            "The status page is too quiet. It should check the server every minute. Show the time of the last check.",
         ),
         (
             "The print view is empty in some browsers. Try it with Chrome and Firefox, um, Firefox is always the slow one. Leave the margins alone.",
-            "The print view is empty in some browsers.\n- Try it with Chrome and Firefox, Firefox is always the slow one.\n- Leave the margins alone.",
+            "The print view is empty in some browsers. Try it with Chrome and Firefox, Firefox is always the slow one. Leave the margins alone.",
         ),
         // Praise is no request, and neither is what was added at the end.
         (
             "I really like the new footer. One thing though, the links are too close together. Give them more room.",
-            "The links are too close together.\n- I really like the new footer.\n- Give them more room.",
+            "I really like the new footer. The links are too close together. Give them more room.",
         ),
         (
             "We have this job that sends the reports, and last week it sent them to people who had left the company months ago. That can't happen again. Also add a flag to turn it off.",
-            "We have this job that sends the reports, and last week it sent them to people who had left the company months ago.\n- That can't happen again.\n- Add a flag to turn it off.",
+            "We have this job that sends the reports, and last week it sent them to people who had left the company months ago. That can't happen again. Add a flag to turn it off.",
         ),
     ]);
 }
@@ -325,11 +356,11 @@ fn a_wish_stays_a_wish_and_talk_goes() {
     check(&[
         (
             "The upload hangs with big files. What I want is that it checks the size first. It does like three requests, and, like, the bar never moves.",
-            "The upload hangs with big files.\n- What I want is that it checks the size first.\n- It does about 3 requests, and the bar never moves.",
+            "The upload hangs with big files. What I want is that it checks the size first. It does about 3 requests, and the bar never moves.",
         ),
         (
             "The names have to be there right away. They should be, they should be sorted by last name. What was I going to say. Don't load the pictures. Because they are slow.",
-            "The names have to be there right away.\n- They should be sorted by last name.\n- Don't load the pictures. Because they are slow.",
+            "The names have to be there right away. They should be sorted by last name. Don't load the pictures. Because they are slow.",
         ),
     ]);
 }
@@ -375,17 +406,16 @@ fn the_rules_alone_lose_nothing_of_a_request() {
         let text = draft(cells[1]).text();
         let lost = cells[2].split(" | ").filter(|term| !holds(&text, term));
         wrong.extend(lost.map(|term| format!("{} {term:?}", cells[0])));
-        // A dictation of more than two sentences is a list.
-        let sentences = cells[1].matches(['.', '?']).count();
-        if sentences > 4 && !text.contains('\n') {
-            wrong.push(format!("{} is no list", cells[0]));
+        // Nobody reads a long dictation as one block.
+        if text.split_whitespace().count() > 75 && !text.contains('\n') {
+            wrong.push(format!("{} is one block", cells[0]));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 const UPLOAD: &str = "The upload fails for about 1 in 5 people. I already tried a longer timeout. It retries 5 times, it should only retry 3 times. Don't touch the login. I think it's the proxy.";
-const UPLOAD_BY_RULES: &str = "The upload fails for about 1 in 5 people.\n- I already tried a longer timeout.\n- It retries 5 times, it should only retry 3 times.\n- Don't touch the login.\n- I think it's the proxy.";
+const UPLOAD_BY_RULES: &str = "The upload fails for about 1 in 5 people. I already tried a longer timeout. It retries 5 times, it should only retry 3 times. Don't touch the login. I think it's the proxy.";
 
 #[test]
 fn a_model_says_the_lines_and_the_first_one_when_it_keeps_to_what_was_said() {
@@ -481,7 +511,7 @@ fn a_suggestion_a_wish_and_every_word_stay_what_they_were() {
     }
     let page = "Let's do the pricing page. It should have 3 plans. Show the yearly price too. Team is the one that stands out.";
     let wrote = with_model(page, "Fix the pricing page.", "");
-    assert!(wrote.text.starts_with("Let's do the pricing page.\n"));
+    assert!(wrote.text.starts_with("Let's do the pricing page. It"));
 }
 
 #[test]
@@ -527,7 +557,7 @@ fn a_reason_and_a_guess_are_not_lost_beside_another_line() {
     );
     assert_eq!(
         wrote.text,
-        "The card jumps when I drop it.\n- I think that's because we wait for the server.\n- Move it right away and only go back if the server says no.\n- Maybe look at the old version, I think it was fine there."
+        "The card jumps when I drop it. I think that's because we wait for the server. Move it right away and only go back if the server says no. Maybe look at the old version, I think it was fine there."
     );
 }
 
@@ -571,7 +601,7 @@ fn a_model_that_answers_late_or_only_in_part_leaves_the_layout() {
         (ask == first).then_some("- The upload fails for about 1 in 5 people.\n- I already tried a longer timeout.\n- It retries 5 times and should only retry 3 times.")
     });
     assert!(
-        part.text.contains("\n- Don't touch the login."),
+        part.text.contains("Don't touch the login."),
         "{}",
         part.text
     );
@@ -624,7 +654,7 @@ fn lines_that_lean_on_each_other_stay_together() {
         ),
         (
             "With the drawer closed, the map should fill the window. With it open, keep the map at half. And the zoom has to stay the same.",
-            "With the drawer closed, the map should fill the window.\n- With it open, keep the map at half.\n- The zoom has to stay the same.",
+            "With the drawer closed, the map should fill the window. With it open, keep the map at half. The zoom has to stay the same.",
         ),
         (
             "Dr. Hansen gets the first copy. Mrs. Ito gets the second one. Print both of them on Monday.",
@@ -651,11 +681,11 @@ fn the_first_line_is_what_the_request_is_about() {
         ),
         (
             "Okay, next. When I scroll fast the pictures flicker. They are loaded too late. Load them earlier.",
-            "When I scroll fast the pictures flicker.\n- They are loaded too late.\n- Load them earlier.",
+            "When I scroll fast the pictures flicker. They are loaded too late. Load them earlier.",
         ),
         (
             "Okay so here's what I'm thinking. People open the app and see an empty list. Show them an example. They can delete it.",
-            "People open the app and see an empty list.\n- Show them an example.\n- They can delete it.",
+            "People open the app and see an empty list. Show them an example. They can delete it.",
         ),
     ]);
 }

@@ -68,7 +68,16 @@ fn take_back(tokens: &mut Vec<Token<'_>>, arena: &str) -> bool {
             continue;
         };
         match said.correction(&cue) {
-            Some(fix) => {
+            Some(mut fix) => {
+                // "Something more like a list, no, more like a table": one "more" is enough.
+                let first = fix.old.start;
+                if first > 1
+                    && !said.stops(first - 1)
+                    && said.word(first - 1) == said.word(fix.new.start)
+                    && said.word(first) != said.word(fix.new.start)
+                {
+                    fix.old.start -= 1;
+                }
                 // "No, Tuesday, no wait, Wednesday": the next one may correct this one.
                 at = fix.old.start + 1;
                 apply(tokens, &fix, arena);
@@ -399,7 +408,14 @@ impl<'t> Said<'t, '_> {
         if more && !self.tokens[new].protected {
             let framed = self
                 .after_its_frame(new)
-                .filter(|_| cue.force == Force::Strong || !crosses);
+                .filter(|_| cue.force == Force::Strong || !crosses)
+                // "The page is, I mean, that's the problem": nothing was said yet to correct.
+                .filter(|_| {
+                    !matches!(
+                        self.word(cue.start - 1),
+                        "is" | "was" | "are" | "were" | "be"
+                    )
+                });
             let stands_in = |fix: &Fix| !self.talks_back(cue, whole, fix.old.start, new);
             let fix = self
                 .named_again(&place, new)

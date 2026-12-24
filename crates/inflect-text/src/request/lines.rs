@@ -3,7 +3,7 @@
 //! repeats and what the speaker took back are gone by then (`fillers/`). Only what that step leaves
 //! and a request shows is settled here.
 
-use super::ask::item_text;
+use super::ask::{is_lettered, item_text};
 use super::words::{Word, is_a_finite_verb, is_order, key, number_word, words_of};
 use crate::accept::{
     asks_for_an_action, capitalized, ends_in_a_title, lower_words, so_says_what_for,
@@ -22,7 +22,7 @@ pub(super) struct Line {
     /// Names what the lines after it are about and says nothing else ("The calendar.").
     pub topic: bool,
     /// Said with a "then" before it: it comes after the line before it.
-    follows: bool,
+    pub follows: bool,
     /// Said beside the rest: "Also, ...", "One more thing, ...".
     pub aside: bool,
 }
@@ -244,7 +244,9 @@ pub(super) fn spoken_list(text: &str) -> Option<String> {
         });
         out.push_str(&line[from + item.len()..]);
     }
-    (items > 1 && around <= super::ONE_LINE).then_some(out)
+    // "I like B more" needs the letters.
+    let lettered = text.lines().filter(|line| is_lettered(line)).count() > 1;
+    (items > 1 && (lettered || around <= super::ONE_LINE)).then_some(out)
 }
 
 fn ends_in_an_abbreviation(text: &str) -> bool {
@@ -290,7 +292,7 @@ fn line(sentence: &str, first: bool, answers: bool) -> Option<Line> {
         aside: spoken.iter().take(2).any(|word| word == "also")
             || spoken
                 .windows(2)
-                .take(3)
+                .take(4)
                 .any(|two| two == ["more", "thing"] || two == ["other", "thing"]),
     })
 }
@@ -321,7 +323,10 @@ const LEAD_INS: &[&str] = &[
     "the second thing is",
     "the third thing is",
     "the last thing is",
+    "wait one more thing",
+    "wait one last thing",
     "one more thing",
+    "one last thing",
     "quick thing",
     "quick one",
     "quick question",
@@ -464,7 +469,9 @@ fn without_lead_in(sentence: &str, first: bool) -> (&str, &str) {
 fn says_nothing(text: &str) -> bool {
     const NOTHING: &[&str] = &[
         "that's it",
+        "that's it for now",
         "that's all",
+        "that's all for now",
         "that's about it",
         "that is it",
         "that is all",
@@ -1588,7 +1595,7 @@ pub(super) fn ended(text: &str) -> String {
     }
 }
 
-fn decapitalized(text: &str) -> String {
+pub(super) fn decapitalized(text: &str) -> String {
     let word = text.split_whitespace().next().unwrap_or_default();
     let plain = word.chars().skip(1).all(|c| c.is_lowercase() || c == '\'')
         && crate::common_words::is_common_english_word(&word.to_lowercase());

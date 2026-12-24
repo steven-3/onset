@@ -576,7 +576,7 @@ pub fn mode_summary(kind: &ModeKind) -> &str {
         ModeKind::Professional => "Corrects grammar and punctuation.",
         ModeKind::Casual => "Reads like a text message.",
         ModeKind::Prompt => {
-            "Writes a prompt for an AI assistant: what to do first, then the details as a list."
+            "Writes a clear prompt for an AI assistant, with a list where it helps."
         }
         ModeKind::Custom { instructions } => instructions.as_str(),
     }
