@@ -9,7 +9,7 @@ use inflect_core::{
 };
 use inflect_text::{
     Formatting, VocabMatcher, accept_model_output, build_mode_prompt, extract_correction,
-    polish_with_matcher_with_hits, prepare_for_model,
+    lay_out_letter, polish_with_matcher_with_hits, prepare_for_model,
 };
 
 uniffi::setup_scaffolding!();
@@ -169,14 +169,10 @@ impl TextEngine {
     /// The final text for `heard`. A mode this version does not know cleans like
     /// Clean. The text is empty only when `heard` held nothing but fillers.
     pub fn clean(&self, heard: String, mode: String) -> CleanText {
-        match polish_with_matcher_with_hits(
-            &heard,
-            &mode_by_id(&mode),
-            &self.matcher,
-            self.formatting,
-        ) {
+        let mode = mode_by_id(&mode);
+        match polish_with_matcher_with_hits(&heard, &mode, &self.matcher, self.formatting) {
             Ok(result) => CleanText {
-                text: result.text,
+                text: self.laid_out(result.text, &mode),
                 matched_terms: result.matched_ids.into_iter().map(|id| id.0).collect(),
             },
             Err(_) => CleanText {
@@ -217,7 +213,21 @@ impl TextEngine {
     /// The model's text if it kept the speaker's meaning, or nothing, and then the rules text is
     /// the one to insert.
     pub fn accept_rewrite(&self, source: String, answer: String, mode: String) -> Option<String> {
-        accept_model_output(&source, &answer, &mode_by_id(&mode).kind, self.formatting)
+        let mode = mode_by_id(&mode);
+        accept_model_output(&source, &answer, &mode.kind, self.formatting)
+            .map(|text| self.laid_out(text, &mode))
+    }
+}
+
+impl TextEngine {
+    /// A Professional text with a greeting and a sign-off as the letter it is. Which app the
+    /// words go to is not known here.
+    fn laid_out(&self, text: String, mode: &Mode) -> String {
+        if matches!(mode.kind, ModeKind::Professional) && self.formatting != Formatting::Foreign {
+            lay_out_letter(&text, false, None)
+        } else {
+            text
+        }
     }
 }
 
@@ -289,6 +299,20 @@ mod tests {
                 mode.id
             );
         }
+    }
+
+    #[test]
+    fn a_letter_gets_its_lines_with_and_without_a_model() {
+        let engine = engine(&[]);
+        let heard = "Hi Dana, um, the van is fixed. You can pick it up today. Best, Robin.";
+        let letter = "Hi Dana,\n\nThe van is fixed. You can pick it up today.\n\nBest,\nRobin";
+        assert_eq!(clean(&engine, heard, "professional"), letter);
+        let request = engine
+            .rewrite_request(letter.to_owned(), "professional".to_owned())
+            .unwrap();
+        let used =
+            engine.accept_rewrite(request.source, letter.to_owned(), "professional".to_owned());
+        assert_eq!(used.as_deref(), Some(letter));
     }
 
     #[test]

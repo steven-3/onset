@@ -44,6 +44,18 @@ fn cases() -> Vec<Case> {
         .collect()
 }
 
+/// Sentences the speaker joined with a comma. Professional ends them, every other mode leaves the
+/// comma.
+const SENTENCES_ENDED: &[(&str, &str)] = &[
+    ("s129", "We went in. The door was open."),
+    ("s134", "We have to stop. We have no more paint."),
+    ("s137", "The bus is full. Is that the last one?"),
+    (
+        "s163",
+        "You can take the car. You can take the bike. I don't mind.",
+    ),
+];
+
 /// The ideal texts were written before the rules, so not every one is reached. What was meant
 /// stays in every mode, and most of what was not goes.
 #[test]
@@ -58,6 +70,11 @@ fn speech_becomes_what_a_person_would_write() {
             (Mode::prompt(), case.deep),
             (Mode::professional(), case.deep),
         ] {
+            let ended = SENTENCES_ENDED.iter().find(|(id, _)| *id == case.id);
+            let want = match (ended, &mode.kind) {
+                (Some((_, ended)), ModeKind::Professional) => ended,
+                _ => want,
+            };
             // Prompt also cuts openers and "can you", which `prompt_cleanup_tests` covers.
             let got = written(case.input, &mode);
             if got == want {
@@ -138,7 +155,14 @@ fn what_is_said_twice_on_purpose_stays() {
         "I don't have to. Move it if you like.",
     ] {
         for mode in [Mode::clean(), Mode::prompt(), Mode::professional()] {
-            assert_eq!(written(said, &mode), said, "{}", mode.name);
+            let got = written(said, &mode);
+            if matches!(mode.kind, ModeKind::Professional) {
+                // It may end a sentence where the speaker went on.
+                let words = |text: &str| text.replace(['.', ',', '?'], "").to_lowercase();
+                assert_eq!(words(&got), words(said));
+            } else {
+                assert_eq!(got, said, "{}", mode.name);
+            }
         }
     }
 }

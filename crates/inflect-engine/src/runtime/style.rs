@@ -7,14 +7,15 @@
 //! nothing, and the style stays as it was.
 //!
 //! All of this is the mode Auto. A mode the user picked counts in every app, and no look changes
-//! it (`EngineActor::follows_the_app`).
+//! it (`EngineActor::follows_the_app`). In Professional the same looks also tell whether the words
+//! go to a mail, which gets lines of its own; with Professional picked by hand they tell only that.
 
 use super::field::{Moment, SecureField};
 use super::{EngineActor, ObserverEvent, StyleState, epoch_ms};
 use crate::log::{LogEvent, StyleLogPayload};
 use inflect_core::{
     AppContext, AppStyles, AppliedStyle, Mode, ModeKind, ModePick, SessionEvent, SessionId,
-    SessionState, Style, StyleChoice,
+    SessionState, Style, StyleChoice, is_mail,
 };
 use std::sync::Arc;
 
@@ -45,6 +46,8 @@ pub(super) struct StyleAtPaste {
     looked_at: Option<AppContext>,
     /// Another app may still change the style.
     follows: bool,
+    /// The words were laid out as a mail, or as none. `None` in a mode that lays nothing out.
+    mail_lines: Option<bool>,
     field: Arc<SecureField>,
     /// Beside a rule's style, the selected mode's text, made by rules at release.
     pub(super) selected_text: Option<String>,
@@ -58,13 +61,27 @@ impl StyleAtPaste {
         if self.field.found() || app.is_some_and(|app| app.is_secure_field) {
             return self.applied.is_some().then_some(SetAside::PasswordField);
         }
-        let app = app.filter(|app| self.follows && self.styles.can_choose_for(app))?;
+        let reads = self.follows || self.mail_lines.is_some();
+        let app = app.filter(|app| reads && self.styles.can_choose_for(app))?;
         if is_same_page_untold(app, self.looked_at.as_ref()) {
             return None;
         }
-        let here = self.styles.style_for(&self.selected, Some(app));
-        (style_of(&here) != style_of(&self.applied)).then_some(SetAside::OtherApp)
+        let other_style = self.follows
+            && style_of(&self.styles.style_for(&self.selected, Some(app)))
+                != style_of(&self.applied);
+        let other_lines =
+            self.may_write_again && self.mail_lines.is_some_and(|mail| mail != is_mail(app));
+        (other_lines || other_style).then_some(SetAside::OtherApp)
     }
+}
+
+/// `app`, unless a password field has the focus in it.
+fn known_app(app: Option<&AppContext>) -> Option<&AppContext> {
+    app.filter(|app| !app.secret_field().is_some_and(|field| field.certain))
+}
+
+fn lays_out_mail(mode: &Mode) -> bool {
+    matches!(mode.kind, ModeKind::Professional)
 }
 
 /// Whether `app` is where `looked_at` was read, with an address the browser did not tell in full
@@ -92,6 +109,16 @@ impl EngineActor {
             .as_ref()
             .is_some_and(|m| m.session == session && m.auto)
             && self.settings.picked() == ModePick::Auto
+    }
+
+    /// Whether the looks of `session` read the app: for its style, and in Professional to know
+    /// whether the words go to a mail.
+    pub(super) fn reads_the_app(&self, session: SessionId) -> bool {
+        self.follows_the_app(session)
+            || self
+                .active_meta
+                .as_ref()
+                .is_some_and(|m| m.session == session && !m.auto && lays_out_mail(&m.selected))
     }
 
     /// The answer of look number `look` at the app the words of `session` go to. Looks can
@@ -150,17 +177,20 @@ impl EngineActor {
         else {
             return;
         };
-        // Over a password field the selected mode runs as it would with styles off. A field that
-        // could not be told apart from one may still turn out ordinary: the check at release and
-        // the one at the paste set the style aside when it does not.
-        let known = app
-            .as_ref()
-            .filter(|app| !app.secret_field().is_some_and(|field| field.certain));
-        let applied = self
-            .settings
-            .app_styles
-            .style_for(&meta.selected.kind, known);
-        self.write_in(session, applied, app);
+        if meta.auto {
+            // Over a password field the selected mode runs as it would with styles off. A field that
+            // could not be told apart from one may still turn out ordinary: the check at release and
+            // the one at the paste set the style aside when it does not.
+            let applied = self
+                .settings
+                .app_styles
+                .style_for(&meta.selected.kind, known_app(app.as_ref()));
+            self.write_in(session, applied, app);
+        } else {
+            // Professional was picked: only whether this is a mail was open. Nothing chose a style.
+            meta.to_mail = known_app(app.as_ref()).is_some_and(is_mail);
+            meta.looked_at = app;
+        }
 
         // A rewrite ahead started in no mode yet: nothing to cancel. Prime the decided mode
         // and rewrite the text decoded meanwhile in it.
@@ -170,14 +200,15 @@ impl EngineActor {
         }
     }
 
-    /// Goes on in the style of `app` when that is another one than `session` has. Returns
-    /// whether it was.
+    /// Goes on in the style of `app`, and with the lines of a mail or without them, when that is
+    /// another one than `session` has. Returns whether it was.
     fn follow_app(&mut self, session: SessionId, app: Option<AppContext>) -> bool {
-        if !self.follows_the_app(session) {
+        if !self.reads_the_app(session) {
             return false;
         }
         let styles = &self.settings.app_styles;
-        let Some(meta) = self.active_meta.as_ref().filter(|m| m.session == session) else {
+        let follows = self.follows_the_app(session);
+        let Some(meta) = self.active_meta.as_mut().filter(|m| m.session == session) else {
             return false;
         };
         // While Onset cannot tell whether the field takes passwords, the app says nothing. The look
@@ -189,18 +220,29 @@ impl EngineActor {
         if meta.secure_field.is_password() || is_same_page_untold(&app, meta.looked_at.as_ref()) {
             return false;
         }
-        let applied = styles.style_for(&meta.selected.kind, Some(&app));
         let StyleState::Decided(before) = &meta.style else {
             return false;
         };
-        if style_of(&applied) == style_of(before) {
-            if let Some(meta) = self.active_meta.as_mut() {
-                meta.style = StyleState::Decided(applied);
-                meta.looked_at = Some(app);
-            }
+        let applied = if follows {
+            styles.style_for(&meta.selected.kind, Some(&app))
+        } else {
+            before.clone()
+        };
+        let to_mail = is_mail(&app);
+        let same_lines = to_mail == meta.to_mail || !lays_out_mail(&meta.mode);
+        if style_of(&applied) == style_of(before) && same_lines {
+            meta.style = StyleState::Decided(applied);
+            meta.to_mail = to_mail;
+            meta.looked_at = Some(app);
             return false;
         }
-        self.write_in(session, applied, Some(app));
+        if follows {
+            self.write_in(session, applied, Some(app));
+        } else {
+            meta.to_mail = to_mail;
+            meta.looked_at = Some(app);
+            meta.rewrite = None;
+        }
         match &self.session {
             SessionState::Recording { .. } | SessionState::Transcribing { .. } => {
                 self.cancel_rewriting();
@@ -257,6 +299,7 @@ impl EngineActor {
             None => meta.selected.clone(),
         };
         meta.style = StyleState::Decided(applied.clone());
+        meta.to_mail = known_app(app.as_ref()).is_some_and(is_mail);
         meta.looked_at = app.clone();
         meta.rewrite = None;
         meta.selected_text = None;
@@ -359,6 +402,7 @@ impl EngineActor {
                 meta.rewrite = None;
                 meta.mode = meta.selected.clone();
                 meta.style = StyleState::Decided(None);
+                meta.to_mail = false;
                 // The style is no longer the one of that app, should the doubt end.
                 meta.looked_at = None;
                 meta.selected_text.take()
@@ -380,19 +424,21 @@ impl EngineActor {
             .is_some_and(|field| field.found_to_stay())
     }
 
-    /// What the paste of `session` checks. In a mode the user picked, nothing.
+    /// What the paste of `session` checks. In a mode the user picked, nothing, but for a mail in
+    /// Professional.
     pub(super) fn style_at_paste(&self, session: SessionId) -> Option<StyleAtPaste> {
         let meta = self.active_meta.as_ref().filter(|m| m.session == session)?;
         let StyleState::Decided(applied) = &meta.style else {
             return None;
         };
         let follows = self.follows_the_app(session);
-        (follows || applied.is_some()).then(|| StyleAtPaste {
+        (applied.is_some() || self.reads_the_app(session)).then(|| StyleAtPaste {
             styles: self.settings.app_styles.clone(),
             selected: meta.selected.kind.clone(),
             applied: applied.clone(),
             looked_at: meta.looked_at.clone(),
             follows,
+            mail_lines: lays_out_mail(&meta.mode).then_some(meta.to_mail),
             field: meta.secure_field.clone(),
             selected_text: meta.selected_text.clone(),
             may_write_again: !meta.written_again && meta.transcript.is_some(),

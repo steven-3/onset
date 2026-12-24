@@ -224,7 +224,7 @@ fn cut_openers(sentence: &str, first: bool, about_words: bool) -> Option<String>
 }
 
 /// `text` with a capital first letter, unless its first word is code ("useEffect", "src/app.ts").
-pub(super) fn capitalized(text: &str) -> String {
+pub fn capitalized(text: &str) -> String {
     let word = text.split_whitespace().next().unwrap_or_default();
     let is_code = word.chars().skip(1).any(char::is_uppercase)
         || word

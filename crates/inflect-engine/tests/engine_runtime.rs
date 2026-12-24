@@ -1057,6 +1057,10 @@ impl FakeFrontApp {
 }
 
 impl FrontApp for FakeFrontApp {
+    fn account_name(&self) -> Option<String> {
+        Some("Robin Hale".to_owned())
+    }
+
     fn current(&self) -> Result<Option<AppContext>> {
         if let Some(tx) = self.lookup_started.lock().unwrap().take() {
             let _ = tx.send(());
@@ -6589,6 +6593,142 @@ fn a_rule_writes_a_dictation_to_mail_in_the_professional_style() {
     let history = rig.engine.history().unwrap();
     assert_eq!(history[0].mode, ModeId::professional());
     assert_eq!(history[0].style, applied(Style::Professional, "mail"));
+}
+
+const MAIL_SAID: &str = "Hey Dana, um, the new timetable is out. A lot of people asked for it. \
+    The late bus runs again. You can pick one up at the front desk. Let me know if you have \
+    trouble with dates, with any dates. Uh, best, Robyn.";
+
+#[test]
+fn a_dictated_mail_is_pasted_as_a_mail_without_a_model_and_signed_as_the_account_is_spelled() {
+    let rig = rig_in_front_of("mail-by-rules", MAIL_SAID, "com.apple.mail", "Mail");
+    rig.models
+        .remove(&ModelId::new("qwen2.5-1.5b-instruct-q4_k_m"))
+        .unwrap();
+    hold_and_release(&rig);
+
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        [
+            "Hey Dana,\n\nThe new timetable is out. A lot of people asked for it. The late bus runs again. \
+          You can pick one up at the front desk.\n\nLet me know if you have trouble with any dates.\n\n\
+          Best,\nRobin"
+        ]
+    );
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history[0].raw_text, MAIL_SAID, "what was heard stays");
+}
+
+/// Professional picked for every app: nothing chooses a style, and a mail is a mail all the same.
+#[test]
+fn a_mail_gets_its_lines_with_professional_picked_by_hand() {
+    let said = "Hi Dana, the roof is done. The walls are next. We start on Monday.";
+    let pasted_in = |label: &str, app: &str| {
+        let rig = rig_in_front_of(label, said, app, "App");
+        let mut settings = rig.engine.settings();
+        settings.app_styles.enabled = false;
+        settings.mode = ModeId::professional();
+        rig.engine.update_settings(settings).unwrap();
+        rig.models
+            .remove(&ModelId::new("qwen2.5-1.5b-instruct-q4_k_m"))
+            .unwrap();
+        hold_and_release(&rig);
+        assert!(style_choices(&rig).is_empty());
+        let history = rig.engine.history().unwrap();
+        assert_eq!(history[0].mode, ModeId::professional());
+        assert_eq!(history[0].style, None);
+        rig.injector.pasted.lock().unwrap().clone()
+    };
+    assert_eq!(
+        pasted_in("mail-picked", "com.apple.mail"),
+        ["Hi Dana,\n\nThe roof is done. The walls are next. We start on Monday."]
+    );
+    assert_eq!(pasted_in("notes-picked", "com.apple.Notes"), [said]);
+}
+
+/// The words go where the cursor is at the end, so they get the lines of a mail there and nowhere
+/// else, although Professional is the mode of both apps.
+#[test]
+fn a_dictation_that_moves_between_a_mail_and_a_note_gets_the_lines_of_where_it_ends() {
+    let said = "Hi Dana, the roof is done. The walls are next. We start on Monday.";
+    let mail = "Hi Dana,\n\nThe roof is done. The walls are next. We start on Monday.";
+    let (in_mail, in_notes) = (("com.apple.mail", "Mail"), ("com.apple.Notes", "Notes"));
+    for (label, auto, from, to, want) in [
+        ("into-mail", false, in_notes, in_mail, mail),
+        ("out-of-mail", false, in_mail, in_notes, said),
+        ("auto-into-mail", true, in_notes, in_mail, mail),
+        ("auto-out-of-mail", true, in_mail, in_notes, said),
+    ] {
+        let rig = rig_in_front_of(label, said, from.0, from.1);
+        let mut settings = rig.engine.settings();
+        settings.app_styles.enabled = auto;
+        settings.mode = ModeId::professional();
+        rig.engine.update_settings(settings).unwrap();
+        rig.models
+            .remove(&ModelId::new("qwen2.5-1.5b-instruct-q4_k_m"))
+            .unwrap();
+        rig.audio.push_chunk(speech_samples(3_200));
+        rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+        assert!(wait_count(&rig, 1, is_level));
+        rig.front_app.set_app(to.0, to.1, None);
+        release(&rig);
+        assert_eq!(
+            rig.injector.pasted.lock().unwrap().as_slice(),
+            [want],
+            "{label}"
+        );
+    }
+}
+
+/// The model edits the body. The greeting and the sign-off are not its to change, and the lines
+/// are there whatever it writes.
+#[test]
+fn a_model_edits_the_body_of_a_mail_and_the_lines_stay() {
+    let rig = rig_in_front_of("mail-by-model", MAIL_SAID, "com.apple.mail", "Mail");
+    *rig.llm.edit.lock().unwrap() = Some(many);
+    hold_and_release(&rig);
+
+    assert!(
+        asked(&rig)
+            .iter()
+            .all(|text| !text.contains("Dana") && !text.contains("Robin"))
+    );
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        [
+            "Hey Dana,\n\nThe new timetable is out. Much of people asked for it. The late bus runs again. \
+          You can pick one up at the front desk.\n\nLet me know if you have trouble with any dates.\n\n\
+          Best,\nRobin"
+        ]
+    );
+}
+
+/// While the key is held nobody knows yet whether a mail follows the greeting. What the model
+/// made of the first sentence is used all the same.
+#[test]
+fn words_behind_a_greeting_are_edited_ahead_once() {
+    let first =
+        "a lot of people open the export page every day and then they wait there for the file.";
+    let said = format!("Hi Dana, {first} {SECOND_PIECE} {LAST_PIECE} Best, Robyn.");
+    let rig = rig_in_front_of("mail-ahead", &said, "com.apple.mail", "Mail");
+    *rig.llm.edit.lock().unwrap() = Some(many);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.stt.settle(&format!("Hi Dana, {first}"));
+    wait_until("nothing was edited while the key was held", || {
+        !asked(&rig).is_empty()
+    });
+    release(&rig);
+
+    assert_eq!(asked(&rig), [FIRST_PIECE, SECOND_PIECE, LAST_PIECE]);
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        [format!(
+            "Hi Dana,\n\n{}\n\nBest,\nRobin",
+            many(&[FIRST_PIECE, SECOND_PIECE, LAST_PIECE].join(" "))
+        )]
+    );
 }
 
 #[test]

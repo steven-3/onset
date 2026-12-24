@@ -5,18 +5,22 @@ pub mod false_starts;
 pub mod fillers;
 pub mod format;
 pub mod learn;
+mod letter;
+mod own_name;
 mod phonetic;
 mod pieces;
 pub mod pipeline;
 pub mod prompts;
+mod run_ons;
+mod said_words;
 mod smart;
 mod sounds;
 pub mod vocab;
 mod vocab_support;
 
 pub use accept::{
-    AcceptanceDecision, ModelRewrite, RejectReason, accept_model_output, check_model_output,
-    cuts_from_model, is_messy, model_may_cut, rewrite_from_model,
+    AcceptanceDecision, ModelRewrite, RejectReason, accept_model_output, capitalized,
+    check_model_output, cuts_from_model, is_messy, model_may_cut, rewrite_from_model,
 };
 pub use false_starts::{
     FalseStartCandidate, FalseStartKind, accept_clean_false_start_output,
@@ -29,6 +33,8 @@ pub use learn::{
     is_guard_of, merge_correction, raise_capitals, said_again, spelled_out, take_back, teach,
     teach_asked,
 };
+pub use letter::{Letter, lay_out_letter};
+pub use own_name::OwnName;
 pub use pieces::{Piece, fit_between, pieces};
 pub use pipeline::{
     polish_with_matcher, polish_with_matcher_with_hits, polish_with_rules, prepare_for_model,

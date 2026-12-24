@@ -287,6 +287,7 @@ pub(crate) enum EngineMsg {
     PolishText {
         text: String,
         mode: Option<ModeId>,
+        to_mail: bool,
         timeout_ms: Option<u32>,
         reply: Reply<Result<PolishRun>>,
     },

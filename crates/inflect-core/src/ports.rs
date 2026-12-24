@@ -351,6 +351,12 @@ pub trait FrontApp: Send + Sync {
         None
     }
 
+    /// The full name on the account of the person at this computer, to spell it right where they
+    /// sign a mail. It is theirs: never log it, keep it or show it.
+    fn account_name(&self) -> Option<String> {
+        None
+    }
+
     /// The text field that has just taken a paste in `app`, to see whether the user corrects a
     /// name in it. `None` when another app is in front by now, when the field takes secret text,
     /// and where the platform cannot read fields. Called after the paste, on a thread of its own

@@ -219,6 +219,19 @@ fn leads_on(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
 pub(super) fn needs_more(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
     let word = tokens[i].lower_str(arena);
     let next = tokens.get(i + 1).map_or("", |t| t.lower_str(arena));
+    // "It should now, um, start": the verb is still to come.
+    if i > 0
+        && matches!(
+            word,
+            "also" | "finally" | "just" | "now" | "soon" | "still" | "then"
+        )
+        && !tokens[i - 1].ends_comma()
+        && MODALS.contains(&tokens[i - 1].lower_str(arena))
+        && !SUBJECTS.contains(&next)
+        && opens_with_a_verb(next, Some(word_after_next(tokens, i, arena)))
+    {
+        return true;
+    }
     let joins = matches!(next, "and" | "but" | "so" | "or" | "because");
     match word {
         "it" | "you" | "this" | "that" | "these" | "those" | "her" | "there" | "here" => {

@@ -786,7 +786,7 @@ fn should_skip_cap(chunk: &str) -> bool {
     core.chars().skip(1).any(char::is_uppercase)
 }
 
-fn ensure_end_punctuation(text: &str, formatting: Formatting) -> String {
+pub(crate) fn ensure_end_punctuation(text: &str, formatting: Formatting) -> String {
     let trimmed = text.trim_end();
     if trimmed.is_empty() {
         return String::new();
@@ -818,7 +818,7 @@ fn ensure_end_punctuation(text: &str, formatting: Formatting) -> String {
 
     // A dictation stopped in the middle of a sentence may end with a comma.
     let mut out = trimmed.trim_end_matches([',', ';']).to_owned();
-    if looks_like_question(last_sentence) {
+    if asks(last_sentence) {
         out.push('?');
     } else {
         out.push('.');
@@ -830,6 +830,31 @@ fn ensure_end_punctuation(text: &str, formatting: Formatting) -> String {
 fn is_list_item(line: &str) -> bool {
     let digits = line.bytes().take_while(u8::is_ascii_digit).count();
     digits > 0 && line[digits..].starts_with(". ")
+}
+
+/// `sentence` asks something, a person or a day named after its first word included: "Would
+/// Tuesday work", "Does Marcus know".
+pub(crate) fn asks(sentence: &str) -> bool {
+    let mut words = sentence.split_whitespace();
+    let first = words.next().unwrap_or_default().to_lowercase();
+    let named = words
+        .next()
+        .is_some_and(|word| word.starts_with(char::is_uppercase));
+    looks_like_question(sentence)
+        || (named
+            && matches!(
+                first.as_str(),
+                "are"
+                    | "can"
+                    | "could"
+                    | "did"
+                    | "does"
+                    | "is"
+                    | "should"
+                    | "was"
+                    | "were"
+                    | "would"
+            ))
 }
 
 fn looks_like_question(sentence: &str) -> bool {

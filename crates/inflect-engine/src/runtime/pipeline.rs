@@ -422,7 +422,7 @@ impl EngineActor {
             ..self.build_stt_options()
         };
         let loaded_model = self.loaded_model.clone();
-        let polish = self.polish_job(target_mode, Some(self.settings.llm_timeout_ms));
+        let polish = self.polish_job(target_mode, false, Some(self.settings.llm_timeout_ms));
 
         let models = self.models.clone();
         let stt = self.stt.clone();

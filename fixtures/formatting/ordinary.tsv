@@ -53,7 +53,7 @@ OR047	ordinary	I've got one eye on the clock.	=
 OR048	ordinary	Please pass this on to the people in finance.	=		
 OR049	ordinary	At one point we even thought about closing the shop.	=		
 OR050	ordinary	Once the migration is done we can delete the table.	=		
-OR051	ordinary	Put the kettle on, I'm five minutes away.	Put the kettle on, I'm 5 minutes away.		
+OR051	ordinary	Put the kettle on, I'm five minutes away.	Put the kettle on, I'm 5 minutes away.	Put the kettle on. I'm 5 minutes away.	
 OR052	ordinary	We've been friends for twenty years.	We've been friends for 20 years.		
 OR053	ordinary	The meeting ran over, so I'm about ten minutes behind.	The meeting ran over, so I'm about 10 minutes behind.		
 OR054	ordinary	My flight lands at six thirty and I need an hour to get home.	My flight lands at 6:30 and I need an hour to get home.		
@@ -231,13 +231,13 @@ OR225	ordinary	I had a look at the numbers and one of them can't be right, the t
 OR226	ordinary	So the way it works is you press the button once, it opens, you press it a second time, it closes.	=		
 OR227	ordinary	We need to get at least one more person on this or it won't be done in time.	=		
 OR228	ordinary	Hi, I ordered a lamp two weeks ago and it still hasn't arrived. Could you check where it is?	Hi, I ordered a lamp 2 weeks ago and it still hasn't arrived. Could you check where it is?		
-OR229	ordinary	Honestly I'd go with option two, it's the only one that makes sense.	Honestly I'd go with option 2, it's the only one that makes sense.		
+OR229	ordinary	Honestly I'd go with option two, it's the only one that makes sense.	Honestly I'd go with option 2, it's the only one that makes sense.	Honestly I'd go with option 2. It's the only one that makes sense.	
 OR230	ordinary	Can you open two tabs, one with the old page and one with the new page, and compare them?	Can you open 2 tabs, one with the old page and one with the new page, and compare them?	=	
 OR231	ordinary	The first time around nobody noticed, the second time everybody did.	=		
 OR232	ordinary	We have to be out by noon, so let's pack tonight.	=		
-OR233	ordinary	He called me at six in the morning, can you believe that?	He called me at 6 in the morning, can you believe that?		
+OR233	ordinary	He called me at six in the morning, can you believe that?	He called me at 6 in the morning, can you believe that?	He called me at 6 in the morning. Can you believe that?	
 OR234	ordinary	She has one of those old cameras with real film.	=		
-OR235	ordinary	Let's take the seven thirty train, the later one is always full.	Let's take the 7:30 train, the later one is always full.		
+OR235	ordinary	Let's take the seven thirty train, the later one is always full.	Let's take the 7:30 train, the later one is always full.	Let's take the 7:30 train. The later one is always full.	
 OR236	ordinary	I read the first three chapters and then I gave up.	I read the first 3 chapters and then I gave up.	=	
 OR237	ordinary	It's a three to four hour drive depending on traffic.	It's a 3 to 4 hour drive depending on traffic.		
 OR238	ordinary	It rained the whole day, not one minute of sun.	=		

@@ -26,18 +26,18 @@ use history::HistoryCmd;
 use inflect_core::{
     Activation, AppContext, AppliedStyle, AudioDevice, AudioSource, DataPaths, DiagnosticsProcess,
     Effect, EngineObserver, EngineStatus, FrontApp, HotkeyListener, HotkeyState, HotkeyTapHooks,
-    InflectError, LastDelivery, LastDictation, LlmProvider, Mode, ModePick, ModelCapabilities,
-    ModelId, NotPastedReason, PermissionKind, PermissionState, Permissions, ProviderConfig,
-    ReadinessSnapshot, RecordingTrigger, Result, Rewrite, SecretStore, SessionEvent, SessionId,
-    SessionNotification, SessionState, Settings, SttEngine, SttInterrupt, SttOptions, SttStream,
-    StyleChoice, TextInjector, Transcript, VocabEntry, transition,
+    InflectError, LastDelivery, LastDictation, LlmProvider, Mode, ModeKind, ModePick,
+    ModelCapabilities, ModelId, NotPastedReason, PermissionKind, PermissionState, Permissions,
+    ProviderConfig, ReadinessSnapshot, RecordingTrigger, Result, Rewrite, SecretStore,
+    SessionEvent, SessionId, SessionNotification, SessionState, Settings, SttEngine, SttInterrupt,
+    SttOptions, SttStream, StyleChoice, TextInjector, Transcript, VocabEntry, transition,
 };
 use inflect_models::DownloadCancel;
-use inflect_text::VocabMatcher;
+use inflect_text::{OwnName, VocabMatcher};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -84,6 +84,8 @@ pub(super) struct ActiveSessionMeta {
     /// what is known of the app.
     /// Its title and its page go no further: neither is logged nor kept.
     pub(super) looked_at: Option<AppContext>,
+    /// The words go to a mail app or a mail page, as far as the app was read.
+    pub(super) to_mail: bool,
     /// Beside a rule's style, the selected mode's text, made by rules at release, for a paste
     /// the rule no longer holds for.
     pub(super) selected_text: Option<String>,
@@ -114,7 +116,8 @@ pub(super) struct ActiveSessionMeta {
     pub(super) secure_field: Arc<field::SecureField>,
 }
 
-/// Where a dictation's style stands. With app styles off it is decided from the start.
+/// Where a dictation's style stands. With app styles off it is decided from the start, but for
+/// Professional, which asks the app whether it takes a mail.
 pub(super) enum StyleState {
     /// The app is being read. The selected mode applies until the style is known, and `ahead`
     /// keeps the text decoded ahead meanwhile, so its rewrite starts in the right style.
@@ -259,6 +262,7 @@ pub(crate) fn spawn_runtime(
         tx.clone(),
         log_handle.sender.clone(),
     )?;
+    let front_app: Arc<dyn FrontApp> = Arc::from(adapters.front_app);
     let actor = EngineActor {
         self_tx: tx.clone(),
         obs_tx,
@@ -307,6 +311,7 @@ pub(crate) fn spawn_runtime(
         active_downloads: HashMap::new(),
         vocab_entries,
         vocab_matcher,
+        own_name: rewrite::read_own_name(&front_app),
         learning: learning::Learning::default(),
         settings_store,
         history,
@@ -317,7 +322,7 @@ pub(crate) fn spawn_runtime(
         hotkey: adapters.hotkey,
         injector: Arc::from(adapters.injector),
         permissions: Arc::from(adapters.permissions),
-        front_app: Arc::from(adapters.front_app),
+        front_app,
         front: None,
         secrets: Arc::from(adapters.secrets),
         llm_factory: adapters.llm_factory,
@@ -394,6 +399,8 @@ struct EngineActor {
     active_downloads: HashMap<ModelId, DownloadCancel>,
     vocab_entries: Vec<VocabEntry>,
     vocab_matcher: Arc<VocabMatcher>,
+    /// The name on the account, read once in the background, to spell it right under a mail.
+    own_name: Arc<OnceLock<Option<OwnName>>>,
     /// Corrections the user makes in the text field after a paste.
     learning: learning::Learning,
     settings_store: SettingsStore,
@@ -806,10 +813,11 @@ impl EngineActor {
             EngineMsg::PolishText {
                 text,
                 mode,
+                to_mail,
                 timeout_ms,
                 reply,
             } => {
-                self.spawn_polish_text(text, mode, timeout_ms, reply);
+                self.spawn_polish_text(text, mode, to_mail, timeout_ms, reply);
             }
             EngineMsg::Hotkey { generation, event } => self.handle_hotkey_event(generation, event),
             EngineMsg::FirstAudioSample { session, at_ms } => {
@@ -1164,19 +1172,21 @@ impl EngineActor {
 
     pub(super) fn begin_session_meta(&mut self, session: SessionId, model: ModelId) {
         self.idle_unload_at = None;
+        let selected = self.resolve_mode(&self.settings.mode);
         let auto = self.settings.picked() == ModePick::Auto;
-        let style = if auto {
+        // Professional lays a mail out as one, so it asks the app whether it takes a mail.
+        let style = if auto || matches!(selected.kind, ModeKind::Professional) {
             StyleState::Looking { ahead: None }
         } else {
             StyleState::Decided(None)
         };
-        let selected = self.resolve_mode(&self.settings.mode);
         self.active_meta = Some(ActiveSessionMeta {
             session,
             mode: selected.clone(),
             selected,
             style,
             auto,
+            to_mail: false,
             selected_text: None,
             rewrite: None,
             model,

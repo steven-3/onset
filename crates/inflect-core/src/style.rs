@@ -74,6 +74,13 @@ pub struct AppliedStyle {
     pub app_changed: bool,
 }
 
+/// Whether `app` is a mail app or shows a mail page, whatever style the user gave those.
+pub fn is_mail(app: &AppContext) -> bool {
+    AppStyles::default()
+        .style_for(&ModeKind::Clean, Some(app))
+        .is_some_and(|applied| applied.rule == "mail")
+}
+
 /// What the app is told once a dictation's style is known.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StyleChoice {

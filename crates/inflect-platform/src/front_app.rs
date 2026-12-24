@@ -35,6 +35,10 @@ impl FrontApp for PlatformFrontApp {
         }
     }
 
+    fn account_name(&self) -> Option<String> {
+        crate::account::full_name()
+    }
+
     #[cfg(target_os = "macos")]
     fn secret_field(&self) -> Result<Option<SecretField>> {
         Ok(crate::macos::front_app::secret_field())
