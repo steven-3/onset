@@ -9,7 +9,7 @@ mod metrics;
 use clap::{Parser, Subcommand, ValueEnum};
 use inflect_core::{
     AppContext, DataPaths, FrontApp, InflectError, ModeId, ModelId, ModelKind, Result, VocabEntry,
-    VocabId, VocabSource, WebPage,
+    VocabId, VocabSource, WebPage, copy,
 };
 use inflect_engine::{AUDIO_WAV_ENV, Engine, EngineAdapters};
 use std::path::PathBuf;
@@ -461,11 +461,13 @@ fn handle_models(engine: &Engine, action: ModelsCommand) -> Result<()> {
                 .iter()
                 .filter(|m| m.kind == ModelKind::Llm)
                 .count();
+            let speaker_count = list.catalog.len() - speech_count - llm_count;
             println!(
-                "catalog: {} model(s) ({} speech, {} llm), installed: {} model(s)",
+                "catalog: {} model(s) ({} speech, {} llm, {} speaker), installed: {} model(s)",
                 list.catalog.len(),
                 speech_count,
                 llm_count,
+                speaker_count,
                 list.installed.len()
             );
             for spec in &list.catalog {
@@ -475,6 +477,7 @@ fn handle_models(engine: &Engine, action: ModelsCommand) -> Result<()> {
                 let kind_label = match spec.kind {
                     ModelKind::Speech => "speech",
                     ModelKind::Llm => "llm",
+                    ModelKind::Speaker => "speaker",
                 };
                 let state = if installed_entry.is_some() {
                     "installed"
@@ -503,6 +506,7 @@ fn handle_models(engine: &Engine, action: ModelsCommand) -> Result<()> {
                 let kind_label = match item.spec.kind {
                     ModelKind::Speech => "speech",
                     ModelKind::Llm => "llm",
+                    ModelKind::Speaker => "speaker",
                 };
                 println!(
                     "{marker} {:32} {:7} {:10} {} ({})",
@@ -517,6 +521,11 @@ fn handle_models(engine: &Engine, action: ModelsCommand) -> Result<()> {
         }
         ModelsCommand::Pull { model_id } => {
             let id = ModelId::new(model_id);
+            let list = engine.list_models()?;
+            let spec = list.catalog.iter().find(|spec| spec.id == id);
+            if let Some(license) = spec.and_then(|spec| copy::model_license(&spec.license)) {
+                eprintln!("{} {}: {}", license.about, license.read, license.page);
+            }
             let installed = engine.pull_model(&id, &mut |progress| {
                 eprintln!(
                     "downloading {}: {:?} ({} / {:?} bytes)",

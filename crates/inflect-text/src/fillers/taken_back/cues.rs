@@ -210,6 +210,9 @@ impl Said<'_, '_> {
             }
         }
         let mut cue = cue?;
+        if self.word(cue.end) == "wait" && self.says_to_wait(cue.end) {
+            return None;
+        }
         // "No, you know what, show all of it".
         let said = |k: usize, words: &[&str]| {
             words
@@ -347,6 +350,41 @@ impl Said<'_, '_> {
         }
     }
 
+    /// "No, wait at the mill", "no, wait two minutes": an order. A speaker who corrects stops after
+    /// the "wait" as well, or says "no wait" in one breath.
+    fn says_to_wait(&self, at: usize) -> bool {
+        let apart = at > 0 && self.stops(at - 1) && !self.stops(at);
+        let a_place = matches!(
+            self.word(at + 1),
+            "at" | "by" | "near" | "behind" | "beside" | "under" | "with" | "on"
+        ) && matches!(
+            self.word(at + 2),
+            "the"
+                | "a"
+                | "an"
+                | "my"
+                | "your"
+                | "our"
+                | "his"
+                | "her"
+                | "their"
+                | "this"
+                | "that"
+                | "me"
+                | "us"
+        );
+        let how_long = (at + 2..at + 5)
+            .take_while(|&k| !self.stops(k - 1))
+            .any(|k| {
+                let unit = self.word(k).trim_end_matches('s');
+                matches!(
+                    unit,
+                    "second" | "minute" | "hour" | "day" | "week" | "month" | "year"
+                )
+            });
+        apart && (a_place || how_long)
+    }
+
     /// "I like it, hold on" and the like hold one cue each.
     fn atom(&self, at: usize) -> Option<Atom> {
         use Erases::{Perhaps, Surely};
@@ -367,6 +405,7 @@ impl Said<'_, '_> {
             "i" if word(1) == "mean" => atom(2, Force::Medium),
             "make" if word(1) == "that" && at > 0 && self.stops(at - 1) => atom(2, Force::Strong),
             "correction" => atom(1, Force::Strong),
+            "wait" if self.says_to_wait(at) => return None,
             "sorry" | "wait" | "oops" | "whoops" => atom(1, Force::Medium),
             "hold" | "hang" if word(1) == "on" => {
                 let a_second = matches!(word(2), "a")

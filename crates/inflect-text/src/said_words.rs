@@ -185,8 +185,18 @@ fn opens(words: &[(usize, &str)], at: usize) -> Option<bool> {
         || (pause && spoken && raw.ends_with(',') && !matches!(word.as_str(), "no" | "yes"));
     // "You can say, like, hey, I moved it" less its "like".
     let greets = matches!(word.as_str(), "hey" | "hi" | "hello");
-    let shown =
-        shown || (greets && verb == "say" && raw.ends_with(',') && !aside && at + 3 < words.len());
+    // "Say hello, say hello to Rosa" and "say hello, and then sit down" are done with the hello.
+    let next = words
+        .get(at + 1)
+        .map_or_else(String::new, |word| lower(word.1));
+    let done = matches!(next.as_str(), "say" | "and" | "then" | "but" | "or" | "so");
+    let shown = shown
+        || (greets
+            && verb == "say"
+            && raw.ends_with(',')
+            && !aside
+            && !done
+            && at + 3 < words.len());
     shown.then_some(greets)
 }
 
@@ -233,6 +243,8 @@ mod tests {
             "As I said, the van is full.",
             "He said, \"Please wait.\"",
             "Tell her Hanna called.",
+            "Say hello, say hello to Rosa.",
+            "Say hi, and then sit down with us.",
         ] {
             assert_eq!(quote_said_words(said), None, "{said}");
         }

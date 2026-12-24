@@ -49,7 +49,26 @@ nonisolated struct VocabEntry: Identifiable, Codable {
     var hits: UInt32 = 0
 }
 
-nonisolated enum ModelKind: String, CaseIterable, Codable { case speech = "Speech", llm = "Rewriting" }
+nonisolated enum ModelKind: String, Codable {
+    case speech = "Speech", llm = "Rewriting", speaker = "Voices"
+    /// The kinds the user chooses a model of.
+    static let choices: [ModelKind] = [.speech, .llm]
+
+    init(_ kind: FfiModelKind) {
+        self = switch kind {
+        case .speech: .speech
+        case .llm: .llm
+        case .speaker: .speaker
+        }
+    }
+    var record: FfiModelKind {
+        switch self {
+        case .speech: .speech
+        case .llm: .llm
+        case .speaker: .speaker
+        }
+    }
+}
 
 typealias ModelSource = FfiModelSource
 typealias ModelCandidate = FfiHuggingFaceCandidate
@@ -142,6 +161,8 @@ nonisolated struct Settings: Codable {
     var readScreen = true
     /// The bar's words keep up while the user talks, instead of arriving at pauses.
     var liveWords = true
+    /// What others in the room and a television say is left out.
+    var ownVoice = false
     /// Auto and its rules. The engine supplies both.
     var appStyles = defaultAppStyles()
     /// Update channel and background check policy.

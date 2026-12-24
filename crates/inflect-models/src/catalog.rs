@@ -10,6 +10,8 @@ struct CatalogDocument {
     speech: Vec<ModelSpec>,
     #[serde(default)]
     llm: Vec<ModelSpec>,
+    #[serde(default)]
+    speaker: Vec<ModelSpec>,
 }
 
 pub fn builtin_catalog() -> Result<Vec<ModelSpec>> {
@@ -51,10 +53,11 @@ pub fn parse_catalog_json(raw: &str) -> Result<Vec<ModelSpec>> {
         .map_err(|err| InflectError::Io(format!("invalid model catalog json: {err}")))?;
 
     let mut seen_ids = HashSet::new();
-    let mut specs = Vec::with_capacity(doc.speech.len() + doc.llm.len());
+    let mut specs = Vec::with_capacity(doc.speech.len() + doc.llm.len() + doc.speaker.len());
 
     validate_section(doc.speech, ModelKind::Speech, &mut seen_ids, &mut specs)?;
     validate_section(doc.llm, ModelKind::Llm, &mut seen_ids, &mut specs)?;
+    validate_section(doc.speaker, ModelKind::Speaker, &mut seen_ids, &mut specs)?;
 
     Ok(specs)
 }
@@ -89,7 +92,7 @@ fn validate_section(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use inflect_core::ModelSource;
+    use inflect_core::{ModelSource, is_made_for_dictation};
 
     fn is_hex(s: &str, expected_len: usize) -> bool {
         s.len() == expected_len && s.bytes().all(|b| b.is_ascii_hexdigit())
@@ -100,7 +103,7 @@ mod tests {
         let catalog = builtin_catalog().expect("load builtin catalog");
         let speech = builtin_catalog_by_kind(ModelKind::Speech).expect("speech catalog");
         assert_eq!(speech.len(), 4);
-        assert_eq!(catalog.len(), 6);
+        assert_eq!(catalog.len(), 8);
 
         let recommended: Vec<&ModelSpec> = speech.iter().filter(|m| m.recommended).collect();
         assert_eq!(recommended.len(), 1);
@@ -194,9 +197,9 @@ mod tests {
     }
 
     #[test]
-    fn llm_section_contains_two_pinned_models_with_qwen25_recommended() {
+    fn llm_section_contains_three_pinned_models_with_qwen25_recommended() {
         let llms = builtin_catalog_by_kind(ModelKind::Llm).expect("llm catalog");
-        assert_eq!(llms.len(), 2);
+        assert_eq!(llms.len(), 3);
 
         let recommended: Vec<&ModelSpec> = llms.iter().filter(|m| m.recommended).collect();
         assert_eq!(recommended.len(), 1);
@@ -228,6 +231,16 @@ mod tests {
         );
         assert_eq!(qwen35.license, "Apache-2.0");
 
+        let edits = &llms[2];
+        assert_eq!(edits.name, "OpenWhispr Text Edit 0.8B");
+        assert_eq!(edits.license, "AGPL-3.0");
+        assert!(inflect_core::copy::model_license(&edits.license).is_some());
+        assert!(!edits.recommended);
+        let ModelSource::HuggingFace { filename, .. } = &edits.source else {
+            panic!("comes from its makers' page");
+        };
+        assert!(is_made_for_dictation(std::path::Path::new(filename)));
+
         for spec in &llms {
             assert_eq!(spec.kind, ModelKind::Llm);
             assert!(is_hex(spec.sha256.as_deref().unwrap_or(""), 64));
@@ -244,6 +257,22 @@ mod tests {
                 other => panic!("expected HuggingFace source, got {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn the_speaker_model_the_setting_fetches_is_pinned() {
+        let speakers = builtin_catalog_by_kind(ModelKind::Speaker).expect("speaker catalog");
+        assert_eq!(speakers.len(), 1);
+        let model = &speakers[0];
+        assert_eq!(model.id.as_str(), inflect_core::SPEAKER_MODEL);
+        assert_eq!(model.license, "OpenMDW 1.1");
+        // The help line of the setting names the size.
+        assert_eq!(model.size_bytes.div_ceil(1_000_000), 109);
+        assert!(is_hex(model.sha256.as_deref().unwrap_or(""), 64));
+        let ModelSource::HuggingFace { revision, .. } = &model.source else {
+            panic!("{:?}", model.source);
+        };
+        assert!(is_hex(revision, 40));
     }
 
     #[test]

@@ -4,6 +4,7 @@
 
 use crate::history::{HistoryStatus, NotPastedReason, Rewrite, RewriteOutcome};
 use crate::mode::ModeKind;
+use crate::model::ModelCapabilities;
 use crate::settings::Activation;
 use crate::style::Style;
 
@@ -92,6 +93,30 @@ pub fn learned_word(term: &str) -> String {
     format!("Learned {term}")
 }
 pub const UNDO: &str = "Undo";
+/// Under "Write only my voice".
+pub const OWN_VOICE_ABOUT: &str = "Leaves out the TV and people softer than you. After each start Onset learns your voice first, while nobody else talks, and never saves it.";
+
+/// The help line of "Write only my voice", and whether the setting can do anything with `model`,
+/// the name and the abilities of the speech model in use.
+pub fn own_voice_about(
+    on: bool,
+    model: Option<(&str, ModelCapabilities)>,
+    downloaded: bool,
+) -> (String, bool) {
+    match model {
+        Some((name, can)) if !can.can_leave_out_others() => (
+            format!("Does not work with {name}. It works with the Cohere models."),
+            false,
+        ),
+        _ if on && !downloaded => (
+            "Everybody is written down until the download is done.".to_owned(),
+            true,
+        ),
+        _ if !downloaded => (format!("{OWN_VOICE_ABOUT} Downloads 108 MB."), true),
+        _ => (OWN_VOICE_ABOUT.to_owned(), true),
+    }
+}
+
 /// Under "Learn from your corrections" while nothing may be kept.
 pub const LEARN_NEEDS_HISTORY: &str = "Off while dictations are not saved.";
 
@@ -304,12 +329,33 @@ pub fn models_speech_about(installed: bool, in_use: bool) -> &'static str {
 
 pub fn models_rewriting_about(installed: bool) -> &'static str {
     if installed {
-        "Rewrites your words in Professional. Installed. Without it, word rules only take out \
-         fillers and false starts. Prompt works without it."
+        "Follows the instructions of modes you write yourself, and also edits in Clean and \
+         Professional. Installed. The built-in modes work without it."
     } else {
-        "Rewrites your words in Professional. Not installed, so word rules only take out \
-         fillers and false starts. Prompt works without it."
+        "Only modes you write yourself need a language model. Not installed. The built-in modes \
+         work without it."
     }
+}
+
+/// What a person reads before a model whose license asks something of them is downloaded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelLicense {
+    pub about: String,
+    pub read: &'static str,
+    pub page: &'static str,
+}
+
+/// `None` for a license such as Apache 2.0 or MIT, which the row of the model names or leaves out.
+pub fn model_license(license: &str) -> Option<ModelLicense> {
+    license.to_ascii_uppercase().starts_with("AGPL").then(|| ModelLicense {
+        about: format!(
+            "Its makers share this model under the {license} license. It comes from their page and \
+             is not part of Onset, which has the MIT license. You may use it for free. Read the \
+             license before you pass the model on or build something with it."
+        ),
+        read: "Read the license",
+        page: "https://www.gnu.org/licenses/agpl-3.0.html",
+    })
 }
 
 pub fn models_services_about(connected: bool) -> &'static str {
@@ -438,8 +484,8 @@ const THIS_COMPUTER: &str = if cfg!(target_os = "windows") {
 
 // The language model that rewrites, for a person who has not heard of one.
 pub const LANGUAGE_MODEL_OFFER: &str =
-    "Professional needs the language model to rewrite your words.";
-pub const LANGUAGE_MODEL_NEEDED: &str = "Needs the language model";
+    "Your own mode needs a language model to follow its instructions.";
+pub const LANGUAGE_MODEL_NEEDED: &str = "Needs a language model";
 pub const LANGUAGE_MODEL_WITHOUT: &str = "Until you download it, simple word rules do the work. \
      They take out fillers and false starts, and reword nothing.";
 
@@ -644,6 +690,35 @@ mod tests {
         };
         assert_eq!(mode_summary(&custom), "Be concise.");
         assert_eq!(mode_example(&custom), None);
+    }
+
+    #[test]
+    fn write_only_my_voice_says_when_it_cannot_work() {
+        let pauses = ModelCapabilities {
+            word_timings: true,
+            ..Default::default()
+        };
+        let cohere = Some(("Cohere", pauses));
+        let (help, works) = own_voice_about(false, cohere, false);
+        assert!(works && help.ends_with("Downloads 108 MB."));
+        assert_eq!(
+            own_voice_about(true, cohere, false).0,
+            "Everybody is written down until the download is done."
+        );
+        for on in [false, true] {
+            assert_eq!(
+                own_voice_about(on, cohere, true),
+                (OWN_VOICE_ABOUT.to_owned(), true)
+            );
+            let parakeet = ModelCapabilities {
+                streaming: true,
+                ..pauses
+            };
+            let (help, works) = own_voice_about(on, Some(("Parakeet", parakeet)), true);
+            assert!(!works && help.starts_with("Does not work with Parakeet."));
+        }
+        // Before a speech model is chosen nothing speaks against it.
+        assert!(own_voice_about(false, None, false).1);
     }
 
     #[test]

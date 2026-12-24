@@ -7,6 +7,7 @@ use crate::smart::{Formatting, is_code};
 use inflect_core::ModeKind;
 
 mod cuts;
+mod dictation;
 mod mail;
 mod own_words;
 mod prompt;
@@ -14,6 +15,7 @@ mod tidy;
 
 use cuts::leaves_out_a_sentence;
 pub use cuts::{ModelRewrite, cuts_from_model, is_messy, model_may_cut, rewrite_from_model};
+pub use dictation::{dictation_model_may_help, edit_from_dictation_model};
 pub(crate) use prompt::{
     asks_for_an_action, ends_in_a_title, lower_words, so_says_what_for, without_opener, word_spans,
     word_stem,

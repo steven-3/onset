@@ -1,5 +1,7 @@
 use crate::catalog::{builtin_catalog, find_catalog_model};
-use crate::download::{DownloadCancel, ModelDownloader, SpaceShort, part_path_for};
+use crate::download::{
+    DownloadCancel, ModelDownloader, SpaceShort, TargetLock, part_path_for, try_acquire_target_lock,
+};
 use crate::gguf::{GgufInspection, inspect_gguf_file};
 use inflect_core::{
     DataPaths, DownloadProgress, InflectError, InstalledModel, ModelCapabilities, ModelId,
@@ -190,6 +192,11 @@ impl ModelStore {
             sha256: Some(outcome.sha256),
             installed_at: now_epoch_secs(),
         };
+        // An older Onset that reads the same folder does not know this kind, and could not read a
+        // manifest that names it. The checked file under its own name says enough.
+        if spec.kind == ModelKind::Speaker {
+            return Ok(installed);
+        }
 
         self.with_manifest_lock(|manifest| {
             let previously_managed = manifest
@@ -239,6 +246,12 @@ impl ModelStore {
         save_manifest: impl Fn(&Path, &Path, &ManifestDocument) -> Result<()>,
     ) -> Result<bool> {
         let dir = self.models_dir();
+        if let Some(speaker) = find_catalog_model(id)?.filter(|m| m.kind == ModelKind::Speaker) {
+            let path = self.destination_for_spec(&speaker);
+            let _lock = lock_for_removal(id, &path)?;
+            delete_file(&part_path_for(&path))?;
+            return delete_file(&path);
+        }
         if !self.manifest_path().is_file() {
             return Ok(false);
         }
@@ -255,13 +268,7 @@ impl ModelStore {
             .filter(|e| e.managed_file && path_is_inside_dir(&e.model.path, &dir))
             .map(|e| e.model.path.clone());
         let _target_lock = match &managed_path {
-            Some(path) => Some(crate::download::try_acquire_target_lock(path)?.ok_or_else(
-                || {
-                    InflectError::Io(format!(
-                        "model '{id}' is being downloaded; cancel the download before removing it"
-                    ))
-                },
-            )?),
+            Some(path) => Some(lock_for_removal(id, path)?),
             None => None,
         };
 
@@ -581,6 +588,14 @@ fn resolve_remove_commit(deleted_managed_file: bool, save_result: Result<()>) ->
     }
 }
 
+fn lock_for_removal(id: &ModelId, path: &Path) -> Result<TargetLock> {
+    try_acquire_target_lock(path)?.ok_or_else(|| {
+        InflectError::Io(format!(
+            "model '{id}' is being downloaded; cancel the download before removing it"
+        ))
+    })
+}
+
 fn remove_file_if_exists(path: &Path) -> Result<bool> {
     match remove_file_retrying(path) {
         Ok(()) => Ok(true),
@@ -740,7 +755,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let store = ModelStore::new(DataPaths::from_root(dir.path()));
 
-        assert_eq!(store.catalog().expect("catalog").len(), 6);
+        assert_eq!(store.catalog().expect("catalog").len(), 8);
         assert!(store.list_installed().expect("installed").is_empty());
         assert_eq!(
             store
@@ -1385,6 +1400,45 @@ mod tests {
             recommended: false,
             benchmarks: None,
         }
+    }
+
+    // Failure mode: an Onset from before the speaker model reads the same folder, finds a kind it
+    // does not know in the manifest, and loses sight of every model.
+    #[test]
+    fn the_speaker_model_is_found_and_removed_without_an_entry_in_the_manifest() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = ModelStore::new(DataPaths::from_root(dir.path()));
+        let id = ModelId::new(inflect_core::SPEAKER_MODEL);
+        assert!(!store.remove(&id).expect("nothing there"));
+
+        let payload = build_gguf("nemotron3_diar", "Voices", false, false);
+        let sha = sha256_hex(&payload);
+        let (base, server) = serve_files(vec![("/voices.gguf", payload.clone())]);
+        let mut spec = demo_speech_spec(&base, &sha, payload.len() as u64);
+        spec.id = ModelId::new("demo-voices");
+        spec.kind = ModelKind::Speaker;
+        spec.source = ModelSource::Url {
+            url: format!("{base}/voices.gguf"),
+        };
+        let pulled = store
+            .pull_spec(&spec, &DownloadCancel::new(), &mut |_| {})
+            .expect("pull");
+        server.join().expect("server");
+        assert!(pulled.path.is_file() && !store.manifest_path().exists());
+
+        // The one in the catalog, as a finished download leaves it.
+        let speaker = find_catalog_model(&id).unwrap().expect("in the catalog");
+        let path = store.destination_for_spec(&speaker);
+        let file = File::create(&path).expect("model file");
+        file.set_len(speaker.size_bytes).expect("its size");
+        drop(file);
+        let found = store.find_installed(&id).unwrap().expect("found");
+        assert_eq!(
+            (found.path, found.spec.kind),
+            (path.clone(), ModelKind::Speaker)
+        );
+        assert!(store.remove(&id).expect("remove") && !path.exists());
+        assert_eq!(store.find_installed(&id).unwrap(), None);
     }
 
     // Failure mode: a download that is nearly done is refused for the space of the whole file,

@@ -2,7 +2,7 @@
 //! platform applicability, and typed by-id accessors shared by every platform shell and the CLI.
 
 use crate::build_info::UpdateChannel;
-use crate::copy::MODE_AUTO_ABOUT;
+use crate::copy::{MODE_AUTO_ABOUT, OWN_VOICE_ABOUT};
 use crate::error::{InflectError, Result};
 use crate::ids::{ModeId, ModelId};
 use crate::language::{ANY_LANGUAGE, is_language_choice};
@@ -390,6 +390,16 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             platforms: &[SettingPlatform::MacOs, SettingPlatform::Linux],
         },
         SettingDescriptor {
+            id: "own_voice",
+            group: SettingGroup::Dictation,
+            label: "Write only my voice",
+            help: OWN_VOICE_ABOUT,
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.own_voice),
+            // The speech helper can do it on Windows too, where nobody has tried it yet.
+            platforms: &[SettingPlatform::MacOs],
+        },
+        SettingDescriptor {
             id: "mic_device",
             group: SettingGroup::Dictation,
             label: "Microphone",
@@ -561,6 +571,7 @@ pub fn get_setting(settings: &Settings, id: &str) -> Result<SettingValue> {
         "learn_from_edits" => SettingValue::Bool(settings.learn_from_edits),
         "read_screen" => SettingValue::Bool(settings.read_screen),
         "live_words" => SettingValue::Bool(settings.live_words),
+        "own_voice" => SettingValue::Bool(settings.own_voice),
         "mic_device" => SettingValue::ListItem(settings.mic_device.clone()),
         "speech_model" => {
             SettingValue::ListItem(settings.speech_model.as_ref().map(|m| m.0.clone()))
@@ -649,6 +660,7 @@ pub fn set_setting(settings: &mut Settings, id: &str, value: SettingValue) -> Re
         ("learn_from_edits", SettingValue::Bool(v)) => settings.learn_from_edits = v,
         ("read_screen", SettingValue::Bool(v)) => settings.read_screen = v,
         ("live_words", SettingValue::Bool(v)) => settings.live_words = v,
+        ("own_voice", SettingValue::Bool(v)) => settings.own_voice = v,
         ("mic_device", SettingValue::ListItem(v)) => settings.mic_device = v,
         ("speech_model", SettingValue::ListItem(v)) => {
             settings.speech_model = v.map(ModelId::new);

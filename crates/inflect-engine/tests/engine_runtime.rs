@@ -247,6 +247,8 @@ struct FakeSttControl {
     /// waits for it.
     slot: Arc<Mutex<()>>,
     turns: Arc<FakeTurns>,
+    /// Every speaker model it was given, `None` for none.
+    own_voices: Arc<Mutex<Vec<Option<PathBuf>>>>,
 }
 
 /// Turns of the recognizer that work which can wait is given, and passes held in them.
@@ -339,6 +341,7 @@ impl FakeTurns {
 impl FakeSttControl {
     fn new(transcript: &str) -> Self {
         Self {
+            own_voices: Arc::default(),
             loaded: Arc::new(AtomicBool::new(false)),
             load_count: Arc::new(AtomicUsize::new(0)),
             unload_count: Arc::new(AtomicUsize::new(0)),
@@ -544,6 +547,14 @@ impl SttEngine for FakeSttEngine {
         self.ctrl.loaded.store(false, Ordering::SeqCst);
         if let Some(tx) = self.ctrl.unloaded.lock().unwrap().take() {
             let _ = tx.send(());
+        }
+    }
+
+    fn set_own_voice(&mut self, model: Option<&Path>) {
+        let model = model.map(Path::to_path_buf);
+        let mut given = self.ctrl.own_voices.lock().unwrap();
+        if given.last().unwrap_or(&None) != &model {
+            given.push(model);
         }
     }
 
@@ -1164,6 +1175,7 @@ struct FakeLlmBehavior {
     build_count: Arc<AtomicUsize>,
     built: Arc<Mutex<Vec<ProviderConfig>>>,
     ready_now: Arc<AtomicBool>,
+    made_for_dictation: Arc<AtomicBool>,
     seen_user_prompts: Arc<Mutex<Vec<String>>>,
     seen_system_prompts: Arc<Mutex<Vec<String>>>,
     primed_with: Arc<Mutex<Vec<LlmRequest>>>,
@@ -1191,6 +1203,7 @@ impl FakeLlmBehavior {
             build_count: Arc::new(AtomicUsize::new(0)),
             built: Arc::default(),
             ready_now: Arc::new(AtomicBool::new(true)),
+            made_for_dictation: Arc::default(),
             seen_user_prompts: Arc::new(Mutex::new(Vec::new())),
             seen_system_prompts: Arc::new(Mutex::new(Vec::new())),
             primed_with: Arc::new(Mutex::new(Vec::new())),
@@ -1246,6 +1259,10 @@ impl LlmProvider for FakeLlmProvider {
 
     fn is_ready_now(&self) -> bool {
         self.behavior.ready_now.load(Ordering::SeqCst)
+    }
+
+    fn is_made_for_dictation(&self) -> bool {
+        self.behavior.made_for_dictation.load(Ordering::SeqCst)
     }
 
     fn cancel_in_flight(&self) {
@@ -5659,18 +5676,30 @@ fn fell_back_lines(rig: &Rig) -> Vec<String> {
 #[test]
 fn a_rewrite_with_no_language_model_installed_says_so_in_history_and_in_the_log() {
     let missing = Some(Rewrite::here(RewriteOutcome::NoModel));
+    let own = ModeId::new("haiku");
     for (label, selected, app, said) in [
+        ("no-llm-own-mode", own.clone(), "com.apple.Notes", missing),
+        // Word rules write the built-in modes, so nothing is missing.
         (
             "no-llm-selected",
             ModeId::professional(),
             "com.apple.Notes",
-            missing.clone(),
+            None,
         ),
-        ("no-llm-rule", ModeId::clean(), "com.apple.mail", missing),
-        // Word rules write a prompt, so nothing is missing.
+        ("no-llm-rule", ModeId::clean(), "com.apple.mail", None),
         ("no-llm-prompt", ModeId::clean(), "com.apple.Terminal", None),
     ] {
         let rig = Rig::logged(label, "um the harbour tour starts at nine");
+        rig.engine
+            .create_mode(Mode {
+                id: own.clone(),
+                name: "Haiku".to_owned(),
+                kind: ModeKind::Custom {
+                    instructions: "Write it as a haiku.".to_owned(),
+                },
+                polish: PolishBackend::Llm(ProviderId::local()),
+            })
+            .unwrap();
         select_mode(&rig, selected);
         turn_app_styles_on(&rig);
         rig.front_app.set_app(app, "An app", None);
@@ -6025,6 +6054,93 @@ fn clean_says_nothing_about_a_model_that_left_the_text_alone() {
     }
 }
 
+/// A model made for dictation reads every piece, in the request it was made for, and only what it
+/// can explain is used.
+#[test]
+fn a_model_made_for_dictation_is_asked_in_clean_and_professional_alone() {
+    let said = "We need a one on one talk by Friday.";
+    for mode in [ModeId::clean(), ModeId::professional()] {
+        let rig = rig_with_a_model("made-for-dictation", said, mode.clone());
+        rig.llm.made_for_dictation.store(true, Ordering::SeqCst);
+        *rig.llm.edit.lock().unwrap() = Some(|text| text.replace("one on one", "one-on-one"));
+        hold_and_release(&rig);
+        assert_eq!(asked(&rig), [said], "{mode}");
+        let request = rig.llm.seen_system_prompts.lock().unwrap()[0].clone();
+        assert!(
+            request.starts_with("Clean up this dictated transcript."),
+            "{request}"
+        );
+        let primed = rig.llm.primed_with.lock().unwrap()[0].system_prompt.clone();
+        assert_eq!(primed, request, "{mode}");
+        let pasted = rig.injector.pasted.lock().unwrap().clone();
+        assert_eq!(pasted, ["We need a one-on-one talk by Friday."], "{mode}");
+
+        *rig.llm.edit.lock().unwrap() = Some(|_| "We need a one-on-one talk.".to_owned());
+        let again = rig.engine.polish_text(said, Some(&mode), None).unwrap();
+        assert_eq!(again.final_text, said, "{mode}");
+        rig.engine.shutdown().unwrap();
+    }
+    for mode in [ModeId::casual(), ModeId::raw(), ModeId::prompt()] {
+        let rig = rig_with_a_model("not-made-for-this", said, mode.clone());
+        rig.llm.made_for_dictation.store(true, Ordering::SeqCst);
+        hold_and_release(&rig);
+        assert_eq!(asked(&rig), Vec::<String>::new(), "{mode}");
+        rig.engine.shutdown().unwrap();
+    }
+}
+
+/// On a slow computer a dictation waits for it once, and the next one goes out at once.
+#[test]
+fn nobody_waits_twice_for_a_model_that_is_too_slow() {
+    let said = "We need a one on one talk by Friday.";
+    let rig = rig_with_a_model("slow-computer", said, ModeId::clean());
+    rig.llm.made_for_dictation.store(true, Ordering::SeqCst);
+    *rig.llm.delay.lock().unwrap() = Duration::from_secs(2);
+    hold_and_release(&rig);
+    assert_eq!(asked(&rig).len(), 1);
+    let levels = count(&rig, is_level);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, levels + 1, is_level));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 2, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+    let pasted = rig.injector.pasted.lock().unwrap().clone();
+    assert_eq!(pasted, [said, said]);
+    assert_eq!(asked(&rig).len(), 1, "{:?}", asked(&rig));
+}
+
+/// Not for a piece it was asked about before release either.
+#[test]
+fn nobody_waits_for_a_piece_under_way_that_would_come_too_late() {
+    let said = "We need a one on one talk by Friday.";
+    let rig = rig_with_a_model("slow-computer-ahead", said, ModeId::professional());
+    let mut settings = rig.engine.settings();
+    settings.llm_timeout_ms = 1_000;
+    rig.engine.update_settings(settings).unwrap();
+    rig.llm.made_for_dictation.store(true, Ordering::SeqCst);
+    *rig.llm.delay.lock().unwrap() = Duration::from_secs(3);
+    hold_and_release(&rig);
+
+    let levels = count(&rig, is_level);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, levels + 1, is_level));
+    rig.stt.settle(said);
+    wait_until("the piece was not asked about ahead", || {
+        asked(&rig).len() == 2
+    });
+    let released = Instant::now();
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 2, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+    assert!(released.elapsed() < Duration::from_millis(700));
+}
+
 /// Even when the settings give the local model's id to a service.
 #[test]
 fn clean_sends_no_words_to_a_connected_service() {
@@ -6112,10 +6228,7 @@ fn a_local_model_that_was_deleted_gives_way_to_an_installed_one() {
     let rig = Rig::new("deleted-only-local", "send the report");
     gone(&rig);
     hold_and_release(&rig);
-    assert_eq!(
-        newest_rewrite(&rig),
-        Some(Rewrite::here(RewriteOutcome::NoModel))
-    );
+    assert_eq!(newest_rewrite(&rig), None, "word rules write Professional");
 }
 
 #[test]
@@ -8811,4 +8924,131 @@ fn a_word_learned_in_small_letters_never_takes_a_capital_and_gets_it_back() {
         pasted(&rig)[1..],
         ["I will ask Tallis about it.", "Ask Tallis about the keys."]
     );
+}
+
+fn speaker_spec() -> ModelSpec {
+    let mut spec = sample_model_spec(inflect_core::SPEAKER_MODEL);
+    spec.kind = ModelKind::Speaker;
+    spec
+}
+
+/// A rig whose speech model can leave out others, or not, and whose catalog has the speaker
+/// model.
+fn own_voice_rig(label: &str, can: bool) -> Rig {
+    let rig = Rig::new(label, "Hello there");
+    for model in rig.models.installed.lock().unwrap().iter_mut() {
+        model.spec.capabilities.word_timings = can;
+        model.spec.capabilities.streaming = !can;
+    }
+    rig.stt.word_timings.store(can, Ordering::SeqCst);
+    rig.stt.streaming.store(!can, Ordering::SeqCst);
+    rig.models.catalog.lock().unwrap().push(speaker_spec());
+    rig
+}
+
+fn is_speaker_download(event: &ObservedEvent) -> bool {
+    matches!(event, ObservedEvent::Download(p) if p.model_id.as_str() == inflect_core::SPEAKER_MODEL)
+}
+
+fn wait_own_voice(rig: &Rig, given: &[Option<&str>]) {
+    let given: Vec<_> = given.iter().map(|path| path.map(PathBuf::from)).collect();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while *rig.stt.own_voices.lock().unwrap() != given {
+        assert!(
+            Instant::now() < deadline,
+            "{:?} instead of {given:?}",
+            rig.stt.own_voices.lock().unwrap()
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+const SPEAKER_FILE: &str = "/fake/nemotron-3-diarization.gguf";
+
+#[test]
+fn write_only_my_voice_fetches_its_model_and_dictation_goes_on_until_it_is_there() {
+    let rig = own_voice_rig("own-voice", true);
+    dictate_again(&rig, 1);
+    let gate = Gate::closed();
+    let (tx, started) = mpsc::channel();
+    *rig.models.pull_gate.lock().unwrap() = Some(gate.clone());
+    *rig.models.pull_started.lock().unwrap() = Some(tx);
+    with_settings(&rig, |s| s.own_voice = true);
+    started.recv_timeout(Duration::from_secs(2)).unwrap();
+    dictate_again(&rig, 2);
+    wait_own_voice(&rig, &[]);
+    gate.open();
+    wait_own_voice(&rig, &[Some(SPEAKER_FILE)]);
+    dictate_again(&rig, 3);
+    // Off, it leaves the memory at once and stays on the disk, so that on needs no download.
+    with_settings(&rig, |s| s.own_voice = false);
+    wait_own_voice(&rig, &[Some(SPEAKER_FILE), None]);
+    let downloads = count(&rig, is_speaker_download);
+    with_settings(&rig, |s| s.own_voice = true);
+    let all = [Some(SPEAKER_FILE), None, Some(SPEAKER_FILE)];
+    wait_own_voice(&rig, &all);
+    assert_eq!(count(&rig, is_speaker_download), downloads);
+
+    // Without its model the setting is off.
+    let id = ModelId::new(inflect_core::SPEAKER_MODEL);
+    rig.engine.delete_model(&id).unwrap();
+    assert!(!rig.engine.settings().own_voice);
+    assert_eq!(rig.stt.own_voices.lock().unwrap().last(), Some(&None));
+}
+
+#[test]
+fn turning_write_only_my_voice_off_ends_its_download() {
+    let rig = own_voice_rig("own-voice-cancel", true);
+    let gate = Gate::closed();
+    let (tx, started) = mpsc::channel();
+    *rig.models.pull_gate.lock().unwrap() = Some(gate.clone());
+    *rig.models.pull_started.lock().unwrap() = Some(tx);
+    with_settings(&rig, |s| s.own_voice = true);
+    started.recv_timeout(Duration::from_secs(2)).unwrap();
+    with_settings(&rig, |s| s.own_voice = false);
+    gate.open();
+    assert!(wait_count(&rig, 1, |e| {
+        matches!(e, ObservedEvent::Download(p) if matches!(p.phase, DownloadPhase::Failed { .. }))
+    }));
+    dictate_again(&rig, 1);
+    wait_own_voice(&rig, &[]);
+}
+
+#[test]
+fn a_speech_model_that_cannot_leave_out_others_downloads_nothing_for_it() {
+    let rig = own_voice_rig("own-voice-cannot", false);
+    with_settings(&rig, |s| s.own_voice = true);
+    dictate_again(&rig, 1);
+    assert_eq!(count(&rig, is_speaker_download), 0);
+}
+
+/// If the speaker model is what ends the helper, the words must come out all the same.
+#[test]
+fn a_helper_that_dies_comes_back_without_the_speaker_model_for_that_dictation() {
+    let rig = own_voice_rig("own-voice-dies", true);
+    rig.models.installed.lock().unwrap().push(InstalledModel {
+        path: PathBuf::from(SPEAKER_FILE),
+        size_bytes: 1_024,
+        sha256: None,
+        installed_at: 1,
+        spec: speaker_spec(),
+    });
+    with_settings(&rig, |s| s.own_voice = true);
+    wait_own_voice(&rig, &[Some(SPEAKER_FILE)]);
+    dictate_again(&rig, 1);
+    let levels = count(&rig, is_level);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, levels + 1, is_level));
+    rig.stt.dies_while_fed.store(true, Ordering::SeqCst);
+    rig.audio.push_chunk(speech_samples(3_200));
+    wait_own_voice(&rig, &[Some(SPEAKER_FILE), None]);
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 2, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+    dictate_again(&rig, 3);
+    let all = [Some(SPEAKER_FILE), None, Some(SPEAKER_FILE)];
+    wait_own_voice(&rig, &all);
 }

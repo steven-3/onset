@@ -1069,6 +1069,7 @@ pub struct FfiSettings {
     pub read_screen: bool,
     pub app_styles: FfiAppStyles,
     pub live_words: bool,
+    pub own_voice: bool,
     pub updates: FfiUpdateSettings,
 }
 
@@ -1095,6 +1096,7 @@ impl From<Settings> for FfiSettings {
             read_screen: value.read_screen,
             app_styles: value.app_styles.into(),
             live_words: value.live_words,
+            own_voice: value.own_voice,
             updates: value.updates.into(),
         }
     }
@@ -1123,6 +1125,7 @@ impl From<FfiSettings> for Settings {
             read_screen: value.read_screen,
             app_styles: value.app_styles.into(),
             live_words: value.live_words,
+            own_voice: value.own_voice,
             updates: value.updates.into(),
         }
     }
@@ -1354,6 +1357,7 @@ impl From<FfiHistoryQuery> for HistoryQuery {
 pub enum FfiModelKind {
     Speech,
     Llm,
+    Speaker,
 }
 
 impl From<ModelKind> for FfiModelKind {
@@ -1361,6 +1365,7 @@ impl From<ModelKind> for FfiModelKind {
         match value {
             ModelKind::Speech => Self::Speech,
             ModelKind::Llm => Self::Llm,
+            ModelKind::Speaker => Self::Speaker,
         }
     }
 }
@@ -1370,6 +1375,7 @@ impl From<FfiModelKind> for ModelKind {
         match value {
             FfiModelKind::Speech => Self::Speech,
             FfiModelKind::Llm => Self::Llm,
+            FfiModelKind::Speaker => Self::Speaker,
         }
     }
 }
@@ -2164,6 +2170,23 @@ impl From<SettingDescriptor> for FfiSettingDescriptor {
             kind: value.kind.into(),
             default_value: value.default.into(),
             platforms: value.platforms.iter().copied().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiModelLicense {
+    pub about: String,
+    pub read: String,
+    pub page: String,
+}
+
+impl From<inflect_core::copy::ModelLicense> for FfiModelLicense {
+    fn from(value: inflect_core::copy::ModelLicense) -> Self {
+        Self {
+            about: value.about,
+            read: value.read.to_owned(),
+            page: value.page.to_owned(),
         }
     }
 }

@@ -3,12 +3,12 @@
 
 use super::canvas::Type;
 use super::edit::{Edit, chosen_rewriting_model};
-use super::frame::notices;
+use super::frame::{SHEET_SCROLL, notices};
 use super::host::WindowCommand;
 use super::icons::Icon;
 use super::kit::{
-    Kind, badge, button, explained_group, icon, named_row, page, paragraph, progress, row_button,
-    words,
+    self, Kind, badge, button, explained_group, icon, named_row, page, paragraph, progress,
+    row_button, sheet_buttons, words,
 };
 use super::model::{Confirm, Model, Msg, PAGE_SCROLL};
 use super::node::{Len, MenuLine, Node, Pad, Paper, Role, Says};
@@ -19,8 +19,8 @@ use crate::settings_menu::SettingChange;
 use inflect_core::copy::{
     CANCEL, DELETE, MODEL_CHECKING, MODEL_CONNECTING, MODEL_DELETE, MODEL_DELETE_ABOUT,
     MODEL_DOWNLOAD, MODEL_IN_USE, MODEL_NEXT, MODEL_RECOMMENDED, MODEL_USE, MODELS_REWRITING,
-    MODELS_SPEECH, PAGE_MODELS, TRY_AGAIN, delete_question, model_about, models_rewriting_about,
-    models_speech_about,
+    MODELS_SPEECH, ModelLicense, PAGE_MODELS, TRY_AGAIN, delete_question, model_about,
+    model_license, models_rewriting_about, models_speech_about,
 };
 use inflect_core::tokens::{colors, layout, space};
 use inflect_core::{ModelId, ModelKind, ModelSpec, SettingValue};
@@ -74,6 +74,7 @@ fn in_use(model: &Model, kind: ModelKind) -> Option<&ModelId> {
     let chosen = match kind {
         ModelKind::Speech => settings.speech_model.as_ref(),
         ModelKind::Llm => chosen_rewriting_model(settings),
+        ModelKind::Speaker => None,
     };
     let found = match chosen {
         Some(chosen) => here.find(|it| it.id == *chosen),
@@ -126,6 +127,7 @@ fn role_of(model: &Model, at: usize, spec: &ModelSpec, none_here: bool) -> Model
     let own = match spec.kind {
         ModelKind::Speech => ModelRole::Speech,
         ModelKind::Llm => ModelRole::Rewrite,
+        ModelKind::Speaker => return other,
     };
     let state = model.host.models.state(own);
     let other_runs = model.host.models.state(other).is_busy();
@@ -169,7 +171,10 @@ fn installed_row(model: &Model, spec: &ModelSpec) -> Node {
                 id: SPEECH_MODEL_ID,
                 value: SettingValue::ListItem(Some(id.to_owned())),
             }),
-            ModelKind::Llm => Msg::Edit(Edit::UseRewritingModel(spec.id.clone())),
+            // The page has no rows for the speaker model, which nobody chooses.
+            ModelKind::Llm | ModelKind::Speaker => {
+                Msg::Edit(Edit::UseRewritingModel(spec.id.clone()))
+            }
         };
         labelled_button(
             format!("use.{id}"),
@@ -209,7 +214,7 @@ fn missing_row(model: &Model, spec: &ModelSpec, role: ModelRole) -> Node {
     let id = spec.id.as_str();
     let state = model.host.models.state(role);
     let mut name = vec![words(&spec.name, Type::Label, colors::TEXT)];
-    if spec.recommended {
+    if spec.recommended && spec.kind == ModelKind::Speech {
         name.push(badge(MODEL_RECOMMENDED));
     }
     let mut said = vec![about_line(spec)];
@@ -249,7 +254,10 @@ fn missing_row(model: &Model, spec: &ModelSpec, role: ModelRole) -> Node {
         } else {
             Kind::Other
         };
-        let get = Msg::Ask(WindowCommand::Download(role));
+        let get = match model_license(&spec.license) {
+            Some(license) => Msg::ShowLicense(role, license),
+            None => Msg::Ask(WindowCommand::Download(role)),
+        };
         labelled_button(
             format!("download.{id}"),
             kind,
@@ -268,6 +276,39 @@ fn missing_row(model: &Model, spec: &ModelSpec, role: ModelRole) -> Node {
     } else {
         row
     }
+}
+
+/// What the license of a model asks for, before its download.
+pub fn license_sheet(model: &Model, role: ModelRole, license: &ModelLicense) -> Node {
+    let read = button(
+        "license",
+        Kind::Quiet,
+        None,
+        license.read,
+        Msg::Browse(license.page),
+    );
+    let get = Msg::DownloadLicensed(role);
+    let inside = vec![
+        paragraph(&license.about, Type::Label, colors::SECONDARY)
+            .fill()
+            .says(Says::new(Role::Words, &license.about)),
+        sheet_buttons(
+            Some(read),
+            vec![
+                button("cancel", Kind::Other, None, CANCEL, Msg::CloseSheet),
+                button("get-licensed", Kind::Main, None, MODEL_DOWNLOAD, get)
+                    .enabled(!model.host.dictating),
+            ],
+        ),
+    ];
+    let name = match role {
+        ModelRole::Other(at) => model
+            .catalog
+            .get(at as usize)
+            .map(|spec| spec.name.as_str()),
+        ModelRole::Speech | ModelRole::Rewrite => None,
+    };
+    kit::sheet(name.unwrap_or(MODEL_DOWNLOAD), SHEET_SCROLL, inside)
 }
 
 /// How far a download is, under the row of its model.

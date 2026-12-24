@@ -149,7 +149,7 @@
       "sha256": "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
       "size_bytes": 1117320736,
       "license": "Apache-2.0",
-      "description": "Fast rewrites in a small download.",
+      "description": "Fast. Follows simple instructions of modes you write yourself.",
       "recommended": true
     },
     {
@@ -166,8 +166,44 @@
       "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
       "size_bytes": 2740937888,
       "license": "Apache-2.0",
-      "description": "Stronger rewrites, also with your own instructions. A larger download.",
+      "description": "Follows your own instructions better. A larger download.",
       "recommended": false
+    },
+    {
+      "id": "openwhispr-text-edit-0.8b-v1-q4_k_m",
+      "kind": "Llm",
+      "name": "OpenWhispr Text Edit 0.8B",
+      "source": {
+        "HuggingFace": {
+          "repo": "OpenWhispr/openwhispr-text-edit-0.8b-GGUF",
+          "revision": "10d3c105d746f24f3ea7e18b151fef77ef62a39b",
+          "filename": "openwhispr-text-edit-0.8b-v1-Q4_K_M.gguf"
+        }
+      },
+      "sha256": "ff8c0e370a6be9cc4e0cc7937fe2cc14a3257a657d73e72c688e6de5248733a2",
+      "size_bytes": 529297728,
+      "license": "AGPL-3.0",
+      "languages": ["en"],
+      "description": "Made for dictation. Puts a little right in about one text in ten, in Clean and Professional only. Most people do not need it.",
+      "recommended": false
+    }
+  ],
+  "speaker": [
+    {
+      "id": "nemotron-3-diarization",
+      "kind": "Speaker",
+      "name": "Nemotron 3 Diarization",
+      "source": {
+        "HuggingFace": {
+          "repo": "handy-computer/Nemotron-3-Diarization-gguf",
+          "revision": "dfb4385f5adcd8a108821404b787dbf3835b4590",
+          "filename": "Nemotron-3-Diarization-Q8_0.gguf"
+        }
+      },
+      "sha256": "8bb6dbb3de10c94f2b413e83e0219f6a7c4a86e3a9be3074e2b46e17b9770028",
+      "size_bytes": 108664384,
+      "license": "OpenMDW 1.1",
+      "description": "Tells voices apart, for \"Write only my voice\". By NVIDIA, free to use."
     }
   ]
 }

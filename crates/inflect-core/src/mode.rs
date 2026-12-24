@@ -82,9 +82,10 @@ impl Mode {
     }
 
     /// Whether the mode cannot do what it says without the language model on this computer. Word
-    /// rules write a prompt by themselves, and a model only says its lines better.
+    /// rules write the built-in modes by themselves. Nothing but a model follows the instructions
+    /// of a mode the user wrote.
     pub fn needs_local_model(&self) -> bool {
-        !matches!(self.kind, ModeKind::Prompt)
+        matches!(self.kind, ModeKind::Custom { .. })
             && self.polish == PolishBackend::Llm(ProviderId::local())
     }
 

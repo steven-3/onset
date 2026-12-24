@@ -400,6 +400,77 @@ fn whisper_declines_the_stream_and_keeps_its_helper_for_the_one_shot_path() {
     engine.unload();
 }
 
+/// The speaker model reaches a helper before its speech model, and one that runs at once. No
+/// answer comes, so the answers to what is asked next stay in step.
+#[test]
+fn the_helper_is_told_which_speaker_model_to_use() {
+    let dir = TempDir::new("own-voice");
+    let marker = dir.path.join("own-voice.marker");
+    let mut cfg = config_for(&fake_worker_bin(), "own_voice");
+    cfg.worker_args.push(marker.to_string_lossy().into_owned());
+    let mut engine = TranscribeCppEngine::with_worker_config(cfg);
+    let told = || fs::read_to_string(&marker).unwrap_or_default();
+
+    engine.set_own_voice(Some(Path::new("/a.gguf")));
+    assert!(engine.worker_pid().is_none(), "no helper starts for it");
+    engine.load(Path::new("/speech.gguf")).unwrap();
+    engine.set_own_voice(Some(Path::new("/a.gguf")));
+    engine.set_own_voice(None);
+    let heard = engine.transcribe(&[0.1; 800], &SttOptions::default());
+    assert_eq!(heard.unwrap().text, "samples=800");
+    assert_eq!(told(), "\"/a.gguf\"\nnull\n");
+
+    // A new helper is told nothing while the setting is off.
+    engine.unload();
+    engine.load(Path::new("/speech.gguf")).unwrap();
+    engine
+        .transcribe(&[0.1; 8], &SttOptions::default())
+        .unwrap();
+    assert!(!told().contains("null\nnull"), "{}", told());
+}
+
+/// How the user sounds outlives the helper, which goes whenever its memory is wanted, and is
+/// forgotten when the setting is turned off.
+#[test]
+fn the_next_helper_is_told_how_the_user_sounds() {
+    let dir = TempDir::new("known-voice");
+    let marker = dir.path.join("known-voice.marker");
+    let mut cfg = config_for(&fake_worker_bin(), "own_voice");
+    cfg.worker_args.push(marker.to_string_lossy().into_owned());
+    let mut engine = TranscribeCppEngine::with_worker_config(cfg);
+    let mut told_after = |change: &dyn Fn(&mut TranscribeCppEngine)| {
+        engine.load(Path::new("/speech.gguf")).unwrap();
+        let mut stream = engine.start_stream(&SttOptions::default()).unwrap();
+        stream.feed(&[0.1; 8]).unwrap();
+        stream.finish().unwrap();
+        change(&mut engine);
+        // The answer to a later request says that the helper read what came before it.
+        engine
+            .transcribe(&[0.1; 8], &SttOptions::default())
+            .unwrap();
+        engine.unload();
+        let _ = fs::remove_file(&marker);
+        engine.load(Path::new("/speech.gguf")).unwrap();
+        engine
+            .transcribe(&[0.1; 8], &SttOptions::default())
+            .unwrap();
+        fs::read_to_string(&marker).unwrap_or_default()
+    };
+    let on = |engine: &mut TranscribeCppEngine| engine.set_own_voice(Some(Path::new("/a.gguf")));
+    assert_eq!(
+        told_after(&on),
+        "\"/a.gguf\"\nvoice [0, 0, 0, 63, 0, 0, 0, 191]\n"
+    );
+    let off_and_on = |engine: &mut TranscribeCppEngine| {
+        engine
+            .transcribe(&[0.1; 8], &SttOptions::default())
+            .unwrap();
+        engine.set_own_voice(None);
+        on(engine);
+    };
+    assert_eq!(told_after(&off_and_on), "\"/a.gguf\"\n");
+}
+
 #[test]
 fn dropping_unfinished_stream_aborts_and_keeps_worker_reusable() {
     let worker = fake_worker_bin();

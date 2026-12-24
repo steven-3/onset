@@ -10,12 +10,12 @@ The core is Rust. The app is a thin SwiftUI and AppKit shell over it. See [docs/
 
 - Hold-to-talk and hands-free dictation with a recording strip. Esc cancels. Text is pasted at the cursor or copied to the clipboard.
 - Local speech models downloaded from Hugging Face and checked against a SHA-256. Cohere Transcribe 2 Nano is the default. Parakeet and Whisper are in the catalog.
-- Four built-in modes and custom ones. Casual writes the way people text: fillers out, no full stops or commas between words, and lower case at the start of a sentence. Clean removes fillers, stutters and false starts with rules, and catches more of them when a local language model is installed. Professional rewrites with a language model. Prompt turns a spoken request into what you would have typed to an AI assistant: one line that says what to do, then the details as a list. Rules lay it out at once. Under **Modes** you can let a model on your computer word it, which takes a second longer and is not better on the whole.
+- Four built-in modes and custom ones. Casual writes the way people text: fillers out, no full stops or commas between words, and lower case at the start of a sentence. Clean removes fillers, stutters and false starts with rules, and catches more of them when a local language model is installed. Professional corrects grammar and punctuation. Prompt turns a spoken request into what you would have typed to an AI assistant: paragraphs, and a list where you name several things. Rules lay it out at once. Under **Modes** you can let a model on your computer word it, which takes a second longer and is not better on the whole.
 - **Auto** is the mode you start with: it picks one for the app you write in. Mail uses Professional, messages and team chat use Casual, and terminals, code editors and AI assistants like T3 Code use Prompt. Change what it picks, also for all other apps, in **Modes**. Pick any other mode in the menu bar and it counts in every app until you pick Auto again. On Windows this is the switch **Write for the app**.
 - Smart formatting, on unless you turn it off in Settings. It works in every mode. A list you speak becomes a numbered list ("one, book the room, two, order lunch", "step one", "bullet"), spoken numbers, dates and times become digits where people type digits, "quote … unquote" or "in quotes" puts quotation marks around the words, and a word followed by its spelling ("Kaitlyn, K A I T L Y N") is written as spelled. File names, web and mail addresses said out loud are written as such ("config dot py"), and in editors, coding assistants and terminals so are paths, options and whole commands ("git checkout dash b feature slash login"). Speech that only talks about these things is left alone. It applies to English.
 - A personal vocabulary that fixes names the recognizer mishears. Correct the spelling of a name right after Onset types it, and Onset spells it your way from then on. It says "Learned Kaitlyn", with Undo. "Fix a word" in History does the same for an older dictation.
 - History with timings for each dictation.
-- A local language model for Professional, or a remote provider you configure.
+- An optional language model on your computer for modes you write yourself, or a remote provider you configure. The built-in modes work without one.
 - A headless CLI, `inflect`, for transcription, model management and benchmarks.
 
 ## Build and run
@@ -118,5 +118,16 @@ The machine these numbers come from has no microphone, and its build shell has n
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+The models are not part of Onset. Each one is a separate download from its makers' page on Hugging Face, with a license of its own that `crates/inflect-models/data/catalog.json` names:
+
+| Model | License |
+| --- | --- |
+| Cohere Transcribe 2 and 2 Nano, Qwen2.5 1.5B, Qwen3.5 4B | Apache 2.0 |
+| Parakeet Unified English | NVIDIA Open Model License |
+| Whisper large-v3-turbo | MIT |
+| OpenWhispr Text Edit 0.8B | AGPL-3.0 |
+
+Onset shows the AGPL-3.0 before it downloads that last one. None of OpenWhispr's code is in this repository, only the format of a request that its model page describes.
 
 The text and swipes that Onset's word lists and small networks were made from are credited in [THIRD_PARTY.md](apps/ios/THIRD_PARTY.md), for all platforms.

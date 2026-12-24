@@ -45,6 +45,7 @@ pub fn view(model: &Model, clock: &dyn Clock) -> Node {
             Sheet::Try(tried) => modes::try_sheet(model, tried),
             Sheet::Service(service) => services::sheet(model, service),
             Sheet::Confirm(confirm) => confirm_sheet(model, confirm),
+            Sheet::License(role, license) => models::license_sheet(model, *role, license),
         };
         let scrim = Node::space(Len::Fill, Len::Fill).paper(Paper::Scrim);
         layers.extend([scrim, sheet]);

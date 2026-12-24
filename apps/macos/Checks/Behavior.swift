@@ -264,14 +264,15 @@ struct Behavior {
         }
         let store = Store(engine)
 
-        // Auto wants the model for some apps. Of the modes, Professional wants it, Clean and Prompt do not.
-        precondition(store.settings.picked == .auto && store.languageModelOffer?.id == model.id)
-        store.pick(.mode(id: "clean"))
-        precondition(store.languageModelOffer == nil, "Clean alone needs no language model")
-        store.pick(.mode(id: "prompt"))
-        precondition(store.languageModelOffer == nil, "Word rules write a prompt")
-        store.pick(.mode(id: "professional"))
-        precondition(store.languageModelOffer?.id == model.id, "Professional without a language model went unmentioned")
+        // Only a mode the user wrote needs the model. Word rules write the others, also on Auto.
+        precondition(store.settings.picked == .auto && store.languageModelOffer == nil, "Auto needs no language model")
+        for id in ["clean", "prompt", "professional"] {
+            store.pick(.mode(id: id))
+            precondition(store.languageModelOffer == nil, "\(id) needs no language model")
+        }
+        guard let own = store.settings.modes.last(where: \.custom) else { throw EngineFailure(message: "No custom mode") }
+        store.pick(own.pick)
+        precondition(store.languageModelOffer?.id == model.id, "A mode of their own without a language model went unmentioned")
         engine.status = .noModel
         precondition(store.languageModelOffer == nil, "The offer stands beside a dictation that cannot start")
         engine.status = .ready
@@ -323,6 +324,14 @@ struct Behavior {
                    hides: ["Don’t show this again"], "History during the download")
         store.cancelDownload(model.id)
         try expect(await words(HistoryPage()), shows: [download], "History after a cancelled download")
+
+        var licensed = model
+        licensed.license = "AGPL-3.0"
+        guard modelLicense(license: model.license) == nil, let license = modelLicense(license: licensed.license) else {
+            throw EngineFailure(message: "The AGPL is not shown before a download, or the MIT license is")
+        }
+        try expect(await words(LicenseSheet(model: licensed, license: license)), shows: [licensed.name, license.about, license.read, "Download"],
+                   "The license of a model before its download")
 
         let other = Store(engine)
         other.dismissLanguageModelOffer()

@@ -6,6 +6,8 @@ This is about the Mac app. The iPhone app has [its own page](apps/ios/PRIVACY.md
 
 Onset turns it into text on your Mac. The recording is never written to disk and never sent anywhere.
 
+When you turn on Settings > General > **Write only my voice**, Onset keeps about six seconds of how you sound in memory, taken from dictations in which nobody else talked. That is how it tells you from other people. It is never written to disk, and it is gone when you turn the setting off or quit Onset.
+
 ## The window you dictate into
 
 When you hold the key, Onset reads the text of the window in front: what is visible in it, and a little text on each side of the cursor. That is how it knows that you said "Opus 5.6" and not "Hope it's top and six", and how to spell the name of the person whose mail you answer. It uses the Accessibility permission you gave it to paste. It takes no picture of your screen and asks for no permission to record it.

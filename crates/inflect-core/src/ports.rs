@@ -127,6 +127,11 @@ pub trait SttInterrupt: Send + Sync {
 pub trait SttEngine: Send {
     fn load(&mut self, model_path: &Path) -> Result<()>;
     fn unload(&mut self);
+    /// The speaker model with which dictations leave out what others say, for speech models that
+    /// [can](ModelCapabilities::can_leave_out_others). It is loaded and unloaded together with
+    /// the speech model, and at once when that is loaded already. `None` writes down every voice.
+    /// Recorded files always do.
+    fn set_own_voice(&mut self, _model: Option<&Path>) {}
     fn is_loaded(&self) -> bool;
     fn capabilities(&self) -> ModelCapabilities;
     fn transcribe(&mut self, audio: &[f32], opts: &SttOptions) -> Result<Transcript>;
@@ -216,6 +221,10 @@ pub trait LlmProvider: Send + Sync {
     /// and test fakes default to `true`; local workers override this from live slot state.
     fn is_ready_now(&self) -> bool {
         true
+    }
+    /// Whether the model only edits dictations: see [`crate::is_made_for_dictation`].
+    fn is_made_for_dictation(&self) -> bool {
+        false
     }
     /// Reads the start of a request that is about to come, so the request itself has less to
     /// read. `req` holds the instructions and no transcript. A provider that keeps nothing

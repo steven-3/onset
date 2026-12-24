@@ -141,6 +141,9 @@ type WireMessage = std::result::Result<Option<Response>, InflectError>;
 /// The newest live text the helper pushed, and the stream it belongs to.
 type LiveSlot = Arc<Mutex<Option<(u64, LiveText)>>>;
 
+/// How the user sounds, as the helper learned it. It outlives the helper and is only in memory.
+type KnownVoice = Arc<Mutex<Vec<f32>>>;
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -203,7 +206,7 @@ struct LiveWorker {
 }
 
 impl LiveWorker {
-    fn spawn(config: &WorkerConfig, generation: u64) -> Result<Self> {
+    fn spawn(config: &WorkerConfig, generation: u64, voice: KnownVoice) -> Result<Self> {
         let worker_bin = resolve_worker_path(config)?;
         let mut cmd = Command::new(&worker_bin);
         cmd.args(&config.worker_args)
@@ -259,6 +262,7 @@ impl LiveWorker {
                                     *slot = Some((stream_id, live));
                                 }
                             }
+                            Ok(Response::LearnedVoice { sound }) => *lock(&voice) = sound,
                             Ok(resp) => {
                                 if tx.send(Ok(Some(resp))).is_err() {
                                     break;
@@ -464,6 +468,12 @@ impl LiveWorker {
     }
 }
 
+fn own_voice(model: Option<&Path>) -> Request {
+    Request::OwnVoice {
+        model_path: model.and_then(Path::to_str).map(str::to_owned),
+    }
+}
+
 fn frame_write_error(err: FrameError) -> InflectError {
     InflectError::Stt(format!("failed sending frame to STT worker: {err}"))
 }
@@ -496,6 +506,9 @@ impl ProxySlot {
 /// loads the model; `unload` (and `Drop`) terminates the helper and reclaims all GPU memory.
 pub struct ProxySttEngine {
     config: WorkerConfig,
+    /// The speaker model the helper is to use.
+    own_voice: Option<PathBuf>,
+    known_voice: KnownVoice,
     slot: Arc<Mutex<ProxySlot>>,
     interrupt: Arc<ProxyInterrupt>,
 }
@@ -593,6 +606,8 @@ impl ProxySttEngine {
     pub fn with_config(config: WorkerConfig) -> Self {
         Self {
             config,
+            own_voice: None,
+            known_voice: KnownVoice::default(),
             slot: Arc::new(Mutex::new(ProxySlot::new())),
             interrupt: Arc::default(),
         }
@@ -647,8 +662,16 @@ impl SttEngine for ProxySttEngine {
         let generation = guard.next_gen;
         guard.next_gen = guard.next_gen.wrapping_add(1).max(1);
 
-        let mut worker = LiveWorker::spawn(&self.config, generation)?;
+        let mut worker =
+            LiveWorker::spawn(&self.config, generation, Arc::clone(&self.known_voice))?;
         let load_res = (|| -> Result<LoadedInfo> {
+            if self.own_voice.is_some() {
+                worker.send(&own_voice(self.own_voice.as_deref()))?;
+                let sound = lock(&self.known_voice).clone();
+                if !sound.is_empty() {
+                    worker.send(&Request::KnownVoice { sound })?;
+                }
+            }
             worker.send(&Request::Load {
                 model_path: path_str.to_owned(),
             })?;
@@ -677,6 +700,21 @@ impl SttEngine for ProxySttEngine {
     fn unload(&mut self) {
         let mut guard = self.slot.lock().unwrap_or_else(|e| e.into_inner());
         guard.take_and_kill_worker(true, self.config.shutdown_grace);
+    }
+
+    fn set_own_voice(&mut self, model: Option<&Path>) {
+        if self.own_voice.as_deref() == model {
+            return;
+        }
+        self.own_voice = model.map(Path::to_path_buf);
+        if model.is_none() {
+            lock(&self.known_voice).clear();
+        }
+        let mut guard = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(worker) = guard.worker.as_mut() {
+            // A helper that is gone is noticed by whoever needs it next.
+            let _ = worker.send(&own_voice(model));
+        }
     }
 
     fn is_loaded(&self) -> bool {
@@ -783,7 +821,7 @@ impl SttEngine for ProxySttEngine {
             InflectError::Stt(format!("non-UTF-8 model path: {}", model_path.display()))
         })?;
 
-        let mut worker = LiveWorker::spawn(&self.config, 0)?;
+        let mut worker = LiveWorker::spawn(&self.config, 0, KnownVoice::default())?;
         let res = (|| -> Result<()> {
             worker.send(&Request::WarmUp {
                 model_path: path_str.to_owned(),
