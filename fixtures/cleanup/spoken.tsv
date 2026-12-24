@@ -206,3 +206,5 @@ s199	dev	long	Whatever you do, do it before the rain, because, um, because the r
 s200	hold	long	I wrote down the, the address, but I don't, I don't think it's, it's right, so can you, can you check it?	I wrote down the address, but I don't think it's right, so can you check it?	=
 s201	join	repeat	It went down, uh, down again in the south.	It went down again in the south.	=
 s202	join	repeat	This is a very, um, very good place to sit.	This is a very good place to sit.	=
+s203	join	restart	The page was empty, and that's, I mean, nobody reads an empty page.	The page was empty, and nobody reads an empty page.	=
+s204	join	keep	It's, she thinks, a good place to sit.	=	=

@@ -80,6 +80,7 @@ impl<'t> Line<'t, '_> {
             .or_else(|| self.given_up_opening(i))
             .or_else(|| self.opens_twice(i))
             .or_else(|| self.led_nowhere(i))
+            .or_else(|| self.only_pointed(i))
             .or_else(|| {
                 let first = self.word(i);
                 (is_function_stutter_word(first) || matches!(first, "so" | "that"))
@@ -760,6 +761,23 @@ impl<'t> Line<'t, '_> {
         let new = self.word(next) == "let's"
             || (self.word(next) == "what" && self.word(next + 1) == "if");
         (new && next > i && !self.next(next).is_empty()).then_some(next)
+    }
+
+    /// "It was empty, and that's, I mean, nobody reads that": the first one says nothing yet.
+    fn only_pointed(&self, i: usize) -> Option<usize> {
+        let who = self.word(i + 1);
+        let someone = subject_root(who).is_some()
+            || matches!(
+                who,
+                "nobody" | "somebody" | "everybody" | "everyone" | "someone" | "people"
+            );
+        (matches!(self.word(i), "that's" | "it's" | "there's")
+            && self.starts_a_clause(i)
+            && self.tokens[i].pauses()
+            && someone
+            && !self.next(i + 1).is_empty()
+            && !self.next(i + 2).is_empty())
+        .then_some(i + 1)
     }
 
     /// "It just make sure the lid is closed": the verb does not go with the subject, and is an

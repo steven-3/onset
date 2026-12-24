@@ -451,17 +451,15 @@ fn opens_a_sentence(rest: &[Word<'_>]) -> bool {
     if POINTERS.contains(&word(0)) && is_auxiliary(word(1)) {
         return true;
     }
-    // "The gray one is too dark", not "the one that is broken" or "the one you are using".
+    // "The gray one is too dark", not "the one that is broken", "the one you are using" or "a
+    // third when they are in".
     if DETERMINERS.contains(&word(0)) {
         return part[1..]
             .iter()
             .take(5)
             .take_while(|word| {
                 !SUBJECTS.contains(&word.lower.as_str())
-                    && !matches!(
-                        word.lower.as_str(),
-                        "that" | "where" | "which" | "who" | "whose"
-                    )
+                    && !OPENS_A_CLAUSE.contains(&word.lower.as_str())
             })
             .skip(1)
             .any(|word| is_auxiliary(&word.lower));
@@ -611,6 +609,7 @@ mod tests {
     fn a_comma_inside_a_sentence_stays() {
         for said in [
             "If it's already open, you can come in.",
+            "You pay a third at the start, a third when the doors are in, and the rest later.",
             "As soon as we know, I'll tell you.",
             "In the letter you sent, we found a mistake.",
             "You're coming on Friday, aren't you?",

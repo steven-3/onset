@@ -89,7 +89,7 @@ fn speech_becomes_what_a_person_would_write() {
             }
         }
     }
-    assert_eq!(count, 202);
+    assert_eq!(count, 204);
     assert!(
         broken.is_empty(),
         "changed what was meant:\n{}",
