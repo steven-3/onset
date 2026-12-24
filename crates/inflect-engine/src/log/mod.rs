@@ -4,7 +4,7 @@ pub use format::format_log_event;
 
 use inflect_core::{
     CancelReason, DiagnosticsProcess, DictationOutcome, FailureReason, HotkeyArmState,
-    HotkeyTapKind, HotkeyTimestampUnit, LastDelivery, ReadinessSnapshot, RecordingTrigger,
+    HotkeyTapKind, HotkeyTimestampUnit, LastDelivery, Made, ReadinessSnapshot, RecordingTrigger,
     SecretField, Style,
 };
 use std::fmt::Write as _;
@@ -212,6 +212,15 @@ pub struct SecretFieldLogPayload {
     pub field: Option<SecretField>,
 }
 
+/// What made a dictation: the version, the microphone, the speech model and the language.
+#[derive(Debug, Clone)]
+pub struct MadeLogPayload {
+    pub at_ms: u64,
+    pub session: u64,
+    pub model: String,
+    pub made: Made,
+}
+
 /// A rewrite by a language model was not used and the rules' text went out instead.
 #[derive(Debug, Clone)]
 pub struct FallbackLogPayload {
@@ -277,6 +286,7 @@ pub enum LogEvent {
     },
     DictationStyle(Box<StyleLogPayload>),
     DictationSecretField(Box<SecretFieldLogPayload>),
+    DictationMade(Box<MadeLogPayload>),
     RewriteFellBack(Box<FallbackLogPayload>),
     DictationDelivered(Box<DeliveredLogPayload>),
     DictationCancelled {

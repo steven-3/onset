@@ -3,6 +3,7 @@ pub mod mic;
 pub mod pushed;
 pub mod resample;
 pub mod ring;
+mod transport;
 pub mod vad;
 pub mod wav;
 

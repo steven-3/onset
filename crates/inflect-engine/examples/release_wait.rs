@@ -17,6 +17,7 @@ use inflect_core::{
 };
 use inflect_engine::{Engine, EngineAdapters};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -42,7 +43,11 @@ impl Speech {
     }
 }
 
+/// A voice that lasts until the speaker has said everything. The engine keeps the microphone open
+/// for a word that still sounds at release, which is no part of what is timed here.
 struct Tone(Option<Instant>, usize);
+
+static SAID_EVERYTHING: AtomicBool = AtomicBool::new(false);
 
 impl AudioSource for Tone {
     fn start(&mut self, _device: Option<&str>) -> Result<()> {
@@ -53,7 +58,12 @@ impl AudioSource for Tone {
         let Some(started) = self.0 else { return Ok(0) };
         let due = (started.elapsed().as_secs_f64() * f64::from(SAMPLE_RATE)) as usize;
         let from = std::mem::replace(&mut self.1, due);
-        out.extend((from..due).map(|n| (n as f32 * 0.3).sin() * 0.3));
+        let loudness = if SAID_EVERYTHING.load(Ordering::SeqCst) {
+            0.0
+        } else {
+            0.3
+        };
+        out.extend((from..due).map(|n| (n as f32 * 0.3).sin() * loudness));
         Ok(due - from)
     }
     fn stop(&mut self) -> Result<Vec<f32>> {
@@ -230,6 +240,7 @@ fn main() {
     let mut dictate = |skip: usize, words: usize| -> (Duration, HistoryEntry) {
         let said = sentences(skip, words);
         speech.heard("", false);
+        SAID_EVERYTHING.store(false, Ordering::SeqCst);
         at_ms += 10_000;
         key.press(HotkeyEventKind::Down, at_ms);
         let mut text = String::new();
@@ -246,6 +257,8 @@ fn main() {
             }
         }
         at_ms += 1_000_000;
+        SAID_EVERYTHING.store(true, Ordering::SeqCst);
+        thread::sleep(Duration::from_millis(150));
         let released = Instant::now();
         key.press(HotkeyEventKind::Up, at_ms);
         let entry = rx

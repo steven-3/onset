@@ -465,6 +465,7 @@ pub fn rewrite_label(rewrite: &Rewrite) -> String {
         RewriteOutcome::Refused(_) => "the rewrite did not match your words",
         RewriteOutcome::TooSlow => "the rewrite took too long",
         RewriteOutcome::ModelError => "the rewrite failed",
+        RewriteOutcome::StillLoading => "the language model was still loading",
     };
     format!("Word rules only: {why}")
 }

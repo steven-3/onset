@@ -110,7 +110,7 @@ nonisolated struct PasteBehavior: Codable {
 }
 
 nonisolated struct WarmPolicy: Codable {
-    var unloadAfterIdleSecs: UInt32? = 300
+    var unloadAfterIdleSecs: UInt32? = automaticIdleSecs()
     var prerollMs: UInt32 = 0
 }
 
@@ -334,6 +334,8 @@ nonisolated enum EngineEvent: Codable {
     /// Turns the shortcut off, unless a dictation is in progress or not yet in History. Returns whether it did.
     func stopIfNothingWaits() async throws -> Bool
     func ensureHotkeyActive() async throws
+    /// Another app came to the front. The engine gets ready for its style.
+    func appInFront(_ bundleId: String?, name: String)
     func fetchStatus() async -> EngineStatus
     func beginDictation(_ trigger: RecordingTrigger) throws
     func endDictation() throws
@@ -354,6 +356,7 @@ extension EngineClient {
     func disarmHotkey() async throws { try setPaused(true) }
     func stopIfNothingWaits() async throws -> Bool { true }
     func ensureHotkeyActive() async throws {}
+    func appInFront(_ bundleId: String?, name: String) {}
     func fetchStatus() async -> EngineStatus { status }
     func diagnostics() -> DiagnosticsSnapshot {
         DiagnosticsSnapshot(

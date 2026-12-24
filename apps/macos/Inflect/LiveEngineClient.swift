@@ -205,6 +205,7 @@ final class LiveEngineClient: EngineClient {
     func disarmHotkey() async throws { try await run { try $0.stop() } }
     func stopIfNothingWaits() async throws -> Bool { try await run { try $0.stopIfNothingWaits() } }
     func ensureHotkeyActive() async throws { try await run { try $0.ensureHotkeyActive() } }
+    func appInFront(_ bundleId: String?, name: String) { handle.appInFront(bundleId: bundleId, name: name) }
     func fetchStatus() async -> EngineStatus {
         guard let (rawStatus, pasteAtCursor) = try? await run({ ($0.status(), $0.settings().paste.pasteAtCursor) }) else {
             return .noModel

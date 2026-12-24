@@ -26,7 +26,7 @@ pub mod transcript;
 pub mod vocab;
 pub mod voice;
 
-pub use audio::{AudioDevice, AudioLevel, CHANNELS, SAMPLE_RATE};
+pub use audio::{AudioDevice, AudioLevel, CHANNELS, Microphone, MicrophoneKind, SAMPLE_RATE};
 pub use build_info::{BuildChannel, BuildInfo, UpdateChannel, format_cf_bundle_version};
 pub use diagnostics::{
     DiagnosticsProcess, DiagnosticsSnapshot, DictationOutcome, HotkeyArmState, HotkeyState,
@@ -44,7 +44,7 @@ pub use fs_ops::{
     rename_replacing_short, retry_windows_sharing, retry_windows_sharing_with_delays,
 };
 pub use history::{
-    AppContext, HistoryEntry, HistoryStatus, MAX_VALID_LATENCY_MS, NotPastedReason, Rewrite,
+    AppContext, HistoryEntry, HistoryStatus, MAX_VALID_LATENCY_MS, Made, NotPastedReason, Rewrite,
     RewriteOutcome, Timings, checked_latency_ms,
 };
 pub use ids::{HistoryId, ModeId, ModelId, ProviderId, SecretRef, SessionId, VocabId, unique_id};
@@ -57,10 +57,10 @@ pub use page::WebPage;
 pub use paths::{APP_BUNDLE_ID, DataPaths, INFLECT_HOME_ENV, INFLECT_MODELS_DIR_ENV};
 pub use pick::ModePick;
 pub use ports::{
-    AudioSource, DeliveryOutcome, EngineObserver, FieldNews, FieldRead, FieldText, FrontApp,
-    HotkeyEvent, HotkeyEventKind, HotkeyListener, LiveText, LlmCancel, LlmProvider, LlmRequest,
-    LlmResponse, PastedField, PermissionState, Permissions, SecretStore, SttEngine, SttInterrupt,
-    SttOptions, SttStream, TextInjector,
+    AudioSource, ComputerMemory, DeliveryOutcome, EngineObserver, FieldNews, FieldRead, FieldText,
+    FrontApp, HotkeyEvent, HotkeyEventKind, HotkeyListener, LiveText, LlmCancel, LlmProvider,
+    LlmRequest, LlmResponse, MemoryPressure, PastedField, PermissionState, Permissions,
+    SecretStore, SttEngine, SttInterrupt, SttOptions, SttStream, TextInjector, UnknownMemory,
 };
 pub use provider::{
     PROVIDER_PRESETS, ProviderConfig, ProviderKind, ProviderPreset, ProviderProtocol,

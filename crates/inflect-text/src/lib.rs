@@ -16,7 +16,7 @@ mod vocab_support;
 
 pub use accept::{
     AcceptanceDecision, ModelRewrite, RejectReason, accept_model_output, check_model_output,
-    cuts_from_model, is_messy, rewrite_from_model,
+    cuts_from_model, is_messy, model_may_cut, rewrite_from_model,
 };
 pub use false_starts::{
     FalseStartCandidate, FalseStartKind, accept_clean_false_start_output,

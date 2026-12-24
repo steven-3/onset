@@ -1,6 +1,7 @@
 //! Whether a dictation goes to a field that takes secret text. The words of one reach no
-//! language model, and the menu never shows them. With app styles on, the look at key down
-//! also reads which app the words go to, for the style.
+//! language model, and the menu never shows them. On Auto, the looks at key down, at release and
+//! when another app comes to the front also read which app the words go to, for the style
+//! (`style.rs`). They are the same looks, with the same numbers.
 //!
 //! While the words go into the focused field, the field is looked at when the key goes down,
 //! before each rewrite while the key is held, at release beside the transcription, at a cancel,
@@ -58,6 +59,8 @@ impl Looks {
 #[derive(Clone, Copy)]
 pub(super) enum Moment {
     KeyDown,
+    /// Another app came to the front while the key was held.
+    OtherApp,
     Rewrite,
     Release,
     Cancel,
@@ -68,6 +71,7 @@ impl Moment {
     const fn as_str(self) -> &'static str {
         match self {
             Self::KeyDown => "key_down",
+            Self::OtherApp => "other_app",
             Self::Rewrite => "rewrite",
             Self::Release => "release",
             Self::Cancel => "cancel",
@@ -78,8 +82,19 @@ impl Moment {
 
 /// A look that has started.
 pub(super) struct Look {
-    number: u64,
+    pub(super) number: u64,
     moment: Moment,
+}
+
+/// Whether the app in front is a browser that did not say which page it shows.
+pub(super) fn page_is_untold(app: &AppContext) -> bool {
+    !app.is_secure_field && app.page.as_ref().is_some_and(|page| page.hosts.is_none())
+}
+
+/// Asks the browser once more for its page, which can take half a second.
+pub(super) fn ask_for_the_page(front_app: &dyn FrontApp, app: AppContext) -> AppContext {
+    let page = front_app.web_page(&app).or_else(|| app.page.clone());
+    AppContext { page, ..app }
 }
 
 impl SecureField {
@@ -162,7 +177,12 @@ impl SecureField {
         self.lock().found()
     }
 
-    /// The same, but not while a look runs that may still take a doubt back.
+    /// Whether a look found a password field, which no later look takes back.
+    pub(super) fn is_password(&self) -> bool {
+        self.lock().secret
+    }
+
+    /// The same as `found`, but not while a look runs that may still take a doubt back.
     pub(super) fn found_to_stay(&self) -> bool {
         let looks = self.lock();
         looks.secret || (looks.unsure && !looks.in_flight())
@@ -216,47 +236,26 @@ impl SecureField {
         }
     }
 
-    /// Reads the app on a thread of its own and hands what it read to `found`. When `field`
-    /// counts, the read also looks at the field, as `look_in_background` does. A web page that was
-    /// not told is asked for again: `found` then gets the app first and once more at the end, with
-    /// its second argument saying that more is to come.
+    /// Reads the app on a thread of its own and hands what it read to `found`, as `read_app` does.
     fn read_app_in_background(
         self: &Arc<Self>,
         front_app: Arc<dyn FrontApp>,
-        field: bool,
-        found: impl Fn(Option<AppContext>, bool) + Send + 'static,
+        counts: bool,
+        moment: Moment,
+        found: impl Fn(u64, Option<AppContext>, bool) + Send + 'static,
     ) -> bool {
-        let look = field.then(|| {
+        if counts {
             self.lock().running += 1;
-            self.begin(Moment::KeyDown)
-        });
-        let looks = self.clone();
+        }
+        let look = self.begin(moment);
+        let field = self.clone();
         let spawned = thread::Builder::new()
             .name("inflect-app-check".to_owned())
             .spawn(move || {
-                let read = front_app.current();
-                if let Some(look) = look {
-                    let found = read
-                        .as_ref()
-                        .map(|app| app.as_ref().and_then(AppContext::secret_field))
-                        .map_err(Clone::clone);
-                    let mut state = looks.lock();
-                    looks.take(&mut state, look, &found);
-                    state.running -= 1;
-                    looks.looked.notify_all();
-                }
-                let app = read.ok().flatten();
-                let untold = app.clone().filter(|app| {
-                    !app.is_secure_field
-                        && app.page.as_ref().is_some_and(|page| page.hosts.is_none())
-                });
-                found(app, untold.is_some());
-                if let Some(app) = untold {
-                    let page = front_app.web_page(&app).or_else(|| app.page.clone());
-                    found(Some(AppContext { page, ..app }), false);
-                }
+                let ended = |looks: &mut Looks| looks.running -= 1;
+                field.read_app(front_app.as_ref(), look, counts, ended, found);
             });
-        if spawned.is_err() && field {
+        if spawned.is_err() && counts {
             // Without a look, the words count as secret.
             let mut looks = self.lock();
             looks.secret = true;
@@ -266,6 +265,39 @@ impl SecureField {
         spawned.is_ok()
     }
 
+    /// Reads the app and hands it to `found`, with the number of the look. When `counts`, the read
+    /// is a look at the field too, and `ended` notes that it is over. A web page that was not told
+    /// is asked for again: `found` then gets the app first and once more at the end, with its last
+    /// argument saying that more is to come.
+    fn read_app(
+        &self,
+        front_app: &dyn FrontApp,
+        look: Look,
+        counts: bool,
+        ended: impl FnOnce(&mut Looks),
+        found: impl Fn(u64, Option<AppContext>, bool),
+    ) {
+        let number = look.number;
+        let read = front_app.current();
+        if counts {
+            let secret = read
+                .as_ref()
+                .map(|app| app.as_ref().and_then(AppContext::secret_field))
+                .map_err(Clone::clone);
+            let mut looks = self.lock();
+            self.take(&mut looks, look, &secret);
+            ended(&mut looks);
+            self.looked.notify_all();
+        }
+        let app = read.ok().flatten();
+        let untold = app.clone().filter(page_is_untold);
+        found(number, app, untold.is_some());
+        if let Some(app) = untold {
+            found(number, Some(ask_for_the_page(front_app, app)), false);
+        }
+    }
+
+    /// The look at release at the field alone.
     fn look_at_release(&self, front_app: &dyn FrontApp) {
         let look = self.begin(Moment::Release);
         let found = front_app.secret_field();
@@ -304,9 +336,9 @@ impl EngineActor {
         }
     }
 
-    /// The look at key down. With app styles on it reads the app once, for the field and for the
-    /// style, and reports with `AppLooked`. It reads the app even when the words go to the
-    /// clipboard, where they are pasted by hand in that app; the field then does not count.
+    /// The look at key down. On Auto it reads the app once, for the field and for the style, and
+    /// reports with `AppLooked`. It reads the app even when the words go to the clipboard, where
+    /// they are pasted by hand in that app; the field then does not count.
     pub(super) fn look_at_app(&mut self, session: SessionId) {
         let looking = self
             .active_meta
@@ -316,23 +348,41 @@ impl EngineActor {
             self.look_at_field(session, Moment::KeyDown);
             return;
         }
+        if !self.read_app_for_style(session, Moment::KeyDown) {
+            self.choose_style(session, None);
+        }
+    }
+
+    /// Reads the app the words of `session` go to, for the style, on a thread of its own.
+    /// Returns whether a look started.
+    pub(super) fn read_app_for_style(&self, session: SessionId, moment: Moment) -> bool {
+        if !self.follows_the_app(session) {
+            return false;
+        }
         let Some(field) = self.field_of(session) else {
-            return;
+            return false;
         };
-        let tx = self.self_tx.clone();
-        let read = field.read_app_in_background(
+        field.read_app_in_background(
             self.front_app.clone(),
             self.words_go_into_the_field(),
-            move |app, asking_again| {
-                let _ = tx.send(EngineMsg::AppLooked {
-                    session,
-                    app,
-                    asking_again,
-                });
-            },
-        );
-        if !read {
-            self.choose_style(session, None);
+            moment,
+            self.tells_the_app_of(session),
+        )
+    }
+
+    /// Reports what a look read of the app with `AppLooked`.
+    fn tells_the_app_of(
+        &self,
+        session: SessionId,
+    ) -> impl Fn(u64, Option<AppContext>, bool) + Send + 'static {
+        let tx = self.self_tx.clone();
+        move |look, app, asking_again| {
+            let _ = tx.send(EngineMsg::AppLooked {
+                session,
+                look,
+                app,
+                asking_again,
+            });
         }
     }
 
@@ -341,7 +391,8 @@ impl EngineActor {
         self.field_of(session).is_some_and(|field| field.seen_now())
     }
 
-    /// Starts the look at release on its own thread.
+    /// Starts the look at release on its own thread. On Auto it reads the app too: the words go
+    /// where the cursor is now.
     pub(super) fn look_at_field_on_release(&self, session: SessionId) {
         if !self.words_go_into_the_field() {
             return;
@@ -353,11 +404,21 @@ impl EngineActor {
             return;
         }
         let front_app = self.front_app.clone();
+        let tell = self
+            .follows_the_app(session)
+            .then(|| self.tells_the_app_of(session));
         let spawned = thread::Builder::new()
             .name("inflect-field-check".to_owned())
             .spawn({
                 let field = field.clone();
-                move || field.look_at_release(front_app.as_ref())
+                move || match tell {
+                    Some(tell) => {
+                        let look = field.begin(Moment::Release);
+                        let ended = |looks: &mut Looks| looks.release_look_done = true;
+                        field.read_app(front_app.as_ref(), look, true, ended, tell);
+                    }
+                    None => field.look_at_release(front_app.as_ref()),
+                }
             });
         if spawned.is_err() {
             // Without a look, the words count as secret.

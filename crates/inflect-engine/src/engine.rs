@@ -1,7 +1,7 @@
 use crate::adapters::EngineAdapters;
 use crate::history_store::HistoryQuery;
 use crate::log::{DEFAULT_LOG_SHUTDOWN_TIMEOUT, LogHandle, LogMode, UpdateStep};
-use crate::runtime::{EngineMsg, spawn_runtime};
+use crate::runtime::{AppInFront, EngineMsg, spawn_runtime};
 use inflect_core::{
     AudioDevice, DataPaths, DiagnosticsProcess, DiagnosticsSnapshot, DownloadProgress,
     EngineObserver, EngineStatus, FailureKind, FailureReason, HistoryEntry, HistoryId,
@@ -229,6 +229,16 @@ impl Engine {
             version,
             reason,
         });
+    }
+
+    /// Tells the engine which app came to the front, by its id and name. The engine never asks
+    /// for it between dictations. It loads the model that app's style needs, and starts the
+    /// next dictation in that style.
+    pub fn app_in_front(&self, bundle_id: Option<String>, name: String) {
+        let app = bundle_id
+            .filter(|id| !id.trim().is_empty())
+            .map(|bundle_id| AppInFront { bundle_id, name });
+        let _ = self.inner.tx.send(EngineMsg::AppInFront { app });
     }
 
     /// Whether the speech model the next dictation would use is there and did not load when it was

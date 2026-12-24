@@ -241,6 +241,22 @@ impl AppStyles {
                     .any(|rule| rule.enabled && wants(&rule.style.mode())))
     }
 
+    /// Whether `app` was read well enough to choose by. An app without an id says nothing, and
+    /// a browser that tells neither its page's address nor its title does not say which page the
+    /// words go to.
+    pub fn can_choose_for(&self, app: &AppContext) -> bool {
+        let id = app.bundle_id.as_deref().map_or("", str::trim);
+        let titled = app
+            .window_title
+            .as_deref()
+            .is_some_and(|title| !title.trim().is_empty());
+        let addressed = app
+            .page
+            .as_ref()
+            .is_some_and(|page| page.deciding_hosts().is_some());
+        !id.is_empty() && (titled || addressed || !page_comes_first(app, id))
+    }
+
     /// The style for a dictation into `app`, or `None` when the selected mode applies: no rule
     /// names the app, or the selected mode is Raw, which keeps every word as it was heard.
     /// In a browser a page rule beats an app rule, so Gmail in Chrome is mail even if a rule names
@@ -263,7 +279,13 @@ impl AppStyles {
                 .chain(rules.iter().filter(|rule| rule.built_in))
                 .filter(|rule| rule.enabled)
         };
-        let by_app = || in_order().find(|rule| rule.apps.iter().any(|p| app_matches(p, id)));
+        // The table knows a browser by its page alone, so a maker's prefix does not reach it. A
+        // rule of the user's own may name one.
+        let by_app = || {
+            in_order()
+                .filter(|rule| !rule.built_in || !is_browser(id))
+                .find(|rule| rule.apps.iter().any(|p| app_matches(p, id)))
+        };
         let by_page = || match app.page.as_ref().and_then(|page| page.deciding_hosts()) {
             Some(hosts) => hosts
                 .iter()
@@ -273,20 +295,24 @@ impl AppStyles {
                 in_order().find(|rule| rule.sites.iter().any(|site| title.names(site)))
             }
         };
-        // T3 Code says that it opens web links too. What the table names stays what
-        // it is, and so does any other app that shows its own words in a web page (Slack).
-        let page_first = is_browser(id)
-            || (app.page.as_ref().is_some_and(|page| page.in_browser)
-                && !BUILT_IN_RULES
-                    .iter()
-                    .any(|rule| rule.apps.iter().any(|p| app_matches(p, id))));
-        let rule = if page_first {
+        let rule = if page_comes_first(app, id) {
             by_page().or_else(by_app)
         } else {
             by_app().or_else(|| app.page.as_ref().and_then(|_| by_page()))
         };
         rule.map(StyleRule::applied)
     }
+}
+
+/// Whether the page `app` shows says more than the app: in a browser. T3 Code says that it opens
+/// web links too. What the table names stays what it is, and so does any other app that shows its
+/// own words in a web page (Slack).
+fn page_comes_first(app: &AppContext, id: &str) -> bool {
+    is_browser(id)
+        || (app.page.as_ref().is_some_and(|page| page.in_browser)
+            && !BUILT_IN_RULES
+                .iter()
+                .any(|rule| rule.apps.iter().any(|p| app_matches(p, id))))
 }
 
 impl StyleRule {
@@ -337,7 +363,9 @@ struct BuiltInRule {
 
 /// The rules every install starts with. Each app is listed by its Mac bundle id and its Windows
 /// exe name or package; the Windows adapter reports a packaged app by its AppUserModelID, so an
-/// app sold both ways needs both. Only a published id goes in here, never a guess.
+/// app sold both ways needs both. Only a published id goes in here, never a guess. A maker of
+/// nothing but coding tools and assistants is listed by its prefix (`com.anthropic.*`), so its next
+/// app is known too; that says nothing about a browser it makes (see `style_for`).
 const BUILT_IN_RULES: &[BuiltInRule] = &[
     BuiltInRule {
         id: "mail",
@@ -513,9 +541,7 @@ const BUILT_IN_RULES: &[BuiltInRule] = &[
             "com.apple.Terminal",
             "com.googlecode.iterm2",
             "com.mitchellh.ghostty",
-            "dev.warp.Warp-Stable",
-            "dev.warp.Warp",
-            "dev.warp.Warp-Preview",
+            "dev.warp.*",
             "org.alacritty",
             "com.raphaelamorim.rio",
             "net.kovidgoyal.kitty",
@@ -552,13 +578,13 @@ const BUILT_IN_RULES: &[BuiltInRule] = &[
             "com.microsoft.VSCodeInsiders",
             "com.vscodium",
             "com.todesktop.230313mzl4w4u92",
-            "com.exafunction.windsurf",
-            "com.google.antigravity",
+            "com.exafunction.*",
+            "dev.zed.*",
+            "com.google.antigravity-ide",
             "dev.kiro.desktop",
             "com.trae.app",
+            "com.qoder.app.*",
             "com.voideditor.Void",
-            "dev.zed.Zed",
-            "dev.zed.Zed-Preview",
             "com.apple.dt.Xcode",
             "com.jetbrains.intellij",
             "com.jetbrains.intellij.ce",
@@ -605,15 +631,18 @@ const BUILT_IN_RULES: &[BuiltInRule] = &[
         name: "AI assistants",
         style: Style::Prompt,
         apps: &[
-            "com.anthropic.claudefordesktop",
-            "com.openai.chat",
-            "com.openai.codex",
-            "com.t3tools.t3code",
-            "ai.perplexity.mac",
-            "ai.perplexity.macv3",
-            "ai.opencode.desktop",
+            "com.anthropic.*",
+            "com.openai.*",
+            "com.anysphere.*",
+            "com.t3tools.*",
+            "ai.perplexity.*",
+            "com.google.antigravity",
+            "com.google.GeminiMacOS",
             "com.conductor.app",
             "com.electron.replit",
+            "com.emdash.*",
+            "ai.factory.desktop",
+            "ai.opencode.desktop",
             "ai.elementlabs.lmstudio",
             "claude.exe",
             "Claude_*",
@@ -1015,6 +1044,63 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn an_app_that_cannot_be_read_well_enough_chooses_nothing() {
+        let styles = AppStyles::default();
+        for (what, id, title, read) in [
+            ("an app without a title", "com.apple.Terminal", None, true),
+            ("no id", " ", Some("Notes"), false),
+            ("a browser's page", "com.google.Chrome", Some("Inbox"), true),
+            (
+                "a browser without a title",
+                "com.google.Chrome",
+                None,
+                false,
+            ),
+            ("a blank title", "com.google.Chrome", Some(" "), false),
+        ] {
+            assert_eq!(styles.can_choose_for(&app(id, title)), read, "{what}");
+        }
+        // The address says it without a title, in a browser no list knows too. One host with mail
+        // and notes on it leaves it to the title, and a new tab is no page.
+        for (what, addresses, read) in [
+            ("an address", &["https://mail.google.com/"][..], true),
+            ("no address yet", &[], false),
+            ("iCloud", &["https://www.icloud.com/"], false),
+            ("a new tab", &["chrome://newtab/"], true),
+        ] {
+            let app = AppContext {
+                page: Some(WebPage::from_addresses(true, addresses)),
+                ..app("org.unknown.Surf", None)
+            };
+            assert_eq!(styles.can_choose_for(&app), read, "{what}");
+        }
+    }
+
+    /// The next app of a maker of assistants is one, and the maker's browser is what it shows.
+    #[test]
+    fn a_maker_s_browser_is_known_by_its_page_alone() {
+        let styles = AppStyles::default();
+        let on = |id: &str, address: &str| {
+            let app = AppContext {
+                page: Some(WebPage::from_addresses(true, [address])),
+                ..app(id, Some("Inbox - ChatGPT"))
+            };
+            styles
+                .style_for(&ModeKind::Clean, Some(&app))
+                .map(|applied| applied.rule)
+        };
+        assert_eq!(
+            rule_for(&styles, "com.openai.next", None).unwrap(),
+            "assistants"
+        );
+        for browser in ["com.openai.atlas", "ai.perplexity.comet"] {
+            assert_eq!(rule_for(&styles, browser, None), None);
+            assert_eq!(on(browser, "https://mail.google.com/").unwrap(), "mail");
+            assert_eq!(on(browser, "https://docs.example.com/"), None);
         }
     }
 

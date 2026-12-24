@@ -90,3 +90,23 @@ notepad.exe	Inbox - kim@example.com - Gmail	-
 explorer.exe	Downloads	-
 outlook.exe.bak	-	-
 Microsoft.WindowsNotepad_8wekyb3d8bbwe!App	Untitled - Notepad	-
+# Every app of a maker of assistants and coding tools, also one that is not known yet.
+com.anysphere.sand	-	assistants
+com.anysphere.next	-	assistants
+com.anthropic.next	-	assistants
+com.openai.next	-	assistants
+com.t3tools.next	-	assistants
+ai.perplexity.macv3	-	assistants
+com.google.antigravity	-	assistants
+com.google.GeminiMacOS	-	assistants
+com.google.antigravity-ide	-	code
+com.exafunction.next	-	code
+dev.zed.Zed-Preview	-	code
+dev.warp.Warp-Preview	-	terminals
+# Their browsers go by the page.
+com.openai.atlas	Quarterly notes - Google Docs	-
+com.openai.atlas	Inbox (3) - me@example.com - Gmail	mail
+ai.perplexity.comet	Quarterly notes - Google Docs	-
+# Look-alikes.
+com.anysphere2.app	-	-
+com.openaid.app	-	-

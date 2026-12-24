@@ -157,6 +157,48 @@ pub fn is_messy(text: &str) -> bool {
     }) || has_false_start_candidate(text)
 }
 
+/// Whether an edit of `text` by the built-in model can make [`cuts_from_model`] return anything
+/// but what a word for word copy gives. If it cannot, there is nothing to ask the model about.
+pub fn model_may_cut(text: &str, mode: &ModeKind) -> bool {
+    if matches!(mode, ModeKind::Clean) && !is_messy(text) {
+        return false;
+    }
+    // Speech without a mark takes the model's marks.
+    if matches!(mode, ModeKind::Prompt) && !text.contains(['.', ',', '?', '!']) {
+        return true;
+    }
+    if matches!(mode, ModeKind::Clean) && has_false_start_candidate(text) {
+        return true;
+    }
+    let sentences = split_sentences(text);
+    let words: Vec<Vec<String>> = sentences.iter().map(|s| lower_words(s.text)).collect();
+    words.windows(2).any(|two| starts_over(&two[0], &two[1]))
+        || sentences
+            .iter()
+            .zip(&words)
+            .any(|(sentence, words)| sentence_may_lose_words(sentence.text, words, mode))
+}
+
+fn sentence_may_lose_words(text: &str, words: &[String], mode: &ModeKind) -> bool {
+    let line = Line::new(text, words);
+    if line.spans.len() != words.len() {
+        return false;
+    }
+    if (0..words.len()).any(|at| filler_len(&line, at, mode).is_some()) {
+        return true;
+    }
+    let started_again =
+        (0..words.len()).any(|from| (from + 1..words.len()).any(|to| abandoned(&line, from, to)));
+    if started_again {
+        return true;
+    }
+    if !matches!(mode, ModeKind::Prompt) {
+        return false;
+    }
+    let ask = without_opener(text);
+    ask.len() < text.len() && sentence_may_lose_words(&ask, &lower_words(&ask), mode)
+}
+
 /// One sentence, its words, and the marks between them.
 struct Line<'a> {
     text: &'a str,

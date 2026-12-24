@@ -116,6 +116,9 @@ impl EngineActor {
             .is_some_and(|m| matches!(m.style, StyleState::Looking { .. }));
         if !looking {
             self.warm_local_llm_if_active();
+        } else if self.front.is_some() {
+            // The look only confirms what the shell said about the app in front.
+            self.warm_local_llm_for(self.expected_mode());
         }
     }
 

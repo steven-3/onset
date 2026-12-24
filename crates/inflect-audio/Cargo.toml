@@ -14,3 +14,13 @@ cpal = "0.18.2"
 hound = "3.5.1"
 inflect-core.workspace = true
 rtrb = "0.4.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-audio = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "AudioHardware",
+] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CFString",
+] }

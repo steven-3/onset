@@ -168,11 +168,24 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
                 Task { @MainActor [weak self] in self?.handleSystemWakeOrSessionActive() }
             },
         ]
+        center.addObserver(self, selector: #selector(frontAppChanged(_:)),
+                           name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        tellEngine(NSWorkspace.shared.frontmostApplication)
+    }
+
+    @objc private func frontAppChanged(_ notification: Notification) {
+        tellEngine(notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
+    }
+
+    private func tellEngine(_ app: NSRunningApplication?) {
+        guard let app else { return }
+        engine.appInFront(app.bundleIdentifier, name: app.localizedName ?? "")
     }
 
     private func removeWakeObservers() {
         let center = NSWorkspace.shared.notificationCenter
         for observer in wakeObservers { center.removeObserver(observer) }
+        center.removeObserver(self)
         wakeObservers.removeAll()
     }
 

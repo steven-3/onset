@@ -2,8 +2,8 @@
 
 use inflect_core::{Mode, ModeKind};
 use inflect_text::{
-    Formatting, ModelRewrite, build_piece_prompt, cuts_from_model, fit_between, is_messy, pieces,
-    polish_with_rules, rewrite_from_model,
+    Formatting, ModelRewrite, build_piece_prompt, cuts_from_model, fit_between, is_messy,
+    model_may_cut, pieces, polish_with_rules, rewrite_from_model,
 };
 
 /// The text Clean sends out when the model wrote `model` for `rules`.
@@ -211,6 +211,67 @@ fn a_tidy_text_is_not_messy() {
     ] {
         assert!(!is_messy(text), "{text}");
     }
+}
+
+/// The engine asks the model nothing about a piece it can change nothing in. Whatever a model
+/// leaves out of such a piece, and however much, the text is the one a plain copy gives.
+#[test]
+fn a_piece_the_model_is_not_asked_about_is_the_same_whatever_it_would_have_said() {
+    let texts = [
+        include_str!("../../../fixtures/styles/prompt.tsv"),
+        include_str!("../../../fixtures/styles/rambling.tsv"),
+        include_str!("../../../fixtures/styles/review/prompt.tsv"),
+        include_str!("../../../fixtures/styles/professional.tsv"),
+    ];
+    let mut seed = 7u64;
+    let mut chance = |of: u64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (seed >> 33) % of
+    };
+    let (mut asked, mut spared) = (0, 0);
+    for line in texts.iter().flat_map(|set| set.lines()) {
+        let Some(said) = line.split('\t').nth(1).filter(|_| !line.starts_with('#')) else {
+            continue;
+        };
+        for mode in [Mode::prompt(), Mode::clean()] {
+            let rules = polish_with_rules(said, &mode, &[], Formatting::Smart).unwrap();
+            for piece in pieces(&rules) {
+                let text = piece.text;
+                if model_may_cut(text, &mode.kind) {
+                    asked += 1;
+                    continue;
+                }
+                spared += 1;
+                let sent = |wrote: &str| match cuts_from_model(text, wrote, &mode.kind) {
+                    ModelRewrite::Whole(text) | ModelRewrite::Part { text, .. } => text,
+                    ModelRewrite::Refused(_) => text.to_owned(),
+                };
+                let copied = sent(text);
+                let words: Vec<&str> = text.split(' ').collect();
+                for _ in 0..12 {
+                    let (from, run) = (chance(words.len() as u64), 1 + chance(6));
+                    let more = chance(9);
+                    let kept: Vec<&str> = words
+                        .iter()
+                        .enumerate()
+                        .filter(|(at, _)| {
+                            let at = *at as u64;
+                            !(from..from + run).contains(&at) && (more == 0 || at % 9 != more)
+                        })
+                        .map(|(_, word)| *word)
+                        .collect();
+                    let out = sent(&kept.join(" "));
+                    // A model that dropped much of an ask leaves its opener, as one that failed.
+                    assert!(
+                        out == copied || out == text,
+                        "{text}\n{}\n{out}",
+                        kept.join(" ")
+                    );
+                }
+            }
+        }
+    }
+    assert!(asked > 20 && spared > 500, "{asked} asked, {spared} spared");
 }
 
 const LONG: &str = "The import page takes a minute to open. It reads every row before it shows one.\n\n\
