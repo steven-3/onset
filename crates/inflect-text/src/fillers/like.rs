@@ -91,8 +91,12 @@ impl<'t> Place<'t, '_> {
                             | "third"
                             | "quarter"
                             | "half"
+                            | "fourth"
                             | "fifth"
+                            | "sixth"
+                            | "eighth"
                             | "tenth"
+                            | "fraction"
                     )
             }
             word => {
@@ -1484,6 +1488,11 @@ pub(super) fn may_take_an_object(word: &str) -> bool {
                 | "sounds"
                 | "also"
         )
+}
+
+/// A verb nobody stops after: "we need", "want to buy".
+pub(super) fn names_what_it_takes(word: &str) -> bool {
+    NEEDS_AN_OBJECT.contains(&word) || TAKES_A_THING.contains(&word)
 }
 
 fn is_finite_verb(word: &str) -> bool {

@@ -5286,6 +5286,31 @@ fn a_piece_the_recognizer_heard_anew_is_edited_anew() {
     );
 }
 
+/// "Friday" was heard, settled and edited before the speaker took it back.
+#[test]
+fn a_correction_reaches_back_over_a_pause_into_a_piece_that_was_edited() {
+    let first = "Many people have asked about it, so we move the big summer party to Friday.";
+    let said = format!("{first} No wait, to Monday. Many of them like that.");
+    let meant = "Many people have asked about it, so we move the big summer party to Monday.";
+    let rig = rig_with_a_model("pieces-taken-back", &said, ModeId::professional());
+    *rig.llm.edit.lock().unwrap() = Some(|text| text.to_owned());
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.stt.settle(first);
+    wait_until("the first piece was not edited ahead", || {
+        !asked(&rig).is_empty()
+    });
+    rig.stt.go_on(&format!("{first} No wait,"));
+    release(&rig);
+
+    assert_eq!(asked(&rig), [first, meant, "Many of them like that."]);
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        [format!("{meant} Many of them like that.")]
+    );
+}
+
 #[test]
 fn a_connected_service_gets_one_request_with_the_whole_text_after_release() {
     let said = [FIRST_PIECE, SECOND_PIECE, LAST_PIECE].join(" ");

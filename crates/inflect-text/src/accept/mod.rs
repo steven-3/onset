@@ -1,6 +1,7 @@
 use crate::common_words::is_common_english_word;
 use crate::fillers::{
     drops_a_foreign_not, drops_a_hesitation_word, drops_a_named_word, remove_fillers,
+    without_what_was_taken_back,
 };
 use crate::smart::Formatting;
 use inflect_core::ModeKind;
@@ -107,7 +108,13 @@ pub fn check_model_output(
     mode: &ModeKind,
     formatting: Formatting,
 ) -> AcceptanceDecision {
-    let raw_trim = raw.trim();
+    // What the speaker took back and announced may be missing from the edit, and nothing else.
+    let meant = if formatting == Formatting::Foreign || matches!(mode, ModeKind::Raw) {
+        std::borrow::Cow::Borrowed(raw)
+    } else {
+        without_what_was_taken_back(raw)
+    };
+    let raw_trim = meant.trim();
     let cand = candidate.trim();
 
     if raw_trim.is_empty() || cand.is_empty() {

@@ -8,6 +8,7 @@ mod marks;
 mod repeats;
 mod restarts;
 mod second_try;
+mod taken_back;
 
 use asides::remove_asides;
 use commas::settle_commas;
@@ -18,6 +19,8 @@ use repeats::remove_stutters_and_repeats;
 pub(crate) use restarts::collide;
 use restarts::remove_restarts;
 use second_try::remove_first_tries;
+use taken_back::take_back;
+pub use taken_back::without_what_was_taken_back;
 
 /// How far speech is taken towards what a person would write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +64,8 @@ pub(crate) fn from_speech(text: &str, depth: Depth) -> Result<String> {
 
     remove_hesitations(&mut tokens, &lower_arena);
     compact(&mut tokens);
+    // Before the fillers: "I mean" and "actually" may take back what stands before them.
+    take_back(&mut tokens, &lower_arena);
 
     // "The, like, you know, the": without the second one the first stands before other words.
     for _ in 0..2 {

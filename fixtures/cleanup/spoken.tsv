@@ -2,6 +2,7 @@
 # Rows of half "dev" were read while the rules were written. Rows of half "hold" were only counted at first and read afterwards.
 # Columns: id, half, kind, input, Clean ('=' means the input), Prompt and Professional ('=' means as Clean).
 # Written before the rules. Do not edit to fit an output.
+# Changed once since: "kind of" before a quality or a finished action says how much, and stays everywhere (s069, s070, s073, s074, s187).
 id	half	kind	input	clean	deep
 s001	dev	restart	We keep running into boxes, into smaller boxes with the pump on cold days.	We keep running into smaller boxes with the pump on cold days.	=
 s002	hold	restart	She walked through the garden, through the old garden to get here.	She walked through the old garden to get here.	=
@@ -71,12 +72,12 @@ s065	dev	filler	It's a quiet street, you see what I mean? Nobody drives there.	I
 s066	hold	filler	But yeah, the paint needs another day to dry.	But the paint needs another day to dry.	=
 s067	dev	filler	And yeah, we should ask the landlord about it.	And we should ask the landlord about it.	=
 s068	hold	filler	So we moved the couch and, yeah, it fits now.	So we moved the couch and it fits now.	=
-s069	dev	filler	I kind of moved the meeting to Thursday.	I moved the meeting to Thursday.	=
-s070	hold	filler	We sort of started without them.	We started without them.	=
+s069	dev	filler	I kind of moved the meeting to Thursday.	=	=
+s070	hold	filler	We sort of started without them.	=	=
 s071	dev	filler	She's kind of running the whole shop on her own.	She's running the whole shop on her own.	=
 s072	hold	filler	He was sort of hiding behind the curtain.	He was hiding behind the curtain.	=
-s073	dev	filler	The hallway is kind of narrow for a piano.	=	The hallway is narrow for a piano.
-s074	hold	filler	The sauce tastes sort of sweet.	=	The sauce tastes sweet.
+s073	dev	filler	The hallway is kind of narrow for a piano.	=	=
+s074	hold	filler	The sauce tastes sort of sweet.	=	=
 s075	dev	filler	Can you pick up milk or whatever on the way?	=	Can you pick up milk on the way?
 s076	hold	filler	They sell nails, screws or whatever, and it's cheap.	=	They sell nails, screws, and it's cheap.
 s077	dev	filler	I put the, like, you know, the blue towels in the dryer.	I put the blue towels in the dryer.	=
@@ -189,7 +190,7 @@ s183	dev	long	I was thinking, we could, like, put the desk by the window, and th
 s184	hold	long	The dog, he, he was fine all day, and then, you know, at like six he just, he just started barking at the, at the wall.	The dog, he was fine all day, and then at like six he just started barking at the wall.	=
 s185	dev	long	If you go to the market, right? You can get the good cheese, but if you're, but if you're late, it's gone.	If you go to the market, you can get the good cheese, but if you're late, it's gone.	=
 s186	hold	long	Our boiler is old, right? And it keeps, it keeps shutting off, so we're, we're basically heating the place with, with the oven.	Our boiler is old. And it keeps shutting off, so we're heating the place with the oven.	=
-s187	dev	long	Can you maybe, can you maybe ask them if the, if the blue one is still there? Because the, uh, the green one is kind of ugly.	Can you maybe ask them if the blue one is still there? Because the green one is kind of ugly.	Ask them if the blue one is still there. Because the green one is ugly.
+s187	dev	long	Can you maybe, can you maybe ask them if the, if the blue one is still there? Because the, uh, the green one is kind of ugly.	Can you maybe ask them if the blue one is still there? Because the green one is kind of ugly.	Ask them if the blue one is still there. Because the green one is kind of ugly.
 s188	hold	long	I'd like the, the small table, not the, not the big one, because the, you know, the big one doesn't fit.	I'd like the small table, not the big one, because the big one doesn't fit.	=
 s189	dev	long	There's this, there's this bakery on the corner, and they, they make, um, the best rolls, but you have to, you have to get there before eight.	There's this bakery on the corner, and they make the best rolls, but you have to get there before eight.	=
 s190	hold	long	We could paint it white, or, or maybe like a, a light gray, I don't, I don't know, whatever is cheaper.	We could paint it white, or maybe like a light gray, I don't know, whatever is cheaper.	We could paint it white, or maybe a light gray, I don't know, whatever is cheaper.

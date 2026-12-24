@@ -1,6 +1,5 @@
 use crate::accept::cut_spoken_fluff;
-use crate::false_starts::remove_safe_false_starts;
-use crate::fillers::{Depth, from_speech};
+use crate::fillers::{Depth, from_speech, without_what_was_taken_back};
 use crate::format::format_for;
 use crate::smart::{self, Formatting};
 use crate::vocab::{VocabMatchResult, VocabMatcher};
@@ -99,8 +98,6 @@ fn polish_traced(
                 matched_ids: Vec::new(),
             });
         }
-    } else if matches!(mode.kind, ModeKind::Clean | ModeKind::Casual) {
-        remove_safe_false_starts(&cleaned).into_owned()
     } else {
         cleaned
     };
@@ -139,7 +136,13 @@ pub fn prepare_for_model(
         smart::repair(text, |word| matcher.reads(word))
     };
     let spelled = smart::respell(&repaired, formatting, &mut Vec::new());
-    let matched = matcher.apply_with_hits_keeping(&spelled.text, &spelled.spelled);
+    // The model gets the right version only, so it cannot bring the other one back.
+    let meant = if as_heard {
+        std::borrow::Cow::Borrowed(&*spelled.text)
+    } else {
+        without_what_was_taken_back(&spelled.text)
+    };
+    let matched = matcher.apply_with_hits_keeping(&meant, &spelled.spelled);
     // A Professional rewrite ends each list item with a full stop, and given the items ended the
     // local model copies them in one pass. The Clean prompt asks for basic punctuation only, and
     // given ended items the 1.5B model dropped the numbers and wrote one paragraph.
