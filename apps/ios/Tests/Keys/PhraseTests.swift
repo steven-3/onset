@@ -99,7 +99,7 @@ import Testing
     @Test func wordsOfTheVocabularyAreNeverTakenApartOrJoined() {
         let typist = Typist(vocabulary: ["Overcast", "Vanta"])
         type("we use vanta and overcast ", on: typist)
-        #expect(typist.text == "we use Vanta and Overcast ")
+        #expect(typist.text == "we use Vanta and overcast ")
     }
 
     @Test func aFieldWithoutCorrectionKeepsEveryTap() {

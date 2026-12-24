@@ -50,10 +50,10 @@ struct Preferences {
         get { flag("key_clicks") }
         nonmutating set { store.set(newValue, forKey: "key_clicks") }
     }
-    /// The feel that is tried out while the page that compares keyboards is open.
-    var feelOnTrial: KeyFeel? {
-        get { store.string(forKey: "feel_on_trial").flatMap(KeyFeel.init) }
-        nonmutating set { store.set(newValue?.rawValue, forKey: "feel_on_trial") }
+    /// How strong a key feels, as set beside Apple’s keyboard.
+    var tapStrength: Float {
+        get { (store.object(forKey: "tap_strength") as? NSNumber)?.floatValue ?? KeyFeel.strength }
+        nonmutating set { store.set(newValue, forKey: "tap_strength") }
     }
     /// Shift turns itself on where a field wants a capital.
     var autoCapitalization: Bool {

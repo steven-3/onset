@@ -28,10 +28,8 @@ final class KeyboardFeel {
     func rest() { taps.rest() }
 
     func play(_ press: KeyPress) {
-        if keysTap { taps.play((preferences.feelOnTrial ?? .standard).tap(press)) }
-        guard playsClicks, let click = press.click else { return }
-        // The one sound a keyboard may play without Full Access.
-        if hasFullAccess { clicks.play(click) } else { UIDevice.current.playInputClick() }
+        if keysTap { taps.play(KeyFeel.tap(press, strength: preferences.tapStrength)) }
+        if playsClicks, let click = press.click { clicks.play(click, hasFullAccess: hasFullAccess) }
     }
 
     func play(_ feel: BarFeel) {

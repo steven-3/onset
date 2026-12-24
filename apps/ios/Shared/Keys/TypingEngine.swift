@@ -454,6 +454,7 @@ final class TypingEngine: Typing {
         // the dogs’ bowls
         guard let letters = Letters.of(typed), let end = typed.last, !TypingContext.isApostrophe(end) else { return nil }
         if let term = own.word(typedAs: letters) {
+            if isOrdinary(term.text) { return nil }
             return term.text == Letters.straightened(typed) || typed.contains(where: \.isUppercase) && term.text == typed
                 ? nil : Capitals.apply(of: typed, to: term.text)
         }
@@ -535,12 +536,22 @@ final class TypingEngine: Typing {
         own = OwnWords()
         for term in terms { term.term.split(separator: " ").forEach { addOwn(String($0), share: -4.3) } }
         ownTerms = own
-        for name in latest { name.split(separator: " ").forEach { addOwn(String($0), share: -5) } }
+        for name in latest { name.split(separator: " ").forEach { addOwn(String($0), share: -5, isName: true) } }
     }
 
-    /// Ordinary words inside a longer term stay ordinary.
-    private func addOwn(_ word: String, share: Float) {
-        if let listed = words?.word(word), words?.text(of: listed) == Letters.straightened(word) { return }
-        own.add(word, share: share)
+    /// Ordinary words inside a longer term stay ordinary. So do those that somebody is called: who has
+    /// a contact named Home, Will or Grace still means home, will and grace. A term of the vocabulary
+    /// that is such a word is offered, and never put in by itself.
+    private func addOwn(_ word: String, share: Float, isName: Bool = false) {
+        guard let words, let listed = words.word(word) else { return own.add(word, share: share) }
+        if words.text(of: listed) == Letters.straightened(word) { return }
+        guard isOrdinary(word) else { return own.add(word, share: share) }
+        if !isName { own.add(word, share: min(share, words.logShare(listed) / 2.302585 - 0.1)) }
+    }
+
+    /// The list has it in small letters.
+    private func isOrdinary(_ word: String) -> Bool {
+        guard let words, let listed = words.word(word) else { return false }
+        return words.text(of: listed) == Letters.straightened(word).lowercased()
     }
 }

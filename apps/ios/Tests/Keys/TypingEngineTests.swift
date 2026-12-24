@@ -261,6 +261,33 @@ import Testing
         #expect(taught.before == "Ask Kestrelle Vandermeer ")
     }
 
+    /// A contact can be called Home, Will or Grace.
+    @Test func aNameThatIsAnOrdinaryWordChangesNothing() {
+        let phone = PhoneWords()
+        phone.names = ["Home", "Will Marks", "Grace Baker", "Siobhan"]
+        for text in ["I’m not home ", "they will be there ", "the baker marks the bread ", "say grace "] {
+            let desk = Desk("Well, ", spelling: phone)
+            desk.type(text)
+            #expect(desk.before == "Well, " + text)
+        }
+        let desk = Desk("I’m not ", spelling: phone)
+        desk.type("home")
+        #expect(!desk.engine.suggestions.contains { $0.text == "Home" || $0.isNext })
+        let swiped = Desk("I’m not ", spelling: phone)
+        swiped.swipe("home")
+        #expect(swiped.before == "I’m not home")
+    }
+
+    @Test func aTermThatIsAnOrdinaryWordIsOnlyOffered() {
+        let desk = Desk("We use ", vocabulary: ["Overcast", "IT"])
+        desk.type("overcast")
+        #expect(desk.engine.suggestions.contains { $0.text == "Overcast" && !$0.isNext })
+        desk.choose("Overcast")
+        #expect(desk.before == "We use Overcast ")
+        desk.type("and it is overcast ")
+        #expect(desk.before == "We use Overcast and it is overcast ")
+    }
+
     @Test func namesAndReplacementsFromThePhoneWork() {
         let phone = PhoneWords()
         phone.names = ["Siobhan Okonkwo"]

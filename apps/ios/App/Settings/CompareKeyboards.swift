@@ -1,18 +1,33 @@
 import CoreMotion
 import SwiftUI
 
-/// For testing: what Apple’s keyboard is made of, two feels to try, and both keyboards measured on a
-/// table. Everything is gone when the page is left.
+/// For testing: how strong the keys feel, what Apple’s keyboard is made of, and both keyboards measured
+/// on a table. Only the strength stays when the page is left.
 struct CompareKeyboards: View {
     @Environment(AppModel.self) private var model
     @State private var apple: Result<String, any Error>?
-    @State private var feel = KeyFeel.standard
     @State private var text = ""
     @State private var recorder = KeyRecorder()
     @FocusState private var isTyping: Bool
 
     var body: some View {
         CardList {
+            Section {
+                LabeledContent("Strength", value: model.settings.tapStrength, format: .number.precision(.fractionLength(2)))
+                    .monospacedDigit()
+                Slider(value: Bindable(model).settings.tapStrength, in: KeyFeel.strengths, step: 0.02) { Text("Strength") }
+                TextField("Type here", text: $text)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .focused($isTyping)
+                if model.settings.tapStrength != KeyFeel.strength {
+                    Button("Back to the standard") { model.settings.tapStrength = KeyFeel.strength }
+                }
+            } header: {
+                CardTitle("How strong the keys feel")
+            } footer: {
+                Footnote("Type here with both keyboards and move the slider until they feel the same. Onset keeps it.")
+            }
             Section {
                 switch apple {
                 case .success(let numbers): report(numbers)
@@ -25,20 +40,6 @@ struct CompareKeyboards: View {
                 Footnote("For testing. Nothing on this page is stored or sent.")
             }
             Section {
-                Picker("Feel of the keys", selection: $feel) {
-                    ForEach(KeyFeel.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                TextField("Type here", text: $text)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .focused($isTyping)
-            } header: {
-                CardTitle("Try two feels")
-            } footer: {
-                Footnote("A has Apple’s numbers and is what the keyboard uses. B is the same tap, stronger. The choice ends when you leave this page.")
-            }
-            Section {
                 ForEach(KeyRecorder.Keyboard.allCases, id: \.self) { keyboard in
                     Button(recorder.running == keyboard ? "Stop" : "Measure \(keyboard.rawValue)") { toggle(keyboard) }
                         .disabled(recorder.running != nil && recorder.running != keyboard)
@@ -48,7 +49,7 @@ struct CompareKeyboards: View {
                         .monospacedDigit()
                 }
                 if let problem = recorder.problem { Text(problem) }
-                if !recorder.results.isEmpty { report(recorder.report + "\n\nFeel \(feel.rawValue), \(Self.phone)") }
+                if !recorder.results.isEmpty { report(recorder.report + "\n\nStrength \(model.settings.tapStrength), \(Self.phone)") }
             } header: {
                 CardTitle("Measure")
             } footer: {
@@ -59,12 +60,8 @@ struct CompareKeyboards: View {
         .navigationTitle("Compare with Apple’s keyboard")
         .navigationBarTitleDisplayMode(.inline)
         .task { apple = await Task.detached { AppleKeys.read() }.value }
-        .onChange(of: feel) { model.settings.feelOnTrial = feel }
         .onChange(of: text) { recorder.typed(from: $0, to: $1) }
-        .onDisappear {
-            model.settings.feelOnTrial = nil
-            recorder.stop()
-        }
+        .onDisappear { recorder.stop() }
     }
 
     private func report(_ numbers: String) -> some View {
