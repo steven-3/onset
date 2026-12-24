@@ -3,7 +3,7 @@
 
 use crate::settings_menu::{ListChoice, ListRead, MenuLists};
 use inflect_audio::MicAudioSource;
-use inflect_core::{AudioSource, DataPaths, ModelKind, ModelSpec};
+use inflect_core::{AudioSource, DataPaths, InstalledModel, ModelKind};
 use inflect_models::ModelStore;
 
 /// The microphones Windows has now. Listing them opens none.
@@ -20,18 +20,14 @@ fn microphones() -> ListRead {
     )
 }
 
-/// The models in the models folder. `None` when it cannot be read.
-fn installed_models(paths: DataPaths) -> Option<Vec<ModelSpec>> {
-    let installed = ModelStore::new(paths).list_installed().ok()?;
-    Some(installed.into_iter().map(|model| model.spec).collect())
-}
-
-/// What the settings choose from, and every installed model.
-pub fn read_lists(paths: Option<DataPaths>) -> (MenuLists, Option<Vec<ModelSpec>>) {
-    let installed = paths.and_then(installed_models);
+/// What the settings choose from, and every installed model: `None` when the models folder cannot
+/// be read.
+pub fn read_lists(paths: Option<DataPaths>) -> (MenuLists, Option<Vec<InstalledModel>>) {
+    let installed = paths.and_then(|paths| ModelStore::new(paths).list_installed().ok());
     let speech_models = installed.as_ref().map(|models| {
         models
             .iter()
+            .map(|model| &model.spec)
             .filter(|model| model.kind == ModelKind::Speech)
             .map(|model| ListChoice {
                 id: model.id.0.clone(),

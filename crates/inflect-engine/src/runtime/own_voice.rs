@@ -13,11 +13,22 @@ pub(super) struct OwnVoice {
     /// The speech helper died. It comes back without the speaker model, so that the words of
     /// this dictation are safe if that was why. The next dictation has it again.
     rests: bool,
+    /// The start has looked for a download that Onset quit in the middle of. It looks once: with
+    /// no network the next try is the user's, or the next start's.
+    looked: bool,
+    /// The download under way was begun by the start. When it fails, the setting shows it and no
+    /// message comes up, as nobody asked for anything just now.
+    begun_by_start: bool,
 }
 
 impl OwnVoice {
     pub(super) fn model(&self) -> Option<PathBuf> {
         self.model.clone().filter(|_| !self.rests)
+    }
+
+    /// The download has ended. Says whether the start had begun it.
+    pub(super) fn ends_quietly(&mut self) -> bool {
+        std::mem::take(&mut self.begun_by_start)
     }
 
     pub(super) fn bytes(&self) -> u64 {
@@ -49,6 +60,17 @@ impl EngineActor {
         {
             stt.set_own_voice(self.own_voice.model().as_deref());
         }
+    }
+
+    /// Onset has started, and may have quit before the speaker model was there.
+    pub(super) fn go_on_with_own_voice(&mut self) {
+        if std::mem::replace(&mut self.own_voice.looked, true) {
+            return;
+        }
+        let id = ModelId::new(SPEAKER_MODEL);
+        let under_way = self.active_downloads.contains_key(&id);
+        self.own_voice_wanted();
+        self.own_voice.begun_by_start = !under_way && self.active_downloads.contains_key(&id);
     }
 
     /// The user turned the setting on or off, or chose another speech model.

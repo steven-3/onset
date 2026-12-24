@@ -81,6 +81,12 @@ impl Mode {
         }
     }
 
+    /// Whether a model has to follow the instructions of the mode. One made for dictation does
+    /// only what Clean and Professional ask for.
+    pub fn needs_instructions_followed(&self) -> bool {
+        !matches!(self.kind, ModeKind::Clean | ModeKind::Professional)
+    }
+
     /// Whether the mode cannot do what it says without the language model on this computer. Word
     /// rules write the built-in modes by themselves. Nothing but a model follows the instructions
     /// of a mode the user wrote.

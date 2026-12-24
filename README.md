@@ -126,6 +126,7 @@ The models are not part of Onset. Each one is a separate download from its maker
 | Cohere Transcribe 2 and 2 Nano, Qwen2.5 1.5B, Qwen3.5 4B | Apache 2.0 |
 | Parakeet Unified English | NVIDIA Open Model License |
 | Whisper large-v3-turbo | MIT |
+| Nemotron 3 Diarization, for "Write only my voice" | OpenMDW 1.1 |
 | OpenWhispr Text Edit 0.8B | AGPL-3.0 |
 
 Onset shows the AGPL-3.0 before it downloads that last one. None of OpenWhispr's code is in this repository, only the format of a request that its model page describes.

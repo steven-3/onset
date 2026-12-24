@@ -299,18 +299,20 @@ struct Behavior {
         }
         let download = "Download " + model.name
         let keepsText = CoreCopy.languageModelKeepsText
+        let none = languageModels(installed: [], chosen: nil)
+        guard let needed = none.needed else { throw EngineFailure(message: "Nothing is said without a language model") }
         guard let custom = store.settings.modes.last(where: \.custom) else { throw EngineFailure(message: "No custom mode") }
 
         store.openLanguageModels()
         precondition(store.section == .models && store.modelKind == .llm, "The language model is set up on Models")
         try expect(await words(ModelsPage()), shows: [CoreCopy.modelsSpeech, CoreCopy.modelsRewriting, CoreCopy.modelsServices,
-                                                      modelsRewritingAbout(installed: false), download, modelsServicesAbout(connected: false)],
-                   hides: [modelsRewritingAbout(installed: true), "Test the model"], "Models without a language model")
-        try expect(await words(ModeEditor(mode: custom)), shows: [CoreCopy.languageModelNeeded, download],
+                                                      none.about, download, modelsServicesAbout(connected: false)],
+                   hides: ["Test the model"], "Models without a language model")
+        try expect(await words(ModeEditor(mode: custom)), shows: [needed, download],
                    hides: [keepsText], "Mode editor without a model")
-        try expect(await words(ModesPage()), shows: [CoreCopy.languageModelNeeded], "Modes without a model")
+        try expect(await words(ModesPage()), shows: [needed], "Modes without a model")
         guard let prompt = store.settings.modes.first(where: { $0.kind == .prompt }) else { throw EngineFailure(message: "No Prompt mode") }
-        try expect(await words(ModeEditor(mode: prompt)), shows: [keepsText], hides: [CoreCopy.languageModelNeeded, download],
+        try expect(await words(ModeEditor(mode: prompt)), shows: [keepsText], hides: [needed, download],
                    "Prompt without a model")
         let auto = store.settings.picked
         store.pick(prompt.pick)
@@ -337,12 +339,33 @@ struct Behavior {
         other.dismissLanguageModelOffer()
         precondition(other.languageModelOffer == nil && other.missingLanguageModel != nil)
 
+        // One made for dictation edits in the built-in modes, and leaves this one waiting.
+        let editor = ModelSpec(id: "openwhispr-text-edit-sample", kind: .llm, name: "Dictation Editor",
+                               source: model.source, sizeBytes: 529_000_000, license: "MIT", languages: ["en"])
+        engine.install(editor)
+        store.reload()
+        let alone = store.languageModels
+        guard let another = alone.needed, another != needed, alone.about != none.about else {
+            throw EngineFailure(message: "A model made for dictation passes for one that follows instructions, or for none")
+        }
+        try expect(await words(ModelsPage()), shows: [alone.about, download, "Test the model"], "Models with a model made for dictation alone")
+        try expect(await words(ModesPage()), shows: [another], "Modes with a model made for dictation alone")
+        try expect(await words(ModeEditor(mode: custom)), shows: [another, download], hides: [keepsText],
+                   "Mode editor with a model made for dictation alone")
+        try expect(await words(HistoryPage()), shows: [CoreCopy.languageModelOffer, download],
+                   "History with a model made for dictation alone")
+        try expect(await words(StorageManager()), shows: [editor.name, "529 MB · English · MIT"], "Manage storage")
+
         engine.install(model)
         store.reload()
-        precondition(store.languageModelOffer == nil)
+        precondition(store.languageModelOffer == nil && store.languageModel?.id == model.id, "The model made for dictation comes first")
+        store.useLanguageModel(editor)
+        precondition(store.languageModelOffer == nil && store.languageModel?.id == editor.id && store.languageModels.needed == nil,
+                     "With both installed, the chosen one edits and the other follows instructions")
+        store.useLanguageModel(model)
         try expect(await words(HistoryPage()), hides: [CoreCopy.languageModelOffer], "History with the model")
-        try expect(await words(ModelsPage()), shows: [modelsRewritingAbout(installed: true), "\(model.name) is in use", "Test the model"],
-                   hides: [modelsRewritingAbout(installed: false), download], "Models with the language model")
+        try expect(await words(ModelsPage()), shows: [store.languageModels.about, "\(model.name) is in use", "Test the model"],
+                   hides: [none.about, alone.about, download], "Models with the language model")
         try expect(await words(ModeEditor(mode: custom)), shows: [keepsText], "Mode editor with the model")
 
         guard let openai = ProviderPreset.services.first(where: { $0.id == "openai" }) else { throw EngineFailure(message: "No OpenAI preset") }
@@ -356,10 +379,10 @@ struct Behavior {
         try expect(await words(ServiceSheet(preset: openai, saved: store.service(openai))),
                    shows: ["API key", "Test connection", "Disconnect"], "A connected service")
 
-        engine.entries[0].rewrite = "Word rules only: no language model"
+        engine.entries[0].rewrite = "Word rules only: no language model for this mode"
         store.reload()
         try expect(await words(HistoryPage()), hides: ["Word rules only"], "A History row before What you said")
-        try expect(await words(HistoryPage(raw: true)), shows: ["Word rules only: no language model"], "A History row with its raw words")
+        try expect(await words(HistoryPage(raw: true)), shows: ["Word rules only: no language model for this mode"], "A History row with its raw words")
         print("PASS the app says when Professional has no language model, offers it, and stops once it is there")
     }
 

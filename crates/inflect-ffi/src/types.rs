@@ -1567,6 +1567,18 @@ impl From<InstalledModel> for FfiInstalledModel {
     }
 }
 
+impl From<FfiInstalledModel> for InstalledModel {
+    fn from(value: FfiInstalledModel) -> Self {
+        Self {
+            spec: value.spec.into(),
+            path: value.path.into(),
+            size_bytes: value.size_bytes,
+            sha256: value.sha256,
+            installed_at: value.installed_at,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiModelList {
     pub catalog: Vec<FfiModelSpec>,
@@ -2091,7 +2103,6 @@ pub struct FfiSharedCopy {
     pub undo: String,
     pub learn_needs_history: String,
     pub language_model_offer: String,
-    pub language_model_needed: String,
     pub language_model_without: String,
     pub language_model_keeps_text: String,
     pub models_speech: String,

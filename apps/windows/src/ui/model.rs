@@ -12,12 +12,13 @@ use crate::model_setup::ModelRole;
 use crate::recent::kept_from_password_field;
 use crate::settings_menu::{MenuLists, SettingChange};
 use inflect_core::copy::{
-    HISTORY_FIX_NOT_FOUND, ModelLicense, PAGE_HISTORY, PAGE_MODELS, PAGE_MODES, PAGE_SETTINGS,
-    PAGE_VOCABULARY, SETTINGS_ABOUT, SETTINGS_GENERAL, SETTINGS_PRIVACY,
+    self, HISTORY_FIX_NOT_FOUND, ModelLicense, PAGE_HISTORY, PAGE_MODELS, PAGE_MODES,
+    PAGE_SETTINGS, PAGE_VOCABULARY, SETTINGS_ABOUT, SETTINGS_GENERAL, SETTINGS_PRIVACY,
 };
 use inflect_core::tokens::duration_ms;
 use inflect_core::{
-    AppContext, HistoryEntry, HistoryId, ModeId, ModelKind, ModelSpec, ProviderId, VocabEntry,
+    AppContext, HistoryEntry, HistoryId, InstalledModel, LanguageModels, Mode, ModeId, ModelKind,
+    ModelSpec, ProviderId, VocabEntry,
 };
 use inflect_models::builtin_catalog;
 use std::collections::HashMap;
@@ -100,7 +101,7 @@ pub enum Msg {
     Host(Box<HostState>),
     /// What the settings choose from, and every installed model. `None` when the models folder
     /// could not be read.
-    Lists(MenuLists, Option<Vec<ModelSpec>>),
+    Lists(MenuLists, Option<Vec<InstalledModel>>),
     /// The open apps that can get a style of their own.
     Apps(Vec<AppContext>),
     /// `None` when Vocabulary could not be read.
@@ -268,7 +269,7 @@ pub struct Model {
     /// The models that can be downloaded.
     pub catalog: Vec<ModelSpec>,
     /// `None` until the models folder was read.
-    pub installed: Option<Vec<ModelSpec>>,
+    pub installed: Option<Vec<InstalledModel>>,
     pub apps: Vec<AppContext>,
     /// Counts what is answered later, so that an answer to an older question is not shown.
     pub asked: u64,
@@ -334,7 +335,14 @@ impl Model {
     pub fn has_model(&self, kind: ModelKind) -> bool {
         self.installed
             .as_ref()
-            .is_none_or(|installed| installed.iter().any(|model| model.kind == kind))
+            .is_none_or(|installed| installed.iter().any(|model| model.spec.kind == kind))
+    }
+
+    /// What a mode says that needs a language model, while none here follows its instructions.
+    pub fn language_model_needed(&self, mode: &Mode) -> Option<&'static str> {
+        let installed = self.installed.as_ref()?;
+        copy::language_model_needed(LanguageModels::of(installed))
+            .filter(|_| mode.needs_local_model())
     }
 
     pub fn open_sheet(&mut self, sheet: Sheet) {

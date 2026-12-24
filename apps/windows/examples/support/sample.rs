@@ -1,9 +1,9 @@
 //! A window with invented words in it, for pictures.
 
 use inflect_core::{
-    AppContext, HistoryEntry, HistoryId, HistoryStatus, HotkeyBinding, Mode, ModeId, ModeKind,
-    ModelId, Modifier, NotPastedReason, PolishBackend, Rewrite, RewriteOutcome, Settings, Timings,
-    VocabEntry, VocabId, VocabSource,
+    AppContext, HistoryEntry, HistoryId, HistoryStatus, HotkeyBinding, InstalledModel, Mode,
+    ModeId, ModeKind, ModelId, ModelSpec, Modifier, NotPastedReason, PolishBackend, Rewrite,
+    RewriteOutcome, Settings, Timings, VocabEntry, VocabId, VocabSource,
 };
 use inflect_windows::model_setup::{ModelState, ModelStates};
 use inflect_windows::settings_menu::{ListChoice, MenuLists};
@@ -195,10 +195,21 @@ pub fn sample_model() -> Model {
             .catalog
             .iter()
             .filter(|it| it.recommended)
-            .cloned()
+            .map(installed)
             .collect(),
     );
     model
+}
+
+/// `spec`, downloaded.
+pub fn installed(spec: &ModelSpec) -> InstalledModel {
+    InstalledModel {
+        spec: spec.clone(),
+        path: format!("{}.gguf", spec.id).into(),
+        size_bytes: spec.size_bytes,
+        sha256: None,
+        installed_at: 0,
+    }
 }
 
 /// A round-cornered square in one colour, in place of an app's icon.

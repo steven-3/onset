@@ -14,18 +14,17 @@ use super::node::{Act, Field, FieldKind, Len, MenuLine, Node, Paper, Role, Says}
 use super::settings;
 use crate::settings_menu::SettingChange;
 use inflect_core::copy::{
-    CANCEL, DELETE, DONE, EDIT, LANGUAGE_MODEL_NEEDED, MODE_BUILT_IN_MODEL, MODE_CREATE,
-    MODE_DELETE, MODE_DELETE_ABOUT, MODE_EDIT, MODE_INSTRUCTIONS, MODE_NAME, MODE_NEW,
-    MODE_REWRITE_WITH, MODE_TRY, MODE_TRY_FIELD, MODE_TRY_RULES_ONLY, MODE_TRY_SAMPLE, MODE_TRYING,
-    MODE_WORD_RULES, PAGE_MODES, SAVE, SERVICE_CONNECT_ONE, STYLE_ADD_APP, STYLE_ADD_APP_ABOUT,
-    STYLE_CHOOSE_APP, STYLE_NO_APPS, STYLE_SELECTED_MODE, delete_question,
-    language_model_keeps_text, mode_sends_text, mode_summary, mode_try_sends_text, mode_try_title,
-    style_examples_on_windows, style_remove_app, style_rule_name,
+    CANCEL, DELETE, DONE, EDIT, MODE_BUILT_IN_MODEL, MODE_CREATE, MODE_DELETE, MODE_DELETE_ABOUT,
+    MODE_EDIT, MODE_INSTRUCTIONS, MODE_NAME, MODE_NEW, MODE_REWRITE_WITH, MODE_TRY, MODE_TRY_FIELD,
+    MODE_TRY_RULES_ONLY, MODE_TRY_SAMPLE, MODE_TRYING, MODE_WORD_RULES, PAGE_MODES, SAVE,
+    SERVICE_CONNECT_ONE, STYLE_ADD_APP, STYLE_ADD_APP_ABOUT, STYLE_CHOOSE_APP, STYLE_NO_APPS,
+    STYLE_SELECTED_MODE, delete_question, language_model_keeps_text, mode_sends_text, mode_summary,
+    mode_try_sends_text, mode_try_title, style_examples_on_windows, style_remove_app,
+    style_rule_name,
 };
 use inflect_core::tokens::{colors, layout, space};
 use inflect_core::{
-    Mode, ModeId, ModeKind, ModelKind, PolishBackend, ProviderId, Style, StyleRule,
-    setting_descriptor,
+    Mode, ModeId, ModeKind, PolishBackend, ProviderId, Style, StyleRule, setting_descriptor,
 };
 
 pub const NAME_FIELD: &str = "mode-name";
@@ -232,10 +231,6 @@ pub fn view(model: &Model) -> Node {
     page(PAGE_MODES, [new], PAGE_SCROLL, body)
 }
 
-fn needs_model(model: &Model, mode: &Mode) -> bool {
-    mode.needs_local_model() && !model.has_model(ModelKind::Llm)
-}
-
 fn row(model: &Model, mode: &Mode) -> Node {
     let id = mode.id.as_str();
     let chosen = mode.id == model.host.settings.mode;
@@ -246,13 +241,9 @@ fn row(model: &Model, mode: &Mode) -> Node {
         Type::Label
     };
     let mut about = vec![kit::text(summary, Type::Help, colors::MUTED, Some(2)).fill()];
-    if needs_model(model, mode) {
+    if let Some(needed) = model.language_model_needed(mode) {
         let models = Msg::Go(Page::Models);
-        about.push(link(
-            format!("needs-model.{id}"),
-            LANGUAGE_MODEL_NEEDED,
-            models,
-        ));
+        about.push(link(format!("needs-model.{id}"), needed, models));
     }
     let open_try = Msg::Mode(ModeMsg::OpenTry(mode.id.clone()));
     let edit = Msg::Mode(ModeMsg::Edit(mode.id.clone()));
@@ -438,13 +429,14 @@ fn rewrite_with(model: &Model, mode: &Mode) -> Node {
         (None, PolishBackend::Rules) => MODE_WORD_RULES,
         (None, PolishBackend::Llm(_)) => MODE_BUILT_IN_MODEL,
     };
-    let note = if needs_model(model, mode) {
-        LANGUAGE_MODEL_NEEDED.to_owned()
-    } else {
-        service
-            .as_deref()
-            .map_or_else(language_model_keeps_text, mode_sends_text)
-    };
+    let note = model.language_model_needed(mode).map_or_else(
+        || {
+            service
+                .as_deref()
+                .map_or_else(language_model_keeps_text, mode_sends_text)
+        },
+        str::to_owned,
+    );
     let services = model
         .host
         .settings

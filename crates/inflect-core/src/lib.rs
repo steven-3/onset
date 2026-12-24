@@ -58,8 +58,8 @@ pub use language::{
 };
 pub use mode::{Mode, ModeKind, PolishBackend};
 pub use model::{
-    DownloadPhase, DownloadProgress, InstalledModel, ModelBenchmarks, ModelCapabilities, ModelKind,
-    ModelSource, ModelSpec, is_made_for_dictation,
+    DownloadPhase, DownloadProgress, InstalledModel, LanguageModels, ModelBenchmarks,
+    ModelCapabilities, ModelKind, ModelSource, ModelSpec, is_made_for_dictation, language_model,
 };
 pub use own_voice::SPEAKER_MODEL;
 pub use page::WebPage;

@@ -67,20 +67,23 @@ import ServiceManagement
     }
 
     var activeModel: ModelSpec? { installed.first { $0.spec.id == settings.speechModel }?.spec }
-    var languageModels: [ModelSpec] { installed.map(\.spec).filter { $0.kind == .llm } }
-    /// The language model in use. As the engine picks one when none is chosen.
+    /// What the installed language models can do, as the engine picks among them.
+    var languageModels: FfiLanguageModels {
+        var chosen: String?
+        if case let .localLlama(id) = settings.providers.first(where: { $0.id == "local" })?.kind { chosen = id.value }
+        return InflectCore.languageModels(installed: installed.map(\.record), chosen: chosen)
+    }
+    /// The language model in use.
     var languageModel: ModelSpec? {
-        let models = languageModels
-        if case let .localLlama(id) = settings.providers.first(where: { $0.id == "local" })?.kind,
-           let chosen = models.first(where: { $0.id == id }) { return chosen }
-        return models.first(where: \.recommended) ?? models.first
+        let id = languageModels.inUse
+        return installed.first { $0.spec.id.value == id }?.spec
     }
-    /// The language model to download when there is none.
+    /// The language model to download when none follows the instructions of a mode.
     var missingLanguageModel: ModelSpec? {
-        languageModels.isEmpty ? catalog.first { $0.kind == .llm && $0.recommended } : nil
+        languageModels.needed == nil ? nil : catalog.first { $0.kind == .llm && $0.recommended }
     }
-    /// The model to offer where the user did not ask for one: none is installed, and the picked
-    /// mode, or Auto in some app, would use it.
+    /// The model to offer where the user did not ask for one: none does what the picked mode, or
+    /// Auto in some app, needs.
     var languageModelOffer: ModelSpec? {
         guard !languageModelOfferDismissed, dictationBlocker == nil, let model = missingLanguageModel,
               let mode = settings.modes.first(where: { $0.id == settings.mode }),

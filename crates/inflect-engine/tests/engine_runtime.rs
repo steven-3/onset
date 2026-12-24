@@ -1183,7 +1183,6 @@ struct FakeLlmBehavior {
     build_count: Arc<AtomicUsize>,
     built: Arc<Mutex<Vec<ProviderConfig>>>,
     ready_now: Arc<AtomicBool>,
-    made_for_dictation: Arc<AtomicBool>,
     seen_user_prompts: Arc<Mutex<Vec<String>>>,
     seen_system_prompts: Arc<Mutex<Vec<String>>>,
     primed_with: Arc<Mutex<Vec<LlmRequest>>>,
@@ -1211,7 +1210,6 @@ impl FakeLlmBehavior {
             build_count: Arc::new(AtomicUsize::new(0)),
             built: Arc::default(),
             ready_now: Arc::new(AtomicBool::new(true)),
-            made_for_dictation: Arc::default(),
             seen_user_prompts: Arc::new(Mutex::new(Vec::new())),
             seen_system_prompts: Arc::new(Mutex::new(Vec::new())),
             primed_with: Arc::new(Mutex::new(Vec::new())),
@@ -1231,6 +1229,7 @@ fn asked_about(prompt: &str) -> &str {
 
 struct FakeLlmProvider {
     id: ProviderId,
+    made_for_dictation: bool,
     behavior: FakeLlmBehavior,
 }
 
@@ -1270,7 +1269,7 @@ impl LlmProvider for FakeLlmProvider {
     }
 
     fn is_made_for_dictation(&self) -> bool {
-        self.behavior.made_for_dictation.load(Ordering::SeqCst)
+        self.made_for_dictation
     }
 
     fn cancel_in_flight(&self) {
@@ -1328,6 +1327,8 @@ impl LlmProviderFactory for FakeLlmBehavior {
         self.built.lock().unwrap().push(config.clone());
         Ok(Arc::new(FakeLlmProvider {
             id: config.id.clone(),
+            made_for_dictation: matches!(&config.kind, ProviderKind::LocalLlama { model }
+                if inflect_core::is_made_for_dictation(Path::new(model.as_str()))),
             behavior: self.clone(),
         }))
     }
@@ -1335,7 +1336,11 @@ impl LlmProviderFactory for FakeLlmBehavior {
     fn build_apple(&self) -> Option<Arc<dyn LlmProvider>> {
         let behavior = self.apple.lock().unwrap().clone()?;
         let id = ProviderId::local();
-        Some(Arc::new(FakeLlmProvider { id, behavior }))
+        Some(Arc::new(FakeLlmProvider {
+            id,
+            made_for_dictation: false,
+            behavior,
+        }))
     }
 
     fn test_connection(
@@ -1354,6 +1359,7 @@ struct FakeModelRepo {
     installed: Arc<Mutex<Vec<InstalledModel>>>,
     pull_gate: Arc<Mutex<Option<Gate>>>,
     pull_started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
+    offline: Arc<AtomicBool>,
 }
 
 impl FakeModelRepo {
@@ -1371,6 +1377,7 @@ impl FakeModelRepo {
             installed: Arc::new(Mutex::new(vec![installed])),
             pull_gate: Arc::new(Mutex::new(None)),
             pull_started: Arc::new(Mutex::new(None)),
+            offline: Arc::default(),
         }
     }
 
@@ -1380,6 +1387,7 @@ impl FakeModelRepo {
             installed: Arc::new(Mutex::new(Vec::new())),
             pull_gate: Arc::new(Mutex::new(None)),
             pull_started: Arc::new(Mutex::new(None)),
+            offline: Arc::default(),
         }
     }
 
@@ -1468,6 +1476,9 @@ impl ModelRepository for FakeModelRepo {
         }
         if cancel.is_cancelled() {
             return Err(InflectError::Network("download cancelled".into()));
+        }
+        if self.offline.load(Ordering::SeqCst) {
+            return Err(InflectError::Network("no network".into()));
         }
         on_progress(DownloadProgress {
             model_id: spec.id.clone(),
@@ -5892,9 +5903,19 @@ fn many_but_slow_at_the_end(text: &str) -> String {
     many(text)
 }
 
+/// The recommended language model, and one made for dictation.
+const SMALL: &str = "qwen2.5-1.5b-instruct-q4_k_m";
+const DICTATION: &str = "openwhispr-text-edit-0.8b-v1-q4_k_m";
+
 fn rig_with_a_model(label: &str, transcript: &str, mode: ModeId) -> Rig {
+    rig_with_the_models(label, transcript, mode, &[SMALL])
+}
+
+fn rig_with_the_models(label: &str, transcript: &str, mode: ModeId, llms: &[&str]) -> Rig {
     let models = FakeModelRepo::with_installed("cohere-nano");
-    models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
+    for llm in llms {
+        models.add_installed_llm(llm, *llm == SMALL);
+    }
     let rig = Rig::with_models(label, transcript, models, true);
     if mode == ModeId::prompt() {
         select_prompt_by_a_model(&rig);
@@ -6111,8 +6132,7 @@ fn clean_says_nothing_about_a_model_that_left_the_text_alone() {
 fn a_model_made_for_dictation_is_asked_in_clean_and_professional_alone() {
     let said = "We need a one on one talk by Friday.";
     for mode in [ModeId::clean(), ModeId::professional()] {
-        let rig = rig_with_a_model("made-for-dictation", said, mode.clone());
-        rig.llm.made_for_dictation.store(true, Ordering::SeqCst);
+        let rig = rig_with_the_models("made-for-dictation", said, mode.clone(), &[DICTATION]);
         *rig.llm.edit.lock().unwrap() = Some(|text| text.replace("one on one", "one-on-one"));
         hold_and_release(&rig);
         assert_eq!(asked(&rig), [said], "{mode}");
@@ -6132,20 +6152,102 @@ fn a_model_made_for_dictation_is_asked_in_clean_and_professional_alone() {
         rig.engine.shutdown().unwrap();
     }
     for mode in [ModeId::casual(), ModeId::raw(), ModeId::prompt()] {
-        let rig = rig_with_a_model("not-made-for-this", said, mode.clone());
-        rig.llm.made_for_dictation.store(true, Ordering::SeqCst);
+        let rig = rig_with_the_models("not-made-for-this", said, mode.clone(), &[DICTATION]);
         hold_and_release(&rig);
         assert_eq!(asked(&rig), Vec::<String>::new(), "{mode}");
         rig.engine.shutdown().unwrap();
     }
 }
 
+/// The file of the model that was loaded last.
+fn last_built(rig: &Rig) -> String {
+    match &rig.llm.built.lock().unwrap().last().unwrap().kind {
+        ProviderKind::LocalLlama { model } => model.to_string(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A mode the user wrote.
+fn shouted() -> Mode {
+    Mode {
+        id: ModeId::new("shouted"),
+        name: "Shouted".to_owned(),
+        kind: ModeKind::Custom {
+            instructions: "Write it in capitals.".to_owned(),
+        },
+        polish: PolishBackend::Llm(ProviderId::local()),
+    }
+}
+
+fn choose_llm(rig: &Rig, id: &str) {
+    with_settings(rig, |settings| {
+        settings.providers = vec![ProviderConfig {
+            id: ProviderId::local(),
+            name: "Local Model".to_owned(),
+            kind: ProviderKind::LocalLlama {
+                model: ModelId::new(id),
+            },
+        }];
+    });
+}
+
+/// It sorts first here, and may have been chosen. Another installed model does what it cannot.
+#[test]
+fn a_mode_the_user_wrote_gets_a_model_that_follows_its_instructions() {
+    let said = "We need a one on one talk by Friday.";
+    let own = shouted();
+    // It is not the recommended one either.
+    const LARGE: &str = "qwen3.5-4b-q4_k_m";
+    for chosen in [None, Some(DICTATION)] {
+        let mode = ModeId::clean();
+        let rig = rig_with_the_models("own-mode", said, mode, &[DICTATION, LARGE]);
+        rig.engine.create_mode(own.clone()).unwrap();
+        select_mode(&rig, own.id.clone());
+        chosen.inspect(|id| choose_llm(&rig, id));
+        *rig.llm.edit.lock().unwrap() = Some(str::to_uppercase);
+        hold_and_release(&rig);
+        let pasted = rig.injector.pasted.lock().unwrap().clone();
+        assert_eq!(pasted, [said.to_uppercase()], "{chosen:?}");
+        let used = Some(Rewrite::here(RewriteOutcome::Used));
+        assert_eq!(newest_rewrite(&rig), used, "{chosen:?}");
+        assert!(last_built(&rig).contains(LARGE), "{chosen:?}");
+
+        // Clean takes the one that was chosen, and does not keep the one the last mode loaded.
+        *rig.llm.edit.lock().unwrap() = Some(|text| text.replace("one on one", "one-on-one"));
+        let run = rig
+            .engine
+            .polish_text(said, Some(&ModeId::clean()), None)
+            .unwrap();
+        let takes = chosen.unwrap_or(LARGE);
+        assert!(last_built(&rig).contains(takes), "{chosen:?}");
+        assert_eq!(run.used_llm, chosen.is_some(), "{chosen:?}");
+        let run = rig.engine.polish_text(said, Some(&own.id), None).unwrap();
+        assert!(last_built(&rig).contains(LARGE), "{chosen:?}");
+        assert_eq!(run.fallback_reason, None);
+        rig.engine.shutdown().unwrap();
+    }
+}
+
+/// Alone, it leaves such a mode to the word rules, and History says so.
+#[test]
+fn a_model_made_for_dictation_alone_is_no_model_for_a_mode_the_user_wrote() {
+    let said = "We need a one on one talk by Friday.";
+    let rig = rig_with_the_models("own-mode-alone", said, ModeId::clean(), &[DICTATION]);
+    let own = shouted();
+    rig.engine.create_mode(own.clone()).unwrap();
+    select_mode(&rig, own.id);
+    hold_and_release(&rig);
+    assert_eq!(asked(&rig), Vec::<String>::new());
+    assert_eq!(rig.injector.pasted.lock().unwrap().as_slice(), [said]);
+    let missing = Some(Rewrite::here(RewriteOutcome::NoModel));
+    assert_eq!(newest_rewrite(&rig), missing);
+}
+
 /// On a slow computer a dictation waits for it once, and the next one goes out at once.
 #[test]
 fn nobody_waits_twice_for_a_model_that_is_too_slow() {
     let said = "We need a one on one talk by Friday.";
-    let rig = rig_with_a_model("slow-computer", said, ModeId::clean());
-    rig.llm.made_for_dictation.store(true, Ordering::SeqCst);
+    let rig = rig_with_the_models("slow-computer", said, ModeId::clean(), &[DICTATION]);
     *rig.llm.delay.lock().unwrap() = Duration::from_secs(2);
     hold_and_release(&rig);
     assert_eq!(asked(&rig).len(), 1);
@@ -6167,11 +6269,11 @@ fn nobody_waits_twice_for_a_model_that_is_too_slow() {
 #[test]
 fn nobody_waits_for_a_piece_under_way_that_would_come_too_late() {
     let said = "We need a one on one talk by Friday.";
-    let rig = rig_with_a_model("slow-computer-ahead", said, ModeId::professional());
+    let mode = ModeId::professional();
+    let rig = rig_with_the_models("slow-computer-ahead", said, mode, &[DICTATION]);
     let mut settings = rig.engine.settings();
     settings.llm_timeout_ms = 1_000;
     rig.engine.update_settings(settings).unwrap();
-    rig.llm.made_for_dictation.store(true, Ordering::SeqCst);
     *rig.llm.delay.lock().unwrap() = Duration::from_secs(3);
     hold_and_release(&rig);
 
@@ -8382,6 +8484,14 @@ fn a_prompt_in_another_language_still_goes_to_the_installed_model() {
         .unwrap();
     assert_eq!(run.final_text, marked);
     assert_eq!(asked(&rig).len(), 1);
+
+    // One made for dictation does nothing in Prompt.
+    let clean = ModeId::clean();
+    let rig = rig_with_the_models("prompt-german-dictation", said, clean, &[DICTATION]);
+    rig.engine
+        .polish_text(said, Some(&ModeId::prompt()), Some(3_000))
+        .unwrap();
+    assert_eq!(asked(&rig), Vec::<String>::new());
 }
 
 /// Prompt on a Mac that has Apple's model, which writes the first line and the lines of
@@ -8983,17 +9093,22 @@ fn speaker_spec() -> ModelSpec {
     spec
 }
 
+/// The catalog has the speaker model, and the installed speech model can use it, or not.
+fn with_a_voice_model_to_get(models: &FakeModelRepo, can: bool) {
+    for model in models.installed.lock().unwrap().iter_mut() {
+        model.spec.capabilities.word_timings = can;
+        model.spec.capabilities.streaming = !can;
+    }
+    models.catalog.lock().unwrap().push(speaker_spec());
+}
+
 /// A rig whose speech model can leave out others, or not, and whose catalog has the speaker
 /// model.
 fn own_voice_rig(label: &str, can: bool) -> Rig {
     let rig = Rig::new(label, "Hello there");
-    for model in rig.models.installed.lock().unwrap().iter_mut() {
-        model.spec.capabilities.word_timings = can;
-        model.spec.capabilities.streaming = !can;
-    }
+    with_a_voice_model_to_get(&rig.models, can);
     rig.stt.word_timings.store(can, Ordering::SeqCst);
     rig.stt.streaming.store(!can, Ordering::SeqCst);
-    rig.models.catalog.lock().unwrap().push(speaker_spec());
     rig
 }
 
@@ -9045,6 +9160,66 @@ fn write_only_my_voice_fetches_its_model_and_dictation_goes_on_until_it_is_there
     rig.engine.delete_model(&id).unwrap();
     assert!(!rig.engine.settings().own_voice);
     assert_eq!(rig.stt.own_voices.lock().unwrap().last(), Some(&None));
+}
+
+/// Onset quit before the speaker model was there. The start goes on with it and holds nothing up.
+/// With no network it tries once and says so in the setting alone.
+#[test]
+fn a_start_goes_on_with_the_download_of_the_speaker_model_once() {
+    let failures = |rig: &Rig| {
+        count(
+            rig,
+            |e| matches!(e, ObservedEvent::Download(p) if matches!(p.phase, DownloadPhase::Failed { .. })),
+        )
+    };
+    let quit_while_downloading = |label: &str, can: bool| {
+        let models = FakeModelRepo::with_installed("cohere-nano");
+        with_a_voice_model_to_get(&models, can);
+        let paths = temp_paths(label);
+        let settings = inflect_core::Settings {
+            speech_model: Some(ModelId::new("cohere-nano")),
+            own_voice: true,
+            ..Default::default()
+        };
+        let store = inflect_engine::SettingsStore::new(paths.settings_path());
+        store.save(&settings).unwrap();
+        (paths, models)
+    };
+    let (paths, models) = quit_while_downloading("own-voice-resumes", true);
+    let gate = Gate::closed();
+    *models.pull_gate.lock().unwrap() = Some(gate.clone());
+    let rig = Rig::build(paths, "Hello there", models, true, LogMode::Disabled);
+    assert!(wait_count(&rig, 1, is_speaker_download));
+    // The download stands still, and dictations go on.
+    dictate_again(&rig, 1);
+    gate.open();
+    wait_own_voice(&rig, &[Some(SPEAKER_FILE)]);
+    rig.engine.shutdown().unwrap();
+
+    let (paths, models) = quit_while_downloading("own-voice-offline", true);
+    models.offline.store(true, Ordering::SeqCst);
+    let rig = Rig::build(paths, "Hello there", models, true, LogMode::Disabled);
+    wait_until("it was not tried", || failures(&rig) == 1);
+    dictate_again(&rig, 1);
+    rig.engine.stop().unwrap();
+    rig.engine.start().unwrap();
+    dictate_again(&rig, 2);
+    assert_eq!(failures(&rig), 1, "tried again by itself");
+    assert_eq!(count(&rig, |e| matches!(e, ObservedEvent::Error(_))), 0);
+    // Somebody who asks for it is told.
+    rig.engine
+        .start_model_download(&ModelId::new(inflect_core::SPEAKER_MODEL))
+        .unwrap();
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Error(_)
+    )));
+    rig.engine.shutdown().unwrap();
+
+    let (paths, models) = quit_while_downloading("own-voice-resumes-not", false);
+    let rig = Rig::build(paths, "Hello there", models, true, LogMode::Disabled);
+    dictate_again(&rig, 1);
+    assert_eq!(count(&rig, is_speaker_download), 0);
 }
 
 #[test]

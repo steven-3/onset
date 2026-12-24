@@ -577,6 +577,7 @@ impl EngineActor {
                 self.emit_status_if_changed();
                 let _ = reply.send(res);
                 self.load_ahead();
+                self.go_on_with_own_voice();
             }
             EngineMsg::Stop { reply } => {
                 let res = self.stop_hotkey_and_cancel();

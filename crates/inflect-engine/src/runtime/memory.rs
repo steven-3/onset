@@ -10,8 +10,8 @@
 use super::{EngineActor, EngineMsg};
 use crate::log::ModelLoadKind;
 use inflect_core::{
-    ComputerMemory, MemoryPressure, Mode, ModeKind, PolishBackend, ProviderId, ProviderKind,
-    SessionState, WarmPolicy,
+    ComputerMemory, MemoryPressure, Mode, ModeKind, PolishBackend, ProviderConfig, ProviderId,
+    ProviderKind, SessionState, WarmPolicy,
 };
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -72,20 +72,25 @@ impl EngineActor {
         speech + self.own_voice.bytes()
     }
 
-    /// The size of the built-in language model the next rewrite would use.
+    /// The size of the built-in language model that is loaded or that the next rewrite would use,
+    /// whichever is larger: one mode may use another model than the last.
     fn writer_bytes(&self) -> u64 {
-        let config = match &self.cached_local_llm {
-            Some((config, _)) => Some(config.clone()),
-            // The system holds Apple's model, for every app.
-            None if self.apple.is_in_use() => None,
-            None => self.resolve_provider_config(&ProviderId::local()),
+        let loaded = self.cached_local_llm.as_ref().map(|(config, _)| config);
+        // The system holds Apple's model, for every app.
+        let next = if loaded.is_none() && self.apple.is_in_use() {
+            None
+        } else {
+            let instructions = self.expected_mode().needs_instructions_followed();
+            self.resolve_provider_config(&ProviderId::local(), instructions)
         };
-        match config.map(|config| config.kind) {
-            Some(ProviderKind::LocalLlama { model }) => {
+        let size = |config: &ProviderConfig| match &config.kind {
+            ProviderKind::LocalLlama { model } => {
                 std::fs::metadata(model.as_str()).map_or(0, |file| file.len())
             }
             _ => 0,
-        }
+        };
+        let configs = loaded.into_iter().chain(next.as_ref());
+        configs.map(size).max().unwrap_or(0)
     }
 
     fn stay(&self, kind: ModelLoadKind) -> Stay {
