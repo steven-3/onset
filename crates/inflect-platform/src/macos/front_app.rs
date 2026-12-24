@@ -1,7 +1,7 @@
 use crate::macos::{ax, page, secure_input};
 use inflect_core::{AppContext, Result, SecretField};
 use objc2::rc::autoreleasepool;
-use objc2_app_kit::NSWorkspace;
+use objc2_app_kit::{NSApplicationActivationPolicy, NSWorkspace};
 use objc2_application_services::AXUIElement;
 use objc2_core_foundation::CFRetained;
 use std::path::Path;
@@ -42,6 +42,28 @@ pub fn frontmost_app_info() -> Option<FrontAppInfo> {
             app_name,
             is_electron,
         })
+    })
+}
+
+/// The names of the apps in the Dock that run, the one in front first, without this one.
+pub fn app_names() -> Vec<String> {
+    autoreleasepool(|_| {
+        let workspace = NSWorkspace::sharedWorkspace();
+        let own = std::process::id() as libc::pid_t;
+        let mut apps = workspace.runningApplications().to_vec();
+        apps.retain(|app| app.activationPolicy() == NSApplicationActivationPolicy::Regular);
+        let mut names: Vec<String> = Vec::new();
+        for app in workspace.frontmostApplication().into_iter().chain(apps) {
+            if app.processIdentifier() == own {
+                continue;
+            }
+            if let Some(name) = app.localizedName().map(|name| name.to_string())
+                && !names.contains(&name)
+            {
+                names.push(name);
+            }
+        }
+        names
     })
 }
 

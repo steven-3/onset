@@ -1,3 +1,4 @@
+mod app_names;
 mod auto;
 mod delivery;
 mod diagnostics;
@@ -114,6 +115,8 @@ pub(super) struct ActiveSessionMeta {
     pub(super) paste: Arc<PasteClaim>,
     /// Whether the words go to a field that takes secret text.
     pub(super) secure_field: Arc<field::SecureField>,
+    /// The apps that ran at key down, once they are read.
+    pub(super) app_names: app_names::AppNames,
 }
 
 /// Where a dictation's style stands. With app styles off it is decided from the start, but for
@@ -1204,6 +1207,7 @@ impl EngineActor {
             cancel_flag: Arc::new(AtomicBool::new(false)),
             paste: Arc::new(PasteClaim::default()),
             secure_field: Arc::new(field::SecureField::new(session, self.log.clone())),
+            app_names: Arc::default(),
         });
     }
 
@@ -1269,6 +1273,7 @@ impl EngineActor {
                 if let Some(session) = self.session.session_id() {
                     self.tell_expected_style(session);
                     self.look_at_app(session);
+                    self.read_app_names(session);
                 }
             }
             self.idle_unload_at = None;

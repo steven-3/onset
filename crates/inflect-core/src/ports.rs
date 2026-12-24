@@ -357,6 +357,13 @@ pub trait FrontApp: Send + Sync {
         None
     }
 
+    /// The names of the apps that run, the one in front first, so that a dictation can spell
+    /// them. No window titles, and none where the platform cannot tell. Read at key down on a
+    /// thread of its own, held for that dictation and never logged.
+    fn app_names(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// The text field that has just taken a paste in `app`, to see whether the user corrects a
     /// name in it. `None` when another app is in front by now, when the field takes secret text,
     /// and where the platform cannot read fields. Called after the paste, on a thread of its own

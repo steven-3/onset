@@ -4,6 +4,7 @@ mod common_words;
 pub mod false_starts;
 pub mod fillers;
 pub mod format;
+mod known_names;
 pub mod learn;
 mod letter;
 mod own_name;
