@@ -17,6 +17,8 @@ pub mod permissions_logic;
 pub mod secrets_logic;
 
 #[cfg(target_os = "windows")]
+pub mod account;
+#[cfg(target_os = "windows")]
 mod browsers;
 #[cfg(target_os = "windows")]
 pub mod clipboard;
@@ -34,7 +36,9 @@ pub mod permissions;
 pub mod secrets;
 
 #[cfg(target_os = "windows")]
-pub use front_app::{front_app_current, front_app_current_and_char_before_cursor, open_apps};
+pub use front_app::{
+    front_app_current, front_app_current_and_char_before_cursor, front_app_names, open_apps,
+};
 #[cfg(target_os = "windows")]
 pub use hotkey::{WindowsHotkeyListener, active_layout_has_altgr};
 pub use hotkey_logic::WindowsHotkeyHealth;

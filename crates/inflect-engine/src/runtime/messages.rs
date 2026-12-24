@@ -288,6 +288,7 @@ pub(crate) enum EngineMsg {
         text: String,
         mode: Option<ModeId>,
         timeout_ms: Option<u32>,
+        app: Option<AppContext>,
         reply: Reply<Result<PolishRun>>,
     },
     Hotkey {

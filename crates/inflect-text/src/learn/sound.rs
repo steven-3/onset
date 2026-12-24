@@ -35,6 +35,12 @@ const SAID_AS: &[(&str, &str)] = &[
     ("zoe", "zoey"),
 ];
 
+/// How `name`, in lower case, would be spelled if it were spelled as it is said.
+pub(crate) fn said_as(name: &str) -> Option<&'static str> {
+    let at = SAID_AS.binary_search_by_key(&name, |(name, _)| name).ok()?;
+    Some(SAID_AS[at].1)
+}
+
 /// Whether `a` and `b`, one name each in any case, sound alike.
 pub(crate) fn names_sound_alike(a: &str, b: &str) -> bool {
     let (a, b) = (plain_letters(a), plain_letters(b));
@@ -103,9 +109,7 @@ fn turned(a: &str, b: &str) -> bool {
 /// `name` as spelled, and as it may be said: "ch" like k, a soft g like j.
 fn ways_to_say(name: &str) -> Vec<String> {
     let mut ways = vec![name.to_owned()];
-    if let Ok(at) = SAID_AS.binary_search_by_key(&name, |(name, _)| name) {
-        ways.push(SAID_AS[at].1.to_owned());
-    }
+    ways.extend(said_as(name).map(str::to_owned));
     if name.contains("sch") {
         ways.push(name.replace("sch", "sh"));
     } else if name.contains("ch") {

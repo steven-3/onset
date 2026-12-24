@@ -23,3 +23,13 @@ pub use log::{LogMode, UpdateStep, rotated_log_path};
 pub use runtime::learning::follow_pasted_field;
 pub use settings_store::SettingsStore;
 pub use vocab_store::VocabStore;
+
+/// The menu "Language" for a speech model that lists `model_languages`, when `choice` is what the
+/// settings hold and this computer's first language stands in for no choice.
+pub fn language_menu(
+    choice: Option<&str>,
+    model_languages: &[String],
+) -> inflect_core::LanguageMenu {
+    let computer = inflect_platform::first_language();
+    inflect_core::language_menu(choice, computer.as_deref(), model_languages)
+}

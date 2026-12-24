@@ -21,10 +21,13 @@ use transcribe_cpp::sys::TRANSCRIBE_EXT_KIND_PARAKEET_BUFFERED_STREAM;
 use transcribe_cpp::{
     Backend, CancelToken, ExtSlot, Feature, Model, ModelOptions, ParakeetBufferedStreamOptions,
     RunOptions, Session, SessionOptions, StreamExtension, StreamOptions, TimestampKind,
+    TranscriptStyle,
 };
 
+mod language;
 mod stream;
 
+use language::PassLanguage;
 pub use stream::LiveListener;
 use stream::*;
 
@@ -132,6 +135,7 @@ struct ModelProfile {
     supports_vocabulary: bool,
     supports_context_prompt: bool,
     supports_parakeet_buffered: bool,
+    supports_transcript_style: bool,
     is_whisper: bool,
 }
 
@@ -141,6 +145,8 @@ struct LoadedNative {
     session: Option<Session>,
     info: LoadedInfo,
     profile: ModelProfile,
+    /// The languages the model lists.
+    languages: Vec<String>,
     active_cancel: Option<CancelToken>,
     stream_return_rx: Option<Receiver<Session>>,
     alive: Arc<AtomicBool>,
@@ -244,6 +250,7 @@ impl NativeSttEngine {
             ));
         };
 
+        let language = PassLanguage::new(opts, &loaded.languages);
         let total_audio_ms = samples_to_ms(audio.len());
         let (pcm, lead_ms) = if self.config.trim_silence {
             // Whisper writes "Thank you." for a noise. The other models write nothing.
@@ -259,7 +266,7 @@ impl NativeSttEngine {
                     return Ok(Transcript {
                         text: String::new(),
                         segments: Vec::new(),
-                        language: normalize_language(&opts.language),
+                        language: language.expected,
                         audio_ms: total_audio_ms,
                         infer_ms: 0,
                     });
@@ -269,7 +276,7 @@ impl NativeSttEngine {
             return Ok(Transcript {
                 text: String::new(),
                 segments: Vec::new(),
-                language: normalize_language(&opts.language),
+                language: language.expected,
                 audio_ms: 0,
                 infer_ms: 0,
             });
@@ -279,11 +286,11 @@ impl NativeSttEngine {
 
         let pcm = raise_soft_speech(pcm);
 
-        let run_opts = build_run_options(opts, loaded.profile, None, false);
+        let run_opts = build_run_options(opts, &language, loaded.profile, None, false);
         session.set_cancel_token(cancel);
         self.cancel_handle.set(Some(cancel.clone()));
         let t0 = Instant::now();
-        let raw = session.run(&pcm, &run_opts);
+        let raw = language.run(session, &pcm, run_opts);
         session.clear_cancel_token();
         self.cancel_handle.set(None);
         let raw = raw.map_err(|err| InflectError::Stt(format!("transcription failed: {err}")))?;
@@ -292,6 +299,7 @@ impl NativeSttEngine {
         Ok(convert_transcript(
             raw,
             opts,
+            &language,
             lead_ms,
             total_audio_ms,
             infer_ms,
@@ -385,6 +393,7 @@ impl SttEngine for NativeSttEngine {
 
         let supports_vocabulary = model.supports(Feature::Vocabulary);
         let supports_context_prompt = model.supports(Feature::ContextPrompt);
+        let supports_transcript_style = model.supports(Feature::TranscriptStyle);
         let supports_parakeet_buffered = model.accepts_ext(
             ExtSlot::Stream,
             TRANSCRIBE_EXT_KIND_PARAKEET_BUFFERED_STREAM,
@@ -418,8 +427,10 @@ impl SttEngine for NativeSttEngine {
                 supports_vocabulary,
                 supports_context_prompt,
                 supports_parakeet_buffered,
+                supports_transcript_style,
                 is_whisper,
             },
+            languages: raw_caps.languages,
             active_cancel: None,
             stream_return_rx: None,
             alive: Arc::new(AtomicBool::new(true)),
@@ -474,7 +485,11 @@ impl SttEngine for NativeSttEngine {
 
         // Parakeet's native buffered streaming ignores vocabulary hints in transcribe-cpp 0.6.0,
         // so fall back to pause-chunked `session.run` whenever the caller passes vocabulary hints.
-        let use_native_stream = loaded.info.capabilities.streaming && opts.hints.is_empty();
+        // So does a model of several languages: a native stream cannot decode its audio again
+        // when the text comes out in another language than the one spoken.
+        let use_native_stream = loaded.info.capabilities.streaming
+            && opts.hints.is_empty()
+            && loaded.languages.len() <= 1;
         let strategy = if use_native_stream {
             StreamStrategy::Native {
                 parakeet_buffered: loaded.profile.supports_parakeet_buffered,
@@ -536,6 +551,7 @@ impl SttEngine for NativeSttEngine {
         let shared_worker = Arc::clone(&shared);
         let alive = Arc::clone(&loaded.alive);
         let opts_owned = opts.clone();
+        let language = PassLanguage::new(opts, &loaded.languages);
         let profile = loaded.profile;
         let gate = Arc::new(RunGate::default());
         let runs = RunControl {
@@ -553,6 +569,7 @@ impl SttEngine for NativeSttEngine {
                         run_native_stream_loop(
                             &mut session,
                             &opts_owned,
+                            &language,
                             profile,
                             parakeet_buffered,
                             cmd_rx,
@@ -565,12 +582,13 @@ impl SttEngine for NativeSttEngine {
                         let clauses = ClauseDecoder {
                             session: &mut session,
                             opts: &opts_owned,
+                            language: &language,
                             profile,
                             trim: plan.trim,
                             runs,
                             text: String::new(),
                             segments: Vec::new(),
-                            language: None,
+                            heard_language: None,
                         };
                         run_pause_chunked_loop(clauses, plan, cmd_rx, &shared_worker);
                     }
@@ -627,12 +645,13 @@ impl SttEngine for NativeSttEngine {
 
 fn build_run_options(
     opts: &SttOptions,
+    language: &PassLanguage,
     profile: ModelProfile,
     context_prompt: Option<String>,
     force_word_timings: bool,
 ) -> RunOptions {
     RunOptions {
-        language: normalize_language(&opts.language),
+        language: language.asked.clone(),
         // Whisper decodes natively with segment timestamp tokens (disabling them via
         // `<|notimestamps|>` saves ~0 ms on its fixed 30 s encoder and slightly alters decoding);
         // linear-time models like Cohere Nano save ~5.7 ms with `TimestampKind::None`.
@@ -651,20 +670,19 @@ fn build_run_options(
         } else {
             None
         },
+        transcript_style: if opts.without_slips && profile.supports_transcript_style {
+            TranscriptStyle::Clean
+        } else {
+            TranscriptStyle::Default
+        },
         ..Default::default()
     }
-}
-
-fn normalize_language(lang: &Option<String>) -> Option<String> {
-    lang.as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
-        .map(str::to_owned)
 }
 
 fn convert_transcript(
     raw: transcribe_cpp::Transcript,
     opts: &SttOptions,
+    language: &PassLanguage,
     offset_ms: u32,
     audio_ms: u32,
     infer_ms: u32,
@@ -696,7 +714,7 @@ fn convert_transcript(
     Transcript {
         text: raw.text.trim().to_owned(),
         segments,
-        language: raw.language.or_else(|| normalize_language(&opts.language)),
+        language: raw.language.or_else(|| language.expected.clone()),
         audio_ms,
         infer_ms,
     }

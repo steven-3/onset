@@ -125,6 +125,8 @@ nonisolated struct Settings: Codable {
     var activation = Activation.holdAndDoubleTap
     var micDevice: String?
     var speechModel: ModelId?
+    /// A language code, or "any". Nil is this Mac's first language.
+    var spokenLanguage: String?
     /// Read and changed with `picked`, `pick` and `otherApps`.
     var mode: ModeId = "clean"
     var modeForOtherApps: ModeId?
@@ -137,8 +139,9 @@ nonisolated struct Settings: Codable {
     var launchAtLogin = false
     var learnFromEdits = true
     var smartFormatting = false
+    var readScreen = true
     /// The bar's words keep up while the user talks, instead of arriving at pauses.
-    var liveWords = false
+    var liveWords = true
     /// Auto and its rules. The engine supplies both.
     var appStyles = defaultAppStyles()
     /// Update channel and background check policy.

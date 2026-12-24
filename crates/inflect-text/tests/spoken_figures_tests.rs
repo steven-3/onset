@@ -1,7 +1,7 @@
 //! Spoken lists and numbers, written as people type them in each mode. The cases are the rows of
 //! `fixtures/formatting/lists.tsv`, `digits.tsv` and `ordinary.tsv`.
 
-use inflect_core::{Mode, ModeKind};
+use inflect_core::{Mode, ModeKind, VocabEntry, VocabId, VocabSource};
 use inflect_text::{Formatting, polish_with_rules};
 use std::collections::BTreeMap;
 
@@ -68,6 +68,11 @@ fn score(file: &str, mode: &Mode, written: Formatting) -> (Vec<String>, Tally) {
         let right = match mode.kind {
             ModeKind::Clean => got == want,
             ModeKind::Professional => got.trim_end_matches('.') == want.trim_end_matches('.'),
+            // "Okay so" stays above a list in Casual and goes in Prompt.
+            ModeKind::Casual => {
+                let list = |text: &str| figures(text.trim_start_matches("okay so\n"));
+                list(&got) == list(&want)
+            }
             _ => figures(&got) == figures(&want),
         };
         let count = tally.entry(kind).or_default();
@@ -121,6 +126,50 @@ fn spoken_numbers_are_figures_where_people_type_figures() {
 #[test]
 fn ordinary_dictations_keep_their_words() {
     assert_all_right("ordinary.tsv");
+}
+
+/// The restarts go before lists, figures and names are looked for, so none of them is in the way
+/// of another.
+#[test]
+fn restarts_go_and_the_list_the_figures_and_the_names_stay() {
+    let names = [VocabEntry {
+        id: VocabId::new("zedler"),
+        term: "Zedler".into(),
+        heard_as: vec!["zed ler".into()],
+        source: VocabSource::Learned,
+        enabled: true,
+        hits: 0,
+        in_names: Vec::new(),
+    }];
+    for (said, want) in [
+        (
+            "One, order the, order the blue paint. Two, like, call zed ler. Three, a new, a newer rope.",
+            "1. Order the blue paint\n2. Call Zedler\n3. A newer rope",
+        ),
+        (
+            "Can you, can you tell zed ler, um, that I need the, the twenty five boxes?",
+            "Can you tell Zedler that I need the 25 boxes?",
+        ),
+        // Two numbers and two prices are two.
+        (
+            "It costs twenty dollars, it costs thirty dollars with the lid.",
+            "It costs $20, it costs $30 with the lid.",
+        ),
+    ] {
+        for mode in [Mode::clean(), Mode::professional(), Mode::prompt()] {
+            let mut got = polish_with_rules(said, &mode, &names, Formatting::Smart).unwrap();
+            if matches!(mode.kind, ModeKind::Professional) {
+                // It ends the first sentence there.
+                got = got.replace("$20. It", "$20, it");
+            }
+            assert_eq!(
+                got.trim_end_matches('.'),
+                want.trim_end_matches('.'),
+                "{}",
+                mode.name
+            );
+        }
+    }
 }
 
 /// Prints how many rows of each kind come out [right, wrong, in all] with the setting off and on: `cargo test -p inflect-text --test

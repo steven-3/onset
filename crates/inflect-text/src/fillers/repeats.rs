@@ -291,7 +291,35 @@ fn should_keep_single_repeat(
             && next_w.is_some_and(|nw| SO_OPENER_FOLLOWERS.binary_search(&nw).is_ok());
         return !clearly_opener_stutter;
     } else if KEEP_DOUBLES.binary_search(&w).is_ok() {
-        return true;
+        // "Very, um, very good" looked for a word. "No, um, no" is said twice.
+        let stresses = matches!(
+            w,
+            "bad"
+                | "big"
+                | "deep"
+                | "down"
+                | "far"
+                | "good"
+                | "great"
+                | "hard"
+                | "high"
+                | "huge"
+                | "long"
+                | "many"
+                | "more"
+                | "much"
+                | "nice"
+                | "old"
+                | "really"
+                | "slow"
+                | "small"
+                | "tiny"
+                | "too"
+                | "up"
+                | "very"
+        );
+        let goes_on = !tokens[last].ends_sentence() && next_active(tokens, last).is_some();
+        return !(stresses && goes_on && tokens[start].had_hesitation_after);
     }
     if is_proper_name_repeat(tokens, start, last, w) {
         return true;
@@ -346,7 +374,7 @@ fn should_keep_single_repeat(
         }
     }
 
-    // Grammatical double "is" ("What it is is a caching bug", "The thing is, is that...").
+    // Grammatical double "is" ("What it is is a caching bug"). `second_try.rs` knows which are not.
     if w == "is" && has_double_is_opener(tokens, start, arena) {
         return true;
     }
@@ -594,11 +622,29 @@ fn phrase_repeat_end(
         {
             all_keep_or_num = false;
         }
-        if !is_function_stutter_word(a_lower) {
+        if !is_function_stutter_word(a_lower)
+            && !matches!(a_lower, "maybe" | "probably" | "so" | "that")
+        {
             all_function = false;
         }
     }
     if all_keep_or_num {
+        return None;
+    }
+
+    // "Where are you, are you still there": the first question is whole.
+    if span == 2
+        && is_auxiliary(first_lower)
+        && SUBJECTS.contains(&last_lower)
+        && tokens[start + 1].ends_comma()
+        && prev_active(tokens, start).is_some_and(|p| {
+            !tokens[p].ends_sentence()
+                && matches!(
+                    tokens[p].lower_str(arena),
+                    "where" | "how" | "who" | "what" | "why" | "when"
+                )
+        })
+    {
         return None;
     }
 

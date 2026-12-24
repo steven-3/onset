@@ -284,14 +284,14 @@ fn config_modes_vocab_and_models_commands_persist_across_invocations() {
     let get_idle = run_cli(&home, &["config", "get", "warm.unload_after_idle_secs"]);
     assert_eq!(String::from_utf8_lossy(&get_idle.stdout).trim(), "none");
 
-    // Live words are off until the user turns them on.
+    // Live words are on until the user turns them off.
     let get_live = run_cli(&home, &["config", "get", "live_words"]);
     assert!(get_live.status.success());
-    assert_eq!(String::from_utf8_lossy(&get_live.stdout).trim(), "false");
-    let set_live = run_cli(&home, &["config", "set", "live_words", "true"]);
+    assert_eq!(String::from_utf8_lossy(&get_live.stdout).trim(), "true");
+    let set_live = run_cli(&home, &["config", "set", "live_words", "false"]);
     assert!(set_live.status.success());
     let get_live = run_cli(&home, &["config", "get", "live_words"]);
-    assert_eq!(String::from_utf8_lossy(&get_live.stdout).trim(), "true");
+    assert_eq!(String::from_utf8_lossy(&get_live.stdout).trim(), "false");
 
     // Updates default to the build's channel (stable in dev) and auto_check on.
     let get_chan = run_cli(&home, &["config", "get", "updates.channel"]);

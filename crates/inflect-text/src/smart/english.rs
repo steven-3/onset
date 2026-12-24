@@ -261,14 +261,16 @@ pub(crate) fn looks_english(text: &str) -> bool {
 
 /// Whether a dictation shows another language: it does not read as English, and it holds a
 /// function word or a message word of another language, or a letter outside ASCII. A short
-/// message of words the common word list leaves out ("Cool.", "Lol.") shows none of them.
+/// message of words the common word list leaves out ("Cool.", "Lol.") shows none of them, and
+/// neither do letters: "ES Lint complains".
 pub(super) fn looks_foreign(text: &str) -> bool {
     !looks_english(text)
         && text.split_whitespace().any(|chunk| {
             let word = chunk.trim_matches(|c: char| !c.is_alphanumeric());
             let lower = word.to_ascii_lowercase();
             word.chars().any(|c| c.is_alphabetic() && !c.is_ascii())
-                || FOREIGN_WORDS.binary_search(&lower.as_str()).is_ok()
+                || (FOREIGN_WORDS.binary_search(&lower.as_str()).is_ok()
+                    && !word.bytes().all(|b| b.is_ascii_uppercase()))
                 || MESSAGE_WORDS.binary_search(&lower.as_str()).is_ok()
         })
 }

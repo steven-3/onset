@@ -6,10 +6,11 @@ use super::{
 use crate::engine::TranscriptionRun;
 use crate::log::ModelLoadKind;
 use inflect_audio::{SpeechGate, read_wav_16k_mono, trim_to_speech};
+use inflect_core::voice::is_guess_for_a_noise;
 use inflect_core::{
-    AudioLevel, AudioSource, InflectError, LiveText, Mode, ModeId, ModelCapabilities, ModelId,
-    Result, SessionEvent, SessionId, SessionState, SttEngine, SttOptions, SttStream, Timings,
-    Transcript, copy,
+    AudioLevel, AudioSource, InflectError, LiveText, Mode, ModeId, ModeKind, ModelCapabilities,
+    ModelId, Result, SessionEvent, SessionId, SessionState, SttEngine, SttOptions, SttStream,
+    Timings, Transcript, copy, wanted_language,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -417,7 +418,10 @@ impl EngineActor {
                     .map(|installed| installed.spec.id)
             });
         let target_mode = self.resolve_mode(mode_id.as_ref().unwrap_or(&self.settings.mode));
-        let stt_opts = self.build_stt_options();
+        let stt_opts = SttOptions {
+            without_slips: !matches!(target_mode.kind, ModeKind::Raw),
+            ..self.build_stt_options()
+        };
         let loaded_model = self.loaded_model.clone();
         let polish = self.polish_job(target_mode, Some(self.settings.llm_timeout_ms));
 
@@ -490,9 +494,14 @@ impl EngineActor {
 
     pub(super) fn build_stt_options(&self) -> SttOptions {
         SttOptions {
-            language: None,
+            language: wanted_language(
+                self.settings.spoken_language.as_deref(),
+                self.computer_language.as_deref(),
+            ),
             hints: self.vocab_matcher.hints().to_vec(),
             word_timings: false,
+            // Every other mode drops them later anyway, and so do the styles an app rule picks.
+            without_slips: !matches!(self.dictation_mode(None).kind, ModeKind::Raw),
             // The user's choice, for a bar that shows live words.
             live_preview: self.settings.live_words
                 && self
@@ -518,7 +527,8 @@ fn run_audio_pump(
             audio,
             samples: Vec::new(),
             stream: None,
-            had_speech: false,
+            speech: None,
+            sound: None,
             stream_lost: false,
         };
     }
@@ -595,7 +605,8 @@ fn run_audio_pump(
                     audio,
                     samples,
                     stream: None,
-                    had_speech: gate.had_speech(),
+                    speech: gate.speech(),
+                    sound: gate.sound_without_a_voice(),
                     stream_lost: false,
                 };
             }
@@ -674,7 +685,8 @@ fn run_audio_pump(
             audio,
             samples: Vec::new(),
             stream: None,
-            had_speech: false,
+            speech: None,
+            sound: None,
             stream_lost: false,
         };
     }
@@ -684,7 +696,8 @@ fn run_audio_pump(
         audio,
         samples,
         stream,
-        had_speech: gate.had_speech(),
+        speech: gate.speech(),
+        sound: gate.sound_without_a_voice(),
         stream_lost,
     }
 }
@@ -722,6 +735,36 @@ fn hear_word_out(audio: &mut dyn AudioSource, hear: &mut dyn FnMut(&[f32]) -> bo
 /// was cancelled first and when the recognizer failed, so it can still go to History.
 fn run_transcribe_job(
     stt: Arc<Mutex<Box<dyn SttEngine>>>,
+    mut captured: CaptureOutput,
+    opts: &SttOptions,
+    cancel_flag: &AtomicBool,
+    turn: u64,
+) -> (Result<Transcript>, Option<Vec<f32>>) {
+    let sound = captured
+        .sound
+        .take()
+        .filter(|_| captured.speech.is_none() && !cancel_flag.load(Ordering::SeqCst));
+    let Some(sound) = sound else {
+        return transcribe_speech(stt, captured, opts, cancel_flag, turn);
+    };
+    // No voice, but a sound as loud as a word, and nothing of it went to the stream yet.
+    if let Some(stream) = captured.stream.as_mut()
+        && stream.feed(&captured.samples[sound.clone()]).is_err()
+    {
+        captured.stream = None;
+    }
+    captured.speech = Some(sound);
+    let (heard, _) = transcribe_speech(stt, captured, opts, cancel_flag, turn);
+    // It was a noise far more often than a word, so a failure is not worth a message.
+    let heard = heard
+        .ok()
+        .filter(|heard| !is_guess_for_a_noise(&heard.text))
+        .unwrap_or_else(empty_transcript);
+    (Ok(heard), None)
+}
+
+fn transcribe_speech(
+    stt: Arc<Mutex<Box<dyn SttEngine>>>,
     captured: CaptureOutput,
     opts: &SttOptions,
     cancel_flag: &AtomicBool,
@@ -730,7 +773,7 @@ fn run_transcribe_job(
     let CaptureOutput {
         samples,
         stream,
-        had_speech,
+        speech,
         ..
     } = captured;
     if cancel_flag.load(Ordering::SeqCst) {
@@ -738,10 +781,10 @@ fn run_transcribe_job(
         return (Ok(empty_transcript()), Some(samples));
     }
 
+    let Some(speech) = speech else {
+        return (Ok(empty_transcript()), None);
+    };
     if let Some(stream) = stream {
-        if !had_speech {
-            return (Ok(empty_transcript()), None);
-        }
         // Holding the recognizer while the stream finishes makes a key press that comes
         // meanwhile open its stream on a helper thread, instead of waiting on the engine thread.
         let _held = stt.lock();
@@ -749,10 +792,7 @@ fn run_transcribe_job(
     }
 
     let heard = {
-        let trimmed = trim_to_speech(&samples);
-        if trimmed.is_empty() {
-            return (Ok(empty_transcript()), None);
-        }
+        let trimmed = &samples[speech];
         let Ok(mut engine) = stt.lock() else {
             let poisoned = InflectError::Stt("stt lock poisoned".to_owned());
             return (Err(poisoned), Some(samples));

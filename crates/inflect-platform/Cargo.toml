@@ -17,6 +17,10 @@ harness = false
 name = "macos_page"
 harness = false
 
+[[test]]
+name = "macos_screen_text"
+harness = false
+
 [dependencies]
 inflect-core.workspace = true
 
@@ -56,6 +60,7 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
     "CFBase",
     "CFData",
     "CFDictionary",
+    "CFLocale",
     "CFMachPort",
     "CFNumber",
     "CFRunLoop",
@@ -77,6 +82,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSData",
     "NSDictionary",
     "NSEnumerator",
+    "NSPathUtilities",
     "NSString",
     "NSURL",
 ] }
@@ -94,7 +100,9 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Globalization",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
+    "Win32_NetworkManagement_NetManagement",
     "Win32_Security",
+    "Win32_Security_Authentication_Identity",
     "Win32_Security_Credentials",
     "Win32_Storage_FileSystem",
     "Win32_System_DataExchange",
@@ -132,6 +140,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSMenu",
     "NSMenuItem",
     "NSResponder",
+    "NSScrollView",
     "NSSecureTextField",
     "NSText",
     "NSTextField",

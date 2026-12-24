@@ -62,6 +62,31 @@ impl Style {
     }
 }
 
+/// How much of the code said out loud is written as code where a dictation goes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CodePlace {
+    /// Mail, chat, notes: only what can be nothing else, such as a file ending or a web address.
+    #[default]
+    Prose,
+    /// A code editor or a coding assistant: paths, options and names in code too.
+    Code,
+    /// A terminal, where a whole command is written as it is typed.
+    Terminal,
+}
+
+impl CodePlace {
+    /// The place `app` is, whatever the user made of its rule, or else what the mode writes for.
+    pub fn of(app: Option<&AppContext>, mode: &ModeKind) -> Self {
+        let rule = AppStyles::default().style_for(&ModeKind::Clean, app);
+        match rule.as_ref().map(|applied| applied.rule.as_str()) {
+            Some("terminals") => Self::Terminal,
+            Some("code" | "assistants") => Self::Code,
+            _ if matches!(mode, ModeKind::Prompt) => Self::Code,
+            _ => Self::Prose,
+        }
+    }
+}
+
 /// The style a rule chose for one dictation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppliedStyle {
@@ -72,6 +97,13 @@ pub struct AppliedStyle {
     /// text went out instead of this style's.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub app_changed: bool,
+}
+
+/// Whether `app` is a mail app or shows a mail page, whatever style the user gave those.
+pub fn is_mail(app: &AppContext) -> bool {
+    AppStyles::default()
+        .style_for(&ModeKind::Clean, Some(app))
+        .is_some_and(|applied| applied.rule == "mail")
 }
 
 /// What the app is told once a dictation's style is known.
@@ -709,6 +741,20 @@ mod tests {
             secret: None,
             page: None,
         }
+    }
+
+    #[test]
+    fn the_app_or_else_the_mode_says_how_much_code_is_written() {
+        for (id, place) in [
+            ("com.apple.Terminal", CodePlace::Terminal),
+            ("dev.zed.Zed", CodePlace::Code),
+            ("com.t3tools.t3code", CodePlace::Code),
+            ("com.apple.mail", CodePlace::Prose),
+        ] {
+            assert_eq!(CodePlace::of(Some(&app(id, None)), &ModeKind::Clean), place);
+        }
+        assert_eq!(CodePlace::of(None, &ModeKind::Prompt), CodePlace::Code);
+        assert_eq!(CodePlace::of(None, &ModeKind::Clean), CodePlace::Prose);
     }
 
     fn rule_for(styles: &AppStyles, id: &str, title: Option<&str>) -> Option<String> {

@@ -72,8 +72,26 @@ pub fn copy_element_attribute(
     value.downcast::<AXUIElement>().ok()
 }
 
+pub fn copy_range_attribute(element: &AXUIElement, attr: &str) -> Option<CFRange> {
+    let value = copy_attribute_value(element, attr)?
+        .downcast::<AXValue>()
+        .ok()?;
+    let mut range = CFRange {
+        location: 0,
+        length: 0,
+    };
+    // SAFETY: `range` is a `CFRange`, the type asked for.
+    let is_range = unsafe { value.value(AXValueType::CFRange, NonNull::from(&mut range).cast()) };
+    is_range.then_some(range)
+}
+
 pub fn copy_children(element: &AXUIElement) -> Vec<CFRetained<AXUIElement>> {
-    let Some(value) = copy_attribute_value(element, "AXChildren") else {
+    copy_elements(element, "AXChildren")
+}
+
+/// The elements that `attr` lists, or none.
+pub fn copy_elements(element: &AXUIElement, attr: &str) -> Vec<CFRetained<AXUIElement>> {
+    let Some(value) = copy_attribute_value(element, attr) else {
         return Vec::new();
     };
     let Ok(array) = value.downcast::<CFArray>() else {

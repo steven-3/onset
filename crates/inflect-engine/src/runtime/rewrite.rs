@@ -13,19 +13,22 @@ use super::{EngineActor, EngineMsg, Reply, StyleState, apple, elapsed_ms, epoch_
 use crate::engine::PolishRun;
 use crate::log::{FallbackLogPayload, LogEvent};
 use inflect_core::{
-    InflectError, LlmCancel, LlmProvider, LlmRequest, LlmResponse, Mode, ModeId, ModeKind,
-    PolishBackend, ProviderConfig, ProviderId, ProviderKind, Result, Rewrite, RewriteOutcome,
-    SessionEvent, SessionId, SessionState, Transcript, VocabEntry, VocabId,
+    AppContext, CodePlace, FrontApp, InflectError, LlmCancel, LlmProvider, LlmRequest, LlmResponse,
+    Mode, ModeId, ModeKind, PolishBackend, ProviderConfig, ProviderId, ProviderKind, Result,
+    Rewrite, RewriteOutcome, SessionEvent, SessionId, SessionState, Transcript, VocabEntry,
+    VocabId, is_mail,
 };
 use inflect_text::{
-    Formatting, ModelRewrite, PromptDraft, PromptPair, RejectReason, VocabMatchResult,
-    VocabMatcher, build_mode_prompt, build_piece_prompt, cuts_from_model, fit_between,
-    model_may_cut, pieces, polish_with_matcher_with_hits, prepare_for_model,
-    prompt_draft_with_hits, prompt_instructions, rewrite_from_model,
+    Formatting, Letter, ModelRewrite, Nearby, OwnName, PromptDraft, PromptPair, RejectReason,
+    VocabMatchResult, VocabMatcher, build_mode_prompt, build_piece_prompt, capitalized,
+    cuts_from_model, fit_between, is_command_line, lay_out_letter, model_may_cut, pieces,
+    polish_for_place, prepare_for_place, prompt_draft_for_place, prompt_instructions,
+    rewrite_from_model,
 };
+use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -112,6 +115,89 @@ struct Ask {
     skip: bool,
 }
 
+/// What is known of a dictation besides its words.
+#[derive(Clone, Copy)]
+pub(super) struct About<'a> {
+    /// The words go to a mail.
+    pub(super) to_mail: bool,
+    /// How much of the code said out loud is written as code there.
+    pub(super) place: CodePlace,
+    pub(super) own_name: Option<&'a OwnName>,
+    /// The names it may have, when they were read.
+    pub(super) nearby: Option<&'a Nearby>,
+}
+
+/// `text` as heard, with a name where it has something that sounds like one and is no word.
+fn with_names_nearby<'a>(
+    text: &'a str,
+    mode: &Mode,
+    matcher: &VocabMatcher,
+    formatting: Formatting,
+    about: About<'_>,
+) -> Cow<'a, str> {
+    if matches!(mode.kind, ModeKind::Raw) || formatting == Formatting::Foreign {
+        return Cow::Borrowed(text);
+    }
+    about
+        .nearby
+        .unwrap_or_else(|| Nearby::without_a_window())
+        .put_right(text, |word| matcher.reads(word))
+        .map_or(Cow::Borrowed(text), Cow::Owned)
+}
+
+/// The text the rules make of a dictation, and in Professional the letter it was read as.
+pub(super) fn written_by_rules(
+    text: &str,
+    mode: &Mode,
+    matcher: &VocabMatcher,
+    formatting: Formatting,
+    about: About<'_>,
+) -> Result<(VocabMatchResult, Option<Letter>)> {
+    let text = with_names_nearby(text, mode, matcher, formatting, about);
+    written_with_the_names(&text, mode, matcher, formatting, about)
+}
+
+/// [`written_by_rules`] for a text with the names nearby in it.
+fn written_with_the_names(
+    text: &str,
+    mode: &Mode,
+    matcher: &VocabMatcher,
+    formatting: Formatting,
+    about: About<'_>,
+) -> Result<(VocabMatchResult, Option<Letter>)> {
+    let text = with_own_name(text, mode, about);
+    let mut rules = polish_for_place(&text, mode, matcher, formatting, about.place)?;
+    let letter = (matches!(mode.kind, ModeKind::Professional) && formatting != Formatting::Foreign)
+        .then(|| Letter::read(&rules.text, about.to_mail, about.own_name));
+    if let Some(letter) = &letter {
+        rules.text = letter.write(letter.body());
+    }
+    Ok((rules, letter))
+}
+
+/// `text` with the name of who dictates spelled as their account spells it.
+fn with_own_name<'a>(text: &'a str, mode: &Mode, about: About<'_>) -> Cow<'a, str> {
+    about
+        .own_name
+        .filter(|_| !matches!(mode.kind, ModeKind::Raw))
+        .and_then(|name| name.put_right(text, about.to_mail))
+        .map_or(Cow::Borrowed(text), Cow::Owned)
+}
+
+/// Reads the name on the account on a thread of its own: a directory service may be slow to
+/// tell it.
+pub(super) fn read_own_name(front_app: &Arc<dyn FrontApp>) -> Arc<OnceLock<Option<OwnName>>> {
+    let name = Arc::new(OnceLock::new());
+    let (front_app, found) = (front_app.clone(), name.clone());
+    let _ = thread::Builder::new()
+        .name("inflect-own-name".to_owned())
+        .spawn(move || {
+            let account = front_app.account_name();
+            let _ = found.set(account.as_deref().and_then(OwnName::from_account));
+        });
+    name
+}
+
 /// A dictation as the rules wrote it, and what a model is asked about it.
 struct Draft {
     mode: Mode,
@@ -123,6 +209,10 @@ struct Draft {
     prompt: Option<PromptDraft>,
     by: By,
     formatting: Formatting,
+    /// In Professional, the greeting and the sign-off around the words a model edits.
+    letter: Option<Letter>,
+    to_mail: bool,
+    own_name: Option<OwnName>,
 }
 
 /// What goes out once the model has answered, or its time is up.
@@ -167,22 +257,37 @@ impl Draft {
         formatting: Formatting,
         prompt_formatting: Formatting,
         by: By,
+        about: About<'_>,
     ) -> Result<Self> {
+        let text = &*with_names_nearby(text, mode, matcher, formatting, about);
         let mut prompt = None;
         let mut words = None;
-        let rules = if matches!(mode.kind, ModeKind::Prompt) {
-            let (draft, matched_ids) = prompt_draft_with_hits(text, mode, matcher, formatting)?;
+        let (rules, letter) = if matches!(mode.kind, ModeKind::Prompt) {
+            let text = with_own_name(text, mode, about);
+            let (draft, matched_ids) =
+                prompt_draft_for_place(&text, mode, matcher, formatting, about.place)?;
             let text = draft.text();
             if draft.is_foreign() {
                 words = Some(draft.words().to_owned());
             } else {
                 prompt = Some(draft);
             }
-            VocabMatchResult { text, matched_ids }
+            (VocabMatchResult { text, matched_ids }, None)
         } else {
-            polish_with_matcher_with_hits(text, mode, matcher, formatting)?
+            written_with_the_names(text, mode, matcher, formatting, about)?
         };
         let split = prompt.is_none() && in_pieces(mode, by.local());
+        // A command for a terminal is finished: a model can only break it.
+        let command = is_command_line(text, mode, formatting, about.place);
+        let flat = letter
+            .as_ref()
+            .map_or(words.as_deref().unwrap_or(&rules.text), Letter::body);
+        // A small model runs two paragraphs together, so a piece never holds a part of two.
+        let blocks: Vec<&str> = if letter.is_some() {
+            flat.split_inclusive("\n\n").collect()
+        } else {
+            vec![flat]
+        };
         let asks = if let Some(prompt) = &prompt {
             prompt
                 .asks(by.leads(), !by.local())
@@ -195,21 +300,29 @@ impl Draft {
                 })
                 .collect()
         } else if split {
-            pieces(words.as_deref().unwrap_or(&rules.text))
+            blocks
                 .into_iter()
-                .map(|piece| Ask {
-                    source: piece.text.to_owned(),
+                .flat_map(pieces)
+                .enumerate()
+                .map(|(at, piece)| Ask {
+                    // Behind a greeting the first words may be in lower case. The model reads
+                    // them as it will once the greeting has a line of its own.
+                    source: if at == 0 && letter.is_some() {
+                        capitalized(piece.text)
+                    } else {
+                        piece.text.to_owned()
+                    },
                     rules: piece.text.to_owned(),
                     gap: piece.gap.to_owned(),
-                    skip: takes_cuts(mode) && !model_may_cut(piece.text, &mode.kind),
+                    skip: command || takes_cuts(mode) && !model_may_cut(piece.text, &mode.kind),
                 })
                 .collect()
         } else {
             vec![Ask {
-                source: prepare_for_model(text, mode, matcher, formatting).text,
+                source: prepare_for_place(text, mode, matcher, formatting, about.place).text,
                 rules: words.unwrap_or_else(|| rules.text.clone()),
                 gap: String::new(),
-                skip: false,
+                skip: command,
             }]
         };
         Ok(Self {
@@ -220,6 +333,9 @@ impl Draft {
             prompt,
             by,
             formatting: prompt_formatting,
+            letter,
+            to_mail: about.to_mail,
+            own_name: about.own_name.cloned(),
         })
     }
 
@@ -372,7 +488,12 @@ impl Draft {
         let (text, hits) = if used || changed {
             let after = matcher.apply_with_hits(&text);
             let hits = merge_vocab_hits(&self.rules.matched_ids, &after.matched_ids);
-            (after.text, hits)
+            let text = match &self.letter {
+                Some(letter) if self.split => letter.write(&after.text),
+                Some(_) => lay_out_letter(&after.text, self.to_mail, self.own_name.as_ref()),
+                None => after.text,
+            };
+            (text, hits)
         } else {
             (self.rules.text, self.rules.matched_ids)
         };
@@ -649,10 +770,11 @@ impl EngineActor {
         let Ok(draft) = Draft::new(
             &text,
             &mode,
-            &self.vocab_matcher,
+            &self.matcher_for(session),
             formatting,
             prompt_formatting,
             by,
+            self.about(session),
         ) else {
             return;
         };
@@ -849,7 +971,7 @@ impl EngineActor {
             None => started_at,
         };
         let mode = self.dictation_mode(Some(session));
-        let matcher = self.vocab_matcher.clone();
+        let matcher = self.matcher_for(session);
         let formatting = self.text_formatting(transcript.language.as_deref());
         let prompt_formatting = self.prompt_formatting();
         // Beside a rule's style, the selected mode's text, which costs rules only: the paste
@@ -857,14 +979,22 @@ impl EngineActor {
         if let Some(meta) = self.active_meta.as_mut().filter(|m| m.session == session)
             && meta.style.applied().is_some()
         {
-            meta.selected_text = polish_with_matcher_with_hits(
+            let about = About {
+                to_mail: false,
+                place: CodePlace::of(None, &meta.selected.kind),
+                own_name: self.own_name.get().and_then(Option::as_ref),
+                // It goes out over a password field, where no window is read.
+                nearby: None,
+            };
+            meta.selected_text = written_by_rules(
                 &transcript.text,
                 &meta.selected,
                 &matcher,
                 formatting,
+                about,
             )
             .ok()
-            .map(|selected| selected.text);
+            .map(|(selected, _)| selected.text);
         }
 
         // Most Clean dictations have nothing to ask about, and nothing then looks for a model.
@@ -886,6 +1016,7 @@ impl EngineActor {
             formatting,
             prompt_formatting,
             by,
+            self.about(session),
         ) {
             Ok(draft) => draft,
             Err(error) => {
@@ -1073,6 +1204,21 @@ impl EngineActor {
             vocab: self.vocab_entries.clone(),
             matcher: self.vocab_matcher.clone(),
             smart_formatting: self.settings.smart_formatting,
+            app: None,
+            own_name: self.own_name.clone(),
+        }
+    }
+
+    /// Where the words of `session` go, and who writes them.
+    pub(super) fn about(&self, session: SessionId) -> About<'_> {
+        let meta = self.active_meta.as_ref().filter(|m| m.session == session);
+        About {
+            to_mail: meta.is_some_and(|m| m.to_mail),
+            place: meta.map_or(CodePlace::Prose, |m| {
+                CodePlace::of(m.looked_at.as_ref(), &m.mode.kind)
+            }),
+            own_name: self.own_name.get().and_then(Option::as_ref),
+            nearby: self.names_nearby(session),
         }
     }
 
@@ -1081,6 +1227,7 @@ impl EngineActor {
         text: String,
         mode_id: Option<ModeId>,
         timeout_ms: Option<u32>,
+        app: Option<AppContext>,
         reply: Reply<Result<PolishRun>>,
     ) {
         let target_id = mode_id.unwrap_or_else(|| self.settings.mode.clone());
@@ -1088,7 +1235,7 @@ impl EngineActor {
             let _ = reply.send(Err(InflectError::Io(format!("unknown mode: {target_id}"))));
             return;
         };
-        let job = self.polish_job(mode, timeout_ms);
+        let job = self.polish_job(mode, timeout_ms).for_app(app);
         let self_tx = self.self_tx.clone();
         if let Ok(handle) = thread::Builder::new()
             .name("inflect-polish".to_owned())
@@ -1136,9 +1283,16 @@ pub(super) struct PolishJob {
     vocab: Vec<VocabEntry>,
     matcher: Arc<VocabMatcher>,
     smart_formatting: bool,
+    /// The app the text is for, when the caller knows it.
+    app: Option<AppContext>,
+    own_name: Arc<OnceLock<Option<OwnName>>>,
 }
 
 impl PolishJob {
+    pub(super) fn for_app(self, app: Option<AppContext>) -> Self {
+        Self { app, ..self }
+    }
+
     pub(super) fn run(mut self, transcript: &Transcript) -> Result<(PolishRun, Vec<VocabId>)> {
         let started = Instant::now();
         let warm_by = started + Duration::from_millis(u64::from(self.wait_ms));
@@ -1160,6 +1314,12 @@ impl PolishJob {
             Formatting::for_language(self.smart_formatting, transcript.language.as_deref()),
             Formatting::for_language(self.smart_formatting, None),
             by,
+            About {
+                to_mail: self.app.as_ref().is_some_and(is_mail),
+                place: CodePlace::of(self.app.as_ref(), &self.mode.kind),
+                own_name: self.own_name.get().and_then(Option::as_ref),
+                nearby: None,
+            },
         )?;
         let rules_ms = elapsed_ms(started);
         let mut run = PolishRun {
@@ -1259,9 +1419,12 @@ fn answer_of(result: Result<LlmResponse>) -> Answer {
     }
 }
 
-/// Clean and Prompt copy the text with cuts; any sampling only invites rewording.
+/// These keep the speaker's words; any sampling only invites rewording.
 fn temperature_for(mode: &Mode) -> f32 {
-    if matches!(mode.kind, ModeKind::Prompt | ModeKind::Clean) {
+    if matches!(
+        mode.kind,
+        ModeKind::Prompt | ModeKind::Clean | ModeKind::Professional
+    ) {
         0.0
     } else {
         0.2

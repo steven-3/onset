@@ -77,6 +77,10 @@ pub struct SttOptions {
     pub language: Option<String>,
     pub hints: Vec<String>,
     pub word_timings: bool,
+    /// Leave out fillers, repeated words and false starts, where the recognizer can. It hears the
+    /// voice, so it tells a slip from a word that was meant better than rules that read the text.
+    #[serde(default)]
+    pub without_slips: bool,
     /// Decode display-only previews of continuing speech for `LiveText::shown`. They take
     /// recognizer time, and a release waits for one in flight, so the engine asks only when
     /// the user turned live words on and its observer shows them. Pause decodes and
@@ -347,12 +351,67 @@ pub trait FrontApp: Send + Sync {
         None
     }
 
+    /// The full name on the account of the person at this computer, to spell it right where they
+    /// sign a mail. It is theirs: never log it, keep it or show it.
+    fn account_name(&self) -> Option<String> {
+        None
+    }
+
+    /// The names of the apps that run, the one in front first, so that a dictation can spell
+    /// them. No window titles, and none where the platform cannot tell. Read at key down on a
+    /// thread of its own, held for that dictation and never logged.
+    fn app_names(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// The text of the window in front, what is nearest to the cursor first, for the names a
+    /// dictation may be about. Takes up to `budget`, and is never called on the way of a
+    /// dictation. `None` when nothing may be read there (a password field, a private browser
+    /// window, a password manager, secure input) and where the platform cannot read windows.
+    fn screen_text(&self, _budget: Duration) -> Option<ScreenText> {
+        None
+    }
+
+    /// Onset quits. Whatever was asked of other apps to read their windows is taken back.
+    fn stop_reading_windows(&self) {}
+
     /// The text field that has just taken a paste in `app`, to see whether the user corrects a
     /// name in it. `None` when another app is in front by now, when the field takes secret text,
     /// and where the platform cannot read fields. Called after the paste, on a thread of its own
     /// that also uses and drops what it gets.
     fn pasted_field(&self, _app: &AppContext) -> Option<Box<dyn PastedField>> {
         None
+    }
+}
+
+/// What the window in front shows. It lives as long as one dictation: it cannot be serialized, so
+/// that it gets into no file, log or message, and its `Debug` says only how much there is.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct ScreenText {
+    pub app_name: String,
+    pub window_title: Option<String>,
+    /// The text of the focused field right before the cursor, and right after it.
+    pub before_cursor: String,
+    pub after_cursor: String,
+    /// The visible text in pieces, those nearest to the cursor first.
+    pub pieces: Vec<String>,
+}
+
+impl ScreenText {
+    pub fn is_empty(&self) -> bool {
+        self.window_title.is_none()
+            && self.before_cursor.is_empty()
+            && self.after_cursor.is_empty()
+            && self.pieces.is_empty()
+    }
+}
+
+impl std::fmt::Debug for ScreenText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let bytes = self.pieces.iter().map(String::len).sum::<usize>()
+            + self.before_cursor.len()
+            + self.after_cursor.len();
+        write!(f, "ScreenText({} pieces, {bytes} bytes)", self.pieces.len())
     }
 }
 

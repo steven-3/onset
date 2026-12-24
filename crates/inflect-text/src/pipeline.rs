@@ -1,11 +1,13 @@
 use crate::accept::cut_spoken_fluff;
-use crate::false_starts::remove_safe_false_starts;
-use crate::fillers::remove_fillers;
+use crate::fillers::{Depth, from_speech, without_what_was_taken_back};
 use crate::format::format_for;
 use crate::request::PromptDraft;
+use crate::run_ons::end_run_ons;
+use crate::said_words::quote_said_words;
 use crate::smart::{self, Figures, Formatting};
 use crate::vocab::{VocabMatchResult, VocabMatcher};
-use inflect_core::{Mode, ModeKind, Result, VocabEntry, VocabId};
+use inflect_core::{CodePlace, Mode, ModeKind, Result, VocabEntry, VocabId};
+use std::borrow::Cow;
 
 pub fn polish_with_rules(
     text: &str,
@@ -39,22 +41,53 @@ pub fn polish_with_matcher_with_hits(
     matcher: &VocabMatcher,
     formatting: Formatting,
 ) -> Result<VocabMatchResult> {
-    let mut polished = polish_traced(text, mode, matcher, formatting, &mut Vec::new())?;
-    if matches!(mode.kind, ModeKind::Prompt) {
-        polished.text = PromptDraft::new(&polished.text, formatting).text();
-    }
-    Ok(polished)
+    let place = smart::place_of(&mode.kind);
+    polish_for_place(text, mode, matcher, formatting, place)
 }
 
-/// The words of a dictation in the Prompt mode before they are laid out as a prompt.
-pub fn prompt_draft_with_hits(
+/// [`polish_with_matcher_with_hits`] for a dictation into `place`, which decides how much of the
+/// code said out loud is written as code.
+pub fn polish_for_place(
     text: &str,
     mode: &Mode,
     matcher: &VocabMatcher,
     formatting: Formatting,
+    place: CodePlace,
+) -> Result<VocabMatchResult> {
+    if matches!(mode.kind, ModeKind::Prompt) {
+        let (draft, matched_ids) = prompt_draft_for_place(text, mode, matcher, formatting, place)?;
+        return Ok(VocabMatchResult {
+            text: draft.text(),
+            matched_ids,
+        });
+    }
+    polish_traced(text, mode, matcher, formatting, place, &mut Vec::new())
+}
+
+/// A dictation in the Prompt mode as the lines of a prompt, from the words every other step has
+/// left. A command is written as it is typed and has none.
+pub fn prompt_draft_for_place(
+    text: &str,
+    mode: &Mode,
+    matcher: &VocabMatcher,
+    formatting: Formatting,
+    place: CodePlace,
 ) -> Result<(PromptDraft, Vec<VocabId>)> {
-    let words = polish_traced(text, mode, matcher, formatting, &mut Vec::new())?;
-    Ok((PromptDraft::new(&words.text, formatting), words.matched_ids))
+    let mut fired = Vec::new();
+    let words = polish_traced(text, mode, matcher, formatting, place, &mut fired)?;
+    let draft = if fired.contains(&"command") {
+        PromptDraft::as_typed(words.text)
+    } else {
+        PromptDraft::new(&words.text, formatting)
+    };
+    Ok((draft, words.matched_ids))
+}
+
+/// The command a dictation into `place` is from its first word to its last. The rules write it
+/// as it is typed, and there is nothing to ask a language model about it.
+pub fn is_command_line(text: &str, mode: &Mode, formatting: Formatting, place: CodePlace) -> bool {
+    !matches!(mode.kind, ModeKind::Raw)
+        && smart::command_line(&without_what_was_taken_back(text), formatting, place).is_some()
 }
 
 /// The names of the smart formatting rules that changed `text` on its way through the Clean or
@@ -66,7 +99,8 @@ pub fn smart_rules_fired(
     matcher: &VocabMatcher,
 ) -> Result<Vec<&'static str>> {
     let mut fired = Vec::new();
-    polish_traced(text, mode, matcher, Formatting::Smart, &mut fired)?;
+    let place = smart::place_of(&mode.kind);
+    polish_traced(text, mode, matcher, Formatting::Smart, place, &mut fired)?;
     Ok(fired)
 }
 
@@ -75,6 +109,7 @@ fn polish_traced(
     mode: &Mode,
     matcher: &VocabMatcher,
     formatting: Formatting,
+    place: CodePlace,
     fired: &mut Vec<&'static str>,
 ) -> Result<VocabMatchResult> {
     if matches!(mode.kind, ModeKind::Raw) {
@@ -102,10 +137,32 @@ fn polish_traced(
         });
     }
 
+    // First of all steps: every other one reads only what is still meant, so nothing is written
+    // as code, as a figure or as an item of a list and then taken back. And "I mean" and
+    // "actually" are fillers further on.
+    let meant = without_what_was_taken_back(text);
+    let text = &*meant;
+    if let Some(command) = smart::command_line(text, formatting, place) {
+        fired.push("command");
+        // A taught name may be in it, as long as it stays a command.
+        let taught = matcher.apply_with_hits(text);
+        return Ok(match smart::command_line(&taught.text, formatting, place) {
+            Some(text) => VocabMatchResult { text, ..taught },
+            None => VocabMatchResult {
+                text: command,
+                matched_ids: Vec::new(),
+            },
+        });
+    }
+    let code = smart::write_code(text, formatting, place);
+    if code.is_some() {
+        fired.push("code");
+    }
     let formatting = smart::for_text(text, formatting);
-    let repaired = smart::repair(text, |word| matcher.reads(word));
+    let text = code.as_deref().unwrap_or(text);
+    let repaired = smart::repair(text, matcher, fired);
     let spelled = smart::respell(&repaired, formatting, fired);
-    let cleaned = remove_fillers(&spelled.text)?;
+    let cleaned = from_speech(&spelled.text, Depth::of(&mode.kind))?;
     let cleaned = if cleaned.trim().is_empty() {
         if matches!(mode.kind, ModeKind::Clean | ModeKind::Casual) {
             spelled.text.into_owned()
@@ -115,18 +172,25 @@ fn polish_traced(
                 matched_ids: Vec::new(),
             });
         }
-    } else if matches!(mode.kind, ModeKind::Clean | ModeKind::Casual) {
-        remove_safe_false_starts(&cleaned).into_owned()
     } else {
         cleaned
     };
     let matched = matcher.apply_with_hits_keeping(&cleaned, &spelled.spelled);
     let shaped = smart::shape(&matched.text, formatting, figures_for(&mode.kind), fired);
     let mut formatted = format_for(&shaped, &mode.kind, formatting, matcher)?;
+    let english = matches!(mode.kind, ModeKind::Clean | ModeKind::Professional)
+        && smart::looks_english(&formatted);
+    if english
+        && matches!(mode.kind, ModeKind::Professional)
+        && let Some(ended) = end_run_ons(&formatted)
+    {
+        formatted = ended;
+    }
+    if english && let Some(quoted) = quote_said_words(&formatted) {
+        formatted = quoted;
+    }
     if matches!(mode.kind, ModeKind::Prompt)
-        && let Some(cut) = cut_spoken_fluff(&formatted, formatting, || {
-            prepare_for_model(text, mode, matcher, formatting).text
-        })
+        && let Some(cut) = cut_spoken_fluff(&formatted, formatting)
     {
         formatted = cut;
     }
@@ -154,16 +218,42 @@ pub fn prepare_for_model(
     matcher: &VocabMatcher,
     formatting: Formatting,
 ) -> VocabMatchResult {
+    let place = smart::place_of(&mode.kind);
+    prepare_for_place(text, mode, matcher, formatting, place)
+}
+
+/// [`prepare_for_model`] for a dictation into `place`.
+pub fn prepare_for_place(
+    text: &str,
+    mode: &Mode,
+    matcher: &VocabMatcher,
+    formatting: Formatting,
+    place: CodePlace,
+) -> VocabMatchResult {
     let as_heard = matches!(mode.kind, ModeKind::Raw) || formatting == Formatting::Foreign;
+    // The model gets the right version only, so it cannot bring the other one back.
+    let meant = if as_heard {
+        Cow::Borrowed(text)
+    } else {
+        without_what_was_taken_back(text)
+    };
+    let text = &*meant;
+    let code = if as_heard {
+        None
+    } else {
+        smart::command_line(text, formatting, place)
+            .or_else(|| smart::write_code(text, formatting, place))
+    };
     let formatting = if as_heard {
         Formatting::Plain
     } else {
         smart::for_text(text, formatting)
     };
+    let text = code.as_deref().unwrap_or(text);
     let repaired = if as_heard {
-        std::borrow::Cow::Borrowed(text)
+        Cow::Borrowed(text)
     } else {
-        smart::repair(text, |word| matcher.reads(word))
+        smart::repair(text, matcher, &mut Vec::new())
     };
     let spelled = smart::respell(&repaired, formatting, &mut Vec::new());
     let matched = if matches!(mode.kind, ModeKind::Raw) {
@@ -181,8 +271,8 @@ pub fn prepare_for_model(
         figures_for(&mode.kind),
         end_items,
     ) {
-        std::borrow::Cow::Borrowed(_) => matched,
-        std::borrow::Cow::Owned(text) => VocabMatchResult {
+        Cow::Borrowed(_) => matched,
+        Cow::Owned(text) => VocabMatchResult {
             text,
             matched_ids: matched.matched_ids,
         },

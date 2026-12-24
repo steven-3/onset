@@ -1,9 +1,9 @@
 //! A Prompt or Clean edit never changes what was meant. Every sentence here is invented.
 
-use inflect_core::{Mode, ModeKind};
+use inflect_core::{CodePlace, Mode, ModeKind};
 use inflect_text::{
     AcceptanceDecision, Formatting, ModelRewrite, VocabMatcher, check_model_output,
-    cuts_from_model, polish_with_rules, prompt_draft_with_hits,
+    cuts_from_model, polish_with_rules, prompt_draft_for_place,
 };
 
 /// What goes out when the built-in model, asked to leave words out, wrote `model` for `said`.
@@ -525,14 +525,22 @@ fn prompt_rules_cut_empty_tags_and_tails() {
         ),
     ] {
         let matcher = VocabMatcher::compile(&[]);
-        let (draft, _) =
-            prompt_draft_with_hits(said, &Mode::prompt(), &matcher, Formatting::Smart).unwrap();
+        let (draft, _) = prompt_draft_for_place(
+            said,
+            &Mode::prompt(),
+            &matcher,
+            Formatting::Smart,
+            CodePlace::Code,
+        )
+        .unwrap();
         let got = draft.words();
         if got != want {
             wrong.push(format!("{said:?}\n want {want:?}\n got  {got:?}"));
         }
+        // Clean cuts the tag no one answers, and leaves "or whatever".
         let clean = polish_with_rules(said, &Mode::clean(), &[], Formatting::Smart).unwrap();
-        if clean != said {
+        let tail = said.contains("whatever");
+        if clean != if tail { said } else { want } {
             wrong.push(format!("Clean changed {said:?}\n to {clean:?}"));
         }
     }

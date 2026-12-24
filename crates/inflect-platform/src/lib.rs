@@ -1,6 +1,8 @@
+pub mod account;
 pub mod front_app;
 pub mod hotkey;
 pub mod inject;
+mod language;
 pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
@@ -17,6 +19,7 @@ pub use hotkey::{
 #[cfg(target_os = "macos")]
 pub use inject::InsertionStrategy;
 pub use inject::PlatformTextInjector;
+pub use language::first_language;
 pub use memory::PlatformMemory;
 pub use permissions::PlatformPermissions;
 pub use secrets::PlatformSecretStore;

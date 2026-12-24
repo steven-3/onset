@@ -12,6 +12,9 @@ const EVERYDAY: &str = include_str!("../../data/everyday_words.txt");
 /// Names everybody knows, in lower case: people, places, companies. Sorted.
 const KNOWN_NAMES: &str = include_str!("../../data/known_names.txt");
 
+/// More first names and surnames, in lower case. Sorted.
+const PEOPLES_NAMES: &str = include_str!("../../data/peoples_names.txt");
+
 /// Whether people say `word`, in lower case, every day. "clawed" is ordinary too, but whoever has
 /// once written "Claude" for it means that nearly every time.
 pub(crate) fn is_everyday(word: &str) -> bool {
@@ -21,6 +24,11 @@ pub(crate) fn is_everyday(word: &str) -> bool {
 /// Whether `word`, in lower case, is a name every recognizer knows, so one it wrote was said.
 pub(crate) fn is_known_name(word: &str) -> bool {
     in_lines(KNOWN_NAMES, word)
+}
+
+/// Whether people are called `word`, in lower case, or it is a name everybody knows.
+pub(crate) fn is_somebodys_name(word: &str) -> bool {
+    in_lines(PEOPLES_NAMES, word) || is_known_name(word)
 }
 
 /// Whether `word`, in lower case, is an ordinary English word or a common form of one.
@@ -269,10 +277,12 @@ mod tests {
     #[test]
     fn the_lists_are_sorted_for_binary_search() {
         assert!(FUNCTION_WORDS.windows(2).all(|pair| pair[0] < pair[1]));
+        let names: Vec<&str> = KNOWN_NAMES.lines().collect();
+        assert!(names.windows(2).all(|pair| pair[0] < pair[1]));
         let words: Vec<&str> = ORDINARY.lines().collect();
         assert!(words.len() > 20_000);
         assert!(words.windows(2).all(|pair| pair[0] < pair[1]));
-        for lines in [EVERYDAY, KNOWN_NAMES] {
+        for lines in [EVERYDAY, KNOWN_NAMES, PEOPLES_NAMES] {
             let words: Vec<&str> = lines.lines().collect();
             assert!(words.len() > 1_000 && words.windows(2).all(|pair| pair[0] < pair[1]));
         }
@@ -306,6 +316,8 @@ mod tests {
         }
         assert!(is_everyday("cloud") && !is_everyday("clawed"));
         assert!(is_known_name("travis") && !is_known_name("rock") && !is_known_name("vercel"));
+        assert!(is_somebodys_name("quinn") && is_somebodys_name("travis"));
+        assert!(!is_somebodys_name("vercel") && !is_known_name("quinn"));
         assert!(is_ordinary_phrase("every day") && is_ordinary_phrase("e-mail"));
         assert!(is_ordinary_phrase("it's") && !is_ordinary_phrase("cube netties"));
     }

@@ -169,7 +169,7 @@ commas-go11	commas	And, um, the menu is broken.	And the menu is broken.
 commas-go12	commas	Actually, um, you know, she wants a list.	Actually, she wants a list.
 commas-go13	commas	So, um, like, you know, we can wait.	So we can wait.
 commas-go14	commas	I opened the, uh, Lantern app and it froze.	I opened the Lantern app and it froze.
-commas-go15	commas	They wrote back saying, like, Hello, it works.	They wrote back saying, Hello, it works.
+commas-go15	commas	They wrote back saying, like, Hello, it works.	They wrote back saying, "Hello, it works."
 commas-go16	commas	It broke, um, because the key expired.	It broke because the key expired.
 commas-go17	commas	What happens, um, when the list is empty?	What happens when the list is empty?
 commas-go18	commas	We need eggs, um, milk, and bread.	We need eggs, milk, and bread.
@@ -460,11 +460,12 @@ pause-stay14	pause	Bake more, bigger loaves.	=
 pause-stay15	pause	It can wait, even in the rain.	=
 pause-stay16	pause	The things I want to, like the shed, are gone.	=
 pause-stay17	pause	The jobs I can do, like clean the gutter, are small.	=
-# "I mean" stays when the word before it is said again: it corrects, and the start before it is no use alone
+# "I mean" stays when the word before it is said again: it corrects, and the start before it is no use alone.
+# What it corrects goes only where the new words take its place (taken-back.tsv).
 restate-go01	restate	The shed is dry, I mean, we never use it.	The shed is dry, we never use it.
 restate-go02	restate	It was cold, I mean, nobody came.	It was cold, nobody came.
 restate-stay01	restate	I'm cook, I mean, maybe when I cook.	=
-restate-stay02	restate	Take the red one, I mean, the blue one.	=
+restate-go03	restate	Take the red one, I mean, the blue one.	Take the blue one.
 restate-stay03	restate	We sold, I mean, they sold the boat.	=
 restate-stay04	restate	Call Ana, I mean, call Ana tomorrow.	=
 # The start of a word before the whole word
@@ -585,7 +586,7 @@ alike-stay06	alike	They want to go to their house, and it's over there.	=
 alike-stay07	alike	The word cell is short.	=
 alike-stay08	alike	He spelled it cell, not sell.	=
 alike-stay09	alike	We should cell or sell the laptops.	=
-alike-stay10	alike	Open cell dot txt before the end of the quarter.	=
+alike-stay10	alike	Open cell dot txt before the end of the quarter.	Open cell.txt before the end of the quarter.
 alike-stay11	alike	Open cell.txt and check the last row.	=
 alike-stay12	alike	We should "cell" the old laptops.	=
 alike-stay13	alike	We should `cell` the old laptops.	=
@@ -605,3 +606,18 @@ alike-stay26	alike	Chord changes are hard for beginners.	=
 alike-stay27	alike	I can't stretch my hand for that chord.	=
 alike-stay28	alike	What's the difference between a tale and a tail?	=
 alike-stay29	alike	The table has a column called cell and one called sell.	=
+keep-01	review	The door, the back door, the garage, all locked.	=
+keep-02	review	Buy a pan, a small pan, and a lid.	=
+keep-03	review	In the morning, in the late morning, and at night.	=
+keep-04	review	We put it into boxes, into smaller boxes.	We put it into smaller boxes.
+keep-05	review	We need the table, the big table, and we need it today.	We need the big table, and we need it today.
+keep-06	review	Are you in, are you out?	=
+keep-07	review	Is it on, is it off, I can't tell.	=
+keep-08	review	Is it in, is it still in the oven?	Is it still in the oven?
+keep-09	review	Look at the at sign handling.	=
+keep-10	review	Look at the at mention parser.	=
+keep-11	review	What happens at the at rule in the stylesheet?	=
+keep-12	review	Look at the at the garden gate.	Look at the garden gate.
+keep-13	review	Its the best thing I ever bought.	=
+keep-14	review	It is kind of raining, kind of snowing.	=
+keep-15	review	She's kind of running the shop now.	She's running the shop now.

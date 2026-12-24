@@ -5,6 +5,7 @@ use crate::build_info::UpdateChannel;
 use crate::copy::MODE_AUTO_ABOUT;
 use crate::error::{InflectError, Result};
 use crate::ids::{ModeId, ModelId};
+use crate::language::{ANY_LANGUAGE, is_language_choice};
 use crate::settings::{Activation, HotkeyBinding, Settings, WarmPolicy};
 use serde::{Deserialize, Serialize};
 
@@ -53,6 +54,7 @@ impl SettingGroup {
 pub enum SettingListSource {
     Microphones,
     SpeechModels,
+    Languages,
     Modes,
 }
 
@@ -61,6 +63,7 @@ impl SettingListSource {
         match self {
             Self::Microphones => "microphones",
             Self::SpeechModels => "speech_models",
+            Self::Languages => "languages",
             Self::Modes => "modes",
         }
     }
@@ -367,10 +370,20 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             platforms: &[SettingPlatform::MacOs],
         },
         SettingDescriptor {
+            id: "read_screen",
+            group: SettingGroup::Dictation,
+            label: "Use names from your screen",
+            help: "Spells names, files and versions the way the window you dictate into shows them. What Onset reads stays on this Mac and is forgotten after each dictation.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.read_screen),
+            // The others follow once they read windows.
+            platforms: &[SettingPlatform::MacOs],
+        },
+        SettingDescriptor {
             id: "live_words",
             group: SettingGroup::Dictation,
             label: "Show words as you talk",
-            help: "The bar shows each word right away, not only when you pause. Pasting can take a moment longer.",
+            help: "The bar shows each word right away. Turned off, words appear when you pause, and pasting can be a moment faster.",
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.live_words),
             // The Windows bar shows no words yet, so there the switch would do nothing.
@@ -398,6 +411,18 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
                 nullable: true,
             },
             default: SettingValue::ListItem(defaults.speech_model.map(|id| id.0)),
+            platforms: SettingPlatform::DESKTOP,
+        },
+        SettingDescriptor {
+            id: "spoken_language",
+            group: SettingGroup::Dictation,
+            label: "Language",
+            help: "The language you speak, so Onset does not have to guess it.",
+            kind: SettingKind::PlatformList {
+                source: SettingListSource::Languages,
+                nullable: true,
+            },
+            default: SettingValue::ListItem(defaults.spoken_language),
             platforms: SettingPlatform::DESKTOP,
         },
         SettingDescriptor {
@@ -534,11 +559,13 @@ pub fn get_setting(settings: &Settings, id: &str) -> Result<SettingValue> {
         "activation" => SettingValue::Choice(activation_to_id(settings.activation).to_owned()),
         "smart_formatting" => SettingValue::Bool(settings.smart_formatting),
         "learn_from_edits" => SettingValue::Bool(settings.learn_from_edits),
+        "read_screen" => SettingValue::Bool(settings.read_screen),
         "live_words" => SettingValue::Bool(settings.live_words),
         "mic_device" => SettingValue::ListItem(settings.mic_device.clone()),
         "speech_model" => {
             SettingValue::ListItem(settings.speech_model.as_ref().map(|m| m.0.clone()))
         }
+        "spoken_language" => SettingValue::ListItem(settings.spoken_language.clone()),
         "mode" => SettingValue::ListItem(Some(settings.mode.0.clone())),
         "app_styles.enabled" => SettingValue::Bool(settings.app_styles.enabled),
         "paste.paste_at_cursor" => SettingValue::Choice(settings.paste.paste_at_cursor.to_string()),
@@ -620,10 +647,19 @@ pub fn set_setting(settings: &mut Settings, id: &str, value: SettingValue) -> Re
         }
         ("smart_formatting", SettingValue::Bool(v)) => settings.smart_formatting = v,
         ("learn_from_edits", SettingValue::Bool(v)) => settings.learn_from_edits = v,
+        ("read_screen", SettingValue::Bool(v)) => settings.read_screen = v,
         ("live_words", SettingValue::Bool(v)) => settings.live_words = v,
         ("mic_device", SettingValue::ListItem(v)) => settings.mic_device = v,
         ("speech_model", SettingValue::ListItem(v)) => {
             settings.speech_model = v.map(ModelId::new);
+        }
+        ("spoken_language", SettingValue::ListItem(v)) => {
+            if let Some(v) = v.as_deref().filter(|v| !is_language_choice(v)) {
+                return Err(InflectError::Io(format!(
+                    "unknown language '{v}' (expected a code such as en, or {ANY_LANGUAGE})"
+                )));
+            }
+            settings.spoken_language = v;
         }
         ("mode", SettingValue::ListItem(Some(v))) => {
             let mode_id = ModeId::new(v.clone());
@@ -806,6 +842,7 @@ mod tests {
                     SettingListSource::SpeechModels => {
                         SettingValue::ListItem(Some("nano".to_owned()))
                     }
+                    SettingListSource::Languages => SettingValue::ListItem(Some("es".to_owned())),
                 },
             };
 
@@ -851,6 +888,14 @@ mod tests {
             .is_err()
         );
         assert!(set_setting(&mut settings, "mode", SettingValue::ListItem(None)).is_err());
+        assert!(
+            set_setting(
+                &mut settings,
+                "spoken_language",
+                SettingValue::ListItem(Some("klingon".to_owned()))
+            )
+            .is_err()
+        );
     }
 
     /// What the iPhone app may offer of the desktop's settings. The rest would do nothing there: no

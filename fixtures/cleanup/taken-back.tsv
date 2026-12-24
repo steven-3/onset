@@ -1,0 +1,736 @@
+# Said, taken back and said right, as a recognizer writes it, and what belongs in the text. Every sentence is invented.
+# Rows of half "dev" were read while the rules were written. Rows of half "hold" were only counted until the end, and the few that failed then were fixed. Rows of half "third" came after that, and named what the rules still got wrong.
+# Columns: id, half, fix or keep, kind, input, the text Clean writes ('=' means the input). A row to keep looks like a correction and is none.
+# Rows of half "join" came when the steps for lists, mails and spoken code were put beside this one.
+# Rows of half "review" are what a reader of the finished rules found: a correction that broke the sentence, or took a word with it that was still meant.
+# Written before the rules. Do not edit to fit an output. Changed twice since: a time the new version does not say anew stays (u023), and so does what was said of the old thing (j016).
+id	half	group	kind	input	want
+t001	dev	fix	time	The dentist is at three, no, four thirty.	The dentist is at four thirty.
+t002	hold	fix	time	The bus leaves at 6.15, sorry, 6.45.	The bus leaves at 6.45.
+t003	dev	fix	time	Pick me up at 5 pm, no wait, 6 pm.	Pick me up at 6 pm.
+t004	hold	fix	time	The show starts at eight, I mean nine, so eat something first.	The show starts at nine, so eat something first.
+t005	dev	fix	time	Lunch is at noon. No, one o'clock.	Lunch is at one o'clock.
+t006	hold	fix	time	We land at 7. Wait, no. 7:30. Can you pick us up?	We land at 7:30. Can you pick us up?
+t007	dev	fix	time	The shop opens at ten, actually nine, on Saturdays.	The shop opens at nine, on Saturdays.
+t008	hold	fix	time	Call her at half past two, or rather, half past three.	Call her at half past three.
+t009	dev	fix	time	Wake me at six no seven.	Wake me at seven.
+t010	hold	fix	time	The train is at 9:10, wait, 9:20, from platform two.	The train is at 9:20, from platform two.
+t011	dev	fix	day	Let's have the call on Monday, no, Tuesday.	Let's have the call on Tuesday.
+t012	hold	fix	day	The parcel comes on Friday, sorry, Saturday.	The parcel comes on Saturday.
+t013	dev	fix	day	Can you water the plants tomorrow, no wait, on Sunday?	Can you water the plants on Sunday?
+t014	hold	fix	day	I need the van today, I mean tomorrow, for the sofa.	I need the van tomorrow, for the sofa.
+t015	dev	fix	day	We meet on Thursday at three, no, Friday.	We meet on Friday at three.
+t016	hold	fix	day	We could go on Tuesday after lunch, sorry, Wednesday.	We could go on Wednesday after lunch.
+t017	dev	fix	day	The class moved to next Monday, no, next Tuesday, because the hall is closed.	The class moved to next Tuesday, because the hall is closed.
+t018	hold	fix	day	He flies out Wednesday morning. Sorry, Thursday morning.	He flies out Thursday morning.
+t019	dev	fix	day	The rehearsal is on Saturday. Actually no, Sunday. Bring your shoes.	The rehearsal is on Sunday. Bring your shoes.
+t020	hold	fix	day	It has to be done by Monday. Wait, Tuesday.	It has to be done by Tuesday.
+t021	dev	fix	date	The lease ends on March 3rd, no, March 13th.	The lease ends on March 13th.
+t022	hold	fix	date	Her birthday is May fourth, sorry, May fifth, and she wants a cake.	Her birthday is May fifth, and she wants a cake.
+t023	dev	fix	date	The fair is on the twelfth, I mean the thirteenth.	The fair is on the thirteenth.
+t024	hold	fix	date	We signed it in April, no, in June.	We signed it in June.
+t025	dev	fix	date	The report is due July 1. Sorry, July 10 at noon.	The report is due July 10 at noon.
+t026	hold	fix	date	They moved here in 2016, no wait, 2018.	They moved here in 2018.
+t027	dev	fix	number	We need six, no, eight chairs on the terrace.	We need eight chairs on the terrace.
+t028	hold	fix	number	Order forty, I mean fifty envelopes.	Order fifty envelopes.
+t029	dev	fix	number	The room holds 80, sorry, 60 people.	The room holds 60 people.
+t030	hold	fix	number	It takes two hours, no, three hours to get there.	It takes three hours to get there.
+t031	dev	fix	number	Send four boxes, wait, five boxes to the shop.	Send five boxes to the shop.
+t032	hold	fix	number	We sold 12 tickets, no, 20.	We sold 20 tickets.
+t033	dev	fix	number	I walked six miles, sorry, seven.	I walked seven miles.
+t034	hold	fix	number	The fence is ten meters, or rather, twelve meters long.	The fence is twelve meters long.
+t035	dev	fix	number	Print twenty copies. No, thirty copies.	Print thirty copies.
+t036	hold	fix	number	Set the oven to 180 degrees. No, make it 200 degrees, the bread needs more heat.	Set the oven to 200 degrees, the bread needs more heat.
+t037	dev	fix	number	Keep the radio at volume five, make that seven.	Keep the radio at volume seven.
+t038	hold	fix	number	Give me two coffees, make that three coffees.	Give me three coffees.
+t039	dev	fix	number	It's bus 14, no, bus 40.	It's bus 40.
+t040	hold	fix	number	The flat is on floor three, no sorry, floor four.	The flat is on floor four.
+t041	dev	fix	number	We got three quotes, no wait, four quotes, and the last one is the best.	We got four quotes, and the last one is the best.
+t042	hold	fix	number	There are nine, no ten people coming.	There are ten people coming.
+t043	dev	fix	money	The ticket costs $30, no, $35.	The ticket costs $35.
+t044	hold	fix	money	He owes me twenty dollars, I mean thirty dollars.	He owes me thirty dollars.
+t045	dev	fix	money	The rent goes up to nine hundred, sorry, nine fifty.	The rent goes up to nine fifty.
+t046	hold	fix	money	It was $1,200, no wait, $1,400 with tax.	It was $1,400 with tax.
+t047	dev	fix	money	Tip him five percent, no, ten percent.	Tip him ten percent.
+t048	hold	fix	money	They gave us 15%, actually 20%, off the price.	They gave us 20%, off the price.
+t049	dev	fix	name	Ask Peter, no, Paula about the keys.	Ask Paula about the keys.
+t050	hold	fix	name	The new neighbor is called Stefan, sorry, Stefano.	The new neighbor is called Stefano.
+t051	dev	fix	name	Put Nadia, I mean Nadine, on the guest list.	Put Nadine, on the guest list.
+t052	hold	fix	name	We drove through Leeds, no, Bradford, on the way back.	We drove through Bradford, on the way back.
+t053	dev	fix	name	The film is called The Long Road, no sorry, The Long Way, and it won a prize.	The film is called The Long Way, and it won a prize.
+t054	hold	fix	name	She studied in Prague. No, in Vienna.	She studied in Vienna.
+t055	dev	fix	name	Forward it to Marcus. Sorry, to Martin.	Forward it to Martin.
+t056	hold	fix	name	Invite Oleg to the dinner, no, not Oleg, Olga.	Invite Olga to the dinner.
+t057	dev	fix	name	I gave the keys to Hannah, no, not Hannah, Helen, she lives upstairs.	I gave the keys to Helen, she lives upstairs.
+t058	hold	fix	name	Say hello to Mr. Lund, sorry, Mrs. Lund.	Say hello to Mrs. Lund.
+t059	dev	fix	phrase	Put the lamp in the kitchen, no, in the hallway.	Put the lamp in the hallway.
+t060	hold	fix	phrase	I left my coat at the office, sorry, at the gym.	I left my coat at the gym.
+t061	dev	fix	phrase	Take the red cable, no, the blue cable.	Take the blue cable.
+t062	hold	fix	phrase	Hand me the small brush, I mean the big one.	Hand me the big one.
+t063	dev	fix	phrase	We drove from Turin to, no, from Milan to Genoa.	We drove from Milan to Genoa.
+t064	hold	fix	phrase	Turn left at the bank, no wait, at the bakery.	Turn left at the bakery.
+t065	dev	fix	phrase	The meeting is with the plumber, sorry, with the electrician, at noon.	The meeting is with the electrician, at noon.
+t066	hold	fix	phrase	Use the front door, or rather, the side door.	Use the side door.
+t067	dev	fix	phrase	Water the roses, I meant the tulips.	Water the tulips.
+t068	hold	fix	phrase	Give the ladder to my brother. No, to my cousin.	Give the ladder to my cousin.
+t069	dev	fix	phrase	Hang it over the desk, wait, over the bed.	Hang it over the bed.
+t070	hold	fix	phrase	Write it on the first page, no, on the last page, so they see it.	Write it on the last page, so they see it.
+t071	dev	fix	phrase	I'll bring my old tent, no, my new tent.	I'll bring my new tent.
+t072	hold	fix	phrase	She works for a bank, sorry, for an insurance company.	She works for an insurance company.
+t073	dev	fix	phrase	Empty the gray bin, scratch that, the green bin.	Empty the green bin.
+t074	hold	fix	phrase	Book the cabin for June, scratch that, for July.	Book the cabin for July.
+t075	dev	fix	clause	I'll call him tonight, no wait, I'll call him tomorrow.	I'll call him tomorrow.
+t076	hold	fix	clause	Paint the fence white, no, paint it green.	Paint the fence green.
+t077	dev	fix	clause	We need a new pump, sorry, we need a new filter.	We need a new filter.
+t078	hold	fix	clause	Close the window, actually, close the door.	Close the door.
+t079	dev	fix	clause	She said it was Monday. No wait, she said it was Tuesday.	She said it was Tuesday.
+t080	hold	fix	clause	I think he lives in Rome. No, I think he lives in Naples.	I think he lives in Naples.
+t081	dev	fix	clause	They want to rent the hall, I mean, they want to buy the hall.	They want to buy the hall.
+t082	hold	fix	clause	It's behind the couch, no, it's under the couch.	It's under the couch.
+t083	dev	fix	clause	You can park in front, or actually, you can park behind the house.	You can park behind the house.
+t084	hold	fix	clause	Send the invoice today, scratch that, send it on Monday.	Send the invoice on Monday.
+t085	dev	fix	clause	Let's paint first, no, let's sand first, then paint.	Let's sand first, then paint.
+t086	hold	fix	clause	If they come at two, wait, if they come late, start without them.	If they come late, start without them.
+t087	dev	fix	clause	He plays the drums, or no, he plays the bass.	He plays the bass.
+t088	dev	fix	word	Paint the door blue, no, green.	Paint the door green.
+t089	hold	fix	word	The soup was salty, I mean sweet.	The soup was sweet.
+t090	dev	fix	word	Make the text bigger, sorry, smaller.	Make the text smaller.
+t091	hold	fix	word	Turn right, no, left after the bridge.	Turn left after the bridge.
+t092	dev	fix	word	The box is empty, no wait, full.	The box is full.
+t093	hold	fix	word	We need milk and butter, no, milk and cheese.	We need milk and cheese.
+t094	dev	fix	twice	The game is on Monday, no, Tuesday, no wait, Wednesday.	The game is on Wednesday.
+t095	hold	fix	twice	We need five, no six, no seven plates.	We need seven plates.
+t096	dev	fix	twice	Meet me at two, sorry, three, no, at four.	Meet me at four.
+t097	hold	fix	twice	Ask Ivan, no, Igor, sorry, Irina to lock up.	Ask Irina to lock up.
+t098	dev	fix	twice	It costs $10, no $12. Wait, $15.	It costs $15.
+t099	hold	fix	twice	Go on Friday at noon, no, at one, actually no, at two.	Go on Friday at two.
+t100	dev	fix	frame	The appointment is on Tuesday, no, it's on Wednesday.	The appointment is on Wednesday.
+t101	hold	fix	frame	My train is at five. No, it's at six.	My train is at six.
+t102	dev	fix	frame	The code is 4471. No sorry, it's 4417.	The code is 4417.
+t103	hold	fix	frame	The recipe needs two eggs. Correction, three eggs.	The recipe needs three eggs.
+t104	dev	fix	frame	The party is at Lena's. Let me rephrase that, the party is at Lena's parents' house.	The party is at Lena's parents' house.
+t105	hold	fix	frame	Bring your own towels. Let me rephrase. Bring towels and a sleeping bag.	Bring towels and a sleeping bag.
+t106	dev	fix	frame	The meeting is on the 5th, correction, the 6th.	The meeting is on the 6th.
+t107	hold	fix	frame	The password changes on Monday, or was it, no, on Tuesday.	The password changes on Tuesday.
+t108	dev	fix	erase	Buy a new hose. Scratch that. The old one still works.	The old one still works.
+t109	hold	fix	erase	We should repaint the hall. Delete that. We should clean it first.	We should clean the hall first.
+t110	dev	fix	erase	The roof is fine. Tell the owner he can wait. Never mind that last part.	The roof is fine.
+t111	hold	fix	erase	I checked the boiler. I think it leaks. Forget what I just said.	I checked the boiler.
+t112	dev	fix	erase	Add a second shelf, scratch that, just move the first one up.	Just move the first one up.
+t113	hold	fix	erase	The keys are with Tom. Bring the drill. Scratch that.	The keys are with Tom.
+t114	dev	fix	erase	Can we cancel the order? Scratch that, let's keep it.	Let's keep the order.
+t115	hold	fix	erase	Sweep the yard and then call the landlord. Strike that. Sweep the yard.	Sweep the yard.
+t116	dev	fix	erase	I'd like the soup. Actually no, scratch that, I'd like the salad.	I'd like the salad.
+t117	hold	fix	erase	Turn the heating off. Oh wait, scratch that, turn it down a bit.	Turn the heating down a bit.
+t118	dev	fix	erase	Clean the grill. Then cover the pool. No, forget that.	Clean the grill.
+t119	hold	fix	erase	Thanks for the photos. We could print them all. Delete that last sentence.	Thanks for the photos.
+t120	dev	fix	erase	The van is ready. It needs new tires, scratch that last part.	The van is ready.
+t121	hold	fix	erase	We can start at once. Ignore that. We start in May.	We start in May.
+t122	dev	fix	restart	The problem is, is the pump is too old.	The problem is the pump is too old.
+t123	hold	fix	restart	What we need is, is more light.	What we need is more light.
+t124	dev	fix	restart	We should they should fix the gate.	They should fix the gate.
+t125	hold	fix	restart	You can we can take my car.	We can take my car.
+t126	dev	fix	restart	I was going to, what I wanted to say is the hall is free.	What I wanted to say is the hall is free.
+t127	hold	fix	restart	He could we could ask the neighbors.	We could ask the neighbors.
+t128	dev	fix	restart	The best part is, is that it's free.	The best part is that it's free.
+t129	hold	fix	restart	I will she will bring the salad.	She will bring the salad.
+t130	dev	fix	order	We need milk, no, oat milk, and bread.	We need oat milk, and bread.
+t131	hold	fix	order	Pack two shirts, no, three shirts, a towel and a hat.	Pack three shirts, a towel and a hat.
+t132	dev	fix	order	Buy apples, two lemons, no, four lemons, and rice.	Buy apples, four lemons, and rice.
+t133	hold	fix	order	The order is red paint, a brush, no, two brushes, and tape.	The order is red paint, two brushes, and tape.
+t134	dev	fix	flat	the guests come at six no wait seven so we have time	The guests come at seven so we have time
+t135	hold	fix	flat	put it on the left shelf no the right shelf	Put it on the right shelf
+t136	dev	fix	flat	she lives in lisbon i mean porto and works from home	She lives in porto and works from home
+t137	hold	fix	flat	we need three no four volunteers for the stand	We need four volunteers for the stand
+t138	dev	fix	flat	let's meet on monday no wait on tuesday at the station	Let's meet on tuesday at the station
+t139	hold	fix	flat	the bill was forty euros sorry fifty euros	The bill was fifty euros
+t140	dev	fix	flat	send it to carol no wait send it to dana	Send it to dana
+t141	hold	fix	flat	the lamp is on the desk no sorry on the shelf	The lamp is on the shelf
+t142	dev	fix	long	Hey Rosa, the workshop is on Friday, no wait, Saturday at ten, and we still need someone for the desk. Could you ask your sister?	Hey Rosa, the workshop is on Saturday at ten, and we still need someone for the desk. Could you ask your sister?
+t143	hold	fix	long	I spoke to the bank. They want two references, sorry, three references, and a copy of the contract by Monday.	I spoke to the bank. They want three references, and a copy of the contract by Monday.
+t144	dev	fix	long	First go to the market. Get two fish. No, three fish, my uncle is coming too. Then stop at the bakery.	First go to the market. Get three fish, my uncle is coming too. Then stop at the bakery.
+t145	hold	fix	long	The choir sings at five. Then there's a break. The band starts at six, I mean at seven, and plays until ten.	The choir sings at five. Then there's a break. The band starts at seven, and plays until ten.
+t146	dev	fix	long	Write a note to the tenants. The water is off on Tuesday, no, Wednesday from nine to eleven. Say sorry for the trouble.	Write a note to the tenants. The water is off on Wednesday from nine to eleven. Say sorry for the trouble.
+t147	hold	keep	long	We leave on Sunday. Pack light. Oh wait, we leave on Saturday. The car is small.	=
+k001	dev	keep	no	No, wait for me at the corner.	=
+k002	hold	keep	no	No, I don't want any more soup.	=
+k003	dev	keep	no	He said no, she said yes.	=
+k004	hold	keep	no	There were no chairs, no tables, and no lights.	=
+k005	dev	keep	no	I have two dogs, no cats.	=
+k006	hold	keep	no	No, no, not that drawer.	=
+k007	dev	keep	no	She asked if we were ready and I said no, not yet.	=
+k008	hold	keep	no	Is it on Monday? No, Tuesday.	=
+k009	dev	keep	no	Do you want tea? No, coffee is fine.	=
+k010	hold	keep	no	I told him no, Friday is too late.	=
+k011	dev	keep	no	There is no way, no chance, that this fits.	=
+k012	hold	keep	no	No, Thursday is fine for me.	=
+k013	dev	keep	no	We tried Monday and Tuesday and there was no answer.	=
+k014	hold	keep	no	The answer is no, sorry.	=
+k015	dev	keep	no	Oh no, the milk is gone.	=
+k016	hold	keep	no	Whether or no, we go at five.	=
+k017	dev	keep	no	There's no 5, no 6 and no 7 on the list.	=
+k018	hold	keep	no	No sugar, no milk, just coffee.	=
+k019	dev	keep	no	No, Peter, that is my seat.	=
+k020	hold	keep	no	They have no money, no plan and no time.	=
+k021	dev	keep	wait	Wait until three and then ring the bell.	=
+k022	hold	keep	wait	Wait, I found it.	=
+k023	dev	keep	wait	I can't wait, Friday is so far away.	=
+k024	hold	keep	wait	We had to wait two hours, three hours, sometimes longer.	=
+k025	dev	keep	wait	Tell them to wait at the gate, no matter what.	=
+k026	hold	keep	wait	The wait at noon was long, the wait at one was longer.	=
+k027	dev	keep	wait	Please wait, Monday is a holiday.	=
+k028	hold	keep	wait	Wait for the green light, then go.	=
+k029	dev	keep	wait	Wait, is that my jacket or your jacket?	=
+k030	hold	keep	wait	Let him wait, let her go in.	=
+k031	dev	keep	wait	I'll wait on Monday and on Tuesday.	=
+k032	hold	keep	wait	If they come late, wait outside, we start without them.	=
+k033	dev	keep	sorry	Sorry about the delay, the train stood still.	=
+k034	hold	keep	sorry	I'm sorry, Anna, that was my fault.	=
+k035	dev	keep	sorry	I'm sorry I missed your call on Monday.	=
+k036	hold	keep	sorry	Sorry, I can't come on Friday.	=
+k037	dev	keep	sorry	He was late, sorry, and he knew it.	=
+k038	hold	keep	sorry	She said sorry, Peter said nothing.	=
+k039	dev	keep	sorry	Thanks, Maria. Sorry, Tom is not here today.	=
+k040	hold	keep	sorry	We're closed on Monday. Sorry, we open again on Tuesday.	=
+k041	dev	keep	sorry	I feel sorry for the dog, for the cat not so much.	=
+k042	hold	keep	sorry	Sorry to bother you at seven, eight would have been better.	=
+k043	dev	keep	sorry	The shop is closed, sorry.	=
+k044	hold	keep	sorry	We are out of bread, sorry, but there is cake.	=
+k045	dev	keep	mean	I mean it, close the door.	=
+k046	hold	keep	mean	You know what I mean, Tuesday is always like that.	=
+k047	dev	keep	mean	I didn't mean Tuesday, I said Thursday.	=
+k048	hold	keep	mean	What does that mean, five or six?	=
+k049	dev	keep	mean	He is mean, Paul is kind.	=
+k050	hold	keep	mean	It's a good plan, I mean, it's a really good plan.	=
+k051	dev	keep	mean	Do you mean the red one or the blue one?	=
+k052	hold	keep	mean	I mean to call her on Sunday.	=
+k053	dev	keep	mean	They are loud, I mean, they have four children.	They are loud, they have four children.
+k054	hold	keep	mean	The food was good, I mean the bread alone was worth it.	=
+k055	dev	keep	actually	I actually like it.	=
+k056	hold	keep	actually	He actually came at three.	=
+k057	dev	keep	actually	Actually, Monday works for me.	=
+k058	hold	keep	actually	It was actually five people, not six.	=
+k059	dev	keep	actually	Are you free on Monday, actually Tuesday works better for me.	=
+k060	hold	keep	actually	We actually sold 20 on Friday and 30 on Saturday.	=
+k061	dev	keep	actually	That is actually the blue one.	=
+k062	hold	keep	actually	She lives in Bern, actually near the station.	=
+k063	dev	keep	actually	The cake is actually, honestly, very good.	The cake is actually very good.
+k064	hold	keep	actually	What did he actually say on Monday?	=
+k065	dev	keep	actually	It's cold, actually really cold.	=
+k066	hold	keep	actually	We talked for an hour, actually for the first time in years.	=
+k067	dev	keep	rather	I'd rather go on Monday than on Tuesday.	=
+k068	hold	keep	rather	It was rather cold, rather wet and rather dark.	=
+k069	dev	keep	rather	Rather than Monday, take Tuesday.	=
+k070	hold	keep	rather	He would rather, I think, stay at home.	=
+k071	dev	keep	rather	It's a cat, or rather it behaves like one.	=
+k072	hold	keep	rather	She walks rather than drives.	=
+k073	dev	keep	rather	Take the stairs rather than the lift.	=
+k074	hold	keep	rather	We would rather have two than three.	=
+k075	dev	keep	make	Make that call before noon.	=
+k076	hold	keep	make	Make it five o'clock and I'll be there.	=
+k077	dev	keep	make	I can't make it on Monday, Tuesday is fine.	=
+k078	hold	keep	make	Did you make that cake for Anna or for Lena?	=
+k079	dev	keep	make	You can make it by six, seven at the latest.	=
+k080	hold	keep	make	Make it warm, make it simple and make it last.	=
+k081	dev	keep	make	We make that every Friday, every Saturday too.	=
+k082	hold	keep	make	They make it in two sizes, five and ten liters.	=
+k083	dev	keep	scratch	Tell him to scratch that itch.	=
+k084	hold	keep	scratch	The cat will scratch that chair to pieces.	=
+k085	dev	keep	scratch	We built it from scratch, that took a year.	=
+k086	hold	keep	scratch	Don't scratch that, it's wet.	=
+k087	dev	keep	scratch	Can you scratch that spot on my back?	=
+k088	hold	keep	scratch	If the paint is dry, scratch that corner and look underneath.	=
+k089	dev	keep	scratch	You should delete that file before Monday.	=
+k090	hold	keep	scratch	Please delete that, it's an old photo.	=
+k091	dev	keep	scratch	Did you delete that? I still see it.	=
+k092	hold	keep	scratch	Forget that he was ever here.	=
+k093	dev	keep	scratch	I will never forget that, not in a hundred years.	=
+k094	hold	keep	scratch	Never mind the rain, we go at two.	=
+k095	dev	keep	scratch	I don't mind that last part of the walk.	=
+k096	hold	keep	scratch	He told me to forget what I said to her.	=
+k097	dev	keep	scratch	Never mind, I found the keys.	=
+k098	hold	keep	scratch	She would never mind that.	=
+k099	dev	keep	scratch	Strike that match and light the candle.	=
+k100	hold	keep	scratch	Ignore that noise, it's the fridge.	=
+k101	dev	keep	scratch	How do I delete that last row in the table?	=
+k102	hold	keep	scratch	They said to scratch that and start over.	=
+k103	dev	keep	correction	The correction, three pages long, came on Monday.	=
+k104	hold	keep	correction	I sent the correction on Tuesday, the invoice on Friday.	=
+k105	dev	keep	correction	Correction fluid is in the top drawer.	=
+k106	hold	keep	correction	Let me rephrase the question for the class.	=
+k107	dev	keep	correction	She wants to rephrase that, and I think she should.	=
+k108	hold	keep	correction	The correction is due at five, the test at six.	=
+k109	dev	keep	both	We meet at three and at four.	=
+k110	hold	keep	both	Invite Anna, no, Bob and Carla.	=
+k111	dev	keep	both	Not Monday but Tuesday.	=
+k112	hold	keep	both	Not the red one, the blue one.	=
+k113	dev	keep	both	We need it on Monday, not on Tuesday.	=
+k114	hold	keep	both	I want the soup, not the salad.	=
+k115	dev	keep	both	Bring two chairs, three lamps and four cups.	=
+k116	hold	keep	both	One at noon, one at three, one at six.	=
+k117	dev	keep	both	From nine to five, from Monday to Friday.	=
+k118	hold	keep	both	It's the size, the color, the price, everything.	=
+k119	dev	keep	both	On Monday we paint, on Tuesday we rest.	=
+k120	hold	keep	both	Either on Friday or on Saturday.	=
+k121	dev	keep	both	Three or four people, maybe five.	=
+k122	hold	keep	both	Call Anna, call Ben, call Carla.	=
+k123	dev	keep	both	She has a son in Rome, a son in Paris.	=
+k124	hold	keep	both	In March, in April, whenever you like.	=
+k125	dev	keep	hedge	It might be on Monday, maybe Tuesday.	=
+k126	hold	keep	hedge	I think it was five, maybe six.	=
+k127	dev	keep	hedge	He is probably at home, possibly at work.	=
+k128	hold	keep	hedge	It costs about ten, perhaps twelve dollars.	=
+k129	dev	keep	hedge	I don't think so, no, I really don't.	=
+k130	hold	keep	hedge	She is not sure, I am not sure, nobody is sure.	=
+k131	dev	keep	hedge	It could be Tom, it could be Tim.	=
+k132	hold	keep	hedge	It's kind of late, sort of dark.	=
+k133	dev	keep	report	He said it was Monday, she said it was Tuesday.	=
+k134	hold	keep	report	I asked for the green one. No, said the man, we only have red.	=
+k135	dev	keep	report	My sister said no wait, let me get my coat.	=
+k136	hold	keep	report	He was like, no, Tuesday is better.	=
+k137	dev	keep	report	She wrote sorry, wrong number.	=
+k138	hold	keep	report	They told us no, not on Sunday.	=
+k139	dev	keep	report	Then he goes, wait, five people?	=
+k140	hold	keep	report	The sign says no dogs, no bikes.	=
+k141	dev	keep	report	He says actually it was his idea.	=
+k142	hold	keep	report	My father always said no, never on credit.	=
+k143	dev	keep	negation	I don't want the big one, I want the small one.	=
+k144	hold	keep	negation	She isn't in the garden, she is in the kitchen.	=
+k145	dev	keep	negation	We never open on Sunday, we open on Monday.	=
+k146	hold	keep	negation	It wasn't Tom, it was Tim.	=
+k147	dev	keep	negation	Don't send it on Friday, send it on Monday.	=
+k148	hold	keep	negation	He can't come at six, he can come at seven.	=
+k149	dev	keep	negation	I didn't say five, I said nine.	=
+k150	hold	keep	negation	It's not broken, no, it's just switched off.	=
+k151	dev	keep	clause	I like the old house, I like the old garden.	=
+k152	hold	keep	clause	You take the bus, I take the train.	=
+k153	dev	keep	clause	When it rains, wait inside, when it stops, come out.	=
+k154	hold	keep	clause	We bought the tent on Monday. We bought the stove on Tuesday.	=
+k155	dev	keep	clause	They want to rent it, we want to buy it.	=
+k156	hold	keep	clause	Look at the first page. No, really, look at it.	=
+k157	dev	keep	clause	The first one is mine. Actually, the second one is mine too.	=
+k158	hold	keep	clause	I'll do the dishes. Wait, did you do them already?	=
+k159	dev	keep	clause	I have an idea. Wait, I have two ideas.	=
+k160	hold	keep	clause	We won. No, really, we won.	=
+k161	dev	keep	clause	It was fun. I mean, we got wet, but it was fun.	It was fun. We got wet, but it was fun.
+k162	hold	keep	clause	He is at the door. Oh wait, he is gone again.	=
+k163	dev	keep	clause	They came at five. No one was at home.	=
+k164	hold	keep	clause	It's what it is, is it not?	=
+k165	dev	keep	clause	What she is is a very good cook.	=
+k166	hold	keep	clause	I know who he is, is he your brother?	=
+u001	dev	fix	work	Move the standup to nine fifteen, no, nine thirty, because two people are in another call.	Move the standup to nine thirty, because two people are in another call.
+u002	late	fix	work	The invoice is for 2,400, sorry, 2,600 euros.	The invoice is for 2,600 euros.
+u003	dev	fix	work	Set the retry limit to 5. Actually, no, 3. And log every failure.	Set the retry limit to 3. And log every failure.
+u004	late	fix	work	Rename the column to status, no wait, to state.	Rename the column to state.
+u005	dev	fix	work	Deploy it to the test server, I mean the demo server.	Deploy it to the demo server.
+u006	late	fix	work	Use Postgres, no, SQLite for the local copy.	Use SQLite for the local copy.
+u007	dev	fix	work	Send the contract to Delphine. No, wait, send it to her assistant.	Send the contract to her assistant.
+u008	late	fix	work	The bug shows up on Android, sorry, on iPhone, when the keyboard is open.	The bug shows up on iPhone, when the keyboard is open.
+u009	dev	fix	work	We have three servers, no, we have four servers in Dublin.	We have four servers in Dublin.
+u010	late	fix	work	Add a button to the header, scratch that, to the footer.	Add a button to the footer.
+u011	dev	fix	work	The launch is in week 12, no, week 14.	The launch is in week 14.
+u012	late	fix	work	Make the timeout ten seconds, or no, thirty seconds.	Make the timeout thirty seconds.
+u013	dev	keep	work	Change the title font to serif. Hmm, no, keep it as it is.	Change the title font to serif. No, keep it as it is.
+u014	late	fix	work	It affects 20 users, wait, no, 200 users.	It affects 200 users.
+u015	dev	fix	work	Ask Yannick for the logs, or actually, ask Pilar, she has access.	Ask Pilar for the logs, she has access.
+u016	late	fix	work	Please check version 2.1, I meant 2.2.	Please check version 2.2.
+u017	dev	fix	work	The report covers January to March, sorry, January to April.	The report covers January to April.
+u018	late	fix	work	Our budget is 40k. No, sorry, 45k.	Our budget is 45k.
+u019	dev	fix	home	We need two pounds of potatoes, no, three pounds of potatoes, and some leeks.	We need three pounds of potatoes, and some leeks.
+u020	late	fix	home	I'll be home by six thirty, no, seven.	I'll be home by seven.
+u021	dev	fix	home	Can you pick up Joris at the pool, sorry, at the library, around four?	Can you pick up Joris at the library, around four?
+u022	late	fix	home	Mom's flight lands on Thursday night, wait, Friday night.	Mom's flight lands on Friday night.
+u023	dev	fix	home	Let's do pasta tonight. Actually, wait, let's do soup.	Let's do soup tonight.
+u024	late	fix	home	The doctor said twice a day. No, three times a day, after meals.	The doctor said three times a day, after meals.
+u025	dev	fix	home	Tell Aunt Fern we're coming on Sunday, I mean Saturday, for lunch.	Tell Aunt Fern we're coming on Saturday, for lunch.
+u026	late	fix	home	The wifi password is maple 42, no, maple 24.	The wifi password is maple 24.
+u027	dev	fix	home	Our table is booked for five people at eight, no, six people at eight.	Our table is booked for six people at eight.
+u028	late	fix	home	He was born in 1987, sorry, 1978.	He was born in 1978.
+u029	dev	fix	home	The key is under the mat, no, under the flowerpot by the door.	The key is under the flowerpot by the door.
+u030	late	fix	home	I paid 60, no wait, 65 for the shoes.	I paid 65 for the shoes.
+u031	dev	fix	home	Bring the blue cooler. No, the red one, it's bigger.	Bring the red one, it's bigger.
+u032	late	keep	home	We could meet at the lake or, no, let's meet at the mill.	=
+u033	dev	fix	home	It's the second door on the left, sorry, on the right.	It's the second door on the right.
+u034	late	fix	home	I read it in an hour, no, two hours.	I read it in two hours.
+u035	dev	fix	home	Take the early ferry, no, the late ferry.	Take the late ferry.
+u036	late	fix	home	She has a cat, no, two cats.	She has two cats.
+u037	dev	keep	erase	Order more paper. Never mind, we still have some.	=
+u038	late	fix	erase	Write that the samples arrived late. Scratch that. Write that the samples arrived incomplete.	Write that the samples arrived incomplete.
+u039	dev	fix	erase	Tell them we agree to the price. Hold on, scratch that. Tell them we need another day.	Tell them we need another day.
+u040	late	fix	erase	The first test passed and the second one failed. Let me rephrase that. Only the second test failed.	Only the second test failed.
+u041	dev	keep	erase	Start with the login page. Then do the settings. Scratch the last part.	=
+u042	late	fix	erase	Add a dark theme, and also add a print view, scratch that last part.	Add a dark theme.
+u043	dev	fix	erase	I liked the talk, the slides were ugly, forget I said that.	I liked the talk.
+u044	late	fix	erase	Close all tickets older than a year. Wait, scratch that, only close the ones without replies.	Only close the ones without replies.
+l001	dev	keep	work	The tests pass on Linux. No, really, all of them.	=
+l002	late	keep	work	There are no errors, no warnings and no failed jobs.	=
+l003	dev	keep	work	If the build fails, wait five minutes and run it again.	=
+l004	late	keep	work	Sorry, I meant to send this on Monday.	=
+l005	dev	keep	work	Actually, can you also check the second server?	=
+l006	late	keep	work	I mean the button in the header, not the one in the footer.	=
+l007	dev	keep	work	Delete that branch and the two old ones.	=
+l008	late	keep	work	It says no connection, no matter which port I use.	=
+l009	dev	keep	work	The page loads in two seconds, sometimes three.	=
+l010	late	keep	work	Don't use Redis, no matter what they say, use Postgres.	=
+l011	dev	keep	work	Is the limit 5 or 10? No idea, ask Pilar.	=
+l012	late	keep	work	We ship on Monday, not Friday, right?	=
+l013	dev	keep	work	Wait for the first job, then start the second job.	=
+l014	late	keep	work	I would rather keep the old name than pick a new one.	=
+l015	dev	keep	work	Set the first value to 10, the second value to 20.	=
+l016	late	keep	work	Undo that, no, I mean it, undo it now.	=
+l017	dev	keep	work	The old API returns 200. The new API returns 201. Actually both are fine.	=
+l018	late	keep	work	Make that the default for all new users.	=
+l019	dev	keep	work	The client is unhappy. I mean, wouldn't you be?	The client is unhappy. Wouldn't you be?
+l020	late	keep	work	No, use the second approach, the first one is slower.	=
+l021	dev	keep	work	Scratch that surface test from the list and keep the rest.	=
+l022	late	keep	work	Correction on page two is due Friday, the rest next week.	=
+l023	dev	keep	work	Make the red button blue and the blue button red.	=
+l024	late	keep	work	That is wrong, sorry, the right port is 81.	=
+l025	dev	keep	home	Oh no, I forgot the milk, sorry.	=
+l026	late	keep	home	Dinner is at seven, sorry for the short notice.	=
+l027	dev	keep	home	We went to Porto, then to Lisbon, no regrets.	=
+l028	late	keep	home	Mom, wait, I have to tell you something.	=
+l029	dev	keep	home	He is six, his sister is nine.	=
+l030	late	keep	home	Sorry, wrong number.	=
+l031	dev	keep	home	We need eggs, no rush though.	=
+l032	late	keep	home	I'll be there at five, no later.	=
+l033	dev	keep	home	She came at noon and left at one, no goodbye, nothing.	=
+l034	late	keep	home	It was Anna who called, not Hanna.	=
+l035	dev	keep	home	The kids want pizza, I want soup, nobody wants salad.	=
+l036	late	fix	home	You said Tuesday. No, you said Wednesday.	You said Wednesday.
+l037	dev	keep	home	I love the green one, actually I love all of them.	=
+l038	late	keep	home	Wait, Friday is a holiday, isn't it?	=
+l039	dev	keep	home	Never mind the mess, come in, sit down.	=
+l040	late	keep	home	We stayed two nights, actually two and a half.	=
+l041	dev	keep	home	Turn left at the church, then left again at the school.	=
+l042	late	keep	home	Hold on, the bus is coming, I'll call you at six.	=
+l043	dev	keep	home	Sorry I missed dinner, I was stuck at work until nine.	=
+l044	late	keep	home	My brother lives in Ghent, my sister lives in Bruges.	=
+f001	third	fix	mixed	The plumber comes on Thursday, no, Friday morning.	The plumber comes on Friday morning.
+f002	third	fix	mixed	We need six chairs, sorry, eight chairs for the terrace.	We need eight chairs for the terrace.
+f003	third	fix	mixed	Tell Marta, no wait, tell Ruben that the key is under the pot.	Tell Ruben that the key is under the pot.
+f004	third	fix	mixed	The parcel weighs four kilos, I mean five kilos.	The parcel weighs five kilos.
+f005	third	fix	mixed	Let's use the wide layout. No, actually, let's use the narrow layout.	Let's use the narrow layout.
+f006	third	fix	mixed	I'll be there in ten minutes, make that fifteen.	I'll be there in fifteen minutes.
+f007	third	fix	mixed	Put the button at the top, no, at the bottom of the page.	Put the button at the bottom of the page.
+f008	third	fix	mixed	The train goes from platform two, sorry, platform nine.	The train goes from platform nine.
+f009	third	fix	mixed	My flight lands at 9:40, no, 9:50 in the evening.	My flight lands at 9:50 in the evening.
+f010	third	fix	mixed	She moved to Bergen, I mean Oslo, last winter.	She moved to Oslo, last winter.
+f011	third	fix	mixed	Add a search field to the header, or rather, to the sidebar.	Add a search field to the sidebar.
+f012	third	fix	mixed	Paint the hallway yellow, no wait, green.	Paint the hallway green.
+f013	third	fix	mixed	Order two pizzas, no, three pizzas, and a salad.	Order three pizzas, and a salad.
+f014	third	fix	mixed	I can come on Monday, no, Tuesday, wait, Wednesday.	I can come on Wednesday.
+f015	third	fix	mixed	The meeting is in room four, correction, room fourteen.	The meeting is in room fourteen.
+f016	third	fix	mixed	Make the logo smaller, sorry, bigger.	Make the logo bigger.
+f017	third	fix	mixed	He paid 80 dollars, no, 90 dollars for the ticket.	He paid 90 dollars for the ticket.
+f018	third	fix	mixed	Check the oven first. Wait, no, check the fridge first.	Check the fridge first.
+f019	third	fix	mixed	we meet at the station no wait at the airport	We meet at the airport
+f020	third	fix	mixed	The deadline is the 14th, sorry, the 16th of June.	The deadline is the 16th of June.
+f021	third	fix	mixed	Give the tickets to my brother, I mean my sister.	Give the tickets to my sister.
+f022	third	fix	mixed	If the test fails, retry twice, no, three times.	If the test fails, retry three times.
+f023	third	fix	mixed	The file is called report, no, summary.	The file is called summary.
+f024	third	fix	mixed	Write to Hanna about the invoice, no, to Felix.	Write to Felix about the invoice.
+f025	third	fix	mixed	Water the plants on the balcony, and feed the cat, scratch that.	Water the plants on the balcony.
+f026	third	fix	mixed	The concert starts at half past seven, no, at eight.	The concert starts at eight.
+f027	third	fix	mixed	I want the blue jacket, no, the grey one.	I want the grey one.
+f028	third	fix	mixed	Set the font size to 14, wait, 16 pixels.	Set the font size to 16 pixels.
+f029	third	fix	mixed	We could go by train, or, no, by bus.	We could go by bus.
+f030	third	fix	mixed	The room is, the room is too small for us.	The room is too small for us.
+f031	third	fix	mixed	The problem is, is that nobody reads the manual.	The problem is that nobody reads the manual.
+f032	third	fix	mixed	Turn the heating down, I mean up, before the guests come.	Turn the heating up, before the guests come.
+f033	third	fix	mixed	Book the table for seven people, oh wait, nine people.	Book the table for nine people.
+f034	third	fix	mixed	The new shop is on Elm Street, no, Oak Street.	The new shop is on Oak Street.
+f035	third	fix	mixed	Send me the slides by noon, sorry, by three.	Send me the slides by three.
+f036	third	fix	mixed	About 30%, no, 40% of them answered.	About 40% of them answered.
+f037	third	fix	mixed	I spoke to Jonas yesterday. Sorry, I spoke to Jonas on Sunday.	I spoke to Jonas on Sunday.
+f038	third	fix	mixed	Close the left window, no, the right window.	Close the right window.
+f039	third	keep	mixed	No, wait for the green light.	=
+f040	third	keep	mixed	I'm sorry, Tuesday doesn't work for me.	=
+f041	third	keep	mixed	We have two dogs, actually, and three cats.	=
+f042	third	keep	mixed	He asked if Friday was fine. No, he said, Saturday is better.	=
+f043	third	keep	mixed	Can you wait? Sorry, I need five more minutes.	=
+f044	third	keep	mixed	I'd rather go on Sunday than on Monday.	=
+f045	third	keep	mixed	She said no, Peter said yes.	=
+f046	third	keep	mixed	Is it due on Thursday? No, Friday.	=
+f047	third	keep	mixed	It costs nine dollars. Actually, that's not much for ten people.	=
+f048	third	keep	mixed	The recipe needs two eggs, no milk, and three spoons of sugar.	=
+f049	third	keep	mixed	There were no chairs, no tables, no lamps.	=
+f050	third	keep	mixed	We waited three hours. Wait, did you lock the door?	=
+f051	third	keep	mixed	You can delete that file at five.	=
+f052	third	keep	mixed	Forget the keys and you sleep outside.	=
+f053	third	keep	mixed	No, no, no, the other door!	=
+f054	third	keep	mixed	I went to the store in the morning, actually to the one near the park.	=
+f055	third	keep	mixed	Don't scratch that surface, it is new.	=
+f056	third	keep	mixed	We leave at six, no matter what.	=
+f057	third	keep	mixed	I called Ben and then, sorry, my phone died, I called Tom.	=
+f058	third	keep	mixed	He's not my uncle, he's my father.	=
+f059	third	keep	mixed	They sell apples. No pears, though.	=
+f060	third	keep	mixed	If you're sorry, say so.	=
+f061	third	keep	mixed	We had no rain on Monday, no rain on Tuesday, and then a storm on Friday.	=
+f062	third	keep	mixed	I have the red one. Actually, I have the blue one too.	=
+f063	third	keep	mixed	Tell her I said sorry on Monday.	=
+f064	third	keep	mixed	The first test passed. No, the second one did not run.	=
+f065	third	keep	mixed	Yes to the soup, no to the fish.	=
+f066	third	keep	mixed	The price went from ten to twelve, sorry about that.	=
+f067	third	keep	mixed	Say no to Anna and yes to Paula.	=
+f068	third	keep	mixed	We could meet at four, or at five if you'd rather.	=
+f069	third	keep	mixed	Two of them came, no, wait, let me count again.	=
+f070	third	keep	mixed	Nobody came on Saturday. Sorry, everyone.	=
+f071	third	keep	mixed	It was Monday, no doubt.	=
+f072	third	keep	mixed	Is there a train at nine? No? At ten?	=
+f073	third	keep	mixed	Make that call before six.	=
+f074	third	keep	mixed	We hired Lena, actually, Lena and Mark.	=
+f075	third	keep	mixed	The answer is no, Friday is a holiday.	=
+f076	third	keep	mixed	Hold on, the bus at eight is full.	=
+f077	third	fix	mixed	Send the draft to the printer tonight, no, to the editor.	Send the draft to the editor tonight.
+f078	third	fix	mixed	The gate code is 4417, no wait, 4471.	The gate code is 4471.
+f079	third	fix	mixed	Let me have the small cup, sorry, the large cup.	Let me have the large cup.
+f080	third	fix	mixed	We walked for two hours, no, three hours, along the river.	We walked for three hours, along the river.
+f081	third	fix	mixed	Rosa will bring the cake. No, wait, Rosa will bring the salad.	Rosa will bring the salad.
+f082	third	fix	mixed	Chapter three, sorry, chapter four is the long one.	Chapter four is the long one.
+f083	third	fix	mixed	Hide the menu on small screens, I mean on large screens.	Hide the menu on large screens.
+f084	third	fix	mixed	Pick up the kids at school at four, no, at five.	Pick up the kids at school at five.
+f085	third	fix	mixed	The museum is closed on Mondays, no, on Tuesdays.	The museum is closed on Tuesdays.
+f086	third	fix	mixed	Cut the board to 40 centimeters, scratch that, 45 centimeters.	Cut the board to 45 centimeters.
+f087	third	fix	mixed	Remove the second paragraph, no, the third one.	Remove the third one.
+f088	third	fix	mixed	Ask Lars about the boat, no, ask Ingrid.	Ask Ingrid about the boat.
+f089	third	fix	mixed	He'll arrive on the 3rd, I mean the 4th.	He'll arrive on the 4th.
+f090	third	fix	mixed	Turn the volume up, no, down.	Turn the volume down.
+f091	third	fix	mixed	I ordered the soup, or no, the stew.	I ordered the stew.
+f092	third	fix	mixed	We could rent a van. Forget that. We could borrow one from Emil.	We could borrow one from Emil.
+f093	third	fix	mixed	The bridge was built in 1920, no, 1930, by an army crew.	The bridge was built in 1930, by an army crew.
+f094	third	fix	mixed	You'll find it in the left drawer, no, in the right drawer.	You'll find it in the right drawer.
+f095	third	fix	mixed	so we need five bags of cement no six bags of cement	So we need six bags of cement
+f096	third	fix	mixed	Mail the form to the office in Lyon, no, the office in Nice.	Mail the form to the office in Nice.
+f097	third	fix	mixed	I think we should start at seven. Hmm, no, at eight.	I think we should start at eight.
+f098	third	fix	mixed	The backup runs every night, sorry, every week.	The backup runs every week.
+f099	third	fix	mixed	Tell Jorge that I'm late, no, tell him that I'm not coming.	Tell Jorge that I'm not coming.
+f100	third	fix	mixed	Lunch is ready. Dinner is at six. Scratch that. Dinner is at seven.	Lunch is ready. Dinner is at seven.
+f101	third	fix	mixed	Use a dark blue, no, a light blue for the links.	Use a light blue for the links.
+f102	third	fix	mixed	It takes thirty minutes, actually forty minutes, by bike.	It takes forty minutes, by bike.
+f103	third	fix	mixed	Meet us at Gate B, sorry, Gate D.	Meet us at Gate D.
+f104	third	fix	mixed	They won three to one, no, three to two.	They won three to two.
+f105	third	keep	mixed	Do you want tea? No? Coffee, then.	=
+f106	third	keep	mixed	There is no lift, no ramp and no handrail.	=
+f107	third	keep	mixed	We tried the front door, no luck, then the back door.	=
+f108	third	keep	mixed	Sorry, the second train was late as well.	=
+f109	third	keep	mixed	Bring a coat, no, seriously, bring a coat.	=
+f110	third	keep	mixed	I told her no, on Friday I work.	=
+f111	third	keep	mixed	You have to wait, the doctor sees one person at a time.	=
+f112	third	keep	mixed	He ate two rolls and, wait for it, nine eggs.	=
+f113	third	keep	mixed	The vote was nine yes, three no, two absent.	=
+f114	third	keep	mixed	On the left you see the church, on the right, no longer open, the mill.	=
+f115	third	keep	mixed	We never mind the noise on Saturday.	=
+f116	third	keep	mixed	I can't on Monday, no way, and Tuesday is full too.	=
+f117	third	keep	mixed	It's not on the desk, no, and it's not on the shelf.	=
+f118	third	keep	mixed	They have rooms at 90 and, sorry to say, at 200 euros.	=
+f119	third	keep	mixed	Correction of the third page takes an hour.	=
+f120	third	keep	mixed	Paul drove, no one else had a license.	=
+f121	third	keep	mixed	Either on Monday or, actually, on Tuesday, both work.	=
+f122	third	keep	mixed	Should I take the bus at two or, no idea, at three?	=
+f123	third	keep	mixed	First we eat, no phones, then we talk.	=
+f124	third	keep	mixed	She actually has two sisters and four brothers.	=
+f125	third	keep	mixed	The cable is red, I mean really red.	=
+f126	third	keep	mixed	I mean the shop on the corner, the one with the lamps.	=
+f127	third	keep	mixed	We could go in May, I'm sorry, June is impossible.	=
+f128	third	keep	mixed	Do not delete that. Delete the one from March.	=
+f129	third	keep	mixed	My brother said, wait, let me think, he said Thursday.	=
+f130	third	keep	mixed	I ran five miles on Monday. Actually, I ran five miles on Tuesday too.	=
+f131	third	keep	mixed	Make that two if Lena joins.	=
+f132	third	keep	mixed	He wants the window open. No, the window stays closed.	=
+f133	third	keep	mixed	From ten to twelve, no calls, from one to three, open door.	=
+f134	third	keep	mixed	The kids are fine. Sorry, the line is bad. The kids are fine.	=
+f135	third	fix	mixed	Can you order twelve folding tables, no, ten folding tables for the fair?	Can you order ten folding tables for the fair?
+f136	third	fix	mixed	The invoice goes to the Hamburg office, sorry, the Bremen office.	The invoice goes to the Bremen office.
+f137	third	fix	mixed	I'd say Wednesday, no wait, Thursday works best for the demo.	I'd say Thursday works best for the demo.
+f138	third	fix	mixed	Remind me to call the bank at two. Actually, make that three.	Remind me to call the bank at three.
+f139	third	fix	mixed	We painted the ceiling white, I mean the walls.	We painted the walls white.
+f140	third	fix	mixed	The new intern is called Tobias, no, Matthias, and he starts in May.	The new intern is called Matthias, and he starts in May.
+f141	third	fix	mixed	Turn off the lights in the attic, sorry, in the basement.	Turn off the lights in the basement.
+f142	third	fix	mixed	Page six, no, page sixteen has the drawing.	Page sixteen has the drawing.
+f143	third	fix	mixed	Take the stairs on the left, no, on the right.	Take the stairs on the right.
+f144	third	fix	mixed	I need a hammer, no, a screwdriver.	I need a screwdriver.
+f145	third	fix	mixed	Let's meet in front of the theater, no wait, behind the theater.	Let's meet behind the theater.
+f146	third	fix	mixed	The ticket costs 45, sorry, 54 euros.	The ticket costs 54 euros.
+f147	third	fix	mixed	Move the box to the garage. Scratch that. Move it to the shed.	Move the box to the shed.
+f148	third	fix	mixed	We've been here for two days, I mean three days.	We've been here for three days.
+f149	third	fix	mixed	My sister works in Dublin, no, in Cork.	My sister works in Cork.
+f150	third	fix	mixed	The sofa is too long, sorry, too wide for the door.	The sofa is too wide for the door.
+f151	third	fix	mixed	They open in March, or rather in April.	They open in April.
+f152	third	fix	mixed	She plays the violin, no wait, the cello, in a small orchestra.	She plays the cello, in a small orchestra.
+f153	third	fix	mixed	Put the plates on the top shelf, sorry, the bottom shelf.	Put the plates on the bottom shelf.
+f154	third	fix	mixed	Invite Clara and Simon, no, Clara and Julian.	Invite Clara and Julian.
+f155	third	fix	mixed	There are fifteen of us, no, sixteen.	There are sixteen of us.
+f156	third	fix	mixed	You should email Vera. No, you should call Vera.	You should call Vera.
+f157	third	fix	mixed	The water is cold, I mean warm.	The water is warm.
+f158	third	fix	mixed	He was here on the 21st, no, on the 22nd.	He was here on the 22nd.
+f159	third	fix	mixed	Rename the variable to count, no, to total.	Rename the variable to total.
+f160	third	keep	mixed	There's no bus on Sunday, no train on Sunday, nothing.	=
+f161	third	keep	mixed	Is Karl coming? No, but Karla is.	=
+f162	third	keep	mixed	The first day was cold, no snow, and the second day was warm.	=
+f163	third	keep	mixed	I'm sorry, the green ones are sold out.	=
+f164	third	keep	mixed	You can take the red one, or actually, take both.	=
+f165	third	keep	mixed	He said he would wait, she left at nine.	=
+f166	third	keep	mixed	The rent is nine hundred, no heating included.	=
+f167	third	keep	mixed	We were in Rome, then in Naples, no, really, in one day.	=
+f168	third	keep	mixed	What do you mean, Tuesday?	=
+f169	third	keep	mixed	I'd like to go, sorry, but the kids are ill.	=
+f170	third	keep	mixed	The house has two floors, no cellar, and one bath.	=
+f171	third	keep	mixed	Wait, is it Monday or Tuesday?	=
+f172	third	keep	mixed	She was born in May, he was born in June, no surprise there.	=
+f173	third	keep	mixed	They rather like the blue one, the red one less.	=
+f174	third	keep	mixed	If he says no, ask Miriam.	=
+f175	third	keep	mixed	The bus was late. No, really late.	=
+f176	third	keep	mixed	Tell them no, we close at six.	=
+f177	third	keep	mixed	The cat is inside, the dog, sorry to say, is gone.	=
+f178	third	keep	mixed	You make that cake with six eggs.	=
+f179	third	keep	mixed	The left one is mine, no question, the right one is yours.	=
+f180	third	keep	mixed	Is it six? No? Seven?	=
+f181	third	keep	mixed	Dinner was good. Sorry, I have to go. Dessert was good too.	=
+f182	third	keep	mixed	He has no car, no bike.	=
+f183	third	keep	mixed	I wanted the small one. Actually I wanted both.	=
+f184	third	fix	tail	Send the report to Hanna by Friday, no, to Felix.	Send the report to Felix by Friday.
+f185	third	fix	tail	Send the report to Hanna by Friday, no, send it to Felix.	Send the report to Felix by Friday.
+f186	third	fix	tail	Meet me at the bakery at three, no, at the station.	Meet me at the station at three.
+f187	third	fix	tail	Put it at the top of the page, no, at the bottom.	Put it at the bottom of the page.
+f188	third	keep	tail	Leave the keys with the porter at the hotel, no, with Marta.	=
+f189	third	keep	tail	Meet me at three, no, meet me at the bakery.	=
+f190	third	fix	often	Water the plants twice a week, no, three times.	Water the plants three times a week.
+f191	third	fix	where	Leave it in front of the gate, no, next to the gate.	Leave it next to the gate.
+f192	third	fix	where	Put it under the bed, no, next to the bed.	Put it next to the bed.
+f193	third	fix	erase	Water the plants, and feed the cat, scratch that. Then lock up.	Water the plants, then lock up.
+f194	third	keep	erase	Buy milk, eggs, scratch that. And call Tom.	=
+f195	third	keep	both	The soup is too hot, I mean, too spicy.	The soup is too hot, too spicy.
+f196	third	fix	word	Paint the door red, no, the window.	Paint the window red.
+f197	third	fix	mixed	Give Petra the blue folder, no, the green folder.	Give Petra the green folder.
+f198	third	fix	mixed	The class starts at eight fifteen, sorry, eight fifty.	The class starts at eight fifty.
+f199	third	fix	mixed	We'll need forty chairs, I mean fifty chairs, by Saturday.	We'll need fifty chairs, by Saturday.
+f200	third	fix	mixed	Let's fly to Porto, no wait, to Madrid.	Let's fly to Madrid.
+f201	third	fix	mixed	Sort the list by name, sorry, by date.	Sort the list by date.
+f202	third	fix	mixed	The keys are in my coat, no, in my bag.	The keys are in my bag.
+f203	third	fix	mixed	Send the photos to Greta on Monday, no, to Ralf.	Send the photos to Ralf on Monday.
+f204	third	fix	mixed	I'll take the seven o'clock train, no, the eight o'clock train.	I'll take the eight o'clock train.
+f205	third	fix	mixed	Our street is closed until June, or rather until July.	Our street is closed until July.
+f206	third	fix	mixed	He owes me twenty bucks, no, thirty bucks.	He owes me thirty bucks.
+f207	third	fix	mixed	Add the logo to every page. Scratch that. Add it to the first page only.	Add the logo to the first page only.
+f208	third	fix	mixed	The baby sleeps in the big room, no, the small room.	The baby sleeps in the small room.
+f209	third	fix	mixed	Tell Irina to bring the speakers, no wait, tell Boris to bring the speakers.	Tell Boris to bring the speakers.
+f210	third	fix	mixed	Their number ends in 88, no, 89.	Their number ends in 89.
+f211	third	fix	mixed	The wall is wet, I mean dry.	The wall is dry.
+f212	third	fix	mixed	The store is behind the church, no, behind the school.	The store is behind the school.
+f213	third	fix	mixed	I read two chapters yesterday, sorry, three chapters.	I read three chapters yesterday.
+f214	third	fix	mixed	Start the timer at 30 seconds, actually 45 seconds.	Start the timer at 45 seconds.
+f215	third	fix	mixed	Ask for Mr. Brandt, no, Mrs. Brandt.	Ask for Mrs. Brandt.
+f216	third	fix	mixed	Bake it for an hour, no, for two hours.	Bake it for two hours.
+f217	third	keep	mixed	The guests left at ten, no complaints at all.	=
+f218	third	keep	mixed	Sorry, at nine I have a call.	=
+f219	third	keep	mixed	We could paint it blue, no idea if she likes it.	=
+f220	third	keep	mixed	He brought no wine, she brought two bottles.	=
+f221	third	keep	mixed	You're wrong, sorry, the match is on Friday.	=
+f222	third	keep	mixed	Wait for Nils, then lock the door.	=
+f223	third	keep	mixed	I said on Monday, not on Tuesday.	=
+f224	third	keep	mixed	There is one key for the gate, no spare, and two for the shed.	=
+f225	third	keep	mixed	No, thanks, the small one is enough.	=
+f226	third	keep	mixed	The first room is empty, wait, there's a cat in the second room.	=
+f227	third	keep	mixed	They asked for ten, we said no, eight is the limit.	=
+f228	third	keep	mixed	Do you mean the north gate or the south gate?	=
+f229	third	keep	mixed	You could call Omar, or rather not, he's asleep.	=
+f230	third	keep	mixed	I work on Monday, on Tuesday and, sorry, on Friday too.	=
+f231	third	keep	mixed	It rained in the morning, no wind, and it was dry in the evening.	=
+f232	third	keep	mixed	Never mind the price, two of them will do.	=
+f233	third	keep	mixed	She likes tea, he likes coffee, no sugar.	=
+f234	third	keep	mixed	Scratch the old paint off, then sand it.	=
+f235	third	keep	mixed	The answer to the first question is no, to the second question yes.	=
+j001	join	fix	time	The bill is four hundred and ten, sorry, four hundred and twenty euros.	The bill is four hundred and twenty euros.
+j002	join	fix	number	Version two point one, no, two point two is out.	Version two point two is out.
+j003	join	fix	number	Chapter three, sorry, four is the long one.	Chapter four is the long one.
+j004	join	fix	number	He has six hundred and fifty, no, six hundred and fifteen stamps.	He has six hundred and fifteen stamps.
+j005	join	fix	clause	The train leaves at seven, no, it leaves at eight.	The train leaves at eight.
+j006	join	fix	clause	The market opens at ten on Sunday, no, it opens at nine.	The market opens at nine on Sunday.
+j007	join	fix	clause	My brother works in Leeds, no, he works in York.	My brother works in York.
+j008	join	fix	name	Hi Jonas, I mean, hi Jonah, the keys are at the desk.	Hi Jonah, the keys are at the desk.
+j009	join	fix	file	The logo is in the file cover dot txt, no, title dot txt.	The logo is in the file title dot txt.
+j010	join	fix	file	The bug is in auth slash login dot tsx, I mean, auth slash logout dot tsx.	The bug is in auth slash logout dot tsx.
+j011	join	fix	file	Open server slash routes dot ts, no, index dot ts and read it.	Open server slash index dot ts and read it.
+j012	join	fix	file	Look at login.tsx, no, logout.tsx for the button.	Look at logout.tsx for the button.
+j013	join	fix	file	Run it with dash dash verbose, no, dash dash debug.	Run it with dash dash debug.
+j014	join	keep	file	Add dash dash no dash cache to the build.	=
+j015	join	keep	file	Apply it with dash dash wait and look again.	=
+j016	join	fix	file	I marked it with a red dot on the map, no, a blue dot.	I marked it with a blue dot on the map.
+j017	join	keep	file	If the option is supplied wait waits for one of them.	=
+j018	join	keep	clause	The cat ran off, no, it came back.	=
+j019	join	keep	clause	It is not that the lamp is broken, no, it is only switched off.	=
+j020	join	keep	number	I counted five and six, no more.	=
+j021	join	fix	restart	Dana will, Dana will bring the ladder.	Dana will bring the ladder.
+j022	join	keep	restart	If Dana can, Dana can bring the ladder.	=
+v001	review	fix	limit	Use the cache on the server, no, only on the client.	Use the cache only on the client.
+v002	review	fix	limit	I'm in the office on Monday, no, only on Tuesday.	I'm in the office only on Tuesday.
+v003	review	fix	limit	Could you come on Tuesday, or no, better on Wednesday?	Could you come on Wednesday?
+v004	review	fix	limit	Could you call me on Monday, or no, rather on Tuesday?	Could you call me on Tuesday?
+v005	review	fix	limit	Send it to Anna, or no, rather to Peter.	Send it to Peter.
+v006	review	fix	limit	Come at three, no, better at four.	Come at four.
+v007	review	keep	limit	Never on Monday, no, only on Friday.	=
+v008	review	keep	adverb	Go to the shop, no, back to the house.	=
+v009	review	keep	adverb	Send it to the office, no, straight to the warehouse.	=
+v010	review	keep	adverb	I'm at the office, no, already on the train.	=
+v011	review	keep	adverb	Put the box in the garage, no, upstairs.	=
+v012	review	keep	adverb	Meet me in the hall, no, later in the garden.	=
+v013	review	keep	adverb	Leave it at the desk, no, right by the door.	=
+v014	review	keep	verb	Go to the shop, no, look in the cellar.	=
+v015	review	keep	verb	Take the bus, no, stay at home.	=
+v016	review	keep	verb	Please reply to me, not to Tom, no wait, reply to both of us.	=
+v017	review	keep	verb	Bring a blanket, no, wait by the car.	=
+v018	review	keep	order	The first test is broken. Delete that. The second one is fine.	=
+v019	review	keep	order	There's an old helper in utils. Delete that. There's a new one in lib.	=
+v020	review	keep	order	I see a console log in the handler. Delete that. I also want better error messages.	=
+v021	review	keep	order	You may get an automatic reminder. Ignore that. You have already paid.	=
+v022	review	keep	order	There is a typo in the title. Delete that. There is a space before the dot.	=
+v023	review	keep	order	I see a warning in the log. Ignore that. I see another one in the console.	=
+v024	review	fix	order	Order six chairs. Delete that. Order eight chairs.	Order eight chairs.
+v025	review	fix	order	We meet at the station. Ignore that. We meet at the hotel.	We meet at the hotel.
+v026	review	fix	number	We sold 12 on Friday, 15, no, 16 on Saturday.	We sold 12 on Friday, 16 on Saturday.
+v027	review	fix	number	We paid 300 euros in March, 400, no, 500 euros in April.	We paid 300 euros in March, 500 euros in April.
+v028	review	fix	number	Set width to 100 on mobile, 200, no, 300 on desktop.	Set width to 100 on mobile, 300 on desktop.
+v029	review	fix	number	The timeout is 5 seconds in dev, 10, no, 15 seconds in prod.	The timeout is 5 seconds in dev, 15 seconds in prod.
+v030	review	fix	number	Bring three chairs from home and four, no, five chairs from the office.	Bring three chairs from home and five chairs from the office.
+v031	review	fix	number	It costs about a hundred, no, two hundred euros.	It costs about two hundred euros.
+v032	review	fix	number	A quarter past six, no, half past six.	Half past six.
+v033	review	fix	number	It took a thousand, no, two thousand tries.	It took two thousand tries.
+v034	review	fix	number	Two of them are broken, no, three of them, I counted twice.	Three of them are broken, I counted twice.
+v035	review	fix	number	Three of the lamps work, no, four of the lamps.	Four of the lamps work.
+v036	review	keep	wait	We should probably wait, no rush.	=
+v037	review	keep	wait	This can definitely wait, no pressure at all.	=
+v038	review	keep	wait	It can probably wait, actually no hurry at all.	=
+v039	review	keep	wait	We should definitely wait no hurry.	=
+v040	review	keep	wait	Let's just wait, no need to push it.	=
+v041	review	keep	wait	Take the week, no stress.	=
+v042	review	keep	flat	My nephew sorry gotta run	=
+v043	review	keep	flat	That restaurant is phenomenal i mean honestly	That restaurant is phenomenal I mean honestly
+v044	review	keep	flat	He forgot the umbrella oh wait nevermind	=
+v045	review	keep	flat	Fix the dropdown i mean properly	Fix the dropdown I mean properly
+v046	review	keep	flat	The scrollbar disappears i mean sometimes	The scrollbar disappears I mean sometimes
+v047	review	keep	flat	I'm in berlin sorry typo	=
+v048	review	fix	flat	we fly to tallinn sorry vilnius on friday	We fly to vilnius on friday
+v049	review	fix	shape	Move the search above the list, no, the filter above the list.	Move the filter above the list.
+v050	review	fix	shape	Copy the name from the form, no, the email from the profile.	Copy the email from the profile.
+v051	review	keep	shape	Show the total under the table, no, the average.	=
+v052	review	fix	shape	Move the red box to the shelf, no, the blue box.	Move the blue box to the shelf.
+v053	review	fix	shape	Half a cup, no, a full cup of rice.	A full cup of rice.
+v054	review	fix	shape	Give me half the cake, no, the whole cake.	Give me the whole cake.
+v055	review	fix	lead	First update the tests, no, first the docs, then the tests.	First update the docs, then the tests.
+v056	review	fix	lead	Next refactor the parser, no, next the lexer.	Next refactor the lexer.
+v057	review	fix	lead	Tomorrow clean the kitchen, no, tomorrow the bathroom.	Tomorrow clean the bathroom.
+v058	review	fix	lead	First fix the header, then the footer, no, first the footer, then the header.	First fix the footer, then the header.
+v059	review	fix	lead	Maybe call the office, no, maybe the shop.	Maybe call the shop.
+v060	review	fix	lead	First paint the fence, no, first clean the fence.	First clean the fence.
+v061	review	fix	subject	My left ear hurts, no, my right ear.	My right ear hurts.
+v062	review	fix	subject	The login page crashes, no, the signup page, when I press enter.	The signup page crashes, when I press enter.
+v063	review	fix	subject	The first test fails, no the second test, with a timeout.	The second test fails, with a timeout.
+v064	review	fix	subject	My brother arrives, no my sister, on Friday.	My sister arrives, on Friday.
+v065	review	fix	subject	The server crashed, no, the database.	The database crashed.
+v066	review	fix	subject	I think my left knee hurts, no, my right knee.	I think my right knee hurts.
+v067	review	keep	subject	The baby slept, no, the dog.	=
+v068	review	fix	amount	We need two of the big ones and four small ones, no, three of the big ones.	We need three of the big ones and four small ones.
+v069	review	fix	time	The shop opens at nine in the morning and closes at six, no, seven in the evening.	The shop opens at nine in the morning and closes at seven in the evening.
+v070	review	fix	time	The bakery opens at five in the morning and the bank at eight, no, nine in the morning.	The bakery opens at five in the morning and the bank at nine in the morning.
+v071	review	fix	amount	Three of the lamps and five of the chairs, no, four of the lamps.	Four of the lamps and five of the chairs.

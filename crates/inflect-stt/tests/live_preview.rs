@@ -163,6 +163,90 @@ fn previews_follow_continuous_speech_and_leave_the_transcript_unchanged() {
     );
 }
 
+/// The air of a quiet room: more low sound than high, and it swells a little.
+fn room(seconds: usize, rms: f32) -> Vec<f32> {
+    let mut state = 0x2545_F491_4F6C_DD1D_u64;
+    // How much of itself each part keeps from one sample to the next: 25, 200 and 1,600 Hz.
+    let mut parts = [(0.990, 0.0f32), (0.925, 0.0), (0.53, 0.0)];
+    let sound: Vec<f32> = (0..seconds * SAMPLE_RATE as usize)
+        .map(|i| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let even = (state >> 40) as f32 / (1u64 << 24) as f32 - 0.5;
+            for (keep, part) in &mut parts {
+                *part = *part * *keep + even * (1.0 - *keep * *keep).sqrt();
+            }
+            let turn = std::f32::consts::TAU * i as f32 / SAMPLE_RATE as f32;
+            let swell = 1.0 + 0.4 * (0.9 * turn).sin();
+            swell * parts.iter().map(|(_, part)| part).sum::<f32>()
+        })
+        .collect();
+    let own = (sound.iter().map(|s| s * s).sum::<f32>() / sound.len() as f32).sqrt();
+    sound.iter().map(|s| s * rms / own).collect()
+}
+
+const LIVE: SttOptions = SttOptions {
+    language: None,
+    hints: Vec::new(),
+    word_timings: false,
+    live_preview: true,
+    without_slips: false,
+};
+
+/// Raised to the loudness of a voice, the sound of a room makes the recognizer write "Yeah" and
+/// "Thank you".
+#[test]
+fn a_room_in_which_nobody_speaks_shows_no_word() {
+    let Some(model) = model_path(MODEL_FILE) else {
+        eprintln!("skipped: needs {MODEL_FILE}");
+        return;
+    };
+    let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    let mut engine = NativeSttEngine::new();
+    engine.load(&model).unwrap();
+    for rms in [0.000_2, 0.000_6, 0.002] {
+        let heard = dictate(&mut engine, &room(12, rms), &LIVE);
+        assert_eq!(heard.shown, [], "in a room at {rms}");
+    }
+}
+
+/// The room after the last word is no word either, and a full stop shows only once words follow:
+/// the recognizer puts one before every silence.
+#[test]
+fn nothing_shows_after_the_last_word_and_no_end_mark_comes_and_goes() {
+    let (Some(model), Some(speech)) = (
+        model_path(MODEL_FILE),
+        with_pauses(&["normal-pace.wav", "fast-260.wav"], 700),
+    ) else {
+        eprintln!("skipped: needs {MODEL_FILE} and the fixtures (make fixtures)");
+        return;
+    };
+    let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    let mut engine = NativeSttEngine::new();
+    engine.load(&model).unwrap();
+    let ends = Duration::from_secs_f64(speech.len() as f64 / f64::from(SAMPLE_RATE));
+    let mut audio = room(speech.len() / SAMPLE_RATE as usize + 7, 0.001_5);
+    for (room, said) in audio.iter_mut().zip(&speech) {
+        *room += said;
+    }
+    let in_a_room = dictate(&mut engine, &audio, &LIVE);
+    let alone = dictate(&mut engine, &speech, &LIVE);
+    assert_eq!(words(&in_a_room.text), words(&alone.text));
+    let (_, last) = in_a_room.shown.last().expect("words in the bar");
+    assert_eq!(words(last), words(&in_a_room.text));
+    for (at, text) in &in_a_room.shown {
+        assert!(
+            text.ends_with(char::is_alphanumeric),
+            "an end mark at {at:?} with nothing after it: {text:?}"
+        );
+        assert!(
+            *at < ends + Duration::from_secs(1),
+            "the bar changed at {at:?}, after the last word at {ends:?}: {text:?}"
+        );
+    }
+}
+
 /// Sentences spoken one after another with no pause between them: each fixture with the
 /// silence around its speech cut off.
 fn without_pauses(names: &[&str]) -> Option<Vec<f32>> {

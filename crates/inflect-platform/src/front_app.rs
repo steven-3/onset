@@ -35,6 +35,10 @@ impl FrontApp for PlatformFrontApp {
         }
     }
 
+    fn account_name(&self) -> Option<String> {
+        crate::account::full_name()
+    }
+
     #[cfg(target_os = "macos")]
     fn secret_field(&self) -> Result<Option<SecretField>> {
         Ok(crate::macos::front_app::secret_field())
@@ -57,6 +61,28 @@ impl FrontApp for PlatformFrontApp {
     #[cfg(target_os = "macos")]
     fn web_page(&self, app: &AppContext) -> Option<WebPage> {
         crate::macos::page::read_later(app)
+    }
+
+    // Linux keeps the default: no names.
+    #[cfg(target_os = "macos")]
+    fn app_names(&self) -> Vec<String> {
+        crate::macos::front_app::app_names()
+    }
+
+    #[cfg(target_os = "windows")]
+    fn app_names(&self) -> Vec<String> {
+        crate::windows::front_app_names()
+    }
+
+    // Windows keeps the default for now: it reads no windows yet.
+    #[cfg(target_os = "macos")]
+    fn screen_text(&self, budget: std::time::Duration) -> Option<inflect_core::ScreenText> {
+        crate::macos::screen_text::read(budget)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn stop_reading_windows(&self) {
+        crate::macos::browser_tree::give_all_back();
     }
 
     // Windows keeps the default for now: it notices no corrections yet.

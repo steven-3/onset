@@ -1,9 +1,9 @@
 use inflect_core::{
     Activation, AppContext, AppStyles, AppliedStyle, AudioDevice, AudioLevel, BuildChannel,
     BuildInfo, DownloadPhase, DownloadProgress, EngineStatus, HistoryEntry, HistoryId,
-    HistoryPolicy, HistoryStatus, HotkeyBinding, InflectError, InstalledModel, LearnedWord, Mode,
-    ModeId, ModeKind, ModePick, ModelBenchmarks, ModelCapabilities, ModelId, ModelKind,
-    ModelSource, ModelSpec, Modifier, NotPastedReason, PasteBehavior, PermissionKind,
+    HistoryPolicy, HistoryStatus, HotkeyBinding, InflectError, InstalledModel, LanguageMenu,
+    LearnedWord, Mode, ModeId, ModeKind, ModePick, ModelBenchmarks, ModelCapabilities, ModelId,
+    ModelKind, ModelSource, ModelSpec, Modifier, NotPastedReason, PasteBehavior, PermissionKind,
     PermissionState, PolishBackend, ProviderConfig, ProviderId, ProviderKind, ProviderPreset,
     ProviderProtocol, RecordingTrigger, SecretRef, SettingChoice, SettingDescriptor, SettingGroup,
     SettingKind, SettingListSource, SettingPlatform, SettingValue, Settings, Style, StyleChoice,
@@ -1053,6 +1053,7 @@ pub struct FfiSettings {
     pub activation: FfiActivation,
     pub mic_device: Option<String>,
     pub speech_model: Option<String>,
+    pub spoken_language: Option<String>,
     pub mode: String,
     pub mode_for_other_apps: Option<String>,
     pub modes: Vec<FfiMode>,
@@ -1065,6 +1066,7 @@ pub struct FfiSettings {
     pub launch_at_login: bool,
     pub learn_from_edits: bool,
     pub smart_formatting: bool,
+    pub read_screen: bool,
     pub app_styles: FfiAppStyles,
     pub live_words: bool,
     pub updates: FfiUpdateSettings,
@@ -1077,6 +1079,7 @@ impl From<Settings> for FfiSettings {
             activation: value.activation.into(),
             mic_device: value.mic_device,
             speech_model: value.speech_model.map(|m| m.0),
+            spoken_language: value.spoken_language,
             mode: value.mode.0,
             mode_for_other_apps: value.mode_for_other_apps.map(|id| id.0),
             modes: value.modes.into_iter().map(Into::into).collect(),
@@ -1089,6 +1092,7 @@ impl From<Settings> for FfiSettings {
             launch_at_login: value.launch_at_login,
             learn_from_edits: value.learn_from_edits,
             smart_formatting: value.smart_formatting,
+            read_screen: value.read_screen,
             app_styles: value.app_styles.into(),
             live_words: value.live_words,
             updates: value.updates.into(),
@@ -1103,6 +1107,7 @@ impl From<FfiSettings> for Settings {
             activation: value.activation.into(),
             mic_device: value.mic_device,
             speech_model: value.speech_model.map(ModelId::new),
+            spoken_language: value.spoken_language,
             mode: ModeId::new(value.mode),
             mode_for_other_apps: value.mode_for_other_apps.map(ModeId::new),
             modes: value.modes.into_iter().map(Into::into).collect(),
@@ -1115,6 +1120,7 @@ impl From<FfiSettings> for Settings {
             launch_at_login: value.launch_at_login,
             learn_from_edits: value.learn_from_edits,
             smart_formatting: value.smart_formatting,
+            read_screen: value.read_screen,
             app_styles: value.app_styles.into(),
             live_words: value.live_words,
             updates: value.updates.into(),
@@ -1894,6 +1900,7 @@ impl From<SettingGroup> for FfiSettingGroup {
 pub enum FfiSettingListSource {
     Microphones,
     SpeechModels,
+    Languages,
     Modes,
 }
 
@@ -1902,6 +1909,7 @@ impl From<SettingListSource> for FfiSettingListSource {
         match value {
             SettingListSource::Microphones => Self::Microphones,
             SettingListSource::SpeechModels => Self::SpeechModels,
+            SettingListSource::Languages => Self::Languages,
             SettingListSource::Modes => Self::Modes,
         }
     }
@@ -1918,6 +1926,28 @@ impl From<&SettingChoice> for FfiSettingChoice {
         Self {
             id: value.id.to_owned(),
             label: value.label.to_owned(),
+        }
+    }
+}
+
+/// What the menu "Language" shows for one speech model.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiLanguageMenu {
+    pub choices: Vec<FfiSettingChoice>,
+    pub current: String,
+    pub note: Option<String>,
+}
+
+impl From<LanguageMenu> for FfiLanguageMenu {
+    fn from(value: LanguageMenu) -> Self {
+        let choice = |(id, label): (&str, &str)| FfiSettingChoice {
+            id: id.to_owned(),
+            label: label.to_owned(),
+        };
+        Self {
+            choices: value.choices.into_iter().map(choice).collect(),
+            current: value.current,
+            note: value.note,
         }
     }
 }

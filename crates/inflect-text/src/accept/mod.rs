@@ -1,18 +1,25 @@
 use crate::common_words::is_common_english_word;
-use crate::fillers::{drops_a_foreign_not, drops_a_hesitation_word, drops_a_named_word};
-use crate::smart::Formatting;
+use crate::fillers::{
+    drops_a_foreign_not, drops_a_hesitation_word, drops_a_named_word, remove_fillers,
+    without_what_was_taken_back,
+};
+use crate::smart::{Formatting, is_code};
 use inflect_core::ModeKind;
 
 mod cuts;
+mod mail;
 mod own_words;
 mod prompt;
 mod tidy;
 
 use cuts::leaves_out_a_sentence;
 pub use cuts::{ModelRewrite, cuts_from_model, is_messy, model_may_cut, rewrite_from_model};
-pub(crate) use prompt::{asks_for_an_action, lower_words, without_opener, word_spans};
+pub(crate) use prompt::{
+    asks_for_an_action, lower_words, so_says_what_for, without_opener, word_spans, word_stem,
+};
 use prompt::{check_prompt_output, dropped_qualifier, lost_a_question};
-pub(crate) use tidy::{capitalized, cut_spoken_fluff, split_sentences};
+pub use tidy::capitalized;
+pub(crate) use tidy::{cut_spoken_fluff, split_sentences};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RejectReason {
@@ -34,7 +41,7 @@ pub enum RejectReason {
     AddedMarkup,
     /// A Prompt edit stated a claim the speaker hedged ("I think", "maybe") as fact.
     ChangedCertainty,
-    /// A Prompt edit gave the speaker's words to another person ("I" for "you").
+    /// A Prompt or Professional edit gave the speaker's words to another person ("I" for "you").
     ChangedActor,
     /// A Prompt edit moved a word, traded it for another, or split or joined sentences so that a
     /// part holds for something else.
@@ -105,7 +112,13 @@ pub fn check_model_output(
     mode: &ModeKind,
     formatting: Formatting,
 ) -> AcceptanceDecision {
-    let raw_trim = raw.trim();
+    // What the speaker took back and announced may be missing from the edit, and nothing else.
+    let meant = if formatting == Formatting::Foreign || matches!(mode, ModeKind::Raw) {
+        std::borrow::Cow::Borrowed(raw)
+    } else {
+        without_what_was_taken_back(raw)
+    };
+    let raw_trim = meant.trim();
     let cand = candidate.trim();
 
     if raw_trim.is_empty() || cand.is_empty() {
@@ -172,15 +185,117 @@ pub fn check_model_output(
             return AcceptanceDecision::Reject(RejectReason::AnsweredInput);
         }
         if dropped_qualifier(raw_trim, cand)
+            || dropped_logic(raw_trim, cand)
             || drops_a_named_word(raw_trim, cand)
             || leaves_out_a_sentence(raw_trim, cand)
+            || mail::loses_a_word(raw_trim, cand)
         {
             return AcceptanceDecision::Reject(RejectReason::DroppedContent);
         }
+        if mail::changes_who(raw_trim, cand) {
+            return AcceptanceDecision::Reject(RejectReason::ChangedActor);
+        }
+        let Some(quoted) = mail::with_quotes_of(raw_trim, cand) else {
+            return AcceptanceDecision::Reject(RejectReason::ChangedLiteral);
+        };
+        return AcceptanceDecision::Accept(mail::with_contractions_of(raw_trim, &quoted));
     }
 
     AcceptanceDecision::Accept(cand.to_owned())
 }
+
+/// Words that say how two parts of a text hang together, with the ones that say the same.
+const LOGIC: &[&[&str]] = &[
+    &[
+        "but", "however", "yet", "though", "although", "while", "still",
+    ],
+    &["because", "since", "as", "due"],
+    &["unless", "except", "without"],
+    &["if", "whether", "when", "should", "once"],
+    &["or", "nor", "either"],
+    &["although", "though", "but", "however", "while", "despite"],
+];
+
+/// An edit has fewer words of one kind of `LOGIC` than what was said without its repeats, so a
+/// reason became a claim or a condition an order.
+fn dropped_logic(said: &str, wrote: &str) -> bool {
+    let kept = remove_fillers(said).unwrap_or_else(|_| said.to_owned());
+    if dropped_conclusion(&kept, wrote) {
+        return true;
+    }
+    let (said, wrote) = (expanded_words(&kept), expanded_words(wrote));
+    LOGIC.iter().any(|kind| {
+        let heads = |word: &&String| word.as_str() == kind[0];
+        let same = |word: &&String| kind.contains(&word.as_str());
+        let said_so = said.iter().filter(heads).count();
+        said_so > 0 && wrote.iter().filter(same).count() < said_so
+    })
+}
+
+/// "It is full. So put it down" became two facts, or "so it doesn't tip over" a claim. A "so" that
+/// opens the dictation has nothing to conclude from, and one before a request only leads in.
+fn dropped_conclusion(said: &str, wrote: &str) -> bool {
+    let concludes = split_sentences(said)
+        .iter()
+        .enumerate()
+        .map(|(at, sentence)| {
+            let words = lower_words(sentence.text);
+            (0..words.len())
+                .filter(|&so| words[so] == "so")
+                .filter(|&so| {
+                    let rest = &words[so + 1..];
+                    let next = rest.first().map_or("", String::as_str);
+                    so_says_what_for(rest)
+                        || (at > 0 && so == 0 && !ONLY_LEADS_TO.contains(&next) && !next.is_empty())
+                })
+                .count()
+        })
+        .sum::<usize>();
+    concludes > 0
+        && lower_words(wrote)
+            .iter()
+            .filter(|word| {
+                matches!(
+                    word.as_str(),
+                    "so" | "therefore" | "thus" | "hence" | "accordingly" | "consequently"
+                )
+            })
+            .count()
+            < concludes
+}
+
+/// What a "so" that says nothing stands before: a request, another word like it, or its own
+/// phrase ("so far").
+const ONLY_LEADS_TO: &[&str] = &[
+    "yeah",
+    "okay",
+    "ok",
+    "basically",
+    "anyway",
+    "like",
+    "um",
+    "uh",
+    "far",
+    "can",
+    "could",
+    "would",
+    "will",
+    "please",
+    "what",
+    "how",
+    "why",
+    "where",
+    "when",
+    "who",
+    "is",
+    "are",
+    "do",
+    "does",
+    "did",
+    "much",
+    "many",
+    "good",
+];
 
 pub fn accept_model_output(
     raw: &str,
@@ -746,6 +861,14 @@ fn extract_delimited(text: &str, delim: char) -> Vec<String> {
 fn extract_code_like_tokens(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for raw_tok in text.split_whitespace() {
+        // ".env" and "--force" start with a mark that belongs to them.
+        let whole = raw_tok.trim_start_matches(['(', '"', '\u{201c}', '`']);
+        let whole =
+            whole.trim_end_matches(['.', ',', '!', '?', ';', ':', ')', '"', '\u{201d}', '`']);
+        if is_code(whole) {
+            out.push(whole.to_owned());
+            continue;
+        }
         let tok = raw_tok.trim_matches([
             '.', ',', '!', '?', ';', ':', '(', ')', '[', ']', '{', '}', '"', '“', '”', '\'', '’',
             '`',

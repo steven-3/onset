@@ -73,6 +73,15 @@ impl PromptDraft {
         }
     }
 
+    /// A text that is finished as it is, such as a command for a terminal.
+    pub fn as_typed(text: String) -> Self {
+        Self {
+            lines: Vec::new(),
+            words: text,
+            foreign: false,
+        }
+    }
+
     /// Whether the text is in a language the check of a model's lines cannot read.
     pub fn is_foreign(&self) -> bool {
         self.foreign

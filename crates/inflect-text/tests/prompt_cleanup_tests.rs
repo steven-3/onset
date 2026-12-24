@@ -1,10 +1,10 @@
 //! The words of a Prompt dictation before they are laid out (`prompt_format_tests.rs`), and what a
 //! rewrite of plain sentences may change of them, as in a language whose lines are not checked.
 
-use inflect_core::{Mode, ModeKind};
+use inflect_core::{CodePlace, Mode, ModeKind};
 use inflect_text::{
     AcceptanceDecision, Formatting, ModelRewrite, RejectReason, VocabMatcher, check_model_output,
-    cuts_from_model, polish_with_rules, prepare_for_model, prompt_draft_with_hits,
+    cuts_from_model, polish_with_rules, prepare_for_model, prompt_draft_for_place, remove_fillers,
     rewrite_from_model,
 };
 
@@ -18,7 +18,9 @@ fn prompt(text: &str) -> String {
 
 fn words(text: &str, formatting: Formatting) -> String {
     let matcher = VocabMatcher::compile(&[]);
-    let (draft, _) = prompt_draft_with_hits(text, &Mode::prompt(), &matcher, formatting).unwrap();
+    let (draft, _) =
+        prompt_draft_for_place(text, &Mode::prompt(), &matcher, formatting, CodePlace::Code)
+            .unwrap();
     draft.words().to_owned()
 }
 
@@ -166,7 +168,7 @@ fn nothing_is_left_of_a_tag_but_the_words_that_led_to_it() {
         ("The yard is big. And yeah.", "The yard is big. And yeah."),
         (
             "And yeah, the yard is big, you know what I mean?",
-            "And yeah, the yard is big.",
+            "And the yard is big.",
         ),
     ]);
 }
@@ -193,9 +195,16 @@ fn only_the_prompt_style_cuts_openers() {
 }
 
 #[test]
-fn a_dictation_that_corrects_itself_keeps_the_rules_text() {
+fn a_correction_is_applied_and_the_rest_is_cut_as_usual() {
     let said = "Okay so use port 80, no wait, 81. Honestly, the log is empty.";
-    assert_eq!(prompt(said), rules(said, &Mode::clean()));
+    assert_eq!(prompt(said), "Use port 81. The log is empty.");
+}
+
+/// What the rules could not place is left to the speaker, word for word.
+#[test]
+fn a_correction_nothing_fits_keeps_the_rules_text() {
+    let said = "Use the proxy, no wait, the cache is what fails. Honestly, the log is empty.";
+    assert_eq!(prompt(said), said);
 }
 
 #[test]
@@ -209,8 +218,10 @@ fn every_prompt_rules_text_passes_the_check_a_rewrite_must_pass() {
             if words(&said, Formatting::Plain) == clean {
                 continue;
             }
-            // The text a model would edit, which holds the lists and digits the rules write.
+            // The text a model would edit, which holds the lists and digits the rules write, less
+            // the restarts and asides the word rules cut in every mode.
             let said = prepare_for_model(&said, &Mode::prompt(), &matcher, Formatting::Smart).text;
+            let said = remove_fillers(&said).unwrap();
             assert!(
                 matches!(
                     check_model_output(&said, &wrote, &ModeKind::Prompt, Formatting::Smart),
@@ -301,19 +312,22 @@ fn a_sentence_the_model_left_out_comes_from_the_rules() {
 }
 
 #[test]
-fn a_correction_and_the_sentence_before_it_stay_as_the_rules_wrote_them() {
+fn a_rewrite_of_a_corrected_dictation_is_used_when_it_keeps_the_right_version() {
+    let said = "Can you open the report? Set the limit to 90. No wait, 19. Could you run the export after that?";
+    let right = "Open the report. Set the limit to 19. Run the export after that.";
+    assert_eq!(with_model(said, right), (right.to_owned(), true, None));
+    // The one that was taken back does not come back.
+    let wrong = "Open the report. Set the limit to 90. Run the export after that.";
+    assert_eq!(with_model(said, wrong).0, right);
+    // One nobody corrected is still not used.
+    let open =
+        "Look at the proxy. No wait, the cache is what fails. Could you run the export after that?";
+    let (text, _, reason) = with_model(open, "Look at the cache. Run the export after that.");
     assert_eq!(
-        with_model(
-            "Can you open the report? Set the limit to 90. No wait, 19. Could you run the export after that?",
-            "Open the report. Set the limit to 19. Run the export after that."
-        ),
-        (
-            "Open the report. Set the limit to 90. No wait, 19. Run the export after that."
-                .to_owned(),
-            true,
-            Some(RejectReason::SelfCorrection)
-        )
+        text,
+        "Look at the proxy. No wait, the cache is what fails. Run the export after that."
     );
+    assert_eq!(reason, Some(RejectReason::SelfCorrection));
 }
 
 #[test]

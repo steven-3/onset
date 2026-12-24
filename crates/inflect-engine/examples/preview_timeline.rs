@@ -20,6 +20,7 @@ use inflect_core::{
 use inflect_engine::{Engine, EngineAdapters};
 use serde_json::json;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -33,12 +34,15 @@ impl TextInjector for NoDelivery {
 
 enum Done {
     Finished(Box<HistoryEntry>),
+    /// The engine is ready again. Without an entry soon after, nobody spoke.
+    Ready,
     Error(InflectError),
 }
 
 struct Recorder {
     started: Instant,
     partials: Mutex<Vec<(f64, String)>>,
+    recorded: AtomicBool,
     done: Mutex<Option<mpsc::Sender<Done>>>,
 }
 
@@ -55,7 +59,17 @@ impl Recorder {
 }
 
 impl EngineObserver for Recorder {
-    fn on_status_changed(&self, _status: EngineStatus) {}
+    fn on_status_changed(&self, status: EngineStatus) {
+        match status {
+            EngineStatus::Recording { .. } => self.recorded.store(true, Ordering::SeqCst),
+            EngineStatus::Ready if self.recorded.load(Ordering::SeqCst) => {
+                if let Some(tx) = self.done.lock().unwrap().as_ref() {
+                    let _ = tx.send(Done::Ready);
+                }
+            }
+            _ => {}
+        }
+    }
     fn on_audio_level(&self, _level: AudioLevel) {}
     fn on_partial_text(&self, text: String) {
         let at = self.ms();
@@ -133,17 +147,25 @@ fn dictate(engine: &Engine, wav: &Path) -> Result<serde_json::Value> {
     let recorder = Arc::new(Recorder {
         started: Instant::now(),
         partials: Mutex::new(Vec::new()),
+        recorded: AtomicBool::new(false),
         done: Mutex::new(Some(tx)),
     });
     engine.set_observer(Some(recorder.clone()));
     engine.begin_dictation(RecordingTrigger::Hold)?;
-    let done = rx
+    let mut done = rx
         .recv_timeout(Duration::from_secs(180))
         .map_err(|_| InflectError::Stt("dictation did not finish".to_owned()))?;
+    if let Done::Ready = done {
+        done = rx.recv_timeout(Duration::from_secs(1)).unwrap_or(done);
+    }
     let finished_ms = recorder.ms();
     engine.set_observer(None);
     let entry = match done {
         Done::Finished(entry) => entry,
+        Done::Ready => {
+            let partials = recorder.partials.lock().unwrap().clone();
+            return Ok(json!({ "wav": wav, "partials": partials, "final_text": "" }));
+        }
         Done::Error(err) => return Err(err),
     };
     let pid_after = engine.helper_pids().stt_worker;

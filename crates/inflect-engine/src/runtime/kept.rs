@@ -18,17 +18,18 @@
 //! dictation off, then gives up the rest the same way.
 
 use super::field::{Moment, SecureField};
+use super::rewrite::{About, written_by_rules};
 use super::{EngineMsg, epoch_ms, next_unique_id};
 use crate::log::{LogEvent, LogSender};
 use inflect_audio::trim_to_speech;
 use inflect_core::{
-    AppContext, AppliedStyle, CancelledDictation, CancelledStage, HistoryEntry, HistoryId,
-    HistoryStatus, InflectError, Made, Mode, ModelId, Rewrite, SessionId, SessionState, SttEngine,
-    SttInterrupt, SttOptions, Timings, Transcript,
+    AppContext, AppliedStyle, CancelledDictation, CancelledStage, CodePlace, HistoryEntry,
+    HistoryId, HistoryStatus, InflectError, Made, Mode, ModelId, Rewrite, SessionId, SessionState,
+    SttEngine, SttInterrupt, SttOptions, Timings, Transcript,
 };
-use inflect_text::{Formatting, VocabMatcher, polish_with_matcher_with_hits};
+use inflect_text::{Formatting, OwnName, VocabMatcher};
 use std::collections::VecDeque;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -69,6 +70,9 @@ pub(super) struct KeptContext {
     pub(super) matcher: Arc<VocabMatcher>,
     /// The smart formatting setting when the dictation ended.
     pub(super) smart_formatting: bool,
+    pub(super) to_mail: bool,
+    pub(super) place: CodePlace,
+    pub(super) own_name: Arc<OnceLock<Option<OwnName>>>,
     pub(super) opts: SttOptions,
     /// The looks at the field the words were meant for, the one at the end included.
     pub(super) field: Arc<SecureField>,
@@ -483,13 +487,20 @@ impl Worker {
                 }
             }
         };
-        let final_text = polish_with_matcher_with_hits(
+        let about = About {
+            to_mail: context.to_mail,
+            place: context.place,
+            own_name: context.own_name.get().and_then(Option::as_ref),
+            nearby: None,
+        };
+        let final_text = written_by_rules(
             &transcript.text,
             &context.mode,
             &context.matcher,
             Formatting::for_language(context.smart_formatting, transcript.language.as_deref()),
+            about,
         )
-        .map_or_else(|_| transcript.text.clone(), |polished| polished.text);
+        .map_or_else(|_| transcript.text.clone(), |(polished, _)| polished.text);
         let infer_ms = Some(transcript.infer_ms);
         let mut context = context;
         context.made.language = transcript.language;
@@ -589,7 +600,7 @@ impl super::EngineActor {
         let text = match stage {
             CancelledStage::Recording => match self.captured_for_transcribe.take() {
                 Some((captured_session, captured))
-                    if captured_session == session && captured.had_speech =>
+                    if captured_session == session && captured.speech.is_some() =>
                 {
                     // The helper serves one stream at a time and the next dictation needs it.
                     drop(captured.stream);
@@ -636,8 +647,11 @@ impl super::EngineActor {
             ended_at_ms: epoch_ms(),
             status: HistoryStatus::Cancelled,
             timings,
-            matcher: self.vocab_matcher.clone(),
+            matcher: self.matcher_for(session),
             smart_formatting: self.settings.smart_formatting,
+            to_mail: self.about(session).to_mail,
+            place: self.about(session).place,
+            own_name: self.own_name.clone(),
             opts: self.build_stt_options(),
             field: self.field_of(session).unwrap_or_default(),
         }

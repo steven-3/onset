@@ -1,5 +1,5 @@
 //! Whether a dictation goes to a field that takes secret text. The words of one reach no
-//! language model, and the menu never shows them. On Auto, the looks at key down, at release and
+//! language model, and the menu never shows them. On Auto and in Professional, the looks at key down, at release and
 //! when another app comes to the front also read which app the words go to, for the style
 //! (`style.rs`). They are the same looks, with the same numbers.
 //!
@@ -336,9 +336,10 @@ impl EngineActor {
         }
     }
 
-    /// The look at key down. On Auto it reads the app once, for the field and for the style, and
-    /// reports with `AppLooked`. It reads the app even when the words go to the clipboard, where
-    /// they are pasted by hand in that app; the field then does not count.
+    /// The look at key down. For a mail or a style (`EngineActor::reads_the_app`) it reads the
+    /// app once, for the field too, and reports with `AppLooked`. It reads the app even when the
+    /// words go to the clipboard, where they are pasted by hand in that app; the field then does
+    /// not count.
     pub(super) fn look_at_app(&mut self, session: SessionId) {
         let looking = self
             .active_meta
@@ -356,7 +357,7 @@ impl EngineActor {
     /// Reads the app the words of `session` go to, for the style, on a thread of its own.
     /// Returns whether a look started.
     pub(super) fn read_app_for_style(&self, session: SessionId, moment: Moment) -> bool {
-        if !self.follows_the_app(session) {
+        if !self.reads_the_app(session) {
             return false;
         }
         let Some(field) = self.field_of(session) else {
@@ -391,8 +392,8 @@ impl EngineActor {
         self.field_of(session).is_some_and(|field| field.seen_now())
     }
 
-    /// Starts the look at release on its own thread. On Auto it reads the app too: the words go
-    /// where the cursor is now.
+    /// Starts the look at release on its own thread. It reads the app too where that counts: the
+    /// words go where the cursor is now.
     pub(super) fn look_at_field_on_release(&self, session: SessionId) {
         if !self.words_go_into_the_field() {
             return;
@@ -405,7 +406,7 @@ impl EngineActor {
         }
         let front_app = self.front_app.clone();
         let tell = self
-            .follows_the_app(session)
+            .reads_the_app(session)
             .then(|| self.tells_the_app_of(session));
         let spawned = thread::Builder::new()
             .name("inflect-field-check".to_owned())

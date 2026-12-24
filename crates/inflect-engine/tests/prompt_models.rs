@@ -8,9 +8,9 @@
 //! `PROMPT_SET` names another file of the same shape, and `PROMPT_ANSWERS` a file that takes the
 //! model's own answers.
 
-use inflect_core::{LlmProvider, LlmRequest, Mode, ProviderId};
+use inflect_core::{CodePlace, LlmProvider, LlmRequest, Mode, ProviderId};
 use inflect_llm::LocalLlamaProvider;
-use inflect_text::{Formatting, VocabMatcher, prompt_draft_with_hits, prompt_instructions};
+use inflect_text::{Formatting, VocabMatcher, prompt_draft_for_place, prompt_instructions};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -58,8 +58,14 @@ fn a_prompt_keeps_most_terms_whatever_the_model_writes() {
         let mut cells = line.split('\t');
         let (id, said) = (cells.next().unwrap(), cells.next().unwrap());
         let keep = cells.next().unwrap_or_default();
-        let (draft, _) =
-            prompt_draft_with_hits(said, &Mode::prompt(), &matcher, Formatting::Smart).unwrap();
+        let (draft, _) = prompt_draft_for_place(
+            said,
+            &Mode::prompt(),
+            &matcher,
+            Formatting::Smart,
+            CodePlace::Code,
+        )
+        .unwrap();
         let mut wrote = HashMap::new();
         let mut after_release = Duration::ZERO;
         let asks = draft.asks(leads, false);

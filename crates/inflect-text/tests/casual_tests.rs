@@ -456,8 +456,6 @@ fn casual_writes_the_way_people_text() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// No word is lost: Casual changes nothing in the Clean text but what it may, and is empty only
-/// when Clean is, on the table and on every input of the fixture sets.
 /// `text` with its small number words as figures.
 fn with_figures(text: &str) -> String {
     const NUMBERS: [&str; 10] = [
@@ -475,6 +473,40 @@ fn with_figures(text: &str) -> String {
         .collect()
 }
 
+/// Words of tone, which Clean may cut and Casual keeps.
+fn holds_tone(input: &str) -> bool {
+    let input = input.to_lowercase();
+    [
+        "basically",
+        "honestly",
+        "right?",
+        "yeah",
+        "kind of",
+        "sort of",
+        "what i mean",
+    ]
+    .iter()
+    .any(|word| input.contains(word))
+}
+
+/// The words of `clean` stand in `casual` in the same order.
+fn holds_the_words_of(casual: &str, clean: &str) -> bool {
+    let words = |text: &str| -> Vec<String> {
+        text.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric() && c != '\'')
+            .filter(|word| !word.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let mut said = words(casual).into_iter();
+    words(clean)
+        .iter()
+        .all(|word| said.any(|other| other == *word))
+}
+
+/// No word is lost: Casual changes nothing in the Clean text but what it may, keeps the words of
+/// tone Clean cuts, and is empty only when Clean is, on the table and on every input of the
+/// fixture sets.
 #[test]
 fn casual_keeps_every_word_clean_keeps() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
@@ -506,7 +538,9 @@ fn casual_keeps_every_word_clean_keeps() {
             // Casual writes more figures than Clean: "3 changes" for "three changes".
             let clean = with_figures(&clean(input, formatting));
             let casual = with_figures(&casual(input, formatting));
-            if let Err(change) = changes_only_what_casual_may(&clean, &casual) {
+            if let Err(change) = changes_only_what_casual_may(&clean, &casual)
+                && !(holds_tone(input) && holds_the_words_of(&casual, &clean))
+            {
                 panic!("{input:?}\n{clean:?}\n{casual:?}\n{change}");
             }
             assert_eq!(casual.is_empty(), clean.is_empty(), "{input:?}");

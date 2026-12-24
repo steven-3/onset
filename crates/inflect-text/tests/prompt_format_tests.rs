@@ -1,14 +1,20 @@
 //! What a dictation in the Prompt mode looks like: one plain line that says what to do, then the
 //! details as a list. The words themselves are in `prompt_cleanup_tests.rs`.
 
-use inflect_core::Mode;
-use inflect_text::{Formatting, PromptRewrite, VocabMatcher, prompt_draft_with_hits};
+use inflect_core::{CodePlace, Mode};
+use inflect_text::{Formatting, PromptRewrite, VocabMatcher, prompt_draft_for_place};
 
 fn draft(said: &str) -> inflect_text::PromptDraft {
     let matcher = VocabMatcher::compile(&[]);
-    prompt_draft_with_hits(said, &Mode::prompt(), &matcher, Formatting::Smart)
-        .unwrap()
-        .0
+    prompt_draft_for_place(
+        said,
+        &Mode::prompt(),
+        &matcher,
+        Formatting::Smart,
+        CodePlace::Code,
+    )
+    .unwrap()
+    .0
 }
 
 /// The prompt with a model that writes `lead` and `lines`, whatever group it is asked about.

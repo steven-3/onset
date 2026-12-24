@@ -3,7 +3,7 @@
 //! ("take off the box lid"), a preposition traded, an "if" or an "or" lost, a clause cut as
 //! padding. What may go is listed; every other word stays.
 
-use super::prompt::word_stem;
+use super::prompt::{so_says_what_for, word_stem};
 use super::{RejectReason, expanded_words, small_number_word};
 use std::collections::HashMap;
 
@@ -62,7 +62,9 @@ pub(super) fn changes_what_was_said(
     let lost = (0..spoken.len()).any(|at| {
         let word = spoken[at].text.as_str();
         let aside = spoken[at].opens || (at > 0 && spoken[at - 1].pauses);
-        let may_go = (MAY_GO.contains(&word) && !opens_a_thought(&spoken, at))
+        let may_go = (MAY_GO.contains(&word)
+            && !opens_a_thought(&spoken, at)
+            && !(word == "so" && draws_a_conclusion(&spoken, at)))
             || (MAY_GO_ASIDE.contains(&word) && aside);
         gone[at]
             && !is_fluff(at)
@@ -106,6 +108,33 @@ fn said_again(spoken: &[String], gone: &[bool], at: usize) -> bool {
     (to..spoken.len().min(to + (to - from) + 2)).any(same)
         || (at.saturating_sub(SAID_NEARBY)..at)
             .any(|k| same(k) && (k + 1..at).filter(|&j| !gone[j]).all(repeats))
+}
+
+/// "It's late, so we stop", "so it doesn't tip over": what follows is the reason's result or the
+/// aim. At the start of a sentence "so" mostly only begins, and "so slow" stresses.
+fn draws_a_conclusion(spoken: &[Word], at: usize) -> bool {
+    let rest: Vec<String> = spoken[at + 1..]
+        .iter()
+        .take_while(|word| !word.opens)
+        .take(3)
+        .map(|word| word.text.clone())
+        .collect();
+    let word = |k: usize| rest.get(k).map_or("", String::as_str);
+    // The words of "doesn't" stand apart here.
+    let denied = word(2) == "not" && matches!(word(1), "do" | "does") && word(0) != "i";
+    if denied || so_says_what_for(&rest) {
+        return true;
+    }
+    // "Um, so the lid is stuck" only begins.
+    let said = at >= 2 && !spoken[at].opens && !spoken[at - 1].opens;
+    let joins = said && spoken[at - 1].pauses;
+    let subject = rest.first().is_some_and(|word| {
+        matches!(
+            word.as_str(),
+            "i" | "we" | "you" | "it" | "they" | "he" | "she" | "the" | "that" | "there" | "this"
+        )
+    });
+    joins && subject
 }
 
 struct Word {

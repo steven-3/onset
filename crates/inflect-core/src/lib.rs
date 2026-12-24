@@ -7,6 +7,7 @@ pub mod failure;
 pub mod fs_ops;
 pub mod history;
 pub mod ids;
+pub mod language;
 pub mod mode;
 pub mod model;
 pub mod page;
@@ -48,6 +49,10 @@ pub use history::{
     RewriteOutcome, Timings, checked_latency_ms,
 };
 pub use ids::{HistoryId, ModeId, ModelId, ProviderId, SecretRef, SessionId, VocabId, unique_id};
+pub use language::{
+    ANY_LANGUAGE, ForeignScript, LanguageMenu, is_language_choice, language_menu, language_name,
+    model_language, wanted_language,
+};
 pub use mode::{Mode, ModeKind, PolishBackend};
 pub use model::{
     DownloadPhase, DownloadProgress, InstalledModel, ModelBenchmarks, ModelCapabilities, ModelKind,
@@ -59,7 +64,7 @@ pub use pick::ModePick;
 pub use ports::{
     AudioSource, ComputerMemory, DeliveryOutcome, EngineObserver, FieldNews, FieldRead, FieldText,
     FrontApp, HotkeyEvent, HotkeyEventKind, HotkeyListener, LiveText, LlmCancel, LlmProvider,
-    LlmRequest, LlmResponse, MemoryPressure, PastedField, PermissionState, Permissions,
+    LlmRequest, LlmResponse, MemoryPressure, PastedField, PermissionState, Permissions, ScreenText,
     SecretStore, SttEngine, SttInterrupt, SttOptions, SttStream, TextInjector, UnknownMemory,
 };
 pub use provider::{
@@ -83,6 +88,9 @@ pub use settings_schema::{
     get_setting, set_setting, setting_descriptor, setting_descriptors,
 };
 pub use spacing::needs_space_before;
-pub use style::{AddedRule, AppStyles, AppliedStyle, RuleChange, Style, StyleChoice, StyleRule};
+pub use style::{
+    AddedRule, AppStyles, AppliedStyle, CodePlace, RuleChange, Style, StyleChoice, StyleRule,
+    is_mail,
+};
 pub use transcript::{Segment, Transcript};
 pub use vocab::{LearnedWord, VocabEntry, VocabSource};

@@ -145,7 +145,7 @@ impl EngineActor {
                 .take()
                 .map(|(_, captured)| captured)
         })?;
-        captured.had_speech.then_some(captured.samples)
+        captured.speech.map(|_| captured.samples)
     }
 
     /// A helper that timed out or died took its model with it. Known at once, the audio that

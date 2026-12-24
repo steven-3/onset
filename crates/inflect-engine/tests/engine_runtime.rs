@@ -8,9 +8,9 @@ use inflect_core::{
     MicrophoneKind, Mode, ModeId, ModeKind, ModePick, ModelCapabilities, ModelId, ModelKind,
     ModelSource, ModelSpec, NotPastedReason, PasteBehavior, PastedField, PermissionKind,
     PermissionState, Permissions, PolishBackend, ProviderConfig, ProviderId, ProviderKind,
-    RecordingTrigger, Result, Rewrite, RewriteOutcome, SecretRef, SecretStore, SttEngine,
-    SttInterrupt, SttOptions, SttStream, Style, StyleChoice, TextInjector, Transcript, VocabEntry,
-    VocabId, VocabSource, WarmPolicy, WebPage, copy,
+    RecordingTrigger, Result, Rewrite, RewriteOutcome, ScreenText, SecretRef, SecretStore,
+    SttEngine, SttInterrupt, SttOptions, SttStream, Style, StyleChoice, TextInjector, Transcript,
+    VocabEntry, VocabId, VocabSource, WarmPolicy, WebPage, copy,
 };
 use inflect_core::{InputHolder, SecretField, SecretWhy};
 use inflect_engine::{
@@ -831,7 +831,14 @@ struct FakeFrontApp {
     before_cursor: Arc<Mutex<Option<char>>>,
     /// Times that character was read.
     cursor_reads: Arc<AtomicUsize>,
+    /// The apps that run.
+    running: Arc<Mutex<Vec<String>>>,
     field: Arc<FakeField>,
+    /// What the window in front shows, and how often it was read.
+    screen: Arc<Mutex<Option<ScreenText>>>,
+    screen_reads: Arc<AtomicUsize>,
+    /// Times it was told that Onset quits.
+    stops: Arc<AtomicUsize>,
 }
 
 /// The text field a dictation goes into, when it can be read at all.
@@ -959,7 +966,11 @@ impl FakeFrontApp {
             lookups: Arc::new(AtomicUsize::new(0)),
             before_cursor: Arc::new(Mutex::new(None)),
             cursor_reads: Arc::new(AtomicUsize::new(0)),
+            running: Arc::default(),
             field: Arc::default(),
+            screen: Arc::default(),
+            screen_reads: Arc::default(),
+            stops: Arc::default(),
         }
     }
 
@@ -1056,6 +1067,10 @@ impl FakeFrontApp {
 }
 
 impl FrontApp for FakeFrontApp {
+    fn account_name(&self) -> Option<String> {
+        Some("Robin Hale".to_owned())
+    }
+
     fn current(&self) -> Result<Option<AppContext>> {
         if let Some(tx) = self.lookup_started.lock().unwrap().take() {
             let _ = tx.send(());
@@ -1080,6 +1095,25 @@ impl FrontApp for FakeFrontApp {
         let (told, page) = self.page_told_later.lock().unwrap().take()?;
         let _ = told.recv();
         page
+    }
+
+    fn app_names(&self) -> Vec<String> {
+        self.running.lock().unwrap().clone()
+    }
+
+    fn screen_text(&self, _budget: Duration) -> Option<ScreenText> {
+        self.screen_reads.fetch_add(1, Ordering::SeqCst);
+        let mut screen = self.screen.lock().unwrap().clone()?;
+        // The window is one of the app in front, unless the test says otherwise.
+        if screen.app_name.is_empty() {
+            let front = self.ctx.lock().unwrap();
+            screen.app_name = front.as_ref().map(|app| app.app_name.clone())?;
+        }
+        Some(screen)
+    }
+
+    fn stop_reading_windows(&self) {
+        self.stops.fetch_add(1, Ordering::SeqCst);
     }
 
     fn pasted_field(&self, _app: &AppContext) -> Option<Box<dyn PastedField>> {
@@ -3898,6 +3932,36 @@ fn dictate_again(rig: &Rig, count: usize) {
 }
 
 #[test]
+fn a_running_app_is_written_by_its_name_and_the_log_does_not_name_it() {
+    let rig = Rig::logged(
+        "app-names",
+        "Please open ghost fox and look at T three code.",
+    );
+    *rig.front_app.running.lock().unwrap() = ["Notes", "Ghostfox Nightly", "T3 Code (Nightly)"]
+        .map(str::to_owned)
+        .into();
+    let levels = count(&rig, is_level);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, levels + 1, is_level));
+    // The names are read on a thread of their own.
+    std::thread::sleep(Duration::from_millis(200));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["Please open Ghostfox and look at T3 Code."]
+    );
+    let log = rig.log().to_lowercase();
+    assert!(!log.is_empty());
+    assert!(!log.contains("ghost") && !log.contains("t3"), "{log}");
+}
+
+#[test]
 fn a_second_dictation_in_a_row_is_pasted_with_a_space_that_history_does_not_keep() {
     let rig = Rig::new("space-between", "the lamp is on.");
     dictate_again(&rig, 1);
@@ -3921,6 +3985,219 @@ fn a_second_dictation_in_a_row_is_pasted_with_a_space_that_history_does_not_keep
             .all(|e| !matches!(e, ObservedEvent::Finished(h) if h.final_text != "The lamp is on.")),
         "the app is told the words without the space"
     );
+}
+
+/// "Quinn" is a name that recognizers write for Qwen, but not where a Quinn is on the screen.
+#[test]
+fn a_name_on_the_screen_is_not_taken_for_one_onset_knows() {
+    let rig = Rig::new("screen-quinn", "pull the quinn model.");
+    dictate_over(&rig, "Notes", 1);
+    dictate_over(&rig, "From: Quinn Quillfeather", 2);
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["Pull the Qwen model.", "Pull the Quinn model."]
+    );
+}
+
+/// A dictation into a window that shows `text`, long enough for the window to be read.
+fn dictate_over(rig: &Rig, text: &str, count: usize) {
+    *rig.front_app.screen.lock().unwrap() = Some(ScreenText {
+        pieces: vec![text.to_owned()],
+        ..ScreenText::default()
+    });
+    let levels = self::count(rig, is_level);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(rig, levels + 1, is_level));
+    std::thread::sleep(Duration::from_millis(50));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(rig, count, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+}
+
+/// The names come first, so a restart and a correction are read with the names in them.
+#[test]
+fn a_restart_and_a_correction_with_names_from_the_screen_leave_one_name() {
+    let window = "From: Siobhan Quillfeather\nTo: Tomasz Brzezny";
+    for (label, said, want) in [
+        (
+            "screen-restart",
+            "shivon will, shivon will bring the ladder.",
+            "Siobhan will bring the ladder.",
+        ),
+        (
+            "screen-correction",
+            "send the keys to dana, no wait, to shivon.",
+            "Send the keys to Siobhan.",
+        ),
+        (
+            "screen-taken-back",
+            "ask shivon for the keys, no, ask Dana for the keys.",
+            "Ask Dana for the keys.",
+        ),
+    ] {
+        let rig = Rig::new(label, said);
+        dictate_over(&rig, window, 1);
+        let pasted = rig.injector.pasted.lock().unwrap().clone();
+        assert_eq!(pasted, [want], "{said}");
+    }
+}
+
+const A_WINDOW: &str = "From: Siobhan Quillfeather\nAssistant   Opus 5.6   High effort";
+
+#[test]
+fn names_on_the_screen_are_spelled_as_they_are_there_and_kept_nowhere() {
+    let rig = Rig::new("screen-names", "ask shivon to use opus 5.6 for it.");
+    dictate_over(&rig, A_WINDOW, 1);
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["Ask Siobhan to use Opus 5.6 for it."]
+    );
+    // History keeps what was heard as it was heard.
+    let entry = &rig.engine.history().unwrap()[0];
+    assert_eq!(entry.raw_text, "ask shivon to use opus 5.6 for it.");
+
+    // The next window knows nothing of the last one.
+    dictate_over(&rig, "Notes", 2);
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap()[1],
+        "Ask shivon to use Opus 5.6 for it."
+    );
+
+    // What was on the screen and not said is in no file.
+    let mut folders = vec![rig.paths.root().to_path_buf()];
+    let mut files = 0;
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                files += 1;
+                let bytes = fs::read(&path).unwrap();
+                let text = String::from_utf8_lossy(&bytes).to_lowercase();
+                assert!(!text.contains("quillfeather"), "{}", path.display());
+            }
+        }
+    }
+    assert!(files > 0);
+}
+
+#[test]
+fn a_dictation_inside_a_sentence_goes_on_with_it() {
+    let rig = Rig::new("screen-goes-on", "the lamp is on.");
+    let show = |before: &str, after: &str, now: char| {
+        *rig.front_app.screen.lock().unwrap() = Some(ScreenText {
+            before_cursor: before.to_owned(),
+            after_cursor: after.to_owned(),
+            ..ScreenText::default()
+        });
+        *rig.front_app.before_cursor.lock().unwrap() = Some(now);
+    };
+    let dictate = |count: usize| {
+        let levels = self::count(&rig, is_level);
+        rig.audio.push_chunk(speech_samples(3_200));
+        rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+        assert!(wait_count(&rig, levels + 1, is_level));
+        std::thread::sleep(Duration::from_millis(50));
+        rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+        assert!(wait_count(&rig, count, |e| matches!(
+            e,
+            ObservedEvent::Finished(_)
+        )));
+        rig.injector.pasted.lock().unwrap()[count - 1].clone()
+    };
+    show("I can see that", " and the door too", 't');
+    assert_eq!(dictate(1), " the lamp is on");
+    assert_eq!(
+        rig.engine.history().unwrap()[0].final_text,
+        "The lamp is on."
+    );
+    // The cursor is somewhere else by now.
+    show("I can see that", " and the door too", '.');
+    assert_eq!(dictate(2), " The lamp is on.");
+    // And so is the user, in another app whose text ends in the same letter.
+    show("I can see that", " and the door too", 't');
+    rig.front_app
+        .screen
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .app_name = "Letters".to_owned();
+    assert_eq!(dictate(3), " The lamp is on.");
+}
+
+/// A browser asked for the text of its page is not left with that request.
+#[test]
+fn quitting_ends_the_reading_of_windows() {
+    let rig = Rig::new("screen-quits", "the lamp is on.");
+    let stops = rig.front_app.stops.clone();
+    rig.engine.shutdown().unwrap();
+    assert!(stops.load(Ordering::SeqCst) > 0);
+}
+
+/// "Thanks" can be all breath. A loud sound without a voice goes to the recognizer once the key is
+/// up, and what it writes for a noise does not come out.
+#[test]
+fn a_word_without_a_voice_is_written_and_a_noise_is_not() {
+    let mut state = 7_u32;
+    let mut hiss = |count: usize, amplitude: f32| -> Vec<f32> {
+        (0..count)
+            .map(|_| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (state >> 16) as f32 / 32_768.0 * amplitude - amplitude
+            })
+            .collect()
+    };
+    let word = [
+        hiss(8_000, 0.000_3),
+        hiss(3_200, 0.05),
+        hiss(6_400, 0.000_3),
+    ]
+    .concat();
+    let quiet = hiss(16_000, 0.000_3);
+    for (label, sound, heard, written) in [
+        ("breath-word", &word, "thanks.", Some("Thanks.")),
+        ("breath-noise", &word, "Yeah.", None),
+        ("breath-none", &quiet, "Thanks.", None),
+    ] {
+        let rig = Rig::new(label, heard);
+        rig.audio.push_chunk(sound.clone());
+        rig.hotkey.emit(HotkeyEventKind::Down, 100);
+        wait_until("all sound read", || {
+            rig.audio.chunks.lock().unwrap().is_empty()
+        });
+        rig.hotkey.emit(HotkeyEventKind::Up, 2_100);
+        assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+            evs.last()
+                .is_some_and(|e| matches!(e, ObservedEvent::Status(EngineStatus::Ready)))
+        }));
+        let pasted = rig.injector.pasted.lock().unwrap().clone();
+        assert_eq!(pasted.first().map(String::as_str), written, "{label}");
+        assert!(errors(&rig).is_empty());
+    }
+}
+
+#[test]
+fn the_screen_is_not_read_when_it_may_not_be() {
+    let rig = Rig::new("screen-off", "ask shivon to use opus 5.6 for it.");
+    with_settings(&rig, |settings| settings.read_screen = false);
+    dictate_over(&rig, A_WINDOW, 1);
+    assert_eq!(rig.front_app.screen_reads.load(Ordering::SeqCst), 0);
+
+    // Words for the clipboard can go anywhere.
+    with_settings(&rig, |settings| {
+        settings.read_screen = true;
+        settings.paste.paste_at_cursor = false;
+    });
+    dictate_over(&rig, A_WINDOW, 2);
+    assert_eq!(rig.front_app.screen_reads.load(Ordering::SeqCst), 0);
+    for entry in rig.engine.history().unwrap() {
+        assert_eq!(entry.final_text, "Ask shivon to use Opus 5.6 for it.");
+    }
 }
 
 #[test]
@@ -5646,6 +5923,31 @@ fn a_piece_the_recognizer_heard_anew_is_edited_anew() {
     );
 }
 
+/// "Friday" was heard, settled and edited before the speaker took it back.
+#[test]
+fn a_correction_reaches_back_over_a_pause_into_a_piece_that_was_edited() {
+    let first = "Many people have asked about it, so we move the big summer party to Friday.";
+    let said = format!("{first} No wait, to Monday. Many of them like that.");
+    let meant = "Many people have asked about it, so we move the big summer party to Monday.";
+    let rig = rig_with_a_model("pieces-taken-back", &said, ModeId::professional());
+    *rig.llm.edit.lock().unwrap() = Some(|text| text.to_owned());
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.stt.settle(first);
+    wait_until("the first piece was not edited ahead", || {
+        !asked(&rig).is_empty()
+    });
+    rig.stt.go_on(&format!("{first} No wait,"));
+    release(&rig);
+
+    assert_eq!(asked(&rig), [first, meant, "Many of them like that."]);
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        [format!("{meant} Many of them like that.")]
+    );
+}
+
 #[test]
 fn a_connected_service_gets_one_request_with_the_whole_text_after_release() {
     let said = [FIRST_PIECE, SECOND_PIECE, LAST_PIECE].join(" ");
@@ -6002,10 +6304,55 @@ fn stt_options_receive_enabled_vocab_hints_and_capabilities_come_from_loaded_mod
     assert_eq!(opts[0].hints, vec!["NoteSector".to_owned()]);
 }
 
-/// Previews make a release in the middle of speech wait a little longer, so they are the
-/// user's choice, and a bar that ignores live words never asks for them.
+/// A recognizer that has to guess the language writes a short phrase in the wrong one.
 #[test]
-fn streams_ask_for_previews_only_when_the_user_turned_live_words_on_and_the_bar_shows_them() {
+fn the_recognizer_is_told_the_language_on_every_path() {
+    let rig = Rig::new("spoken-language", "hello world");
+    let wav = rig.engine.paths().root().join("spoken.wav");
+    write_wav_16k_mono(&wav, &speech_samples(3_200)).unwrap();
+    let told = |finished: usize| {
+        rig.stt.seen_opts.lock().unwrap().clear();
+        let levels = |evs: &[ObservedEvent]| {
+            let level = |e: &&ObservedEvent| matches!(e, ObservedEvent::Level(_));
+            evs.iter().filter(level).count()
+        };
+        let before = levels(&rig.observer.events.lock().unwrap());
+        let down = now_ms();
+        rig.audio.push_chunk(speech_samples(3_200));
+        rig.hotkey.emit(HotkeyEventKind::Down, down);
+        assert!(
+            rig.observer
+                .wait_for(Duration::from_secs(2), |evs| levels(evs) > before)
+        );
+        rig.hotkey.emit(HotkeyEventKind::Up, down + 600);
+        assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+            let done = |e: &&ObservedEvent| matches!(e, ObservedEvent::Finished(_));
+            evs.iter().filter(done).count() == finished
+        }));
+        rig.engine.transcribe_file(&wav, None, None).unwrap();
+        let opts = rig.stt.seen_opts.lock().unwrap();
+        assert!(opts.len() >= 2, "a dictation and a file: {opts:?}");
+        let languages: Vec<_> = opts.iter().map(|o| o.language.clone()).collect();
+        assert!(languages.windows(2).all(|pair| pair[0] == pair[1]));
+        languages[0].clone()
+    };
+
+    // A settings file from before the setting: some language, whatever this computer's is.
+    assert_eq!(rig.engine.settings().spoken_language, None);
+    assert!(told(1).is_some());
+
+    for (finished, choice, expected) in [(2, "de", Some("de")), (3, "any", None)] {
+        let mut settings = rig.engine.settings();
+        settings.spoken_language = Some(choice.to_owned());
+        rig.engine.update_settings(settings).unwrap();
+        assert_eq!(told(finished).as_deref(), expected);
+    }
+}
+
+/// Previews make a release in the middle of speech wait a little longer, so the user can turn
+/// them off, and a bar that ignores live words never asks for them.
+#[test]
+fn streams_ask_for_previews_only_while_live_words_are_on_and_the_bar_shows_them() {
     let rig = Rig::new("live-preview-switch", "hello world");
     let count = |evs: &[ObservedEvent], level: bool| {
         evs.iter()
@@ -6038,20 +6385,23 @@ fn streams_ask_for_previews_only_when_the_user_turned_live_words_on_and_the_bar_
         );
     };
 
-    // Off by default, whatever the bar shows.
-    rig.observer.shows_live_text.store(true, Ordering::SeqCst);
-    assert!(!rig.engine.settings().live_words);
+    // On by default, for a bar that ignores live words.
+    assert!(rig.engine.settings().live_words);
+    rig.observer.shows_live_text.store(false, Ordering::SeqCst);
     hold(1);
     let first = rig.stt.seen_opts.lock().unwrap().len();
-    // On, for a bar that ignores live words.
-    let mut settings = rig.engine.settings();
-    settings.live_words = true;
-    rig.engine.update_settings(settings).unwrap();
-    rig.observer.shows_live_text.store(false, Ordering::SeqCst);
+    // Turned off, whatever the bar shows.
+    let turn = |on: bool| {
+        let mut settings = rig.engine.settings();
+        settings.live_words = on;
+        rig.engine.update_settings(settings).unwrap();
+    };
+    turn(false);
+    rig.observer.shows_live_text.store(true, Ordering::SeqCst);
     hold(2);
     let second = rig.stt.seen_opts.lock().unwrap().len();
     // On, for a bar that shows them.
-    rig.observer.shows_live_text.store(true, Ordering::SeqCst);
+    turn(true);
     hold(3);
 
     let opts = rig.stt.seen_opts.lock().unwrap();
@@ -6064,6 +6414,43 @@ fn streams_ask_for_previews_only_when_the_user_turned_live_words_on_and_the_bar_
         opts[second..].iter().all(|o| o.live_preview),
         "live words on and a bar that shows them: the stream must ask for previews: {opts:?}"
     );
+}
+
+/// The recognizer leaves out slips of the tongue itself, except in Raw, which writes what was said.
+#[test]
+fn only_raw_asks_the_recognizer_for_every_slip() {
+    let rig = Rig::new("without-slips", "hello world");
+    for (mode, without_slips) in [("clean", true), ("casual", true), ("raw", false)] {
+        let mut settings = rig.engine.settings();
+        settings.mode = ModeId::new(mode);
+        settings.app_styles.enabled = false;
+        rig.engine.update_settings(settings).unwrap();
+        let (seen, finished) = {
+            let events = rig.observer.events.lock().unwrap();
+            let done = |e: &&ObservedEvent| matches!(e, ObservedEvent::Finished(_));
+            (
+                rig.stt.seen_opts.lock().unwrap().len(),
+                events.iter().filter(done).count(),
+            )
+        };
+        let down = now_ms();
+        rig.audio.push_chunk(speech_samples(3_200));
+        rig.hotkey.emit(HotkeyEventKind::Down, down);
+        std::thread::sleep(Duration::from_millis(150));
+        rig.hotkey.emit(HotkeyEventKind::Up, down + 600);
+        assert!(rig.observer.wait_for(Duration::from_secs(2), |events| {
+            let done = |e: &&ObservedEvent| matches!(e, ObservedEvent::Finished(_));
+            events.iter().filter(done).count() > finished
+        }));
+        let opts = rig.stt.seen_opts.lock().unwrap();
+        assert!(opts.len() > seen);
+        assert!(
+            opts[seen..]
+                .iter()
+                .all(|o| o.without_slips == without_slips),
+            "{mode}: {opts:?}"
+        );
+    }
 }
 
 #[test]
@@ -6527,6 +6914,177 @@ fn a_rule_writes_a_dictation_to_mail_in_the_professional_style() {
     assert_eq!(history[0].style, applied(Style::Professional, "mail"));
 }
 
+const MAIL_SAID: &str = "Hey Dana, um, the new timetable is out. A lot of people asked for it. \
+    The late bus runs again. You can pick one up at the front desk. Let me know if you have \
+    trouble with dates, with any dates. Uh, best, Robyn.";
+
+#[test]
+fn a_dictated_mail_is_pasted_as_a_mail_without_a_model_and_signed_as_the_account_is_spelled() {
+    let rig = rig_in_front_of("mail-by-rules", MAIL_SAID, "com.apple.mail", "Mail");
+    rig.models
+        .remove(&ModelId::new("qwen2.5-1.5b-instruct-q4_k_m"))
+        .unwrap();
+    hold_and_release(&rig);
+
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        [
+            "Hey Dana,\n\nThe new timetable is out. A lot of people asked for it. The late bus runs again. \
+          You can pick one up at the front desk.\n\nLet me know if you have trouble with any dates.\n\n\
+          Best,\nRobin"
+        ]
+    );
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history[0].raw_text, MAIL_SAID, "what was heard stays");
+}
+
+/// Professional picked for every app: nothing chooses a style, and a mail is a mail all the same.
+#[test]
+fn a_mail_gets_its_lines_with_professional_picked_by_hand() {
+    let said = "Hi Dana, the roof is done. The walls are next. We start on Monday.";
+    let pasted_in = |label: &str, app: &str| {
+        let rig = rig_in_front_of(label, said, app, "App");
+        let mut settings = rig.engine.settings();
+        settings.app_styles.enabled = false;
+        settings.mode = ModeId::professional();
+        rig.engine.update_settings(settings).unwrap();
+        rig.models
+            .remove(&ModelId::new("qwen2.5-1.5b-instruct-q4_k_m"))
+            .unwrap();
+        hold_and_release(&rig);
+        assert!(style_choices(&rig).is_empty());
+        let history = rig.engine.history().unwrap();
+        assert_eq!(history[0].mode, ModeId::professional());
+        assert_eq!(history[0].style, None);
+        rig.injector.pasted.lock().unwrap().clone()
+    };
+    assert_eq!(
+        pasted_in("mail-picked", "com.apple.mail"),
+        ["Hi Dana,\n\nThe roof is done. The walls are next. We start on Monday."]
+    );
+    assert_eq!(pasted_in("notes-picked", "com.apple.Notes"), [said]);
+}
+
+/// The words go where the cursor is at the end, so they get the lines of a mail there and nowhere
+/// else, although Professional is the mode of both apps.
+#[test]
+fn a_dictation_that_moves_between_a_mail_and_a_note_gets_the_lines_of_where_it_ends() {
+    let said = "Hi Dana, the roof is done. The walls are next. We start on Monday.";
+    let mail = "Hi Dana,\n\nThe roof is done. The walls are next. We start on Monday.";
+    let (in_mail, in_notes) = (("com.apple.mail", "Mail"), ("com.apple.Notes", "Notes"));
+    for (label, auto, from, to, want) in [
+        ("into-mail", false, in_notes, in_mail, mail),
+        ("out-of-mail", false, in_mail, in_notes, said),
+        ("auto-into-mail", true, in_notes, in_mail, mail),
+        ("auto-out-of-mail", true, in_mail, in_notes, said),
+    ] {
+        let rig = rig_in_front_of(label, said, from.0, from.1);
+        let mut settings = rig.engine.settings();
+        settings.app_styles.enabled = auto;
+        settings.mode = ModeId::professional();
+        rig.engine.update_settings(settings).unwrap();
+        rig.models
+            .remove(&ModelId::new("qwen2.5-1.5b-instruct-q4_k_m"))
+            .unwrap();
+        rig.audio.push_chunk(speech_samples(3_200));
+        rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+        assert!(wait_count(&rig, 1, is_level));
+        rig.front_app.set_app(to.0, to.1, None);
+        release(&rig);
+        assert_eq!(
+            rig.injector.pasted.lock().unwrap().as_slice(),
+            [want],
+            "{label}"
+        );
+    }
+}
+
+/// The style is Professional all along, and yet a terminal takes a command and Notes does not.
+#[test]
+fn a_command_is_written_for_the_app_in_front_at_release() {
+    let said = "Git checkout dash b feature slash login.";
+    let (terminal, notes) = (
+        ("com.apple.Terminal", "Terminal"),
+        ("com.apple.Notes", "Notes"),
+    );
+    for (label, from, to, want) in [
+        (
+            "into-terminal",
+            notes,
+            terminal,
+            "git checkout -b feature/login",
+        ),
+        ("out-of-terminal", terminal, notes, said),
+    ] {
+        let rig = rig_in_front_of(label, said, from.0, from.1);
+        let mut settings = rig.engine.settings();
+        settings.app_styles.enabled = false;
+        settings.mode = ModeId::professional();
+        rig.engine.update_settings(settings).unwrap();
+        rig.models
+            .remove(&ModelId::new("qwen2.5-1.5b-instruct-q4_k_m"))
+            .unwrap();
+        rig.audio.push_chunk(speech_samples(3_200));
+        rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+        assert!(wait_count(&rig, 1, is_level));
+        rig.front_app.set_app(to.0, to.1, None);
+        release(&rig);
+        let pasted = rig.injector.pasted.lock().unwrap().clone();
+        assert_eq!(pasted, [want], "{label}");
+    }
+}
+
+/// The model edits the body. The greeting and the sign-off are not its to change, and the lines
+/// are there whatever it writes.
+#[test]
+fn a_model_edits_the_body_of_a_mail_and_the_lines_stay() {
+    let rig = rig_in_front_of("mail-by-model", MAIL_SAID, "com.apple.mail", "Mail");
+    *rig.llm.edit.lock().unwrap() = Some(many);
+    hold_and_release(&rig);
+
+    assert!(
+        asked(&rig)
+            .iter()
+            .all(|text| !text.contains("Dana") && !text.contains("Robin"))
+    );
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        [
+            "Hey Dana,\n\nThe new timetable is out. Much of people asked for it. The late bus runs again. \
+          You can pick one up at the front desk.\n\nLet me know if you have trouble with any dates.\n\n\
+          Best,\nRobin"
+        ]
+    );
+}
+
+/// While the key is held nobody knows yet whether a mail follows the greeting. What the model
+/// made of the first sentence is used all the same.
+#[test]
+fn words_behind_a_greeting_are_edited_ahead_once() {
+    let first =
+        "a lot of people open the export page every day and then they wait there for the file.";
+    let said = format!("Hi Dana, {first} {SECOND_PIECE} {LAST_PIECE} Best, Robyn.");
+    let rig = rig_in_front_of("mail-ahead", &said, "com.apple.mail", "Mail");
+    *rig.llm.edit.lock().unwrap() = Some(many);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.stt.settle(&format!("Hi Dana, {first}"));
+    wait_until("nothing was edited while the key was held", || {
+        !asked(&rig).is_empty()
+    });
+    release(&rig);
+
+    assert_eq!(asked(&rig), [FIRST_PIECE, SECOND_PIECE, LAST_PIECE]);
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        [format!(
+            "Hi Dana,\n\n{}\n\nBest,\nRobin",
+            many(&[FIRST_PIECE, SECOND_PIECE, LAST_PIECE].join(" "))
+        )]
+    );
+}
+
 #[test]
 fn a_rule_writes_a_dictation_to_messages_in_the_casual_style_without_a_model() {
     let rig = rig_in_front_of(
@@ -6696,6 +7254,33 @@ fn auto_here_asks_a_browser_for_its_page() {
     let here = rig.engine.auto_here().unwrap();
     assert_eq!(here.mode, ModeId::professional());
     assert_eq!(here.app_name.as_deref(), Some("Google Chrome"));
+}
+
+#[test]
+fn a_terminal_gets_a_command_as_it_is_typed_and_no_model_sees_it() {
+    let said = "Git checkout dash b feature slash login.";
+    let rig = rig_in_front_of("command", said, "com.apple.Terminal", "Terminal");
+    *rig.llm.response.lock().unwrap() = Ok("Check out the login feature.".to_owned());
+    hold_and_release(&rig);
+    let pasted = || rig.injector.pasted.lock().unwrap().clone();
+    assert_eq!(pasted(), ["git checkout -b feature/login"]);
+    assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
+
+    // The app counts with its style off too, and Raw is what was heard.
+    let run = |mode: ModeId, app: Option<AppContext>| {
+        let run = rig.engine.polish_text_for(said, Some(&mode), None, app);
+        run.unwrap().final_text
+    };
+    let terminal = AppContext {
+        bundle_id: Some("com.apple.Terminal".to_owned()),
+        ..AppContext::default()
+    };
+    assert_eq!(
+        run(ModeId::clean(), Some(terminal.clone())),
+        "git checkout -b feature/login"
+    );
+    assert_eq!(run(ModeId::raw(), Some(terminal)), said);
+    assert_eq!(run(ModeId::clean(), None), said);
 }
 
 #[test]
@@ -8090,8 +8675,8 @@ fn a_name_corrected_after_coming_back_to_the_field_counts() {
 /// Nobody touched the text: the same words were said again and one came out right.
 #[test]
 fn a_dictation_said_again_with_one_name_right_teaches_it_once_it_was_left_alone() {
-    let first = "Move the files to versel before lunch.";
-    let second = "Move the files to Vercel before lunch.";
+    let first = "Move the files to norvick before lunch.";
+    let second = "Move the files to Norvik before lunch.";
     let rig = Rig::new("learn-again", first);
     let field = &rig.front_app.field;
     field.holds(&format!("{first}|"));
@@ -8112,7 +8697,7 @@ fn a_dictation_said_again_with_one_name_right_teaches_it_once_it_was_left_alone(
     let word = wait_learned(&rig, 1);
     assert_eq!(
         (word.heard.as_str(), word.term.as_str()),
-        ("versel", "Vercel")
+        ("norvick", "Norvik")
     );
     assert!(rig.engine.undo_learned(&word).unwrap());
     assert!(rig.engine.list_vocab().unwrap().is_empty());
@@ -8159,23 +8744,23 @@ fn a_learned_word_the_user_writes_back_goes_by_itself() {
     assert_eq!(learned(&rig).len(), 1, "nothing is told about it");
 }
 
-/// "claude", typed in a hurry over "clawed".
+/// "tallis", typed in a hurry over "tallest".
 #[test]
 fn a_word_learned_in_small_letters_never_takes_a_capital_and_gets_it_back() {
-    let rig = Rig::new("learn-capital", "Ask clawed about the keys.");
+    let rig = Rig::new("learn-capital", "Ask tallest about the keys.");
     let field = &rig.front_app.field;
-    field.holds("Ask clawed about the keys.|");
+    field.holds("Ask tallest about the keys.|");
     dictate_again(&rig, 1);
     field.wait_for_reads(1);
-    field.holds("Ask claude a|bout the keys.");
-    assert_eq!(wait_learned(&rig, 1).term, "claude");
+    field.holds("Ask tallis a|bout the keys.");
+    assert_eq!(wait_learned(&rig, 1).term, "tallis");
     field.leave();
-    says(&rig, "I will ask Claude about it.");
+    says(&rig, "I will ask Tallis about it.");
     dictate_again(&rig, 2);
-    says(&rig, "Ask clawed about the keys.");
+    says(&rig, "Ask tallest about the keys.");
     dictate_again(&rig, 3);
     assert_eq!(
         pasted(&rig)[1..],
-        ["I will ask Claude about it.", "Ask Claude about the keys."]
+        ["I will ask Tallis about it.", "Ask Tallis about the keys."]
     );
 }

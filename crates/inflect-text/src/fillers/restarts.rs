@@ -19,7 +19,8 @@ pub(super) fn remove_restarts(tokens: &mut [Token<'_>], arena: &str) {
             .or_else(|| half_said_word(tokens, i, arena))
             .or_else(|| asked_with_another_word(tokens, i, arena))
             .or_else(|| opened_before_a_condition(tokens, i, arena))
-            .or_else(|| takes_the_other_one(tokens, i, arena));
+            .or_else(|| takes_the_other_one(tokens, i, arena))
+            .or_else(|| said_again_in_full(tokens, i, arena));
         if let Some(end) = end {
             tokens[end].transfer_cap |= is_sentence_start(tokens, i)
                 && (tokens[i].starts_uppercase() || tokens[i].transfer_cap);
@@ -41,14 +42,14 @@ fn joins(word: &str) -> bool {
 
 /// A clause may start at `i`: a sentence does, a pause stands before it, or a word that joins
 /// clauses stands there and starts one itself.
-fn opens_a_clause(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
+pub(super) fn opens_a_clause(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
     let starts = |at: usize| is_sentence_start(tokens, at) || tokens[at - 1].ends_comma();
     starts(i) || (joins(tokens[i - 1].lower_str(arena)) && starts(i - 1))
 }
 
 /// The words from `from` to `to`, with nothing between them that ends a line, a sentence, or
 /// stands in quotes.
-fn in_one_go(tokens: &[Token<'_>], from: usize, to: usize) -> bool {
+pub(super) fn in_one_go(tokens: &[Token<'_>], from: usize, to: usize) -> bool {
     to < tokens.len()
         && tokens[from..=to].iter().all(|t| !t.protected && !t.removed)
         && tokens[from..to].iter().all(|t| !t.ends_sentence())
@@ -171,7 +172,7 @@ fn half_said_word(tokens: &[Token<'_>], i: usize, arena: &str) -> Option<usize> 
         .then_some(i + 1)
 }
 
-fn is_known_word(word: &str) -> bool {
+pub(super) fn is_known_word(word: &str) -> bool {
     is_common_english_word(word) || crate::smart::is_spoken_english_word(word)
 }
 
@@ -249,6 +250,61 @@ fn takes_the_other_one(tokens: &[Token<'_>], i: usize, arena: &str) -> Option<us
         && !tokens[again].ends_sentence()
         && in_one_go(tokens, i, again))
     .then_some(again)
+}
+
+/// "Trouble with forms, with any forms": the same words again right after the pause, with
+/// the "any" or "my" the first try left out. Every word of the first try is in the second.
+fn said_again_in_full(tokens: &[Token<'_>], i: usize, arena: &str) -> Option<usize> {
+    let word = |k: usize| tokens.get(k).map_or("", |t| t.lower_str(arena));
+    let leads = matches!(
+        word(i),
+        "about" | "at" | "by" | "for" | "from" | "in" | "into" | "of" | "on" | "to" | "with"
+    );
+    let named = word(i + 1);
+    if !leads
+        || i == 0
+        || named.is_empty()
+        || is_function_stutter_word(named)
+        || !tokens[i + 1].ends_comma()
+        || word(i + 2) != word(i)
+    {
+        return None;
+    }
+    // "On Saturday, on Saturday morning": the second time says when on that day.
+    if word(i + 3) == named
+        && matches!(
+            word(i + 4),
+            "morning" | "afternoon" | "evening" | "night" | "am" | "pm" | "o'clock"
+        )
+        && in_one_go(tokens, i, i + 4)
+    {
+        return Some(i + 2);
+    }
+    if word(i + 4) != named
+        || !matches!(
+            word(i + 3),
+            "a" | "an"
+                | "any"
+                | "her"
+                | "his"
+                | "my"
+                | "our"
+                | "some"
+                | "the"
+                | "their"
+                | "these"
+                | "this"
+                | "those"
+                | "your"
+        )
+        || !in_one_go(tokens, i, i + 4)
+    {
+        return None;
+    }
+    // "To work, to my work, and to the shop" lists them.
+    let lists = tokens[i + 4].ends_comma()
+        && (word(i + 5) == word(i) || matches!(word(i + 5), "and" | "or"));
+    (!lists).then_some(i + 2)
 }
 
 /// Taking the filler out between `prev` and `next` would set two words side by side that both

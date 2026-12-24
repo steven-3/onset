@@ -3,21 +3,27 @@
 //! at no cost, and every rule leaves the text alone when its cue is ambiguous: a wrong change
 //! costs the speaker more than a missed one.
 
+mod code;
 mod commands;
 mod counts;
 mod cues;
 mod english;
+mod halves;
 mod lists;
 mod names;
 mod numbers;
 mod runs;
 mod sound_alikes;
 mod spelling;
-mod words;
+pub(crate) mod words;
 
+use crate::known_names::write_names;
+use crate::vocab::VocabMatcher;
+pub(crate) use code::{is_code, keeps_its_case, place_of};
 pub(crate) use counts::Figures;
 use cues::{Cues, cues};
 pub(crate) use english::{is_foreign_word, is_spoken_english_word, looks_english};
+use inflect_core::CodePlace;
 use std::borrow::Cow;
 
 /// How much the rules do with what the speaker dictated.
@@ -83,6 +89,22 @@ pub(crate) fn looks_foreign(text: &str) -> bool {
     english::looks_foreign(text)
 }
 
+/// Code said out loud, as code, or nothing when there is none: "config dot py". Decided on the
+/// transcript as heard, since every other rule reads words and may take "dash dash" for a stutter.
+pub(crate) fn write_code(text: &str, formatting: Formatting, place: CodePlace) -> Option<String> {
+    (formatting == Formatting::Smart && cues(text).has(Cues::CODE) && !looks_foreign(text))
+        .then(|| code::write(text, place))
+        .flatten()
+}
+
+/// The command a dictation into a terminal or a coding assistant is from its first word to its
+/// last. It is typed as it is, so no other rule may change it.
+pub(crate) fn command_line(text: &str, formatting: Formatting, place: CodePlace) -> Option<String> {
+    (formatting == Formatting::Smart)
+        .then(|| code::command_line(text, place))
+        .flatten()
+}
+
 /// What the rules before filler removal made of the transcript: the text, and the words the
 /// speaker spelled out, in lower case, which the vocabulary must keep.
 pub(crate) struct Respelled<'a> {
@@ -92,25 +114,45 @@ pub(crate) struct Respelled<'a> {
 
 /// Puts right what the recognizer wrote in pieces or for another word, whatever the formatting:
 /// product names ("post hog"), numbers with their unit ("$14 50 cents"), hundreds ("two fifty
-/// five") and words that sound like the one meant ("we cell shoes"), but none that `keep` names.
-/// Runs before the vocabulary, which may overrule a name.
-pub(crate) fn repair(text: &str, keep: impl Fn(&str) -> bool) -> Cow<'_, str> {
+/// five") and words that sound like the one meant ("we cell shoes"), but none the vocabulary
+/// reads. Runs before the vocabulary, which may overrule a name.
+pub(crate) fn repair<'a>(
+    text: &'a str,
+    vocabulary: &VocabMatcher,
+    fired: &mut Vec<&'static str>,
+) -> Cow<'a, str> {
     let found = cues(text);
     let mut out = Cow::Borrowed(text);
-    if !looks_english(text) {
-        return out;
-    }
-    if found.has(Cues::NAMES)
+    let english = looks_english(text);
+    if english
+        && found.has(Cues::NAMES)
         && let Some(changed) = names::fix_names(&out)
     {
         out = Cow::Owned(changed);
     }
-    if found.has(Cues::UNITS)
+    // A sentence full of names holds few English words: "Generate the drizzle migration".
+    if (english || !looks_foreign(text))
+        && let Some(changed) = write_names(&out, vocabulary)
+    {
+        out = Cow::Owned(changed);
+    }
+    if !english {
+        return out;
+    }
+    // Digits beside a number word.
+    if found.has(Cues::DIGITS)
+        && found.has(Cues::NUMBERS)
+        && let Some(changed) = halves::join_halves(&out)
+    {
+        fired.push("halves");
+        out = Cow::Owned(changed);
+    }
+    if (found.has(Cues::UNITS) || found.has(Cues::DIGITS))
         && let Some(changed) = numbers::join_units(&out)
     {
         out = Cow::Owned(changed);
     }
-    if let Some(changed) = sound_alikes::right_words(&out, keep) {
+    if let Some(changed) = sound_alikes::right_words(&out, |word| vocabulary.reads(word)) {
         out = Cow::Owned(changed);
     }
     out

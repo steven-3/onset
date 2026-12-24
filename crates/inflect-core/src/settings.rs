@@ -488,6 +488,10 @@ pub struct Settings {
     pub activation: Activation,
     pub mic_device: Option<String>,
     pub speech_model: Option<ModelId>,
+    /// The language the user speaks: a code such as `en`, or [`crate::ANY_LANGUAGE`]. `None` is
+    /// this computer's first language, or English when the speech model does not know it. A
+    /// file written before this existed loads with `None`.
+    pub spoken_language: Option<String>,
     /// The mode picked for every app, or on Auto the mode of the apps no rule names. Read it with
     /// `picked` and change it with `pick` (`pick.rs`).
     pub mode: ModeId,
@@ -510,13 +514,16 @@ pub struct Settings {
     /// speaker meant them. Every mode but Raw, which the list no longer shows. On by default, and
     /// a file from before settings version 7, when it was off by default, loads with it on.
     pub smart_formatting: bool,
+    /// The names in the window in front help with a dictation into it. What is read lives in
+    /// memory for that dictation and goes nowhere. On unless the user turns it off.
+    pub read_screen: bool,
     /// The app a dictation goes to picks its style: the mode Auto. A file written before this
     /// existed loads with the built-in rules enabled. An explicit opt-out stays off.
     pub app_styles: AppStyles,
     /// Words in the recording bar keep up while the user talks: the speech helper decodes
-    /// short previews between pauses. Off unless the user turns it on, because a release in
-    /// the middle of a sentence can wait for a preview's last few milliseconds. Off, the bar
-    /// gets its words at pauses. A file written before this existed loads with it off.
+    /// short previews between pauses. On unless the user turns it off: words that wait for a
+    /// pause look as if Onset had stopped listening. Off, the bar gets its words at pauses, and
+    /// a release in the middle of a sentence never waits for a preview's last few milliseconds.
     pub live_words: bool,
     /// Release channel and background update check switch. Defaults to the channel the
     /// installed build came from and `auto_check` on.
@@ -530,6 +537,7 @@ impl Default for Settings {
             activation: Activation::default(),
             mic_device: None,
             speech_model: None,
+            spoken_language: None,
             mode: ModeId::clean(),
             mode_for_other_apps: None,
             modes: Mode::built_in(),
@@ -542,8 +550,9 @@ impl Default for Settings {
             launch_at_login: false,
             learn_from_edits: true,
             smart_formatting: true,
+            read_screen: true,
             app_styles: AppStyles::default(),
-            live_words: false,
+            live_words: true,
             updates: UpdateSettings::default(),
         }
     }

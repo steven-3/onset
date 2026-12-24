@@ -7,6 +7,7 @@ extension Settings {
         activation = value.activation
         micDevice = value.micDevice
         speechModel = value.speechModel.map { ModelId($0) }
+        spokenLanguage = value.spokenLanguage
         mode = ModeId(value.mode)
         modeForOtherApps = value.modeForOtherApps.map { ModeId($0) }
         modes = value.modes.map(Mode.init)
@@ -19,6 +20,7 @@ extension Settings {
         launchAtLogin = value.launchAtLogin
         learnFromEdits = value.learnFromEdits
         smartFormatting = value.smartFormatting
+        readScreen = value.readScreen
         appStyles = value.appStyles
         liveWords = value.liveWords
         updates = value.updates
@@ -30,6 +32,7 @@ extension Settings {
         value.activation = activation
         value.micDevice = micDevice
         value.speechModel = speechModel?.value
+        value.spokenLanguage = spokenLanguage
         value.mode = mode.value
         value.modeForOtherApps = modeForOtherApps?.value
         value.providers = providers.map(\.record)
@@ -40,6 +43,7 @@ extension Settings {
         value.launchAtLogin = launchAtLogin
         value.learnFromEdits = learnFromEdits
         value.smartFormatting = smartFormatting
+        value.readScreen = readScreen
         value.appStyles = appStyles
         value.liveWords = liveWords
         value.updates = updates
