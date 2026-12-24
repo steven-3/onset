@@ -59,6 +59,10 @@ pub(crate) fn from_speech(text: &str, depth: Depth) -> Result<String> {
         return Ok(text.to_owned());
     }
 
+    // Restarts and marks are read from English word order. A text that may be in another language,
+    // "Ich war in dem Garten, in dem alten Garten", keeps them.
+    let english = !crate::smart::looks_foreign(text);
+
     remove_hesitations(&mut tokens, &lower_arena);
     compact(&mut tokens);
 
@@ -71,8 +75,10 @@ pub(crate) fn from_speech(text: &str, depth: Depth) -> Result<String> {
             break;
         }
     }
-    remove_asides(&mut tokens, &lower_arena, depth);
-    compact(&mut tokens);
+    if english {
+        remove_asides(&mut tokens, &lower_arena, depth);
+        compact(&mut tokens);
+    }
     remove_restarts(&mut tokens, &lower_arena);
     compact(&mut tokens);
     settle_commas(&mut tokens, &lower_arena);
@@ -90,15 +96,17 @@ pub(crate) fn from_speech(text: &str, depth: Depth) -> Result<String> {
 
     remove_false_starts(&mut tokens, &lower_arena);
     compact(&mut tokens);
-    // What stood between two copies of a word may be gone now.
-    if remove_first_tries(&mut tokens, &lower_arena) {
-        compact(&mut tokens);
-        remove_stutters_and_repeats(&mut tokens, &lower_arena);
+    if english {
+        // What stood between two copies of a word may be gone now.
+        if remove_first_tries(&mut tokens, &lower_arena) {
+            compact(&mut tokens);
+            remove_stutters_and_repeats(&mut tokens, &lower_arena);
+            compact(&mut tokens);
+        }
+        mend_marks(&mut tokens, &lower_arena);
+        drop_a_loose_end(&mut tokens, &lower_arena);
         compact(&mut tokens);
     }
-    mend_marks(&mut tokens, &lower_arena);
-    drop_a_loose_end(&mut tokens, &lower_arena);
-    compact(&mut tokens);
 
     Ok(render_tokens(&tokens))
 }

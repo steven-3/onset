@@ -143,6 +143,22 @@ fn what_is_said_twice_on_purpose_stays() {
     }
 }
 
+/// The recognizer may name the wrong language or none. English word order says nothing about these.
+#[test]
+fn another_language_keeps_its_words_and_marks() {
+    for said in [
+        "Ich war in dem Garten, in dem alten Garten.",
+        "Die Lampe, die Lampe war an. So kann es bleiben.",
+        "In de tuin, in de oude tuin was het stil.",
+        "A mi me gusta la sopa, la sopa de mi madre.",
+        "Il est dans la maison, dans la grande maison.",
+    ] {
+        for mode in [Mode::clean(), Mode::prompt(), Mode::professional()] {
+            assert_eq!(written(said, &mode), said, "{}", mode.name);
+        }
+    }
+}
+
 /// A model may not take the word that says why, what for or under which condition.
 #[test]
 fn a_rewrite_keeps_the_words_that_carry_the_logic() {
