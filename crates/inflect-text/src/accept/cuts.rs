@@ -112,7 +112,7 @@ fn safe_cuts(source: &str, candidate: &str, mode: &ModeKind) -> Option<String> {
         .map(|(at, sentence)| {
             let gone = &gone[from..from + words[at].len()];
             from += words[at].len();
-            let quotes = sentence.text.matches(['"', '`', '“', '”']).count();
+            let quotes = sentence.text.matches(QUOTES).count();
             let quoted = in_quote || quotes > 0;
             in_quote ^= quotes % 2 == 1;
             if quoted || (!gone.contains(&true) && !matches!(mode, ModeKind::Prompt)) {
@@ -179,9 +179,12 @@ pub fn model_may_cut(text: &str, mode: &ModeKind) -> bool {
             .any(|(sentence, words)| sentence_may_lose_words(sentence.text, words, mode))
 }
 
+const QUOTES: [char; 4] = ['"', '`', '“', '”'];
+
 fn sentence_may_lose_words(text: &str, words: &[String], mode: &ModeKind) -> bool {
     let line = Line::new(text, words);
-    if line.spans.len() != words.len() {
+    // Neither a quote nor a sentence that takes something back is cut.
+    if line.spans.len() != words.len() || text.contains(QUOTES) || corrects_itself(text) {
         return false;
     }
     if (0..words.len()).any(|at| filler_len(&line, at, mode).is_some()) {
@@ -266,7 +269,9 @@ fn cut_sentence(text: &str, words: &[String], gone: &[bool], mode: &ModeKind) ->
         };
         // The model took it for an order only when it kept what is asked.
         let ordered = text.ends_with('?') && !ask.ends_with('?');
-        if frame > 0 && (!ordered || kept * 4 >= opened.len() * 3) && passes() {
+        // The rules cut a "so" that only begins. One they left says what follows from what.
+        let concludes = frame == 1 && words[0] == "so" && !text.ends_with('?');
+        if frame > 0 && !concludes && (!ordered || kept * 4 >= opened.len() * 3) && passes() {
             let rest = cut_sentence(&ask, &opened, &gone[frame..], mode);
             return Some(rest.unwrap_or(ask));
         }
@@ -364,6 +369,10 @@ fn abandoned(line: &Line<'_>, from: usize, to: usize) -> bool {
     let joins =
         |word: &String| ["and", "but", "so", "or", "then", "because"].contains(&word.as_str());
     if (joins(&after[0]) && after[0] != dropped[0]) || dropped.last().is_some_and(joins) {
+        return false;
+    }
+    // "It's late, so we, we stop": the word that says why goes with the first try.
+    if matches!(dropped[0].as_str(), "so" | "because") && after[0] != dropped[0] {
         return false;
     }
     if let [word] = dropped {

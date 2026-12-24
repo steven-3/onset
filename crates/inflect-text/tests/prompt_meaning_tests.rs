@@ -528,8 +528,10 @@ fn prompt_rules_cut_empty_tags_and_tails() {
         if got != want {
             wrong.push(format!("{said:?}\n want {want:?}\n got  {got:?}"));
         }
+        // Clean cuts the tag no one answers, and leaves "or whatever".
         let clean = polish_with_rules(said, &Mode::clean(), &[], Formatting::Smart).unwrap();
-        if clean != said {
+        let tail = said.contains("whatever");
+        if clean != if tail { said } else { want } {
             wrong.push(format!("Clean changed {said:?}\n to {clean:?}"));
         }
     }

@@ -1,19 +1,52 @@
-use inflect_core::Result;
+use inflect_core::{ModeKind, Result};
 use std::ops::Range;
 
+mod asides;
 mod commas;
 mod like;
+mod marks;
 mod repeats;
 mod restarts;
+mod second_try;
 
+use asides::remove_asides;
 use commas::settle_commas;
 pub(crate) use commas::{clash, is_auxiliary, joins_with_a_comma};
-use like::is_filler_like;
+use like::{is_filler_like, is_ly_adverb, is_plain_verb, is_quality, starts_a_noun_phrase};
+use marks::{drop_a_loose_end, mend_marks};
 use repeats::remove_stutters_and_repeats;
 pub(crate) use restarts::collide;
 use restarts::remove_restarts;
+use second_try::remove_first_tries;
+
+/// How far speech is taken towards what a person would write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Depth {
+    /// A message to a friend: hesitations and restarts go, the way someone talks stays.
+    Tone,
+    /// What no reader misses goes too.
+    Light,
+    /// A text that comes to the point.
+    Deep,
+}
+
+impl Depth {
+    pub(crate) fn of(mode: &ModeKind) -> Self {
+        match mode {
+            ModeKind::Casual => Self::Tone,
+            ModeKind::Prompt | ModeKind::Professional => Self::Deep,
+            ModeKind::Raw | ModeKind::Clean | ModeKind::Custom { .. } => Self::Light,
+        }
+    }
+}
 
 pub fn remove_fillers(text: &str) -> Result<String> {
+    from_speech(text, Depth::Light)
+}
+
+/// `text` without what was said and not meant to be written, and with the marks around each cut
+/// mended.
+pub(crate) fn from_speech(text: &str, depth: Depth) -> Result<String> {
     if text.trim().is_empty() {
         return Ok(String::new());
     }
@@ -29,17 +62,42 @@ pub fn remove_fillers(text: &str) -> Result<String> {
     remove_hesitations(&mut tokens, &lower_arena);
     compact(&mut tokens);
 
-    remove_filler_phrases_and_like(&mut tokens, &lower_arena);
+    // "The, like, you know, the": without the second one the first stands before other words.
+    for _ in 0..2 {
+        let said = tokens.len();
+        remove_filler_phrases_and_like(&mut tokens, &lower_arena);
+        compact(&mut tokens);
+        if tokens.len() == said {
+            break;
+        }
+    }
+    remove_asides(&mut tokens, &lower_arena, depth);
     compact(&mut tokens);
     remove_restarts(&mut tokens, &lower_arena);
     compact(&mut tokens);
     settle_commas(&mut tokens, &lower_arena);
 
-    remove_stutters_and_repeats(&mut tokens, &lower_arena);
-    compact(&mut tokens);
-    settle_commas(&mut tokens, &lower_arena);
+    // "If, if we, if we could": once "if" stands there once, "if we" stands there twice.
+    for _ in 0..3 {
+        let said = tokens.len();
+        remove_stutters_and_repeats(&mut tokens, &lower_arena);
+        compact(&mut tokens);
+        settle_commas(&mut tokens, &lower_arena);
+        if tokens.len() == said {
+            break;
+        }
+    }
 
     remove_false_starts(&mut tokens, &lower_arena);
+    compact(&mut tokens);
+    // What stood between two copies of a word may be gone now.
+    if remove_first_tries(&mut tokens, &lower_arena) {
+        compact(&mut tokens);
+        remove_stutters_and_repeats(&mut tokens, &lower_arena);
+        compact(&mut tokens);
+    }
+    mend_marks(&mut tokens, &lower_arena);
+    drop_a_loose_end(&mut tokens, &lower_arena);
     compact(&mut tokens);
 
     Ok(render_tokens(&tokens))
@@ -63,6 +121,8 @@ struct Token<'a> {
     /// The last word of a phrase said more than once.
     repeated: bool,
     transfer_cap: bool,
+    /// The sentence it opened goes on from the one before.
+    lower_first: bool,
 }
 
 impl<'a> Token<'a> {
@@ -231,6 +291,7 @@ fn tokenize(text: &str) -> (Vec<Token<'_>>, String) {
             phrase_after: false,
             repeated: false,
             transfer_cap: false,
+            lower_first: false,
         });
     }
 
@@ -1385,6 +1446,8 @@ fn render_tokens(tokens: &[Token<'_>]) -> String {
         out.push_str(tok.leading);
         if tok.transfer_cap && !has_internal_uppercase(tok.word) {
             push_capitalized(tok.word, &mut out);
+        } else if tok.lower_first && !has_internal_uppercase(tok.word) {
+            out.extend(tok.word.chars().flat_map(char::to_lowercase));
         } else {
             out.push_str(tok.word);
         }

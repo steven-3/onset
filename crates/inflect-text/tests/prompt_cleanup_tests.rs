@@ -3,7 +3,7 @@
 use inflect_core::{Mode, ModeKind};
 use inflect_text::{
     AcceptanceDecision, Formatting, ModelRewrite, RejectReason, VocabMatcher, check_model_output,
-    cuts_from_model, polish_with_rules, prepare_for_model, rewrite_from_model,
+    cuts_from_model, polish_with_rules, prepare_for_model, remove_fillers, rewrite_from_model,
 };
 
 fn rules(text: &str, mode: &Mode) -> String {
@@ -158,7 +158,7 @@ fn nothing_is_left_of_a_tag_but_the_words_that_led_to_it() {
         ("The yard is big. And yeah.", "The yard is big. And yeah."),
         (
             "And yeah, the yard is big, you know what I mean?",
-            "And yeah, the yard is big.",
+            "And the yard is big.",
         ),
     ]);
 }
@@ -187,7 +187,10 @@ fn only_the_prompt_style_cuts_openers() {
 #[test]
 fn a_dictation_that_corrects_itself_keeps_the_rules_text() {
     let said = "Okay so use port 80, no wait, 81. Honestly, the log is empty.";
-    assert_eq!(prompt(said), rules(said, &Mode::clean()));
+    assert_eq!(
+        prompt(said),
+        "Use port 80, no wait, 81. Honestly, the log is empty."
+    );
 }
 
 #[test]
@@ -201,8 +204,10 @@ fn every_prompt_rules_text_passes_the_check_a_rewrite_must_pass() {
             if plain(Mode::prompt()) == plain(Mode::clean()) {
                 continue;
             }
-            // The text a model would edit, which holds the lists and digits the rules write.
+            // The text a model would edit, which holds the lists and digits the rules write, less
+            // the restarts and asides the word rules cut in every mode.
             let said = prepare_for_model(&said, &Mode::prompt(), &matcher, Formatting::Smart).text;
+            let said = remove_fillers(&said).unwrap();
             assert!(
                 matches!(
                     check_model_output(&said, &wrote, &ModeKind::Prompt, Formatting::Smart),

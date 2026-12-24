@@ -594,11 +594,29 @@ fn phrase_repeat_end(
         {
             all_keep_or_num = false;
         }
-        if !is_function_stutter_word(a_lower) {
+        if !is_function_stutter_word(a_lower)
+            && !matches!(a_lower, "maybe" | "probably" | "so" | "that")
+        {
             all_function = false;
         }
     }
     if all_keep_or_num {
+        return None;
+    }
+
+    // "Where are you, are you still there": the first question is whole.
+    if span == 2
+        && is_auxiliary(first_lower)
+        && SUBJECTS.contains(&last_lower)
+        && tokens[start + 1].ends_comma()
+        && prev_active(tokens, start).is_some_and(|p| {
+            !tokens[p].ends_sentence()
+                && matches!(
+                    tokens[p].lower_str(arena),
+                    "where" | "how" | "who" | "what" | "why" | "when"
+                )
+        })
+    {
         return None;
     }
 

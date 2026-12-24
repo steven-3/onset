@@ -226,6 +226,7 @@ fn a_piece_the_model_is_not_asked_about_is_the_same_whatever_it_would_have_said(
             include_str!("../../../fixtures/styles/review/prompt.tsv"),
         ),
         (1, include_str!("../../../fixtures/styles/professional.tsv")),
+        (3, include_str!("../../../fixtures/cleanup/spoken.tsv")),
         (2, include_str!("../../../fixtures/formatting/lists.tsv")),
         (2, include_str!("../../../fixtures/formatting/digits.tsv")),
     ];

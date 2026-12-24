@@ -41,14 +41,14 @@ fn joins(word: &str) -> bool {
 
 /// A clause may start at `i`: a sentence does, a pause stands before it, or a word that joins
 /// clauses stands there and starts one itself.
-fn opens_a_clause(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
+pub(super) fn opens_a_clause(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
     let starts = |at: usize| is_sentence_start(tokens, at) || tokens[at - 1].ends_comma();
     starts(i) || (joins(tokens[i - 1].lower_str(arena)) && starts(i - 1))
 }
 
 /// The words from `from` to `to`, with nothing between them that ends a line, a sentence, or
 /// stands in quotes.
-fn in_one_go(tokens: &[Token<'_>], from: usize, to: usize) -> bool {
+pub(super) fn in_one_go(tokens: &[Token<'_>], from: usize, to: usize) -> bool {
     to < tokens.len()
         && tokens[from..=to].iter().all(|t| !t.protected && !t.removed)
         && tokens[from..to].iter().all(|t| !t.ends_sentence())
@@ -171,7 +171,7 @@ fn half_said_word(tokens: &[Token<'_>], i: usize, arena: &str) -> Option<usize> 
         .then_some(i + 1)
 }
 
-fn is_known_word(word: &str) -> bool {
+pub(super) fn is_known_word(word: &str) -> bool {
     is_common_english_word(word) || crate::smart::is_spoken_english_word(word)
 }
 

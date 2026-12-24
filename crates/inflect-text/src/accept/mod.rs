@@ -1,5 +1,7 @@
 use crate::common_words::is_common_english_word;
-use crate::fillers::{drops_a_foreign_not, drops_a_hesitation_word, drops_a_named_word};
+use crate::fillers::{
+    drops_a_foreign_not, drops_a_hesitation_word, drops_a_named_word, remove_fillers,
+};
 use crate::smart::Formatting;
 use inflect_core::ModeKind;
 
@@ -10,7 +12,8 @@ mod tidy;
 
 use cuts::leaves_out_a_sentence;
 pub use cuts::{ModelRewrite, cuts_from_model, is_messy, model_may_cut, rewrite_from_model};
-use prompt::{check_prompt_output, dropped_qualifier, lost_a_question};
+use prompt::{check_prompt_output, dropped_qualifier, lost_a_question, lower_words};
+pub(crate) use prompt::{so_says_what_for, word_stem};
 pub(crate) use tidy::{cut_spoken_fluff, split_sentences};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,6 +174,7 @@ pub fn check_model_output(
             return AcceptanceDecision::Reject(RejectReason::AnsweredInput);
         }
         if dropped_qualifier(raw_trim, cand)
+            || dropped_logic(raw_trim, cand)
             || drops_a_named_word(raw_trim, cand)
             || leaves_out_a_sentence(raw_trim, cand)
         {
@@ -180,6 +184,99 @@ pub fn check_model_output(
 
     AcceptanceDecision::Accept(cand.to_owned())
 }
+
+/// Words that say how two parts of a text hang together, with the ones that say the same.
+const LOGIC: &[&[&str]] = &[
+    &[
+        "but", "however", "yet", "though", "although", "while", "still",
+    ],
+    &["because", "since", "as", "due"],
+    &["unless", "except", "without"],
+    &["if", "whether", "when", "should", "once"],
+    &["or", "nor", "either"],
+    &["although", "though", "but", "however", "while", "despite"],
+];
+
+/// An edit has fewer words of one kind of `LOGIC` than what was said without its repeats, so a
+/// reason became a claim or a condition an order.
+fn dropped_logic(said: &str, wrote: &str) -> bool {
+    let kept = remove_fillers(said).unwrap_or_else(|_| said.to_owned());
+    if dropped_conclusion(&kept, wrote) {
+        return true;
+    }
+    let (said, wrote) = (expanded_words(&kept), expanded_words(wrote));
+    LOGIC.iter().any(|kind| {
+        let heads = |word: &&String| word.as_str() == kind[0];
+        let same = |word: &&String| kind.contains(&word.as_str());
+        let said_so = said.iter().filter(heads).count();
+        said_so > 0 && wrote.iter().filter(same).count() < said_so
+    })
+}
+
+/// "It is full. So put it down" became two facts, or "so it doesn't tip over" a claim. A "so" that
+/// opens the dictation has nothing to conclude from, and one before a request only leads in.
+fn dropped_conclusion(said: &str, wrote: &str) -> bool {
+    let concludes = split_sentences(said)
+        .iter()
+        .enumerate()
+        .map(|(at, sentence)| {
+            let words = lower_words(sentence.text);
+            (0..words.len())
+                .filter(|&so| words[so] == "so")
+                .filter(|&so| {
+                    let rest = &words[so + 1..];
+                    let next = rest.first().map_or("", String::as_str);
+                    so_says_what_for(rest)
+                        || (at > 0 && so == 0 && !ONLY_LEADS_TO.contains(&next) && !next.is_empty())
+                })
+                .count()
+        })
+        .sum::<usize>();
+    concludes > 0
+        && lower_words(wrote)
+            .iter()
+            .filter(|word| {
+                matches!(
+                    word.as_str(),
+                    "so" | "therefore" | "thus" | "hence" | "accordingly" | "consequently"
+                )
+            })
+            .count()
+            < concludes
+}
+
+/// What a "so" that says nothing stands before: a request, another word like it, or its own
+/// phrase ("so far").
+const ONLY_LEADS_TO: &[&str] = &[
+    "yeah",
+    "okay",
+    "ok",
+    "basically",
+    "anyway",
+    "like",
+    "um",
+    "uh",
+    "far",
+    "can",
+    "could",
+    "would",
+    "will",
+    "please",
+    "what",
+    "how",
+    "why",
+    "where",
+    "when",
+    "who",
+    "is",
+    "are",
+    "do",
+    "does",
+    "did",
+    "much",
+    "many",
+    "good",
+];
 
 pub fn accept_model_output(
     raw: &str,

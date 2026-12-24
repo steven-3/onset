@@ -1,6 +1,6 @@
 use crate::accept::cut_spoken_fluff;
 use crate::false_starts::remove_safe_false_starts;
-use crate::fillers::remove_fillers;
+use crate::fillers::{Depth, from_speech};
 use crate::format::format_for;
 use crate::smart::{self, Figures, Formatting};
 use crate::vocab::{VocabMatchResult, VocabMatcher};
@@ -89,7 +89,7 @@ fn polish_traced(
     let formatting = smart::for_text(text, formatting);
     let repaired = smart::repair(text, |word| matcher.reads(word));
     let spelled = smart::respell(&repaired, formatting, fired);
-    let cleaned = remove_fillers(&spelled.text)?;
+    let cleaned = from_speech(&spelled.text, Depth::of(&mode.kind))?;
     let cleaned = if cleaned.trim().is_empty() {
         if matches!(mode.kind, ModeKind::Clean | ModeKind::Casual) {
             spelled.text.into_owned()
@@ -108,9 +108,7 @@ fn polish_traced(
     let shaped = smart::shape(&matched.text, formatting, figures_for(&mode.kind), fired);
     let mut formatted = format_for(&shaped, &mode.kind, formatting, matcher)?;
     if matches!(mode.kind, ModeKind::Prompt)
-        && let Some(cut) = cut_spoken_fluff(&formatted, formatting, || {
-            prepare_for_model(text, mode, matcher, formatting).text
-        })
+        && let Some(cut) = cut_spoken_fluff(&formatted, formatting)
     {
         formatted = cut;
     }

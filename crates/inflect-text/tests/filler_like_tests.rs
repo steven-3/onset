@@ -29,7 +29,7 @@ fn filler_like_is_removed() {
         // Before the verb, alone or with another filler between.
         (
             "We're gonna like basically leave it open.",
-            "We're gonna basically leave it open.",
+            "We're gonna leave it open.",
         ),
         (
             "I'm gonna like, um, move the tests.",
@@ -242,5 +242,37 @@ fn a_hesitation_without_such_talk_still_goes() {
             "Drop the word like, and then, um, fix the header.",
             "Drop the word like, and then fix the header.",
         ),
+    ]);
+}
+
+#[test]
+fn like_goes_when_what_stands_before_it_waits_for_what_follows() {
+    check(&[
+        (
+            "I want you to make like some drawings.",
+            "I want you to make some drawings.",
+        ),
+        (
+            "She lost access to like the whole garage.",
+            "She lost access to the whole garage.",
+        ),
+        (
+            "It means that like if you leave, the lamp goes off.",
+            "It means that if you leave, the lamp goes off.",
+        ),
+        (
+            "You could like simplify the form.",
+            "You could simplify the form.",
+        ),
+    ]);
+    check_kept(&[
+        "Tools I use like the saw are in the shed.",
+        "It is a tool for you to use like a hammer.",
+        "You can use it like a brush.",
+        "We make changes like renaming files.",
+        "I think like the customer does.",
+        "He went on like nothing happened.",
+        "I want them to like the design.",
+        "I do like the photo.",
     ]);
 }
