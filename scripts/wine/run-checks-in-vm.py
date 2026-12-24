@@ -4740,13 +4740,15 @@ REQUIRED_TESTS: dict[str, tuple[str, ...]] = {
 RELEASE_WORKER_TESTS_DEPS = Path("target/windows-worker-tests/x86_64-pc-windows-gnu/release/deps")
 # Test executables with no test that runs on Windows: the app's binary target, the FFI crate,
 # the engine's Unix-only rewrite cancel test, the live preview test, which needs the real
-# recognizer that this build leaves out, the release signing tool's binary target, and the check of
-# the character before the cursor in AppKit fields (step 6a reads it in a Windows field).
+# recognizer that this build leaves out, the test of the user's own voice, which needs that too and
+# speaks with macOS voices, the release signing tool's binary target, and the check of the character
+# before the cursor in AppKit fields (step 6a reads it in a Windows field).
 NO_TESTS_ON_WINDOWS = {
     "Onset",
     "inflect_ffi",
     "local_llm_cancel",
     "live_preview",
+    "own_voice",
     "onset_release_sign",
     "macos_char_before_cursor",
 }

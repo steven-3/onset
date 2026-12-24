@@ -30,6 +30,8 @@ final class FakeMicrophone: AudioSource {
 
 final class FakeRecognizer: Recognizer {
     var starting: Duration = .zero
+    /// Holds the start until the test lets it go on, however slow the Mac is.
+    var startIsHeld = false
     var startFails: ListeningProblem?
     var final: String? = ""
     var finishHangs = false
@@ -39,6 +41,7 @@ final class FakeRecognizer: Recognizer {
 
     func start(language: Locale, hints: [String]) async throws -> AsyncThrowingStream<HeardWords, any Error> {
         if starting > .zero { try? await Task.sleep(for: starting) }
+        while startIsHeld { try? await Task.sleep(for: .milliseconds(5)) }
         if let startFails { throw startFails }
         let (stream, words) = AsyncThrowingStream<HeardWords, any Error>.makeStream()
         self.words = words
@@ -237,13 +240,14 @@ struct DictationSessionTests {
 
     /// The user waits for the microphone alone.
     @Test func aRecognizerThatStartsSlowlyHoldsUpNothingAndHearsAllInOrder() async {
-        recognizer.starting = .milliseconds(150)
+        recognizer.startIsHeld = true
         session.start(mode: "casual")
         await until("the microphone opens") { microphone.isOpen }
         #expect(session.recognizerReady == nil)
         for step in 1...4 { microphone.say(Float(step) / 5, count: 800) }
         await until("listening") { session.phase == .listening && recognizer.fed == 3200 }
         #expect(session.recognizerReady == nil)
+        recognizer.startIsHeld = false
         await until("the recognizer is ready") { session.recognizerReady != nil }
         microphone.say(0.9, count: 800)
         await until("fed") { recognizer.fed == 4000 }
