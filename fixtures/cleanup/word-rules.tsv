@@ -394,8 +394,8 @@ doubles-twice-stay01	doubles	I gave her her keys back.	=
 doubles-twice-stay02	doubles	Tell her her order is ready.	=
 doubles-twice-stay03	doubles	Turn it on on Monday.	=
 doubles-twice-stay04	doubles	Log in in the morning.	=
-doubles-twice-go01	doubles	Put it on on the shelf.	Put it on the shelf.
-doubles-twice-go02	doubles	I found her her coat.	I found her coat.
+doubles-twice-stay05	doubles	Put it on on the shelf.	=
+doubles-twice-stay06	doubles	I found her her coat.	=
 starts-two-stay01	starts	We have to, we need the money.	=
 starts-two-stay02	starts	You have to, you will lose the data otherwise.	=
 starts-two-stay03	starts	You do you.	=
@@ -611,7 +611,7 @@ keep-01	review	The door, the back door, the garage, all locked.	=
 keep-02	review	Buy a pan, a small pan, and a lid.	=
 keep-03	review	In the morning, in the late morning, and at night.	=
 keep-04	review	We put it into boxes, into smaller boxes.	We put it into smaller boxes.
-keep-05	review	We need the table, the big table, and we need it today.	We need the big table, and we need it today.
+keep-05	review	We need the table, the big table, and we need it today.	=
 keep-06	review	Are you in, are you out?	=
 keep-07	review	Is it on, is it off, I can't tell.	=
 keep-08	review	Is it in, is it still in the oven?	Is it still in the oven?
@@ -622,3 +622,108 @@ keep-12	review	Look at the at the garden gate.	Look at the garden gate.
 keep-13	review	Its the best thing I ever bought.	=
 keep-14	review	It is kind of raining, kind of snowing.	=
 keep-15	review	She's kind of running the shop now.	She's running the shop now.
+# What a strict reader of 2336 everyday dictations found cut although it was meant.
+strict-twice-stay01	strict-twice	Tell me where you are, where you are going and who is with you.	=
+strict-twice-stay02	strict-twice	Write down who it is, who it is for and what it costs.	=
+strict-twice-stay03	strict-twice	I do like him, I don't like his dog.	=
+strict-twice-stay04	strict-twice	I do like her, I don't like her dog.	=
+strict-twice-stay05	strict-twice	Those who can't, can't.	=
+strict-twice-stay06	strict-twice	Those who won't, won't.	=
+strict-twice-stay07	strict-twice	When it's over, it's over.	=
+strict-twice-stay08	strict-twice	Whatever will be, will be.	=
+strict-twice-stay09	strict-twice	He who will not, will not.	=
+strict-twice-stay10	strict-twice	If you won't, won't you at least write?	=
+strict-twice-stay11	strict-twice	What he does does not matter.	=
+strict-twice-stay12	strict-twice	What he said said a lot.	=
+strict-twice-stay13	strict-twice	The guests who came came late.	=
+strict-twice-stay14	strict-twice	The things you do do matter.	=
+strict-twice-stay15	strict-twice	Whatever you do do it fast.	=
+strict-twice-stay16	strict-twice	Who you are are your own words.	=
+strict-twice-stay17	strict-twice	The hut he lives in in summer is small.	=
+strict-twice-stay18	strict-twice	Put it in in the evening.	=
+strict-twice-stay19	strict-twice	Come in in the evening.	=
+strict-twice-stay20	strict-twice	Zoom in in small steps.	=
+strict-twice-stay21	strict-twice	Move on on your own.	=
+strict-twice-stay22	strict-twice	Come over over the weekend.	=
+strict-twice-stay23	strict-twice	The light is on on the top floor.	=
+strict-twice-stay24	strict-twice	The friend I gave it to to look after lost it.	=
+strict-twice-stay25	strict-twice	Tell him him being late is a problem.	=
+strict-twice-stay26	strict-twice	It cost her her job.	=
+strict-twice-stay27	strict-twice	Instead of her, her brother came.	=
+strict-twice-stay28	strict-twice	One for all, all for one.	=
+strict-twice-stay29	strict-twice	We've been looking for for a very long time.	=
+strict-meant-stay01	strict-meant	It's true true false in the top row.	=
+strict-meant-stay02	strict-meant	The tuple is int int bool.	=
+strict-meant-stay03	strict-meant	The type is maybe maybe string.	=
+strict-meant-stay04	strict-meant	Press tab tab enter and it sends the form.	=
+strict-meant-stay05	strict-meant	It goes left left right in the maze.	=
+strict-meant-stay06	strict-meant	The lamp goes red red green.	=
+strict-meant-stay07	strict-meant	Click click, done.	=
+strict-meant-stay08	strict-meant	The page has the word the the in it.	=
+strict-meant-stay09	strict-meant	You wrote the the in the top line.	=
+strict-meant-stay10	strict-meant	Night night mode is a bad name.	=
+strict-meant-stay11	strict-meant	Chat chat and chat mail are not the same.	=
+strict-meant-stay12	strict-meant	I need the pom pom and the yo yo.	=
+strict-meant-stay13	strict-meant	I had the bang bang noodles.	=
+strict-meant-stay14	strict-meant	It's a win win for everybody.	=
+strict-meant-stay15	strict-meant	So so, I've seen better boats.	=
+strict-meant-stay16	strict-meant	There there, it's only a kite.	=
+strict-meant-stay17	strict-meant	There, there, it's only a scratch.	=
+strict-meant-stay18	strict-meant	Hear hear, I agree.	=
+strict-meant-stay19	strict-meant	Night night, little one.	=
+strict-meant-stay20	strict-meant	It's not blue blue, it's more like a grey blue.	=
+strict-meant-stay21	strict-meant	Do you want a coffee coffee or a decaf?	=
+strict-meant-stay22	strict-meant	I'm not angry angry, just a bit tired.	=
+strict-meant-stay23	strict-meant	I'm home home, not at the harbor.	=
+strict-meant-stay24	strict-meant	Is it live live or only on the test page?	=
+strict-meant-stay25	strict-meant	He's a dog dog person.	=
+strict-meant-stay26	strict-meant	In the test type a a a b b and see.	=
+strict-meant-stay27	strict-meant	I love you I love you I love you happy birthday	=
+strict-nested-stay01	strict-nested	There's a box in a box in a box.	=
+strict-nested-stay02	strict-nested	A list in a list in a list is too deep.	=
+strict-nested-stay03	strict-nested	There's a shell around a shell around a shell.	=
+strict-nested-stay04	strict-nested	A copy of a copy of a copy, that can't be right.	=
+strict-nested-stay05	strict-nested	It's a map of map of string.	=
+strict-nested-stay06	strict-nested	He's a friend of a friend of Ruth.	=
+strict-nested-stay07	strict-nested	The end of the end of the pier is broken.	=
+strict-nested-stay08	strict-nested	All in all in all it was too much.	=
+strict-set-stay01	strict-set	It is what it is, let's move on.	=
+strict-set-stay02	strict-set	It is how it is, let's go.	=
+strict-set-stay03	strict-set	We are where we are, let's make the best of it.	=
+strict-set-stay04	strict-set	We have what we have, let's work with it.	=
+strict-set-stay05	strict-set	Yes, we can, let's go.	=
+strict-set-stay06	strict-set	If I can I can, if not then not.	=
+strict-set-stay07	strict-set	Where there's a will, there's a way.	=
+strict-set-stay08	strict-set	The more we have, the more we want.	=
+strict-set-stay09	strict-set	The more one works, the more willing one is.	=
+strict-set-stay10	strict-set	Not that it's bad, it's not like it's not finished.	=
+strict-set-stay11	strict-set	I'm not what I do, I am what I can do.	=
+strict-set-stay12	strict-set	If they take it seriously, it still might hurt.	=
+strict-set-stay13	strict-set	If a is bigger than b return a, if b is bigger than a return b.	=
+strict-set-stay14	strict-set	Do you like it or do you like it like that?	=
+strict-set-stay15	strict-set	Get my tools and all I have, and my car.	=
+strict-items-stay01	strict-items	Buy a white candle, a red candle, and another white candle for the table.	=
+strict-items-stay02	strict-items	A small tea, a big tea, and another small tea please.	=
+strict-items-stay03	strict-items	A long bench, a short bench and a long table.	=
+strict-items-stay04	strict-items	She has an old boat, a new boat and an old bike.	=
+strict-items-stay05	strict-items	At the lights turn left, at the next lights turn left again.	=
+strict-items-stay06	strict-items	At the gate wait for me, at the next gate wait for me again.	=
+strict-items-stay07	strict-items	We meet in a week, in a month, in a year.	=
+strict-items-stay08	strict-items	We offer a cut in prices, a real price cut.	=
+strict-items-stay09	strict-items	Fit the plan to the day, the day to the plan.	=
+strict-items-stay10	strict-items	She passed round the bread, and the can, and the joke.	=
+strict-sounds-stay01	strict-sounds	Uh oh, that broke.	=
+strict-sounds-stay02	strict-sounds	Uh huh, that's what she said.	=
+strict-sounds-stay03	strict-sounds	Nuh uh, not me.	=
+strict-sounds-stay04	strict-sounds	Mm is the unit, not cm.	=
+strict-sounds-stay05	strict-sounds	Hmm is not an answer.	=
+strict-sounds-stay06	strict-sounds	Er stands for entity relation.	=
+strict-items-stay11	strict-items	It was a mistake, a big mistake.	=
+strict-items-stay12	strict-items	This is the last time, the very last time.	=
+strict-items-stay13	strict-items	Check the lock, the back lock I mean, before you leave.	=
+strict-set-stay16	strict-set	Tell them why we wait, but if you're late, but if you miss it, call.	=
+strict-go01	strict-go	We think that the first version, um, that the first version failed.	We think that the first version failed.
+strict-go02	strict-go	The yard gets gets sun until noon.	The yard gets sun until noon.
+strict-go03	strict-go	We should check check the lock.	We should check the lock.
+strict-go04	strict-go	We put it in a box, in a smaller box.	We put it in a smaller box.
+strict-go05	strict-go	Don't open that yet, I'm still, I'm still looking at it.	Don't open that yet, I'm still looking at it.

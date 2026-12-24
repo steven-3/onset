@@ -7,6 +7,7 @@
 //! that would not read on without it stays as it was said, and so does every cue nothing fits.
 
 mod cues;
+mod doubt;
 mod things;
 
 use super::commas::is_auxiliary;
@@ -351,6 +352,9 @@ impl<'t> Said<'t, '_> {
         if (whole..cue.start).any(|k| self.tokens[k].protected) {
             return None;
         }
+        if self.is_in_doubt(cue, whole) {
+            return None;
+        }
         // "I don't mean the red one, I mean the blue one".
         if cue.only_i_mean && (whole..cue.start).any(|k| matches!(self.word(k), "mean" | "meant")) {
             return None;
@@ -396,10 +400,11 @@ impl<'t> Said<'t, '_> {
             let framed = self
                 .after_its_frame(new)
                 .filter(|_| cue.force == Force::Strong || !crosses);
+            let stands_in = |fix: &Fix| !self.talks_back(cue, whole, fix.old.start, new);
             let fix = self
                 .named_again(&place, new)
                 .or_else(|| self.with_a_limit(&place, new))
-                .or_else(|| self.same_clause(&place, new))
+                .or_else(|| self.same_clause(&place, new).filter(stands_in))
                 .or_else(|| self.same_verb(&place, new))
                 .or_else(|| self.another_order(&place, new))
                 .or_else(|| self.same_kind(&place, new))
@@ -409,6 +414,7 @@ impl<'t> Said<'t, '_> {
                     self.same_kind(&place, framed)
                         .or_else(|| self.same_opening(&place, framed))
                         .or_else(|| self.same_name(&place, framed))
+                        .filter(stands_in)
                 })
                 .or_else(|| self.same_name(&place, new))
                 .or_else(|| self.same_ending(&place, new))
@@ -553,6 +559,9 @@ impl<'t> Said<'t, '_> {
             return None;
         }
         if cue.wants_a_number && !new.is_a_plain_number() && old.kinds != new.kinds {
+            return None;
+        }
+        if self.denies_the_new_one(cue, &old, &new) {
             return None;
         }
         if self.says_the_same(old.core..old.core_end, new.core..new.core_end)
@@ -1750,6 +1759,19 @@ impl<'t> Said<'t, '_> {
             let word = self.word(k);
             word.len() > 3 && word.ends_with('s') && !word.ends_with("ss") && self.is_content(k)
         };
+        // "Rounded corners, no, square" and "a wooden table, no, round": the new word is said for the
+        // first of the two, and "rounded square" is neither.
+        let describes = |word: &str| {
+            is_a_color(word)
+                || is_quality(word)
+                || says_a_state(word)
+                || is_a_shape(word)
+                || (word.len() > 4 && word.ends_with("ed"))
+        };
+        if !alike && describes(self.word(last - 1)) && (describes(new) || (many(last) && !many(at)))
+        {
+            return None;
+        }
         if !alike
             && many(at)
             && !many(last)
@@ -1794,7 +1816,7 @@ impl<'t> Said<'t, '_> {
                 // "Free on the web, no, paid".
                 || (points(self.word(last - 1))
                     && (is_quality(new) || new.ends_with("ed") || says_a_state(new))));
-        if no_noun && !alike {
+        if !alike && (no_noun || self.another_may_be_meant(place, last)) {
             return None;
         }
         // "He left, no, stayed" would be fine. "It rained, no, people left" has a subject.
@@ -1804,6 +1826,19 @@ impl<'t> Said<'t, '_> {
             new: at..at + 1,
             it: None,
         })
+    }
+
+    /// "Viewers by default, no, editors", "blue on hover, no, green": what the one new word stands
+    /// for may be the last word or the one the last phrase was said about.
+    fn another_may_be_meant(&self, place: &Place<'_>, last: usize) -> bool {
+        let phrase = last - usize::from(points(self.word(last - 1)));
+        let Some(before) = phrase.checked_sub(2).filter(|&k| k >= place.start) else {
+            return false;
+        };
+        let word = self.word(before);
+        let is_a_verb =
+            self.has_a_verb(before) || is_plain_verb(word) || opens_with_a_verb(word, Some("the"));
+        is_preposition(self.word(phrase - 1)) && self.is_content(before) && !is_a_verb
     }
 
     /// "Scratch that" with nothing in its place: the last sentence or clause goes.
@@ -2261,6 +2296,14 @@ fn says_a_state(word: &str) -> bool {
                 | "round"
                 | "transparent"
         )
+}
+
+/// What a corner, a table or a button can be, said like a thing.
+fn is_a_shape(word: &str) -> bool {
+    matches!(
+        word,
+        "round" | "square" | "oval" | "flat" | "circular" | "rectangular" | "wooden" | "plastic"
+    )
 }
 
 /// "By default", "for now": it says how the whole sentence is meant, and is no thing.

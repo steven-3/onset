@@ -41,6 +41,10 @@ pub(super) struct Cue {
     pub(super) only_i_mean: bool,
     /// "Make that": a number follows.
     pub(super) wants_a_number: bool,
+    /// One announcement and no second one: "no", and not "no wait".
+    pub(super) alone: bool,
+    /// "Or actually", "or rather" may name what else would do.
+    pub(super) offers: bool,
 }
 
 /// One announcement: how many words, and what they weigh.
@@ -184,9 +188,17 @@ impl Said<'_, '_> {
                 rephrases: found.rephrases || last.is_some_and(|cue: Cue| cue.rephrases),
                 paused_before,
                 paused_after: self.stops(stop - 1),
-                only_no: count == 1 && matches!(self.word(from), "no" | "nope"),
+                // "Or no" and "oh no" answer nothing. "Snow or no snow" does not correct.
+                only_no: count == 1
+                    && matches!(self.word(from), "no" | "nope")
+                    && !((paused_before || self.stops(stop - 1))
+                        && (at..from).any(|k| matches!(self.word(k), "or" | "oh"))),
                 only_i_mean: count == 1 && self.word(from) == "i",
                 wants_a_number: count == 1 && self.word(from) == "make",
+                alone: count == 1,
+                offers: count == 1
+                    && self.word(at) == "or"
+                    && matches!(self.word(stop - 1), "actually" | "rather"),
             });
             end = stop;
             if self

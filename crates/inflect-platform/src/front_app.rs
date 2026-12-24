@@ -80,11 +80,6 @@ impl FrontApp for PlatformFrontApp {
         crate::macos::screen_text::read(budget)
     }
 
-    #[cfg(target_os = "macos")]
-    fn stop_reading_windows(&self) {
-        crate::macos::browser_tree::give_all_back();
-    }
-
     // Windows keeps the default for now: it notices no corrections yet.
     #[cfg(target_os = "macos")]
     fn pasted_field(&self, app: &AppContext) -> Option<Box<dyn PastedField>> {

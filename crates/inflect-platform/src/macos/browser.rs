@@ -1,24 +1,11 @@
-//! Browsers build the accessibility tree of a page only when something asks for it, and their
-//! private windows must never be read.
+//! Which app is a browser, and which of its windows are private. Those are never read.
 //!
-//! A Chromium browser takes about two seconds to build the tree after the first request. Nothing
-//! waits for that: the first dictation in a browser goes without the page, the next one has it.
-//! Onset takes its request back after some minutes without a dictation there and when it quits, and
-//! leaves the switch alone when it was on before, for VoiceOver.
+//! Safari makes the text of a page readable by itself. A Chromium browser does it only when some
+//! app turns on `AXEnhancedUserInterface` in it, as VoiceOver does. Onset does not: that changes
+//! how the whole browser works, so there it finds the text only when it is readable already.
 
-use crate::macos::{ax, page};
+use crate::macos::page;
 use inflect_core::page::is_browser;
-use objc2_application_services::{AXError, AXUIElement};
-use objc2_core_foundation::{CFBoolean, CFString};
-use std::sync::Mutex;
-use std::thread;
-use std::time::{Duration, Instant};
-
-/// How long a page stays readable after the last dictation in that browser.
-const KEEP_TREE: Duration = Duration::from_secs(5 * 60);
-/// How long a browser that is busy may keep Onset from quitting.
-const ANSWER_SECS: f32 = 0.5;
-const SWITCH: &str = "AXEnhancedUserInterface";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Browser {
@@ -90,83 +77,6 @@ impl Browser {
             Self::Unknown => false,
         }
     }
-
-    /// Asks a browser for the tree of its page, if it is one that waits to be asked.
-    pub fn ask_for_tree(self, app: &AXUIElement, pid: libc::pid_t) {
-        if !matches!(self, Self::Chromium(_)) {
-            return;
-        }
-        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(kept) = kept.iter_mut().find(|k| k.pid == pid) {
-            kept.used = Instant::now();
-            return;
-        }
-        // On already, and not by Onset.
-        if ax::copy_bool_attribute(app, SWITCH) == Some(true) || !switch(app, true) {
-            return;
-        }
-        let first = kept.is_empty();
-        kept.push(Kept {
-            pid,
-            used: Instant::now(),
-        });
-        if first {
-            let _ = thread::Builder::new()
-                .name("inflect-browser-tree".to_owned())
-                .spawn(give_back_unused);
-        }
-    }
-}
-
-struct Kept {
-    pid: libc::pid_t,
-    used: Instant,
-}
-
-impl Kept {
-    fn give_back(&self) {
-        // SAFETY: A pid and the standard constructor. For an app that is gone the switch fails.
-        let app = unsafe { AXUIElement::new_application(self.pid) };
-        ax::set_messaging_timeout(&app, ANSWER_SECS);
-        switch(&app, false);
-    }
-}
-
-/// Takes the request back from every browser, because Onset quits. Left on, the next start would
-/// find it on and take it for somebody else's.
-pub fn give_all_back() {
-    for browser in KEPT.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
-        browser.give_back();
-    }
-}
-
-static KEPT: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
-
-/// Takes the request back from every browser without a dictation for `KEEP_TREE`. Ends with the
-/// last one.
-fn give_back_unused() {
-    loop {
-        thread::sleep(Duration::from_secs(30));
-        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-        kept.retain(|browser| {
-            let unused = browser.used.elapsed() >= KEEP_TREE;
-            if unused {
-                browser.give_back();
-            }
-            !unused
-        });
-        if kept.is_empty() {
-            return;
-        }
-    }
-}
-
-fn switch(app: &AXUIElement, on: bool) -> bool {
-    let key = CFString::from_static_str(SWITCH);
-    // SAFETY: A valid element, a string and a boolean.
-    let err = unsafe { app.set_attribute_value(&key, CFBoolean::new(on).as_ref()) };
-    // Chrome does it and answers that it cannot.
-    err == AXError::Success || ax::copy_bool_attribute(app, SWITCH) == Some(on)
 }
 
 /// Safari's words for a private window in the languages it has, in lower case.

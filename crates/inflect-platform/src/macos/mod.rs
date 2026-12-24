@@ -1,5 +1,5 @@
 pub mod ax;
-pub mod browser_tree;
+pub mod browser;
 pub mod clock;
 pub mod front_app;
 pub mod hotkey;

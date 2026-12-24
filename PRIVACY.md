@@ -15,7 +15,7 @@ When you hold the key, Onset reads the text of the window in front: what is visi
 - **Some windows are never read:** a window whose focused field is a password field, one that Onset cannot tell from a password field while macOS protects typing (secure input), password managers (the ones Onset knows, and every app that says so in its name), and private browser windows. A password field anywhere else in the window is left out. Safari, Chrome, Brave and Edge tell Onset whether a window is private. Other browsers do not, so Onset reads nothing in them.
 - **You can turn it off:** Settings > General > **Use names from your screen**. Then no window is read at all.
 
-A browser makes the text of a page readable only when an app asks for it. Onset asks when you dictate in Chrome, Brave or Edge, and takes the request back five minutes after the last dictation there, or when you quit Onset.
+Chrome, Brave and Edge make the text of a page readable only when an app turns that on in the browser. Onset does not, so it reads a page there only when something else, such as VoiceOver, has turned it on.
 
 ## The text you just dictated
 
