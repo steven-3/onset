@@ -7,6 +7,7 @@
 //! that would not read on without it stays as it was said, and so does every cue nothing fits.
 
 mod cues;
+mod doubt;
 mod things;
 
 use super::commas::is_auxiliary;
@@ -351,6 +352,9 @@ impl<'t> Said<'t, '_> {
         if (whole..cue.start).any(|k| self.tokens[k].protected) {
             return None;
         }
+        if self.is_in_doubt(cue, whole) {
+            return None;
+        }
         // "I don't mean the red one, I mean the blue one".
         if cue.only_i_mean && (whole..cue.start).any(|k| matches!(self.word(k), "mean" | "meant")) {
             return None;
@@ -396,10 +400,11 @@ impl<'t> Said<'t, '_> {
             let framed = self
                 .after_its_frame(new)
                 .filter(|_| cue.force == Force::Strong || !crosses);
+            let stands_in = |fix: &Fix| !self.talks_back(cue, whole, fix.old.start, new);
             let fix = self
                 .named_again(&place, new)
                 .or_else(|| self.with_a_limit(&place, new))
-                .or_else(|| self.same_clause(&place, new))
+                .or_else(|| self.same_clause(&place, new).filter(stands_in))
                 .or_else(|| self.same_verb(&place, new))
                 .or_else(|| self.same_kind(&place, new))
                 .or_else(|| self.same_opening(&place, new))
@@ -408,6 +413,7 @@ impl<'t> Said<'t, '_> {
                     self.same_kind(&place, framed)
                         .or_else(|| self.same_opening(&place, framed))
                         .or_else(|| self.same_name(&place, framed))
+                        .filter(stands_in)
                 })
                 .or_else(|| self.same_name(&place, new))
                 .or_else(|| self.same_ending(&place, new))
@@ -525,6 +531,9 @@ impl<'t> Said<'t, '_> {
             .or_else(|| self.one_of_them(place, &new))?;
         let tight = !cue.paused_before || !cue.paused_after;
         if cue.wants_a_number && !new.is_a_plain_number() && old.kinds != new.kinds {
+            return None;
+        }
+        if self.denies_the_new_one(cue, &old, &new) {
             return None;
         }
         if self.says_the_same(old.core..old.core_end, new.core..new.core_end)

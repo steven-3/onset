@@ -97,6 +97,9 @@ impl<'t> Line<'t, '_> {
 
     /// The second try opens as the first did.
     fn said_again(&self, i: usize) -> Option<usize> {
+        if self.word(i) == "a" && self.next(i) == "a" && self.is_a_letter(i) {
+            return None;
+        }
         let last = (i + LONGEST).min(self.tokens.len().saturating_sub(1));
         // The nearest one: "in the, in the box in the hall".
         (i + 1..last).find(|&m| in_one_go(self.tokens, i, m) && self.is_second_try(i, m))
@@ -126,10 +129,6 @@ impl<'t> Line<'t, '_> {
         }
         if !paused {
             return false;
-        }
-        // "The third bus, this third or fourth bus".
-        if first != again && points(first) && points(again) {
-            return self.names_it_better(i, m);
         }
         // "Are you, do you want": the question had its subject and no verb.
         if end == i + 1
@@ -167,9 +166,25 @@ impl<'t> Line<'t, '_> {
             return false;
         }
         // "The bigger it is, the harder": and "as good as", "so do I, so do you".
-        if matches!(first, "as" | "than" | "both" | "either" | "neither" | "nor")
-            || self.answers(end)
+        if matches!(
+            first,
+            "as" | "than" | "both" | "either" | "neither" | "nor" | "not"
+        ) || self.answers(end)
+            || self.compares(i)
         {
+            return false;
+        }
+        // "My tools and all I have, and my car" adds one.
+        if matches!(first, "and" | "or") && same < 2 && subject_root(self.word(i + 1)).is_none() {
+            return false;
+        }
+        // "I'm not what I do, I am what I can do", "if they take it seriously, it may hurt": the
+        // first words end a clause that is whole.
+        let inside = self.relates(i)
+            || (subject_root(first).is_some() && !self.starts_a_clause(i))
+            || (is_auxiliary(self.word(end))
+                && (i + 1..end).any(|k| asks_for(self.word(k)) || is_condition(self.word(k))));
+        if inside && !opens_a_name(self.word(end)) {
             return false;
         }
         // "Why can't I, why do I": what is asked is whole without its verb.
@@ -186,23 +201,11 @@ impl<'t> Line<'t, '_> {
         let same_shape = same >= 2 && !joins(last);
         // Without a pause only a word that cannot stand before the second try shows it, and only
         // close by: "because the because it's", not "what you mean when you say it".
-        let heard =
-            paused || ((opens_a_name(last) || is_subject_contraction(last)) && len <= same + 2);
+        let breaks_off = opens_a_name(last)
+            || (is_subject_contraction(last)
+                && (joins(first) || is_condition(first) || self.is_adverb(i)));
+        let heard = paused || (breaks_off && len <= same + 2);
         if waits && heard && len > 1 && (held || same_shape) && !self.is_whole_without(i, end) {
-            return true;
-        }
-        // "But if you're late, but if you miss it": "but" opens no second condition.
-        if paused && same >= 2 && joins(first) && matches!(self.word(i + 1), "if" | "when") {
-            return true;
-        }
-        // "How do we lift how do we make sure": a question inside another.
-        if !paused
-            && same >= 3
-            && len <= same + 2
-            && matches!(first, "how" | "why" | "where" | "when" | "what" | "who")
-            && is_auxiliary(self.word(i + 1))
-            && subject_root(self.word(i + 2)).is_some()
-        {
             return true;
         }
         if !paused {
@@ -222,8 +225,14 @@ impl<'t> Line<'t, '_> {
                 .map_or("", |k| self.word(k));
             says_which_way(self.word(end)) && says_which_way(last)
         };
-        let left_hanging =
-            !other_way && (is_auxiliary(self.word(end)) || leads_a_phrase(self.word(end)));
+        // "The can" and "his will" are things.
+        let is_a_thing = (i..end).next_back().is_some_and(|k| {
+            let before = self.word(k);
+            opens_a_name(before)
+        });
+        let left_hanging = !other_way
+            && !is_a_thing
+            && (is_auxiliary(self.word(end)) || leads_a_phrase(self.word(end)));
         if left_hanging && len > 1 && !asks {
             let whole = subject_root(first).is_some()
                 // "It is, it just needs a push" answers.
@@ -237,7 +246,7 @@ impl<'t> Line<'t, '_> {
             }
         }
         // "Into issues, into smaller boxes".
-        if leads_a_phrase(first) || points(first) || owns(first) {
+        if leads_a_phrase(first) {
             return self.names_it_better(i, m);
         }
         // "Is the oven, is the big oven free": a question that names its subject only.
@@ -247,17 +256,28 @@ impl<'t> Line<'t, '_> {
             && len == 3
             && (points(self.word(i + 1)) || owns(self.word(i + 1)))
             && (points(self.word(m + 1)) || owns(self.word(m + 1)))
+            && self.comes_back(end, m, len)
     }
 
     /// A phrase and the same phrase with more in it. Not when the second opens a clause of its
     /// own: "check the logs, the old logs will tell you".
     fn names_it_better(&self, i: usize, m: usize) -> bool {
         let says_something = (i..m).any(|k| !is_function_stutter_word(self.word(k)));
-        // "This is the third one, this third" holds a verb.
-        let is_phrase =
-            (i..m).all(|k| !is_auxiliary(self.word(k)) && subject_root(self.word(k)).is_none());
+        // "This is the third one, this third" holds a verb, and so does "at the gate wait for me,
+        // at the next gate wait for me again".
+        let is_phrase = (i..m).all(|k| {
+            let word = self.word(k);
+            let orders = k > i + 2 && opens_with_a_verb(word, Some("the"));
+            !is_auxiliary(word) && subject_root(word).is_none() && !orders
+        });
+        let another = (m..(m + m - i + LATER).min(self.tokens.len())).any(|k| {
+            let word = self.word(k);
+            matches!(word, "next" | "other" | "another" | "second")
+        }) && !(i..m)
+            .any(|k| matches!(self.word(k), "next" | "other" | "another" | "second"));
         says_something
             && is_phrase
+            && !another
             && self.holds_what_it_says(i, m)
             && self.is_named_at_once(i, m)
             && !self.is_an_item(i, m)
@@ -267,6 +287,18 @@ impl<'t> Line<'t, '_> {
     /// "The door, the back door, the garage", "a pan, a small pan, and a lid": the second phrase
     /// stops, and another one of the same shape comes after it. Both are items of a list.
     fn is_an_item(&self, i: usize, m: usize) -> bool {
+        // "In a week, in a month, in three months".
+        let earlier = i > 0
+            && self.tokens[i - 1].pauses()
+            && (i.saturating_sub(LONGEST)..i)
+                .rev()
+                .take_while(|&k| !self.tokens[k].ends_sentence())
+                .any(|k| self.word(k) == self.word(i));
+        let another_count = (m..(m + m - i + 1).min(self.tokens.len()))
+            .any(|k| super::NUMBER_WORDS.contains(&self.word(k)) && !self.comes_back_in(k, i, m));
+        if earlier || another_count {
+            return true;
+        }
         let stop = (m..(m + m - i + LATER).min(self.tokens.len()))
             .find(|&k| !self.tokens[k].trailing.is_empty());
         let Some(stop) = stop.filter(|&k| self.tokens[k].trailing == ",") else {
@@ -278,6 +310,11 @@ impl<'t> Line<'t, '_> {
         let word = self.word(item);
         (leads_a_phrase(self.word(m)) && leads_a_phrase(word))
             || (opens(self.word(m)) && opens(word))
+    }
+
+    /// The word at `k` stands between `from` and `to`.
+    fn comes_back_in(&self, k: usize, from: usize, to: usize) -> bool {
+        (from..to).any(|j| self.word(j) == self.word(k))
     }
 
     /// The last word of the first phrase comes back in the second before another phrase starts:
@@ -300,12 +337,23 @@ impl<'t> Line<'t, '_> {
             .any(|k| word_stem(self.word(k)) == said)
     }
 
-    /// `holds_all`, with "like", "want" and "said" as words that say something: "the food they
-    /// like, the food they eat" are two.
+    /// Every word of the first phrase but the one that opens it is in the second, before that one
+    /// stops: not in "a white candle, a red candle, and one more white candle" nor in "a cut in the
+    /// prices, a real cut".
     fn holds_what_it_says(&self, i: usize, m: usize) -> bool {
-        (i..m)
-            .filter(|&k| !is_function_stutter_word(self.word(k)) && !self.is_adverb(k))
-            .all(|k| self.comes_back(k, m, m - i))
+        let stop = (m..self.tokens.len())
+            .find(|&k| !self.tokens[k].trailing.is_empty() || joins(self.next(k)))
+            .map_or(self.tokens.len(), |k| k + 1);
+        // In the same order: not "the plan to the day, the day to the plan".
+        let mut from = m + 1;
+        (i + 1..m)
+            .filter(|&k| !points(self.word(k)) && !owns(self.word(k)) && !self.is_adverb(k))
+            .all(|k| {
+                let said = word_stem(self.word(k));
+                let found = (from..stop).find(|&j| word_stem(self.word(j)) == said);
+                from = found.map_or(stop, |j| j + 1);
+                found.is_some()
+            })
     }
 
     /// A finite verb follows the second phrase, so it is the subject of a new clause.
@@ -376,15 +424,50 @@ impl<'t> Line<'t, '_> {
     /// The word at `at` cannot end what someone says, whatever came before it.
     fn waits(&self, at: usize) -> bool {
         let word = self.word(at);
+        // "I like her, I don't like her brother."
+        if word == "her" {
+            return false;
+        }
         if opens_a_name(word) {
-            // "From the A to B".
-            return self.tokens[at].word != "A";
+            // "From the A to B", "if a is less than b return a".
+            return !self.is_a_letter(at);
         }
         if joins(word) || is_condition(word) {
             return word != "so" && word != "then";
         }
         // "It's", "we're": the verb is there and what it says is not. "I", "we": no verb.
         is_subject_contraction(word) || matches!(word, "i" | "we" | "he" | "she" | "they")
+    }
+
+    /// "A" stands for something: "from A to B", "if a is less than b", "type a a b".
+    fn is_a_letter(&self, at: usize) -> bool {
+        let names_one = |k: usize| {
+            let next = self.next(k);
+            is_auxiliary(next) || matches!(next, "than" | "a" | "b" | "plus" | "equals")
+        };
+        self.word(at) == "a"
+            && (self.tokens[at].word == "A"
+                || (0..self.tokens.len()).any(|k| self.word(k) == "a" && names_one(k)))
+    }
+
+    /// "The more we have, the more we want", "the sooner the better".
+    fn compares(&self, i: usize) -> bool {
+        let more = self.word(i + 1);
+        self.word(i) == "the" && (matches!(more, "more" | "less" | "worse") || more.ends_with("er"))
+    }
+
+    /// The word before `i` ties it to a clause: "what I do", "where there's a will".
+    fn relates(&self, i: usize) -> bool {
+        let before = i
+            .checked_sub(1)
+            .filter(|&b| !self.tokens[b].pauses() && !self.tokens[b].ends_sentence())
+            .map_or("", |b| self.word(b));
+        is_condition(before)
+            || asks_for(before)
+            || matches!(
+                before,
+                "that" | "all" | "everything" | "whatever" | "as" | "than"
+            )
     }
 
     /// "Why can't I, do I need one" and "she knew what I meant by the": a question word or a
@@ -743,20 +826,6 @@ impl<'t> Line<'t, '_> {
         let hesitated =
             self.tokens[last].had_hesitation_after && subject_root(self.word(i)).is_some();
         let unbroken = (i..last).all(|k| self.tokens[k].trailing.is_empty());
-        let relates = i > 0
-            && (is_condition(self.word(i - 1))
-                || matches!(
-                    self.word(i - 1),
-                    "what"
-                        | "that"
-                        | "which"
-                        | "who"
-                        | "all"
-                        | "everything"
-                        | "whatever"
-                        | "as"
-                        | "than"
-                ));
         // "Get one, get one free" and "he said, he said it twice" are whole both times.
         let named = points(on) || owns(on) || super::NUMBER_WORDS.contains(&on);
         // "Dana will, Dana will bring it".
@@ -764,7 +833,7 @@ impl<'t> Line<'t, '_> {
         let waits = names_what_it_takes(self.word(last)) || ((named || helps) && len > 1);
         (self.tokens[last].trailing == ","
             && unbroken
-            && !relates
+            && !self.relates(i)
             && waits
             && (self.starts_a_clause(i) || hesitated)
             && !joins(on)
@@ -782,9 +851,12 @@ impl<'t> Line<'t, '_> {
             .find(|&k| !self.tokens[k].trailing.is_empty())?;
         let opens =
             matches!(self.word(i), "what" | "maybe") || subject_root(self.word(i)).is_some();
+        // "Yes, we can, let's go" and "it is what it is, let's go" say all they mean to.
         let stops = self.tokens[end].pauses()
-            && (matches!(self.word(end), "just")
-                || (is_auxiliary(self.word(end)) && !is_negated(self.word(end))));
+            && (self.word(end) == "just"
+                || (matches!(self.word(i), "what" | "maybe")
+                    && is_auxiliary(self.word(end))
+                    && !is_negated(self.word(end))));
         let empty =
             (i..=end).all(|k| self.is_light(k) || matches!(self.word(k), "what" | "if" | "maybe"));
         if !(opens && stops && empty) {
@@ -875,6 +947,14 @@ fn is_condition(word: &str) -> bool {
     matches!(
         word,
         "if" | "when" | "unless" | "until" | "while" | "whether" | "although" | "since"
+    )
+}
+
+/// "What", "where": a question word, which also ties one clause to another.
+fn asks_for(word: &str) -> bool {
+    matches!(
+        word,
+        "what" | "where" | "who" | "how" | "which" | "why" | "whom" | "whose"
     )
 }
 

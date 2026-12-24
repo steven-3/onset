@@ -2,14 +2,16 @@
 //! it, and takes over the first copy's place in the sentence.
 
 use super::commas::{is_auxiliary, needs_more};
+use super::like::{is_ly_adverb, names_what_it_takes};
 use super::restarts::gives_up_a_denial;
 use super::{
-    INCOMPLETE_PHRASE_TAILS, KEEP_DOUBLES, LIKE_OBJECT_FOLLOWERS, MODALS, NUMBER_WORDS,
-    SO_OPENER_FOLLOWERS, SUBJECTS, THAT_STUTTER_FOLLOWERS, Token, has_double_is_opener,
-    has_repeat_mention_introducer, has_safe_clause_opener_for_comma_content,
+    IMPERATIVE_STARTERS, INCOMPLETE_PHRASE_TAILS, KEEP_DOUBLES, LIKE_OBJECT_FOLLOWERS, MODALS,
+    NP_OPENERS, NUMBER_WORDS, SO_OPENER_FOLLOWERS, SUBJECTS, THAT_STUTTER_FOLLOWERS, Token,
+    has_double_is_opener, has_repeat_mention_introducer, has_safe_clause_opener_for_comma_content,
     has_safe_verb_slot_prev, has_subordinate_or_relative_opener, is_dash_separator_token,
-    is_function_stutter_word, is_pronoun_i, is_proper_name_repeat, is_sentence_start,
-    is_single_ascii_letter, is_stutter_trailing_sep, next_active, prev_active, stutter_base_lower,
+    is_function_stutter_word, is_plain_verb, is_pronoun_i, is_proper_name_repeat,
+    is_sentence_start, is_single_ascii_letter, is_stutter_trailing_sep, next_active, prev_active,
+    stutter_base_lower,
 };
 
 pub(super) fn remove_stutters_and_repeats(tokens: &mut [Token<'_>], arena: &str) {
@@ -107,6 +109,10 @@ pub(super) fn remove_stutters_and_repeats(tokens: &mut [Token<'_>], arena: &str)
             continue;
         }
 
+        if let Some(end) = said_three_times(tokens, i, arena) {
+            i = end;
+            continue;
+        }
         let repeat = [5usize, 4, 3, 2]
             .into_iter()
             .find_map(|span| phrase_repeat_end(tokens, i, span, arena).map(|end| (span, end)));
@@ -204,6 +210,17 @@ fn restart_after_opening(tokens: &[Token<'_>], start: usize, arena: &str) -> Opt
     if !opens {
         return None;
     }
+    // "The more we have, the more we want".
+    if tokens[start].lower_str(arena) == "the"
+        && matches!(
+            tokens[start + 1..]
+                .first()
+                .map_or("", |t| t.lower_str(arena)),
+            "more" | "less"
+        )
+    {
+        return None;
+    }
     for span in [5usize, 4, 3] {
         for extra in [1usize, 2] {
             let again = start + span + extra;
@@ -240,8 +257,6 @@ fn restart_after_opening(tokens: &[Token<'_>], start: usize, arena: &str) -> Opt
                                 | "they're"
                                 | "i"
                                 | "we"
-                                | "and"
-                                | "or"
                                 | "if"
                         )
                 })
@@ -289,7 +304,8 @@ fn should_keep_single_repeat(
             .map(|n| tokens[n].lower_str(arena));
         let clearly_opener_stutter = is_sentence_start(tokens, start)
             && next_w.is_some_and(|nw| SO_OPENER_FOLLOWERS.binary_search(&nw).is_ok());
-        return !clearly_opener_stutter;
+        // "So so, I've seen better."
+        return !clearly_opener_stutter || (!has_comma && tokens[last].ends_comma());
     } else if KEEP_DOUBLES.binary_search(&w).is_ok() {
         // "Very, um, very good" looked for a word. "No, um, no" is said twice.
         let stresses = matches!(
@@ -329,7 +345,8 @@ fn should_keep_single_repeat(
     if ends_a_clause(tokens, start, arena) || (w == "i" && answers(tokens, start, arena)) {
         return true;
     }
-    if !has_comma
+    // "There, there, it's only a scratch."
+    if ((!has_comma && !has_dash) || matches!(w, "there" | "here"))
         && !tokens[start].had_hesitation_after
         && belongs_twice(tokens, start, last, arena)
     {
@@ -346,13 +363,12 @@ fn should_keep_single_repeat(
                 is_auxiliary(before) && (is_auxiliary(after) || MODALS.contains(&after))
             }
             "this" | "these" | "those" => is_auxiliary(after),
-            "her" => matches!(before, "is" | "was" | "it's" | "that's" | "not"),
+            // "Instead of her, her sister came", "one for all, all for one".
+            "her" => !before.is_empty(),
+            "all" => leads(before),
             // "Whatever you do, do it soon."
-            "do" | "does" | "did" | "have" | "has" | "be" | "is" | "are" | "can" | "could"
-            | "will" | "would" | "should" | "was" | "were" => {
-                has_subordinate_or_relative_opener(tokens, start, arena)
-            }
-            _ => false,
+            // "Those who can't, can't."
+            _ => is_auxiliary(w) && has_subordinate_or_relative_opener(tokens, start, arena),
         };
         if two_clauses {
             return true;
@@ -390,9 +406,9 @@ fn should_keep_single_repeat(
 
     // Content words (not function words) are kept when standalone, sentence-final, or introduced
     // as a mentioned/code word ("Banana banana", "The code word is banana banana.").
-    // When comma-joined, only collapse a content word in a clear mid-clause verb/adverb slot
-    // (never at sentence start, never 3+ emphatic copies, and never when the first copy could be
-    // the head of a noun phrase after a determiner, possessive, or adjective).
+    // Only collapse a content word in a clear mid-clause verb/adverb slot (never at sentence start,
+    // never 3+ emphatic copies, and never when the first copy could be the head of a noun phrase
+    // after a determiner, possessive, or adjective).
     if !is_function_stutter_word(w) {
         // Said three times, a word is meant: "test test test".
         if copies >= 3 {
@@ -413,17 +429,86 @@ fn should_keep_single_repeat(
         if has_comma && takes_up_the_order(tokens, start, last, arena) {
             return false;
         }
-        if has_comma
-            && (is_sentence_start(tokens, start)
-                || has_subordinate_or_relative_opener(tokens, start, arena)
-                || !has_safe_clause_opener_for_comma_content(tokens, start, arena)
-                || !has_safe_verb_slot_prev(tokens, start, arena))
+        // "We should check check the logs". Anywhere else the word may be meant twice: "press tab
+        // tab enter", "it's not blue blue", "the people who came came late".
+        if is_a_finite_verb(tokens, start, arena) {
+            return false;
+        }
+        if is_sentence_start(tokens, start)
+            || has_subordinate_or_relative_opener(tokens, start, arena)
+            || !has_safe_clause_opener_for_comma_content(tokens, start, arena)
+            || !has_safe_verb_slot_prev(tokens, start, arena)
+            || (!has_comma && stresses(tokens, start, arena))
         {
             return true;
         }
     }
 
     false
+}
+
+/// "The corner gets gets sun": only a verb, right after its subject, and no clause before it that
+/// the first copy could end: "the pay she gets gets smaller".
+fn is_a_finite_verb(tokens: &[Token<'_>], start: usize, arena: &str) -> bool {
+    let word = |k: usize| tokens[k].lower_str(arena);
+    let finite = matches!(
+        word(start),
+        "gets"
+            | "goes"
+            | "makes"
+            | "needs"
+            | "wants"
+            | "says"
+            | "takes"
+            | "gives"
+            | "keeps"
+            | "comes"
+            | "seems"
+            | "knows"
+    );
+    let clause = (0..start)
+        .rev()
+        .take_while(|&k| !tokens[k].ends_sentence() && !tokens[k].ends_comma());
+    let words: Vec<&str> = clause.map(word).collect();
+    finite
+        && words.first().is_some_and(|w| !is_function_stutter_word(w))
+        && !words.iter().any(|w| SUBJECTS.contains(w))
+        && !has_subordinate_or_relative_opener(tokens, start, arena)
+}
+
+/// "It's not blue blue", "I'm home home": after a form of "be" only an "-ing" word is a verb.
+fn stresses(tokens: &[Token<'_>], start: usize, arena: &str) -> bool {
+    let word = tokens[start].lower_str(arena);
+    let before = prev_active(tokens, start)
+        .and_then(|p| {
+            let adverb = is_ly_adverb(tokens[p].lower_str(arena));
+            if adverb {
+                prev_active(tokens, p)
+            } else {
+                Some(p)
+            }
+        })
+        .map_or("", |p| tokens[p].lower_str(arena));
+    !word.ends_with("ing")
+        && (matches!(
+            before,
+            "am" | "is"
+                | "are"
+                | "was"
+                | "were"
+                | "be"
+                | "been"
+                | "being"
+                | "not"
+                | "isn't"
+                | "aren't"
+                | "wasn't"
+                | "weren't"
+                | "it"
+                | "that's"
+        ) || before.ends_with("'s")
+            || before.ends_with("'m")
+            || before.ends_with("'re"))
 }
 
 /// "Have one, have one helper": a verb and a count whose noun only the second try says. "Get one,
@@ -501,66 +586,153 @@ fn takes_up_the_order(tokens: &[Token<'_>], start: usize, last: usize, arena: &s
         && (next == "in" || LIKE_OBJECT_FOLLOWERS.contains(&next))
 }
 
-/// "I gave her her keys back" and "turn it on on Monday": the first copy ends one phrase and the
-/// second opens the next.
+/// "I gave her her keys back", "turn it on on Monday", "what he does does not matter": the first
+/// copy ends one part of the sentence and the second opens the next.
 fn belongs_twice(tokens: &[Token<'_>], start: usize, last: usize, arena: &str) -> bool {
     let word = |at: Option<usize>| at.map_or("", |k| tokens[k].lower_str(arena));
-    let before = prev_active(tokens, start).filter(|&p| !tokens[p].ends_sentence());
-    let after = next_active(tokens, last).filter(|_| !tokens[last].ends_sentence());
-    match tokens[start].lower_str(arena) {
+    let same_sentence = |at: usize| {
+        prev_active(tokens, at).filter(|&p| !tokens[p].ends_sentence() && !tokens[p].ends_comma())
+    };
+    let before = same_sentence(start);
+    let earlier = word(before.and_then(same_sentence));
+    let before = word(before);
+    let after = word(
+        next_active(tokens, last)
+            .filter(|_| !tokens[last].ends_sentence() && !tokens[last].ends_comma()),
+    );
+    let doubled = tokens[start].lower_str(arena);
+    let someone = |word: &str| {
+        matches!(
+            word,
+            "it" | "them" | "that" | "this" | "him" | "her" | "us" | "me" | "you"
+        )
+    };
+    let asks = || {
+        (0..start)
+            .rev()
+            .take_while(|&k| !tokens[k].ends_sentence())
+            .any(|k| {
+                matches!(
+                    tokens[k].lower_str(arena),
+                    "what"
+                        | "whatever"
+                        | "who"
+                        | "whoever"
+                        | "which"
+                        | "whichever"
+                        | "where"
+                        | "wherever"
+                        | "how"
+                        | "all"
+                )
+            })
+    };
+    match doubled {
         "her" => {
-            after.is_some()
-                && matches!(
-                    word(before),
-                    "give"
-                        | "gave"
-                        | "tell"
-                        | "told"
-                        | "show"
-                        | "showed"
-                        | "send"
-                        | "sent"
-                        | "ask"
-                        | "asked"
+            let ends_there = !is_function_stutter_word(before) || leads(before);
+            !after.is_empty() && !before.is_empty() && ends_there
+        }
+        // "Tell him him being late is a problem".
+        "him" | "them" | "us" | "me" => true,
+        // "The light is on on the second floor", "zoom in in small steps", not "the page in in
+        // the menu".
+        "in" | "on" | "off" | "over" | "up" | "down" | "out" | "by" | "around" | "through"
+        | "along" => {
+            let names_a_thing = NP_OPENERS.binary_search(&earlier).is_ok();
+            let is = matches!(before, "is" | "are" | "was" | "were" | "it's");
+            // "I took the letters in in the morning".
+            let says_when = (last + 1..(last + 4).min(tokens.len())).any(|k| {
+                matches!(
+                    tokens[k].lower_str(arena),
+                    "morning"
+                        | "afternoon"
+                        | "evening"
+                        | "day"
+                        | "week"
+                        | "month"
+                        | "year"
+                        | "spring"
+                        | "summer"
+                        | "autumn"
+                        | "winter"
+                )
+            });
+            someone(before)
+                || says_when
+                || matches!(before, "be" | "been")
+                || (is && doubled != "in")
+                || (!before.is_empty() && !is_function_stutter_word(before) && !names_a_thing)
+        }
+        // "The friend I gave it to to look after".
+        "to" => someone(before) || asks(),
+        // "I've been looking for for a very long time".
+        "at" | "for" | "with" | "from" | "about" | "of" => asks() || before.ends_with("ing"),
+        // "There there, don't cry."
+        "there" | "here" => {
+            !(is_auxiliary(after) && after != "don't"
+                || matches!(after, "seems" | "might" | "comes" | "goes"))
+        }
+        // "The type is maybe maybe string".
+        "maybe" => !after.is_empty() && !is_function_stutter_word(after),
+        // "The text has the the in it": the word itself is meant.
+        "the" | "a" | "an" => {
+            after.is_empty()
+                || is_auxiliary(after)
+                || matches!(
+                    after,
+                    "in" | "on" | "at" | "from" | "with" | "and" | "or" | "twice" | "again"
                 )
         }
-        "on" | "in" => {
-            let names_a_time = matches!(
-                word(after),
-                "monday"
-                    | "tuesday"
-                    | "wednesday"
-                    | "thursday"
-                    | "friday"
-                    | "saturday"
-                    | "sunday"
-                    | "january"
-                    | "february"
-                    | "march"
-                    | "april"
-                    | "may"
-                    | "june"
-                    | "july"
-                    | "august"
-                    | "september"
-                    | "october"
-                    | "november"
-                    | "december"
-            );
-            // "Turn it on", "log in": a verb, or one with a short object, takes the first copy.
-            let takes_it = matches!(word(before), "it" | "them" | "that" | "this")
-                || (before.is_some() && !is_function_stutter_word(word(before)));
-            takes_it && (names_a_time || word(after) == "the" && is_particle_verb(word(before)))
+        // "The things you do do matter", "whatever you do do it fast". "How many are are you
+        // taking" only asks.
+        _ if is_auxiliary(doubled)
+            && (!SUBJECTS.contains(&after) || SUBJECTS.contains(&before)) =>
+        {
+            let left_out = SUBJECTS.contains(&before)
+                && !earlier.is_empty()
+                && !is_function_stutter_word(earlier);
+            left_out || asks()
         }
         _ => false,
     }
 }
 
-/// A verb that "on" or "in" may belong to: "log in in the morning".
-fn is_particle_verb(word: &str) -> bool {
+/// "I love you I love you I love you": said three times, a whole phrase is meant. Where it ends.
+fn said_three_times(tokens: &[Token<'_>], start: usize, arena: &str) -> Option<usize> {
+    let word = |k: usize| tokens[k].lower_str(arena);
+    (2..=5).find_map(|span| {
+        let end = start + 3 * span;
+        let copies = end <= tokens.len()
+            && (start..end - span).all(|k| word(k) == word(k + span) && !tokens[k].protected);
+        let last = copies.then(|| word(start + span - 1))?;
+        let whole = INCOMPLETE_PHRASE_TAILS.binary_search(&last).is_err()
+            && !names_what_it_takes(last)
+            && !matches!(last, "think" | "guess" | "suppose" | "mean")
+            && (start..start + span).any(|k| !is_function_stutter_word(word(k)));
+        whole.then_some(end)
+    })
+}
+
+/// A preposition that ties one thing to another.
+fn leads(word: &str) -> bool {
     matches!(
         word,
-        "log" | "logged" | "sign" | "signed" | "turn" | "turned" | "move" | "moved"
+        "about"
+            | "around"
+            | "at"
+            | "by"
+            | "for"
+            | "from"
+            | "in"
+            | "inside"
+            | "into"
+            | "of"
+            | "on"
+            | "over"
+            | "to"
+            | "under"
+            | "with"
+            | "within"
     )
 }
 
@@ -658,9 +830,13 @@ fn phrase_repeat_end(
     let is_epistemic_opener = span == 2
         && matches!(first_lower, "i" | "we" | "you" | "he" | "she" | "they")
         && matches!(last_lower, "think" | "guess" | "suppose" | "mean");
+    // "And so on and so on", but "and in the, and in the".
+    let stops_short = matches!(
+        last_lower,
+        "the" | "a" | "an" | "my" | "our" | "your" | "his" | "its" | "their"
+    );
     let is_coord_emphatic = matches!(first_lower, "and" | "or")
-        && !is_incomplete_tail
-        && !(SUBJECTS.contains(&last_lower) || last_lower == "then");
+        && !(stops_short || SUBJECTS.contains(&last_lower) || last_lower == "then");
     // "On and on and on", "over and over and over".
     let goes_on = span == 2
         && (matches!(last_lower, "and" | "or")
@@ -673,10 +849,42 @@ fn phrase_repeat_end(
     if is_coord_emphatic || goes_on || lists {
         return None;
     }
-    // "I keep, um, I keep changing it": a hesitation and the same subject and verb.
+    let names_a_thing = matches!(
+        first_lower,
+        "the" | "a" | "an" | "my" | "our" | "your" | "this" | "that" | "these" | "those"
+    );
+    // "I keep, um, I keep changing it", "that the first one, um, that the first one failed": a
+    // hesitation and the same words again.
     let hesitated = tokens[start + span - 1].had_hesitation_after
-        && SUBJECTS.contains(&first_lower)
+        && (SUBJECTS.contains(&first_lower) || names_a_thing)
         && !has_subordinate_or_relative_opener(tokens, start, arena);
+    let paused = tokens[start + span - 1].ends_comma();
+    // "A list of a list of names", "a box in a box in a box": one inside the other.
+    let opens_the_next = matches!(last_lower, "the" | "a" | "an" | "my" | "our" | "your")
+        && span > 2
+        && leads(tokens[start + span - 2].lower_str(arena));
+    let is_a_thing = matches!(
+        first_lower,
+        "the" | "a" | "an" | "my" | "our" | "your" | "his" | "her" | "their"
+    ) || prev_active(tokens, start).is_some_and(|p| {
+        matches!(
+            tokens[p].lower_str(arena),
+            "the" | "a" | "an" | "my" | "our" | "your"
+        )
+    }) || !(is_function_stutter_word(first_lower)
+        || is_auxiliary(first_lower)
+        || is_plain_verb(first_lower)
+        || IMPERATIVE_STARTERS.contains(&first_lower)
+        || first_lower.ends_with("ing")
+        || first_lower.ends_with("ed"));
+    if (leads(last_lower) || opens_the_next)
+        && is_a_thing
+        && !all_function
+        && !paused
+        && !tokens[start + span - 1].had_hesitation_after
+    {
+        return None;
+    }
     let counts_a_thing = span == 2 && counts_a_thing(tokens, start, arena);
     let certain = all_function
         || is_incomplete_tail
@@ -684,10 +892,6 @@ fn phrase_repeat_end(
         || is_epistemic_opener
         || hesitated
         || counts_a_thing;
-    let names_a_thing = matches!(
-        first_lower,
-        "the" | "a" | "an" | "my" | "our" | "your" | "this" | "that" | "these" | "those"
-    );
     let has_a_subject = span > 2 && SUBJECTS.contains(&first_lower);
     if !certain && !names_a_thing && !has_a_subject {
         return None;
@@ -812,15 +1016,42 @@ fn phrase_repeat_end(
             return None;
         }
     }
-    if follower == Some(first_lower) && matches!(last_lower, "by" | "after" | "for" | "to") {
+    // "Fit the plan to the day, the day to the plan": each is meant.
+    let tied = names_a_thing
+        && paused
+        && prev_active(tokens, start).is_some_and(|p| {
+            !tokens[p].ends_comma() && follower == Some(tokens[p].lower_str(arena))
+        });
+    if tied {
         return None;
     }
-    // "If you can, you can start", "if you have to, you have to" and "that's how it is, it is
-    // what it is".
-    if SUBJECTS.contains(&first_lower)
-        && (is_auxiliary(last_lower) || last_lower == "to")
-        && tokens[start + span - 1].ends_comma()
-        && has_subordinate_or_relative_opener(tokens, start, arena)
+    // "All in all in all", "day by day by day".
+    if follower == Some(first_lower) && (leads(last_lower) || last_lower == "after") {
+        return None;
+    }
+    // "If you can, you can start", "when it's over, it's over" and "that's how it is, it is what it
+    // is": two clauses. Only after "if you have the, you have the" the first one is not whole.
+    let has_an_opener = has_subordinate_or_relative_opener(tokens, start, arena)
+        && !prev_active(tokens, start).is_some_and(|p| tokens[p].ends_comma());
+    let conditional = SUBJECTS.contains(&first_lower) && is_auxiliary(last_lower);
+    // "Because it's old, and then, and then we" goes on.
+    let joins = matches!(first_lower, "and" | "but" | "so" | "or");
+    let right_after = prev_active(tokens, start)
+        .is_some_and(|p| super::is_subordinate_opener_word(tokens[p].lower_str(arena)));
+    let no_verb = matches!(last_lower, "i" | "we" | "he" | "she" | "they");
+    let whole = paused && !(is_epistemic_opener || stops_short || no_verb || joins);
+    if has_an_opener && ((conditional && (paused || right_after)) || whole) {
+        return None;
+    }
+    // "Tell me where you are, where you are going and who is with you".
+    if paused
+        && span > 2
+        && matches!(
+            first_lower,
+            "what" | "where" | "who" | "how" | "which" | "why"
+        )
+        && is_auxiliary(last_lower)
+        && !is_sentence_start(tokens, start)
     {
         return None;
     }
