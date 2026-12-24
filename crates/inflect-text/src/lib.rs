@@ -29,8 +29,8 @@ pub use learn::{
 };
 pub use pieces::{Piece, fit_between, pieces};
 pub use pipeline::{
-    polish_with_matcher, polish_with_matcher_with_hits, polish_with_rules, prepare_for_model,
-    smart_rules_fired,
+    is_command_line, polish_for_place, polish_with_matcher, polish_with_matcher_with_hits,
+    polish_with_rules, prepare_for_model, prepare_for_place, smart_rules_fired,
 };
 pub use prompts::{PromptPair, build_mode_prompt, build_piece_prompt};
 pub use smart::Formatting;

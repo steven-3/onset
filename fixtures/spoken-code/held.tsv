@@ -1,0 +1,183 @@
+# Code said out loud, and ordinary words that only sound like it. Invented sentences.
+# place: term (a terminal), code (an editor or a coding assistant), prose (mail, chat, notes).
+# want: the finished text. "=" is a trap: no word may become a symbol.
+# This is the held half: for the last check, never tuned on.
+place	said	want
+term	Git diff.	git diff
+term	git switch dash c feature slash search	git switch -c feature/search
+term	Git checkout dash b chore slash update deps.	git checkout -b chore/update-deps
+term	PNPM run build.	pnpm run build
+term	npm install dash dash legacy dash peer dash deps	npm install --legacy-peer-deps
+term	docker build dash t web app dot	docker build -t web app .
+term	docker ps dash a	docker ps -a
+term	cd dot dot slash packages	cd ../packages
+term	CD crates slash core.	cd crates/core
+term	git commit dash m add retry to the upload	git commit -m "add retry to the upload"
+term	Git commit dash dash amend.	git commit --amend
+term	git push origin feature slash new header	git push origin feature/new-header
+term	git log dash n twenty	git log -n 20
+term	cargo build dash p web dash server	cargo build -p web-server
+term	go test dot slash dot dot dot	go test ./...
+term	grep dash r todo source	grep -r todo source
+term	mkdir dash p docs slash images	mkdir -p docs/images
+term	rm dash rf dist	rm -rf dist
+term	python scripts slash seed underscore data dot py	python scripts/seed_data.py
+term	npx prettier dash dash write dot	npx prettier --write .
+term	curl local host eight thousand slash api slash orders	curl localhost:8000/api/orders
+term	kill dash nine one two eight eight	kill -9 1288
+term	git reset dash dash hard head	git reset --hard HEAD
+term	git diff dash dash stat main	git diff --stat main
+term	npm install lodash at latest	npm install lodash@latest
+term	scp report dot csv admin at example dot org	scp report.csv admin@example.org
+term	gh pr create dash dash draft	gh pr create --draft
+term	uh, git fetch	git fetch
+term	yarn add dash dash dev vitest	yarn add --dev vitest
+term	tail dash f logs slash app dot log	tail -f logs/app.log
+term	cat dot env	cat .env
+term	npm run lint colon fix	npm run lint:fix
+term	slash model	/model
+term	Slash resume.	/resume
+term	cargo clippy dash dash all dash targets	cargo clippy --all-targets
+code	Look into server dot js and fix the crash.	Look into server.js and fix the crash.
+code	Rename lib slash format dot ts to lib slash dates dot ts.	Rename lib/format.ts to lib/dates.ts.
+code	Start it with dash dash watch please.	Start it with --watch please.
+code	Run pytest with dash v and show me the first failure.	Run pytest with -v and show me the first failure.
+code	Add the dash dash no dash cache flag.	Add the --no-cache flag.
+code	The import from at slash hooks slash use dash auth is broken.	The import from @/hooks/use-auth is broken.
+code	Create at slash components slash card dot tsx.	Create @/components/card.tsx.
+code	Sort by created underscore at in the query.	Sort by created_at in the query.
+code	We need an environment variable called stripe underscore secret underscore key.	We need an environment variable called STRIPE_SECRET_KEY.
+code	Look at main dot test dot js, it never finishes.	Look at main.test.js, it never finishes.
+code	After that run slash review on the branch.	After that run /review on the branch.
+code	Start npm run storybook and look at local host six thousand and six.	Start npm run storybook and look at localhost:6006.
+code	Do git switch dash c hotfix slash payments and start there.	Do git switch -c hotfix/payments and start there.
+code	Name the branch feature slash invoice export and open a pull request.	Name the branch feature/invoice-export and open a pull request.
+code	The variable is camel case total price.	The variable is totalPrice.
+code	Add a column named snake case last login.	Add a column named last_login.
+code	The component is pascal case price table.	The component is PriceTable.
+code	The css class is kebab case card header.	The css class is card-header.
+code	It is documented on docs dot example dot com slash guides slash setup.	It is documented on docs.example.com/guides/setup.
+code	The strict flag is missing in ts config dot json.	The strict flag is missing in tsconfig.json.
+code	Write that down in agents dot md.	Write that down in AGENTS.md.
+code	Bump the version in cargo dot toml.	Bump the version in Cargo.toml.
+code	A post to slash api slash orders slash new times out.	A post to /api/orders/new times out.
+code	Redirect slash home to the dashboard.	Redirect /home to the dashboard.
+code	The slash settings route needs a login.	The /settings route needs a login.
+code	Use json dot parse in a try block.	Use JSON.parse in a try block.
+code	Take it from process dot env dot node underscore env.	Take it from process.env.NODE_ENV.
+code	Is dot env in the dot docker ignore?	Is .env in the .dockerignore?
+code	Bind it to zero dot zero dot zero dot zero.	Bind it to 0.0.0.0.
+code	The chart is made with three dot js.	The chart is made with Three.js.
+code	Every dot py file under scripts slash tools needs a header.	Every .py file under scripts/tools needs a header.
+code	Open docs slash setup dot MD and fix the links.	Open docs/setup.md and fix the links.
+code	The styles are in app slash globals dot CSS.	The styles are in app/globals.css.
+code	The field is_admin and the field user underscore role disagree.	The field is_admin and the field user_role disagree.
+code	git stash first, then rebase.	git stash first, then rebase.
+code	Add at tanstack slash react dash query to the project.	Add @tanstack/react-query to the project.
+code	The bug is in packages slash ui slash source slash dialog dot tsx.	The bug is in packages/ui/src/dialog.tsx.
+code	Delete the branch fix slash old header after the merge.	Delete the branch fix/old-header after the merge.
+prose	I put everything into notes dot txt for you.	I put everything into notes.txt for you.
+prose	You can book on example dot com slash booking.	You can book on example.com/booking.
+prose	Write to dana dot field at example dot net.	Write to dana.field@example.net.
+prose	Her address is office at riverbend-clinic.org.	Her address is office@riverbend-clinic.org.
+prose	You can mail me, it's lena dot voss at outlook dot com.	You can mail me, it's lena.voss@outlook.com.
+prose	Look at www dot example dot com slash jobs.	Look at www.example.com/jobs.
+prose	The photo is called beach dot jpg.	The photo is called beach.jpg.
+prose	Open the slides dot pptx before the call.	Open the slides.pptx before the call.
+prose	The link is example dot io slash a slash b.	The link is example.io/a/b.
+prose	Forward it to hello at example dot com, please.	Forward it to hello@example.com, please.
+term	The blue dot should blink.	=
+term	Slash the number of retries.	=
+term	Go through the errors one by one.	=
+term	Make the font bigger.	=
+term	Find the function that loads the images.	=
+term	Git is broken on my machine, any idea why?	=
+term	Watch the logs and tell me when it is done.	=
+term	No, stop.	=
+term	Move the button to the left.	=
+term	Cut the intro by half.	=
+term	Copy the text from the old page.	=
+term	Echo is what we call the voice feature.	=
+term	Python is slow here, use something else.	=
+term	Push it when the tests are green.	=
+term	Check at least two of them.	=
+term	Who is on call tonight?	=
+term	Install the update after lunch.	=
+term	Cargo ships are the theme of the page.	=
+term	Docker compose is confusing, explain it to me.	=
+term	Try it again with a longer dash in the title.	=
+code	The dots in the timeline are too close.	=
+code	Put a dash of irony into the error text.	=
+code	How do I write my own slash command?	=
+code	The slash menu opens too slowly.	=
+code	Slash the budget section, nobody reads it.	=
+code	This change should slash memory use.	=
+code	Look at the last three commits.	=
+code	He is at the end of the queue.	=
+code	Draw a dot for every sale.	=
+code	The dot jumps to the wrong place.	=
+code	A dash means the value is missing.	=
+code	Dashes and slashes are not allowed in the name.	=
+code	There is an underscore missing in the name.	=
+code	Should this be camel case or snake case?	=
+code	Snake case is the rule in this file.	=
+code	Change it all to kebab case, please.	=
+code	Use camel case names in the response.	=
+code	The meeting is at noon, so finish before.	=
+code	Strip the leading slash from the path.	=
+code	A slash at the start breaks it.	=
+code	The dot and the dash are swapped in the morse table.	=
+code	The player can dash through walls.	=
+code	Show a red dot when there are new messages.	=
+code	A dot matrix font would be fun.	=
+code	The dot in the logo is off center.	=
+code	The dot product is wrong for long vectors.	=
+code	Leave a dash where the price is unknown.	=
+code	End each line with a dot, not a comma.	=
+code	Every dot com company did that in the nineties.	=
+code	Two dash two is not a range here.	=
+code	The hero should dash forward when I press space.	=
+code	The report should underscore the main point.	=
+code	That would slash our costs by half.	=
+code	They slash jobs every spring, write that in the story.	=
+code	A local host shows you around, says the listing.	=
+code	The local host page is about hosting guests.	=
+code	At least it compiles now.	=
+code	What is at stake here is the data.	=
+code	Dash is the name of the dog in the example.	=
+code	Let it dash and then stop.	=
+code	Does the dot mean it is live?	=
+code	Put the dot com name in the footer.	=
+code	Use a forward slash, not a backslash.	=
+code	Press slash to search.	=
+code	A slash is enough there.	=
+code	I like it dash dash but the color is off.	=
+code	Great, commit it.	=
+code	Get the pull request number and post it.	=
+code	Bun tastes better with butter, use that as the slogan.	=
+code	The yellow dot on the map is me.	=
+prose	Put a dash of lemon in the tea.	=
+prose	A dash of cinnamon does wonders.	=
+prose	They had to slash the price twice.	=
+prose	I dot my i's with little hearts.	=
+prose	She is at the dentist.	=
+prose	Come by at ten.	=
+prose	She showed up at six on the dot.	=
+prose	He ran the forty yard dash in under five seconds.	=
+prose	Sorry, I need to dash.	=
+prose	We made a dash for the train.	=
+prose	The results underscore the need for more staff.	=
+prose	There was a slash in the tire.	=
+prose	Small farms dot the valley.	=
+prose	It was a dot com company from the nineties.	=
+prose	She is a writer slash director.	=
+prose	There is a blue dot next to his name.	=
+prose	A local host cooked for us.	=
+prose	Look at the time.	=
+prose	They are at work and we are at the beach.	=
+prose	I prefer a long dash there.	=
+prose	Dash and I went for a walk.	=
+prose	The phone case and the camel case are both leather.	=
+prose	Sheep dot the fields in spring.	=
+prose	You can slash the tires and I would not notice.	=
+prose	We stayed at a small hotel by the lake.	=

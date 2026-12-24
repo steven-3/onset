@@ -278,7 +278,7 @@ fn write(
         }
         None => (case.text.clone().unwrap_or_default(), None, None),
     };
-    let run = engine.polish_text(&heard, Some(mode), options.wait_ms)?;
+    let run = engine.polish_text_for(&heard, Some(mode), options.wait_ms, case.app())?;
     Ok(json!({
         "heard": heard,
         "final": run.final_text,

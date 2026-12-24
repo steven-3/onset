@@ -13,14 +13,14 @@ use super::{EngineActor, EngineMsg, Reply, StyleState, elapsed_ms, epoch_ms};
 use crate::engine::PolishRun;
 use crate::log::{FallbackLogPayload, LogEvent};
 use inflect_core::{
-    InflectError, LlmCancel, LlmProvider, LlmRequest, LlmResponse, Mode, ModeId, ModeKind,
-    PolishBackend, ProviderConfig, ProviderId, ProviderKind, Result, Rewrite, RewriteOutcome,
-    SessionEvent, SessionId, SessionState, Transcript, VocabEntry, VocabId,
+    AppContext, CodePlace, InflectError, LlmCancel, LlmProvider, LlmRequest, LlmResponse, Mode,
+    ModeId, ModeKind, PolishBackend, ProviderConfig, ProviderId, ProviderKind, Result, Rewrite,
+    RewriteOutcome, SessionEvent, SessionId, SessionState, Transcript, VocabEntry, VocabId,
 };
 use inflect_text::{
     Formatting, ModelRewrite, RejectReason, VocabMatchResult, VocabMatcher, build_mode_prompt,
-    build_piece_prompt, cuts_from_model, fit_between, is_messy, pieces,
-    polish_with_matcher_with_hits, prepare_for_model, rewrite_from_model,
+    build_piece_prompt, cuts_from_model, fit_between, is_command_line, is_messy, pieces,
+    polish_for_place, polish_with_matcher_with_hits, prepare_for_place, rewrite_from_model,
 };
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -120,9 +120,12 @@ impl Draft {
         formatting: Formatting,
         prompt_formatting: Formatting,
         local: bool,
+        place: CodePlace,
     ) -> Result<Self> {
-        let rules = polish_with_matcher_with_hits(text, mode, matcher, formatting)?;
+        let rules = polish_for_place(text, mode, matcher, formatting, place)?;
         let split = in_pieces(mode, local);
+        // A command for a terminal is finished: a model can only break it.
+        let command = is_command_line(text, mode, formatting, place);
         let asks = if split {
             pieces(&rules.text)
                 .into_iter()
@@ -130,15 +133,15 @@ impl Draft {
                     source: piece.text.to_owned(),
                     rules: piece.text.to_owned(),
                     gap: piece.gap.to_owned(),
-                    skip: only_cuts(mode) && !is_messy(piece.text),
+                    skip: command || only_cuts(mode) && !is_messy(piece.text),
                 })
                 .collect()
         } else {
             vec![Ask {
-                source: prepare_for_model(text, mode, matcher, formatting).text,
+                source: prepare_for_place(text, mode, matcher, formatting, place).text,
                 rules: rules.text.clone(),
                 gap: String::new(),
-                skip: false,
+                skip: command,
             }]
         };
         Ok(Self {
@@ -499,6 +502,7 @@ impl EngineActor {
             formatting,
             prompt_formatting,
             true,
+            self.code_place(session, &mode),
         ) else {
             return;
         };
@@ -704,6 +708,7 @@ impl EngineActor {
             formatting,
             prompt_formatting,
             local,
+            self.code_place(session, &mode),
         ) {
             Ok(draft) => draft,
             Err(error) => {
@@ -871,7 +876,18 @@ impl EngineActor {
             vocab: self.vocab_entries.clone(),
             matcher: self.vocab_matcher.clone(),
             smart_formatting: self.settings.smart_formatting,
+            app: None,
         }
+    }
+
+    /// Where the words of `session` go, as far as the code in them is concerned.
+    fn code_place(&self, session: SessionId, mode: &Mode) -> CodePlace {
+        let app = self
+            .active_meta
+            .as_ref()
+            .filter(|m| m.session == session)
+            .and_then(|m| m.looked_at.as_ref());
+        CodePlace::of(app, &mode.kind)
     }
 
     pub(super) fn spawn_polish_text(
@@ -879,6 +895,7 @@ impl EngineActor {
         text: String,
         mode_id: Option<ModeId>,
         timeout_ms: Option<u32>,
+        app: Option<AppContext>,
         reply: Reply<Result<PolishRun>>,
     ) {
         let target_id = mode_id.unwrap_or_else(|| self.settings.mode.clone());
@@ -886,7 +903,7 @@ impl EngineActor {
             let _ = reply.send(Err(InflectError::Io(format!("unknown mode: {target_id}"))));
             return;
         };
-        let job = self.polish_job(mode, timeout_ms);
+        let job = self.polish_job(mode, timeout_ms).for_app(app);
         let self_tx = self.self_tx.clone();
         if let Ok(handle) = thread::Builder::new()
             .name("inflect-polish".to_owned())
@@ -932,9 +949,15 @@ pub(super) struct PolishJob {
     vocab: Vec<VocabEntry>,
     matcher: Arc<VocabMatcher>,
     smart_formatting: bool,
+    /// The app the text is for, when the caller knows it.
+    app: Option<AppContext>,
 }
 
 impl PolishJob {
+    pub(super) fn for_app(self, app: Option<AppContext>) -> Self {
+        Self { app, ..self }
+    }
+
     pub(super) fn run(self, transcript: &Transcript) -> Result<(PolishRun, Vec<VocabId>)> {
         let started = Instant::now();
         let local =
@@ -946,6 +969,7 @@ impl PolishJob {
             Formatting::for_language(self.smart_formatting, transcript.language.as_deref()),
             Formatting::for_language(self.smart_formatting, None),
             local,
+            CodePlace::of(self.app.as_ref(), &self.mode.kind),
         )?;
         let rules_ms = elapsed_ms(started);
         let mut run = PolishRun {

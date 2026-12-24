@@ -6642,6 +6642,33 @@ fn auto_here_asks_a_browser_for_its_page() {
 }
 
 #[test]
+fn a_terminal_gets_a_command_as_it_is_typed_and_no_model_sees_it() {
+    let said = "Git checkout dash b feature slash login.";
+    let rig = rig_in_front_of("command", said, "com.apple.Terminal", "Terminal");
+    *rig.llm.response.lock().unwrap() = Ok("Check out the login feature.".to_owned());
+    hold_and_release(&rig);
+    let pasted = || rig.injector.pasted.lock().unwrap().clone();
+    assert_eq!(pasted(), ["git checkout -b feature/login"]);
+    assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
+
+    // The app counts with its style off too, and Raw is what was heard.
+    let run = |mode: ModeId, app: Option<AppContext>| {
+        let run = rig.engine.polish_text_for(said, Some(&mode), None, app);
+        run.unwrap().final_text
+    };
+    let terminal = AppContext {
+        bundle_id: Some("com.apple.Terminal".to_owned()),
+        ..AppContext::default()
+    };
+    assert_eq!(
+        run(ModeId::clean(), Some(terminal.clone())),
+        "git checkout -b feature/login"
+    );
+    assert_eq!(run(ModeId::raw(), Some(terminal)), said);
+    assert_eq!(run(ModeId::clean(), None), said);
+}
+
+#[test]
 fn with_app_styles_off_the_selected_mode_applies_and_no_style_event_is_sent() {
     let rig = rig_in_front_of(
         "style-off",

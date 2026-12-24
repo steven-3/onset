@@ -453,7 +453,15 @@ fn normalize_spacing(text: &str) -> String {
             let next_idx = i + offset;
             let next_ch = chars[next_idx];
 
-            if matches!(next_ch, ',' | '.' | '!' | '?' | ';' | ':' | ')' | ']' | '}') {
+            // " .env" and " ../lib" start a name.
+            let starts_a_name = next_ch == '.'
+                && chars[next_idx..]
+                    .iter()
+                    .find(|ch| **ch != '.')
+                    .is_some_and(|ch| ch.is_ascii_lowercase() || *ch == '/');
+            if matches!(next_ch, ',' | '.' | '!' | '?' | ';' | ':' | ')' | ']' | '}')
+                && !starts_a_name
+            {
                 i = next_idx;
                 continue;
             }
@@ -743,7 +751,10 @@ fn capitalize_sentences(text: &str) -> String {
         }
         let chunk = &text[start..cursor];
 
-        if need_cap && !should_skip_cap(chunk) {
+        if need_cap
+            && !should_skip_cap(chunk)
+            && !crate::smart::keeps_its_case(chunk, &text[cursor..])
+        {
             let mut done = false;
             for c in chunk.chars() {
                 if !done && c.is_alphabetic() {

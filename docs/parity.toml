@@ -219,11 +219,11 @@ ios = { status = "not-applicable", note = "iOS does not tell a keyboard which ap
 [[features]]
 id = "smart-formatting"
 group = "dictation"
-title = "Smart formatting: spoken lists, numbers, quotes and spelled-out words written as meant"
+title = "Smart formatting: spoken lists, numbers, quotes, spelled-out words and code written as meant"
 settings = ["smart_formatting"]
-mac = { status = "done", note = ", on by default. A \"Smart formatting\" switch in Settings. Spoken lists become numbered lines, letters or dashes. Figures go furthest in Prompt and Casual, least in Professional", checked = "Rule tests on invented dictations in every mode (`inflect-text/tests/spoken_figures_tests.rs`). Unchecked by hand in the app" }
-windows = { status = "partial", note = "the shared engine does it, on by default. A switch for it in Settings", checked = "Shared tests, also run as Windows programs under Wine. Not run through the app" }
-ios = { status = "partial", note = "the shared text rules, on by default", checked = "Rust tests (`inflect-mobile`)" }
+mac = { status = "done", note = ", on by default. A \"Smart formatting\" switch in Settings. Spoken lists become numbered lines, letters or dashes. Figures go furthest in Prompt and Casual, least in Professional. A number the speech model wrote half in digits (\"1.8 point one\", \"a hundred and $40\") becomes one number or stays as heard. Code said out loud is written as code: \"config dot py\" and web and mail addresses in every app, paths, options, branches and names in camel or snake case in code editors, coding assistants and terminals, and a whole command in a terminal as it is typed (\"git checkout -b feature/login\"). In doubt the words stay, and a command that deletes is written only when nothing in it is a guess", checked = "Rule tests on invented dictations in every mode (`inflect-text/tests/spoken_figures_tests.rs`, `spoken_code_tests.rs`) and an engine test with a terminal in front (`engine_runtime.rs`). Unchecked by hand in the app" }
+windows = { status = "partial", note = "the shared engine does it, on by default, code for the app in front too. A switch for it in Settings", checked = "Shared tests, also run as Windows programs under Wine. Not run through the app" }
+ios = { status = "partial", note = "the shared text rules, on by default. The keyboard does not know the app, so paths, options and commands are written in Prompt only", checked = "Rust tests (`inflect-mobile`)" }
 
 [[features]]
 id = "vocab-fix-word"

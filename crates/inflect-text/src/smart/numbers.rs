@@ -14,7 +14,7 @@ use super::counts::{
 use super::words::{Out, Word, split};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Class {
+pub(super) enum Class {
     Unit,
     Teen,
     Tens,
@@ -25,7 +25,7 @@ enum Class {
 }
 
 /// Every number word, its value, its class, and whether it is the ordinal form.
-const NUMBER_WORDS: &[(&str, u64, Class, bool)] = &[
+pub(super) const NUMBER_WORDS: &[(&str, u64, Class, bool)] = &[
     ("zero", 0, Class::Unit, false),
     ("one", 1, Class::Unit, false),
     ("two", 2, Class::Unit, false),
@@ -87,7 +87,7 @@ const NUMBER_WORDS: &[(&str, u64, Class, bool)] = &[
     ("ninetieth", 90, Class::Tens, true),
 ];
 
-const MONTHS: &[&str] = &[
+pub(super) const MONTHS: &[&str] = &[
     "january",
     "february",
     "march",
@@ -574,7 +574,10 @@ fn name_at(words: &[Word<'_>], i: usize) -> Option<(String, usize)> {
         && (counts_no_name(words, i + 2)
             || words
                 .get(i + 2)
-                .is_some_and(|w| is_number(w) || w.is_any(&["of", "point", "or", "to"])));
+                .is_some_and(|w| is_number(w) || w.is_any(&["of", "point", "or"]))
+            // "Rooms B two to five", but "from S three to R two".
+            || words.get(i + 2).is_some_and(|w| w.is("to"))
+                && words.get(i + 3).is_some_and(is_number));
     (!more).then(|| (format!("{letter}{value}{}", number.trail), i + 2))
 }
 
@@ -1261,7 +1264,7 @@ fn decimal(words: &[Word<'_>], phrase: Phrase, digits: String) -> (String, usize
 }
 
 /// The digits after "point": "five", "two five", "twenty five", "5".
-fn fraction_at(words: &[Word<'_>], at: usize) -> Option<(String, usize)> {
+pub(super) fn fraction_at(words: &[Word<'_>], at: usize) -> Option<(String, usize)> {
     let first = words.get(at)?;
     if !first.lead.is_empty() {
         return None;
@@ -1595,7 +1598,7 @@ pub(super) fn is_number(word: &Word<'_>) -> bool {
             .all(|part| number_word(part).is_some_and(|(_, _, _, ordinal)| !ordinal))
 }
 
-fn grouped(value: u64) -> String {
+pub(super) fn grouped(value: u64) -> String {
     let digits = value.to_string();
     if value < 1_000 {
         return digits;
@@ -1610,7 +1613,7 @@ fn grouped(value: u64) -> String {
     out
 }
 
-fn ordinal_suffix(value: u64) -> &'static str {
+pub(super) fn ordinal_suffix(value: u64) -> &'static str {
     match (value % 10, value % 100) {
         (_, 11..=13) => "th",
         (1, _) => "st",

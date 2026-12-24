@@ -22,11 +22,11 @@ use super::{EngineMsg, epoch_ms, next_unique_id};
 use crate::log::{LogEvent, LogSender};
 use inflect_audio::trim_to_speech;
 use inflect_core::{
-    AppContext, AppliedStyle, CancelledDictation, CancelledStage, HistoryEntry, HistoryId,
-    HistoryStatus, InflectError, Mode, ModelId, Rewrite, SessionId, SessionState, SttEngine,
-    SttInterrupt, SttOptions, Timings, Transcript,
+    AppContext, AppliedStyle, CancelledDictation, CancelledStage, CodePlace, HistoryEntry,
+    HistoryId, HistoryStatus, InflectError, Mode, ModelId, Rewrite, SessionId, SessionState,
+    SttEngine, SttInterrupt, SttOptions, Timings, Transcript,
 };
-use inflect_text::{Formatting, VocabMatcher, polish_with_matcher_with_hits};
+use inflect_text::{Formatting, VocabMatcher, polish_for_place};
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::thread::{self, JoinHandle};
@@ -481,11 +481,12 @@ impl Worker {
                 }
             }
         };
-        let final_text = polish_with_matcher_with_hits(
+        let final_text = polish_for_place(
             &transcript.text,
             &context.mode,
             &context.matcher,
             Formatting::for_language(context.smart_formatting, transcript.language.as_deref()),
+            CodePlace::of(context.app.as_ref(), &context.mode.kind),
         )
         .map_or_else(|_| transcript.text.clone(), |polished| polished.text);
         let infer_ms = Some(transcript.infer_ms);

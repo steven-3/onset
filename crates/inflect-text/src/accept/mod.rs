@@ -1,6 +1,6 @@
 use crate::common_words::is_common_english_word;
 use crate::fillers::{drops_a_foreign_not, drops_a_hesitation_word, drops_a_named_word};
-use crate::smart::Formatting;
+use crate::smart::{Formatting, is_code};
 use inflect_core::ModeKind;
 
 mod cuts;
@@ -745,6 +745,14 @@ fn extract_delimited(text: &str, delim: char) -> Vec<String> {
 fn extract_code_like_tokens(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for raw_tok in text.split_whitespace() {
+        // ".env" and "--force" start with a mark that belongs to them.
+        let whole = raw_tok.trim_start_matches(['(', '"', '\u{201c}', '`']);
+        let whole =
+            whole.trim_end_matches(['.', ',', '!', '?', ';', ':', ')', '"', '\u{201d}', '`']);
+        if is_code(whole) {
+            out.push(whole.to_owned());
+            continue;
+        }
         let tok = raw_tok.trim_matches([
             '.', ',', '!', '?', ';', ':', '(', ')', '[', ']', '{', '}', '"', '“', '”', '\'', '’',
             '`',

@@ -1,0 +1,73 @@
+# Numbers a speech model wrote half in digits, half in words. want: the Clean text; "=" keeps
+# every number and number word as heard.
+said	want
+We are on version 1.8 point one now.	We are on version 1.8.1 now.
+Update it to 2.10 point three please.	Update it to 2.10.3 please.
+Go back to version 1 point eight point 2.	Go back to version 1.8.2.
+It costs a hundred and $40.	It costs $140.
+That is two hundred and $50 a month.	That is $250 a month.
+We paid a thousand $200 for the desk.	We paid $1,200 for the desk.
+The ticket was $14 50 cents.	The ticket was $14.50.
+The ticket was $14 and fifty cents.	The ticket was $14.50.
+We sold 2 thousand tickets.	We sold 2,000 tickets.
+There are 3 hundred chairs.	There are 300 chairs.
+There are 3 hundred and fifty chairs.	There are 350 chairs.
+The budget is $2 thousand.	The budget is $2,000.
+The budget is $3 hundred and fifty.	The budget is $350.
+The house was $1 million two hundred thousand.	The house was $1.2 million.
+The deal is worth $3 point five million.	The deal is worth $3.5 million.
+It took twenty 5 minutes.	It took 25 minutes.
+It took 20 five minutes.	It took 25 minutes.
+She turned forty 2 in May.	She turned 42 in May.
+We counted 100 and twenty cars.	We counted 120 cars.
+We counted 1,200 and fifty votes.	We counted 1,250 votes.
+The bill was $1,000 two hundred.	The bill was $1,200.
+Call me at 3 thirty tomorrow.	Call me at 3:30 tomorrow.
+The train leaves at three 45 PM.	The train leaves at 3:45 PM.
+The train leaves at 6 fifteen p.m.	The train leaves at 6:15 PM.
+He was born in 19 ninety nine.	He was born in 1999.
+He was born in nineteen 99.	He was born in 1999.
+We opened in twenty 24.	We opened in 2024.
+We opened in 20 twenty four.	We opened in 2024.
+The meeting is on March 20 second.	The meeting is on March 22.
+The meeting is on March twenty 2nd.	The meeting is on March 22.
+It is the 20 first century.	It is the 21st century.
+She finished 30 third.	She finished 33rd.
+About twenty five % of them left.	About 25% of them left.
+It grew 12 point five percent.	It grew 12.5%.
+It is 2.5 thousand words long.	It is 2,500 words long.
+The page shows error 4 oh four.	The page shows error 404.
+The page shows error four 04.	The page shows error 404.
+We need 5 hundred thousand rows.	We need 500,000 rows.
+The population is 3 and a half million.	The population is 3.5 million.
+It is one hundred and 5 pages long.	It is 105 pages long.
+It weighs 1 hundred 20 pounds.	It weighs 120 pounds.
+Set a 20 second timer.	=
+The 20 second clip is fine.	=
+It took 30 seconds.	=
+Twenty 5 star hotels were on the list.	=
+We booked 20 two person tents.	=
+In 2000 twenty six people came.	=
+Of the 100 five were broken.	=
+We had 40 and three of them left.	=
+Pick a number between a hundred and $40.	=
+I bought two $50 gift cards.	=
+She gave me one $20 bill.	=
+He has 3 twenty dollar bills.	=
+Page 4 one more time.	=
+On May 5 three people came.	=
+At 9 five of us left.	=
+It was 2024 one of the best years.	=
+Give me 10 one page summaries.	=
+There were 12 and one was red.	=
+It cost $5 five years ago.	=
+We need 6 two by fours.	=
+I ran 5 one mile loops.	=
+Team 1 two points, team 2 four points.	=
+Version 1.8 point out the changes.	=
+On day 1 point out the exits.	=
+Add 100 and five.	=
+He scored 40 two minutes later.	=
+They won 20 two times.	=
+The first 20 second graders came.	=
+Order 2 hundred 50 gram packs.	Order 250 gram packs.

@@ -812,9 +812,10 @@ impl EngineActor {
                 text,
                 mode,
                 timeout_ms,
+                app,
                 reply,
             } => {
-                self.spawn_polish_text(text, mode, timeout_ms, reply);
+                self.spawn_polish_text(text, mode, timeout_ms, app, reply);
             }
             EngineMsg::Hotkey { generation, event } => self.handle_hotkey_event(generation, event),
             EngineMsg::FirstAudioSample { session, at_ms } => {
