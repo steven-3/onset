@@ -3,6 +3,7 @@
 //! their own name right. It is written only where someone names themselves: under a sign-off,
 //! and after "my name is", "this is" and "I'm".
 
+use crate::learn::is_ordinary;
 use crate::letter::signed_name;
 use crate::phonetic::{ascii_letters_lower, phonetic_code};
 use std::fmt;
@@ -63,14 +64,14 @@ impl OwnName {
     }
 
     /// `text` with the name put right wherever its owner gives it, or `None` when nothing
-    /// changes. `text` is what the recognizer heard.
-    pub fn put_right(&self, text: &str) -> Option<String> {
+    /// changes. `text` is what the recognizer heard, and `to_mail` says that it goes to a mail.
+    pub fn put_right(&self, text: &str, to_mail: bool) -> Option<String> {
         let mut found: Vec<(Range<usize>, &str)> = Vec::new();
         let words: Vec<Range<usize>> = words(text);
         for at in given_at(text, &words) {
             self.look(text, &words[at..], false, &mut found);
         }
-        if let Some(signed) = signed_name(text) {
+        if let Some(signed) = signed_name(text, to_mail) {
             let from = words.partition_point(|word| word.start < signed.start);
             self.look(text, &words[from..], true, &mut found);
         }
@@ -125,6 +126,8 @@ impl OwnName {
         } else if second.is_none()
             && let Some(last) = is_last(&first)
             && !tells_of_another(text, words)
+            // "This is March" gives no last name.
+            && (signed || !is_ordinary(&text[first.clone()].to_lowercase()))
         {
             found.push((first, last));
         }
@@ -267,7 +270,7 @@ mod tests {
 
     fn right(account: &str, heard: &str) -> String {
         OwnName::from_account(account)
-            .and_then(|name| name.put_right(heard))
+            .and_then(|name| name.put_right(heard, false))
             .unwrap_or_else(|| heard.to_owned())
     }
 
@@ -319,6 +322,21 @@ mod tests {
     }
 
     #[test]
+    fn a_mail_is_signed_with_thanks_too() {
+        let name = OwnName::from_account("Sofia Hale").unwrap();
+        for (heard, written) in [
+            ("It is done. Thanks, Sophia.", "It is done. Thanks, Sofia."),
+            (
+                "Hi Bea, it is done. Thanks for all your help, Sophia.",
+                "Hi Bea, it is done. Thanks for all your help, Sofia.",
+            ),
+        ] {
+            assert_eq!(name.put_right(heard, true).as_deref(), Some(written));
+        }
+        assert_eq!(name.put_right("That works for me, Sophia.", true), None);
+    }
+
+    #[test]
     fn nobody_else_gets_the_name() {
         for (account, heard) in [
             ("Sofia Marsh", "Hi Sophia, that works. Thanks, Sophia."),
@@ -334,6 +352,16 @@ mod tests {
             ("Robert Hale", "It is done. Best, Rob."),
             ("admin", "It is done. Best, Adam."),
             ("Mark Hale", "This is Mark's desk."),
+            // A colleague with a name that sounds the same.
+            ("Sofia Hale", "That works for me, Sophia."),
+            ("Sofia Hale", "Can you send me the file, Sophia?"),
+            ("Sofia Hale", "It is done. sophia"),
+            ("Sofia Hale", "That works. Thanks, Sophia."),
+            ("Bill Hale", "You still have to pay the gas, bill."),
+            // An ordinary word that sounds like the last name.
+            ("Sofia Marsh", "This is March."),
+            ("Dana Reid", "This is Read only."),
+            ("June Hale", "I'm Hail."),
         ] {
             assert_eq!(right(account, heard), heard, "{account}");
         }

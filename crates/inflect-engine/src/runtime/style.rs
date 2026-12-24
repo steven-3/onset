@@ -3,7 +3,9 @@
 use super::field::SecureField;
 use super::{EngineActor, ObserverEvent, StyleState, epoch_ms};
 use crate::log::{LogEvent, StyleLogPayload};
-use inflect_core::{AppContext, AppStyles, AppliedStyle, ModeKind, SessionId, StyleChoice};
+use inflect_core::{
+    AppContext, AppStyles, AppliedStyle, ModeId, ModeKind, SessionId, StyleChoice, is_mail,
+};
 use std::sync::Arc;
 
 /// Why a rule's style gave way to the selected mode.
@@ -56,16 +58,33 @@ impl EngineActor {
             return;
         };
         // Over a password field the selected mode runs as it would with styles off.
-        let applied = self
-            .settings
-            .app_styles
-            .style_for(&meta.mode.kind, app.as_ref().filter(|a| !a.is_secure_field));
-        if let Some(applied) = &applied {
-            meta.mode = applied.style.mode();
+        let known = app.as_ref().filter(|a| !a.is_secure_field);
+        meta.to_mail = known.is_some_and(is_mail);
+        if self.settings.app_styles.enabled {
+            let applied = self.settings.app_styles.style_for(&meta.mode.kind, known);
+            if let Some(applied) = &applied {
+                meta.mode = applied.style.mode();
+            }
+            meta.style = StyleState::Decided(applied.clone());
+            let mode = meta.mode.id.clone();
+            self.tell_the_style(session, app, applied, mode);
         }
-        meta.style = StyleState::Decided(applied.clone());
-        let mode = meta.mode.id.clone();
 
+        // A rewrite ahead started in no mode yet: nothing to cancel. Prime the decided mode
+        // and rewrite the text decoded meanwhile in it.
+        self.warm_local_llm_if_active();
+        if let Some(text) = ahead {
+            self.handle_pump_ahead_text(session, Some(text));
+        }
+    }
+
+    fn tell_the_style(
+        &self,
+        session: SessionId,
+        app: Option<AppContext>,
+        applied: Option<AppliedStyle>,
+        mode: ModeId,
+    ) {
         self.log
             .emit(LogEvent::DictationStyle(Box::new(StyleLogPayload {
                 at_ms: epoch_ms(),
@@ -80,13 +99,6 @@ impl EngineActor {
             style: applied,
             mode,
         }));
-
-        // A rewrite ahead started in no mode yet: nothing to cancel. Prime the decided mode
-        // and rewrite the text decoded meanwhile in it.
-        self.warm_local_llm_if_active();
-        if let Some(text) = ahead {
-            self.handle_pump_ahead_text(session, Some(text));
-        }
     }
 
     /// Sets the style a rule chose for `session` aside: the dictation goes on in the selected
@@ -102,6 +114,7 @@ impl EngineActor {
         let applied = meta.style.applied()?.clone();
         // The selected mode's text comes from the rules, with no rewrite asked for.
         meta.rewrite = None;
+        meta.to_mail = false;
         meta.mode = meta.selected.clone();
         meta.style = StyleState::Decided(match reason {
             SetAside::PasswordField => None,

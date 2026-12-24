@@ -68,6 +68,7 @@ pub(super) struct KeptContext {
     pub(super) matcher: Arc<VocabMatcher>,
     /// The smart formatting setting when the dictation ended.
     pub(super) smart_formatting: bool,
+    pub(super) to_mail: bool,
     pub(super) own_name: Arc<OnceLock<Option<OwnName>>>,
     pub(super) opts: SttOptions,
     /// The looks at the field the words were meant for, the one at the end included.
@@ -484,10 +485,7 @@ impl Worker {
             }
         };
         let about = About {
-            to_mail: context
-                .style
-                .as_ref()
-                .is_some_and(AppliedStyle::writes_a_mail),
+            to_mail: context.to_mail,
             own_name: context.own_name.get().and_then(Option::as_ref),
         };
         let final_text = written_by_rules(
@@ -641,6 +639,7 @@ impl super::EngineActor {
             timings,
             matcher: self.vocab_matcher.clone(),
             smart_formatting: self.settings.smart_formatting,
+            to_mail: self.about(session).to_mail,
             own_name: self.own_name.clone(),
             opts: self.build_stt_options(),
             field: self.field_of(session).unwrap_or_default(),

@@ -86,7 +86,9 @@ impl Letter {
         if !self.greeting.is_empty() {
             parts.push(self.greeting.clone());
         }
-        parts.push(paragraphs(body));
+        if !body.is_empty() {
+            parts.push(paragraphs(body));
+        }
         if !self.sign_off.is_empty() {
             parts.push(self.sign_off.join("\n"));
         }
@@ -266,6 +268,40 @@ const OPENERS: &[&str] = &[
     "your",
 ];
 
+/// Verbs that may have the name before them as their subject.
+const VERBS: &[&str] = &[
+    "are", "can", "could", "did", "had", "has", "have", "is", "may", "might", "should", "was",
+    "were", "will", "would",
+];
+const SUBJECTS: &[&str] = &[
+    "a",
+    "an",
+    "any",
+    "anyone",
+    "everybody",
+    "everyone",
+    "he",
+    "her",
+    "his",
+    "i",
+    "it",
+    "my",
+    "our",
+    "she",
+    "someone",
+    "that",
+    "the",
+    "their",
+    "there",
+    "these",
+    "they",
+    "this",
+    "those",
+    "we",
+    "you",
+    "your",
+];
+
 fn lower(word: &str) -> String {
     word.replace('’', "'").to_lowercase()
 }
@@ -382,6 +418,20 @@ fn greeting(words: &[Word<'_>]) -> Option<Greeting> {
     if !end.pauses() && !words.get(at).is_none_or(opens) {
         return None;
     }
+    // "Hi Dana and Marcus are coming", but "Hi Dana are you coming". "Hi there is a leak" may
+    // greet no one.
+    if let (false, Some(next)) = (end.pauses(), words.get(at))
+        && (VERBS.contains(&lower(next.core).as_str()) || lower(next.core).ends_with("n't"))
+        && !words.get(at + 1).is_some_and(|subject| {
+            if end.is("there") {
+                subject.is_any(&["i", "we", "you"])
+            } else {
+                subject.is_any(SUBJECTS) || subject.is_capitalized()
+            }
+        })
+    {
+        return None;
+    }
     (at > from && !end.trail.contains('?') && !end.is_any(&["and", "&"]))
         .then(|| line_of(words, at, names))
 }
@@ -486,6 +536,21 @@ const FAREWELLS: &[&str] = &[
 ];
 const HESITATIONS: &[&str] = &["um", "uh", "er", "erm", "hmm", "ah"];
 
+/// The words after one of these belong to it: "at the Best Western", "is called Cheers".
+const LEANS_ON: &[&str] = &[
+    "a", "about", "am", "an", "and", "are", "as", "at", "be", "been", "being", "by", "called",
+    "for", "from", "her", "his", "in", "into", "is", "its", "like", "my", "named", "near", "of",
+    "on", "or", "our", "say", "saying", "says", "than", "that", "the", "their", "this", "to",
+    "was", "watch", "watched", "were", "with", "your",
+];
+/// Ordinary words that are first names too.
+const WORDS_AND_NAMES: &[&str] = &[
+    "amber", "art", "baker", "bill", "chase", "cook", "dawn", "dean", "drew", "faith", "frank",
+    "gene", "grace", "guy", "holly", "hope", "hunter", "jack", "jean", "joy", "lance", "lily",
+    "mark", "mason", "max", "may", "miles", "nick", "pat", "penny", "pierce", "ray", "rob",
+    "robin", "rose", "ruby", "sandy", "sky", "sue", "violet", "wade", "will",
+];
+
 /// The sign-off phrase that starts at word `at`: how many words it takes, and whether it thanks.
 fn farewell(words: &[Word<'_>], at: usize) -> Option<(usize, bool)> {
     let matches = |phrase: &str| {
@@ -519,15 +584,29 @@ fn find_sign_off(words: &[Word<'_>], from: usize) -> Option<(usize, usize, bool,
             continue;
         };
         let before = first.checked_sub(1).map(|at| &words[at]);
-        // Speech the recognizer wrote without a mark: "by noon thank you Lena".
-        let unmarked = (len > 1 || thanks) && !words[..first].iter().any(Word::pauses);
-        let opens = before.is_none_or(|word| word.pauses() || word.is_any(HESITATIONS))
-            || words[first].is_capitalized()
-            || unmarked;
         let mut name = first + len;
         while words.get(name).is_some_and(|word| word.is_any(HESITATIONS)) {
             name += 1;
         }
+        let paused_after = words[first..name].iter().any(Word::pauses);
+        // "Best" and "Love" open the names of shops and films too: "from Best Buy".
+        let one_word = len == 1 && !thanks;
+        // Speech the recognizer wrote without a mark: "by noon thank you Lena".
+        let unmarked = !one_word && !words[..first].iter().any(Word::pauses);
+        let paused = before.is_none_or(|word| word.pauses() || word.is_any(HESITATIONS));
+        let capital = words[first].is_capitalized()
+            && (!one_word || (name < words.len() && words[name - 1].trail.contains(',')));
+        let leans = words[..first]
+            .iter()
+            .rfind(|word| !word.is_any(HESITATIONS))
+            .is_some_and(|word| !word.pauses() && word.is_any(LEANS_ON));
+        let is_a_thing = one_word
+            && !paused_after
+            && words.get(name).is_some_and(|word| {
+                let said = lower(word.core);
+                crate::learn::is_ordinary(&said) && !WORDS_AND_NAMES.contains(&said.as_str())
+            });
+        let opens = (paused || capital || unmarked) && !leans && !is_a_thing;
         // The last one counts: "Thanks. Best, Robin."
         if opens
             && is_signature(&words[name..], words[name - 1].pauses(), thanks)
@@ -557,6 +636,10 @@ fn is_signature(words: &[Word<'_>], paused: bool, thanks: bool) -> bool {
         && first.core.len() > 2
         && first.core.chars().all(char::is_alphabetic)
         && !is_common_english_word(&lower(first.core));
+    let is_name = |word: &Word<'_>| {
+        is_name(word)
+            || (word.is_capitalized() && WORDS_AND_NAMES.contains(&lower(word.core).as_str()))
+    };
     let named = name_len <= 3
         && !first.is_any(GROUPS)
         && words[..name_len]
@@ -681,14 +764,30 @@ fn signed_alone(
 }
 
 /// Where the name of who writes stands at the end of `text`: in a sign-off, or alone. It is not
-/// the name the greeting has, unless the sign-off can only be the writer's.
-pub(crate) fn signed_name(text: &str) -> Option<Range<usize>> {
+/// the name the greeting has, unless the sign-off can only be the writer's. "Thanks, Dana" with
+/// no greeting signs a mail (`to_mail`), and thanks Dana anywhere else.
+pub(crate) fn signed_name(text: &str, to_mail: bool) -> Option<Range<usize>> {
     let text = text[..postscript_start(text)].trim_end();
     let words = words(text);
     let greeting = greeting(&words);
+    let last = words.len().checked_sub(1).filter(|&at| at > 0)?;
     let (at, sure) = match find_sign_off(&words, 0) {
-        Some((_, _, thanks, name)) => (name, !thanks),
-        None => (words.len().checked_sub(1)?, false),
+        Some((_, _, thanks, name)) => {
+            if thanks && greeting.is_none() && !to_mail && name == last {
+                return None;
+            }
+            (name, !thanks)
+        }
+        // "That works for me, Dana" speaks to Dana. Without a sign-off the name is a sentence of
+        // its own, or stands after closing words in a mail to someone else.
+        None => {
+            let alone = words[last].is_capitalized() && words[last - 1].ends_sentence();
+            let from = greeting.as_ref().map_or(0, |greeting| greeting.len);
+            if !alone && signed_alone(&words, from, greeting.as_ref(), None).is_none() {
+                return None;
+            }
+            (last, false)
+        }
     };
     let name = words.get(at)?;
     let greeted = greeting.is_some_and(|greeting| greeting.names.contains(&lower(name.core)));
@@ -731,6 +830,12 @@ fn paragraphs(body: &str) -> String {
         .join("\n\n")
 }
 
+/// Written with a full stop that may end no sentence. A paragraph never starts after one.
+const ABBREVIATIONS: &[&str] = &[
+    "a.m", "approx", "ave", "co", "dept", "e.g", "etc", "ft", "i.e", "inc", "ltd", "mt", "p.m",
+    "st", "vs",
+];
+
 /// The sentences of a line. A full stop after a title or an initial ends none, and closing
 /// quotation marks belong to the sentence before them.
 fn sentences(text: &str) -> Vec<&str> {
@@ -740,7 +845,12 @@ fn sentences(text: &str) -> Vec<&str> {
     for (at, word) in words.iter().enumerate() {
         let title = word.trail == "."
             && (TITLES.contains(&lower(word.core).as_str())
-                || (word.core.len() == 1 && word.is_capitalized() && !word.is("I")));
+                || (word.core.len() == 1 && word.is_capitalized() && !word.is("I"))
+                || word.is_any(ABBREVIATIONS)
+                || (word.is("no")
+                    && words
+                        .get(at + 1)
+                        .is_some_and(|next| next.core.starts_with(|c: char| c.is_ascii_digit()))));
         if at + 1 == words.len() || (word.ends_sentence() && !title) {
             out.push(&text[from..word.at.end]);
             from = words.get(at + 1).map_or(text.len(), |next| next.at.start);

@@ -62,7 +62,8 @@ fn run() -> Result<(), String> {
         if line.starts_with('#') || id == "id" || (held_out != has("--held-out") && !has("--all")) {
             continue;
         }
-        let named = OwnName::from_account(account).and_then(|name| name.put_right(said));
+        let named =
+            OwnName::from_account(account).and_then(|name| name.put_right(said, to == "mail"));
         let run = engine
             .polish_text_for(
                 named.as_deref().unwrap_or(said),

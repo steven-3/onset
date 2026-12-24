@@ -30,6 +30,79 @@ const NOT_LAST: &[&str] = &[
     "a", "an", "from", "going", "gonna", "gotta", "he", "hello", "hey", "hi", "i", "into", "its",
     "like", "my", "of", "our", "she", "the", "their", "they", "to", "wanna", "we", "with", "your",
 ];
+/// More words whose part waits for the main clause: "now that it is dry", "like I said", "based on
+/// what they sent".
+const WAITS_AT_THE_START: &[&str] = &[
+    "assuming",
+    "based",
+    "compared",
+    "considering",
+    "depending",
+    "despite",
+    "except",
+    "given",
+    "having",
+    "like",
+    "now",
+    "provided",
+    "providing",
+    "rather",
+    "regardless",
+    "seeing",
+    "supposing",
+];
+/// Words that open a clause inside another one. A verb after one of them is not the main verb.
+const OPENS_A_CLAUSE: &[&str] = &[
+    "because", "how", "if", "once", "since", "that", "though", "unless", "until", "what",
+    "whatever", "when", "whenever", "where", "whether", "which", "while", "who", "whose", "why",
+];
+/// Words a main clause may have before its subject.
+const LEADS: &[&str] = &[
+    "actually",
+    "also",
+    "and",
+    "but",
+    "glad",
+    "happy",
+    "hope",
+    "just",
+    "maybe",
+    "no",
+    "oh",
+    "okay",
+    "or",
+    "perhaps",
+    "so",
+    "sorry",
+    "then",
+    "today",
+    "tomorrow",
+    "well",
+    "yeah",
+    "yes",
+    "yesterday",
+];
+/// "The day we moved in", "every time it rains".
+const TIMES: &[&str] = &[
+    "afternoon",
+    "day",
+    "evening",
+    "hour",
+    "instant",
+    "minute",
+    "moment",
+    "month",
+    "morning",
+    "night",
+    "second",
+    "time",
+    "way",
+    "week",
+    "weekend",
+    "year",
+];
+/// What a sentence may end on after a comma.
+const ASIDES: &[&str] = &["i am afraid", "it turns out"];
 const JOINS: &[&str] = &["and", "but", "or", "so"];
 /// Verbs whose object may be the clause after the comma: "I think, we should".
 const TAKES_A_CLAUSE: &[&str] = &[
@@ -122,10 +195,16 @@ pub(crate) fn breaks(sentence: &str) -> Vec<usize> {
         let opens_with = part[usize::from(joined && part.len() > 1)].lower.as_str();
         // "What I want is when you open it, it should ring", "and if it rains, we stay".
         let within = part.windows(2).any(|pair| {
-            matches!(pair[0].lower.as_str(), "and" | "but" | "is" | "so" | "that")
+            (matches!(pair[0].lower.as_str(), "and" | "but" | "is" | "so")
+                || TAKES_A_CLAUSE.contains(&pair[0].lower.as_str()))
                 && matches!(pair[1].lower.as_str(), "if" | "once" | "when" | "while")
         });
-        if within || WAITS.contains(&opens_with) || (opens_with == "the" && is_more(part)) {
+        if within
+            || WAITS.contains(&opens_with)
+            || (opens_with == "the" && is_more(part))
+            || waits(part)
+            || (joined && waits(&part[1..]))
+        {
             waiting = true;
             continue;
         }
@@ -149,6 +228,46 @@ fn is_more(part: &[Word<'_>]) -> bool {
     })
 }
 
+/// `part` only says when, how or on what terms the main clause after it holds: "every time I open
+/// the app", "having read it", "should you need anything".
+fn waits(part: &[Word<'_>]) -> bool {
+    let word = |k: usize| part.get(k).map_or("", |word| word.lower.as_str());
+    let names_someone = |k: usize| {
+        SUBJECTS.contains(&word(k))
+            || DETERMINERS.contains(&word(k))
+            || part
+                .get(k)
+                .is_some_and(|word| word.raw.starts_with(char::is_uppercase))
+    };
+    // "Having" and "looking at the plan", but "parking is free" and "something came up".
+    let verb_form = word(0).ends_with("ing")
+        && !word(0).ends_with("thing")
+        && !is_auxiliary(word(1))
+        && !PAST.contains(&word(1));
+    // "Should you need it", but "should I send it" asks.
+    let turned_round = matches!(word(0), "had" | "should" | "were")
+        && (names_someone(1) || word(1) == "there")
+        && !(word(0) == "should" && matches!(word(1), "i" | "we"));
+    let when = |k: usize| {
+        let counted = matches!(
+            word(k),
+            "any" | "each" | "every" | "first" | "last" | "next" | "the"
+        );
+        (counted && TIMES.contains(&word(k + 1)) && names_someone(k + 2))
+            || (word(k) == "no" && word(k + 1) == "matter")
+            || (word(k) == "now" && word(k + 1) == "that")
+    };
+    WAITS_AT_THE_START.contains(&word(0))
+        || matches!(
+            (word(0), word(1)),
+            ("just", "to") | ("not", "only") | ("no", "sooner") | ("all", "things")
+        )
+        || (word(0) == "so" && word(1) == "that" && !is_auxiliary(word(2)))
+        || verb_form
+        || turned_round
+        || (0..part.len()).any(when)
+}
+
 /// `part` has a verb of its own, and does not end on one that waits for the next clause.
 fn stands_alone(part: &[Word<'_>]) -> bool {
     let last = &part[part.len() - 1].lower;
@@ -158,24 +277,86 @@ fn stands_alone(part: &[Word<'_>]) -> bool {
         return false;
     }
     let word = |k: usize| part.get(k).map_or("", |word| word.lower.as_str());
-    let first = usize::from(matches!(word(0), "and" | "but" | "so" | "also" | "then"));
-    // "Sorry for the late reply" and "quick update on the move".
-    let short_form = matches!(
-        (word(first), word(first + 1)),
-        ("sorry" | "thanks", "for" | "about")
-            | ("thank", "you")
-            | ("quick", "update" | "question" | "note")
-    ) && part.len() > 3;
+    // "Hi Jonas I wanted to ask", and "okay so maybe".
+    let first = if matches!(word(0), "hello" | "hey" | "hi") {
+        part.iter()
+            .position(|word| SUBJECTS.contains(&word.lower.as_str()))
+            .unwrap_or(1)
+    } else {
+        part.iter()
+            .take_while(|word| LEADS.contains(&word.lower.as_str()) || word.lower.ends_with("ly"))
+            .count()
+    };
+    // "Sorry for the late reply", "quick update on the move" and "just wanted to say thanks".
+    let short = usize::from(matches!(word(0), "and" | "but" | "so" | "also" | "then"));
+    let short_form = part.len() > 3
+        && (matches!(
+            (word(short), word(short + 1)),
+            ("sorry" | "thanks", "for" | "about")
+                | ("thank", "you")
+                | ("quick", "update" | "question" | "note")
+        ) || (word(short) == "just" && word(short + 1).ends_with("ed")));
     short_form
         || opens_with_a_verb(word(first), Some(word(first + 1)))
         || matches!(word(first), "please" | "let" | "let's" | "feel")
-        || part[first..].iter().enumerate().any(|(k, word)| {
-            let lower = word.lower.as_str();
-            is_auxiliary(lower)
-                || lower.ends_with("n't")
-                || (SUBJECTS.contains(&lower) && first + k + 1 < part.len())
-                || (k > 0 && (PAST.contains(&lower) || (lower.len() > 4 && lower.ends_with("ed"))))
-        })
+        || has_a_main_verb(&part[first.min(part.len() - 1)..])
+}
+
+/// `part` has the verb of its subject, not only one of a clause inside it: "the bus we took was
+/// late", not "the bus we took".
+fn has_a_main_verb(part: &[Word<'_>]) -> bool {
+    let word = |k: usize| part.get(k).map_or("", |word| word.lower.as_str());
+    let is_verb = |k: usize| is_auxiliary(word(k)) || word(k).ends_with("n't");
+    // "Could you send it", "don't wait".
+    if is_verb(0) {
+        return true;
+    }
+    if SUBJECTS.contains(&word(0)) {
+        return part.len() > 1;
+    }
+    let anyone = matches!(
+        word(0),
+        "anybody" | "anyone" | "everybody" | "everyone" | "people" | "those"
+    );
+    for k in 1..part.len() {
+        let before = word(k - 1);
+        // "The client wants it".
+        if k > 1 && word(k) == "it" && before.len() > 3 && before.ends_with('s') {
+            return true;
+        }
+        let clause = SUBJECTS.contains(&word(k))
+            || (matches!(word(k), "that" | "which" | "who") && is_verb(k + 1));
+        if clause || OPENS_A_CLAUSE.contains(&word(k)) {
+            // Past the verb of the clause, only one that never follows another verb is sure.
+            return clause
+                && (k + 2..part.len()).any(|k| {
+                    !SUBJECTS.contains(&word(k - 1))
+                        && matches!(
+                            word(k),
+                            "are"
+                                | "can"
+                                | "could"
+                                | "has"
+                                | "is"
+                                | "should"
+                                | "was"
+                                | "were"
+                                | "will"
+                                | "would"
+                        )
+                });
+        }
+        // "The updated list" and "anyone interested in it" have no verb yet.
+        let past = word(k).len() > 4
+            && word(k).ends_with("ed")
+            && !DETERMINERS.contains(&before)
+            && !(anyone && k == 1);
+        // "Nice to have you here": the verb after "to" has no subject.
+        if before != "to" && (is_verb(k) || PAST.contains(&word(k)) || past) {
+            return true;
+        }
+    }
+    false
 }
 
 /// A sentence of its own may open at the first of `rest`: at least three words, with a subject
@@ -193,9 +374,10 @@ fn opens_a_sentence(rest: &[Word<'_>]) -> bool {
             .all(|(k, part)| word(k) == part)
     };
     if OPENINGS.iter().any(starts) {
-        return rest.len() > 3;
+        return rest.len() > 2;
     }
-    if len < 3 {
+    // "It was late, I am afraid" is one sentence.
+    if len < 3 || (len == rest.len() && ASIDES.iter().any(|aside| len == 3 && starts(aside))) {
         return false;
     }
     if word(0) == "please" {
@@ -310,6 +492,58 @@ mod tests {
                 "If it rains, we can go inside, the hall is open.",
                 "If it rains, we can go inside. The hall is open.",
             ),
+            (
+                "Every time I open it, the bell is ringing, you can hear it outside.",
+                "Every time I open it, the bell is ringing. You can hear it outside.",
+            ),
+            (
+                "Everything is packed, we can leave at noon.",
+                "Everything is packed. We can leave at noon.",
+            ),
+            (
+                "Dana and Marcus are here, they brought the tools.",
+                "Dana and Marcus are here. They brought the tools.",
+            ),
+            (
+                "Can you call the shop, I need the part today.",
+                "Can you call the shop? I need the part today.",
+            ),
+            (
+                "Just send it to me, I will have a look.",
+                "Just send it to me. I will have a look.",
+            ),
+            (
+                "Yesterday we painted the fence, it looks good.",
+                "Yesterday we painted the fence. It looks good.",
+            ),
+            (
+                "The item you ordered is out of stock, we expect it on Friday.",
+                "The item you ordered is out of stock. We expect it on Friday.",
+            ),
+            (
+                "Okay so maybe add a lamp to the hall, it is dark.",
+                "Okay so maybe add a lamp to the hall. It is dark.",
+            ),
+            (
+                "Hi Jonas I wanted to ask about the van, we need it on Friday.",
+                "Hi Jonas I wanted to ask about the van. We need it on Friday.",
+            ),
+            (
+                "Just wanted to say thanks for dinner, we had a great time.",
+                "Just wanted to say thanks for dinner. We had a great time.",
+            ),
+            (
+                "Should I refund the lamp or send a new one, let me know.",
+                "Should I refund the lamp or send a new one? Let me know.",
+            ),
+            (
+                "The last bus was full, we had to walk.",
+                "The last bus was full. We had to walk.",
+            ),
+            (
+                "Sorry I missed your call, I was in a meeting.",
+                "Sorry I missed your call. I was in a meeting.",
+            ),
         ] {
             assert_eq!(end_run_ons(said).as_deref(), Some(written));
         }
@@ -335,6 +569,38 @@ mod tests {
             "I wanted to, I just couldn't.",
             "The lid should be, it is closing too fast.",
             "I'd like a chair, please, not a table.",
+            "Every time I open the app, it crashes right away.",
+            "Every time Dana opens the door, it was stuck.",
+            "I know that every time I open it, it crashes.",
+            "Now that we have the keys, we can start on Monday.",
+            "Now that we have the keys, and the floor is dry, we can start.",
+            "Based on what we discussed, I will send the offer today.",
+            "Having reviewed the contract, I have two questions.",
+            "Assuming you are fine with it, I will book the room.",
+            "The next time you come over, we can look at it.",
+            "The last time we spoke, you said it was fine.",
+            "The day we moved in, it was raining.",
+            "The moment you are ready, we can leave.",
+            "No matter what you decide, I am with you.",
+            "Like I mentioned, the shop is closed on Monday.",
+            "Just to be clear, I am not leaving.",
+            "Looking at the numbers you sent, we are fine.",
+            "Provided that it is dry, we can paint tomorrow.",
+            "Depending on what they decided, we can start.",
+            "Should you need anything, I am here.",
+            "Had I known it was closed, I would have called.",
+            "Were it my house, I would paint it.",
+            "I think if we leave now, we can make it.",
+            "I know when it rains, it leaks.",
+            "The van that was parked outside, it is gone.",
+            "The proposal I sent last week, we can change it.",
+            "All things considered, it was a good week.",
+            "So that everyone is prepared, I am sending the plan.",
+            "Not only was it late, it was broken.",
+            "Were there any problems, I would know.",
+            "The lamp is broken, I am afraid.",
+            "The updated list, I sent it yesterday.",
+            "Anyone interested in the van, please let me know.",
         ] {
             assert_eq!(end_run_ons(said), None, "{said}");
         }

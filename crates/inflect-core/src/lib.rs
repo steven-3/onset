@@ -77,6 +77,8 @@ pub use settings_schema::{
     get_setting, set_setting, setting_descriptor, setting_descriptors,
 };
 pub use spacing::needs_space_before;
-pub use style::{AddedRule, AppStyles, AppliedStyle, RuleChange, Style, StyleChoice, StyleRule};
+pub use style::{
+    AddedRule, AppStyles, AppliedStyle, RuleChange, Style, StyleChoice, StyleRule, is_mail,
+};
 pub use transcript::{Segment, Transcript};
 pub use vocab::{LearnedWord, VocabEntry, VocabSource};

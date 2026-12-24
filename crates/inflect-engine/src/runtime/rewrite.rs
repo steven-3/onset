@@ -13,8 +13,8 @@ use super::{EngineActor, EngineMsg, Reply, StyleState, elapsed_ms, epoch_ms};
 use crate::engine::PolishRun;
 use crate::log::{FallbackLogPayload, LogEvent};
 use inflect_core::{
-    AppliedStyle, FrontApp, InflectError, LlmCancel, LlmProvider, LlmRequest, LlmResponse, Mode,
-    ModeId, ModeKind, PolishBackend, ProviderConfig, ProviderId, ProviderKind, Result, Rewrite,
+    FrontApp, InflectError, LlmCancel, LlmProvider, LlmRequest, LlmResponse, Mode, ModeId,
+    ModeKind, PolishBackend, ProviderConfig, ProviderId, ProviderKind, Result, Rewrite,
     RewriteOutcome, SessionEvent, SessionId, SessionState, Transcript, VocabEntry, VocabId,
 };
 use inflect_text::{
@@ -90,7 +90,7 @@ pub(super) fn written_by_rules(
     formatting: Formatting,
     about: About<'_>,
 ) -> Result<(VocabMatchResult, Option<Letter>)> {
-    let text = with_own_name(text, mode, about.own_name);
+    let text = with_own_name(text, mode, about);
     let mut rules = polish_with_matcher_with_hits(&text, mode, matcher, formatting)?;
     let letter = (matches!(mode.kind, ModeKind::Professional) && formatting != Formatting::Foreign)
         .then(|| Letter::read(&rules.text, about.to_mail, about.own_name));
@@ -101,10 +101,11 @@ pub(super) fn written_by_rules(
 }
 
 /// `text` with the name of who dictates spelled as their account spells it.
-fn with_own_name<'a>(text: &'a str, mode: &Mode, own_name: Option<&OwnName>) -> Cow<'a, str> {
-    own_name
+fn with_own_name<'a>(text: &'a str, mode: &Mode, about: About<'_>) -> Cow<'a, str> {
+    about
+        .own_name
         .filter(|_| !matches!(mode.kind, ModeKind::Raw))
-        .and_then(|name| name.put_right(text))
+        .and_then(|name| name.put_right(text, about.to_mail))
         .map_or(Cow::Borrowed(text), Cow::Owned)
 }
 
@@ -966,14 +967,12 @@ impl EngineActor {
     }
 
     /// Where the words of `session` go, and who writes them.
-    fn about(&self, session: SessionId) -> About<'_> {
+    pub(super) fn about(&self, session: SessionId) -> About<'_> {
         About {
             to_mail: self
                 .active_meta
                 .as_ref()
-                .filter(|m| m.session == session)
-                .and_then(|m| m.style.applied())
-                .is_some_and(AppliedStyle::writes_a_mail),
+                .is_some_and(|m| m.session == session && m.to_mail),
             own_name: self.own_name.get().and_then(Option::as_ref),
         }
     }

@@ -190,7 +190,7 @@ impl EngineActor {
         }
     }
 
-    /// The look at key down. With app styles on it reads the app once, for the field and for the
+    /// The look at key down. While a style is looked for it reads the app once, for the field and for the
     /// style, and reports with `AppLooked`. It reads the app even when the words go to the
     /// clipboard, where they are pasted by hand in that app; the field then does not count.
     pub(super) fn look_at_app(&mut self, session: SessionId) {

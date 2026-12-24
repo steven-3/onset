@@ -23,8 +23,8 @@ use history::HistoryCmd;
 use inflect_core::{
     Activation, AppContext, AppliedStyle, AudioDevice, AudioSource, DataPaths, DiagnosticsProcess,
     Effect, EngineObserver, EngineStatus, FrontApp, HotkeyListener, HotkeyState, HotkeyTapHooks,
-    InflectError, LastDelivery, LastDictation, LlmProvider, Mode, ModelCapabilities, ModelId,
-    PermissionKind, PermissionState, Permissions, ProviderConfig, ReadinessSnapshot,
+    InflectError, LastDelivery, LastDictation, LlmProvider, Mode, ModeKind, ModelCapabilities,
+    ModelId, PermissionKind, PermissionState, Permissions, ProviderConfig, ReadinessSnapshot,
     RecordingTrigger, Result, Rewrite, SecretStore, SessionEvent, SessionId, SessionNotification,
     SessionState, Settings, SttEngine, SttInterrupt, SttOptions, SttStream, TextInjector,
     VocabEntry, transition,
@@ -75,6 +75,8 @@ pub(super) struct ActiveSessionMeta {
     /// The mode the user selected, which a rule's style gives way to when it is set aside.
     pub(super) selected: Mode,
     pub(super) style: StyleState,
+    /// The words go to a mail app or a mail page, known once the style is.
+    pub(super) to_mail: bool,
     /// Beside a rule's style, the selected mode's text, made by rules at release, for a paste
     /// the rule no longer holds for.
     pub(super) selected_text: Option<String>,
@@ -90,7 +92,8 @@ pub(super) struct ActiveSessionMeta {
     pub(super) secure_field: Arc<field::SecureField>,
 }
 
-/// Where a dictation's style stands. With app styles off it is decided from the start.
+/// Where a dictation's style stands. With app styles off it is decided from the start, but for
+/// Professional, which asks the app whether it takes a mail.
 pub(super) enum StyleState {
     /// The app is being read. The selected mode applies until the style is known, and `ahead`
     /// keeps the text decoded ahead meanwhile, so its rewrite starts in the right style.
@@ -1138,17 +1141,19 @@ impl EngineActor {
 
     pub(super) fn begin_session_meta(&mut self, session: SessionId, model: ModelId) {
         self.idle_unload_at = None;
-        let style = if self.settings.app_styles.enabled {
+        let selected = self.resolve_mode(&self.settings.mode);
+        let lays_out_mail = matches!(selected.kind, ModeKind::Professional);
+        let style = if self.settings.app_styles.enabled || lays_out_mail {
             StyleState::Looking { ahead: None }
         } else {
             StyleState::Decided(None)
         };
-        let selected = self.resolve_mode(&self.settings.mode);
         self.active_meta = Some(ActiveSessionMeta {
             session,
             mode: selected.clone(),
             selected,
             style,
+            to_mail: false,
             selected_text: None,
             rewrite: None,
             model,

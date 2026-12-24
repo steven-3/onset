@@ -6213,6 +6213,33 @@ fn a_dictated_mail_is_pasted_as_a_mail_without_a_model_and_signed_as_the_account
     assert_eq!(history[0].raw_text, MAIL_SAID, "what was heard stays");
 }
 
+/// Professional picked for every app: nothing chooses a style, and a mail is a mail all the same.
+#[test]
+fn a_mail_gets_its_lines_with_professional_picked_by_hand() {
+    let said = "Hi Dana, the roof is done. The walls are next. We start on Monday.";
+    let pasted_in = |label: &str, app: &str| {
+        let rig = rig_in_front_of(label, said, app, "App");
+        let mut settings = rig.engine.settings();
+        settings.app_styles.enabled = false;
+        settings.mode = ModeId::professional();
+        rig.engine.update_settings(settings).unwrap();
+        rig.models
+            .remove(&ModelId::new("qwen2.5-1.5b-instruct-q4_k_m"))
+            .unwrap();
+        hold_and_release(&rig);
+        assert!(style_choices(&rig).is_empty());
+        let history = rig.engine.history().unwrap();
+        assert_eq!(history[0].mode, ModeId::professional());
+        assert_eq!(history[0].style, None);
+        rig.injector.pasted.lock().unwrap().clone()
+    };
+    assert_eq!(
+        pasted_in("mail-picked", "com.apple.mail"),
+        ["Hi Dana,\n\nThe roof is done. The walls are next. We start on Monday."]
+    );
+    assert_eq!(pasted_in("notes-picked", "com.apple.Notes"), [said]);
+}
+
 /// The model edits the body. The greeting and the sign-off are not its to change, and the lines
 /// are there whatever it writes.
 #[test]

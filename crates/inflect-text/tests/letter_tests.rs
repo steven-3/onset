@@ -42,7 +42,8 @@ fn dictated_mails_get_their_lines() {
         let [id, to, account, said, wanted] = cells[..] else {
             panic!("not five columns: {line}");
         };
-        let named = OwnName::from_account(account).and_then(|name| name.put_right(said));
+        let named =
+            OwnName::from_account(account).and_then(|name| name.put_right(said, to == "mail"));
         let said = named.as_deref().unwrap_or(said);
         let wrote = written(said, to == "mail", Formatting::Smart);
         let wanted = wanted.replace("\\n", "\n");
@@ -127,6 +128,7 @@ fn a_sign_off_is_read_as_people_say_it() {
         ("Best Robin", "Best,\nRobin"),
         ("Best. Robin.", "Best,\nRobin"),
         ("best, Robin", "Best,\nRobin"),
+        ("Best, Will.", "Best,\nWill"),
         ("Best regards, Robin Hale.", "Best regards,\nRobin Hale"),
         ("Thank you so much. Robin.", "Thank you so much,\nRobin"),
         (
@@ -159,6 +161,69 @@ fn a_sign_off_is_read_as_people_say_it() {
         mail("Hi Marcus, the van is back, best, Robin."),
         "Hi Marcus,\n\nThe van is back.\n\nBest,\nRobin"
     );
+}
+
+/// "Best" and "Love" open names too. Only a pause or a comma tells the end of a mail from them.
+#[test]
+fn a_name_that_starts_like_a_sign_off_stays_whole() {
+    for said in [
+        "I picked up the new laptop yesterday at Best Buy.",
+        "We booked two rooms at the Best Western.",
+        "She wants to watch Love Actually.",
+        "My favorite place to eat is Best Pizza.",
+        "I went to the only store that had it, Best Buy.",
+        "The new one is from Best Buy, Boston.",
+        "We bought it at, uh, Best Buy.",
+        "The bar is called Cheers, Boston.",
+        "I just wanted to say Thank you, Lena.",
+        "Where did we get the lamp? Best Buy.",
+    ] {
+        let wrote = mail(&format!("Hi Dana, {said}"));
+        assert!(
+            !wrote.contains(['\n']) || !wrote.contains(",\nB"),
+            "{wrote}"
+        );
+        let end = said.rsplit_once(' ').unwrap().1;
+        assert!(wrote.ends_with(&format!(" {end}")), "{wrote}");
+        assert!(!mail(said).contains('\n'), "{said}");
+    }
+    for said in ["We start on Monday Best, Robin.", "It is dry. Best Mark."] {
+        let wrote = mail(&format!("Hi Dana, {said}"));
+        assert!(wrote.contains(".\n\nBest,\n"), "{wrote}");
+    }
+}
+
+#[test]
+fn a_sign_off_said_on_its_own_starts_with_its_first_line() {
+    assert_eq!(mail("Best, Robin."), "Best,\nRobin");
+    assert_eq!(
+        mail("Hi Dana, thanks, Robin."),
+        "Hi Dana,\n\nThanks,\nRobin"
+    );
+}
+
+/// Without a pause after it, a name before a verb is who the sentence is about.
+#[test]
+fn a_greeting_leaves_the_subject_of_a_sentence_alone() {
+    for said in [
+        "Hi Dana and Marcus are coming on Friday. I will be there. The van is ready.",
+        "Hi there are three things I need. The first is a van. The second is a driver.",
+        "Hi there is a problem with the van. It is loud. We should call them.",
+        "Hi Dana will be late today. She missed the bus. We should wait.",
+        "Hi there isn't a key here. I looked twice. Can you call me?",
+    ] {
+        assert!(!mail(said).contains('\n'), "{}", mail(said));
+    }
+    for (said, line) in [
+        ("Hi Dana are you coming on Friday?", "Hi Dana,"),
+        ("Hi Dana can we meet on Friday?", "Hi Dana,"),
+        ("Hi Dana is the van ready?", "Hi Dana,"),
+        ("Hi there can you help me?", "Hi there,"),
+        ("Hi all have a look at the plan.", "Hi all,"),
+    ] {
+        let wrote = mail(&format!("{said} I will be there. The van is loud."));
+        assert_eq!(wrote.lines().next(), Some(line), "{wrote}");
+    }
 }
 
 /// "Thanks, Dana" at the end of an answer thanks Dana, unless Dana writes it.
@@ -220,6 +285,23 @@ fn a_paragraph_starts_only_where_a_sentence_does() {
         "Hi Dana,\n\nThe roof is done. The bill is paid. The keys are at the desk.\n\nAs for \
          Mr. Whitlock, he is happy. Dr. Sato wants to see it too.\n\nLet me know.\n\nBest,\nRobin"
     );
+}
+
+#[test]
+fn a_paragraph_does_not_start_after_an_abbreviation() {
+    for named in [
+        "The bus stops at St. James on Friday.",
+        "The room is No. 12 on the left.",
+        "The van leaves at 10 a.m. Eastern time.",
+        "The order went to Hale Inc. Boston.",
+        "It takes approx. Two hours.",
+    ] {
+        let wrote = mail(&format!(
+            "Hi Dana, the plumber was here. The kitchen floor is dry. The garden looks good. \
+             {named} Tell everyone."
+        ));
+        assert!(wrote.contains(named), "{wrote}");
+    }
 }
 
 #[test]
