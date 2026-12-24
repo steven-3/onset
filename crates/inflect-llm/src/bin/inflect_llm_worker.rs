@@ -316,6 +316,12 @@ const SEQUENCES_WITH_SAVED_STATES: u32 = 3;
 /// draft. Past this many they are read without one, and the state after them is saved.
 const MOST_READ_AGAIN: usize = 24;
 
+/// How many tokens such a model writes without a draft after `wrong` drafts in a row that were
+/// mostly wrong. One that puts a text into its own words would pay for each and gain nothing.
+fn tokens_without_a_draft(wrong: u32) -> usize {
+    if wrong < 2 { 0 } else { 1 << wrong.min(5) }
+}
+
 fn copy_state(ctx: &mut LlamaContext<'_>, from: i32, to: i32) -> Result<(), String> {
     let copied = ctx
         .clear_kv_cache_seq(u32::try_from(to).ok(), None, None)
@@ -431,11 +437,9 @@ fn run_completion(
     let saves_states = cannot_step_back(model);
     let inner = extract_transcript_inner(user_prompt);
     let mut draft_source: Vec<LlamaToken> = Vec::new();
-    if max_tokens > 1 {
-        if !inner.is_empty() {
-            draft_source.reserve(inner.len() / 3 + 8);
-            vocab.tokenize_into(inner.as_bytes(), &mut draft_source, false, false);
-        }
+    if max_tokens > 1 && !inner.is_empty() {
+        draft_source.reserve(inner.len() / 3 + 8);
+        vocab.tokenize_into(inner.as_bytes(), &mut draft_source, false, false);
     }
 
     // Every request for a mode starts with the same instructions. Keep the state the context
@@ -446,7 +450,7 @@ fn run_completion(
         let before_words = inner.as_ptr() as usize - user_prompt.as_ptr() as usize;
         let head = prompt.find(user_prompt).map_or(0, |at| at + before_words);
         let mut head_tokens = Vec::new();
-        vocab.tokenize_into(prompt[..head].as_bytes(), &mut head_tokens, true, true);
+        vocab.tokenize_into(&prompt.as_bytes()[..head], &mut head_tokens, true, true);
         let instructions = shared_start(&head_tokens, &prompt_tokens).min(total_prompt - 1);
         read_instructions(ctx, batch, batch_size, &prompt_tokens, instructions, cached)?
     } else {
@@ -515,6 +519,8 @@ fn run_completion(
     let max_pos = context_size as i32;
     let mut generated = 0u32;
     let mut draft_window = MIN_ADAPTIVE_DRAFT_TOKENS;
+    let mut wrong_drafts = 0u32;
+    let mut without_a_draft = 0usize;
     let mut emitted_tokens: Vec<LlamaToken> = Vec::with_capacity(draft_source.len() + 16);
     let mut pending_utf8: Vec<u8> = Vec::with_capacity(32);
     let mut piece_buf: Vec<u8> = Vec::with_capacity(32);
@@ -603,6 +609,11 @@ fn run_completion(
 
         if n_draft > 0 {
             draft_window = next_draft_window(draft_window, accepted == n_draft);
+            let mostly_right = accepted * 2 >= n_draft;
+            wrong_drafts = if mostly_right { 0 } else { wrong_drafts + 1 };
+            without_a_draft = tokens_without_a_draft(wrong_drafts);
+        } else {
+            without_a_draft = without_a_draft.saturating_sub(1);
         }
 
         if is_cancelled(cancelled_up_to, request_id) {
@@ -632,7 +643,7 @@ fn run_completion(
         );
         draft_cursor = cursor;
         active_draft.clear();
-        if unread <= MOST_READ_AGAIN {
+        if !saves_states || (unread <= MOST_READ_AGAIN && without_a_draft == 0) {
             active_draft.extend_from_slice(proposed);
         }
 

@@ -490,6 +490,13 @@ impl Rewriting {
         }
         let left = release.deadline.saturating_duration_since(Instant::now());
         let mut left = left.as_secs_f32() * 1_000.0;
+        if let Some(running) = &self.running {
+            let needs = ms_per_word * words_to_write(&running.source);
+            left -= (needs - running.asked_at.elapsed().as_secs_f32() * 1_000.0).max(0.0);
+            if left < 0.0 {
+                self.stop_running();
+            }
+        }
         self.wanted.retain(|source| {
             left -= ms_per_word * words_to_write(source);
             left > 0.0
@@ -757,6 +764,7 @@ impl EngineActor {
         if !may_ask {
             rewriting.wanted.clear();
         }
+        rewriting.leave_what_would_be_late(self.writer_ms_per_word);
         self.ask_next();
     }
 
@@ -851,8 +859,9 @@ impl EngineActor {
         let released = rewriting.release.is_some();
         match answer {
             Ok(text) => {
+                let was_loaded = self.writer_loaded;
                 self.writer_loaded |= rewriting.local;
-                if rewriting.local {
+                if rewriting.local && was_loaded {
                     self.writer_ms_per_word = Some(running.ms_per_word());
                 }
                 rewriting.answers.insert(running.source, Ok(text));
@@ -1001,11 +1010,20 @@ impl EngineActor {
         let Some(release) = rewriting.release else {
             return;
         };
-        // It was given up. How slow it is shows at least that much.
-        if let Some(running) = rewriting.running.as_ref().filter(|_| rewriting.local) {
-            let at_least = running.ms_per_word();
-            let known = self.writer_ms_per_word.unwrap_or(0.0);
-            self.writer_ms_per_word = Some(known.max(at_least));
+        let missing = |source| !rewriting.answers.contains_key(source);
+        match (&rewriting.running, self.writer_ms_per_word) {
+            // It was given up and may have needed far longer, so it counts as clearly slower. The
+            // first request of a helper also waits for the model to load, which says nothing.
+            (Some(running), known) if rewriting.local && self.writer_loaded => {
+                let at_least = running.ms_per_word() * 1.25;
+                self.writer_ms_per_word = Some(known.unwrap_or(0.0).max(at_least));
+            }
+            // The computer may have been busy with something else then. After a while it is asked
+            // again.
+            (None, Some(known)) if rewriting.draft.sources().any(missing) => {
+                self.writer_ms_per_word = Some(known * 0.95);
+            }
+            _ => {}
         }
         rewriting.stop_running();
         let session = rewriting.session;

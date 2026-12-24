@@ -600,9 +600,12 @@ impl Edit<'_> {
                 }
                 continue;
             }
-            let core = judged.copies[k].map_or(word.core, |i| spelled(&self.said[i], word));
-            out.push_str(core);
-            out.push_str(word.tail);
+            let ours = judged.copies[k].map(|i| &self.said[i]);
+            out.push_str(ours.map_or(word.core, |ours| spelled(ours, word)));
+            // Whether a full stop stands inside the quotes or after them is the rules' to say.
+            const QUOTES: &[char] = &['"', '“', '”'];
+            let quoted = ours.filter(|w| w.tail.contains(QUOTES) && word.tail.contains(QUOTES));
+            out.push_str(quoted.map_or(word.tail, |ours| ours.tail));
         }
         out.trim_end().to_owned()
     }

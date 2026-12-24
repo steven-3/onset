@@ -297,3 +297,21 @@ fn other_languages_and_a_word_or_two_are_not_for_the_model() {
     ));
     assert!(dictation_model_may_help("The boat was not there today."));
 }
+
+#[test]
+fn a_quote_ends_as_the_rules_ended_it() {
+    assert_eq!(
+        edit(
+            "He said \"the boat boat is dry\". We can go.",
+            "He said \"The boat is dry.\" We can go."
+        ),
+        "He said \"The boat is dry\". We can go."
+    );
+    assert_eq!(
+        edit(
+            "He said \"the boat is dry\". We can leave leave.",
+            "He said \"the boat is dry.\" We can leave."
+        ),
+        "He said \"the boat is dry\". We can leave."
+    );
+}

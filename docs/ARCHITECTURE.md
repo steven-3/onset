@@ -252,6 +252,8 @@ Clean uses the built-in model for such cuts alone, when it is installed. The mod
 
 `accept/dictation.rs` checks its answer sentence by sentence. Every changed word has to be explained by what was said: the same number, name or word written in another way, a repeat, filler or a dropped start that went, a correction the speaker announced. One change that is not explained and the sentence stays as the rules wrote it. Lists are not sent, and line breaks and the lines of a mail stay. What it takes for a word is measured with every answer. After release, a piece that would come too late at that pace is not waited for, so a slow computer loses one wait and not one with every dictation.
 
+It is not recommended in the catalog, because its gain is small. On the 327 dictations of `scripts/scoreboard` it changed 17, 14 of them for the better and one, by 0.2 points, for the worse, and the points went from 95.5 to 95.9 (as heard by the recognizer from 91.2 to 91.4). In exchange a dictation in Clean waits 110 to 170 ms after release, where the rules take about 1 ms, and its helper keeps about 300 MB and the 529 MB file in memory. Without the check the model lost twice as many right words as the rules on 151 public clips, 63 and 32. With it, it loses 31.
+
 ## Text pipeline
 
 `inflect-text` turns a transcript into the text to deliver with rules alone. Raw delivers the transcript as it is. The mode list no longer shows Raw, but History entries and the CLI still name it, and `Settings::find_mode` finds it with the other built-in modes the list does not show. Every other mode runs these steps in this order, and each one reads what the one before it left:

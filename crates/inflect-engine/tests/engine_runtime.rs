@@ -6037,20 +6037,47 @@ fn nobody_waits_twice_for_a_model_that_is_too_slow() {
     *rig.llm.delay.lock().unwrap() = Duration::from_secs(2);
     hold_and_release(&rig);
     assert_eq!(asked(&rig).len(), 1);
+    let levels = count(&rig, is_level);
     rig.audio.push_chunk(speech_samples(3_200));
     rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 2, |e| matches!(
-        e,
-        ObservedEvent::Status(EngineStatus::Recording { .. })
-    )));
+    assert!(wait_count(&rig, levels + 1, is_level));
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
     assert!(wait_count(&rig, 2, |e| matches!(
         e,
         ObservedEvent::Finished(_)
     )));
-    assert_eq!(asked(&rig).len(), 1);
     let pasted = rig.injector.pasted.lock().unwrap().clone();
     assert_eq!(pasted, [said, said]);
+    assert_eq!(asked(&rig).len(), 1, "{:?}", asked(&rig));
+}
+
+/// Not for a piece it was asked about before release either.
+#[test]
+fn nobody_waits_for_a_piece_under_way_that_would_come_too_late() {
+    let said = "We need a one on one talk by Friday.";
+    let rig = rig_with_a_model("slow-computer-ahead", said, ModeId::professional());
+    let mut settings = rig.engine.settings();
+    settings.llm_timeout_ms = 1_000;
+    rig.engine.update_settings(settings).unwrap();
+    rig.llm.made_for_dictation.store(true, Ordering::SeqCst);
+    *rig.llm.delay.lock().unwrap() = Duration::from_secs(3);
+    hold_and_release(&rig);
+
+    let levels = count(&rig, is_level);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, levels + 1, is_level));
+    rig.stt.settle(said);
+    wait_until("the piece was not asked about ahead", || {
+        asked(&rig).len() == 2
+    });
+    let released = Instant::now();
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 2, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+    assert!(released.elapsed() < Duration::from_millis(700));
 }
 
 /// Even when the settings give the local model's id to a service.
