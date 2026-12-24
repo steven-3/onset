@@ -10,6 +10,7 @@ pub mod ids;
 pub mod language;
 pub mod mode;
 pub mod model;
+pub mod own_voice;
 pub mod page;
 pub mod paths;
 pub mod pick;
