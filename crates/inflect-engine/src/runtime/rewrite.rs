@@ -998,7 +998,7 @@ impl PolishJob {
             total_ms: 0,
         };
         let sources: Vec<String> = draft.sources().cloned().collect();
-        let Some((provider, _)) = self.provider.filter(|_| !sources.is_empty()) else {
+        let Some((provider, _)) = self.provider else {
             run.fallback_reason = match &self.mode.polish {
                 PolishBackend::Llm(_) => Some("no language model available".to_owned()),
                 PolishBackend::Rules => (self.not_ready && !sources.is_empty())
@@ -1009,6 +1009,9 @@ impl PolishJob {
             return Ok((run, draft.rules.matched_ids));
         };
 
+        // With nothing to ask the text still gets what every answer would have given, as a
+        // dictation does.
+        let asks = !sources.is_empty();
         let asked = Instant::now();
         let deadline = asked + Duration::from_millis(u64::from(self.wait_ms));
         let mut answers: HashMap<String, Answer> = HashMap::new();
@@ -1027,7 +1030,7 @@ impl PolishJob {
             .filter_map(|source| answers.get(source)?.as_deref().ok())
             .collect();
         run.model_text = (!wrote.is_empty()).then(|| wrote.join("\n"));
-        run.llm_ms = Some(elapsed_ms(asked));
+        run.llm_ms = asks.then(|| elapsed_ms(asked));
         let finished = draft.finish(&answers, &self.matcher);
         run.used_llm = finished.used;
         run.fallback_reason = finished.why_not;

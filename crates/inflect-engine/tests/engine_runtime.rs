@@ -7266,8 +7266,19 @@ fn a_prompt_with_nothing_to_leave_out_goes_out_without_the_model() {
     hold_and_release(&rig);
     loading.open();
     assert_eq!(pasted(&rig), ["Open the report. It has 40 rows."]);
-    assert!(asked(&rig).is_empty(), "{:?}", asked(&rig));
     assert_eq!(newest_rewrite(&rig), None);
+    // The preview in Modes and the command line give the same text, and miss no model.
+    let run = rig
+        .engine
+        .polish_text(
+            "Can you open the report? It has 40 rows.",
+            Some(&ModeId::prompt()),
+            None,
+        )
+        .unwrap();
+    assert_eq!(run.final_text, "Open the report. It has 40 rows.");
+    assert_eq!((run.fallback_reason, run.llm_ms), (None, None));
+    assert!(asked(&rig).is_empty(), "{:?}", asked(&rig));
 }
 
 const COMPOSE: &str = "https://mail.google.com/mail/u/0/#inbox?compose=new";
