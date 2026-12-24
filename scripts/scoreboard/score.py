@@ -12,6 +12,7 @@ README.md beside this file explains the cases, the plug-ins and the points.
 """
 
 import argparse
+import array
 import concurrent.futures
 import csv
 import json
@@ -24,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import uuid
+import wave
 from collections import defaultdict
 from pathlib import Path
 
@@ -191,6 +193,19 @@ def read_wavs(source, chosen):
     return clips, wavs
 
 
+def let_go_at_once(path, folder):
+    """The clip without the silence at its end: people let go with the last word."""
+    with wave.open(path) as file:
+        what, sound = file.getparams(), array.array("h", file.readframes(file.getnframes()))
+    loud = max(map(abs, sound), default=0) / 50
+    end = next((n for n in range(len(sound) - 1, 0, -1) if abs(sound[n]) > loud), len(sound))
+    out = Path(folder) / Path(path).name
+    with wave.open(str(out), "wb") as file:
+        file.setparams(what)
+        file.writeframes(sound[: end + what.framerate // 50].tobytes())
+    return str(out)
+
+
 def run(args):
     chosen = cases(args.half, args.only)
     wavs = {}
@@ -201,6 +216,9 @@ def run(args):
         chosen = chosen[:: args.every]
     if not chosen:
         sys.exit("no case fits")
+    cut = tempfile.TemporaryDirectory(prefix="scoreboard-wavs-")
+    if args.session:
+        wavs.update({c["id"]: let_go_at_once(wavs[c["id"]], cut.name) for c in chosen})
     memory = {}
     heard = {c["id"]: {"heard": c["said"]} for c in chosen}
     if args.heard:
