@@ -13,6 +13,8 @@ const DAY: Kinds = 16;
 const DATE: Kinds = 32;
 /// "The fifth", "13th".
 const ORDINAL: Kinds = 64;
+/// "Twice", "three times".
+const OFTEN: Kinds = 128;
 
 /// "On next Monday morning", "at three thirty pm", "about twenty dollars".
 #[derive(Debug, Clone, Copy)]
@@ -45,6 +47,10 @@ impl Thing {
 
     pub(super) fn is_a_date(&self) -> bool {
         self.kinds & DATE != 0
+    }
+
+    pub(super) fn is_a_time(&self) -> bool {
+        self.kinds & TIME != 0
     }
 
     pub(super) fn is_a_plain_number(&self) -> bool {
@@ -234,6 +240,7 @@ fn unit_kinds(word: &str) -> Kinds {
     match word {
         "am" | "pm" | "a.m" | "p.m" | "o'clock" | "oclock" => TIME,
         "percent" => PERCENT,
+        "times" => OFTEN,
         "dollars" | "dollar" | "bucks" | "euros" | "euro" | "pounds" | "cents" | "grand" => MONEY,
         _ => 0,
     }
@@ -253,6 +260,8 @@ impl Said<'_, '_> {
         {
             core += 1;
         }
+        // "At a quarter past three".
+        core += usize::from(self.word(core) == "a" && self.next(core) == "quarter");
         let (core_end, kinds) = self.core(core)?;
         let word = self.word(core_end);
         let mut thing = Thing {
@@ -272,6 +281,17 @@ impl Said<'_, '_> {
             thing.kinds = unit_kinds(word);
             thing.end += 1;
         }
+        // "Twice a day": the day is the unit.
+        if thing.kinds == OFTEN {
+            thing.core_end = thing.end;
+            let every = matches!(
+                self.next(thing.end - 1),
+                "a" | "an" | "per" | "every" | "each"
+            );
+            if every && !self.next(thing.end).is_empty() {
+                thing.end += 2;
+            }
+        }
         Some(thing)
     }
 
@@ -285,6 +305,9 @@ impl Said<'_, '_> {
         }
         if matches!(word, "noon" | "midnight" | "midday") {
             return Some((at + 1, TIME));
+        }
+        if matches!(word, "once" | "twice") {
+            return Some((at + 1, OFTEN));
         }
         if is_month(word) {
             let day = self.next(at);

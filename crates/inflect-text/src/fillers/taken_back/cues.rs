@@ -137,6 +137,11 @@ impl Said<'_, '_> {
             if !within || (at..stop).any(|k| self.tokens[k].protected) {
                 break;
             }
+            // "On Monday or, actually, on Tuesday" names both.
+            let both = end == at && !paused_before && self.word(at) == "or" && self.stops(at);
+            if both && found.force < Force::Strong {
+                return None;
+            }
             let or = (end..from).any(|k| self.word(k) == "or") && found.force >= Force::Low;
             let force = if or && self.word(from) != "is" && self.word(from) != "was" {
                 found.force.max(Force::Medium)

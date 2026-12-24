@@ -359,6 +359,13 @@ impl<'t> Said<'t, '_> {
             return None;
         }
         let new = cue.end;
+        // "On Monday and, sorry, on Friday too" adds one.
+        let adds = self.word(last) == "and"
+            || (new..self.stretch(new))
+                .any(|k| matches!(self.word(k), "too" | "also") && self.stops(k));
+        if adds && cue.erases == Erases::Nothing {
+            return None;
+        }
         let more = new < self.tokens.len() && !self.tokens[new].has_newline_before();
         let place = Place {
             cue,
@@ -367,6 +374,11 @@ impl<'t> Said<'t, '_> {
         };
         // Nobody stopped around it: "at six no seven", but "it makes no difference".
         let run_on = !cue.paused_before || (cue.only_no && !cue.paused_after);
+        // "Yes to the soup, no to the fish" answers twice.
+        let answers = |k: usize| matches!(self.word(k), "yes" | "yeah" | "no");
+        if run_on && cue.only_no && (whole..cue.start).any(answers) {
+            return None;
+        }
         if run_on {
             if !more || self.tokens[new].protected || (crosses && cue.only_no) {
                 return None;
@@ -504,7 +516,14 @@ impl<'t> Said<'t, '_> {
         };
         let new_noun = counts(&new);
         let new_end = new.end + usize::from(new_noun);
-        let opens = old.from == place.start || self.stops(old.from - 1);
+        // "I'd say Wednesday, no wait, Thursday works best."
+        let opens = old.from == place.start
+            || self.stops(old.from - 1)
+            || (cue.force == Force::Strong
+                && matches!(
+                    self.word(old.from - 1),
+                    "say" | "think" | "guess" | "hope" | "believe" | "suppose" | "because" | "if"
+                ));
         let mut from = match (new.has_preposition, old.has_preposition) {
             (true, _) => old.from,
             (false, true)
@@ -696,10 +715,20 @@ impl<'t> Said<'t, '_> {
             return None;
         }
         let first = self.word(at);
-        let names = opens_a_name(first);
+        let counts = matches!(first, "every" | "each" | "too" | "very" | "more" | "less");
+        let names = opens_a_name(first) || counts;
         let leads = is_preposition(first);
         let thing = cue.force == Force::Strong && cue.paused_before && cue.paused_after;
-        if !(names || leads || (thing && self.is_content(at))) {
+        // "Platform two, sorry, platform nine".
+        let numbered = |k: usize| {
+            self.is_content(k)
+                && !self.next(k).is_empty()
+                && self
+                    .thing(k + 1)
+                    .filter(|thing| thing.core == k + 1 && thing.is_a_plain_number())
+                    .is_some_and(|thing| thing.end == cue.start || k == at)
+        };
+        if !(names || leads || (thing && self.is_content(at)) || numbered(at)) {
             return None;
         }
         // The new phrase, up to a stop or to a word that joins.
@@ -708,7 +737,21 @@ impl<'t> Said<'t, '_> {
             .find(|&k| joins(self.word(k)))
             .unwrap_or(stretch);
         let end = if names || leads { end } else { stretch };
-        if end == at + 1 || (at..end).any(|k| self.has_a_verb(k)) || end - at > PHRASE + 2 {
+        // "Chapter three, sorry, chapter four is the long one."
+        if numbered(at)
+            && place.start + 2 == cue.start
+            && self.word(place.start) == first
+            && numbered(place.start)
+        {
+            let new = self.thing(at + 1)?.end;
+            return self.reads_on(new, true).then_some(Fix {
+                old: place.start..cue.start,
+                between: cue.start..cue.start,
+                new: at..new,
+                it: None,
+            });
+        }
+        if end == at + 1 || self.may_be_a_clause(at..end) || end - at > PHRASE + 2 {
             return None;
         }
         if end < stretch
@@ -724,14 +767,25 @@ impl<'t> Said<'t, '_> {
             .rev()
             .take_while(|&k| k + 1 == cue.start || !self.stops(k));
         let near: Vec<usize> = near.collect();
-        let same = near.iter().copied().find(|&k| self.word(k) == first);
+        // "At the bakery at three, no, at the station": not the hour.
+        let when = |k: usize| self.thing(k).is_some_and(|thing| self.says_when(&thing));
+        let same = near
+            .iter()
+            .copied()
+            .find(|&k| self.word(k) == first && !(leads && when(k) && !when(at)));
         // "I'm nervous about the trip. I mean, my first flight": it explains.
+        // "It's too long, I mean, too boring" goes on.
+        if counts && cue.only_i_mean {
+            return None;
+        }
         let explains = place.crosses && cue.only_i_mean && cue.paused_after;
         let run_on = !cue.paused_before || !cue.paused_after;
-        let loose = names && !run_on && !explains;
-        let from = same.or_else(|| {
-            loose.then(|| near.iter().copied().find(|&k| opens_a_name(self.word(k))))?
-        })?;
+        let loose = opens_a_name(first) && !run_on && !explains;
+        let from = same
+            .filter(|&k| names || leads || thing || numbered(k))
+            .or_else(|| {
+                loose.then(|| near.iter().copied().find(|&k| opens_a_name(self.word(k))))?
+            })?;
         if explains && !self.ends(end - 1) {
             return None;
         }
@@ -750,16 +804,73 @@ impl<'t> Said<'t, '_> {
             return None;
         }
         // Another preposition inside the old phrase says more than the new one takes back.
-        let more = |words: Range<usize>| words.filter(|&k| is_preposition(self.word(k))).count();
-        if more(from + 1..cue.start) > more(at + 1..end) + usize::from(self.stops(end - 1)) {
+        let is_more = |k: &usize| is_preposition(self.word(*k));
+        let more = |words: Range<usize>| words.filter(is_more).count();
+        let mut tail = cue.start;
+        if let Some(when) = self.when_of(from + 1..cue.start, at + 1..end) {
+            // "To Hanna by Friday, no, to Felix".
+            tail = when;
+        }
+        // "We painted the ceiling white, no, the walls": they are white now.
+        let last = cue.start - 1;
+        let stays = |k: usize| is_quality(self.word(k)) || is_a_color(self.word(k));
+        if opens_a_name(first)
+            && tail == cue.start
+            && last - from == end - at
+            && last > from + 1
+            && self.is_content(last - 1)
+            && stays(last)
+            && !stays(last - 1)
+            && !stays(end - 1)
+        {
+            tail = last;
+        }
+        if more(from + 1..tail) > more(at + 1..end) {
+            let inner = (from + 1..tail).find(is_more)?;
+            // "To Hanna about the keys, no, to Felix", "the top of the page, no, the bottom".
+            let alike = are_opposites_or_colors(self.word(inner - 1), self.word(end - 1));
+            match self.word(inner) {
+                "about" => tail = inner,
+                "of" if alike => tail = inner,
+                "of" => {}
+                _ => return None,
+            }
+        }
+        if tail < cue.start && !(self.stops(end - 1) && self.is_a_tail(tail..cue.start)) {
             return None;
         }
         Some(Fix {
-            old: from..cue.start,
-            between: cue.start..cue.start,
+            old: from..tail,
+            between: tail..cue.start,
             new: at..end,
             it: None,
         })
+    }
+
+    /// Where the last words of `old` say when, and `new` does not say it anew: "by Friday".
+    fn when_of(&self, old: Range<usize>, new: Range<usize>) -> Option<usize> {
+        let when = old.clone().find(|&k| {
+            self.thing(k)
+                .is_some_and(|thing| self.says_when(&thing) && thing.end == old.end)
+        })?;
+        let wanted = self.thing(when)?;
+        let anew = new.into_iter().any(|k| {
+            self.thing(k)
+                .is_some_and(|thing| self.says_when(&thing) && thing.fits(&wanted))
+        });
+        (!anew).then_some(when)
+    }
+
+    /// "Friday", "at three", "until ten pm", and not every "one".
+    fn says_when(&self, thing: &Thing) -> bool {
+        thing.is_a_day()
+            || thing.is_a_date()
+            || (thing.is_a_time()
+                && (thing.has_unit()
+                    || matches!(
+                        self.word(thing.from),
+                        "at" | "by" | "until" | "till" | "before" | "after"
+                    )))
     }
 
     /// The word at `at` is a verb with its subject. "The left shelf" holds none.
@@ -777,6 +888,23 @@ impl<'t> Said<'t, '_> {
                 word,
                 "i" | "we" | "he" | "she" | "they" | "that's" | "let's"
             )
+    }
+
+    /// The phrase may hold a verb no list knows: "the window stays closed", "the cook tasted it".
+    fn may_be_a_clause(&self, words: Range<usize>) -> bool {
+        words.clone().any(|k| {
+            let word = self.word(k);
+            let last = k + 1 == words.end;
+            let does = !last
+                && !word.ends_with("ss")
+                && word
+                    .strip_suffix('s')
+                    .is_some_and(|verb| is_plain_verb(verb) || opens_with_a_verb(verb, None));
+            let did = word.len() > 4 && word.ends_with("ed");
+            self.has_a_verb(k)
+                || (k >= words.start + 2 && (does || did))
+                || (k > words.start && matches!(word, "it" | "him" | "them" | "me" | "us"))
+        })
     }
 
     /// Every word of `few` that says something is one of `many`.
@@ -832,7 +960,14 @@ impl<'t> Said<'t, '_> {
         let enough = match cue.force {
             Force::Strong if order => true,
             Force::Strong => spoken >= 2 && (same_shape || spoken >= 3 || old.abs_diff(new) <= 1),
-            Force::Medium if place.crosses => return None,
+            // "We spoke on Monday. Sorry, we spoke on Sunday."
+            Force::Medium if place.crosses => {
+                let swapped = self
+                    .thing(from + alike)
+                    .zip(self.thing(at + alike))
+                    .is_some_and(|(a, b)| a.fits(&b) && a.end == cue.start && b.end == end);
+                alike >= 2 && swapped && self.ends(end - 1)
+            }
             Force::Medium if order => same_shape || alike >= 2,
             Force::Medium => alike >= 3 || (alike >= 2 && same_shape),
             Force::Low => order && cue.paused_after && !place.crosses && (same_shape || alike >= 2),
@@ -859,12 +994,22 @@ impl<'t> Said<'t, '_> {
                 .map(|thing| thing.end)
                 .or_else(|| self.name(k))
         };
+        let when = self
+            .when_of(from + 1..cue.start, at + 1..end)
+            .filter(|_| cue.erases == Erases::Nothing);
         let tail = match (swapped(from + alike), swapped(at + alike)) {
             (Some(old), Some(new)) if new == end && old < cue.start => old..cue.start,
             _ => cue.start..cue.start,
         };
         let kept = !tail.is_empty() && self.is_a_tail(tail.clone());
-        let tail = if kept { tail } else { cue.start..cue.start };
+        let tail = match when {
+            _ if kept => tail,
+            // "Send it to Hanna by Friday, no, send it to Felix" still means Friday.
+            Some(when) if self.stops(end - 1) && from + alike < when => when..cue.start,
+            // "If they come at two, wait, if they come late".
+            Some(when) if from + alike != when => return None,
+            _ => cue.start..cue.start,
+        };
         Some(Fix {
             old: from..tail.start,
             between: tail,
@@ -891,6 +1036,19 @@ impl<'t> Said<'t, '_> {
     /// version stood for goes with the old one.
     fn it_stands_for(&self, at: usize, from: usize, to: usize) -> It {
         let end = self.stretch(at);
+        // "Tell Jorge that I'm late, no, tell him that I'm ill".
+        let person = matches!(self.word(at + 1), "him" | "her") && self.word(at) == self.word(from);
+        let on = self.next(at + 1);
+        let whose =
+            self.word(at + 1) == "her" && !on.is_empty() && !joins(on) && !is_preposition(on);
+        if person && !whose && self.word(from + 1) != self.word(at + 1) {
+            let stop = (from + 2..to).find(|&k| !on.is_empty() && self.word(k) == on);
+            let who = self.name(from + 1).or(stop);
+            return match who {
+                Some(stop) if stop <= to && stop - from <= 4 => It::Is(at + 1, from + 1..stop),
+                _ => It::Unknown,
+            };
+        }
         let Some(it) = (at + 1..end.min(at + 7)).find(|&k| {
             matches!(self.word(k), "it" | "them")
                 && self.is_content(k - 1)
@@ -1003,6 +1161,15 @@ impl<'t> Said<'t, '_> {
         .then_some(at + 1)
     }
 
+    /// "Behind", "next to", "in front of": how many words it is.
+    fn says_where(&self, at: usize) -> Option<usize> {
+        match (self.word(at), self.next(at)) {
+            ("in", "front") | ("on", "top") if self.next(at + 1) == "of" => Some(3),
+            ("next" | "close", "to") => Some(2),
+            (word, _) => is_preposition(word).then_some(1),
+        }
+    }
+
     /// "Milk, no, oat milk", and "the web first, then Android, no, iPhone first, then Android".
     fn same_ending(&self, place: &Place<'_>, at: usize) -> Option<Fix> {
         let cue = place.cue;
@@ -1034,6 +1201,22 @@ impl<'t> Said<'t, '_> {
         }
         if cue.force < Force::Strong {
             return None;
+        }
+        // "In front of the shed, no, behind the shed".
+        if let Some(opening) = self.says_where(at) {
+            let end = self.stretch(at);
+            let same = (cue.start + at + opening)
+                .checked_sub(end)
+                .filter(|&k| k > place.start && k < cue.start)?;
+            let from = (same.saturating_sub(3).max(place.start + 1)..same)
+                .find(|&k| self.says_where(k).is_some_and(|len| k + len == same))?;
+            let swapped = self.says_the_same(same..cue.start, at + opening..end);
+            return swapped.then_some(Fix {
+                old: from..cue.start,
+                between: cue.start..cue.start,
+                new: at..end,
+                it: None,
+            });
         }
         // The end of both is the same, and one word or name before it is not.
         for head in 1..=2 {
@@ -1085,6 +1268,9 @@ impl<'t> Said<'t, '_> {
         }
         let alike = are_opposites_or_colors(old, new);
         // "Salty, I mean sweet" corrects, "good, I mean, great" goes on.
+        if self.says_where(at).is_some() {
+            return None;
+        }
         let sure = match cue.force {
             Force::Strong => cue.paused_after || alike,
             _ => {
@@ -1096,15 +1282,18 @@ impl<'t> Said<'t, '_> {
         };
         let fits = self.is_content(last)
             && self.is_content(at)
+            && !is_particle(old)
             && is_ly_adverb(old) == is_ly_adverb(new)
             && is_ing_form(old) == is_ing_form(new)
             && (alike || !(self.has_a_verb(last) || self.has_a_verb(at)))
             && self.name(at).is_none();
+        // "Turn the heating down, I mean up".
+        let turned = alike && is_particle(old) && is_particle(new) && self.stops(at);
         let ends = self.stops(at)
             || is_preposition(self.word(at + 1))
             || matches!(self.word(at + 1), "and" | "but" | "so" | "because");
         // "He left, no, stayed" would be fine. "It rained, no, people left" has a subject.
-        (sure && fits && ends && !is_particle(old)).then_some(Fix {
+        (sure && (turned || (fits && ends))).then_some(Fix {
             old: last..cue.start,
             between: cue.start..cue.start,
             new: at..at + 1,
@@ -1181,9 +1370,10 @@ impl<'t> Said<'t, '_> {
                 .find(|&k| self.stops(k))
                 .map_or(whole, |k| k + 1);
             let opener = from + usize::from(joins(self.word(from)) && from + 1 < to);
-            if from == whole || self.opens_a_new_clause(opener) {
-                // "Milk, eggs, bread, scratch that": the last one, or all of them?
-                return (items < 2).then_some(from);
+            let order = opener > from && self.is_an_order(opener);
+            if from == whole || order || self.opens_a_new_clause(opener) {
+                // "Buy milk, eggs, scratch that": the last one, or all of them?
+                return (items == 0).then_some(from);
             }
             items += 1;
             to = from;
@@ -1300,7 +1490,6 @@ fn tells(word: &str) -> bool {
             | "sat"
             | "ran"
             | "stood"
-            | "came?"
             | "happened"
             | "called"
             | "asked"
@@ -1315,6 +1504,11 @@ fn tells(word: &str) -> bool {
     )
 }
 
+fn is_a_color(word: &str) -> bool {
+    PAIRS[0].contains(&word)
+}
+
+/// The first set is the colors.
 const PAIRS: &[&[&str]] = &[
     &[
         "red", "blue", "green", "yellow", "black", "white", "gray", "grey", "brown", "pink",
@@ -1322,6 +1516,10 @@ const PAIRS: &[&[&str]] = &[
     ],
     &["left", "right", "straight"],
     &["up", "down"],
+    &["on", "off"],
+    &["in", "out"],
+    &["top", "bottom"],
+    &["front", "back"],
     &["north", "south", "east", "west"],
     &["bigger", "smaller", "larger"],
     &["higher", "lower"],
