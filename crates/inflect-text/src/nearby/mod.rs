@@ -26,6 +26,8 @@ use std::sync::LazyLock;
 const MAX_NAMES: usize = 50;
 /// How many of them the window has room for, however many words the user taught Onset.
 const ROOM_FOR_THE_WINDOW: usize = 20;
+/// The most words of the window a language model is told.
+const MAX_HINTS: usize = 60;
 
 /// What a recognizer that hears names better when it knows them listens for: of the words the user
 /// `taught` Onset, in their order, those that are names, then the names the window shows. A name
@@ -125,6 +127,12 @@ impl Nearby {
 
     pub fn is_empty(&self) -> bool {
         self.words.is_empty()
+    }
+
+    /// For a language model that is told how words are spelled, the most likely ones first.
+    pub fn hints(&self) -> Vec<String> {
+        let words = self.words.iter().take(MAX_HINTS);
+        words.map(|w| w.term.text.clone()).collect()
     }
 
     /// The names the window shows, those nearest to the cursor first. Not what is said in other
