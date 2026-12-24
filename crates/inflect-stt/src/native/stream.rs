@@ -33,6 +33,22 @@ const PREVIEW_PATIENCE_MS: u32 = 800;
 const PREVIEW_TAIL_MS: u32 = 50;
 /// How far either way a new window start moves to the quietest 20 ms.
 const PREVIEW_SNAP_MS: u32 = 60;
+/// A word the speaker has gone on this long after was heard whole.
+const PREVIEW_WHOLE_MS: u32 = 2 * PREVIEW_SNAP_MS;
+/// Quiet after which the last word of a decode at a pause is over. Before that the lips may only
+/// be closed for a "p" inside it, and the recognizer guesses the rest of the word.
+const WORD_OVER_MS: u32 = 200;
+/// The same when the last word is one of [`GUESSES`].
+const GUESS_OVER_MS: u32 = 600;
+/// What the recognizers write for a breath, for the beginning of a word and for the silence filled
+/// in behind the speech. People say these too, so one of them shows once a word follows it, or once
+/// nothing did for `GUESS_OVER_MS`.
+const GUESSES: [&str; 16] = [
+    "ah", "hmm", "mm", "mm-hmm", "no", "oh", "ok", "okay", "right", "so", "thank", "thanks", "uh",
+    "um", "yeah", "you",
+];
+/// What can end a sentence or a part of one.
+const END_MARKS: [char; 8] = ['.', '!', '?', ',', ';', ':', '\u{2026}', '\u{2014}'];
 /// Silence the recognizer hears after the last speech. Only the first `QUIET_BEFORE_DECODE_MS`
 /// of it is recorded audio, so a decode made ahead of release hears exactly what a decode at
 /// release would. With less than this the recognizer's punctuation becomes erratic.
@@ -203,16 +219,46 @@ fn unsettle(shared: &Mutex<StreamSharedState>) {
 /// A decode of everything heard, made once the speaker went quiet.
 fn settle(shared: &Mutex<StreamSharedState>, text: String) {
     update_live(shared, |live| {
-        let text = (!text.is_empty()).then_some(text);
-        if text.is_some() {
-            live.shown.clone_from(&text);
-        }
-        live.settled = text;
+        live.settled = (!text.is_empty()).then_some(text);
     });
 }
 
-fn show(shared: &Mutex<StreamSharedState>, text: String) -> bool {
-    !text.is_empty() && update_live(shared, |live| live.shown = Some(text))
+/// Shows `text` as far as it is known: the recognizer puts a full stop before every silence, and
+/// only the words that follow tell whether a sentence ended there.
+fn show(shared: &Mutex<StreamSharedState>, text: &str) -> bool {
+    let text = text.trim_end_matches(|c: char| END_MARKS.contains(&c) || c.is_whitespace());
+    !text.is_empty() && update_live(shared, |live| live.shown = Some(text.to_owned()))
+}
+
+/// Shows what a preview heard. See [`steady`].
+fn show_preview(shared: &Mutex<StreamSharedState>, text: &str) -> bool {
+    let shown = {
+        let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        steady(guard.live.shown.as_deref().unwrap_or(""), text)
+    };
+    shown.is_some_and(|text| show(shared, &text))
+}
+
+/// What the bar shows after `text`, a preview, when it shows `shown`. Words that are the same stay
+/// as they stand there, with their commas and capitals, and a word does not go away because a
+/// preview, which hears little, did not hear it again. For a moment of breath the recognizer can
+/// also fall into another language. `None` leaves the bar as it is.
+fn steady(shown: &str, text: &str) -> Option<String> {
+    let before: Vec<&str> = shown.split_whitespace().collect();
+    let after: Vec<&str> = text.split_whitespace().collect();
+    let same = before
+        .iter()
+        .zip(&after)
+        .take_while(|(a, b)| fold(a) == fold(b))
+        .count();
+    let other_script = !before.is_empty() && !is_foreign(shown) && is_foreign(text);
+    if same == after.len() || other_script {
+        return None;
+    }
+    // What stood last was shown without the mark after it.
+    let as_they_were = same.min(before.len().saturating_sub(1));
+    let words = before[..as_they_were].iter().chain(&after[as_they_were..]);
+    Some(words.copied().collect::<Vec<_>>().join(" "))
 }
 
 pub(super) struct NativeSttStream {
@@ -372,7 +418,7 @@ pub(super) fn run_native_stream_loop(
                 match stream.feed(&samples) {
                     Ok(upd) => {
                         if upd.committed_changed {
-                            show(shared, stream.text().committed.trim().to_owned());
+                            show(shared, &stream.text().committed);
                         }
                     }
                     Err(err) => {
@@ -551,20 +597,40 @@ impl ClauseDecoder<'_> {
 }
 
 /// The part of a preview worth showing. A preview ends where the speaker is, usually inside a
-/// word the recognizer can only guess, so its last word waits until a later preview, which
-/// heard more of it, ends with the same word. The full stop the recognizer puts before the
-/// silence a preview ends in is left out.
-fn finished_words<'a>(text: &'a str, last_word: &mut Option<String>) -> &'a str {
-    let text = text.trim_end();
+/// word the recognizer can only guess, so unless it was `whole`, its last word waits until a
+/// later preview, which heard more of it, ends with the same word. See also [`GUESSES`].
+fn finished_words<'a>(text: &'a str, whole: bool, last_word: &mut Option<String>) -> &'a str {
     let word = text.split_whitespace().last().map(fold);
-    let agreed = word.is_some() && word == *last_word;
+    let sure = whole || (word.is_some() && word == *last_word);
     *last_word = word;
-    if agreed {
-        text.trim_end_matches('.')
-    } else {
-        text.rsplit_once(char::is_whitespace)
+    let without_last = |text: &'a str| {
+        text.trim_end()
+            .rsplit_once(char::is_whitespace)
             .map_or("", |(head, _)| head.trim_end())
+    };
+    let mut text = if sure {
+        text.trim_end()
+    } else {
+        without_last(text)
+    };
+    // "Thank you" is one guess.
+    while text
+        .split_whitespace()
+        .last()
+        .is_some_and(|word| is_guess(&fold(word)))
+    {
+        text = without_last(text);
     }
+    text
+}
+
+fn is_guess(word: &str) -> bool {
+    GUESSES.contains(&word)
+}
+
+/// Whether letters other than Latin ones are in `text`.
+fn is_foreign(text: &str) -> bool {
+    text.chars().any(|c| c.is_alphabetic() && c > '\u{24f}')
 }
 
 /// The audio one preview decodes, as absolute sample indices.
@@ -609,9 +675,6 @@ struct PreviewSchedule {
     window_words: Vec<String>,
     /// Words in the text last shown for the pending audio.
     shown_words: usize,
-    /// A preview catching up heard words without timings, so it cannot tell where to move to.
-    /// Previews wait for the next pause.
-    stalled: bool,
 }
 
 impl PreviewSchedule {
@@ -626,7 +689,6 @@ impl PreviewSchedule {
             seam_end: None,
             window_words: Vec::new(),
             shown_words: 0,
-            stalled: false,
         }
     }
 
@@ -639,7 +701,12 @@ impl PreviewSchedule {
         self.seam_end = None;
         self.window_words.clear();
         self.shown_words = self.kept.split_whitespace().count();
-        self.stalled = false;
+    }
+
+    /// Whether the last preview ended with the last word of `text` too.
+    fn heard_last(&self, text: &str) -> bool {
+        let word = text.split_whitespace().last().map(fold);
+        word == self.last_word && word.is_some_and(|word| !is_guess(&word))
     }
 
     /// The audio the next preview decodes, or `None` while the speaker is quiet or nothing new
@@ -660,9 +727,6 @@ impl PreviewSchedule {
         let base = chunker.base_sample();
         if base != self.base {
             self.restart(base, base, "");
-        }
-        if self.stalled {
-            return None;
         }
         let start = self.from.max(base);
         let window = chunker
@@ -708,31 +772,40 @@ impl PreviewSchedule {
         speech_end: usize,
         chunker: &PauseChunker,
     ) -> Option<String> {
-        let tokens: Vec<&str> = clause.text.split_whitespace().collect();
+        // A dash that stands alone is no word and has no time.
+        let tokens: Vec<&str> = clause
+            .text
+            .split_whitespace()
+            .filter(|token| token.contains(char::is_alphanumeric))
+            .collect();
         let folded: Vec<String> = tokens.iter().map(|word| fold(word)).collect();
         let words = &clause.words;
         let timed = words.len() == tokens.len()
             && words.iter().zip(&tokens).all(|(w, t)| w.text.trim() == *t);
         let at = |ms: u32| window.start + clause.lead_samples + ms_to_samples(ms);
-        // The window starts on the last kept word. Its first word is that one, heard as the
-        // same word or as one that ends where it did.
+        // The window starts on the last kept word, or a moment before it. That word is among the
+        // first ones, or the first one was heard as another word that ends where it did.
         let seam = self.kept.split_whitespace().last().map(fold);
-        let skip = usize::from(
-            seam.is_some()
-                && (folded.first() == seam.as_ref()
-                    || (timed
-                        && words
-                            .first()
-                            .zip(self.seam_end)
-                            .is_some_and(|(first, end)| {
-                                at(first.end_ms) <= end + ms_to_samples(PREVIEW_SNAP_MS * 2)
-                            }))),
-        );
+        let is_old = |i: usize| {
+            timed
+                && self.seam_end.zip(words.get(i)).is_some_and(|(end, word)| {
+                    at(word.end_ms) <= end + ms_to_samples(PREVIEW_WHOLE_MS)
+                })
+        };
+        let skip = (0..folded.len().min(3))
+            .rev()
+            .find(|&i| Some(&folded[i]) == seam.as_ref() && (i == 0 || is_old(i)))
+            .or_else(|| (seam.is_some() && is_old(0)).then_some(0))
+            .map_or(0, |i| i + 1);
+        let whole = timed
+            && words.last().is_some_and(|last| {
+                at(last.end_ms) + ms_to_samples(PREVIEW_WHOLE_MS) <= speech_end
+            });
         let shown = (!window.catching_up).then(|| {
             let heard = tokens[skip..].join(" ");
             without_stray_stops(&join_chunk_text(
                 &self.kept,
-                finished_words(&heard, &mut self.last_word),
+                finished_words(&heard, whole, &mut self.last_word),
             ))
         });
 
@@ -753,7 +826,7 @@ impl PreviewSchedule {
                 end <= keep_before
                     && (i + 1 < heard.len()
                         || (window.catching_up
-                            && end + ms_to_samples(PREVIEW_SNAP_MS * 2) <= window.end))
+                            && end + ms_to_samples(PREVIEW_WHOLE_MS) <= window.end))
             };
             while agreed < heard.len()
                 && self.window_words.get(agreed) == Some(&heard[agreed])
@@ -783,10 +856,16 @@ impl PreviewSchedule {
                     .unwrap_or(window.end);
             }
         }
+        if window.catching_up && !timed {
+            // Without timings the same window would hear the same again. The last word, which it
+            // ends inside, takes about as long as a word is kept for.
+            agreed = heard.len().saturating_sub(1);
+            self.kept = join_chunk_text(&self.kept, &tokens[skip..skip + agreed].join(" "));
+            let last = window.end.saturating_sub(ms_to_samples(PREVIEW_KEEP_MS));
+            self.from = quietest_near(chunker, last, window.end).max(window.start + 1);
+            self.seam_end = None;
+        }
         self.window_words = heard[agreed..].to_vec();
-        // Without word timings a window catching up cannot tell where to move to, and the same
-        // window would decode the same again.
-        self.stalled = window.catching_up && !timed;
         // Catching up shows the kept words once they reach past what the bar shows.
         let shown = shown.or_else(|| {
             (self.kept.split_whitespace().count() > self.shown_words)
@@ -817,6 +896,49 @@ fn without_stray_stops(text: &str) -> String {
         });
     }
     out
+}
+
+/// What a decode at a pause heard after the committed text.
+struct PauseText {
+    committed: String,
+    text: String,
+    /// Where the audio it heard ends, as an absolute sample index.
+    end: usize,
+}
+
+impl PauseText {
+    /// The quiet after which its last word is sure, in samples.
+    fn sure_after(&self) -> usize {
+        let last = self.text.split_whitespace().last().map(fold);
+        ms_to_samples(if last.as_deref().is_some_and(is_guess) {
+            GUESS_OVER_MS
+        } else {
+            WORD_OVER_MS
+        })
+    }
+
+    /// Without the last word, which began `at` this absolute sample index.
+    fn without_last_word(&self, at: usize) -> Self {
+        let before = self.text.trim_end().rsplit_once(char::is_whitespace);
+        Self {
+            committed: self.committed.clone(),
+            text: before.map_or(String::new(), |(before, _)| before.to_owned()),
+            end: at,
+        }
+    }
+
+    /// Shows it, and lets the previews go on from there.
+    fn show(
+        self,
+        shared: &Mutex<StreamSharedState>,
+        schedule: Option<&mut PreviewSchedule>,
+        base: usize,
+    ) {
+        show(shared, &join_chunk_text(&self.committed, &self.text));
+        if let Some(schedule) = schedule {
+            schedule.restart(base, self.end, &self.text);
+        }
+    }
 }
 
 /// The middle of the quietest 20 ms within `PREVIEW_SNAP_MS` of `at`, and before `limit`, as
@@ -861,6 +983,8 @@ pub(super) fn run_pause_chunked_loop(
         .then_some(plan.trim)
         .flatten()
         .map(|trim| (PreviewSchedule::new(), trim));
+    // What a decode at a pause heard, not shown yet because its last word may not be over.
+    let mut unsure: Option<PauseText> = None;
     let mut failed: Option<InflectError> = None;
     let fail = |err: InflectError, failed: &mut Option<InflectError>| {
         let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -911,6 +1035,11 @@ pub(super) fn run_pause_chunked_loop(
                         Ok(Decoded::Clause(mut clause)) => {
                             let mut active_cut = cut;
                             let mut committed_any = false;
+                            let last_word_at = clause.words.last().map(|word| {
+                                cut.start_sample
+                                    + clause.lead_samples
+                                    + ms_to_samples(word.start_ms)
+                            });
                             if want_commit
                                 && !clause.words.is_empty()
                                 && let Some(commit) = find_confirmed_sentence_commit(
@@ -959,12 +1088,25 @@ pub(super) fn run_pause_chunked_loop(
                                 }
                             }
                             settle(shared, join_chunk_text(&clauses.text, &clause.text));
-                            if let Some((schedule, _)) = preview.as_mut() {
-                                schedule.restart(
-                                    chunker.base_sample(),
-                                    active_cut.end_sample,
-                                    &clause.text,
-                                );
+                            let heard = PauseText {
+                                committed: clauses.text.clone(),
+                                text: clause.text.clone(),
+                                end: active_cut.end_sample,
+                            };
+                            let schedule = preview.as_mut().map(|(schedule, _)| schedule);
+                            let is_over = schedule
+                                .as_ref()
+                                .is_none_or(|schedule| schedule.heard_last(&heard.text));
+                            if is_over {
+                                heard.show(shared, schedule, chunker.base_sample());
+                            } else {
+                                // The committed words have left the pending audio, and the
+                                // previews go on after them.
+                                if let Some(at) = last_word_at.filter(|_| committed_any) {
+                                    let before = heard.without_last_word(at);
+                                    before.show(shared, schedule, chunker.base_sample());
+                                }
+                                unsure = Some(heard);
                             }
                             ahead = Some((active_cut, Some(clause)));
                         }
@@ -1024,7 +1166,10 @@ pub(super) fn run_pause_chunked_loop(
                                             let tail = schedule
                                                 .shown_after(&clause, &window, heard, &chunker);
                                             let shown = tail.is_some_and(|tail| {
-                                                show(shared, join_chunk_text(&clauses.text, &tail))
+                                                show_preview(
+                                                    shared,
+                                                    &join_chunk_text(&clauses.text, &tail),
+                                                )
                                             });
                                             if shown && !window.catching_up {
                                                 PREVIEW_INTERVAL
@@ -1067,6 +1212,7 @@ pub(super) fn run_pause_chunked_loop(
                 }
                 if end != speech_end {
                     unsettle(shared);
+                    unsure = None;
                 }
                 speech_end = end;
                 for chunk in chunker.push(&samples) {
@@ -1080,6 +1226,13 @@ pub(super) fn run_pause_chunked_loop(
                             live.shown.get_or_insert_with(|| clauses.text.clone());
                         });
                     }
+                }
+                let quiet = speech_end.map(|end| chunker.total_samples().saturating_sub(end));
+                if let Some(heard) =
+                    unsure.take_if(|heard| quiet.is_some_and(|quiet| quiet >= heard.sure_after()))
+                {
+                    let schedule = preview.as_mut().map(|(schedule, _)| schedule);
+                    heard.show(shared, schedule, chunker.base_sample());
                 }
             }
             StreamCmd::Finish {
@@ -1099,6 +1252,8 @@ pub(super) fn run_pause_chunked_loop(
                         }
                         Ok(())
                     }
+                    // Nobody spoke since the words before were committed.
+                    (None, _) if speech_end.is_some() => Ok(()),
                     _ => match chunker.take_remaining() {
                         Some(mut tail) => {
                             if let Some(cut) = cut {
@@ -1129,5 +1284,134 @@ pub(super) fn run_pause_chunked_loop(
                 break;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_preview_adds_words_and_leaves_the_ones_before_as_they_stand() {
+        let shown = "Send the report, please";
+        for (heard, then) in [
+            (
+                "send the report please today",
+                "Send the report, please today",
+            ),
+            (
+                "Send the report please. Then",
+                "Send the report, please. Then",
+            ),
+            (
+                "Send the rapport please today",
+                "Send the rapport please today",
+            ),
+        ] {
+            assert_eq!(steady(shown, heard).as_deref(), Some(then));
+        }
+        // It heard less than the bar shows, or fell into another language for a breath.
+        for less in [
+            "Send the",
+            "Send the report. Please.",
+            "Send the report please نعم",
+        ] {
+            assert_eq!(steady(shown, less), None, "{less}");
+        }
+        assert_eq!(steady("", "Send").as_deref(), Some("Send"));
+        assert_eq!(steady("मैं घर", "मैं घर जा").as_deref(), Some("मैं घर जा"));
+    }
+
+    /// Two seconds of speech outgrew the window. Returns the schedule after a preview of the
+    /// first 1.2 s of it heard `text`, and what the bar shows then.
+    fn caught_up(text: &str, words: &[(&str, u32, u32)]) -> (PreviewSchedule, Option<String>) {
+        let mut chunker = PauseChunker::new(PauseChunkConfig::disabled());
+        chunker.push(&vec![0.1; ms_to_samples(2_000)]);
+        let mut schedule = PreviewSchedule::new();
+        let clause = Clause {
+            text: text.to_owned(),
+            segments: Vec::new(),
+            language: None,
+            words: words
+                .iter()
+                .map(|&(text, start_ms, end_ms)| TimedWord {
+                    text: text.to_owned(),
+                    start_ms,
+                    end_ms,
+                })
+                .collect(),
+            lead_samples: 0,
+        };
+        let window = PreviewWindow {
+            start: 0,
+            end: ms_to_samples(1_200),
+            silence_fill: 0,
+            catching_up: true,
+        };
+        let shown = schedule.shown_after(&clause, &window, ms_to_samples(2_000), &chunker);
+        (schedule, shown)
+    }
+
+    #[test]
+    fn a_preview_moves_on_whatever_the_recognizer_writes() {
+        let words = [("We", 0, 300), ("hoped", 300, 700), ("for", 700, 1_150)];
+        // A dash of its own has no time. The previews used to stop here until the next pause.
+        for text in ["We hoped for", "We hoped for -"] {
+            let (schedule, shown) = caught_up(text, &words);
+            assert_eq!(shown.as_deref(), Some("We hoped"), "{text}");
+            assert!(schedule.from > 0, "{text}");
+        }
+        let (schedule, shown) = caught_up("We hoped for", &[]);
+        assert_eq!(shown.as_deref(), Some("We hoped"));
+        assert!(schedule.from > ms_to_samples(700));
+    }
+
+    #[test]
+    fn the_last_word_waits_until_it_is_sure() {
+        let mut last = None;
+        assert_eq!(finished_words("Send the rep", false, &mut last), "Send the");
+        assert_eq!(
+            finished_words("Send the report", false, &mut last),
+            "Send the"
+        );
+        assert_eq!(
+            finished_words("Send the report.", false, &mut last),
+            "Send the report."
+        );
+        assert_eq!(
+            finished_words("Send the files", true, &mut last),
+            "Send the files"
+        );
+        // What a recognizer makes of a breath, however often it hears it.
+        for _ in 0..3 {
+            assert_eq!(
+                finished_words("Send the files. Yeah.", true, &mut last),
+                "Send the files."
+            );
+        }
+        assert_eq!(finished_words("Yeah, send", true, &mut last), "Yeah, send");
+        assert_eq!(
+            finished_words("Send it. Thank you.", true, &mut last),
+            "Send it."
+        );
+        assert_eq!(finished_words("Uh, the", false, &mut last), "");
+    }
+
+    #[test]
+    fn the_bar_never_ends_in_an_end_mark() {
+        let shared = Mutex::new(StreamSharedState::default());
+        let shown = |shared: &Mutex<StreamSharedState>| shared.lock().unwrap().live.shown.clone();
+        assert!(show(&shared, "Is it done? "));
+        assert_eq!(shown(&shared).as_deref(), Some("Is it done"));
+        assert!(!show(&shared, "Is it done."));
+        assert!(!show(&shared, "..."));
+        assert!(show_preview(&shared, "Is it done? Then"));
+        assert_eq!(shown(&shared).as_deref(), Some("Is it done? Then"));
+        // The decode at a pause is kept whole for the rewrite.
+        settle(&shared, "Is it done? Then go.".to_owned());
+        assert_eq!(
+            shared.lock().unwrap().live.settled.as_deref(),
+            Some("Is it done? Then go.")
+        );
     }
 }

@@ -130,7 +130,7 @@ fn settings_store_atomic_write_roundtrip_and_schema_version() {
     let raw = fs::read_to_string(&path).expect("read raw settings json");
     assert!(raw.contains('\n'), "settings json must be human-readable");
     let parsed: Value = serde_json::from_str(&raw).expect("valid json");
-    assert_eq!(parsed["schema_version"], 8);
+    assert_eq!(parsed["schema_version"], 9);
 
     // Ensure no leftover temp files remain in the parent directory.
     let entries: Vec<_> = fs::read_dir(path.parent().unwrap())
@@ -470,17 +470,17 @@ fn a_file_without_a_language_keeps_everything_and_a_chosen_one_stays() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// Both steps in one file: version 7 may already be on a user's disk, and what they chose since
-/// must survive version 8.
+/// Every step since version 6 in one file: any of these versions may be on a user's disk, and what
+/// they chose since must survive the next ones.
 #[test]
-fn versions_seven_and_eight_each_change_one_value_and_lose_nothing() {
+fn versions_seven_to_nine_each_change_one_value_and_lose_nothing() {
     let dir = temp_dir("settings-seven-eight");
     let path = dir.join("settings.json");
     let store = SettingsStore::new(&path);
 
     let fresh = store.load().unwrap();
     assert_eq!(fresh, Settings::default());
-    assert!(fresh.smart_formatting);
+    assert!(fresh.smart_formatting && fresh.live_words && fresh.read_screen);
     assert_eq!(
         fresh.warm.unload_after_idle_secs,
         Some(WarmPolicy::AUTOMATIC)
@@ -489,14 +489,16 @@ fn versions_seven_and_eight_each_change_one_value_and_lose_nothing() {
     let file = |version: u32| {
         format!(
             r#"{{ "schema_version": {version}, "mode": "casual", "mode_for_other_apps": "professional",
-                 "smart_formatting": false, "sounds": false, "app_styles": {{ "enabled": false }},
+                 "smart_formatting": false, "live_words": false, "read_screen": false,
+                 "sounds": false, "app_styles": {{ "enabled": false }},
                  "warm": {{ "unload_after_idle_secs": 300, "preroll_ms": 40 }} }}"#
         )
     };
-    for (version, smart_formatting, idle) in [
-        (6, true, WarmPolicy::AUTOMATIC),
-        (7, false, WarmPolicy::AUTOMATIC),
-        (8, false, 300),
+    for (version, smart_formatting, idle, live_words) in [
+        (6, true, WarmPolicy::AUTOMATIC, true),
+        (7, false, WarmPolicy::AUTOMATIC, true),
+        (8, false, 300, true),
+        (9, false, 300, false),
     ] {
         fs::write(&path, file(version)).unwrap();
         let loaded = store.load().unwrap();
@@ -504,6 +506,8 @@ fn versions_seven_and_eight_each_change_one_value_and_lose_nothing() {
             mode: ModeId::casual(),
             mode_for_other_apps: Some(ModeId::professional()),
             smart_formatting,
+            live_words,
+            read_screen: false,
             sounds: false,
             app_styles: AppStyles {
                 enabled: false,
@@ -520,9 +524,42 @@ fn versions_seven_and_eight_each_change_one_value_and_lose_nothing() {
         assert!(
             fs::read_to_string(&path)
                 .unwrap()
-                .contains("\"schema_version\": 8")
+                .contains("\"schema_version\": 9")
         );
         assert_eq!(store.load().unwrap(), loaded, "after version {version}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A choice that is no old start value comes through from every version there was, and from a file
+/// without one.
+#[test]
+fn what_the_user_chose_survives_every_older_version() {
+    let dir = temp_dir("settings-every-version");
+    let path = dir.join("settings.json");
+    let store = SettingsStore::new(&path);
+    let versions = (1..=9).map(|v| format!(r#""schema_version": {v}, "#));
+    for version in std::iter::once(String::new()).chain(versions) {
+        let file = format!(
+            r#"{{ {version}"mode": "professional", "sounds": false,
+                 "learn_from_edits": false, "read_screen": false, "live_words": true,
+                 "spoken_language": "de", "speech_model": "whisper-tiny",
+                 "app_styles": {{ "enabled": false }},
+                 "history": {{ "enabled": false, "retention_days": 7, "max_entries": 40 }},
+                 "warm": {{ "unload_after_idle_secs": 60, "preroll_ms": 0 }} }}"#
+        );
+        fs::write(&path, &file).unwrap();
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded.mode, ModeId::professional(), "{file}");
+        assert!(!loaded.sounds && !loaded.learn_from_edits && !loaded.read_screen);
+        assert!(loaded.live_words && !loaded.app_styles.enabled && !loaded.history.enabled);
+        assert_eq!(loaded.history.retention_days, Some(7), "{file}");
+        assert_eq!(loaded.history.max_entries, Some(40), "{file}");
+        assert_eq!(loaded.spoken_language.as_deref(), Some("de"), "{file}");
+        assert_eq!(loaded.speech_model, Some(ModelId::new("whisper-tiny")));
+        assert_eq!(loaded.warm.unload_after_idle_secs, Some(60), "{file}");
+        store.save(&loaded).unwrap();
+        assert_eq!(store.load().unwrap(), loaded, "{file}");
     }
     let _ = fs::remove_dir_all(&dir);
 }
@@ -549,6 +586,29 @@ fn version_seven_turns_smart_formatting_on_once_and_keeps_it_off_after_that() {
     };
     store.save(&off).unwrap();
     assert!(!store.load().unwrap().smart_formatting);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn live_words_come_on_once_for_an_older_file_and_a_choice_made_since_is_kept() {
+    let dir = temp_dir("settings-live-words");
+    let path = dir.join("settings.json");
+    let store = SettingsStore::new(&path);
+    for older in [
+        r#"{ "live_words": false }"#,
+        r#"{ "schema_version": 5 }"#,
+        r#"{ "schema_version": 6, "live_words": false }"#,
+        r#"{ "schema_version": 6, "live_words": true }"#,
+        r#"{ "schema_version": 8, "live_words": false }"#,
+    ] {
+        fs::write(&path, older).unwrap();
+        assert!(store.load().unwrap().live_words, "{older}");
+    }
+
+    let mut settings = store.load().unwrap();
+    settings.live_words = false;
+    store.save(&settings).unwrap();
+    assert!(!store.load().unwrap().live_words);
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -585,7 +645,7 @@ fn version_five_loads_default_updates_and_version_six_preserves_chosen_updates()
     store.save(&chosen).unwrap();
     let raw = fs::read_to_string(&path).unwrap();
     let parsed: Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(parsed["schema_version"], 8);
+    assert_eq!(parsed["schema_version"], 9);
     assert_eq!(parsed["updates"]["channel"], "nightly");
     assert_eq!(parsed["updates"]["auto_check"], false);
     assert_eq!(store.load().unwrap(), chosen);

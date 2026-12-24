@@ -281,11 +281,11 @@ fn speech_end_tracker_does_not_wait_for_a_breath_after_the_last_word() {
 fn speech_end_tracker_signals_the_pushes_that_reveal_speech() {
     let mut tracker = SpeechEndTracker::new();
     assert!(!tracker.push(&silence(200)));
-    // A moment of sound is not speech yet.
-    assert!(!tracker.push(&tone(20, 0.1)));
+    // A moment of sound is not a voice yet.
+    assert!(!tracker.push(&tone(40, 0.1)));
     assert_eq!(tracker.speech_end(), None);
-    assert!(tracker.push(&tone(20, 0.1)));
-    assert_eq!(tracker.speech_end(), Some(ms_to_samples(240)));
+    assert!(tracker.push(&tone(80, 0.1)));
+    assert_eq!(tracker.speech_end(), Some(ms_to_samples(320)));
     tracker.push(&silence(150));
     let end = tracker.speech_end();
     assert!(!tracker.push(&silence(300)));

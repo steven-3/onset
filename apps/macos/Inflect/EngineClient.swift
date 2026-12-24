@@ -141,7 +141,7 @@ nonisolated struct Settings: Codable {
     var smartFormatting = false
     var readScreen = true
     /// The bar's words keep up while the user talks, instead of arriving at pauses.
-    var liveWords = false
+    var liveWords = true
     /// Auto and its rules. The engine supplies both.
     var appStyles = defaultAppStyles()
     /// Update channel and background check policy.

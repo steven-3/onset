@@ -6208,10 +6208,10 @@ fn the_recognizer_is_told_the_language_on_every_path() {
     }
 }
 
-/// Previews make a release in the middle of speech wait a little longer, so they are the
-/// user's choice, and a bar that ignores live words never asks for them.
+/// Previews make a release in the middle of speech wait a little longer, so the user can turn
+/// them off, and a bar that ignores live words never asks for them.
 #[test]
-fn streams_ask_for_previews_only_when_the_user_turned_live_words_on_and_the_bar_shows_them() {
+fn streams_ask_for_previews_only_while_live_words_are_on_and_the_bar_shows_them() {
     let rig = Rig::new("live-preview-switch", "hello world");
     let count = |evs: &[ObservedEvent], level: bool| {
         evs.iter()
@@ -6244,20 +6244,23 @@ fn streams_ask_for_previews_only_when_the_user_turned_live_words_on_and_the_bar_
         );
     };
 
-    // Off by default, whatever the bar shows.
-    rig.observer.shows_live_text.store(true, Ordering::SeqCst);
-    assert!(!rig.engine.settings().live_words);
+    // On by default, for a bar that ignores live words.
+    assert!(rig.engine.settings().live_words);
+    rig.observer.shows_live_text.store(false, Ordering::SeqCst);
     hold(1);
     let first = rig.stt.seen_opts.lock().unwrap().len();
-    // On, for a bar that ignores live words.
-    let mut settings = rig.engine.settings();
-    settings.live_words = true;
-    rig.engine.update_settings(settings).unwrap();
-    rig.observer.shows_live_text.store(false, Ordering::SeqCst);
+    // Turned off, whatever the bar shows.
+    let turn = |on: bool| {
+        let mut settings = rig.engine.settings();
+        settings.live_words = on;
+        rig.engine.update_settings(settings).unwrap();
+    };
+    turn(false);
+    rig.observer.shows_live_text.store(true, Ordering::SeqCst);
     hold(2);
     let second = rig.stt.seen_opts.lock().unwrap().len();
     // On, for a bar that shows them.
-    rig.observer.shows_live_text.store(true, Ordering::SeqCst);
+    turn(true);
     hold(3);
 
     let opts = rig.stt.seen_opts.lock().unwrap();

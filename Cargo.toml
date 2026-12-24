@@ -45,3 +45,7 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# Looking for a voice in minutes of sound takes a debug build too long for the tests.
+[profile.dev.package.inflect-core]
+opt-level = 2

@@ -374,7 +374,7 @@ fn overlap(a: CGRect, b: CGRect) -> Option<CGRect> {
     let top = a.origin.y.max(b.origin.y);
     let right = (a.origin.x + a.size.width).min(b.origin.x + b.size.width);
     let bottom = (a.origin.y + a.size.height).min(b.origin.y + b.size.height);
-    (right > left && bottom > top).then(|| CGRect {
+    (right > left && bottom > top).then_some(CGRect {
         origin: CGPoint { x: left, y: top },
         size: CGSize {
             width: right - left,

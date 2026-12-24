@@ -19,7 +19,10 @@ use std::path::{Path, PathBuf};
 /// Version 8 made "automatic" the start value of `warm.unload_after_idle_secs`. Every file held
 /// the old one, five minutes, whether or not the user ever saw it, so five minutes saved before
 /// it becomes automatic. Any other choice stays, and so does five minutes chosen after it.
-pub const SETTINGS_SCHEMA_VERSION: u32 = 8;
+/// Version 9 made `live_words` start on. Every older file carries the old start value, chosen or
+/// not, so it is turned on once. Turned off after that, it stays off.
+/// `spoken_language` and `read_screen` needed no version: a file without them gets their defaults.
+pub const SETTINGS_SCHEMA_VERSION: u32 = 9;
 const OLD_HISTORY_CAP: u32 = 1_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -69,6 +72,9 @@ impl SettingsStore {
             && settings.warm.unload_after_idle_secs == Some(WarmPolicy::IDLE_SECS)
         {
             settings.warm.unload_after_idle_secs = Some(WarmPolicy::AUTOMATIC);
+        }
+        if doc.schema_version < 9 {
+            settings.live_words = true;
         }
         Ok(settings)
     }

@@ -598,7 +598,7 @@ impl super::EngineActor {
         let text = match stage {
             CancelledStage::Recording => match self.captured_for_transcribe.take() {
                 Some((captured_session, captured))
-                    if captured_session == session && captured.had_speech =>
+                    if captured_session == session && captured.speech.is_some() =>
                 {
                     // The helper serves one stream at a time and the next dictation needs it.
                     drop(captured.stream);
