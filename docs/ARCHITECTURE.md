@@ -160,6 +160,20 @@ Before a decode the helper raises a recording under -40 dBFS to an ordinary loud
 
 Cohere and Parakeet write nothing for a noise. Whisper writes "Thank you." for nearly every one, so for Whisper alone the helper first looks for a voice in the recording (`voice::holds_voice`): sound that repeats itself as often as vocal cords open, or that is loud and stands out from the room.
 
+### Only the user's voice
+
+Part of the helper, and not switched on yet: `WorkerConfig::own_voice` names a speaker model and is `None`.
+
+With it, the helper leaves out what other people and a television say while the user is silent. `Nemotron-3-Diarization-Q8_0.gguf` (109 MB, OpenMDW 1.1, `handy-computer/Nemotron-3-Diarization-gguf`) runs in `transcribe-cpp` and says who speaks when. `inflect_core::own_voice` decides who the user is: the loudest voice, because nobody else sits as near to the microphone. A voice at least 8 dB softer is somebody else, and gets silence where the user does not speak within 200 ms. In doubt sound stays: a single voice, however soft, two voices about as loud, everything while the user speaks too, and anything within 5 dB of the user. So two people who take turns at one microphone are both written down.
+
+Nothing about a voice is kept, so there is nothing to set up or to forget, and a new microphone or another person needs no learning. A stored voice was tried on paper: the voice numbers of ReDimNet2 for the same person whispering, laughing or sad lay among those of strangers, so they would have called the user somebody else.
+
+The speaker model listens on a thread of its own (`native/own_voice.rs`) to at most the last 27 s, whenever the helper decodes at a pause or at release, and every 20 s when nobody pauses. The decode starts at once. If the speaker model then finds somebody new in the same sound, the recognizer runs again without them. A release waits for the speaker model at most 100 ms after the words are there (`LATE_LOOK`), and then every word stays. A live preview leaves out only what an earlier look found, so words of others can show for a moment and go. The speaker model hears the sound raised as the recognizer does; without that it missed voices 40 dB under the user that the recognizer wrote down.
+
+It is used where the helper decodes at pauses: Cohere, and Parakeet with vocabulary. Parakeet's own streaming decoder, Whisper and recorded files write down everybody.
+
+RESULTS
+
 ### Words on screen while speaking
 
 The recording bar shows the speaker their words while they talk. A stream's live text (`LiveText`) has two parts. `shown` is the newest transcript of everything heard, for the bar. `settled` is the decode made at a pause, the text a release would deliver now, and the only text the speculative rewrite starts from. Neither is ever delivered.
