@@ -8,6 +8,9 @@ pub(crate) enum ContextGuard {
     CloudAlias,
     /// An ordinary word too. Only where the text shows a name.
     InNames,
+    /// An ordinary word that people hardly ever say ("clawed"). Not where the text shows that
+    /// they did.
+    RareWord,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -323,6 +326,9 @@ pub(crate) fn guard_allows(
         ContextGuard::SingleSecretAlias => secret_context_allows(tokens, arena, start, end, true),
         ContextGuard::CloudAlias => cloud_context_allows(tokens, arena, start, end),
         ContextGuard::InNames => shows_a_name(tokens, arena, start, end),
+        ContextGuard::RareWord => {
+            shows_a_name(tokens, arena, start, end) || !shows_the_word(tokens, arena, start, end)
+        }
     }
 }
 
@@ -454,6 +460,41 @@ fn shows_a_name(tokens: &[TokenSpan], arena: &str, start: usize, end: usize) -> 
         || PEOPLE_DO.contains(&next)
         || (matches!(next, "is" | "was" | "will" | "isn't" | "wasn't" | "has") && person_does())
 }
+
+/// Whether the text around a rare ordinary word shows that it was meant: "the cat clawed the
+/// sofa", "a crock of soup".
+fn shows_the_word(tokens: &[TokenSpan], arena: &str, start: usize, end: usize) -> bool {
+    let word = &arena[tokens[start].base_lower.clone()];
+    let left = left_word(tokens, arena, start);
+    let next = right_word(tokens, arena, end);
+    if next == Some("of") || left.is_some_and(|w| matches!(w, "a" | "an" | "to")) && next.is_none()
+    {
+        return true;
+    }
+    if !word.ends_with("ed") && !word.ends_with("ing") {
+        return false;
+    }
+    // Something somebody did, with who did it before or with what they did it to behind.
+    left.is_some_and(|w| WHO_DID.contains(&w))
+        || (next.is_some_and(|w| BEFORE_A_NOUN.contains(&w) || AFTER_A_DEED.contains(&w))
+            && left.is_some_and(|w| !BEFORE_A_PERSON.contains(&w) && !GIVES_TO.contains(&w)))
+}
+
+const WHO_DID: &[&str] = &[
+    "be", "been", "being", "had", "has", "have", "he", "i", "it", "she", "they", "was", "we",
+    "were", "who", "you",
+];
+
+const AFTER_A_DEED: &[&str] = &[
+    "at", "away", "back", "down", "it", "me", "off", "open", "out", "them", "through", "up", "us",
+];
+
+/// Verbs and prepositions with a name behind them, and something else behind the name.
+const GIVES_TO: &[&str] = &[
+    "about", "and", "at", "by", "for", "from", "gave", "give", "giving", "in", "into", "let",
+    "like", "of", "on", "or", "open", "send", "sent", "show", "showed", "than", "through", "to",
+    "use", "used", "using", "via", "with", "without",
+];
 
 /// What stands before a noun or an object, and not before a person's name.
 const BEFORE_A_NOUN: &[&str] = &[

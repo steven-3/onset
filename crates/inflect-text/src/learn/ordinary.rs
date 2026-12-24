@@ -6,6 +6,23 @@ use crate::common_words::is_common_english_word;
 /// Sorted, one word a line. `data/README.md` says where it comes from.
 const ORDINARY: &str = include_str!("../../data/ordinary_words.txt");
 
+/// The ones of them people say every day. Sorted.
+const EVERYDAY: &str = include_str!("../../data/everyday_words.txt");
+
+/// Names everybody knows, in lower case: people, places, companies. Sorted.
+const KNOWN_NAMES: &str = include_str!("../../data/known_names.txt");
+
+/// Whether people say `word`, in lower case, every day. "clawed" is ordinary too, but whoever has
+/// once written "Claude" for it means that nearly every time.
+pub(crate) fn is_everyday(word: &str) -> bool {
+    is_common_english_word(word) || in_lines(EVERYDAY, word)
+}
+
+/// Whether `word`, in lower case, is a name every recognizer knows, so one it wrote was said.
+pub(crate) fn is_known_name(word: &str) -> bool {
+    in_lines(KNOWN_NAMES, word)
+}
+
 /// Whether `word`, in lower case, is an ordinary English word or a common form of one.
 pub(crate) fn is_ordinary(word: &str) -> bool {
     if listed(word) {
@@ -255,6 +272,10 @@ mod tests {
         let words: Vec<&str> = ORDINARY.lines().collect();
         assert!(words.len() > 20_000);
         assert!(words.windows(2).all(|pair| pair[0] < pair[1]));
+        for lines in [EVERYDAY, KNOWN_NAMES] {
+            let words: Vec<&str> = lines.lines().collect();
+            assert!(words.len() > 1_000 && words.windows(2).all(|pair| pair[0] < pair[1]));
+        }
     }
 
     #[test]
@@ -283,6 +304,8 @@ mod tests {
         ] {
             assert!(!is_ordinary(word), "{word}");
         }
+        assert!(is_everyday("cloud") && !is_everyday("clawed"));
+        assert!(is_known_name("travis") && !is_known_name("rock") && !is_known_name("vercel"));
         assert!(is_ordinary_phrase("every day") && is_ordinary_phrase("e-mail"));
         assert!(is_ordinary_phrase("it's") && !is_ordinary_phrase("cube netties"));
     }

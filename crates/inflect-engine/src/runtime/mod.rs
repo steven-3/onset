@@ -4,7 +4,7 @@ mod failure;
 mod field;
 mod history;
 mod kept;
-mod learning;
+pub(crate) mod learning;
 mod management;
 mod messages;
 mod pipeline;
@@ -176,7 +176,7 @@ pub(crate) fn spawn_runtime(
         HistoryStore::new(paths.history_path()).migrating_from(paths.legacy_history_path());
     let vocab_store = VocabStore::new(paths.vocab_path());
     let vocab_entries = vocab_store.list().unwrap_or_default();
-    let vocab_matcher = Arc::new(VocabMatcher::compile(&vocab_entries));
+    let vocab_matcher = Arc::new(management::matcher(&vocab_entries, &vocab_store));
     let log_handle = open_log_handle(paths.log_path(), log_mode)
         .map_err(|err| InflectError::Io(format!("spawn log thread: {err}")))?;
 
@@ -621,8 +621,7 @@ impl EngineActor {
             EngineMsg::ListVocab { reply } => {
                 let res = self.vocab_store.list();
                 if let Ok(entries) = &res {
-                    self.vocab_entries = entries.clone();
-                    self.vocab_matcher = Arc::new(VocabMatcher::compile(&self.vocab_entries));
+                    self.set_vocab_cache(entries.clone());
                 }
                 let _ = reply.send(res);
             }
@@ -643,6 +642,7 @@ impl EngineActor {
                 let _ = reply.send(self.learn_from_correction(&final_text, &edited_text));
             }
             EngineMsg::CorrectionNoticed(correction) => self.correction_noticed(correction),
+            EngineMsg::FieldLeft { watch } => self.field_left(watch),
             EngineMsg::UndoLearned { word, reply } => {
                 let _ = reply.send(self.undo_learned(&word));
             }
@@ -914,7 +914,8 @@ impl EngineActor {
                 let watched = pasted
                     .filter(|_| self.may_learn_from(session))
                     .zip(app.clone())
-                    .filter(|(_, app)| !app.is_secure_field);
+                    .filter(|(_, app)| !app.is_secure_field)
+                    .map(|(pasted, app)| (pasted, app, self.said_in_this_dictation()));
                 if let Some(meta) = self.active_meta.as_mut()
                     && meta.session == session
                 {
@@ -941,8 +942,8 @@ impl EngineActor {
                         });
                     }
                 }
-                if let Some((pasted, app)) = watched {
-                    self.watch_pasted(app, pasted);
+                if let Some((pasted, app, said)) = watched {
+                    self.watch_pasted(app, pasted, said);
                 }
             }
             EngineMsg::DownloadProgressUpdate { progress } => {

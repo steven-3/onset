@@ -147,6 +147,15 @@ pub(crate) fn respell<'a>(
     Respelled { text, spelled }
 }
 
+/// The words the speaker spelled out right after saying them: what was said, and what they
+/// spelled.
+pub(crate) fn spelled_words(text: &str) -> Vec<(String, String)> {
+    if !looks_english(text) || !cues(text).has(Cues::SPELLING) {
+        return Vec::new();
+    }
+    spelling::respell(text).map_or_else(Vec::new, |found| found.pairs)
+}
+
 /// Applies the spoken formatting commands, numbers and lists.
 pub(crate) fn shape<'a>(
     text: &'a str,

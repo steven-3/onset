@@ -2,6 +2,7 @@ use super::history::HistoryCmd;
 use super::{EngineActor, EngineMsg, ObserverEvent, Reply, next_unique_id};
 use crate::engine::{HelperPids, ModelList};
 use crate::log::ModelLoadKind;
+use crate::vocab_store::VocabStore;
 use inflect_audio::{MicAudioSource, WavAudioSource};
 use inflect_core::{
     DownloadPhase, DownloadProgress, HotkeyState, HotkeyTapKind, InflectError, InstalledModel,
@@ -12,7 +13,7 @@ use inflect_llm::ConnectionVerdict;
 use inflect_models::{
     DownloadCancel, GgufInspection, HuggingFaceCandidate, HuggingFaceRepo, HuggingFaceSearchResult,
 };
-use inflect_text::{MergeOutcome, VocabMatcher, extract_correction, merge_correction};
+use inflect_text::{VocabMatcher, extract_correction, is_guard_of, teach_asked};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -172,7 +173,7 @@ impl EngineActor {
     }
 
     pub(super) fn set_vocab_cache(&mut self, entries: Vec<VocabEntry>) {
-        self.vocab_matcher = Arc::new(VocabMatcher::compile(&entries));
+        self.vocab_matcher = Arc::new(matcher(&entries, &self.vocab_store));
         self.vocab_entries = entries;
     }
 
@@ -213,9 +214,8 @@ impl EngineActor {
         };
         // The apps do not know which words are replaced only in names.
         entry.in_names = std::mem::take(&mut existing.in_names);
-        entry
-            .in_names
-            .retain(|word| *word == entry.term || entry.heard_as.contains(word));
+        let guarded = entry.clone();
+        entry.in_names.retain(|word| is_guard_of(word, &guarded));
         *existing = entry.clone();
         self.vocab_store.save(&entries)?;
         self.set_vocab_cache(entries);
@@ -271,18 +271,16 @@ impl EngineActor {
         };
 
         let mut entries = self.vocab_store.list()?;
-        let outcome = merge_correction(&mut entries, &candidate);
-        let (entry_id, modified) = match outcome {
-            MergeOutcome::AddedAlias { entry_id } | MergeOutcome::CreatedEntry { entry_id } => {
-                (entry_id, true)
-            }
-            MergeOutcome::AlreadyPresent { entry_id } => (entry_id, false),
+        let learned = teach_asked(&mut entries, &candidate, final_text);
+        let is_it = |e: &VocabEntry| match &learned {
+            Some(word) => e.id == word.entry_id,
+            None => e.term.eq_ignore_ascii_case(&candidate.replacement),
         };
-        if modified {
+        if learned.is_some() {
             self.vocab_store.save(&entries)?;
             self.set_vocab_cache(entries.clone());
         }
-        Ok(entries.into_iter().find(|e| e.id == entry_id))
+        Ok(entries.into_iter().find(is_it))
     }
 
     pub(super) fn resolve_speech_model(&self) -> Result<Option<InstalledModel>> {
@@ -832,6 +830,11 @@ impl EngineActor {
                 let _ = reply.send(Ok(verdict));
             });
     }
+}
+
+/// The matcher for `entries`, which leaves the words alone that the user has put back.
+pub(super) fn matcher(entries: &[VocabEntry], store: &VocabStore) -> VocabMatcher {
+    VocabMatcher::compile(entries).leaving(store.put_back())
 }
 
 #[cfg(test)]

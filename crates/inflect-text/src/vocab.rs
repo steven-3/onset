@@ -1,8 +1,9 @@
-use crate::learn::{is_function_word, is_ordinary};
+use crate::learn::{edge_of, is_everyday, is_function_word, is_known_name, is_ordinary};
 use crate::phonetic::{
     FastMap, PhoneticCode, StackBuf, ascii_letters_lower, damerau_levenshtein, fnv1a_bytes,
     normalize_spelling, phonetic_code,
 };
+use crate::sounds::{Sounds, Tally, apart};
 use crate::vocab_support::{
     ContextGuard, MatchSuffix, PossessiveKind, TokenSpan, can_bridge, detect_guard, guard_allows,
     is_leading_punct, is_trailing_punct, span_is_continuous, strip_plural_stem, tokenize_for_vocab,
@@ -46,6 +47,8 @@ struct CompiledTerm {
     strict_phonetic: PhoneticCode,
     ends_with_sibilant: bool,
     ends_with_s: bool,
+    /// Onset learned it by itself.
+    is_learned: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -90,9 +93,48 @@ pub struct VocabMatcher {
     merged_index: FastMap<u64, (u32, u32)>,
     phonetic_entries: Vec<(PhoneticCode, u32)>,
     phonetic_index: FastMap<PhoneticCode, (u32, u32)>,
+    said: Vec<SaidTerm>,
+    places: Vec<Place>,
+    /// Phrases with a guard of their own, in lower case, which being alike in sound does not lift.
+    guarded: Vec<String>,
+    /// Words the user has put back, in lower case, and the term that is not written for them.
+    put_back: Vec<(String, String)>,
     max_merged_len: usize,
     max_fuzzy_len: usize,
     hints: Vec<String>,
+}
+
+/// Where an ordinary word is a term, because it was one there before: "rock" in "rock four".
+#[derive(Debug, Clone)]
+struct Place {
+    term_idx: u32,
+    before: Vec<String>,
+    behind: Vec<String>,
+}
+
+/// How a term is said, for finding it in words a recognizer that does not know it wrote for it.
+#[derive(Debug, Clone, Copy)]
+struct SaidTerm {
+    sounds: Sounds,
+    tally: Tally,
+    weight: u32,
+    term_idx: u32,
+    /// The most words it may have been written as.
+    most_words: usize,
+}
+
+/// A word of the text, for the search by sound.
+struct Heard {
+    sounds: Sounds,
+    /// Not a word of its own that the search may touch: a number, a path, a word with accents.
+    is_other: bool,
+    is_ordinary: bool,
+    is_common: bool,
+    /// A name every recognizer knows, so the one it wrote is the one that was said.
+    is_known: bool,
+    is_glue: bool,
+    /// Written as a name in the middle of a sentence.
+    is_named: bool,
 }
 
 impl VocabMatcher {
@@ -135,6 +177,9 @@ impl VocabMatcher {
         };
         let mut max_merged_len = 0usize;
         let mut max_fuzzy_len = 0usize;
+        let mut said = Vec::new();
+        let mut places = Vec::new();
+        let mut guarded = Vec::new();
 
         for entry in entries {
             if !entry.enabled {
@@ -179,7 +224,31 @@ impl VocabMatcher {
                 strict_phonetic,
                 ends_with_sibilant,
                 ends_with_s,
+                is_learned: entry.source == VocabSource::Learned,
             });
+
+            if strictness == FuzzyStrictness::Balanced {
+                said.extend(said_term(term, term_idx));
+            }
+            for phrase in &entry.in_names {
+                guarded.push(phrase.to_lowercase());
+                let around = entry.heard_as.iter().find_map(|word| edge_of(phrase, word));
+                places.extend(around.map(|(before, behind)| {
+                    Place {
+                        term_idx,
+                        before: before
+                            .split(' ')
+                            .filter(|w| !w.is_empty())
+                            .map(str::to_owned)
+                            .collect(),
+                        behind: behind
+                            .split(' ')
+                            .filter(|w| !w.is_empty())
+                            .map(str::to_owned)
+                            .collect(),
+                    }
+                }));
+            }
 
             let term_guard = guard_in_names(ContextGuard::None, term, entry);
             let learned = entry.source == VocabSource::Learned;
@@ -314,10 +383,24 @@ impl VocabMatcher {
             merged_index,
             phonetic_entries,
             phonetic_index,
+            said,
+            places,
+            guarded,
+            put_back: Vec::new(),
             max_merged_len,
             max_fuzzy_len,
             hints,
         }
+    }
+
+    /// Leaves `words` alone, each with the term it only sounds like: the user has put it back.
+    #[must_use]
+    pub fn leaving(mut self, words: impl IntoIterator<Item = (String, String)>) -> Self {
+        self.put_back = words
+            .into_iter()
+            .map(|(word, term)| (word.to_lowercase(), term))
+            .collect();
+        self
     }
 
     pub fn is_empty(&self) -> bool {
@@ -347,7 +430,7 @@ impl VocabMatcher {
     }
 
     pub fn apply(&self, text: &str) -> String {
-        self.apply_inner(text, None, &[])
+        self.apply_inner(text, None, &[], true)
     }
 
     pub fn apply_with_hits(&self, text: &str) -> VocabMatchResult {
@@ -358,11 +441,19 @@ impl VocabMatcher {
     /// spelled with other letters: the speaker spelled that word out.
     pub(crate) fn apply_with_hits_keeping(&self, text: &str, kept: &[String]) -> VocabMatchResult {
         let mut matched_ids = Vec::new();
-        let out = self.apply_inner(text, Some(&mut matched_ids), kept);
+        let out = self.apply_inner(text, Some(&mut matched_ids), kept, true);
         VocabMatchResult {
             text: out,
             matched_ids,
         }
+    }
+
+    /// `apply_with_hits` for a text that stays as the recognizer wrote it: the terms and what they
+    /// are heard as, and not what only sounds like them.
+    pub(crate) fn apply_as_written(&self, text: &str) -> VocabMatchResult {
+        let mut matched_ids = Vec::new();
+        let text = self.apply_inner(text, Some(&mut matched_ids), &[], false);
+        VocabMatchResult { text, matched_ids }
     }
 
     fn apply_inner(
@@ -370,6 +461,7 @@ impl VocabMatcher {
         text: &str,
         mut hits: Option<&mut Vec<VocabId>>,
         kept: &[String],
+        by_sound: bool,
     ) -> String {
         if self.terms.is_empty() || text.is_empty() {
             return text.to_owned();
@@ -382,6 +474,11 @@ impl VocabMatcher {
 
         let mut out = String::with_capacity(text.len() + 16);
         let mut i = 0;
+        let heard = if self.said.is_empty() || !by_sound {
+            Vec::new()
+        } else {
+            heard(&tokens, text, &lower_arena)
+        };
 
         while i < tokens.len() {
             let matched = self
@@ -390,6 +487,8 @@ impl VocabMatcher {
                     (self.strictness != FuzzyStrictness::Off)
                         .then(|| self.match_fuzzy(&tokens, &lower_arena, i))
                         .flatten()
+                        .or_else(|| self.match_said(&tokens, &lower_arena, &heard, i))
+                        .filter(|m| !self.is_put_back(&tokens[i..m.end], &lower_arena, m))
                 })
                 .filter(|m| {
                     !respells_kept(
@@ -403,6 +502,15 @@ impl VocabMatcher {
 
             if let Some(m) = matched {
                 let term = &self.terms[m.term_idx as usize];
+                if self.has_the_right_capital(&tokens[i..m.end], text, term) {
+                    let word = &tokens[i];
+                    out.push_str(&text[word.gap_before.start..word.trailing.end]);
+                    if let Some(ref mut ids) = hits {
+                        ids.push(VocabId::new(term.id.get(&self.arena)));
+                    }
+                    i = m.end;
+                    continue;
+                }
                 emit_replacement(
                     text,
                     &tokens,
@@ -505,7 +613,7 @@ impl VocabMatcher {
                 continue;
             };
 
-            if !guard_allows(rule.guard, tokens, arena, start, end) {
+            if !self.allows(rule.guard, rule.term_idx, tokens, arena, start, end) {
                 continue;
             }
 
@@ -574,7 +682,7 @@ impl VocabMatcher {
             };
             if let Some(rule) = self.lookup_merged(key) {
                 if !(rule.not_across_glue && across_glue())
-                    && guard_allows(rule.guard, tokens, arena, start, end)
+                    && self.allows(rule.guard, rule.term_idx, tokens, arena, start, end)
                 {
                     best = Some(MatchHit {
                         end,
@@ -599,7 +707,7 @@ impl VocabMatcher {
                     && let Some(rule) = self.lookup_merged(stem_key)
                     && rule.guard != ContextGuard::InNames
                     && !(rule.not_across_glue && across_glue())
-                    && guard_allows(rule.guard, tokens, arena, start, end)
+                    && self.allows(rule.guard, rule.term_idx, tokens, arena, start, end)
                 {
                     best = Some(MatchHit {
                         end,
@@ -775,6 +883,249 @@ impl VocabMatcher {
     }
 }
 
+impl VocabMatcher {
+    fn allows(
+        &self,
+        guard: ContextGuard,
+        term_idx: u32,
+        tokens: &[TokenSpan],
+        arena: &str,
+        start: usize,
+        end: usize,
+    ) -> bool {
+        guard_allows(guard, tokens, arena, start, end)
+            || (guard == ContextGuard::InNames
+                && self.places.iter().any(|place| {
+                    place.term_idx == term_idx && place.is_at(tokens, arena, start, end)
+                }))
+    }
+
+    /// The one word is written as the term, only with a capital the term does not have. A term in
+    /// small letters does not take it away: somebody typed it in a hurry, or it starts a sentence.
+    fn has_the_right_capital(&self, words: &[TokenSpan], text: &str, term: &CompiledTerm) -> bool {
+        let [word] = words else {
+            return false;
+        };
+        let written = &text[word.word.clone()];
+        // "NPM" for the "npm" somebody typed in is not what they want.
+        let is_right = word.capital || (term.is_learned && written.starts_with(char::is_uppercase));
+        let term = term.term.get(&self.arena);
+        is_right
+            && !term.chars().any(char::is_uppercase)
+            && written
+                .get(..term.len())
+                .is_some_and(|w| w.eq_ignore_ascii_case(term))
+    }
+
+    fn is_put_back(&self, words: &[TokenSpan], arena: &str, hit: &MatchHit) -> bool {
+        let term = self.terms[hit.term_idx as usize].term.get(&self.arena);
+        self.put_back.iter().any(|(word, not)| {
+            not == term
+                && word
+                    .split_whitespace()
+                    .eq(words.iter().map(|w| &arena[w.base_lower.clone()]))
+        })
+    }
+
+    /// The term that the words from `start` on sound like.
+    fn match_said(
+        &self,
+        tokens: &[TokenSpan],
+        arena: &str,
+        heard: &[Heard],
+        start: usize,
+    ) -> Option<MatchHit> {
+        let (apart, hit) = self.sounds_like(tokens, heard, start)?;
+        let words = || {
+            tokens[start..hit.end]
+                .iter()
+                .map(|w| &arena[w.base_lower.clone()])
+        };
+        if (hit.end == start + 1
+            && heard[start].is_ordinary
+            && !guard_allows(ContextGuard::RareWord, tokens, arena, start, hit.end))
+            || self.guarded.iter().any(|w| w.split(' ').eq(words()))
+        {
+            return None;
+        }
+        // The name may start a word later, or be one that needs no search.
+        for later in start + 1..hit.end {
+            if self.match_exact_or_merged(tokens, arena, later).is_some()
+                || self
+                    .sounds_like(tokens, heard, later)
+                    .is_some_and(|(other, _)| other < apart)
+            {
+                return None;
+            }
+        }
+        Some(hit)
+    }
+
+    /// The closest term for the words from `start` on, and how far apart they sound.
+    fn sounds_like(
+        &self,
+        tokens: &[TokenSpan],
+        heard: &[Heard],
+        start: usize,
+    ) -> Option<(u32, MatchHit)> {
+        let mut best: Option<(u32, MatchHit)> = None;
+        let mut sounds = Sounds::new();
+        for end in start + 1..=(start + MOST_WORDS).min(heard.len()) {
+            let word = heard.get(end - 1)?;
+            if word.is_other
+                || (end > start + 1
+                    && (!can_bridge(&tokens[end - 2], &tokens[end - 1])
+                        || tokens[end - 2].possessive != PossessiveKind::None))
+            {
+                break;
+            }
+            sounds.extend(&word.sounds);
+            let weight = sounds.weight();
+            let tally = Tally::of(&sounds);
+            let window = &heard[start..end];
+            for said in &self.said {
+                let (less, more) = (weight.min(said.weight), weight.max(said.weight));
+                if end - start > said.most_words || (more - less) * 1000 > more * 350 {
+                    continue;
+                }
+                let Some(limit) = said.limit(window) else {
+                    continue;
+                };
+                let limit = best.map_or(limit, |(best, _)| limit.min(best.saturating_sub(1)));
+                if tally.least(&said.tally) * 1000 > limit * more {
+                    continue;
+                }
+                let found = apart(&sounds, &said.sounds, limit);
+                if found <= limit {
+                    let suffix = tokens[end - 1].possessive.as_suffix();
+                    let term_idx = said.term_idx;
+                    let hit = MatchHit {
+                        end,
+                        term_idx,
+                        suffix,
+                        is_alias: false,
+                    };
+                    best = Some((found, hit));
+                }
+            }
+        }
+        best
+    }
+}
+
+/// The most words a term is looked for in.
+const MOST_WORDS: usize = 5;
+
+impl Place {
+    fn is_at(&self, tokens: &[TokenSpan], arena: &str, start: usize, end: usize) -> bool {
+        let word = |at: usize| &arena[tokens[at].base_lower.clone()];
+        let (before, behind) = (self.before.len(), self.behind.len());
+        start >= before
+            && end + behind <= tokens.len()
+            && span_is_continuous(tokens, start - before, end + behind)
+            && self
+                .before
+                .iter()
+                .enumerate()
+                .all(|(i, w)| w == word(start - before + i))
+            && self
+                .behind
+                .iter()
+                .enumerate()
+                .all(|(i, w)| w == word(end + i))
+    }
+}
+
+impl SaidTerm {
+    /// How far from the term `window` may sound, in thousandths. Words nobody writes, and words
+    /// written as a name, are most likely a name the recognizer did not know. Ordinary words are
+    /// most likely meant. `None` when it is not to be looked at.
+    ///
+    /// The numbers were set on 60 invented names said by two voices, and on 90,000 words of
+    /// dialogue and requests.
+    fn limit(&self, window: &[Heard]) -> Option<u32> {
+        let is_ordinary = |w: &Heard| w.is_ordinary || w.is_glue;
+        let (first, last) = (window.first()?, window.last()?);
+        let is_short = self.weight < SHORT;
+        let mut limit = if window.iter().all(|w| !is_ordinary(w)) {
+            190
+        } else if window.iter().any(|w| !is_ordinary(w)) {
+            150
+        } else if window.len() > 1 && window.iter().all(|w| w.is_named) {
+            180
+        } else if !window.iter().all(|w| w.is_common || w.is_glue) {
+            60
+        } else if window.len() > 1 {
+            30
+        } else {
+            return None;
+        };
+        // The more there is of a name, the less likely something else sounds like it.
+        if self.weight >= LONG && window.iter().any(|w| !is_ordinary(w)) {
+            limit += 50;
+        }
+        if is_short {
+            limit = limit.min(100);
+        }
+        if window.len() > 1 && (first.is_glue || last.is_glue) {
+            if is_short {
+                return None;
+            }
+            limit /= 2;
+        }
+        if window.len() == 1 && first.is_known {
+            limit = if is_short { 20 } else { 60 };
+        }
+        Some(limit)
+    }
+}
+
+/// Up to four consonants with the vowels between them: "Claude", "Vercel".
+const SHORT: u32 = 420;
+/// Two words, most often: "Marielle Tarkov".
+const LONG: u32 = 700;
+
+fn said_term(term: &str, term_idx: u32) -> Option<SaidTerm> {
+    let parts = crate::learn::said_apart(term);
+    let sounds = Sounds::of(&parts);
+    let words = parts.split_whitespace().count();
+    (sounds.consonants() >= 2).then(|| SaidTerm {
+        weight: sounds.weight(),
+        tally: Tally::of(&sounds),
+        sounds,
+        term_idx,
+        most_words: (words + 2).min(MOST_WORDS),
+    })
+}
+
+fn heard(tokens: &[TokenSpan], text: &str, arena: &str) -> Vec<Heard> {
+    let mut starts_sentence = true;
+    tokens
+        .iter()
+        .map(|token| {
+            let base = &arena[token.base_lower.clone()];
+            // "isn't" and "we'll" are never a part of a name.
+            let is_other =
+                base.is_empty() || !base.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.');
+            let mut sounds = Sounds::new();
+            if !is_other {
+                sounds.say(base);
+            }
+            let is_first = starts_sentence || token.has_newline_before;
+            starts_sentence = token.ends_sentence;
+            Heard {
+                sounds,
+                is_other,
+                is_ordinary: is_ordinary(base),
+                is_common: is_everyday(base),
+                is_known: is_known_name(base),
+                is_glue: is_function_word(base),
+                is_named: !is_first && text[token.word.clone()].starts_with(char::is_uppercase),
+            }
+        })
+        .collect()
+}
+
 /// `phrase` of `entry` is an ordinary word too, so it needs a name around it. The words that have
 /// a guard of their own keep that one, which knows them better.
 fn guard_in_names(guard: ContextGuard, phrase: &str, entry: &VocabEntry) -> ContextGuard {
@@ -785,7 +1136,11 @@ fn guard_in_names(guard: ContextGuard, phrase: &str, entry: &VocabEntry) -> Cont
             .iter()
             .any(|w| w.eq_ignore_ascii_case(phrase))
     {
-        ContextGuard::InNames
+        if phrase.contains(' ') || is_everyday(&phrase.to_lowercase()) {
+            ContextGuard::InNames
+        } else {
+            ContextGuard::RareWord
+        }
     } else {
         guard
     }

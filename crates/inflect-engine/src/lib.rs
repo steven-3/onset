@@ -19,5 +19,7 @@ pub use inflect_models::{
     HuggingFaceCandidate, HuggingFaceRepo, HuggingFaceSearchResult,
 };
 pub use log::{LogMode, UpdateStep, rotated_log_path};
+#[doc(hidden)]
+pub use runtime::learning::follow_pasted_field;
 pub use settings_store::SettingsStore;
 pub use vocab_store::VocabStore;
