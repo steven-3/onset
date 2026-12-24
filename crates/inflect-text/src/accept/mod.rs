@@ -13,8 +13,8 @@ mod own_words;
 mod prompt;
 mod tidy;
 
-use cuts::leaves_out_a_sentence;
 pub use cuts::{ModelRewrite, cuts_from_model, is_messy, model_may_cut, rewrite_from_model};
+use cuts::{leaves_out_a_sentence, loses_more_than_talk};
 pub use dictation::{dictation_model_may_help, edit_from_dictation_model};
 pub(crate) use prompt::{
     asks_for_an_action, ends_in_a_title, lower_words, so_says_what_for, without_opener, word_spans,
@@ -181,6 +181,12 @@ pub fn check_model_output(
 
     if added_content(raw_trim, cand, mode, same_word_family) {
         return AcceptanceDecision::Reject(RejectReason::AddedContent);
+    }
+
+    // The rules know a "you know" without its pauses too, and what they cut is no part of this.
+    let talk = remove_fillers(raw_trim).unwrap_or_else(|_| raw_trim.to_owned());
+    if !matches!(mode, ModeKind::Custom { .. }) && loses_more_than_talk(&talk, cand) {
+        return AcceptanceDecision::Reject(RejectReason::DroppedContent);
     }
 
     if matches!(mode, ModeKind::Professional) {

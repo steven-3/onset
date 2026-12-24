@@ -429,7 +429,7 @@ pub(super) fn is_figure(
     let Some(next) = next else {
         // "It retries 5 times, it should only retry three."
         let last = words[i].ends_sentence() || i + 1 == words.len();
-        return figures == Figures::Terse && value > 1 && last && counted_before(words, i);
+        return figures == Figures::Terse && value > 1 && last && figures_before(words, i);
     };
     let before = i.checked_sub(1).map(|at| &words[at]);
     if value == 1 {
@@ -705,13 +705,24 @@ fn goes_on_a_label(words: &[Word<'_>], i: usize) -> bool {
         && next.is_none_or(|next| next.is_any(AFTER_LABEL) && !counts_something(words, i + 1))
 }
 
-/// A count stands before word `i` in its sentence.
-fn counted_before(words: &[Word<'_>], i: usize) -> bool {
-    const REACH: usize = 12;
-    (i.saturating_sub(REACH)..i)
-        .rev()
-        .take_while(|&k| !words[k].ends_sentence())
-        .any(|k| is_number(&words[k]) && noun_of_count(words, k, 2).is_some())
+/// The numbers before word `i` in its sentence are all figures, and one of them counts something.
+/// "Two kids, five and eight" and "two in three" have one that stays a word, and numbers that
+/// belong together are written alike.
+fn figures_before(words: &[Word<'_>], i: usize) -> bool {
+    let numbers = || {
+        (0..i)
+            .rev()
+            .take_while(|&k| !words[k].ends_sentence())
+            .filter(|&k| is_number(&words[k]))
+    };
+    let written = |k: usize| {
+        // The "five" of "twenty five".
+        let inside = k > 0 && words[k - 1].trail.is_empty() && is_number(&words[k - 1]);
+        small_cardinal(&words[k])
+            .filter(|_| !inside)
+            .is_none_or(|value| is_figure(words, k, value, Figures::Terse, false))
+    };
+    numbers().any(|k| noun_of_count(words, k, 2).is_some()) && numbers().all(written)
 }
 
 pub(super) fn follows_label(words: &[Word<'_>], i: usize) -> bool {

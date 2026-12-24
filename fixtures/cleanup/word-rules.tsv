@@ -733,7 +733,16 @@ aside-go03	commas	The pump, um, that leaks, so put it outside.	The pump, that le
 aside-go04	commas	I'd like, um, not more than two rooms.	I'd like not more than 2 rooms.
 aside-go05	commas	The pump that leaks, um, stays outside.	The pump that leaks stays outside.
 left-open01	join	He says he'll come, but, you know. I don't want to wait.	He says he'll come, but you know. I don't want to wait.
+left-open03	join	Once you have tasted it, you know.	=
+left-open04	join	If it rains, you know, we stay home.	If it rains, we stay home.
 left-open02	join	It was cold, you know. We went home.	It was cold. We went home.
 modal01	starts	Maybe we could, maybe we should, uh, ask the two shops first.	Maybe we should ask the two shops first.
 modal02	starts	We could, we should ask them first.	=
-who-again01	starts	Guests would just, they'd just leave their bags here.	Guests would just leave their bags here.
+who-again01	starts	The guests would just, they'd just leave their bags here.	The guests would just leave their bags here.
+who-again02	starts	I would never, he'd never do that.	=
+who-again03	starts	Lena would always, she'd always bring cake.	=
+who-again04	starts	The crew will probably, we'll probably come later.	=
+who-again05	starts	She would never, she'd never lie to you.	She would never lie to you.
+who-again06	starts	Lucas would never, they'd never do that.	=
+modal03	starts	Now you can, now you must choose.	=
+modal04	starts	Yes we can, yes we will win.	=

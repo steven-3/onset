@@ -246,3 +246,6 @@ term	vim dot bash rc	vim .bashrc
 term	cat dot git ignore	cat .gitignore
 code	Write it into to do dot md.	Write it into todo.md.
 code	Ignore files that end in dot part or dot crdownload.	Ignore files that end in .part or .crdownload.
+prose	I still have to do dot ts first.	=
+prose	People upload dot jpg all the time.	=
+code	Open the list dot tsx.	Open the list.tsx.

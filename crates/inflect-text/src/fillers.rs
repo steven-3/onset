@@ -13,7 +13,8 @@ mod taken_back;
 use asides::remove_asides;
 use commas::settle_commas;
 pub(crate) use commas::{clash, is_auxiliary, joins_with_a_comma};
-use like::{is_filler_like, is_ly_adverb, is_plain_verb, is_quality, starts_a_noun_phrase};
+use like::{is_filler_like, is_ly_adverb, is_quality, starts_a_noun_phrase};
+pub(crate) use like::{is_plain_verb, names_what_it_takes};
 use marks::{drop_a_loose_end, mend_marks};
 use repeats::remove_stutters_and_repeats;
 pub(crate) use restarts::collide;
@@ -929,7 +930,18 @@ fn is_filler_you_know(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
         return false;
     }
     if prev_comma && (second_comma || second.ends_sentence() || next.is_none()) {
-        return true;
+        let joins = |at: usize| matches!(tokens[at].lower_str(arena), "and" | "but" | "so" | "or");
+        let goes_on = !second.ends_sentence() && next.is_some_and(|n| !joins(n));
+        return goes_on
+            || prev.is_none_or(|p| {
+                let opener = (0..=p)
+                    .rev()
+                    .take_while(|&k| k == p || !(tokens[k].pauses() || tokens[k].ends_sentence()))
+                    .filter(|&k| !tokens[k].removed && !joins(k))
+                    .filter(|&k| tokens[k].lower_str(arena) != "even")
+                    .last();
+                !opener.is_some_and(|k| waits_for_a_clause(tokens[k].lower_str(arena)))
+            });
     }
     if second_comma && (is_sentence_start(tokens, i) || follows_a_joiner(tokens, i, arena)) {
         return true;
@@ -961,6 +973,14 @@ fn is_filler_you_know(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
     }
 
     prev_comma && next.is_none()
+}
+
+/// Opens a clause that says when the rest is so: "if you've been there, you know".
+pub(crate) fn waits_for_a_clause(word: &str) -> bool {
+    matches!(
+        word,
+        "if" | "when" | "whenever" | "once" | "after" | "as" | "until"
+    )
 }
 
 fn is_filler_i_mean(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {

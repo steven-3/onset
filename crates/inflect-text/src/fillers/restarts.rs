@@ -4,8 +4,8 @@
 
 use super::commas::is_auxiliary;
 use super::{
-    INCOMPLETE_PHRASE_TAILS, MODALS, SUBJECTS, Token, is_function_stutter_word, is_negated,
-    is_plain_verb, is_sentence_start, is_subject_contraction, opens_with_a_verb, subject_root,
+    INCOMPLETE_PHRASE_TAILS, SUBJECTS, Token, is_function_stutter_word, is_negated, is_plain_verb,
+    is_sentence_start, is_subject_contraction, opens_with_a_verb, subject_root,
 };
 use crate::common_words::is_common_english_word;
 
@@ -42,13 +42,14 @@ pub(super) fn remove_restarts(tokens: &mut [Token<'_>], arena: &str) {
 }
 
 /// "Maybe we could, maybe we should ask": the same start with another modal verb, and the first one
-/// has no verb of its own.
+/// has no verb of its own. Only after a "maybe", for "now you can, now you must choose" and "yes we
+/// can, yes we will win" say both.
 fn with_another_modal(tokens: &[Token<'_>], i: usize, arena: &str) -> Option<usize> {
     let word = |at: usize| tokens.get(at).map_or("", |tok| tok.lower_str(arena));
-    if !opens_a_clause(tokens, i, arena) {
+    let may = |word: &str| matches!(word, "can" | "could" | "may" | "might" | "should");
+    if !opens_a_clause(tokens, i, arena) || word(i) != "maybe" {
         return None;
     }
-    // "We could, we should ask" may be meant to grow.
     (2..=3).find_map(|count| {
         let (one, again) = (i + count, i + count + 1);
         let two = again + count;
@@ -56,8 +57,8 @@ fn with_another_modal(tokens: &[Token<'_>], i: usize, arena: &str) -> Option<usi
         (in_one_go(tokens, i, two + 1)
             && same_words(tokens, i, again, count, arena)
             && (i..one).any(|at| SUBJECTS.contains(&word(at)))
-            && MODALS.contains(&word(one))
-            && MODALS.contains(&word(two))
+            && may(word(one))
+            && may(word(two))
             && word(one) != word(two)
             && !is_negated(word(one))
             && !is_negated(word(two))
@@ -70,22 +71,34 @@ fn with_another_modal(tokens: &[Token<'_>], i: usize, arena: &str) -> Option<usi
 }
 
 /// "People would just, they'd just leave": who it is stays, and the second try only says it again.
-/// The words that go are the short ones.
+/// The words that go are the short ones. Only where both surely name the same: "I would never, he'd
+/// never do that" corrects who is meant, and "Rosa would never, she'd never" may.
 fn named_who_again(tokens: &[Token<'_>], i: usize, arena: &str) -> Option<usize> {
     let word = |at: usize| tokens.get(at).map_or("", |tok| tok.lower_str(arena));
-    let shorts = match word(i.checked_sub(2)?) {
-        "would" => ["they'd", "he'd", "she'd", "it'd", "we'd"],
-        "will" => ["they'll", "he'll", "she'll", "it'll", "we'll"],
-        _ => return None,
-    };
+    let who = word(i.checked_sub(3)?);
+    let (again, short) = word(i).split_once('\'')?;
+    let same_verb = matches!((word(i - 2), short), ("would", "d") | ("will", "ll"));
+    // "Lucas would never, they'd never": a name that ends like many, unless a word before it or
+    // the singular says that it is none.
+    let one = who
+        .strip_suffix('s')
+        .filter(|one| who.len() > 3 && !one.ends_with('s'));
+    let some = matches!(
+        i.checked_sub(4).map_or("", word),
+        "the" | "these" | "those" | "some" | "my" | "our" | "your" | "his" | "her" | "their"
+    );
+    let many = matches!(who, "people" | "children" | "men" | "women")
+        || one.is_some_and(|one| some || is_known_word(one));
+    let same_one = SUBJECTS.contains(&again) && (again == who || (again == "they" && many));
     (tokens[i - 1].pauses()
         && word(i - 1) == word(i + 1)
         && matches!(
             word(i - 1),
             "just" | "probably" | "really" | "never" | "always"
         )
-        && shorts.contains(&word(i))
-        && in_one_go(tokens, i - 2, i + 2))
+        && same_verb
+        && same_one
+        && in_one_go(tokens, i - 3, i + 2))
     .then_some(i + 2)
 }
 

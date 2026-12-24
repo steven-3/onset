@@ -50,10 +50,6 @@ fn a_change_that_what_was_said_explains_is_used() {
         ),
         // Filler and words said twice.
         (
-            "Make the door like full height on the left.",
-            "Make the door full height on the left.",
-        ),
-        (
             "I keep, I keep losing the small key.",
             "I keep losing the small key.",
         ),
@@ -554,4 +550,164 @@ fn what_stands_in_quotes_stays() {
         ),
         "He said \"the boat is dry\". I keep losing the key."
     );
+}
+
+/// What is only talk has a pause on both sides. Anywhere else the sentence needs it.
+#[test]
+fn you_know_goes_only_where_it_is_talk() {
+    for (rules, wrote) in [
+        (
+            "The gate sticks, you know, when it rains.",
+            "The gate sticks when it rains.",
+        ),
+        (
+            "You know, the gate sticks when it rains.",
+            "The gate sticks when it rains.",
+        ),
+    ] {
+        used(rules, wrote);
+    }
+    for (rules, wrote) in [
+        (
+            "Just so you know, I'm not angry with you.",
+            "Just so I'm not angry with you.",
+        ),
+        (
+            "For all you know, they already left.",
+            "For all, they already left.",
+        ),
+        ("Before you know, it's Monday.", "Before it's Monday."),
+        (
+            "Now you know, so please tell nobody.",
+            "Now so please tell nobody.",
+        ),
+        (
+            "Tell me when you know, and I'll book it.",
+            "Tell me when and I'll book it.",
+        ),
+        (
+            "Ask anybody you know, they all agree.",
+            "Ask anybody, they all agree.",
+        ),
+        (
+            "Once you have heard it, you know.",
+            "Once you have heard it.",
+        ),
+        ("You know what I mean, but he doesn't.", "But he doesn't."),
+        (
+            "She answered honestly, and he laughed.",
+            "She answered, and he laughed.",
+        ),
+        ("You and you and you, come here.", "You and you, come here."),
+    ] {
+        refused(rules, wrote);
+    }
+}
+
+/// Without a pause "like" is a verb or compares, unless the word before it needs what follows.
+#[test]
+fn like_stays_where_the_sentence_reads_on_with_it() {
+    for (rules, wrote) in [
+        ("My kids like the pool.", "My kids the pool."),
+        ("Some like it hot.", "Some it hot."),
+        ("He runs like the wind.", "He runs the wind."),
+        ("Shoes like these cost more.", "Shoes these cost more."),
+        (
+            "Make the door like full height on the left.",
+            "Make the door full height on the left.",
+        ),
+    ] {
+        refused(rules, wrote);
+    }
+}
+
+#[test]
+fn the_same_letters_can_be_another_word() {
+    for (rules, wrote) in [
+        ("Every day counts for us.", "Everyday counts for us."),
+        ("He is a part of it.", "He is apart of it."),
+        (
+            "Some times are better than others.",
+            "Sometimes are better than others.",
+        ),
+        ("We re-signed the lease.", "We resigned the lease."),
+        ("Its handle is green.", "It's handle is green."),
+        (
+            "The water stood at 4.20 after the storm.",
+            "The water stood at 4:20 after the storm.",
+        ),
+    ] {
+        refused(rules, wrote);
+    }
+}
+
+#[test]
+fn a_correction_ends_where_another_sentence_begins() {
+    for (rules, wrote) in [
+        (
+            "I asked Rosa, no, Karl asked her.",
+            "I asked Karl asked her.",
+        ),
+        (
+            "I ordered 5, actually 6 of them broke.",
+            "I ordered 6 of them broke.",
+        ),
+        (
+            "Sorry, Rosa, sorry, Karl, I was late.",
+            "Sorry, Karl, I was late.",
+        ),
+    ] {
+        refused(rules, wrote);
+    }
+}
+
+/// A model that kept the old version, or half of it, gets nothing of its edit.
+#[test]
+fn the_version_that_was_taken_back_never_wins() {
+    for (rules, wrote) in [
+        (
+            "We need two cups and three plates, no, two plates, for the picnic.",
+            "We need two cups and three plates, for the picnic.",
+        ),
+        (
+            "From Monday to Friday, no, Monday to Thursday.",
+            "From Monday to Monday to Thursday.",
+        ),
+        (
+            "We're open from ten to six, no, from ten to seven, on weekdays.",
+            "We're open from ten to ten to seven, on weekdays.",
+        ),
+        (
+            "I'll be home by six thirty, no, seven.",
+            "I'll be home by six seven.",
+        ),
+        ("Crate one, no. Crate two, yes.", "Crate two, yes."),
+        ("Invite Rosa, no, Karl and Ivo.", "Invite Karl and Ivo."),
+    ] {
+        refused(rules, wrote);
+    }
+}
+
+#[test]
+fn somebody_else_keeps_the_name() {
+    for (rules, wrote, name) in [
+        ("Ask Jonah about it.", "Ask Jonas about it.", "Jonas"),
+        ("Ask Leo and Lea.", "Ask Leo and Leo.", "Leo"),
+    ] {
+        assert_eq!(edit_with(rules, wrote, &[name]), rules);
+    }
+}
+
+#[test]
+fn a_pause_that_was_heard_stays() {
+    for (rules, wrote) in [
+        ("Let's eat, Rosa.", "Let's eat Rosa."),
+        ("I don't know Rosa.", "I don't know, Rosa."),
+        (
+            "I like cooking, dogs, and tea.",
+            "I like cooking dogs and tea.",
+        ),
+    ] {
+        refused(rules, wrote);
+    }
 }

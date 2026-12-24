@@ -12,9 +12,9 @@ use super::{
     has_preamble_or_meta, small_number_word,
 };
 use crate::common_words::is_common_english_word;
-use crate::fillers::is_function_stutter_word;
+use crate::fillers::{is_auxiliary, is_function_stutter_word, opens_with_a_verb};
 use crate::phonetic::{ascii_letters_lower, damerau_levenshtein, phonetic_code};
-use crate::smart::looks_foreign;
+use crate::smart::{is_spoken_english_word, looks_foreign};
 use inflect_core::ModeKind;
 
 /// How many words a speaker may drop or take back at once.
@@ -403,11 +403,17 @@ impl Edit<'_> {
             ascii_letters_lower(&letters(theirs)),
         );
         let (a, b) = (a.as_bytes(), b.as_bytes());
+        // "Ask Jonah" with a Jonas in the window: somebody else, as in "Leo and Lea".
         let ordinary = ours.iter().all(|word| is_common_english_word(&word.key));
+        let somebody = ours.iter().any(is_capitalized);
+        let said_too = theirs
+            .iter()
+            .any(|name| self.said.iter().any(|word| word.key == name.key));
         let most = a.len().max(b.len());
         most >= 3
+            && !said_too
             && (phonetic_code(a, true) == phonetic_code(b, true)
-                || (!ordinary && damerau_levenshtein(a, b) * 3 <= most))
+                || (!ordinary && !somebody && damerau_levenshtein(a, b) * 3 <= most))
     }
 
     /// "At 7 30" as "at 7:30": a time only where the words around say so, for "four eighteen
@@ -449,7 +455,8 @@ impl Edit<'_> {
                     .is_some_and(|n| n < 10 && format!("0{n}") == figure))
         };
         let split = match spoken.as_slice() {
-            [one] => one.split_once('.') == Some((hour, minute)),
+            // "It stopped at 4.20" may be an amount.
+            [one] => near(Some(to), AFTER) && one.split_once('.') == Some((hour, minute)),
             [first, rest @ ..] => is(&[first], hour) && is(rest, minute),
             [] => false,
         };
@@ -513,6 +520,9 @@ impl Edit<'_> {
             && self.said.get(end).map(|w| w.sentence) != Some(self.said[to].sentence);
         // "Waited and waited and waited".
         let joins = matches!(*last, "and" | "or" | "but" | "so" | "then");
+        // "You and you and you, come here".
+        let one_more =
+            matches!(words[0], "and" | "or") && from > 0 && self.said[from - 1].key == *last;
         // "Ask Ann and Ben. Ann knows the way and Ben the time."
         let ended = self.said[from..to].iter().any(|w| ends_a_sentence(w.tail));
         self.grammar_says_it_twice(from, to)
@@ -520,6 +530,7 @@ impl Edit<'_> {
             || new_no
             || ends
             || joins
+            || one_more
             || (ended && !self.said[from].opens)
             || words[1..].contains(&words[0])
     }
@@ -692,6 +703,10 @@ impl Edit<'_> {
             let (old, between) = (&self.said[from..from + at], &words[at + cue..]);
             if old.len() > MOST_DROPPED
                 || between.len() > MOST_BETWEEN
+                // "Sorry, Rosa, sorry, Karl" speaks to both.
+                || self.said[from.saturating_sub(1)..from + at]
+                    .iter()
+                    .any(|w| w.key == words[at])
                 || old.iter().any(|w| w.key == "no")
             {
                 return false;
@@ -699,19 +714,37 @@ impl Edit<'_> {
             // "Is it Monday? No, Tuesday." asks and answers.
             let asked = old.iter().any(|w| w.tail.contains('?'));
             let before = self.keys(from.saturating_sub(6), from);
-            let leads = |word: &&str| {
-                LEADS_TO_IT.contains(word) || words[..at].contains(word) || before.contains(word)
-            };
+            let leads = |word: &&str| LEADS_TO_IT.contains(word) || words[..at].contains(word);
+            // "Starting at 9, sorry, starting at 10", but in "two cups and three plates, no, two
+            // plates" the second "two" is what is meant.
+            let own = between.iter().take_while(|word| leads(word)).count();
+            let leads_again = before.ends_with(between) || before.ends_with(&between[own..]);
+            // "From Monday to Friday, no, Monday to Thursday": the new version starts further back.
+            let to = |word: Option<&str>| matches!(word, Some("to" | "until" | "till"));
+            let next = after.clone().nth(old.len()).map(|word| word.key.as_str());
+            let half = to(before.last().copied()) && to(next);
+            // "Six thirty, no, seven", "Gate B, no, Gate D": what goes started a word earlier.
+            let longer = from
+                .checked_sub(1)
+                .map(|at| &self.said[at])
+                .filter(|word| word.tail.is_empty())
+                .zip(after.clone().next())
+                .is_some_and(|(before, new)| before.key == new.key || same_kind(before, new));
             let mut new = after.clone();
             let alike = old.iter().all(|old| {
                 new.next()
                     .is_some_and(|new| old.key == new.key || same_kind(old, new))
             });
             let same = old.iter().zip(after.clone()).all(|(a, b)| a.key == b.key);
+            let ends = after.clone().nth(old.len() - 1);
+            let goes_on = ends.is_some_and(|word| word.tail.is_empty());
             !asked
                 && alike
-                && between.iter().all(leads)
+                && !half
+                && !longer
+                && (leads_again || between.iter().all(leads))
                 && self.only_corrects(old, same, after.clone().skip(old.len()))
+                && (!goes_on || ends_what_it_began(after.clone().skip(old.len())))
         })
     }
 
@@ -736,8 +769,15 @@ impl Edit<'_> {
         }
         let other_sentence = old.iter().any(|w| ends_a_sentence(w.tail));
         let first = rest.first().is_some_and(|word| ASKS_WITH.contains(word));
+        // "Invite Anna, no, Bob and Carla": Anna may still come.
+        let one_more = !same
+            && old.last().is_some_and(is_capitalized)
+            && rest
+                .first()
+                .is_some_and(|word| matches!(*word, "and" | "or"));
         !(other_sentence && !rest.is_empty())
             && !first
+            && !one_more
             && !rest.iter().take(3).any(|word| ADDS.contains(word))
     }
 
@@ -760,6 +800,10 @@ impl Edit<'_> {
             return None;
         }
         let last = &self.said[at + cue.len() - 1];
+        // "The tent, no. The cabin, yes."
+        if **cue == ["no"] && ends_a_sentence(last.tail) {
+            return None;
+        }
         let waits = last.key == "wait" && last.tail.is_empty() && self.is_waited(at + cue.len());
         (!waits).then_some(cue.len())
     }
@@ -902,15 +946,28 @@ impl Edit<'_> {
                 continue;
             }
             out.push_str(ours.map_or(word.core, |ours| spelled(ours, word)));
-            let comma_says = judged.copies[k].is_some_and(|i| self.comma_says_something(i));
-            let theirs_differs = |ours: &&Word<'_>| {
-                let marks = [ours.tail, word.tail];
-                marks == ["", ","] || marks == [",", ""]
-            };
-            let keeps = ours.filter(|_| comma_says).filter(theirs_differs);
+            let keeps = ours.filter(|ours| match (ours.tail, word.tail) {
+                ("", ",") => {
+                    let i = judged.copies[k].unwrap_or_default();
+                    self.comma_says_something(i) || self.calls_somebody(i)
+                }
+                (",", "") => {
+                    // "Let's eat, Leo": a pause that was heard, with nothing gone behind it.
+                    let next = |copy: Option<usize>| copy.map(|i| i + 1);
+                    judged.copies.get(k + 1).copied().flatten() == next(judged.copies[k])
+                }
+                _ => false,
+            });
             out.push_str(keeps.map_or(word.tail, |ours| ours.tail));
         }
         out.trim_end().to_owned()
+    }
+
+    /// "I don't know, Leo" speaks to him and "I don't know Leo" about him.
+    fn calls_somebody(&self, at: usize) -> bool {
+        self.said
+            .get(at + 1)
+            .is_some_and(|next| !next.opens && is_capitalized(next))
     }
 
     /// With a comma "actually read it" and "clearly mark the box" say something else, and so do
@@ -1147,6 +1204,29 @@ fn without_asides<'a>(words: &[&'a str]) -> Vec<&'a str> {
     out
 }
 
+/// The words up to the next pause belong to the version that was just said: "6 chairs", "Wednesday
+/// at noon". With a verb they are a clause of their own: "I asked Ana, no, Mia asked her".
+fn ends_what_it_began<'w>(rest: impl Iterator<Item = &'w Word<'w>>) -> bool {
+    let mut paused = false;
+    let run: Vec<&str> = rest
+        .take_while(|word| !std::mem::replace(&mut paused, !word.tail.is_empty()))
+        .map(|word| word.key.as_str())
+        .collect();
+    let first = run.first().copied().unwrap_or_default();
+    let acts = |word: &&str| {
+        let verb = word.strip_suffix('s').unwrap_or(word);
+        is_auxiliary(word)
+            || opens_with_a_verb(verb, Some("the"))
+            || (word.len() > 4 && word.ends_with("ed"))
+    };
+    let joined = matches!(
+        first,
+        "and" | "or" | "with" | "in" | "at" | "on" | "for" | "from" | "to"
+    );
+    let counts = figure(first).is_some() || first.starts_with(|c: char| c.is_ascii_digit());
+    run.is_empty() || ((joined || counts || run.len() == 1) && !run.iter().any(acts))
+}
+
 fn denies(word: &str) -> bool {
     NEGATION_WORDS.contains(&word) || word.ends_with("n't") || word == "cannot"
 }
@@ -1327,7 +1407,7 @@ fn letters(words: &[Word<'_>]) -> String {
 }
 
 /// "Hard coded" and "hard-coded", "docker file" and "Dockerfile". Figures stay apart as they
-/// were, and "it's" is not "its" by accident.
+/// were, and so do "its" and "it's".
 fn same_letters(ours: &[Word<'_>], theirs: &[Word<'_>]) -> bool {
     let numbers = |words: &[Word<'_>]| -> Vec<String> {
         let part = |c: char| !(c.is_ascii_digit() || matches!(c, '.' | ':' | '/'));
@@ -1344,15 +1424,31 @@ fn same_letters(ours: &[Word<'_>], theirs: &[Word<'_>]) -> bool {
     let new_sign = ['@', '$', '€', '£', '%', '#', '/', '\\', '_', '~']
         .iter()
         .any(|&sign| signs(theirs, sign) != signs(ours, sign));
-    let one_word = |words: &[Word<'_>], word: &str| matches!(words, [one] if one.key == word);
-    let its = (one_word(ours, "its") && one_word(theirs, "it's"))
-        || (one_word(ours, "it's") && one_word(theirs, "its"));
-    let may_be = ours.len() == 2 && one_word(theirs, "maybe");
     letters(ours) == letters(theirs)
         && numbers(ours) == numbers(theirs)
         && !new_sign
-        && !may_be
-        && (its || apostrophes(ours) == apostrophes(theirs))
+        && apostrophes(ours) == apostrophes(theirs)
+        && !becomes_another_word(ours, theirs)
+}
+
+/// "A part" and "apart", "some times" and "sometimes", "may be" and "maybe", "re-signed" and
+/// "resigned" have the same letters and say something else. "Make file" may become "Makefile" and
+/// "docker file" one word: a name, or words nobody knows.
+fn becomes_another_word(ours: &[Word<'_>], theirs: &[Word<'_>]) -> bool {
+    let parts = |words: &[Word<'_>]| -> Vec<String> {
+        words
+            .iter()
+            .flat_map(|word| word.key.split('-').map(str::to_owned))
+            .collect()
+    };
+    let (said, wrote) = (parts(ours), parts(theirs));
+    if said.len() == wrote.len() {
+        return said != wrote;
+    }
+    let known = |word: &String| is_common_english_word(word) || is_spoken_english_word(word);
+    let one_name = matches!(theirs, [one] if is_capitalized(one) && !one.opens);
+    let joined = wrote.len() < said.len() && !ours.iter().any(|word| word.key.contains('-'));
+    !(joined && (one_name || !said.iter().all(known)))
 }
 
 /// "Ops at northwind.io" and "ops@northwind.io".
