@@ -9,7 +9,6 @@ use crate::accept::{
     asks_for_an_action, capitalized, ends_in_a_title, lower_words, so_says_what_for,
     split_sentences, without_opener, word_spans,
 };
-use crate::fillers::joins_with_a_comma;
 
 /// One line of a prompt.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +44,17 @@ impl Line {
 
     pub fn words(&self) -> usize {
         self.text.split_whitespace().count()
+    }
+
+    /// Another sentence that stands in the same line.
+    fn says_more(&mut self, sentence: &str) {
+        for said in [&mut self.text, &mut self.joined]
+            .into_iter()
+            .chain(&mut self.goes_on)
+        {
+            said.push(' ');
+            said.push_str(sentence);
+        }
     }
 
     /// Writes the line behind the one before it: as the sentence went on, or with its "but".
@@ -96,13 +106,22 @@ pub(super) fn lines(text: &str) -> Vec<Line> {
     }
 
     let mut out: Vec<Line> = Vec::new();
+    // Only what closes the dictation comes after these.
+    let end = said
+        .iter()
+        .rposition(|(_, text)| {
+            let said = without_lead_in(text, true).1;
+            !(said.is_empty() || says_nothing(said, At::End))
+        })
+        .unwrap_or(0);
     let last = said.len().saturating_sub(1);
-    for (at, (marker, sentence)) in said.into_iter().enumerate() {
+    for (at, (marker, sentence)) in said.iter().enumerate() {
         let sentence = sentence.trim_end();
+        let next = said.get(at + 1).map_or("", |(_, next)| next);
         if !marker.is_empty() {
             out.push(Line {
                 step: marker.starts_with(|c: char| c.is_ascii_digit()),
-                ..Line::new(finished(without_lead_in(sentence, false).1))
+                ..Line::new(finished(without_lead_in(sentence, false).1, next))
             });
             continue;
         }
@@ -112,7 +131,6 @@ pub(super) fn lines(text: &str) -> Vec<Line> {
             *line = Line {
                 follows: line.follows,
                 aside: line.aside,
-                goes_on: line.goes_on.take(),
                 ..Line::new(corrected)
             };
             continue;
@@ -131,16 +149,23 @@ pub(super) fn lines(text: &str) -> Vec<Line> {
                         .any(|word| matches!(word.as_str(), "just" | "only"))
             })
         {
-            before.text = format!("{} {}", before.text, ended(sentence));
-            before.joined = format!("{} {}", before.joined, ended(sentence));
+            before.says_more(&ended(sentence));
             continue;
         }
         let mut first_part = false;
         for part in split_long(sentence, if counted { 0 } else { LONG }) {
             let second_part = std::mem::take(&mut first_part);
-            // "Do we need it? Yes. Keep it."
-            let answers = out.last().is_some_and(|before| before.text.ends_with('?'));
-            let Some(mut line) = line(part, out.is_empty(), answers) else {
+            // "Is that all? That's it."
+            let place = if out.is_empty() {
+                At::Start
+            } else if out.last().is_some_and(|line| line.text.ends_with('?')) {
+                At::Answer
+            } else if at > end {
+                At::End
+            } else {
+                At::Middle
+            };
+            let Some(mut line) = line(part, place, next) else {
                 continue;
             };
             // "Try it on a copy. Not on the real one." and a correction no rule could carry out:
@@ -152,8 +177,7 @@ pub(super) fn lines(text: &str) -> Vec<Line> {
                     .filter(|before| !before.step && !before.topic)
             {
                 let more = if corrects { &ended(part) } else { &line.joined };
-                before.text = format!("{} {more}", before.text);
-                before.joined = format!("{} {more}", before.joined);
+                before.says_more(more);
                 continue;
             }
             // "Save them all. Because I lost one last week."
@@ -162,7 +186,7 @@ pub(super) fn lines(text: &str) -> Vec<Line> {
                     .last_mut()
                     .filter(|before| !before.step && !before.topic)
             {
-                *before = Line::new(format!("{} {}", before.text, line.text));
+                before.says_more(&line.joined);
                 continue;
             }
             // "I'd call this done. Almost.", "And then nothing. No error, nothing."
@@ -185,11 +209,12 @@ pub(super) fn lines(text: &str) -> Vec<Line> {
                     .last_mut()
                     .filter(|before| !before.step && !before.topic)
             {
-                *before = Line::new(format!("{} {}", before.text, line.text));
+                before.says_more(&line.joined);
                 continue;
             }
             // "The login. When the password is wrong ...": the topic leads into what is said.
             if out.len() > 1
+                && !line.topic
                 && let Some(topic) = out.last_mut().filter(|line| line.topic)
             {
                 let name = topic.text.trim_end_matches(['.', ':']).to_owned();
@@ -310,7 +335,7 @@ pub(super) fn spoken_list(text: &str) -> Option<String> {
         let item = item_text(line);
         if item.len() == line.trim().len() {
             // "Okay. Step one, ..."
-            if items == 0 && out.is_empty() && without_lead_in(line, false).1.is_empty() {
+            if items == 0 && out.is_empty() && without_lead_in(line, true).1.is_empty() {
                 continue;
             }
             around += line.split_whitespace().count();
@@ -319,7 +344,7 @@ pub(super) fn spoken_list(text: &str) -> Option<String> {
         }
         items += 1;
         let from = line.find(item)?;
-        let said = finished(item);
+        let said = finished(item, "");
         out.push_str(&line[..from]);
         out.push_str(if item.ends_with(['.', '!', '?', ':']) {
             &said
@@ -341,14 +366,13 @@ fn ends_in_an_abbreviation(text: &str) -> bool {
         || ends_in_a_title(text)
 }
 
-/// One sentence as a line, or `None` when it says nothing.
-fn line(sentence: &str, first: bool, answers: bool) -> Option<Line> {
-    let (joined, text) = without_lead_in(sentence, first || answers);
+/// One sentence as a line, or `None` when it says nothing. `next` is the sentence after it.
+fn line(sentence: &str, at: At, next: &str) -> Option<Line> {
+    let first = at == At::Start;
+    let (joined, text) = without_lead_in(sentence, first);
     let count = (first || sentence.trim_end().ends_with(':'))
         && (announces_a_count(text) || announces_with_words(text));
-    if text.is_empty()
-        || (says_nothing(text) && !count && !((first || answers) && is_an_answer(text)))
-    {
+    if text.is_empty() || says_nothing(text, at) {
         return None;
     }
     let about = if first { subject(text) } else { None };
@@ -370,11 +394,11 @@ fn line(sentence: &str, first: bool, answers: bool) -> Option<Line> {
             && three[2] == "thing"
     });
     Some(Line {
-        text: finished(text),
+        text: finished(text, next),
         joined: if topic {
-            finished(text)
+            finished(text, next)
         } else {
-            joined_to_the_last(joined, text)
+            joined_to_the_last(joined, text, next)
         },
         step: false,
         topic,
@@ -400,14 +424,14 @@ fn line(sentence: &str, first: bool, answers: bool) -> Option<Line> {
 }
 
 /// "So can you fix that" is "So fix that", as "Can you fix that" is "Fix that".
-fn joined_to_the_last(joined: &str, text: &str) -> String {
+fn joined_to_the_last(joined: &str, text: &str, next: &str) -> String {
     let word = joined.strip_suffix(text).map_or("", str::trim);
     let asks = matches!(lower_words(word).as_slice(), [one] if one == "so" || one == "but")
         && text.starts_with(char::is_lowercase);
     if !asks {
-        return finished(joined);
+        return finished(joined, next);
     }
-    let said = finished(text);
+    let said = finished(text, next);
     let mut rest = said.chars();
     let first = rest.next().map(|c| c.to_ascii_lowercase());
     let own_capital = said.starts_with("I ") || said.starts_with("I'");
@@ -422,127 +446,156 @@ fn joined_to_the_last(joined: &str, text: &str) -> String {
     )
 }
 
-/// The words of a line as people type them.
-fn finished(text: &str) -> String {
+/// The words of a line as people type them. `next` is the sentence after it.
+fn finished(text: &str, next: &str) -> String {
     let text = without_the_corrected(&without_repeat(text));
     let text = without_talk(&without_restart(&text));
-    let text = without_looking_at(as_an_instruction(&text).trim());
+    let text = as_an_instruction(&text, next);
     ended(&capitalized(text.trim()))
 }
 
+/// What has to follow a lead-in for it to be only talk.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Before {
+    /// Anything, or nothing at all.
+    Anything,
+    /// A pause: "by the way, the header" and "one more thing. The header". "By the way he looked"
+    /// says something.
+    APause,
+    /// A pause and a new sentence. Alone and in a row it may be what was asked for: "When? Now.",
+    /// "like, share and subscribe".
+    More,
+    /// A pause or a new sentence: "okay the header is wrong". "OK and Cancel" names two buttons.
+    ASentence,
+    /// A new sentence, and without a pause somebody who does something: "the other thing is it
+    /// hangs". "The other thing is broken" and "the other thing is the noise" say something.
+    ASubject,
+}
+use Before::{APause, ASentence, ASubject, Anything, More};
+
 /// What a sentence starts with while the speaker goes from one thing to the next. Longest first.
-const LEAD_INS: &[&str] = &[
-    "and the other thing is that",
-    "and the other thing is",
-    "and another thing is that",
-    "and another thing is",
-    "and the first thing is",
-    "and the second thing is",
-    "and the third thing is",
-    "and the last thing is",
-    "the other thing is that",
-    "the other thing is",
-    "another thing is that",
-    "another thing is",
-    "the first thing is",
-    "the second thing is",
-    "the third thing is",
-    "the last thing is",
-    "wait one more thing",
-    "wait one last thing",
-    "one more thing",
-    "one last thing",
-    "quick thing",
-    "quick one",
-    "quick question",
-    "good morning",
-    "good afternoon",
-    "good evening",
-    "hey so",
-    "hi so",
-    "one thing though",
-    "just one thing",
-    "one thing is",
-    "secondly",
-    "second",
-    "third",
-    "fourth",
-    "lastly",
-    "first of all",
-    "by the way",
-    "you know what",
-    "let me see",
-    "let's see",
-    "what else",
-    "let me think",
-    "and then",
-    "and yeah",
-    "but yeah",
-    "so yeah",
-    "oh and",
-    "i mean",
-    "and",
-    "but",
-    "so",
-    "oh",
-    "okay",
-    "ok",
-    "well",
-    "yeah",
-    "yes",
-    "yep",
-    "hello",
-    "hey",
-    "hmm",
-    "alright",
-    "anyway",
-    "also",
-    "actually",
-    "right",
-    "now",
-    "like",
+const LEAD_INS: &[(&str, Before)] = &[
+    ("the other thing is that", Anything),
+    ("the other thing is", ASubject),
+    ("another thing is that", Anything),
+    ("another thing is", ASubject),
+    ("the first thing is", ASubject),
+    ("the second thing is", ASubject),
+    ("the third thing is", ASubject),
+    ("the last thing is", ASubject),
+    ("wait one more thing", APause),
+    ("wait one last thing", APause),
+    ("one more thing", APause),
+    ("one last thing", APause),
+    ("quick thing", APause),
+    ("quick one", APause),
+    ("quick question", APause),
+    ("good morning", More),
+    ("good afternoon", More),
+    ("good evening", More),
+    ("hey so", Anything),
+    ("hi so", Anything),
+    ("one thing though", APause),
+    ("just one thing", APause),
+    ("one thing is", ASubject),
+    ("first of all", ASubject),
+    ("by the way", APause),
+    ("you know what", APause),
+    ("let me see", More),
+    ("let's see", APause),
+    ("what else", More),
+    ("let me think", APause),
+    ("and yeah", APause),
+    ("but yeah", APause),
+    ("so yeah", APause),
+    ("i mean", More),
+    ("and", Anything),
+    ("but", Anything),
+    ("so", ASentence),
+    ("oh and", Anything),
+    ("oh", ASentence),
+    ("okay", ASentence),
+    ("ok", ASentence),
+    ("well", More),
+    ("yeah", More),
+    ("yes", More),
+    ("yep", More),
+    ("right", More),
+    ("hello", More),
+    ("hey", More),
+    ("hmm", APause),
+    ("alright", More),
+    ("anyway", APause),
+    ("also", ASentence),
+    ("actually", More),
+    ("now", More),
+    ("like", More),
 ];
 
-/// Lead-ins that are more than talk unless a comma sets them off ("now it works", "right now").
-const NEEDS_A_COMMA: &[&str] = &[
-    "right",
-    "now",
-    "like",
-    "well",
-    "yeah",
-    "yes",
-    "yep",
-    "hey",
+/// What a dictation may start with and nothing else, since later it is what somebody says.
+const GREETS: &[&str] = &[
     "hello",
+    "hey",
     "good morning",
     "good afternoon",
     "good evening",
-    "i mean",
-    "let me think",
-    "let me see",
-    "let's see",
-    "actually",
-    "second",
-    "third",
-    "fourth",
-    "what else",
-    "quick thing",
-    "quick one",
-    "quick question",
 ];
+
+/// "It hangs", "we'll wait".
+fn starts_with_a_subject(words: &[String]) -> bool {
+    words.first().is_some_and(|word| {
+        matches!(
+            word.split('\'').next().unwrap_or_default(),
+            "i" | "you" | "we" | "they" | "it" | "he" | "she" | "there"
+        )
+    })
+}
+
+/// `words` start a sentence of their own: "it hangs", "the header is wrong", "make it blue".
+fn starts_a_sentence(words: &[String]) -> bool {
+    starts_with_a_subject(words)
+        || words.first().is_some_and(|word| {
+            matches!(
+                word.as_str(),
+                "the" | "my" | "our" | "this" | "these" | "those"
+            )
+        })
+        || is_order(&words.join(" "))
+}
+
+/// The same after a pause, where a question or a condition may follow too.
+fn goes_on_with_a_sentence(words: &[String]) -> bool {
+    starts_a_sentence(words)
+        || words.first().is_some_and(|word| {
+            matches!(
+                word.as_str(),
+                "a" | "an"
+                    | "if"
+                    | "when"
+                    | "what"
+                    | "why"
+                    | "how"
+                    | "where"
+                    | "who"
+                    | "can"
+                    | "could"
+                    | "so"
+                    | "yeah"
+            )
+        })
+}
 
 /// `sentence` without its lead-in, once with a last "but" or "so" before it and once without.
-/// The first "yeah" of a dictation may answer a question.
+/// `first` is for the first words of a dictation.
 fn without_lead_in(sentence: &str, first: bool) -> (&str, &str) {
     let (mut rest, mut joined) = (sentence.trim(), sentence.trim());
-    let mut moved = false;
     loop {
         let spans = word_spans(rest);
         let words = lower_words(rest);
         if spans.len() != words.len() || spans.first().is_none_or(|&(from, _)| from > 0) {
             return (joined, rest);
         }
-        let found = LEAD_INS.iter().find_map(|phrase| {
+        let found = LEAD_INS.iter().find_map(|&(phrase, before)| {
             let phrase_words: Vec<&str> = phrase.split(' ').collect();
             let count = phrase_words.len();
             let same = words.len() >= count && phrase_words.iter().zip(&words).all(|(a, b)| a == b);
@@ -551,49 +604,79 @@ fn without_lead_in(sentence: &str, first: bool) -> (&str, &str) {
             let next = words.get(count).map_or("", String::as_str);
             let comma = after.starts_with(',');
             let alone = !after.contains(char::is_alphanumeric);
-            // "So far", "so that", "but not", "also mark it", "and/or", "like-minded".
-            let ties = match *phrase {
-                "so" => {
-                    let asks = rest.trim_end().ends_with('?');
-                    let says_how = matches!(
-                        next,
-                        "far"
-                            | "good"
-                            | "bad"
-                            | "close"
-                            | "much"
-                            | "many"
-                            | "long"
-                            | "as"
-                            | "be"
-                            | "that"
-                            | "basically"
-                    );
-                    let asks_you = words.get(count + 1).is_some_and(|word| word == "you");
-                    says_how
-                        || so_says_what_for(&words[count..])
-                        || (!asks && !comma && !asks_you && is_a_finite_verb(next))
+            let follows = &words[count..];
+            let runs_on = after.starts_with(' ');
+            let only_talk = match before {
+                Anything => alone || comma || runs_on,
+                APause => alone || comma,
+                More => comma && (GREETS.contains(&phrase) || goes_on_with_a_sentence(follows)),
+                ASentence => alone || comma || runs_on && starts_a_sentence(follows),
+                ASubject => {
+                    comma && goes_on_with_a_sentence(follows)
+                        || runs_on && starts_with_a_subject(follows)
                 }
-                // "Yeah, so the login page" answers nothing.
-                "yeah" | "yes" | "yep" => first && !moved && next != "so",
-                "well" | "right" => next == "now",
-                // "Make it blue. Actually, make it green": the word says which one holds.
-                "actually" => !first,
-                // "Hello, world" is a text.
-                "hello" => next == "world",
-                _ => false,
             };
-            let set_off = comma
-                || alone
-                || (after.starts_with(' ') && !NEEDS_A_COMMA.contains(phrase))
-                || (*phrase == "like" && matches!(next, "when" | "if"));
-            (same && set_off && !ties).then_some((*phrase, end))
+            let asks = rest.trim_end().ends_with('?');
+            let holds = match phrase {
+                // "So can you", "so if it hangs", "so why does it hang?". "So few came", "so do
+                // I" and "so that it fits" say something.
+                "so" => {
+                    let asks_you = words.get(count + 1).is_some_and(|word| word == "you");
+                    // "So npm install fails" begins. "So few people came" counts.
+                    let begins = first
+                        && !matches!(
+                            next,
+                            "few"
+                                | "little"
+                                | "many"
+                                | "much"
+                                | "long"
+                                | "far"
+                                | "good"
+                                | "bad"
+                                | "close"
+                                | "that"
+                                | "as"
+                                | "be"
+                        )
+                        && !is_a_finite_verb(next)
+                        && follows.iter().take(4).any(|word| is_a_finite_verb(word));
+                    let goes_on = matches!(
+                        next,
+                        "if" | "when" | "while" | "maybe" | "yeah" | "yes" | "first" | "a" | "an"
+                    ) || asks && follows.len() > 1
+                        || asks_you && matches!(next, "can" | "could" | "would");
+                    !so_says_what_for(follows) && (only_talk || goes_on || begins)
+                }
+                // "Yes, but no pork" answers, wherever it stands. "Yeah, so the login page" does
+                // not.
+                "yeah" | "yes" | "yep" | "right" => {
+                    next == "so" && !words.get(count + 1).is_some_and(|word| word == "do")
+                }
+                // "Can he have it? Okay, but only today."
+                "okay" | "ok" => {
+                    (only_talk || matches!(next, "so" | "yeah"))
+                        && (first || goes_on_with_a_sentence(follows))
+                }
+                "well" => only_talk && next != "now",
+                // "Oh no, it is gone" is no "No, it is gone".
+                "oh" => only_talk && next != "no",
+                // "Make it blue. Actually, make it green": the word says which one holds.
+                "actually" => only_talk && first,
+                "and" => !follows.starts_with(&["so".to_owned(), "on".to_owned()]),
+                // "Like, share and subscribe."
+                "like" => only_talk && !is_order(&follows.join(" ")),
+                // "Hello, world" is a text.
+                "hello" if next == "world" => false,
+                _ if GREETS.contains(&phrase) => only_talk && first,
+                _ => only_talk,
+            };
+            (same && holds).then_some((phrase, end))
         });
         let Some((phrase, end)) = found else {
             return (joined, rest);
         };
         let before = rest;
-        moved = true;
         rest = rest[end..].trim_start_matches([',', ' ', '.', '!', '?', '…', ':', '-']);
         joined = if matches!(phrase, "but" | "so") && !first {
             before
@@ -603,41 +686,43 @@ fn without_lead_in(sentence: &str, first: bool) -> (&str, &str) {
     }
 }
 
+/// Where a sentence stands in the dictation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum At {
+    Start,
+    Middle,
+    /// Nothing that says something comes after it.
+    End,
+    /// After a question, which it may answer.
+    Answer,
+}
+
 /// Sentences that say nothing of the request.
-fn says_nothing(text: &str) -> bool {
-    const NOTHING: &[&str] = &[
-        "that's it",
-        "that's it for now",
-        "that's all",
-        "that's all for now",
-        "that's about it",
-        "that is it",
-        "that is all",
+fn says_nothing(text: &str, at: At) -> bool {
+    const TALK: &[&str] = &[
         "thanks",
         "thank you",
         "thank you so much",
         "thanks a lot",
         "thanks so much",
-        "that's it thanks",
-        "that's it thank you",
-        "that's all thanks",
-        "what else",
-        "yep",
-        "yeah",
-        "yes",
-        "okay",
-        "ok",
-        "right",
-        "sorry",
         "here's what i'm thinking",
         "here's what i am thinking",
         "here is what i'm thinking",
         "here's the thing",
         "here's my idea",
         "let me think",
-        "let me see",
         "you know what",
         "quick question",
+        "please",
+        "one more thing",
+        "can you check something for me",
+        "can you do something for me",
+        "can you help me with something",
+        "what was i going to say",
+        "what else was i going to say",
+        "what else did i want to say",
+    ];
+    const OPENS: &[&str] = &[
         "hello",
         "hey",
         "hi",
@@ -645,63 +730,44 @@ fn says_nothing(text: &str) -> bool {
         "hey there",
         "hi claude",
         "hey claude",
+        "good morning",
+        "good afternoon",
+        "good evening",
+        "next",
+        "next one",
+        "next thing",
         "this is a longer one",
         "this is a long one",
         "this is a quick one",
         "this is a short one",
-        "please",
-        "one more thing",
-        "next",
-        "next one",
-        "next thing",
-        "can you check something for me",
-        "can you do something for me",
-        "can you help me with something",
+        "i hope you're well",
+        "i hope you're doing well",
+        "i hope you are well",
+        "i hope you are doing well",
     ];
-    let words = lower_words(text);
-    // "What was I going to say?"
-    let looks_for_words = words.len() <= 7
-        && words.last().is_some_and(|word| word == "say")
-        && matches!(
-            (words[0].as_str(), words.get(1).map(String::as_str)),
-            ("what", Some("else" | "was"))
-        );
-    NOTHING.contains(&words.join(" ").as_str())
-        || looks_for_words
-        || only_counts(text)
-        || only_warns_of_the_length(&words)
-        || only_greets(&words)
-}
-
-/// "This is going to be a bit long."
-fn only_warns_of_the_length(words: &[String]) -> bool {
-    let says = |at: usize| words.get(at).map_or("", String::as_str);
-    words.len() <= 9
-        && (says(0) == "this" && matches!(says(1), "is" | "will" | "might")
-            || matches!(says(0), "it's" | "this'll") && says(1) == "going")
-        && words
-            .last()
-            .is_some_and(|word| matches!(word.as_str(), "long" | "longer" | "quick" | "short"))
-}
-
-/// "Good morning.", "I hope you're doing well."
-fn only_greets(words: &[String]) -> bool {
-    match words {
-        [good, time] => {
-            good == "good" && matches!(time.as_str(), "morning" | "afternoon" | "evening")
-        }
-        [i, hope, .., well] => i == "i" && hope == "hope" && well == "well" && words.len() <= 6,
-        _ => false,
+    const ENDS: &[&str] = &[
+        "that's it",
+        "that's it for now",
+        "that's all",
+        "that's all for now",
+        "that's about it",
+        "that is it",
+        "that is all",
+        "that's it thanks",
+        "that's it thank you",
+        "that's all thanks",
+    ];
+    let words = lower_words(text).join(" ");
+    let is_in = |list: &[&str]| list.contains(&words.as_str());
+    // "What else?" may ask.
+    let looks_on = words == "what else" && !text.ends_with('?');
+    match at {
+        At::Answer => false,
+        _ if looks_on => true,
+        At::Start => is_in(TALK) || is_in(OPENS),
+        At::Middle => is_in(TALK),
+        At::End => is_in(TALK) || is_in(ENDS),
     }
-}
-
-/// "Two more things." before them. "I need three ideas." asks for them.
-fn only_counts(text: &str) -> bool {
-    let words = lower_words(text);
-    announces_a_count(text)
-        && words
-            .last()
-            .is_some_and(|word| matches!(word.as_str(), "things" | "points"))
 }
 
 /// "Two things.", "I have a few requests.": the lines after it say which.
@@ -826,49 +892,15 @@ fn count_named(text: &str) -> String {
     text[words[from].start..].to_owned()
 }
 
-/// "This is about the backup.", "I was thinking about the onboarding.": what it is about.
+/// "This is about the backup.": what it is about.
 fn subject(text: &str) -> Option<String> {
-    let rest = [
-        "this is about ",
-        "this one is about ",
-        "this one's about ",
-        "it's about ",
-        "i was thinking about ",
-        "i've been thinking about ",
-        "about ",
-        "the thing with ",
-    ]
-    .iter()
-    .find_map(|start| strip_start(text, start))?;
-    // "And it's a bit longer", "and this is a quick one".
-    let rest = match rest.split_once(" and ") {
-        Some((thing, about))
-            if lower_words(about).len() <= 6
-                && lower_words(about).iter().any(|word| {
-                    matches!(
-                        word.as_str(),
-                        "long" | "longer" | "quick" | "short" | "small" | "complicated"
-                    )
-                }) =>
-        {
-            thing
-        }
-        _ => rest,
-    };
-    let short = lower_words(rest).len() <= 5 && lower_words(rest).len() >= 2;
-    let named = !lower_words(rest).iter().any(|word| is_a_finite_verb(word));
-    let starts = ["the ", "my ", "our "]
+    let rest = ["this is about ", "this one is about ", "this one's about "]
         .iter()
-        .any(|word| strip_start(rest, word).is_some());
-    (short && named && starts).then(|| rest.to_owned())
-}
-
-/// "Yes." alone at the start may answer what the assistant asked.
-fn is_an_answer(text: &str) -> bool {
-    matches!(
-        lower_words(text).join(" ").as_str(),
-        "yep" | "yeah" | "yes" | "okay" | "ok" | "right" | "thanks" | "thank you"
-    )
+        .find_map(|start| strip_start(text, start))?;
+    let words = lower_words(rest);
+    let named = (2..=5).contains(&words.len()) && !words.iter().any(|word| is_a_finite_verb(word));
+    let starts = matches!(words.first()?.as_str(), "the" | "my" | "our");
+    (named && starts).then(|| rest.to_owned())
 }
 
 /// "The calendar.", "The notes on the login page.": a few words that name a thing. Later in a dictation
@@ -897,6 +929,13 @@ fn is_topic(text: &str, first: bool) -> bool {
                     | "froze"
                     | "lost"
             )
+    };
+    // "The notes on the login page."
+    let of_what = |word: &String| {
+        matches!(
+            word.as_str(),
+            "on" | "in" | "at" | "of" | "for" | "with" | "from" | "to"
+        )
     };
     // "The comments feature", "the settings page".
     let of_software = words.last().is_some_and(|word| {
@@ -931,8 +970,14 @@ fn is_topic(text: &str, first: bool) -> bool {
     (2..=8).contains(&words.len())
         && text.ends_with('.')
         && starts(&words[0])
-        // "The page flickers", "the menus overlap" and "the deploy went out" say something.
-        && (words.len() == 2 || (words.len() == 3 && of_software) || !words[1..].iter().any(|word| plural(word) || past(word)))
+        // "The first, no."
+        && !text.contains(',')
+        // "The page flickers", "the menus overlap", "the driver said sorry" and "the deploy went
+        // out" say something.
+        && (words.len() == 2
+            || (words.len() == 3 && of_software)
+            || ((words.len() == 3 || words[2..].iter().any(of_what))
+                && !words[1..].iter().any(|word| plural(word) || past(word))))
         && !words.iter().any(|word| is_a_finite_verb(word) || matches!(word.as_str(), "it" | "i" | "it's"))
         && !words[1..].iter().any(|word| matches!(word.as_str(), "one" | "other" | "same" | "way"))
 }
@@ -941,9 +986,19 @@ fn is_topic(text: &str, first: bool) -> bool {
 /// Outlook is odd" lost its pause with an "um".
 fn without_repeat(text: &str) -> String {
     let words = words_of(text);
-    for three in words.windows(3) {
+    for (at, three) in words.windows(3).enumerate() {
         let (one, two) = (&three[0], &three[1]);
-        if one.text == two.text
+        // "Baden Baden is nice" and "check if Bora Bora is far" name one place.
+        let is_over = is_order(&text[..one.end])
+            && !words[..at].iter().any(|word| {
+                matches!(
+                    word.lower.as_str(),
+                    "if" | "whether" | "that" | "why" | "how" | "when"
+                )
+            });
+        if at > 0
+            && is_over
+            && one.text == two.text
             && one.text.starts_with(char::is_uppercase)
             && is_a_finite_verb(&three[2].lower)
             && text[one.end..two.start].trim().is_empty()
@@ -956,9 +1011,16 @@ fn without_repeat(text: &str) -> String {
         let same = one.iter().zip(two).all(|(a, b)| a.lower == b.lower);
         if same
             && text[one[count - 1].end..two[0].start].trim() == ","
-            // "It keeps, it keeps failing" names nothing.
+            // "This works, this works, this doesn't" speaks of three.
+            && text[two[count - 1].end..words[2 * count].start].trim().is_empty()
+            // "It keeps, it keeps failing" names nothing. "Step left, step left, step right"
+            // counts.
             && (one.iter().any(|word| is_a_finite_verb(&word.lower))
-                || names_no_more(text, &words[2 * count - 1..]))
+                || matches!(
+                    one[0].lower.as_str(),
+                    "which" | "what" | "who" | "whose" | "where" | "when" | "why" | "how"
+                )
+                || is_a_finite_verb(&words[2 * count].lower))
         {
             return text[two[0].start..].to_owned();
         }
@@ -966,32 +1028,13 @@ fn without_repeat(text: &str) -> String {
     text.to_owned()
 }
 
-/// Whether what was named ends with the first of `words`: "the totals should be on top" and "the
-/// totals, that's for later". "The button, the button label and the icon" names three things.
-fn names_no_more(text: &str, words: &[Word<'_>]) -> bool {
-    let [last, next, ..] = words else {
-        return true;
-    };
-    is_a_finite_verb(&next.lower)
-        || text[last.end..next.start].contains([',', '.', ':'])
-        || next.lower.len() > 4 && next.lower.ends_with("es") && !next.lower.ends_with("ses")
-}
-
-/// Talk that is left inside a sentence: "it does like 3 queries", "it keeps like jumping", and "the
-/// date picker, it opens".
+/// Talk that is left inside a sentence: "it takes like 3 queries", "it keeps like jumping".
 fn without_talk(text: &str) -> String {
     let mut text = without_thinking_aloud(text);
     let words = words_of(&text);
     let mut cuts: Vec<(usize, usize, &str)> = Vec::new();
     let is_a_number = |word: &Word<'_>| word.is_number() || number_word(&word.lower).is_some();
-    // "Make it narrower. Like 240 pixels."
-    if let [like, number, ..] = &words[..]
-        && like.lower == "like"
-        && is_a_number(number)
-    {
-        cuts.push((like.start, like.end, "About"));
-    }
-    for three in words.windows(3) {
+    for (at, three) in words.windows(3).enumerate() {
         let [before, word, after] = three else {
             continue;
         };
@@ -1000,16 +1043,11 @@ fn without_talk(text: &str) -> String {
         if word.lower != "like" || !apart {
             continue;
         }
+        // "They are like 2 brothers", "just like 5 years ago" and "I want to like 5 posts" say
+        // something else.
         let measures = matches!(
             before.lower.as_str(),
             "does"
-                | "is"
-                | "it's"
-                | "that's"
-                | "are"
-                | "was"
-                | "were"
-                | "been"
                 | "takes"
                 | "took"
                 | "get"
@@ -1021,8 +1059,6 @@ fn without_talk(text: &str) -> String {
                 | "about"
                 | "for"
                 | "after"
-                | "than"
-                | "to"
                 | "by"
                 | "at"
                 | "in"
@@ -1031,13 +1067,9 @@ fn without_talk(text: &str) -> String {
                 | "under"
                 | "over"
                 | "maybe"
-                | "just"
-                | "only"
-        );
-        let goes_on = matches!(
-            before.lower.as_str(),
-            "keeps" | "keep" | "is" | "are" | "was"
-        );
+        ) || at > 0 && words[at - 1].lower == "there";
+        // "It is like flying" says something.
+        let goes_on = matches!(before.lower.as_str(), "keeps" | "keep");
         if measures && is_a_number(after) {
             // "It takes about, like, 5 minutes" said it already.
             let with = if before.lower == "about" { "" } else { "about" };
@@ -1051,8 +1083,7 @@ fn without_talk(text: &str) -> String {
             cuts.push((word.start, after.start, ""));
         }
     }
-    let subject = subject_said_twice(&text, &words);
-    for (from, to, with) in cuts.into_iter().rev().chain(subject) {
+    for (from, to, with) in cuts.into_iter().rev() {
         text.replace_range(from..to, with);
     }
     text
@@ -1074,12 +1105,47 @@ const LOOKS_FOR_WORDS: &[&str] = &[
     "how should i say",
     "let me think",
     "let me see",
-    "let me check",
     "let's see",
     "give me a second",
 ];
 
+/// Whether something has to come after the last of `words`: "with the", "it opens in".
+fn waits_for_a_word(words: &[Word<'_>]) -> bool {
+    words.last().is_some_and(|word| {
+        matches!(
+            word.lower.as_str(),
+            "the"
+                | "a"
+                | "an"
+                | "my"
+                | "our"
+                | "your"
+                | "his"
+                | "her"
+                | "their"
+                | "this"
+                | "with"
+                | "without"
+                | "for"
+                | "in"
+                | "on"
+                | "at"
+                | "to"
+                | "of"
+                | "from"
+                | "by"
+                | "into"
+                | "about"
+                | "after"
+                | "before"
+                | "and"
+                | "or"
+        )
+    })
+}
+
 /// "For the customer with, what was it, 80,000 rows" is "for the customer with 80,000 rows".
+/// "The film we saw, what was it called, find it" asks.
 fn without_thinking_aloud(text: &str) -> String {
     let mut text = text.to_owned();
     loop {
@@ -1090,80 +1156,35 @@ fn without_thinking_aloud(text: &str) -> String {
         }
         let Some((at, end)) = LOOKS_FOR_WORDS.iter().find_map(|phrase| {
             let at = lower.find(&format!(", {phrase}, "))?;
-            (!in_quotes(&text, at)).then_some((at, at + phrase.len() + 4))
+            (!in_quotes(&text, at) && waits_for_a_word(&words_of(&text[..at])))
+                .then_some((at, at + phrase.len() + 4))
         }) else {
             return text;
         };
-        let (left, mut right) = (&text[..at], &text[end..]);
-        // "With the, what's it called, the drill": one "the" is enough.
-        let last = left.rsplit(' ').next().unwrap_or_default();
-        if matches!(last, "the" | "a" | "an" | "my" | "our")
-            && let Some(rest) = right.strip_prefix(last).and_then(|r| r.strip_prefix(' '))
-        {
-            right = rest;
-        }
-        let mark = if joins_with_a_comma(left, right, true, true) {
-            ", "
-        } else {
-            " "
-        };
-        text = format!("{left}{mark}{right}");
+        // "With the, what's it called, the drill": what was begun is said again.
+        let right = &text[end..];
+        let (begun, again) = (words_of(&text[..at]), words_of(right));
+        let is_article = |word: &Word<'_>| matches!(word.lower.as_str(), "the" | "a" | "an");
+        let twice = (1..=3.min(begun.len()).min(again.len()))
+            .rev()
+            .find(|&count| {
+                begun[begun.len() - count..]
+                    .iter()
+                    .zip(&again)
+                    .all(|(one, two)| one.lower == two.lower || is_article(one) && is_article(two))
+            });
+        let left = twice.map_or(at, |count| begun[begun.len() - count].start);
+        text = format!("{} {right}", text[..left].trim_end());
     }
 }
 
-/// "The date picker, it opens on ..." has its subject twice: where the second is, and what
-/// stands for it.
-fn subject_said_twice(text: &str, words: &[Word<'_>]) -> Option<(usize, usize, &'static str)> {
-    if !matches!(words.first()?.lower.as_str(), "the" | "my" | "our") {
-        return None;
-    }
-    let at = (2..words.len().min(8))
-        .find(|&at| text[words[at - 1].end..words[at].start].contains(','))?;
-    // "The first time you open it, it is empty" and "the next day, it works" say when.
-    let speaks_of_one = |word: &Word<'_>| {
-        matches!(
-            word.lower.as_str(),
-            "i" | "you" | "we" | "they" | "it" | "he" | "she" | "more" | "less"
-        )
+/// Whether what was named ends with the first of `words`: "the totals should be on top" and "the
+/// totals, that's for later". "The button, the button label and the icon" names three things.
+fn names_no_more(text: &str, words: &[Word<'_>]) -> bool {
+    let [last, next, ..] = words else {
+        return true;
     };
-    let says_when = matches!(
-        words[at - 1].lower.as_str(),
-        "time"
-            | "moment"
-            | "minute"
-            | "second"
-            | "hour"
-            | "day"
-            | "week"
-            | "month"
-            | "year"
-            | "morning"
-            | "evening"
-            | "night"
-            | "way"
-            | "guess"
-    );
-    if says_when
-        || words[..at]
-            .iter()
-            .any(|word| is_a_finite_verb(&word.lower) || speaks_of_one(word))
-    {
-        return None;
-    }
-    let from = words[at - 1].end;
-    let next = words.get(at + 1)?;
-    let subject = |word: &str| matches!(word, "i" | "you" | "we" | "the" | "a" | "is" | "one");
-    match words[at].lower.as_str() {
-        "it" | "they" | "that"
-            if !subject(&next.lower)
-                && (is_a_finite_verb(&next.lower) || words[at].lower != "that") =>
-        {
-            Some((from, words[at].end, ""))
-        }
-        "it's" | "that's" => Some((from, words[at].end, " is")),
-        "they're" => Some((from, words[at].end, " are")),
-        _ => None,
-    }
+    is_a_finite_verb(&next.lower) || text[last.end..next.start].contains([',', '.', ':'])
 }
 
 /// "The print view, forget the print view": the topic is named again in what is said of it.
@@ -1181,6 +1202,8 @@ fn without_restart(text: &str) -> String {
         )
         && be == "be"
         && says.iter().take(4).any(|word| word == would)
+        // "He should be, you should be too" speaks of two.
+        && (says[0] == named[0] || says[0] == "there")
     {
         return rest.to_owned();
     }
@@ -1205,11 +1228,20 @@ fn without_restart(text: &str) -> String {
 }
 
 /// "Can you rename it?" is "Rename it.", and "please" is left to people.
-fn as_an_instruction(text: &str) -> String {
+fn as_an_instruction(text: &str, next: &str) -> String {
+    // "Would you use it?" asks what somebody thinks.
+    const ASKS: &[&str] = &["can you ", "could you "];
+    let ask = ASKS
+        .iter()
+        .chain(&["can we "])
+        .find_map(|ask| strip_start(text, ask));
+    if ask.is_some_and(|ask| wonders_whether(ask, next)) {
+        return without_please(text);
+    }
     const FRAMES: &[&str] = &[
         "can you ",
         "could you ",
-        "would you ",
+        "would you please ",
         "i was wondering if you could ",
         "i wanted to ask if you could ",
         "i wanted to ask if you can ",
@@ -1218,7 +1250,6 @@ fn as_an_instruction(text: &str) -> String {
         "i need you to ",
         "i want you to ",
         "go ahead and ",
-        "please ",
     ];
     let mut text = if FRAMES
         .iter()
@@ -1228,7 +1259,6 @@ fn as_an_instruction(text: &str) -> String {
     } else {
         text.to_owned()
     };
-    const ASKS: &[&str] = &["can you ", "could you ", "would you "];
     if let Some(ask) = ASKS.iter().find_map(|frame| strip_start(&text, frame))
         && is_an_ask(ask)
     {
@@ -1251,6 +1281,7 @@ fn as_an_instruction(text: &str) -> String {
         let lower = text.to_ascii_lowercase();
         if let Some(at) = lower.find(&format!(", {frame}"))
             && !in_quotes(&text, at)
+            && !tells_what_was_said(&text[..at])
             && (asks_for_an_action(&text[at + 2..]) || is_an_ask(&text[at + 2 + frame.len()..]))
         {
             let ask = &text[at + 2 + frame.len()..];
@@ -1261,24 +1292,119 @@ fn as_an_instruction(text: &str) -> String {
             }
         }
     }
-    for (with, without) in [
-        (", please,", ","),
-        (", please.", "."),
-        (" please.", "."),
-        (", please ", ", "),
-        (" please ", " "),
-    ] {
-        let mut from = 0;
-        while let Some(at) = text[from..].to_ascii_lowercase().find(with) {
-            let at = from + at;
-            // The words of a label are not said to anybody.
-            if in_quotes(&text, at) {
-                from = at + with.len();
-            } else {
-                text.replace_range(at..at + with.len(), without);
-                from = at;
-            }
+    without_please(&text)
+}
+
+/// "Can you move it? If not, I'll wait", "Can you add two of them? Or is that not possible?",
+/// "Can you delete a branch that is merged?": the speaker wants to know whether it can be done.
+fn wonders_whether(ask: &str, next: &str) -> bool {
+    let words = lower_words(ask);
+    let next = without_lead_in(next, false).1;
+    let told = lower_words(next);
+    let word = |at: usize| told.get(at).map_or("", String::as_str);
+    let answers = |word: &str| {
+        matches!(
+            word,
+            "yes" | "yeah" | "yep" | "no" | "nope" | "never" | "maybe" | "sure"
+        )
+    };
+    let answered = match word(0) {
+        // "If not, ...", "If you can't, ...", "If that's possible, ..."
+        "if" => {
+            let clause = lower_words(next.split(',').next().unwrap_or_default());
+            clause.len() <= 5
+                && clause.last().is_some_and(|last| {
+                    answers(last)
+                        || matches!(
+                            last.as_str(),
+                            "not" | "so" | "can" | "can't" | "cannot" | "possible"
+                        )
+                })
         }
+        "or" => is_a_finite_verb(word(1)) || matches!(word(1), "do" | "not"),
+        // "Is that possible?"
+        "is" | "does" | "would" => word(1) == "that" && next.ends_with('?'),
+        one => answers(one) && (told.len() == 1 || next.ends_with('?')),
+    };
+    let any_of_a_kind = matches!(words.get(1).map(String::as_str), Some("a" | "an"))
+        && words
+            .iter()
+            .any(|word| matches!(word.as_str(), "that" | "which"))
+        && !words.first().is_some_and(|verb| {
+            matches!(
+                verb.as_str(),
+                "add" | "write" | "create" | "make" | "draft" | "implement" | "build" | "find"
+            )
+        });
+    // "Can we move it, yes. Can we cancel it, no."
+    let itself = ask
+        .rsplit_once(", ")
+        .is_some_and(|(_, last)| matches!(lower_words(last).as_slice(), [word] if answers(word)));
+    answered || itself || any_of_a_kind
+}
+
+/// "He asked me, can you send it?", "she wants to know, can you come?": somebody else is asked.
+fn tells_what_was_said(before: &str) -> bool {
+    let words = lower_words(before);
+    let near = &words[words.len().saturating_sub(4)..];
+    near.windows(2).any(|two| two == ["to", "know"])
+        || near.iter().any(|word| {
+            matches!(
+                word.as_str(),
+                "ask"
+                    | "asks"
+                    | "asked"
+                    | "asking"
+                    | "say"
+                    | "says"
+                    | "said"
+                    | "told"
+                    | "wrote"
+                    | "wonder"
+                    | "wondered"
+                    | "wondering"
+                    | "question"
+                    | "like"
+            )
+        })
+}
+
+/// "Can you please rename it", "rename it, please". "We want to please them" and "he never says
+/// please" need the word.
+fn without_please(text: &str) -> String {
+    let mut text = text.to_owned();
+    let mut from = 0;
+    while let Some(at) = text[from..].to_ascii_lowercase().find("please") {
+        let at = from + at;
+        let end = at + "please".len();
+        from = end;
+        let (left, right) = (&text[..at], &text[end..]);
+        let before = left.trim_end();
+        let whole = (left.is_empty() || left.ends_with(' '))
+            && !right.starts_with(|c: char| c.is_alphanumeric());
+        let means_it = lower_words(before).last().is_some_and(|word| {
+            matches!(
+                word.as_str(),
+                "to" | "say" | "says" | "said" | "saying" | "the" | "a" | "word"
+            )
+        });
+        let polite = match right.chars().next() {
+            Some(' ') => is_order(right),
+            Some(',') => before.is_empty() || before.ends_with(','),
+            _ => true,
+        };
+        // The words of a label are not said to anybody.
+        if !whole || means_it || !polite || in_quotes(&text, at) {
+            continue;
+        }
+        let rest = right.trim_start_matches([',', ' ']);
+        let left = if rest.starts_with(char::is_alphanumeric) {
+            left
+        } else {
+            before.trim_end_matches(',')
+        };
+        from = left.len();
+        text = format!("{left}{rest}");
     }
     text
 }
@@ -1335,37 +1461,6 @@ fn strip_start<'a>(text: &'a str, start: &str) -> Option<&'a str> {
         .then(|| &text[start.len()..])
 }
 
-/// "I'm looking at the function a and it does three queries" is "The function a does three
-/// queries", and a program that is needed is to be written.
-fn without_looking_at(text: &str) -> String {
-    const PROGRAMS: &[&str] = &[
-        "script", "function", "tool", "program", "query", "test", "regex",
-    ];
-    if let Some(rest) = strip_start(text, "i'm looking at ")
-        && let Some((thing, says)) = rest.split_once(" and it ")
-        && !thing.contains([',', '.', ';'])
-            | thing
-                .split_whitespace()
-                .any(|word| word.contains('.') && !word.ends_with('.'))
-    {
-        return format!("{thing} {says}");
-    }
-    if let Some(rest) = strip_start(text, "i need a ")
-        && let words = lower_words(rest)
-        && let Some(at) = words
-            .iter()
-            .take(2)
-            .position(|word| PROGRAMS.contains(&word.as_str()))
-        // "I need a test user" is no test to write.
-        && words.get(at + 1).is_none_or(|next| {
-            matches!(next.as_str(), "that" | "which" | "to" | "for" | "in" | "with" | "so" | "and")
-        })
-    {
-        return format!("Write a {rest}");
-    }
-    text.to_owned()
-}
-
 /// What the step for corrections leaves standing and a request shows for certain: a value that is
 /// denied, "everywhere", a last order called off, "every minute is fine", and "put it in the menu"
 /// said of the thing before. Where more was said than that, every word stays.
@@ -1386,11 +1481,14 @@ fn corrected(line: &str, sentence: &str) -> Option<String> {
     let lead = without_lead_in(sentence, false).1;
     let words = words_of(lead);
     let old = words_of(line);
-    // "I get five of them. Or not five, more like three."
+    let is_a_number = |word: &Word<'_>| word.is_number() || number_word(&word.lower).is_some();
+    // "I get five of them. Or not five, more like three." What is no number may be no other value:
+    // "Not blue, please".
     if let Some(at) = words.iter().take(2).position(|word| word.lower == "not")
         && (at == 0 || words[0].lower == "or")
         && let Some(was) = words.get(at + 1)
         && lead[was.end..].starts_with(',')
+        && is_a_number(was)
     {
         let is = words[at + 2..].iter().find(|word| {
             !matches!(
@@ -1404,7 +1502,7 @@ fn corrected(line: &str, sentence: &str) -> Option<String> {
         let (Some(place), None) = (same.next(), same.next()) else {
             return None;
         };
-        return (is.end >= lead.trim_end_matches('.').len())
+        return (is_a_number(is) && is.end >= lead.trim_end_matches('.').len())
             .then(|| format!("{}{}{}", &line[..place.start], is.text, &line[place.end..]));
     }
     let start = TAKES_BACK.iter().find_map(|phrase| {
@@ -1433,6 +1531,7 @@ fn corrected(line: &str, sentence: &str) -> Option<String> {
     }
     // "Rename it everywhere, no, only in the api folder."
     if matches!(rest[0].lower.as_str(), "only" | "just")
+        && rest.get(1).is_some_and(|word| is_place(&word.lower))
         && let [.., before, last] = &old[..]
         && last.lower == "everywhere"
         && !denies(&old)
@@ -1450,6 +1549,9 @@ fn corrected(line: &str, sentence: &str) -> Option<String> {
         )
         && let Some(at) = old.iter().rposition(|word| word.lower == "every")
         && old.len() - at <= 3
+        // "I asked every child. No, every child is fine."
+        && says_how_often(&value[value.len() - 1].lower)
+        && says_how_often(&old[old.len() - 1].lower)
         && !denies(&old)
     {
         let value = &new[..value[value.len() - 1].end - every.start];
@@ -1483,12 +1585,7 @@ fn corrected(line: &str, sentence: &str) -> Option<String> {
                 "to" | "be" | "should" | "go" | "goes" | "sit" | "is"
             )
         })
-        && after
-            .iter()
-            .filter(|word| is_place(&word.lower) && word.lower != "to")
-            .count()
-            == 1
-        && after.len() <= 6;
+        && ends_with_a_place(after);
     let changes = stays && from == 1 && before[0].lower == "change" && after.len() <= 5;
     (!line.contains(',')
         && !old
@@ -1502,6 +1599,24 @@ fn corrected(line: &str, sentence: &str) -> Option<String> {
                 &new[to.start - verb.start..]
             )))
         })
+}
+
+/// "Every 30 seconds", "every week".
+fn says_how_often(word: &str) -> bool {
+    matches!(
+        word.strip_suffix('s').unwrap_or(word),
+        "second" | "minute" | "hour" | "day" | "week" | "month" | "year" | "night" | "morning"
+    )
+}
+
+/// "Should be on the right", "next to the title". "On the desk when guests come" says more.
+fn ends_with_a_place(words: &[Word<'_>]) -> bool {
+    let place = words
+        .iter()
+        .skip_while(|word| !is_place(&word.lower) || word.lower == "to")
+        .skip(1)
+        .skip_while(|word| matches!(word.lower.as_str(), "to" | "the" | "my" | "our"));
+    place.count() == 1
 }
 
 fn is_place(word: &str) -> bool {
@@ -1807,9 +1922,7 @@ fn steps_in(text: &str) -> Vec<String> {
         let clause = &words[*cuts.last().unwrap_or(&0)..from];
         let condition = clause
             .iter()
-            .rev()
-            .take(8)
-            .any(|w| matches!(w.lower.as_str(), "if" | "when"));
+            .any(|w| matches!(w.lower.as_str(), "if" | "when" | "unless" | "once"));
         if from > 0
             && (from < at || text[words[from - 1].end..words[from].start].starts_with(','))
             && !condition
@@ -1822,12 +1935,17 @@ fn steps_in(text: &str) -> Vec<String> {
         .zip(ends)
         .filter_map(|(&from, to)| {
             let mut from = from;
-            while words.get(from).is_some_and(|word| {
-                matches!(
-                    word.lower.as_str(),
-                    "and" | "then" | "first" | "finally" | "lastly" | "afterwards"
-                )
-            }) {
+            while let Some(word) = words.get(from) {
+                let on = &text[word.end..];
+                let joins = match word.lower.as_str() {
+                    "and" | "then" | "finally" | "lastly" | "afterwards" => true,
+                    // "First thing in the morning call Leo."
+                    "first" => on.starts_with(',') || starts_a_sentence(&lower_words(on)),
+                    _ => false,
+                };
+                if !joins {
+                    break;
+                }
                 from += 1;
             }
             // "Then you bump the number."

@@ -8411,7 +8411,10 @@ fn apples_model_writes_prompt_with_its_own_first_line_and_no_model_installed() {
     hold_and_release(&rig);
     assert_eq!(
         pasted(&rig),
-        [ITS_PROMPT.replacen("report.", "report and check the footer.", 1)]
+        // The first line says more than the speaker's own one, which stays.
+        [format!(
+            "Open the report and check the footer.\n- {ITS_PROMPT}"
+        )]
     );
     assert!(asked(&rig).is_empty());
     let kept = rig.engine.history().unwrap()[0].rewrite.clone();

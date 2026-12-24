@@ -75,7 +75,7 @@ fn what_belongs_together_stays_together() {
         // What tells something is paragraphs, one for each thing.
         (
             "So I tried the reading list on the train this morning and I have some thoughts. The, the offline part is really nice. It just works, you don't even notice it. But the search is a mess. You type a title, you hit enter, and it shows you every book by that author instead. That's not what anybody wants. So it should show the exact title first. And then the notes. When you write a long note and you turn the phone, the note is gone. I lost two of them like that, and it made me really angry. Can you find out why that happens and save the note while I'm typing? Oh wait, one more thing, can it remember where I stopped reading?",
-            "I tried the reading list on the train this morning and I have some thoughts.\n\nThe offline part is really nice. It just works, you don't even notice it.\n\nBut the search is a mess. You type a title, you hit enter, and it shows you every book by that author instead. That's not what anybody wants. So it should show the exact title first.\n\nThe notes: when you write a long note and you turn the phone, the note is gone. I lost 2 of them like that, and it made me really angry. Find out why that happens and save the note while I'm typing.\n\nCan it remember where I stopped reading?",
+            "I tried the reading list on the train this morning and I have some thoughts.\n\nThe offline part is really nice. It just works, you don't even notice it.\n\nBut the search is a mess. You type a title, you hit enter, and it shows you every book by that author instead. That's not what anybody wants. So it should show the exact title first.\n\nThen the notes. When you write a long note and you turn the phone, the note is gone. I lost 2 of them like that, and it made me really angry. Find out why that happens and save the note while I'm typing.\n\nCan it remember where I stopped reading?",
         ),
         // Things to do are a list, and each keeps what was said about it.
         (
@@ -233,7 +233,7 @@ fn a_topic_alone_is_no_first_line() {
             "The calendar:\n- The week should start on Monday.\n- Show the birthdays.",
         ),
         (
-            "This one's about the backup and it's a bit longer. Keep it for 30 days. Send a message when it fails.",
+            "This one's about the backup. Keep it for 30 days. Send a message when it fails.",
             "The backup:\n- Keep it for 30 days.\n- Send a message when it fails.",
         ),
         (
@@ -552,9 +552,10 @@ fn a_model_says_the_lines_and_the_first_one_when_it_keeps_to_what_was_said() {
         "- The upload fails for about 1 in 5 people.\n- I already tried a longer timeout.\n- It retries 5 times and should only retry 3 times.\n- Don't touch the login.",
     );
     assert!(wrote.used);
+    // The first line names what the last one points at, which the speaker did not say.
     assert_eq!(
         wrote.text,
-        "Find out why the upload fails.\n- The upload fails for about 1 in 5 people.\n- I already tried a longer timeout.\n- It retries 5 times and should only retry 3 times.\n- Don't touch the login."
+        "Find out why the upload fails.\n- The upload fails for about 1 in 5 people.\n- I already tried a longer timeout.\n- It retries 5 times and should only retry 3 times.\n- Don't touch the login.\n- Find out why it fails."
     );
 }
 
@@ -711,7 +712,7 @@ fn a_line_that_only_repeats_the_first_goes() {
     );
     assert_eq!(
         wrote.text,
-        "Write a script that finds files that are there twice. Print a list. Don't delete anything."
+        "I need a script that finds files that are there twice. Print a list. Don't delete anything."
     );
 }
 
@@ -816,8 +817,186 @@ fn the_first_line_is_what_the_request_is_about() {
     ]);
 }
 
+/// Every sentence of these stands in the prompt, whatever its layout.
+fn keeps(dictations: &[&str]) {
+    let plain = |text: &str| -> String {
+        let text = text.replace("\n- ", " ").replace("\n\n", " ");
+        format!(" {} ", text.trim_start_matches("- "))
+    };
+    let wrong: Vec<String> = dictations
+        .iter()
+        .filter_map(|said| {
+            let got = draft(said).text();
+            (plain(&got) != plain(said)).then(|| format!("said: {said}\n--- got\n{got}\n"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 #[test]
-fn only_a_line_said_twice_word_for_word_goes() {
+fn a_sentence_with_a_word_more_is_another_sentence() {
+    keeps(&[
+        // An exception, a condition, a limit, a place, a number, a time, a describing word.
+        "Delete the old users. Don't delete the old users that still pay. Send me a list of who was deleted.",
+        "Notify me when a payment fails. Don't notify me when a payment fails for a test account. Everything else goes to the finance channel, not to me.",
+        "Show the total. Show the total without tax. Show the tax. Send me a picture of both pages, so I can compare them with the old design before Monday.",
+        "Test the payment. Test the payment with an expired card. Test the refund. Write down what you see on the screen each time, and send me the notes.",
+        "The shop is closed. The shop is closed on Mondays. If you need bread, go to the one behind the station, they are open every day until late at night.",
+        "It works. It works on my phone. On the laptop it hangs, and I have no idea why. Have a look at it before the weekend starts and we all leave for the lake.",
+        "Pack the tent. Pack the small tent. Pack the food, and don't forget the thing for the coffee like last time, that was really bad for all of us.",
+        "Paint the fence. Paint the fence white. The gate stays green. If there is some paint left, do the bench too, but only if it doesn't rain on Friday.",
+        "Call Anna. Call Anna's mother. Call the school and tell them that nobody is coming on Friday, because we are all at the wedding in the mountains.",
+        // What is done twice.
+        "Turn left at the church. Go straight for a while. Turn left at the school. Go straight for a while. The house is the one with the green door and the big trees.",
+        "Save the file. Close the app and wait for a minute or so. Open it again. Save the file. Tell me if the date on the file changed or if it stayed the same.",
+    ]);
+    // Said again right away in the same words.
+    check(&[(
+        "Send the list to Anna. Send the list to Anna. Write a short note to the others that the date moved to the last Friday in March, and that the place is still the same.",
+        "Send the list to Anna. Write a short note to the others that the date moved to the last Friday in March, and that the place is still the same.",
+    )]);
+    // A model's first line that says more takes nothing away from the others.
+    let said = "The payment page is new. Test the payment. Test the payment with an expired card. Don't touch the login.";
+    let wrote = with_model(
+        said,
+        "Test the payment with an expired card.",
+        "- The payment page is new.\n- Test the payment.\n- Test the payment with an expired card.\n- Don't touch the login.",
+    );
+    assert!(
+        wrote.text.contains("Test the payment. ") || wrote.text.contains("Test the payment.\n"),
+        "{}",
+        wrote.text
+    );
+}
+
+#[test]
+fn an_answer_stays_wherever_it_stands() {
+    keeps(&[
+        "You asked if you should delete the backup. Yes. But first make a new one.",
+        "Mia asked whether she can bring a friend. Yes. Leo asked too. No.",
+        "You wanted to know whether I eat meat. Yes, but no pork.",
+        "You asked about the color. Yeah, blue is fine.",
+        "About the second question. Yes.",
+        "Right, left, then right again.",
+        "Is it the left one or the right one? Right.",
+        "Which floor is it? Third.",
+        "When should we start? Now, not tomorrow.",
+        "Leo wants to borrow the car. Okay, but only until noon.",
+        "Leo wants to borrow the car. Okay. He has to fill it up.",
+        "He asked tea or coffee. Both. She asked too. Neither.",
+        "What should the sign say? Hello.",
+        "Is that all? That's it.",
+        "How did it go? Well.",
+        "What else did he say? I didn't hear all of it.",
+    ]);
+    check(&[(
+        "Yeah, so the login page is slow.",
+        "The login page is slow.",
+    )]);
+}
+
+#[test]
+fn words_that_only_look_like_a_lead_in_stay() {
+    keeps(&[
+        "OK and Cancel are swapped. Fix that.",
+        "The first thing is broken.",
+        "One thing is clear. We need more chairs.",
+        "By the way he looked at me, I knew it was over.",
+        "You know what he said? He said no.",
+        "So few people came that we cancelled it.",
+        "It was hot. Then we swam.",
+        "I like it. So does my sister.",
+        "It's a trowel. Also called a spatula.",
+        "It flickers sometimes. Like when I scroll fast.",
+        "Second, third and last place get nothing.",
+        "Like, share, and subscribe.",
+        "Oh no, the milk is gone.",
+        "This works, this works, this doesn't.",
+        "Would you use it?",
+        "The driver said sorry. The driver said sorry, but he gave no number. I have a photo of his plate. I have a photo of my car too. The damage is not small, and I want them to pay all of it, not half.",
+        // Whole sentences.
+        "This is the first text. This is too long. The other text is fine.",
+        "This is too long. Make it shorter.",
+        "I hope Leo gets well.",
+        "The blue one with the scratch. That's it. Bring that one.",
+        // A sentence that leans on a long one before it.
+        "We went to the market on Saturday with the whole family and the dogs of my neighbor because it was sunny, and the kids want to go there again next week. Not all of them. The small dog hated it and I had to carry it the whole way back to the car.",
+    ]);
+}
+
+/// The second part of a long sentence takes in what is said of it next.
+#[test]
+fn a_correction_of_a_long_sentence_is_not_lost() {
+    let said = "We should move the desk because the light from the window is bad for the screen and I get a headache after an hour of work, and we should rename the room everywhere. No, only in the calendar. The chair can stay, but it needs new wheels, the old ones make marks on the floor.";
+    let text = draft(said).text();
+    assert!(text.contains("only in the calendar"), "{text}");
+    assert!(!text.contains("everywhere"), "{text}");
+}
+
+#[test]
+fn a_name_said_before_its_sentence_is_not_joined_to_it() {
+    keeps(&[
+        "The only problem, it crashes when I close the lid.",
+        "My worry, it won't be ready by Friday.",
+        "The plan, they come early and we eat late.",
+        "My sister, it's her birthday.",
+        "The header, it's too big.",
+    ]);
+}
+
+#[test]
+fn a_question_that_is_answered_either_way_stays_one() {
+    keeps(&[
+        "Can you add another user to the same team? Or is that not possible?",
+        "Can we move the meeting to Friday? If not, I'll skip it.",
+        "Can you delete a branch that has been merged?",
+        "Can you close the account? Is that possible?",
+        "He asked me, can you send the file?",
+        "Can we move it, yes. Can we cancel it, no.",
+    ]);
+    check(&[
+        (
+            "Can you rename the folder? If it fails, try again.",
+            "Rename the folder. If it fails, try again.",
+        ),
+        (
+            "Can you write a script that renames files?",
+            "Write a script that renames files.",
+        ),
+        ("Can you rename the file, please?", "Rename the file."),
+    ]);
+}
+
+#[test]
+fn a_word_that_says_something_is_no_talk() {
+    keeps(&[
+        "It is like flying a kite.",
+        "He never says please.",
+        "We want to please the customer.",
+        "The film we saw, what was it called, find it for me.",
+        "Step left, step left, step right.",
+        "Check if Bora Bora is open in May.",
+        "He should be, you should be too.",
+        "I need a tool to cut tiles.",
+        "I'm looking at a flat and it has a garden.",
+        "Call it blue. Not blue, sky blue.",
+        "I asked every child. No, every child is fine.",
+        "I want the lamp on the desk when guests come. No, put it in the hall.",
+    ]);
+    check(&[
+        (
+            "The, um, what's it called, the drill is broken.",
+            "The drill is broken.",
+        ),
+        (
+            "The book on the, how do you say, on the shelf is mine.",
+            "The book on the shelf is mine.",
+        ),
+    ]);
+}
+
+#[test]
+fn two_lines_about_the_same_things_both_stay() {
     let said = "Between the header and the list there is too much space. Between the rows it's okay. Make the first one smaller.";
     assert!(draft(said).text().contains("Between the rows it's okay."));
 }

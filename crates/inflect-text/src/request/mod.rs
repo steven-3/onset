@@ -116,16 +116,14 @@ impl PromptDraft {
 
     /// The speaker's lines, each once, as `layout.rs` puts them on the page.
     fn laid_out(&self) -> String {
-        // A step is done as often as it was said.
-        let plain: Vec<usize> = (0..self.lines.len())
-            .filter(|&at| !self.lines[at].step && !self.lines[at].topic)
-            .collect();
-        let texts: Vec<&str> = plain
-            .iter()
-            .map(|&at| self.lines[at].text.as_str())
-            .collect();
-        let once = check::said_once(&texts);
-        let kept = |at: &usize| plain.binary_search(at).map_or(true, |at| once[at]);
+        // What is said twice in a row stands there once. A step is done as often as it was said,
+        // and with something in between ("Turn left. Go on. Turn left.") the second is another.
+        let kept = |at: &usize| {
+            let (line, next) = (&self.lines[*at], self.lines.get(at + 1));
+            line.step
+                || !next
+                    .is_some_and(|next| !next.step && check::is_said_again(&line.text, &next.text))
+        };
         let said = |lines: &[usize]| {
             let lines: Vec<usize> = lines.iter().copied().filter(kept).collect();
             (!lines.is_empty()).then(|| self.said_together(&lines))
@@ -465,7 +463,7 @@ impl PromptDraft {
         items.retain(|item| {
             !item.from.iter().all(|&at| self.lines[at].topic && at == 0) || item.from.is_empty()
         });
-        let (lead, items) = without_doubles(lead, items, true);
+        let (lead, items) = without_doubles(lead, items);
         let mut out = lead;
         if items.first().is_some_and(|item| item.step) && out.ends_with('.') {
             out.pop();
@@ -562,44 +560,30 @@ fn takes_back(text: &str) -> bool {
     }
 }
 
-/// The first line and the others without a line that only says again what another one says. Two
-/// lines about the same things may still say two things ("Between the header and the first card
-/// there is too much space", "Between the cards it's okay"), so of the speaker's own lines only one
-/// said again word for word goes. `summed_up`: a model wrote the first line from the others.
-fn without_doubles(mut lead: String, items: Vec<Out>, summed_up: bool) -> (String, Vec<Out>) {
-    let twice = |one: &Out, other: &str| {
-        check::parts(other)
-            .iter()
-            .any(|part| check::is_said_again(&one.text, part))
-    };
+/// The first line a model wrote and the others, without a line that says the same as the first one
+/// or as the line before it.
+fn without_doubles(mut lead: String, items: Vec<Out>) -> (String, Vec<Out>) {
     let mut out: Vec<Out> = Vec::with_capacity(items.len());
-    for (at, item) in items.iter().enumerate() {
-        if item.step {
-            out.push(item.clone());
+    for item in items {
+        let before = out.last().map_or(&lead, |before| &before.text);
+        let twice =
+            check::is_said_again(&item.text, before) || check::is_said_again(&item.text, &lead);
+        if !item.step && twice {
             continue;
         }
-        let later = items[at + 1..]
-            .iter()
-            .any(|other| !other.step && twice(item, &other.text));
-        if later || twice(item, &lead) || out.iter().any(|other| twice(item, &other.text)) {
+        // "I need a script that finds doubles" and "Write a script that finds doubles in
+        // downloads": the fuller one says what to do.
+        if !item.step
+            && out.is_empty()
+            && check::asks(&item.text)
+            && check::is_all_in(&lead.replace(" also ", " "), &item.text)
+            && item.text.split_whitespace().count() <= LONGEST_LEAD + 4
+            && (is_order(&item.text) || !is_order(&lead))
+        {
+            lead = item.text;
             continue;
         }
-        if summed_up && check::asks(&item.text) {
-            if check::is_all_in(&item.text, &lead) || check::only_points_back(&item.text, &lead) {
-                continue;
-            }
-            // "I need a script that finds doubles" and "Write a script that finds doubles in
-            // downloads": the fuller one says what to do.
-            if out.is_empty()
-                && check::is_all_in(&lead.replace(" also ", " "), &item.text)
-                && item.text.split_whitespace().count() <= LONGEST_LEAD + 4
-                && (is_order(&item.text) || !is_order(&lead))
-            {
-                lead.clone_from(&item.text);
-                continue;
-            }
-        }
-        out.push(item.clone());
+        out.push(item);
     }
     (lead, out)
 }

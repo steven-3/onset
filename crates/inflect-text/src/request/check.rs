@@ -1471,45 +1471,17 @@ pub(super) fn opens_with_a_pronoun(text: &str) -> bool {
     })
 }
 
-/// Every word of `one` stands in `other`, in the same order: the speaker said it twice.
+/// `one` and `other` say the same in the same words. What one of them adds, however little, may be
+/// the point: "Test it" and "Test it without the cable".
 pub(super) fn is_said_again(one: &str, other: &str) -> bool {
-    stands_in(&words_said(one), &words_said(other))
-}
-
-fn stands_in(one: &[String], other: &[String]) -> bool {
-    let mut rest = other.iter();
-    !one.is_empty() && one.iter().all(|word| rest.any(|next| next == word))
-}
-
-fn words_said(text: &str) -> Vec<String> {
-    lower_words(text)
-        .into_iter()
-        .filter(|word| !matches!(word.as_str(), "a" | "an" | "the" | "also" | "people" | "me"))
-        .map(|word| match word.as_str() {
-            "tell" | "tells" | "says" => "say".to_owned(),
-            _ => key(&word),
-        })
-        .collect()
-}
-
-/// The lines without one that another line says again word for word. The last one of them stays.
-pub(super) fn said_once(lines: &[&str]) -> Vec<bool> {
-    let words: Vec<Vec<String>> = lines.iter().map(|line| words_said(line)).collect();
-    let all_parts: Vec<Vec<Vec<String>>> = lines
-        .iter()
-        .map(|line| parts(line).into_iter().map(words_said).collect())
-        .collect();
-    let twice = |one: usize, other: usize| {
-        all_parts[other]
-            .iter()
-            .any(|part| stands_in(&words[one], part))
+    let words = |text: &str| -> Vec<String> {
+        lower_words(text)
+            .into_iter()
+            .filter(|word| !matches!(word.as_str(), "a" | "an" | "the" | "please"))
+            .collect()
     };
-    let mut kept = vec![true; lines.len()];
-    for at in 0..lines.len() {
-        kept[at] = !(at + 1..lines.len()).any(|other| twice(at, other))
-            && !(0..at).any(|other| kept[other] && twice(at, other));
-    }
-    kept
+    let said = words(one);
+    !said.is_empty() && said == words(other) && one.ends_with('?') == other.ends_with('?')
 }
 
 /// "Does that make sense?", "What do you think about that?": a question about everything before it.
@@ -1529,36 +1501,6 @@ pub(super) fn is_all_of_it(text: &str) -> bool {
                 "sense" | "sens" | "work" | "possibl" | "clear"
             )
         })
-}
-
-/// "It should stop then." under "Stop the timer when I close the lid."
-pub(super) fn only_points_back(item: &str, lead: &str) -> bool {
-    let words = lower_words(item);
-    let points = words
-        .first()
-        .is_some_and(|word| matches!(word.as_str(), "it" | "that" | "they" | "this"));
-    let (says_item, says_lead) = (says(item), says(lead));
-    points
-        && words.len() <= 8
-        && !says_item.is_empty()
-        && says_item.is_subset(&says_lead)
-        && negations(item).is_empty()
-        && !guesses(item)
-        && !item.ends_with('?')
-        // "They can delete it" allows something.
-        && !words.iter().any(|word| matches!(word.as_str(), "can" | "could" | "may" | "might"))
-        && !words.iter().any(|word| {
-            BOUNDS
-                .iter()
-                .any(|(bounds, _)| bounds.contains(&word.as_str()))
-        })
-}
-
-/// A line and what it says in each part: "Make it blue, and make it wide".
-pub(super) fn parts(text: &str) -> Vec<&str> {
-    std::iter::once(text)
-        .chain(text.split(", and ").flat_map(|part| part.split(". ")))
-        .collect()
 }
 
 /// Everything `one` says is in `other`, in whatever verb: "Make a script" and "Write a script".

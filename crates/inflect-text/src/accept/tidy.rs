@@ -121,8 +121,10 @@ pub(super) fn cut_each(sentences: &[Sentence<'_>]) -> Vec<Option<String>> {
                 return None;
             }
             let next = sentences.get(at + 1).map(|next| next.text);
+            // "What should the sign say? Hello."
+            let answers = at > 0 && sentences[at - 1].text.ends_with('?');
             cut_sentence(sentence.text, at == 0, next, about_words)
-                .filter(|cut| !cut.is_empty() || last > 0)
+                .filter(|cut| !cut.is_empty() || (last > 0 && !answers))
         })
         .collect()
 }
@@ -289,18 +291,21 @@ fn opener_len(
         ("oh", "yeah") => (after(2) == After::Comma || word(2) == "so").then_some((2, false)),
         ("okay" | "ok" | "alright", next) => {
             let goes = match after(1) {
-                After::Comma => true,
+                // "Okay, but only until six" answers.
+                After::Comma => next != "but",
                 After::Space => next == "so" || clause_at(1) || asks_politely(1),
                 After::End => false,
             };
             goes.then_some((1, false))
         }
-        // The first "yeah" of a dictation may answer a question. "So yeah" does not.
+        // A "yeah" may answer a question, also one that was only told. "So yeah" and "yeah, so"
+        // do not.
         ("yeah", next) => {
-            let goes = at > 0 || !first;
             let ends = after(1) == After::Comma || (after(1) == After::Space && next == "so");
-            (goes && ends && !matches!(next, "but" | "no" | "not" | "only" | "except"))
-                .then_some((1, false))
+            (ends
+                && (at > 0 || (next == "so" && !first))
+                && !matches!(next, "but" | "no" | "not" | "only" | "except"))
+            .then_some((1, false))
         }
         ("so", "yeah" | "basically") if after(1) == After::Space => (after(2) == After::Comma
             || (after(2) == After::Space && clause_at(2)))
@@ -320,7 +325,9 @@ fn opener_len(
                 After::End => false,
             };
             let aims = so_says_what_for(&words[at + 1..]);
-            ((first || at > 0) && goes && !aims).then_some((1, false))
+            // "So what?"
+            let alone = spans.len() == at + 2;
+            ((first || at > 0) && goes && !aims && !alone).then_some((1, false))
         }
         ("honestly" | "basically", _)
             if after(1) != After::End && !has_a_subject(&words[at + 1..]) =>
