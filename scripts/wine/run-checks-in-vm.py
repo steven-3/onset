@@ -2444,8 +2444,8 @@ def step_6c_onset_dictation(
         if cancel_cues != ["start", "stop"]:
             failures.append(f"{label}: cancelled dictation expected cues=['start', 'stop'], got {cancel_cues}")
 
-        # Parts of the Settings page: 6-8 its tabs. In General 13 is "Write for the app" and 18
-        # "Play sounds", in Privacy 11 is "Unload after".
+        # Parts of the Settings page: 6-8 its tabs. In General 14 is "Write for the app" and 19
+        # "Play sounds", in Privacy 11 is "Unload after". A row added above them moves them on.
         #
         # 2) Flip sounds off right away and run a dictation in raw mode.
         #    This change before all the others keeps the gap between keyboard events short:
@@ -2453,7 +2453,7 @@ def step_6c_onset_dictation(
         #    whenever the hook thread also received RIDEV_INPUTSINK WM_INPUT (reproducible in a
         #    standalone C program without Onset).
         window.open(5)
-        window.press(18)
+        window.press(19)
         if wait_setting("sounds == False", lambda s: s.get("sounds") is False) is None:
             failures.append(f"{label}: turning sounds off did not save sounds=false")
         window.close()
@@ -2487,7 +2487,7 @@ def step_6c_onset_dictation(
                 failures.append(f"{label}: sounds-off dictation logged cues={silent_cues} (expected none)")
 
         window.open(5)
-        window.press(18)
+        window.press(19)
         if wait_setting("sounds == True", lambda s: s.get("sounds") is True) is None:
             failures.append(f"{label}: turning sounds back on did not save sounds=true")
         window.close()
@@ -2533,7 +2533,7 @@ def step_6c_onset_dictation(
         window.open(5)
         for on in (False, True):
             word = "on" if on else "off"
-            window.press(13)
+            window.press(14)
             saved = wait_setting(
                 f"app_styles.enabled == {on}", lambda s: s.get("app_styles", {}).get("enabled") is on
             )
@@ -2547,9 +2547,10 @@ def step_6c_onset_dictation(
         picture("06c-window-settings.png", "the Settings page")
         window.close()
 
-        # 6) A choice from a menu of the window: "Unload after" holds 1, 5, 10 and 30 minutes and
-        #    "Keep loaded". Then back to what the file had.
-        unload_steps = [60, 300, 600, 1800, None]
+        # 6) A choice from a menu of the window: "Unload after" holds "Automatic", 1, 5, 10 and
+        #    30 minutes and "Keep loaded". Then back to what the file had.
+        automatic = 0xFFFF_FFFF  # WarmPolicy::AUTOMATIC
+        unload_steps = [automatic, 60, 300, 600, 1800, None]
         found_unload = found_settings["warm"]["unload_after_idle_secs"]
         window.open(5)
         window.press(7)
