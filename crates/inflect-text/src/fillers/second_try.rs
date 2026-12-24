@@ -5,6 +5,7 @@
 //! counts or limits something the second does not.
 
 use super::commas::is_auxiliary;
+use super::like::names_what_it_takes;
 use super::restarts::{in_one_go, is_known_word, opens_a_clause};
 use super::{
     IMPERATIVE_STARTERS, INTENSIFIERS, SUBJECTS, Token, is_function_stutter_word, is_ly_adverb,
@@ -24,7 +25,11 @@ pub(super) fn remove_first_tries(tokens: &mut [Token<'_>], arena: &str) -> bool 
     let mut i = 0;
     while i + 1 < tokens.len() {
         let line = Line { tokens, arena };
-        match line.first_try(i).filter(|&end| line.may_go(i, end)) {
+        let first_try = line
+            .first_try(i)
+            .filter(|&end| line.may_go(i, end))
+            .or_else(|| line.across_a_stop(i));
+        match first_try {
             Some(end) => {
                 let opens = is_sentence_start(tokens, i)
                     && (tokens[i].starts_uppercase() || tokens[i].transfer_cap);
@@ -70,6 +75,11 @@ impl<'t> Line<'t, '_> {
             .or_else(|| self.subject_without_a_verb(i))
             .or_else(|| self.order_after_a_subject(i))
             .or_else(|| self.verb_before_its_pronoun(i))
+            .or_else(|| self.is_twice(i))
+            .or_else(|| self.another_subject(i))
+            .or_else(|| self.given_up_opening(i))
+            .or_else(|| self.opens_twice(i))
+            .or_else(|| self.led_nowhere(i))
             .or_else(|| {
                 let first = self.word(i);
                 (is_function_stutter_word(first) || matches!(first, "so" | "that"))
@@ -563,6 +573,191 @@ impl<'t> Line<'t, '_> {
                     )
             });
         (who && same && !moved && !self.next(again + end - i).is_empty()).then_some(again)
+    }
+
+    /// "The trouble is, is the pump": one of them goes. "What it is, is a leak" needs both, and
+    /// "the question is, is it safe" asks.
+    fn is_twice(&self, i: usize) -> Option<usize> {
+        let verb = self.word(i);
+        if !matches!(verb, "is" | "was") || self.word(i + 1) != verb || !self.tokens[i].pauses() {
+            return None;
+        }
+        let before = i
+            .checked_sub(1)
+            .filter(|_| !is_sentence_start(self.tokens, i))?;
+        let subject = self.word(before);
+        let whole = subject_root(subject).is_some()
+            || matches!(
+                subject,
+                "this" | "that" | "there" | "what" | "who" | "where" | "how" | "one"
+            );
+        let next = self.next(i + 1);
+        let asks = matches!(
+            next,
+            "it" | "he" | "she" | "there" | "this" | "anyone" | "anybody"
+        ) || (i..self.tokens.len())
+            .find(|&k| self.tokens[k].ends_sentence())
+            .is_some_and(|k| self.tokens[k].terminal_punct() == Some('?'));
+        (!whole && !asks && !next.is_empty()).then_some(i + 1)
+    }
+
+    /// "You can we can take the bus": the same helper verb with another subject.
+    fn another_subject(&self, i: usize) -> Option<usize> {
+        let who = subject_root(self.word(i)).filter(|_| self.starts_a_clause(i))?;
+        let verb = self.next(i);
+        let other = subject_root(self.next(i + 1))?;
+        let plain =
+            !is_subject_contraction(self.word(i)) && !is_subject_contraction(self.next(i + 1));
+        (plain
+            && who != other
+            && is_auxiliary(verb)
+            && self.next(i + 2) == verb
+            && !self.next(i + 3).is_empty())
+        .then_some(i + 2)
+    }
+
+    /// "I was going to, well, what I wanted to ask is", "can you make the, so there's this chart,
+    /// can you make it smaller": the opening stops at a word that waits, another clause starts,
+    /// and nothing it said is lost.
+    fn given_up_opening(&self, i: usize) -> Option<usize> {
+        if !self.starts_a_clause(i) {
+            return None;
+        }
+        let end = (i + 1..(i + 7).min(self.tokens.len()))
+            .find(|&k| !self.tokens[k].trailing.is_empty())?;
+        let mut next = end + 1;
+        while matches!(self.word(next), "well" | "so" | "okay") && self.tokens[next].pauses() {
+            next += 1;
+        }
+        let then = self.word(next + 1);
+        let explains = self.word(next) == "what"
+            && matches!(then, "i" | "we")
+            && matches!(self.word(next + 2), "wanted" | "want" | "meant" | "mean");
+        let plans = self.word(end) == "to"
+            && subject_root(self.word(i)).is_some()
+            && (i..end).all(|k| self.is_light(k) || self.word(k) == "about");
+        if explains && plans {
+            return Some(next);
+        }
+        let later = (next..(next + 16).min(self.tokens.len()))
+            .take_while(|&k| k == next || !self.tokens[k - 1].ends_sentence());
+        let later: Vec<&str> = later.map(|k| self.word(k)).collect();
+        let comes_back = (i..end).all(|k| later.contains(&self.word(k)));
+        let elsewhere = matches!(
+            self.word(next),
+            "so" | "well" | "okay" | "there's" | "there"
+        ) || subject_root(self.word(next)).is_some();
+        (opens_a_name(self.word(end)) && end > i + 1 && comes_back && elsewhere).then_some(next)
+    }
+
+    /// "Are you? Are you still there", "I was going to. Well, what I wanted to say is": the
+    /// recognizer heard a sentence end where the speaker started again.
+    fn across_a_stop(&self, i: usize) -> Option<usize> {
+        if !is_sentence_start(self.tokens, i) && !self.starts_a_clause(i) {
+            return None;
+        }
+        let end = (i + 1..(i + 7).min(self.tokens.len()))
+            .find(|&k| !self.tokens[k].trailing.is_empty())?;
+        let next = end + 1;
+        let whole = self.tokens.get(i..(next + 4).min(self.tokens.len()))?;
+        let unbroken = whole.iter().all(|tok| !tok.protected)
+            && whole[1..].iter().all(|tok| !tok.has_newline_before());
+        if !self.tokens[end].ends_sentence() || !unbroken {
+            return None;
+        }
+        let asked = end == i + 1
+            && is_auxiliary(self.word(i))
+            && subject_root(self.word(end)).is_some()
+            && self.word(next) == self.word(i)
+            && self.next(next) == self.word(end)
+            && !self.next(next + 1).is_empty()
+            && !self.next(next + 2).is_empty();
+        if asked {
+            return Some(next);
+        }
+        let start = next + usize::from(self.word(next) == "well");
+        let explains = self.word(start) == "what"
+            && matches!(self.word(start + 1), "i" | "we")
+            && matches!(self.word(start + 2), "wanted" | "want" | "meant" | "mean");
+        let plans = matches!(self.word(end - 1), "going" | "about" | "trying")
+            && self.word(end) == "to"
+            && subject_root(self.word(i)).is_some();
+        (explains && plans).then_some(start)
+    }
+
+    /// "Need to buy, need to buy soil": a clause opens, and opens with the same words again and
+    /// goes on. "When you do it, do it well" opens another one.
+    fn opens_twice(&self, i: usize) -> Option<usize> {
+        let last = (i + 1..(i + 6).min(self.tokens.len()))
+            .find(|&k| !self.tokens[k].trailing.is_empty())?;
+        let len = last + 1 - i;
+        let again = last + 1;
+        let same = (0..len).all(|k| self.word(i + k) == self.word(again + k));
+        let on = self.next(again + len - 1);
+        if !same || on.is_empty() || self.tokens[last].protected {
+            return None;
+        }
+        let hesitated =
+            self.tokens[last].had_hesitation_after && subject_root(self.word(i)).is_some();
+        let unbroken = (i..last).all(|k| self.tokens[k].trailing.is_empty());
+        let relates = i > 0
+            && (is_condition(self.word(i - 1))
+                || matches!(
+                    self.word(i - 1),
+                    "what"
+                        | "that"
+                        | "which"
+                        | "who"
+                        | "all"
+                        | "everything"
+                        | "whatever"
+                        | "as"
+                        | "than"
+                ));
+        // "Get one, get one free" and "he said, he said it twice" are whole both times.
+        let named = points(on) || owns(on) || super::NUMBER_WORDS.contains(&on);
+        let waits = names_what_it_takes(self.word(last)) || (named && len > 1);
+        (self.tokens[last].trailing == ","
+            && unbroken
+            && !relates
+            && waits
+            && (self.starts_a_clause(i) || hesitated)
+            && !joins(on)
+            && !matches!(self.word(i), "how" | "what" | "why" | "who" | "where"))
+        .then_some(again)
+    }
+
+    /// "What if we just, okay, let's ask them", "maybe we could, I don't know, let's ask them":
+    /// an idea that stops before its verb, and one that does not.
+    fn led_nowhere(&self, i: usize) -> Option<usize> {
+        if !self.starts_a_clause(i) {
+            return None;
+        }
+        let end = (i + 1..(i + 6).min(self.tokens.len()))
+            .find(|&k| !self.tokens[k].trailing.is_empty())?;
+        let opens =
+            matches!(self.word(i), "what" | "maybe") || subject_root(self.word(i)).is_some();
+        let stops = self.tokens[end].pauses()
+            && (matches!(self.word(end), "just")
+                || (is_auxiliary(self.word(end)) && !is_negated(self.word(end))));
+        let empty =
+            (i..=end).all(|k| self.is_light(k) || matches!(self.word(k), "what" | "if" | "maybe"));
+        if !(opens && stops && empty) {
+            return None;
+        }
+        let mut next = end + 1;
+        if (0..3).all(|k| self.word(next + k) == ["i", "don't", "know"][k])
+            && self.tokens[next + 2].pauses()
+        {
+            next += 3;
+        }
+        while matches!(self.word(next), "well" | "okay" | "so" | "no") && self.tokens[next].pauses()
+        {
+            next += 1;
+        }
+        let new = self.word(next) == "let's"
+            || (self.word(next) == "what" && self.word(next + 1) == "if");
+        (new && next > i && !self.next(next).is_empty()).then_some(next)
     }
 
     /// "It just make sure the lid is closed": the verb does not go with the subject, and is an

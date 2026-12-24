@@ -63,6 +63,14 @@ fn comma_stays(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
     {
         return true;
     }
+    // "Too hot, I mean, too spicy": two that both count.
+    let again = matches!(next, "too" | "so" | "very" | "more" | "less" | "really")
+        && i > 0
+        && tokens[i - 1].lower_str(arena) == next
+        && tokens[i - 1].trailing.is_empty();
+    if again && (before || after) {
+        return true;
+    }
     if !before || needs_more(tokens, i, arena) {
         return false;
     }

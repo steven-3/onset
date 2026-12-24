@@ -26,9 +26,9 @@ pub use accept::{
 };
 pub use false_starts::{
     FalseStartCandidate, FalseStartKind, accept_clean_false_start_output,
-    detect_false_start_candidates, has_false_start_candidate, remove_safe_false_starts,
+    detect_false_start_candidates, has_false_start_candidate,
 };
-pub use fillers::remove_fillers;
+pub use fillers::{remove_fillers, without_what_was_taken_back};
 pub use format::apply_formatting;
 pub use known_names::names_to_know;
 pub use learn::{

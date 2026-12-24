@@ -346,7 +346,7 @@ fn should_keep_single_repeat(
         }
     }
 
-    // Grammatical double "is" ("What it is is a caching bug", "The thing is, is that...").
+    // Grammatical double "is" ("What it is is a caching bug"). `second_try.rs` knows which are not.
     if w == "is" && has_double_is_opener(tokens, start, arena) {
         return true;
     }

@@ -4,11 +4,11 @@
 //! says how much, it stays.
 
 use super::commas::is_auxiliary;
-use super::like::{is_ing_form, is_ly_adverb, is_plain_verb, is_quality, starts_a_noun_phrase};
+use super::like::{is_ing_form, is_plain_verb, is_quality, starts_a_noun_phrase};
 use super::marks::lower;
 use super::{
-    Depth, KIND_OF_TAXONOMIC_PREV, SUBJECTS, Token, is_function_stutter_word, is_mention_word,
-    is_sentence_start, mark_removed, next_active, opens_with_a_verb, prev_active,
+    Depth, KIND_OF_TAXONOMIC_PREV, SUBJECTS, Token, is_mention_word, is_sentence_start,
+    is_subject_contraction, mark_removed, next_active, opens_with_a_verb, prev_active,
 };
 use crate::accept::so_says_what_for;
 
@@ -44,7 +44,7 @@ pub(super) fn remove_asides(tokens: &mut [Token<'_>], arena: &str, depth: Depth)
                 }
             }
             "yeah" if only_joins(tokens, i, arena) => mark_removed(tokens, i, i + 1),
-            "kind" | "sort" if softens(tokens, i, arena, depth) => {
+            "kind" | "sort" if softens(tokens, i, arena) => {
                 mark_removed(tokens, i, i + 2);
             }
             "or" | "and" if depth == Depth::Deep && trails_off(tokens, i, arena) => {
@@ -311,9 +311,10 @@ fn only_joins(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
     joined && !matches!(next, "" | "yeah" | "right" | "no" | "but") && tokens[i].pauses()
 }
 
-/// "I kind of moved it": an action is done or not. Before an adjective ("kind of slow") it is a
-/// hedge a speaker may mean, and only a text that comes to the point loses it.
-fn softens(tokens: &[Token<'_>], i: usize, arena: &str, depth: Depth) -> bool {
+/// "She's kind of running the shop": what someone is doing is under way or not. Before a quality
+/// ("kind of slow") and a finished action ("it kind of worked") it says how much, and a reader
+/// would miss it.
+fn softens(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
     let Some(of) = tokens.get(i + 1) else {
         return false;
     };
@@ -339,28 +340,49 @@ fn softens(tokens: &[Token<'_>], i: usize, arena: &str, depth: Depth) -> bool {
     if !who || tokens[p].pauses() {
         return false;
     }
-    // "I kind of liked it", "it kind of feels wrong": how much.
-    let judges = [
-        "lik", "lov", "hat", "agree", "enjoy", "feel", "want", "seem", "look", "miss",
-    ]
-    .iter()
-    .any(|stem| next.starts_with(stem));
-    let past = next.len() > 4 && next.ends_with("ed") && !is_auxiliary(prev);
-    let acts = !judges && (past || (is_ing_form(next) && !is_quality(next)));
-    acts || (depth == Depth::Deep
-        && next.len() > 2
-        && (is_quality(next)
-            || (is_auxiliary(prev) || prev.ends_with("'s") || prev == "tastes")
-                && !starts_a_noun_phrase_opener(next)
-                && !is_function_stutter_word(next)
-            || is_ly_adverb(next)))
+    // "Kind of interesting to watch", "kind of hoping you would".
+    let judges = matches!(
+        next,
+        "interesting"
+            | "boring"
+            | "annoying"
+            | "confusing"
+            | "amazing"
+            | "exciting"
+            | "surprising"
+            | "disappointing"
+            | "embarrassing"
+            | "frustrating"
+            | "tempting"
+            | "relaxing"
+            | "misleading"
+            | "charming"
+            | "daunting"
+            | "depressing"
+            | "distracting"
+            | "exhausting"
+            | "overwhelming"
+            | "satisfying"
+            | "shocking"
+            | "terrifying"
+            | "underwhelming"
+            | "liking"
+            | "loving"
+            | "hating"
+            | "hoping"
+            | "feeling"
+            | "wanting"
+            | "looking"
+            | "missing"
+            | "enjoying"
+            | "struggling"
+    );
+    is_auxiliary_or_contracted(prev) && is_ing_form(next) && !is_quality(next) && !judges
 }
 
-fn starts_a_noun_phrase_opener(word: &str) -> bool {
-    matches!(
-        word,
-        "a" | "an" | "the" | "my" | "your" | "our" | "his" | "her" | "their" | "this" | "that"
-    )
+/// "Is", "was", "she's".
+fn is_auxiliary_or_contracted(word: &str) -> bool {
+    is_auxiliary(word) || is_subject_contraction(word) || word.ends_with("'s")
 }
 
 /// "Milk or whatever", "paper and whatever", at the end of a clause: it names nothing.

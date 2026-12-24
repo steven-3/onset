@@ -1,20 +1,14 @@
-//! False-start detection, safe rules-only removal, and strict acceptance checking for Clean mode.
+//! False starts the rules leave to a model, and the strict check of what it cuts.
 //!
-//! Two layers keep ordinary dictations fast and safe:
-//! 1. [`remove_safe_false_starts`] handles only explicit mid-sentence erasure cues ("scratch that",
-//!    "wait, never mind") bounded by pauses on both sides when what follows can stand as a full
-//!    clause. Fragment replacements ("Book a table for Friday, scratch that, for Saturday.") and
-//!    doubtful retraction cues ("no, actually", "I mean") stay untouched in rules.
-//! 2. For unresolved mid-phrase restarts ("deploy those temp those workers"), unanchored correction
-//!    cues ("Let's meet Tuesday, I mean Wednesday."), and ambiguous comma-joined stutters
-//!    ("The build, build failed on Linux."), [`detect_false_start_candidates`] flags only those
-//!    dictations, which then count as messy, so the engine asks a local model.
-//!    [`accept_clean_false_start_output`] accepts the model's response only when it deletes a
-//!    single contiguous abandoned fragment anchored to a detected candidate, rejects comma splices,
-//!    fragment-only whole-sentence cuts, and epistemic verb splices, and reconstructs the output
-//!    directly from the rules text's own tokens so nothing outside that fragment can change.
-
-use std::borrow::Cow;
+//! `fillers/taken_back.rs` applies every correction whose shape says what it replaces. For the
+//! rest, mid-phrase restarts ("deploy those temp those workers"), corrections nothing fits ("Open
+//! the staging, sorry, production dashboard.") and ambiguous comma-joined stutters ("The build,
+//! build failed on Linux."), [`detect_false_start_candidates`] flags the dictation, which then
+//! counts as messy, so the engine asks a local model. [`accept_clean_false_start_output`] accepts
+//! the model's response only when it deletes a single contiguous abandoned fragment anchored to a
+//! detected candidate, rejects comma splices, fragment-only whole-sentence cuts, and epistemic
+//! verb splices, and reconstructs the output directly from the rules text's own tokens so nothing
+//! outside that fragment can change.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FalseStartKind {
@@ -63,44 +57,6 @@ impl FsToken<'_> {
     fn has_newline_before(&self) -> bool {
         self.gap_before.contains('\n')
     }
-}
-
-/// Applies only deterministic false-start removals that are safe without a language model.
-/// Never turns non-empty text into empty text.
-pub fn remove_safe_false_starts(text: &str) -> Cow<'_, str> {
-    if text.trim().is_empty() || !may_contain_safe_cue(text) {
-        return Cow::Borrowed(text);
-    }
-    let tokens = tokenize(text);
-    if tokens.len() < 4 {
-        return Cow::Borrowed(text);
-    }
-
-    if let Some((cut_start, cut_end)) = find_safe_cue_cut(&tokens) {
-        let out = render_without_span(&tokens, cut_start, cut_end);
-        if !out.trim().is_empty() {
-            return Cow::Owned(out);
-        }
-    }
-
-    Cow::Borrowed(text)
-}
-
-fn may_contain_safe_cue(text: &str) -> bool {
-    let mut buf = [0u8; 16];
-    for chunk in text.split_whitespace() {
-        let word = chunk.trim_matches(|c: char| !c.is_ascii_alphabetic());
-        if word.is_empty() || word.len() > buf.len() || !word.is_ascii() {
-            continue;
-        }
-        let dst = &mut buf[..word.len()];
-        dst.copy_from_slice(word.as_bytes());
-        dst.make_ascii_lowercase();
-        if matches!(&*dst, b"scratch" | b"mind") {
-            return true;
-        }
-    }
-    false
 }
 
 /// Returns true when `rules_text` contains an unresolved false-start candidate worth checking
@@ -304,58 +260,6 @@ pub fn accept_clean_false_start_output(rules_text: &str, candidate: &str) -> Opt
         }
     }
 
-    None
-}
-
-fn find_safe_cue_cut(tokens: &[FsToken<'_>]) -> Option<(usize, usize)> {
-    let n = tokens.len();
-    let mut i = 1;
-    while i < n {
-        if tokens[i].protected || tokens[i - 1].ends_sentence() || tokens[i].has_newline_before() {
-            i += 1;
-            continue;
-        }
-
-        // Only unambiguous erasure cues ("scratch that", "wait, never mind", "wait never mind")
-        // bounded by pauses on both sides with words before and after in the same sentence are cut
-        // by rules alone, and only when what follows can stand as a full clause (or reopens a
-        // content anchor). Fragment replacements ("Book a table for Friday, scratch that, for
-        // Saturday.") stay untouched in rules and go to the guarded model pass.
-        if let Some(cue_len) = match_cue(tokens, i, ERASURE_CUES) {
-            let cue_end = i + cue_len;
-            if cue_end < n
-                && tokens[i - 1].ends_pause()
-                && tokens[cue_end - 1].ends_pause()
-                && !tokens[cue_end].has_newline_before()
-            {
-                let sent_start = sentence_start(tokens, i);
-                if sent_start < i {
-                    let target = &tokens[cue_end].lower;
-                    let anchor = if is_content_anchor(target) {
-                        find_anchor_before(tokens, sent_start, i, target, 1)
-                    } else {
-                        None
-                    };
-                    let cut_start = match anchor {
-                        Some(pos) => Some(pos),
-                        None if starts_standalone_clause(tokens, sent_start, cue_end) => {
-                            Some(sent_start)
-                        }
-                        None => None,
-                    };
-                    if let Some(cut_start) = cut_start
-                        && !tokens[cut_start..cue_end].iter().any(|t| t.protected)
-                    {
-                        return Some((cut_start, cue_end));
-                    }
-                }
-            }
-            i = cue_end;
-            continue;
-        }
-
-        i += 1;
-    }
     None
 }
 
@@ -857,27 +761,6 @@ fn sentence_start(tokens: &[FsToken<'_>], idx: usize) -> usize {
     0
 }
 
-fn find_anchor_before(
-    tokens: &[FsToken<'_>],
-    floor: usize,
-    cue_start: usize,
-    target_lower: &str,
-    min_distance: usize,
-) -> Option<usize> {
-    if target_lower.is_empty() {
-        return None;
-    }
-    for k in (floor..cue_start).rev() {
-        if cue_start - k < min_distance {
-            continue;
-        }
-        if tokens[k].lower == target_lower {
-            return Some(k);
-        }
-    }
-    None
-}
-
 fn render_without_span(tokens: &[FsToken<'_>], cut_start: usize, cut_end: usize) -> String {
     let started_sentence = cut_start == 0
         || tokens[cut_start - 1].ends_sentence()
@@ -1054,8 +937,6 @@ fn has_meta_or_markup(raw: &str, cand: &str) -> bool {
     }
     false
 }
-
-const ERASURE_CUES: &[&[&str]] = &[&["wait", "never", "mind"], &["scratch", "that"]];
 
 const CLAUSE_OPENING_PRONOUNS: &[&str] = &[
     "don't", "he", "he'd", "he'll", "he's", "i", "i'd", "i'll", "i'm", "i've", "it", "it'd",
@@ -1400,11 +1281,7 @@ mod tests {
             ),
             Some("Open the settings panel.".to_owned())
         );
-        // Never cuts narrative "I thought ... no, actually ..." in rules or via epistemic splice.
-        assert_eq!(
-            remove_safe_false_starts("I thought it was broken, no, actually it is fine."),
-            "I thought it was broken, no, actually it is fine."
-        );
+        // Never cuts narrative "I thought ... no, actually ..." via epistemic splice.
         assert_eq!(
             accept_clean_false_start_output(
                 "I thought it was broken, no actually, it is fine.",

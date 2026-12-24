@@ -185,12 +185,16 @@ fn only_the_prompt_style_cuts_openers() {
 }
 
 #[test]
-fn a_dictation_that_corrects_itself_keeps_the_rules_text() {
+fn a_correction_is_applied_and_the_rest_is_cut_as_usual() {
     let said = "Okay so use port 80, no wait, 81. Honestly, the log is empty.";
-    assert_eq!(
-        prompt(said),
-        "Use port 80, no wait, 81. Honestly, the log is empty."
-    );
+    assert_eq!(prompt(said), "Use port 81. The log is empty.");
+}
+
+/// What the rules could not place is left to the speaker, word for word.
+#[test]
+fn a_correction_nothing_fits_keeps_the_rules_text() {
+    let said = "Use the proxy, no wait, the cache is what fails. Honestly, the log is empty.";
+    assert_eq!(prompt(said), said);
 }
 
 #[test]
@@ -298,19 +302,22 @@ fn a_sentence_the_model_left_out_comes_from_the_rules() {
 }
 
 #[test]
-fn a_correction_and_the_sentence_before_it_stay_as_the_rules_wrote_them() {
+fn a_rewrite_of_a_corrected_dictation_is_used_when_it_keeps_the_right_version() {
+    let said = "Can you open the report? Set the limit to 90. No wait, 19. Could you run the export after that?";
+    let right = "Open the report. Set the limit to 19. Run the export after that.";
+    assert_eq!(with_model(said, right), (right.to_owned(), true, None));
+    // The one that was taken back does not come back.
+    let wrong = "Open the report. Set the limit to 90. Run the export after that.";
+    assert_eq!(with_model(said, wrong).0, right);
+    // One nobody corrected is still not used.
+    let open =
+        "Look at the proxy. No wait, the cache is what fails. Could you run the export after that?";
+    let (text, _, reason) = with_model(open, "Look at the cache. Run the export after that.");
     assert_eq!(
-        with_model(
-            "Can you open the report? Set the limit to 90. No wait, 19. Could you run the export after that?",
-            "Open the report. Set the limit to 19. Run the export after that."
-        ),
-        (
-            "Open the report. Set the limit to 90. No wait, 19. Run the export after that."
-                .to_owned(),
-            true,
-            Some(RejectReason::SelfCorrection)
-        )
+        text,
+        "Look at the proxy. No wait, the cache is what fails. Run the export after that."
     );
+    assert_eq!(reason, Some(RejectReason::SelfCorrection));
 }
 
 #[test]

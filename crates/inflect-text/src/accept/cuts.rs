@@ -240,14 +240,14 @@ fn cut_sentence(text: &str, words: &[String], gone: &[bool], mode: &ModeKind) ->
     if line.spans.len() != words.len() {
         return None;
     }
-    if matches!(mode, ModeKind::Clean) {
+    // What the rules were not sure about: the model leaves out one stretch up to the words that
+    // announce a correction.
+    if has_false_start_candidate(text) {
         let kept: Vec<&str> = (0..words.len())
             .filter(|&at| !gone[at])
             .map(|at| words[at].as_str())
             .collect();
-        if has_false_start_candidate(text)
-            && let Some(cut) = accept_clean_false_start_output(text, &kept.join(" "))
-        {
+        if let Some(cut) = accept_clean_false_start_output(text, &kept.join(" ")) {
             return Some(cut);
         }
     }
