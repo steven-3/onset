@@ -15,6 +15,7 @@ const TAG_STREAM_ABORT: u8 = 0x0A;
 const TAG_SHUTDOWN: u8 = 0x0B;
 const TAG_INTERRUPT: u8 = 0x0D;
 const TAG_OWN_VOICE: u8 = 0x0E;
+const TAG_KNOWN_VOICE: u8 = 0x0F;
 
 const TAG_LOADED: u8 = 0x81;
 const TAG_WARMED_UP: u8 = 0x82;
@@ -23,6 +24,7 @@ const TAG_TRANSCRIPT: u8 = 0x84;
 const TAG_STREAM_BEGUN: u8 = 0x85;
 const TAG_STREAM_ACK: u8 = 0x86;
 const TAG_STREAM_LIVE: u8 = 0x89;
+const TAG_LEARNED_VOICE: u8 = 0x8A;
 const TAG_ERROR: u8 = 0xFF;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,6 +137,10 @@ pub enum Request {
     OwnVoice {
         model_path: Option<String>,
     },
+    /// The newest `LearnedVoice`, for a helper that starts anew. Never answered.
+    KnownVoice {
+        sound: Vec<f32>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -154,6 +160,11 @@ pub enum Response {
     StreamLive {
         stream_id: u64,
         live: LiveText,
+    },
+    /// Sent by the helper on its own after a dictation that told how the user sounds. It is kept
+    /// in memory for the next helper. It answers no request.
+    LearnedVoice {
+        sound: Vec<f32>,
     },
     Error(WireError),
 }
@@ -233,6 +244,9 @@ pub fn write_request(
         Request::OwnVoice { model_path } => {
             let body = encode_json(model_path)?;
             write_frame_parts(writer, &[&[TAG_OWN_VOICE], &body], max_frame_bytes)
+        }
+        Request::KnownVoice { sound } => {
+            write_frame_with_f32_le(writer, &[TAG_KNOWN_VOICE], sound, max_frame_bytes)
         }
     }
 }
@@ -326,6 +340,9 @@ pub fn decode_request(frame: &[u8]) -> Result<Request> {
         TAG_OWN_VOICE => Ok(Request::OwnVoice {
             model_path: decode_json(rest, "OwnVoice")?,
         }),
+        TAG_KNOWN_VOICE => Ok(Request::KnownVoice {
+            sound: decode_f32_le(rest)?,
+        }),
         other => Err(InflectError::Stt(format!(
             "unknown request frame tag 0x{other:02x}"
         ))),
@@ -362,6 +379,9 @@ pub fn write_response(
                 live: live.clone(),
             })?;
             write_frame_parts(writer, &[&[TAG_STREAM_LIVE], &body], max_frame_bytes)
+        }
+        Response::LearnedVoice { sound } => {
+            write_frame_with_f32_le(writer, &[TAG_LEARNED_VOICE], sound, max_frame_bytes)
         }
         Response::Error(err) => {
             let body = encode_json(err)?;
@@ -409,6 +429,9 @@ pub fn decode_response(frame: &[u8]) -> Result<Response> {
                 live: payload.live,
             })
         }
+        TAG_LEARNED_VOICE => Ok(Response::LearnedVoice {
+            sound: decode_f32_le(rest)?,
+        }),
         TAG_ERROR => Ok(Response::Error(decode_json(rest, "Error")?)),
         other => Err(InflectError::Stt(format!(
             "unknown response frame tag 0x{other:02x}"

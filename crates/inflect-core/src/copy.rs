@@ -94,7 +94,7 @@ pub fn learned_word(term: &str) -> String {
 }
 pub const UNDO: &str = "Undo";
 /// Under "Write only my voice".
-pub const OWN_VOICE_ABOUT: &str = "Leaves out other people in the room and the TV. Somebody about as loud as you is still written down.";
+pub const OWN_VOICE_ABOUT: &str = "Leaves out the TV and people softer than you. After each start Onset learns your voice first, while nobody else talks, and never saves it.";
 
 /// The help line of "Write only my voice", and whether the setting can do anything with `model`,
 /// the name and the abilities of the speech model in use.

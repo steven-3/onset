@@ -25,7 +25,9 @@ const TAG_STREAM_ABORT: u8 = 0x0A;
 const TAG_SHUTDOWN: u8 = 0x0B;
 const TAG_INTERRUPT: u8 = 0x0D;
 const TAG_OWN_VOICE: u8 = 0x0E;
+const TAG_KNOWN_VOICE: u8 = 0x0F;
 const TAG_STREAM_LIVE: u8 = 0x89;
+const TAG_LEARNED_VOICE: u8 = 0x8A;
 
 /// In the "interruptible" and "deaf" modes, a pass on more than a second of audio runs until it
 /// is interrupted ("interruptible") or for a minute whatever it is sent ("deaf").
@@ -359,6 +361,15 @@ fn main() {
                     infer_ms: 2,
                 };
                 send_response(&mut writer, &Response::Transcript(transcript));
+                if mode == "own_voice" {
+                    // Two samples, 0.5 and -0.5, written by hand like the live text.
+                    let mut frame = vec![9, 0, 0, 0, TAG_LEARNED_VOICE];
+                    frame.extend_from_slice(&[0, 0, 0, 0x3F, 0, 0, 0, 0xBF]);
+                    let sent = writer.write_all(&frame).and_then(|()| writer.flush());
+                    if sent.is_err() {
+                        process::exit(0);
+                    }
+                }
             }
             TAG_INTERRUPT => {
                 // Never answered, like the real helper: it ends the pass in progress, if any.
@@ -369,6 +380,7 @@ fn main() {
             }
             // Never answered, like the real helper.
             TAG_OWN_VOICE => note(marker_file, &String::from_utf8_lossy(rest)),
+            TAG_KNOWN_VOICE => note(marker_file, &format!("voice {rest:?}")),
             TAG_STREAM_ABORT => {
                 active_stream = None;
                 send_response(&mut writer, &Response::Ack);

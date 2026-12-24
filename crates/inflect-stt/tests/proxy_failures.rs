@@ -429,6 +429,48 @@ fn the_helper_is_told_which_speaker_model_to_use() {
     assert!(!told().contains("null\nnull"), "{}", told());
 }
 
+/// How the user sounds outlives the helper, which goes whenever its memory is wanted, and is
+/// forgotten when the setting is turned off.
+#[test]
+fn the_next_helper_is_told_how_the_user_sounds() {
+    let dir = TempDir::new("known-voice");
+    let marker = dir.path.join("known-voice.marker");
+    let mut cfg = config_for(&fake_worker_bin(), "own_voice");
+    cfg.worker_args.push(marker.to_string_lossy().into_owned());
+    let mut engine = TranscribeCppEngine::with_worker_config(cfg);
+    let mut told_after = |change: &dyn Fn(&mut TranscribeCppEngine)| {
+        engine.load(Path::new("/speech.gguf")).unwrap();
+        let mut stream = engine.start_stream(&SttOptions::default()).unwrap();
+        stream.feed(&[0.1; 8]).unwrap();
+        stream.finish().unwrap();
+        change(&mut engine);
+        // The answer to a later request says that the helper read what came before it.
+        engine
+            .transcribe(&[0.1; 8], &SttOptions::default())
+            .unwrap();
+        engine.unload();
+        let _ = fs::remove_file(&marker);
+        engine.load(Path::new("/speech.gguf")).unwrap();
+        engine
+            .transcribe(&[0.1; 8], &SttOptions::default())
+            .unwrap();
+        fs::read_to_string(&marker).unwrap_or_default()
+    };
+    let on = |engine: &mut TranscribeCppEngine| engine.set_own_voice(Some(Path::new("/a.gguf")));
+    assert_eq!(
+        told_after(&on),
+        "\"/a.gguf\"\nvoice [0, 0, 0, 63, 0, 0, 0, 191]\n"
+    );
+    let off_and_on = |engine: &mut TranscribeCppEngine| {
+        engine
+            .transcribe(&[0.1; 8], &SttOptions::default())
+            .unwrap();
+        engine.set_own_voice(None);
+        on(engine);
+    };
+    assert_eq!(told_after(&off_and_on), "\"/a.gguf\"\n");
+}
+
 #[test]
 fn dropping_unfinished_stream_aborts_and_keeps_worker_reusable() {
     let worker = fake_worker_bin();

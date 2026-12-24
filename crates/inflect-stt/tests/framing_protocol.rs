@@ -188,6 +188,9 @@ fn all_requests_and_responses_round_trip() {
             model_path: Some("/models/voices.gguf".to_owned()),
         },
         Request::OwnVoice { model_path: None },
+        Request::KnownVoice {
+            sound: vec![0.5, -0.25],
+        },
     ];
 
     let mut wire = Vec::new();
@@ -247,6 +250,9 @@ fn all_requests_and_responses_round_trip() {
         }),
         Response::StreamBegun { stream_id: 42 },
         Response::StreamAck { stream_id: 42 },
+        Response::LearnedVoice {
+            sound: vec![0.5, -0.25],
+        },
         Response::StreamLive {
             stream_id: 42,
             live: LiveText {

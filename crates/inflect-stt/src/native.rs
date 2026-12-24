@@ -29,7 +29,7 @@ mod own_voice;
 mod stream;
 
 use language::PassLanguage;
-use own_voice::{OwnVoice, VoiceModel, Voices};
+use own_voice::{KnownVoice, LoadedVoiceModel, OwnVoice, VoiceModel};
 pub use stream::LiveListener;
 use stream::*;
 
@@ -188,7 +188,8 @@ pub struct NativeSttEngine {
     cancel_handle: CancelHandle,
     live_listener: Option<LiveListener>,
     /// Empty until the speaker model is loaded, and for good when it cannot be.
-    voices: Voices,
+    voice_model: LoadedVoiceModel,
+    known_voice: KnownVoice,
 }
 
 impl std::fmt::Debug for NativeSttEngine {
@@ -223,14 +224,15 @@ impl NativeSttEngine {
             loaded: None,
             cancel_handle: CancelHandle::default(),
             live_listener: None,
-            voices: Arc::default(),
+            voice_model: Arc::default(),
+            known_voice: KnownVoice::default(),
         }
     }
 
     /// Loads the speaker model beside whatever goes on. A dictation that ends before it is there
     /// writes down every voice.
-    fn load_voices(&mut self) {
-        self.voices = Voices::default();
+    fn load_voice_model(&mut self) {
+        self.voice_model = LoadedVoiceModel::default();
         let can = self
             .loaded
             .as_ref()
@@ -238,18 +240,29 @@ impl NativeSttEngine {
         let Some(path) = self.config.own_voice.clone().filter(|_| can) else {
             return;
         };
-        let (voices, config) = (Arc::clone(&self.voices), self.config.clone());
+        let (loaded, config) = (Arc::clone(&self.voice_model), self.config.clone());
         let _ = thread::Builder::new()
             .name("inflect-stt-voices".to_owned())
             .spawn(move || match VoiceModel::load(&path, &config) {
-                Ok(model) => drop(voices.set(model)),
+                Ok(model) => drop(loaded.set(model)),
                 Err(err) => eprintln!("inflect-stt: no speaker model: {err}"),
             });
     }
 
     /// Whether the speaker model is loaded.
     pub fn hears_own_voice(&self) -> bool {
-        self.voices.get().is_some()
+        self.voice_model.get().is_some()
+    }
+
+    /// How the user sounds, from an earlier [`Self::learned_voice`]. While that is unknown
+    /// everybody is written down.
+    pub fn set_known_voice(&mut self, sound: Vec<f32>) {
+        self.known_voice.set(sound);
+    }
+
+    /// How the user sounds, when the last dictation told more about it.
+    pub fn learned_voice(&self) -> Option<Vec<f32>> {
+        self.known_voice.news()
     }
 
     /// Called whenever the live text of a stream this engine opens changes.
@@ -469,7 +482,7 @@ impl SttEngine for NativeSttEngine {
             stream_return_rx: None,
             alive: Arc::new(AtomicBool::new(true)),
         });
-        self.load_voices();
+        self.load_voice_model();
 
         Ok(())
     }
@@ -483,13 +496,16 @@ impl SttEngine for NativeSttEngine {
             }
             drop(loaded);
         }
-        self.voices = Voices::default();
+        self.voice_model = LoadedVoiceModel::default();
     }
 
     fn set_own_voice(&mut self, model: Option<&Path>) {
         if self.config.own_voice.as_deref() != model {
             self.config.own_voice = model.map(Path::to_path_buf);
-            self.load_voices();
+            self.load_voice_model();
+            if model.is_none() {
+                self.known_voice.set(Vec::new());
+            }
         }
     }
 
@@ -605,7 +621,8 @@ impl SttEngine for NativeSttEngine {
 
         let own_voice = match &strategy {
             StreamStrategy::PauseChunked(_) if self.config.own_voice.is_some() => {
-                Some(OwnVoice::new(Arc::clone(&self.voices)))
+                let model = Arc::clone(&self.voice_model);
+                Some(OwnVoice::new(model, self.known_voice.clone()))
             }
             _ => None,
         };

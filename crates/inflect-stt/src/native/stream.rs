@@ -508,9 +508,16 @@ impl ClauseDecoder<'_> {
         let Some(mut own_voice) = self.own_voice.take() else {
             return self.decode(samples, start_ms, silence_fill, force_word_timings, None);
         };
+        let user = |own_voice: &OwnVoice| {
+            if self.opts.word_timings || force_word_timings {
+                own_voice.only_user(samples, start)
+            } else {
+                own_voice.users_words(samples, start)
+            }
+        };
         let part = start..start + samples.len();
         own_voice.look(part.end);
-        let known = own_voice.only_user(samples, start);
+        let known = user(&own_voice);
         let mut decoded = self.decode(&known, start_ms, silence_fill, force_word_timings, None);
         let decoded_at = Instant::now();
         let changed = own_voice.learn(&part, || {
@@ -518,7 +525,7 @@ impl ClauseDecoder<'_> {
                 || (self.runs.gate.lock().finishing && decoded_at.elapsed() >= LATE_LOOK)
         });
         if changed && matches!(decoded, Ok(Decoded::Clause(_) | Decoded::Silent)) {
-            let user = own_voice.only_user(samples, start);
+            let user = user(&own_voice);
             let again = self.decode(&user, start_ms, silence_fill, force_word_timings, None);
             // When the recognizer fails now, the words it heard before stay.
             if again.is_ok() {
@@ -1314,6 +1321,9 @@ pub(super) fn run_pause_chunked_loop(
                         None => Ok(()),
                     },
                 };
+                if let Some(own_voice) = clauses.own_voice.take() {
+                    own_voice.end();
+                }
                 let infer_ms = elapsed_ms(started_at);
                 let out = tail_res.map(|()| Transcript {
                     text: std::mem::take(&mut clauses.text),
