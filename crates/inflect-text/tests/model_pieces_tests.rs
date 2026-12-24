@@ -217,11 +217,17 @@ fn a_tidy_text_is_not_messy() {
 /// leaves out of such a piece, and however much, the text is the one a plain copy gives.
 #[test]
 fn a_piece_the_model_is_not_asked_about_is_the_same_whatever_it_would_have_said() {
+    // The column with what was said, and the set.
     let texts = [
-        include_str!("../../../fixtures/styles/prompt.tsv"),
-        include_str!("../../../fixtures/styles/rambling.tsv"),
-        include_str!("../../../fixtures/styles/review/prompt.tsv"),
-        include_str!("../../../fixtures/styles/professional.tsv"),
+        (1, include_str!("../../../fixtures/styles/prompt.tsv")),
+        (1, include_str!("../../../fixtures/styles/rambling.tsv")),
+        (
+            1,
+            include_str!("../../../fixtures/styles/review/prompt.tsv"),
+        ),
+        (1, include_str!("../../../fixtures/styles/professional.tsv")),
+        (2, include_str!("../../../fixtures/formatting/lists.tsv")),
+        (2, include_str!("../../../fixtures/formatting/digits.tsv")),
     ];
     let mut seed = 7u64;
     let mut chance = |of: u64| {
@@ -229,8 +235,12 @@ fn a_piece_the_model_is_not_asked_about_is_the_same_whatever_it_would_have_said(
         (seed >> 33) % of
     };
     let (mut asked, mut spared) = (0, 0);
-    for line in texts.iter().flat_map(|set| set.lines()) {
-        let Some(said) = line.split('\t').nth(1).filter(|_| !line.starts_with('#')) else {
+    let lines = texts
+        .iter()
+        .flat_map(|(column, set)| set.lines().map(move |line| (*column, line)));
+    for (column, line) in lines {
+        let said = line.split('\t').nth(column);
+        let Some(said) = said.filter(|_| !line.starts_with('#')) else {
             continue;
         };
         for mode in [Mode::prompt(), Mode::clean()] {
@@ -247,6 +257,17 @@ fn a_piece_the_model_is_not_asked_about_is_the_same_whatever_it_would_have_said(
                     ModelRewrite::Refused(_) => text.to_owned(),
                 };
                 let copied = sent(text);
+                if column == 2 {
+                    // A spoken list keeps its lines and its figures.
+                    let kept = |text: &str| {
+                        let digits = text
+                            .chars()
+                            .filter(char::is_ascii_digit)
+                            .collect::<String>();
+                        (text.lines().count(), digits)
+                    };
+                    assert_eq!(kept(&copied), kept(text), "{text}\n{copied}");
+                }
                 let words: Vec<&str> = text.split(' ').collect();
                 for _ in 0..12 {
                     let (from, run) = (chance(words.len() as u64), 1 + chance(6));

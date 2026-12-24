@@ -7948,6 +7948,25 @@ fn a_name_corrected_in_the_dictation_before_the_last_one_counts() {
     );
 }
 
+/// The name stands in an item of a spoken list. Corrected there it is learned, and the next list
+/// has it right.
+#[test]
+fn a_name_corrected_inside_a_list_item_is_right_in_the_next_list() {
+    let rig = Rig::new("learn-list", "One, call Katelyn. Two, send the notes.");
+    with_settings(&rig, |s| s.smart_formatting = true);
+    let field = &rig.front_app.field;
+    field.holds("1. Call Katelyn\n2. Send the notes|");
+    dictate_again(&rig, 1);
+    assert_eq!(pasted(&rig), ["1. Call Katelyn\n2. Send the notes"]);
+    field.wait_for_reads(1);
+    field.holds("1. Call Kaitlyn\n2. Send| the notes");
+    assert_eq!(wait_learned(&rig, 1).term, "Kaitlyn");
+    field.leave();
+    says(&rig, "One, open the door. Two, give Katelyn three keys.");
+    dictate_again(&rig, 2);
+    assert_eq!(pasted(&rig)[1], "1. Open the door\n2. Give Kaitlyn 3 keys");
+}
+
 /// Somebody looks the name up in another app, and comes back to write it.
 #[test]
 fn a_name_corrected_after_coming_back_to_the_field_counts() {
