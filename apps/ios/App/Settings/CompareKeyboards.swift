@@ -16,17 +16,26 @@ struct CompareKeyboards: View {
                 LabeledContent("Strength", value: model.settings.tapStrength, format: .number.precision(.fractionLength(2)))
                     .monospacedDigit()
                 Slider(value: Bindable(model.settings).tapStrength, in: KeyFeel.strengths, step: 0.02) { Text("Strength") }
+                LabeledContent("Click volume", value: model.settings.clickLevel, format: .number)
+                    .monospacedDigit()
+                Slider(
+                    value: Bindable(model.settings).clickLevel,
+                    in: Double(KeyFeel.clickLevels.lowerBound)...Double(KeyFeel.clickLevels.upperBound), step: 1
+                ) { Text("Click volume") }
                 TextField("Type here", text: $text)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .focused($isTyping)
-                if model.settings.tapStrength != KeyFeel.strength {
-                    Button("Back to the standard") { model.settings.tapStrength = KeyFeel.strength }
+                if model.settings.tapStrength != KeyFeel.strength || Int(model.settings.clickLevel) != KeyFeel.clickLevel {
+                    Button("Back to the standard") {
+                        model.settings.tapStrength = KeyFeel.strength
+                        model.settings.clickLevel = Double(KeyFeel.clickLevel)
+                    }
                 }
             } header: {
-                CardTitle("How strong the keys feel")
+                CardTitle("How the keys feel and sound")
             } footer: {
-                Footnote("Type here with both keyboards and move the slider until they feel the same. Onset keeps it.")
+                Footnote("Type here with both keyboards and move the sliders until they are the same. Onset keeps them.")
             }
             Section {
                 switch apple {
@@ -49,7 +58,7 @@ struct CompareKeyboards: View {
                         .monospacedDigit()
                 }
                 if let problem = recorder.problem { Text(problem) }
-                if !recorder.results.isEmpty { report(recorder.report + "\n\nStrength \(model.settings.tapStrength), \(Self.phone)") }
+                if !recorder.results.isEmpty { report(recorder.report + "\n\nStrength \(model.settings.tapStrength), click volume \(Int(model.settings.clickLevel)), \(Self.phone)") }
             } header: {
                 CardTitle("Measure")
             } footer: {

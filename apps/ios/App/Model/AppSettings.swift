@@ -69,6 +69,10 @@ final class AppSettings {
         get { read { preferences.tapStrength } }
         set { write { preferences.tapStrength = newValue } }
     }
+    var clickLevel: Double {
+        get { read { Double(preferences.clickLevel) } }
+        set { write { preferences.clickLevel = Int(newValue) } }
+    }
     var autoCapitalization: Bool {
         get { read { preferences.autoCapitalization } }
         set { write { preferences.autoCapitalization = newValue } }

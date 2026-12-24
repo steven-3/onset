@@ -21,7 +21,7 @@ final class KeyboardFeel {
     /// The keyboard is there: the first key should wait for nothing.
     func wake() {
         if keysTap { taps.wake() }
-        if playsClicks, hasFullAccess { clicks.prepare() }
+        if playsClicks, hasFullAccess { clicks.prepare(level: preferences.clickLevel) }
     }
 
     /// The keyboard went away.
@@ -29,7 +29,7 @@ final class KeyboardFeel {
 
     func play(_ press: KeyPress) {
         if keysTap { taps.play(KeyFeel.tap(press, strength: preferences.tapStrength)) }
-        if playsClicks, let click = press.click { clicks.play(click, hasFullAccess: hasFullAccess) }
+        if playsClicks, let click = press.click { clicks.play(click, level: preferences.clickLevel, hasFullAccess: hasFullAccess) }
     }
 
     func play(_ feel: BarFeel) {

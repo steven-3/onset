@@ -55,6 +55,11 @@ struct Preferences {
         get { (store.object(forKey: "tap_strength") as? NSNumber)?.floatValue ?? KeyFeel.strength }
         nonmutating set { store.set(newValue, forKey: "tap_strength") }
     }
+    /// How loud a key clicks, set the same way.
+    var clickLevel: Int {
+        get { (store.object(forKey: "click_level") as? NSNumber)?.intValue ?? KeyFeel.clickLevel }
+        nonmutating set { store.set(newValue, forKey: "click_level") }
+    }
     /// Shift turns itself on where a field wants a capital.
     var autoCapitalization: Bool {
         get { flag("auto_capitalization") }
