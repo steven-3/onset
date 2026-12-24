@@ -415,6 +415,9 @@ fn a_first_line_that_is_not_what_was_asked_gives_way_to_the_speakers_own() {
         let wrote = with_model(UPLOAD, lead, "");
         assert_eq!(wrote.text, UPLOAD_BY_RULES, "{lead}");
     }
+    let check = "The report page is slow. It loads every row at once. Check if the export still works. Don't touch the filter.";
+    let wrote = with_model(check, "Fix the report page and the export.", "");
+    assert_eq!(wrote.text, draft(check).text());
     let made = "I've actually made you a new logo. It is in the shared folder. Tell me what you think of it.";
     let wrote = with_model(made, "Make a new logo.", "");
     assert!(!wrote.text.contains("Make a new"), "{}", wrote.text);
@@ -448,6 +451,36 @@ fn a_line_that_says_something_else_gives_way_to_the_speakers_own() {
         assert_eq!(wrote.text, rules, "{wrong}");
         assert!(wrote.refused.is_some(), "{wrong}");
     }
+}
+
+#[test]
+fn a_suggestion_a_wish_and_every_word_stay_what_they_were() {
+    let said = "People type a number and get nothing, because we only search by name. What if we ask for the camera first, and then for the photos. Delete the old exports folder beside the build output when the nightly job has finished.";
+    let kept = [
+        "- People type a number and get nothing, because we only search by name.",
+        "- What if we ask for the camera first, and then for the photos.",
+        "- Delete the old exports folder beside the build output when the nightly job has finished.",
+    ];
+    let rules = draft(said).text();
+    for (at, wrong) in [
+        (
+            0,
+            "- People type a number and get nothing, because we only search by name. I want to change the search by name.",
+        ),
+        (1, "- Ask for the camera first, and then for the photos."),
+        (
+            2,
+            "- Delete the exports folder beside the build output when the nightly job has finished.",
+        ),
+    ] {
+        let mut lines = kept;
+        lines[at] = wrong;
+        let wrote = with_model(said, "", &lines.join("\n"));
+        assert_eq!(wrote.text, rules, "{wrong}");
+    }
+    let page = "Let's do the pricing page. It should have 3 plans. Show the yearly price too. Team is the one that stands out.";
+    let wrote = with_model(page, "Fix the pricing page.", "");
+    assert!(wrote.text.starts_with("Let's do the pricing page.\n"));
 }
 
 #[test]

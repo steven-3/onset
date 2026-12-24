@@ -390,6 +390,17 @@ impl<'a> Checked<'a> {
         if line.contains('?') && !said.contains('?') {
             return Some(RejectReason::AnsweredInput);
         }
+        // "The search finds nothing" does not say what the speaker wants.
+        let speaks_of_a_wish = |words: &[String]| {
+            words.windows(2).any(|two| {
+                two[0] == "i" && matches!(two[1].as_str(), "want" | "need" | "wish" | "prefer")
+            }) || words
+                .windows(2)
+                .any(|two| two[0] == "i'd" && two[1] == "like")
+        };
+        if speaks_of_a_wish(&wrote) && !speaks_of_a_wish(&spoke) {
+            return Some(RejectReason::AddedContent);
+        }
         // "You should be able to search" is no order to be able to.
         if wrote.starts_with(&["be".to_owned(), "able".to_owned()]) {
             return Some(RejectReason::ChangedActor);
@@ -467,6 +478,11 @@ impl<'a> Checked<'a> {
             (guesses(text) && !thinks)
                 || words.iter().any(|word| word == "tried")
                 || words.windows(2).any(|two| two == ["i", "already"])
+                // "Check if the export still works" does not say that it is broken.
+                || words.windows(2).any(|two| {
+                    matches!(two[0].as_str(), "check" | "see" | "test" | "look" | "out" | "me")
+                        && matches!(two[1].as_str(), "if" | "whether")
+                })
                 // "Did anybody ask for a chart?" does not ask for one.
                 // "Can we go back to the old ones?" does.
                 || (text.ends_with('?')
@@ -522,6 +538,12 @@ impl<'a> Checked<'a> {
             }) {
                 return Err(RejectReason::ChangedNegation);
             }
+        }
+        // "Let's do the pricing page" and "look at the avatar" do not ask for a repair.
+        if order_of(lead).is_some_and(|verb| key(&verb) == key("fix"))
+            && order_of(&self.source[0].text).is_some_and(|verb| key(&verb) != key("fix"))
+        {
+            return Err(RejectReason::ChangedCertainty);
         }
         // "The one called syncs after reconnect" is a name, not "the test that syncs".
         let named = spoke
@@ -704,12 +726,8 @@ fn loses(said: &Said, line: &str, near: &[&str], beside: usize) -> Option<Reject
         .filter(|word| !implied(word))
         .collect();
     let far: usize = said.says.difference(&line_says).count();
-    let most = match said.says.len() {
-        0..=6 => 0,
-        7..=10 => 1,
-        _ => 2,
-    };
-    if gone.len() > most || far > most + 2 {
+    // No word that says something goes. A few of them may stand in the line beside.
+    if !gone.is_empty() || far > 2 {
         return Some(RejectReason::DroppedContent);
     }
     // A clause that is gone as a whole: ", because the callers check for it".
@@ -778,7 +796,9 @@ fn loses(said: &Said, line: &str, near: &[&str], beside: usize) -> Option<Reject
     {
         return Some(RejectReason::ChangedCertainty);
     }
-    if said.last.ends_with('?') && !line.contains('?') {
+    // "What if we ask for the camera first" asks too.
+    let wonders = |text: &str| text.to_lowercase().contains("what if ");
+    if said.last.ends_with('?') && !line.contains('?') || wonders(&said.last) && !wonders(line) {
         return Some(RejectReason::AnsweredInput);
     }
     if moves_a_pronoun(&said.last, line, &said.says) {
