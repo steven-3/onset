@@ -102,7 +102,7 @@ Left to right, inside one glass capsule:
 Full while there is text to suggest from (`04-full-rest`):
 
 - Mode name and chevrons stay, then a 1 x 20 `separator`.
-- Three suggestions share the middle, 17 regular in `suggestion`, centred, separators between them. The word that space will put in is in `label` on a capsule, `suggestion_next`. The typed word in quotes comes first when autocorrect would change it. If a suggestion would get less than 68 pt (long mode names), show two.
+- Three suggestions share the middle, 17 regular in `suggestion`, centred, separators between them. The word that space will put in is in `label` on a capsule, `suggestion_next`. The typed word in quotes comes first when autocorrect would change it. With Auto-correction off the same words stand there and none has a capsule. If a suggestion would get less than 68 pt (long mode names), show two.
 - Dictate narrows to 56 x 34 with only the microphone.
 - Suggestions go when the field is empty or after 5 s without a key; the full Dictate button returns.
 
@@ -254,7 +254,7 @@ Toolbar: plus. The search field is always under the title. Rows: the word, "Hear
 ### 9.6 Settings
 Opened from History, as the app has no place for a fifth tab. No symbols in front of the rows. A switch has its help line under its label, in the same row.
 - **Dictation**
-  - **Keyboard** (On or Off): Onset keyboard (goes to setup), Size when it opens (Last used, Compact, Full). Then Words appear while you talk, Auto-capitalization, Key clicks, Haptics, Swipe to type.
+  - **Keyboard** (On or Off): Onset keyboard (goes to setup), Size when it opens (Last used, Compact, Full). Then Words appear while you talk, Auto-correction, Auto-capitalization, Key clicks, Haptics, Swipe to type.
   - **Microphone**: Stay ready after a dictation (Off, 5 minutes, 15 minutes, 1 hour; default 5 minutes). Help: "While it is ready, iOS shows the orange dot. Nothing is recorded until you tap Dictate." Another choice counts at once. The app listens through the iPhone's own microphone, also with a Bluetooth headset, so music keeps its quality.
   - **Speech**: language, its download, "Rewrite with Apple Intelligence" where available, for Professional and Prompt.
   - Smart formatting.

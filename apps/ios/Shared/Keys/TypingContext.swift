@@ -4,7 +4,10 @@ import Foundation
 struct FieldRules: Equatable {
     enum Capitals { case none, words, sentences, all }
     var capitals = Capitals.sentences
+    /// Words are looked at: suggested in the bar and corrected.
     var corrects = true
+    /// Off: a correction is only suggested, and what was typed stays.
+    var correctsByItself = true
     /// Curly quotes. Off for code, addresses and passwords.
     var curlsQuotes = true
     /// Two hyphens become a dash, three full stops an ellipsis.

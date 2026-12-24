@@ -73,6 +73,10 @@ final class AppSettings {
         get { read { Double(preferences.clickLevel) } }
         set { write { preferences.clickLevel = Int(newValue) } }
     }
+    var autoCorrection: Bool {
+        get { read { preferences.autoCorrection } }
+        set { write { preferences.autoCorrection = newValue } }
+    }
     var autoCapitalization: Bool {
         get { read { preferences.autoCapitalization } }
         set { write { preferences.autoCapitalization = newValue } }

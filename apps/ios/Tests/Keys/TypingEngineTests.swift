@@ -81,6 +81,21 @@ import Testing
         #expect(plain.before == "Well--...")
     }
 
+    @Test func withoutAutoCorrectionCorrectionsAreOnlySuggested() {
+        let asTyped = FieldRules(correctsByItself: false)
+        for ending in [" ", ".", ",", "?", "\n", ")"] {
+            let desk = Desk("I saw ", rules: asTyped)
+            desk.type("teh" + ending)
+            #expect(desk.before == "I saw teh" + ending)
+        }
+        let desk = Desk("I saw ", rules: asTyped)
+        desk.type("teh")
+        #expect(desk.engine.suggestions.prefix(2) == [Suggestion(text: "teh", isVerbatim: true), Suggestion(text: "the")])
+        #expect(!desk.engine.suggestions.contains { $0.isNext })
+        desk.choose("the")
+        #expect(desk.before == "I saw the ")
+    }
+
     @Test func theTypedWordStandsFirstAndInQuotes() {
         for word in ["house", "teh"] {
             let desk = Desk("I saw the ")

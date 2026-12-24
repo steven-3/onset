@@ -60,6 +60,11 @@ struct Preferences {
         get { (store.object(forKey: "click_level") as? NSNumber)?.intValue ?? KeyFeel.clickLevel }
         nonmutating set { store.set(newValue, forKey: "click_level") }
     }
+    /// Space and marks correct the word before them. Off: it stays as typed.
+    var autoCorrection: Bool {
+        get { flag("auto_correction") }
+        nonmutating set { store.set(newValue, forKey: "auto_correction") }
+    }
     /// Shift turns itself on where a field wants a capital.
     var autoCapitalization: Bool {
         get { flag("auto_capitalization") }

@@ -198,6 +198,11 @@ pub const IOS_SETTINGS: &[IosSetting] = &[
         help: "They show in the text field and are cleaned up when you stop. Off, they show in the bar.",
     },
     IosSetting {
+        id: "auto_correction",
+        label: "Auto-correction",
+        help: "Space and punctuation correct the word you typed. Off, it stays as typed and corrections are only suggested.",
+    },
+    IosSetting {
         id: "auto_capitalization",
         label: "Auto-capitalization",
         help: "Turns on Shift when the keyboard opens and at the start of each sentence.",
