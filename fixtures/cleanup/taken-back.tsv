@@ -824,3 +824,13 @@ y086	strict	keep	says	By supper I mean lunch, you know how he talks.	=
 y087	strict	keep	says	By Friday I mean Friday morning, not Friday night.	=
 y088	strict	keep	says	With the big boat I mean the ferry.	=
 y089	strict	keep	says	At the pier I mean the wooden one, not the new one.	=
+z001	strict	keep	one-word	New members are viewers by default, no, editors.	=
+z002	strict	keep	one-word	New members should be viewers by default, no, sorry, editors, or they have to ask first.	=
+z003	strict	keep	one-word	The button is blue on hover, no, larger.	=
+z004	strict	keep	one-word	Use tabs in general, no, spaces.	=
+z005	strict	keep	one-word	Make the guests members by hand, no, admins.	=
+z006	strict	keep	one-word	The bread is white at first, no, sour.	=
+z007	strict	keep	one-word	We meet in spring for sure, no, summer.	=
+z008	strict	keep	one-word	The guests are tourists in the beginning, no, students.	=
+z009	strict	fix	one-word	Send it by post, no, email.	Send it by email.
+z010	strict	fix	one-word	We go by train, no, car.	We go by car.
