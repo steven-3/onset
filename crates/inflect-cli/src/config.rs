@@ -1,6 +1,6 @@
 use inflect_core::{
-    HotkeyBinding, InflectError, Result, SettingKind, SettingValue, Settings, get_setting,
-    set_setting, setting_descriptor, setting_descriptors,
+    HotkeyBinding, InflectError, Result, SettingKind, SettingValue, Settings, WarmPolicy,
+    get_setting, set_setting, setting_descriptor, setting_descriptors,
 };
 
 pub fn config_list(settings: &Settings) -> String {
@@ -113,8 +113,14 @@ fn parse_for_kind(key: &str, kind: &SettingKind, raw: &str) -> Result<SettingVal
             }
             Ok(SettingValue::Choice(trimmed.to_ascii_lowercase()))
         }
-        SettingKind::Number { nullable, .. } => {
-            if *nullable {
+        SettingKind::Number {
+            nullable,
+            automatic_label,
+            ..
+        } => {
+            if automatic_label.is_some() && raw.trim().eq_ignore_ascii_case("automatic") {
+                Ok(SettingValue::Number(Some(WarmPolicy::AUTOMATIC)))
+            } else if *nullable {
                 Ok(SettingValue::Number(parse_opt_u32(key, raw)?))
             } else {
                 Ok(SettingValue::Number(Some(parse_u32(key, raw)?)))

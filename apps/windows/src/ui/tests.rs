@@ -147,6 +147,7 @@ pub(super) fn entry(at: u64, words: &str) -> HistoryEntry {
         blocked_by: None,
         style: None,
         rewrite: None,
+        made: None,
     }
 }
 

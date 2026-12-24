@@ -1,7 +1,10 @@
 //! What an edit in the text field after a dictation teaches. Every sentence and name is made up.
 
 use inflect_core::{FieldText, VocabEntry, VocabId, VocabSource};
-use inflect_text::{Look, Noticed, VocabMatcher, Watched, forget, teach};
+use inflect_text::{
+    CorrectionCandidate, Look, Noticed, VocabMatcher, Watched, forget, raise_capitals, said_again,
+    spelled_out, take_back, teach, teach_asked,
+};
 use std::time::{Duration, Instant};
 
 /// A field that holds `text`, with the cursor where `|` stands, or nowhere.
@@ -1031,4 +1034,277 @@ fn text_typed_against_a_glued_insertion_teaches_nothing() {
         );
         assert_eq!(there(look), [], "{text}");
     }
+}
+
+fn taught_from(first: &str, again: &str) -> Option<(String, String)> {
+    said_again(first, again).map(|c| (c.heard, c.replacement))
+}
+
+#[test]
+fn the_same_said_again_with_one_name_right_teaches_it() {
+    for (first, again, heard, meant) in [
+        (
+            "Move the files to versel before lunch.",
+            "Move the files to Vercel before lunch.",
+            "versel",
+            "Vercel",
+        ),
+        (
+            "So can you run it with clawed code for me?",
+            "Can you run it with Claude code for me",
+            "clawed",
+            "Claude",
+        ),
+        (
+            "We render the video with hicks field today.",
+            "We render the video with Higgsfield today.",
+            "hicks field",
+            "Higgsfield",
+        ),
+    ] {
+        assert_eq!(
+            taught_from(first, again),
+            Some((heard.to_owned(), meant.to_owned())),
+            "{again}"
+        );
+    }
+    for (first, again, why) in [
+        (
+            "Please ask Katelyn about the keys.",
+            "Please ask Kaitlyn about the keys.",
+            "either may be right",
+        ),
+        (
+            "Move the files to Vercel before lunch.",
+            "Move the files to versel before lunch.",
+            "worse",
+        ),
+        (
+            "Please ask Dana about the keys.",
+            "Please ask Priya about the keys.",
+            "another person",
+        ),
+        (
+            "Move the files to versel before lunch.",
+            "Move the boxes to Vercel after lunch.",
+            "another sentence",
+        ),
+        (
+            "Take it to the garden.",
+            "Take it to the garden.",
+            "the same",
+        ),
+        ("The clawed thing", "Claude", "too short"),
+        (
+            "Is it the rock?",
+            "Is it the Grok?",
+            "nothing around it but small words",
+        ),
+        (
+            "Please mark the date for lunch.",
+            "Please Marc the date for lunch.",
+            "a word that fits",
+        ),
+    ] {
+        // The last one is refused when it is put into the vocabulary.
+        let made =
+            said_again(first, again).filter(|made| teach(&mut Vec::new(), made, first).is_some());
+        assert!(
+            made.is_none() || why == "a word that fits",
+            "{why}: {made:?}"
+        );
+    }
+}
+
+#[test]
+fn a_name_spelled_out_loud_is_a_correction_and_an_ordinary_word_is_none() {
+    let pairs = |said: &str| -> Vec<(String, String)> {
+        spelled_out(said)
+            .into_iter()
+            .map(|c| (c.heard, c.replacement))
+            .collect()
+    };
+    assert_eq!(
+        pairs("Ask Caitlin, K-A-I-T-L-Y-N, about it."),
+        pair("Caitlin", "Kaitlyn")
+    );
+    assert!(pairs("Clear the cash, spelled C-A-C-H-E, first.").is_empty());
+    assert!(pairs("Give me the keys.").is_empty());
+}
+
+fn learned_entry(term: &str, heard: &[&str]) -> VocabEntry {
+    VocabEntry {
+        id: VocabId::new(term),
+        term: term.to_owned(),
+        heard_as: heard.iter().map(|&w| w.to_owned()).collect(),
+        source: VocabSource::Learned,
+        enabled: true,
+        hits: 0,
+        in_names: Vec::new(),
+    }
+}
+
+fn change(heard: &str, meant: &str) -> CorrectionCandidate {
+    CorrectionCandidate {
+        heard: heard.to_owned(),
+        replacement: meant.to_owned(),
+    }
+}
+
+#[test]
+fn an_entry_in_small_letters_never_lowers_a_capital() {
+    let mut entries = vec![learned_entry("claude", &["clawed"])];
+    let apply = |entries: &[VocabEntry], text: &str| VocabMatcher::compile(entries).apply(text);
+    for right in [
+        "I asked Claude about it.",
+        "Claude's plan is fine.",
+        "CLAUDE is a file.",
+    ] {
+        assert_eq!(apply(&entries, right), right);
+    }
+    assert!(!raise_capitals(
+        &mut entries,
+        "Claude starts this one. ASK CLAUDE"
+    ));
+    assert!(raise_capitals(&mut entries, "I asked Claude about it."));
+    assert_eq!(
+        apply(&entries, "Ask clawed about it."),
+        "Ask Claude about it."
+    );
+
+    // The same letters with other capitals change the entry that is there.
+    let mut entries = vec![learned_entry("claude", &["clawed"])];
+    let word = teach(
+        &mut entries,
+        &change("claude", "Claude"),
+        "Ask claude about it.",
+    )
+    .unwrap();
+    assert_eq!(
+        (entries.len(), entries[0].term.as_str(), word.created),
+        (1, "Claude", false)
+    );
+    // Somebody typed "npm" in, and means it.
+    let mut npm = learned_entry("npm", &[]);
+    npm.source = VocabSource::Manual;
+    assert_eq!(apply(&[npm], "Run NPM again."), "Run npm again.");
+}
+
+#[test]
+fn a_word_written_back_takes_the_entry_with_it() {
+    let said = "Please ask Katelyn about the keys.";
+    let mut entries = vec![learned_entry("Kaitlyn", &["Katelyn"])];
+    let back = change("Kaitlyn", "Katelyn");
+    assert_eq!(
+        take_back(&mut entries, &back, said).as_deref(),
+        Some("Kaitlyn")
+    );
+    assert!(entries.is_empty());
+
+    // It loses only that one when it knows more.
+    let mut entries = vec![learned_entry("Kaitlyn", &["Katelyn", "Caitlin"])];
+    take_back(&mut entries, &back, said).unwrap();
+    assert_eq!(entries[0].heard_as, ["Caitlin"]);
+
+    // Another person is not what was said, and what the user typed in stays.
+    let mut entries = vec![learned_entry("Kaitlyn", &["Katelyn"])];
+    assert!(take_back(&mut entries, &change("Kaitlyn", "Priya"), said).is_none());
+    entries[0].source = VocabSource::Manual;
+    assert!(take_back(&mut entries, &back, said).is_none());
+    assert_eq!(entries[0].heard_as, ["Katelyn"]);
+
+    // One that was only written because it sounds alike is left alone from now on.
+    let entries = vec![learned_entry("Kristofferson", &[])];
+    let text = "I met Christopherson there.";
+    assert_ne!(VocabMatcher::compile(&entries).apply(text), text);
+    let left = [("Christopherson".to_owned(), "Kristofferson".to_owned())];
+    assert_eq!(
+        VocabMatcher::compile(&entries).leaving(left).apply(text),
+        text
+    );
+}
+
+#[test]
+fn an_ordinary_word_is_the_name_again_where_it_was_one_and_nowhere_else() {
+    let mut entries = Vec::new();
+    let said = "Switch the model to rock four and try again.";
+    teach(&mut entries, &change("rock", "Grok"), said).expect("learned");
+    let apply = |entries: &[VocabEntry], text: &str| VocabMatcher::compile(entries).apply(text);
+    assert_eq!(
+        apply(&entries, "Is rock four faster?"),
+        "Is Grok four faster?"
+    );
+    for text in [
+        "The rock fell down.",
+        "I like rock and jazz.",
+        "We sat on a rock.",
+    ] {
+        assert_eq!(apply(&entries, text), text);
+    }
+    // Another place is learned in its turn.
+    let said = "Open rock in the browser.";
+    let word = teach(&mut entries, &change("rock", "Grok"), said).expect("another place");
+    assert!(!word.created && entries.len() == 1);
+    assert_eq!(
+        apply(&entries, "Please open rock again."),
+        "Please open Grok again."
+    );
+
+    // A word nobody says is the name nearly everywhere.
+    let mut entries = Vec::new();
+    let said = "Let's use clawed code to review this.";
+    teach(&mut entries, &change("clawed", "Claude"), said).expect("learned");
+    for (text, written) in [
+        ("The clawed planner is new.", "The Claude planner is new."),
+        (
+            "I asked clawed and it worked.",
+            "I asked Claude and it worked.",
+        ),
+        ("Open clawed's settings.", "Open Claude's settings."),
+        ("The cat clawed the sofa.", "The cat clawed the sofa."),
+        ("He clawed his way out.", "He clawed his way out."),
+        (
+            "They have clawed back the money.",
+            "They have clawed back the money.",
+        ),
+    ] {
+        assert_eq!(apply(&entries, text), written);
+    }
+}
+
+/// "Fix a word" in History is kept also when its text does not show how it will help.
+#[test]
+fn a_word_somebody_fixes_on_purpose_is_kept_and_spoils_nothing() {
+    let mut entries = Vec::new();
+    let said = "The mark is on the wall.";
+    let fix = change("mark", "Marc");
+    assert!(teach_asked(&mut entries, &fix, said).is_some());
+    let matcher = VocabMatcher::compile(&entries);
+    assert_eq!(
+        matcher.apply("Please mark the date."),
+        "Please mark the date."
+    );
+    assert_eq!(
+        matcher.apply("Can you ask mark about it?"),
+        "Can you ask Marc about it?"
+    );
+}
+
+/// Chromium reads a dictation of several paragraphs without the breaks between them.
+#[test]
+fn paragraphs_read_without_their_breaks_are_followed() {
+    let said = "Hello there my friend.\n\nPlease ask Katelyn about the keys.\n\nSee you.";
+    let glued = said.replace('\n', "");
+    let mut watched = watch(said, &format!("{glued}|"));
+    let now = Instant::now();
+    let look = watched.look(&field(&glued.replace("Katelyn", "Kaitlyn|")), now);
+    assert!(there(look).is_empty());
+    let look = watched.look(&field("|"), now + Duration::from_secs(1));
+    assert!(gone(look).is_empty(), "seen once, and not told");
+
+    // The last word of a paragraph.
+    let said = "Please ask Katelyn\nShe has the keys.";
+    let mut watched = watch(said, "Please ask KatelynShe has the keys.|");
+    let look = watched.look(&field("Please ask KaitlynShe has the keys.|"), now);
+    assert_eq!(there(look), pair("Katelyn", "Kaitlyn"));
 }

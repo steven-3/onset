@@ -85,6 +85,8 @@ const NEVER_SPELLED: &[&str] = &[
 /// The text with each clarified word respelled, and the respelled words in lower case, which
 /// the vocabulary must not turn into other words.
 pub(super) struct Respelled {
+    /// What was said for each, and how it is written now.
+    pub pairs: Vec<(String, String)>,
     pub text: String,
     pub words: Vec<String>,
 }
@@ -111,6 +113,7 @@ pub(super) fn respell(text: &str) -> Option<Respelled> {
     let words = split(text);
     let mut out = Out::with_capacity(text.len());
     let mut spelled = Vec::new();
+    let mut pairs = Vec::new();
     let mut written = 0;
     let mut j = 0;
     while j < words.len() {
@@ -137,6 +140,8 @@ pub(super) fn respell(text: &str) -> Option<Respelled> {
         }
         out.push(&respelled);
         out.push(&m.trail);
+        let said: Vec<&str> = words[m.start..m.said_end].iter().map(|w| w.core).collect();
+        pairs.push((said.join(" "), respelled));
         written = m.end;
         j = m.end;
     }
@@ -147,6 +152,7 @@ pub(super) fn respell(text: &str) -> Option<Respelled> {
         out.word(word);
     }
     Some(Respelled {
+        pairs,
         text: out.finish(),
         words: spelled,
     })
@@ -227,6 +233,7 @@ fn hyphenated_letters(core: &str) -> Option<Vec<u8>> {
 /// followed by `trail`.
 struct Clarified {
     start: usize,
+    said_end: usize,
     end: usize,
     letters: usize,
     trail: String,
@@ -327,6 +334,7 @@ fn clarified(words: &[Word<'_>], floor: usize, run: &Run) -> Option<Clarified> {
     };
     Some(Clarified {
         start,
+        said_end,
         end,
         letters,
         trail,

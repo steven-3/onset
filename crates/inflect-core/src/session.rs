@@ -108,6 +108,12 @@ pub enum SessionEvent {
         session: SessionId,
         text: String,
     },
+    /// The words go to another app than the one they were written for, and nothing was pasted
+    /// yet. They are written once more, for that app.
+    WriteAgain {
+        session: SessionId,
+        transcript: Transcript,
+    },
     Delivered {
         session: SessionId,
         at_ms: u64,
@@ -629,6 +635,41 @@ pub fn transition(state: &SessionState, event: SessionEvent) -> (SessionState, E
             }
             (next, Vec::new())
         }
+        (
+            SessionState::Delivering {
+                session,
+                started_at_ms,
+                first_sample_at_ms,
+                released_at_ms,
+                ..
+            }
+            | SessionState::Polishing {
+                session,
+                started_at_ms,
+                first_sample_at_ms,
+                released_at_ms,
+                ..
+            },
+            SessionEvent::WriteAgain {
+                session: ev_session,
+                transcript,
+            },
+        ) if ev_session == *session => (
+            SessionState::Polishing {
+                session: *session,
+                transcript: transcript.clone(),
+                started_at_ms: *started_at_ms,
+                first_sample_at_ms: *first_sample_at_ms,
+                released_at_ms: *released_at_ms,
+            },
+            vec![
+                Effect::Polish {
+                    session: *session,
+                    transcript,
+                },
+                Effect::Notify(SessionNotification::PhaseChanged(SessionPhase::Polishing)),
+            ],
+        ),
         _ => (state.clone(), Vec::new()),
     }
 }
@@ -972,6 +1013,39 @@ mod tests {
             transition(&delivering(session), other).0,
             delivering(session)
         );
+    }
+
+    /// The words went to another app than the one they were written for: the same words are
+    /// written once more, and the times of the dictation stay.
+    #[test]
+    fn words_for_another_app_are_written_again_before_they_go_out() {
+        let session = SessionId(7);
+        let transcript = Transcript {
+            text: "hello world".to_owned(),
+            segments: Vec::new(),
+            language: None,
+            audio_ms: 500,
+            infer_ms: 20,
+        };
+        let again = |session| SessionEvent::WriteAgain {
+            session,
+            transcript: transcript.clone(),
+        };
+        let (state, effects) = transition(&delivering(session), again(session));
+        assert!(
+            matches!(&state, SessionState::Polishing { transcript, .. } if transcript.text == "hello world")
+        );
+        assert!(
+            matches!(&effects[0], Effect::Polish { transcript, .. } if transcript.text == "hello world")
+        );
+        // While it is being written it can start over too.
+        assert_eq!(transition(&state, again(session)), (state.clone(), effects));
+        for other in [
+            transition(&delivering(session), again(SessionId(8))),
+            transition(&SessionState::Idle, again(session)),
+        ] {
+            assert!(other.1.is_empty());
+        }
     }
 
     #[test]

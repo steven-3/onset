@@ -52,6 +52,7 @@ fn entry(id: &str, created_at: u64, words: &str) -> HistoryEntry {
         blocked_by: None,
         style: None,
         rewrite: None,
+        made: None,
     }
 }
 

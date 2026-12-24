@@ -64,6 +64,7 @@ fn entry(at: u64, app: (&str, &str), mode: ModeId, words: &str) -> HistoryEntry 
         blocked_by: None,
         style: None,
         rewrite: None,
+        made: None,
     }
 }
 

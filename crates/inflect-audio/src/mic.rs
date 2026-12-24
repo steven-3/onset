@@ -4,7 +4,8 @@ use crate::ring::{SpscConsumer, SpscProducer, spsc_ring};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use inflect_core::copy;
 use inflect_core::{
-    AudioDevice, AudioLevel, AudioSource, InflectError, PermissionKind, Result, WarmPolicy,
+    AudioDevice, AudioLevel, AudioSource, InflectError, Microphone, MicrophoneKind, PermissionKind,
+    Result, WarmPolicy,
 };
 use std::fmt;
 use std::sync::Arc;
@@ -277,6 +278,7 @@ struct ActiveStream {
     pending_16k: Vec<f32>,
     device_key: Option<String>,
     device_sample_rate: u32,
+    kind: MicrophoneKind,
     _stream: Box<dyn StreamHandle>,
 }
 
@@ -316,6 +318,7 @@ impl ActiveStream {
             pending_16k: Vec::new(),
             device_key,
             device_sample_rate: sample_rate,
+            kind: MicrophoneKind::Other,
             _stream: Box::new(NoopStreamHandle),
         };
         Ok((stream, ingress, error_sink))
@@ -327,6 +330,13 @@ impl ActiveStream {
 
     fn fault(&self) -> StreamFault {
         StreamFault::from_code(self.shared.fault.load(Ordering::Acquire))
+    }
+
+    fn microphone(&self) -> Microphone {
+        Microphone {
+            kind: self.kind,
+            sample_rate: self.device_sample_rate,
+        }
     }
 
     fn matches_device(&self, device: Option<&str>) -> bool {
@@ -493,6 +503,10 @@ impl CaptureBackend for CpalBackend {
 
         stream.play().map_err(map_cpal_error)?;
         active.attach_handle(Box::new(stream));
+        // After the start, so that no sound waits for it.
+        if let Ok(id) = device.id() {
+            active.kind = crate::transport::kind_of(id.id());
+        }
         Ok(active)
     }
 }
@@ -667,6 +681,8 @@ enum MicState {
 pub struct MicAudioSource {
     warm_policy: WarmPolicy,
     state: MicState,
+    /// What the last recording was made with.
+    used: Option<Microphone>,
     backend: Box<dyn CaptureBackend>,
 }
 
@@ -702,6 +718,7 @@ impl MicAudioSource {
         Self {
             warm_policy,
             state: MicState::Idle,
+            used: None,
             backend: Box::new(CpalBackend),
         }
     }
@@ -805,34 +822,31 @@ impl Drop for MicAudioSource {
 
 impl AudioSource for MicAudioSource {
     fn start(&mut self, device: Option<&str>) -> Result<()> {
-        match std::mem::replace(&mut self.state, MicState::Idle) {
+        self.used = None;
+        let active = match std::mem::replace(&mut self.state, MicState::Idle) {
             MicState::PreRoll(mut active)
                 if active.matches_device(device) && active.fault() == StreamFault::None =>
             {
                 active.transition_preroll_to_recording();
-                self.state = MicState::Recording(active);
-                Ok(())
+                active
             }
             MicState::PreRoll(mut stale) | MicState::Recording(mut stale) => {
                 stale.stop_hardware();
-                let active = self.backend.open_stream(
-                    device,
-                    self.warm_policy.preroll_ms,
-                    MODE_RECORDING,
-                )?;
-                self.state = MicState::Recording(active);
-                Ok(())
+                self.backend
+                    .open_stream(device, self.warm_policy.preroll_ms, MODE_RECORDING)?
             }
             MicState::Idle => {
-                let active = self.backend.open_stream(
-                    device,
-                    self.warm_policy.preroll_ms,
-                    MODE_RECORDING,
-                )?;
-                self.state = MicState::Recording(active);
-                Ok(())
+                self.backend
+                    .open_stream(device, self.warm_policy.preroll_ms, MODE_RECORDING)?
             }
-        }
+        };
+        self.used = Some(active.microphone());
+        self.state = MicState::Recording(active);
+        Ok(())
+    }
+
+    fn microphone(&self) -> Option<Microphone> {
+        self.used
     }
 
     fn drain(&mut self, out: &mut Vec<f32>) -> Result<usize> {
@@ -1023,6 +1037,7 @@ mod tests {
                 preroll_ms,
             },
             state: MicState::Idle,
+            used: None,
             backend: Box::new(backend),
         }
     }
@@ -1059,6 +1074,7 @@ mod tests {
         let mut mic = MicAudioSource {
             warm_policy: WarmPolicy::default(),
             state: MicState::Idle,
+            used: None,
             backend: Box::new(backend.clone()),
         };
 

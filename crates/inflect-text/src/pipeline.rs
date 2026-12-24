@@ -68,7 +68,7 @@ fn polish_traced(
                 matched_ids: Vec::new(),
             });
         }
-        return Ok(matcher.apply_with_hits(text));
+        return Ok(matcher.apply_as_written(text));
     }
     if text.trim().is_empty() {
         return Ok(VocabMatchResult {
@@ -150,7 +150,11 @@ pub fn prepare_for_model(
         smart::repair(text, |word| matcher.reads(word))
     };
     let spelled = smart::respell(&repaired, formatting, &mut Vec::new());
-    let matched = matcher.apply_with_hits_keeping(&spelled.text, &spelled.spelled);
+    let matched = if matches!(mode.kind, ModeKind::Raw) {
+        matcher.apply_as_written(&spelled.text)
+    } else {
+        matcher.apply_with_hits_keeping(&spelled.text, &spelled.spelled)
+    };
     // A Professional rewrite ends each list item with a full stop, and given the items ended the
     // local model copies them in one pass. The Clean prompt asks for basic punctuation only, and
     // given ended items the 1.5B model dropped the numbers and wrote one paragraph.

@@ -419,16 +419,27 @@ impl Default for PasteBehavior {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WarmPolicy {
+    /// Seconds without a dictation after which the models leave memory. `None` keeps them.
+    /// [`WarmPolicy::AUTOMATIC`] lets the computer's memory decide.
     pub unload_after_idle_secs: Option<u32>,
     /// Audio kept from before the key press. Above zero the microphone stays open between
     /// dictations while the speech model is loaded, and the system shows it as in use.
     pub preroll_ms: u32,
 }
 
+impl WarmPolicy {
+    /// A number, and not a word, so that an older version still reads the settings file. It
+    /// then keeps the models loaded.
+    pub const AUTOMATIC: u32 = u32::MAX;
+    /// What automatic means where memory is short or its size is not known, and what every
+    /// version before it did.
+    pub const IDLE_SECS: u32 = 300;
+}
+
 impl Default for WarmPolicy {
     fn default() -> Self {
         Self {
-            unload_after_idle_secs: Some(300),
+            unload_after_idle_secs: Some(Self::AUTOMATIC),
             preroll_ms: 0,
         }
     }

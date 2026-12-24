@@ -5,14 +5,16 @@ mod failure;
 mod field;
 mod history;
 mod kept;
-mod learning;
+pub(crate) mod learning;
 mod management;
+mod memory;
 mod messages;
 mod pipeline;
 mod rewrite;
 mod style;
 
 pub(crate) use messages::{EngineMsg, ObserverEvent, Reply};
+pub(crate) use style::AppInFront;
 
 use crate::adapters::{EngineAdapters, LlmProviderFactory, ModelRepository};
 use crate::history_store::HistoryStore;
@@ -28,7 +30,7 @@ use inflect_core::{
     ModelId, NotPastedReason, PermissionKind, PermissionState, Permissions, ProviderConfig,
     ReadinessSnapshot, RecordingTrigger, Result, Rewrite, SecretStore, SessionEvent, SessionId,
     SessionNotification, SessionState, Settings, SttEngine, SttInterrupt, SttOptions, SttStream,
-    TextInjector, VocabEntry, transition,
+    StyleChoice, TextInjector, Transcript, VocabEntry, transition,
 };
 use inflect_models::DownloadCancel;
 use inflect_text::VocabMatcher;
@@ -37,7 +39,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 struct StopCaptureCmd {
     discard: bool,
@@ -76,7 +78,10 @@ pub(super) struct ActiveSessionMeta {
     /// The mode the user selected, which a rule's style gives way to when it is set aside.
     pub(super) selected: Mode,
     pub(super) style: StyleState,
-    /// What the look at key down read of the app, for the style and for the check at the paste.
+    /// Auto was picked at key down (`EngineActor::follows_the_app`).
+    pub(super) auto: bool,
+    /// The app the style was chosen for, for the check at the paste, or while it is not chosen yet
+    /// what is known of the app.
     /// Its title and its page go no further: neither is logged nor kept.
     pub(super) looked_at: Option<AppContext>,
     /// Beside a rule's style, the selected mode's text, made by rules at release, for a paste
@@ -88,6 +93,19 @@ pub(super) struct ActiveSessionMeta {
     pub(super) app: Option<AppContext>,
     /// Who kept typing private when the paste was refused, in words for the user.
     pub(super) blocked_by: Option<String>,
+    /// The newest look at the app the words go to that ended (`SecureField::begin`).
+    pub(super) look_read: u64,
+    /// What the app was last told about the style.
+    pub(super) told: Option<StyleChoice>,
+    /// Everything heard up to the last pause, for a rewrite in another style.
+    pub(super) heard: Option<String>,
+    /// What the recognizer heard, once it is done.
+    pub(super) transcript: Option<Transcript>,
+    /// When the words were first written, which the time limit runs from.
+    pub(super) writing_since: Option<Instant>,
+    /// The words were written a second time because the paste found another app. That happens
+    /// once.
+    pub(super) written_again: bool,
     pub(super) last_delivery: Option<LastDelivery>,
     pub(super) last_deliver_ms: Option<u32>,
     pub(super) cancel_flag: Arc<AtomicBool>,
@@ -182,7 +200,7 @@ pub(crate) fn spawn_runtime(
         HistoryStore::new(paths.history_path()).migrating_from(paths.legacy_history_path());
     let vocab_store = VocabStore::new(paths.vocab_path());
     let vocab_entries = vocab_store.list().unwrap_or_default();
-    let vocab_matcher = Arc::new(VocabMatcher::compile(&vocab_entries));
+    let vocab_matcher = Arc::new(management::matcher(&vocab_entries, &vocab_store));
     let log_handle = open_log_handle(paths.log_path(), log_mode)
         .map_err(|err| InflectError::Io(format!("spawn log thread: {err}")))?;
 
@@ -270,6 +288,8 @@ pub(crate) fn spawn_runtime(
         llm_threads: Vec::new(),
         delivery_warmed: false,
         idle_unload_at: None,
+        memory: memory::Memory::watch(adapters.memory.as_ref(), tx.clone()),
+        writer_loaded: false,
         hotkey_started: false,
         hotkey_generation: 0,
         hotkey_state: HotkeyState::NotStarted,
@@ -297,6 +317,7 @@ pub(crate) fn spawn_runtime(
         injector: Arc::from(adapters.injector),
         permissions: Arc::from(adapters.permissions),
         front_app: Arc::from(adapters.front_app),
+        front: None,
         secrets: Arc::from(adapters.secrets),
         llm_factory: adapters.llm_factory,
         models: adapters.models,
@@ -351,6 +372,9 @@ struct EngineActor {
     llm_threads: Vec<JoinHandle<()>>,
     delivery_warmed: bool,
     idle_unload_at: Option<Instant>,
+    memory: memory::Memory,
+    /// The language model's helper has loaded its model.
+    writer_loaded: bool,
     hotkey_started: bool,
     hotkey_generation: u64,
     hotkey_state: HotkeyState,
@@ -379,6 +403,8 @@ struct EngineActor {
     injector: Arc<dyn TextInjector>,
     permissions: Arc<dyn Permissions>,
     front_app: Arc<dyn FrontApp>,
+    /// The app the shell last saw come to the front, when it tells.
+    front: Option<style::AppInFront>,
     secrets: Arc<dyn SecretStore>,
     llm_factory: Arc<dyn LlmProviderFactory>,
     models: Arc<dyn ModelRepository>,
@@ -446,43 +472,8 @@ impl EngineActor {
             self.finish_rewriting();
         }
 
-        if let Some(unload_at) = self.idle_unload_at
-            && now >= unload_at
-        {
-            if self.session != SessionState::Idle
-                || self.model_load_in_flight.is_some()
-                || self.kept.is_busy()
-            {
-                self.idle_unload_at = None;
-            } else {
-                let stt_unloaded = if self.loaded_model.is_none() {
-                    true
-                } else if let Ok(mut stt) = self.stt.try_lock() {
-                    stt.unload();
-                    true
-                } else {
-                    false
-                };
-                if stt_unloaded {
-                    if let Some(id) = self.loaded_model.take() {
-                        self.log_model_unloaded(
-                            ModelLoadKind::Speech,
-                            Some(id.to_string()),
-                            "idle",
-                        );
-                    }
-                    self.kept.set_model(None);
-                    self.loaded_capabilities = None;
-                    if let Some(audio) = self.audio.as_mut() {
-                        audio.disarm();
-                    }
-                    self.unload_cached_llm("idle");
-                    self.idle_unload_at = None;
-                    self.emit_status_if_changed();
-                } else {
-                    self.idle_unload_at = Some(now + Duration::from_millis(50));
-                }
-            }
+        if self.idle_unload_at.is_some_and(|at| now >= at) {
+            self.idle_time_is_up();
         }
     }
 
@@ -551,6 +542,7 @@ impl EngineActor {
                 let res = self.start_hotkey();
                 self.emit_status_if_changed();
                 let _ = reply.send(res);
+                self.load_ahead();
             }
             EngineMsg::Stop { reply } => {
                 let res = self.stop_hotkey_and_cancel();
@@ -629,8 +621,7 @@ impl EngineActor {
             EngineMsg::ListVocab { reply } => {
                 let res = self.vocab_store.list();
                 if let Ok(entries) = &res {
-                    self.vocab_entries = entries.clone();
-                    self.vocab_matcher = Arc::new(VocabMatcher::compile(&self.vocab_entries));
+                    self.set_vocab_cache(entries.clone());
                 }
                 let _ = reply.send(res);
             }
@@ -651,6 +642,7 @@ impl EngineActor {
                 let _ = reply.send(self.learn_from_correction(&final_text, &edited_text));
             }
             EngineMsg::CorrectionNoticed(correction) => self.correction_noticed(correction),
+            EngineMsg::FieldLeft { watch } => self.field_left(watch),
             EngineMsg::UndoLearned { word, reply } => {
                 let _ = reply.send(self.undo_learned(&word));
             }
@@ -922,7 +914,8 @@ impl EngineActor {
                 let watched = pasted
                     .filter(|_| self.may_learn_from(session))
                     .zip(app.clone())
-                    .filter(|(_, app)| !app.is_secure_field);
+                    .filter(|(_, app)| !app.is_secure_field)
+                    .map(|(pasted, app)| (pasted, app, self.said_in_this_dictation()));
                 if let Some(meta) = self.active_meta.as_mut()
                     && meta.session == session
                 {
@@ -961,8 +954,8 @@ impl EngineActor {
                         });
                     }
                 }
-                if let Some((pasted, app)) = watched {
-                    self.watch_pasted(app, pasted);
+                if let Some((pasted, app, said)) = watched {
+                    self.watch_pasted(app, pasted, said);
                 }
             }
             EngineMsg::DownloadProgressUpdate { progress } => {
@@ -997,9 +990,16 @@ impl EngineActor {
             EngineMsg::WarmLocalLlm => self.warm_for_dictation(),
             EngineMsg::AppLooked {
                 session,
+                look,
                 app,
                 asking_again,
-            } => self.app_looked(session, app, asking_again),
+            } => self.app_looked(session, look, app, asking_again),
+            EngineMsg::OtherAppAtPaste { session, look, app } => {
+                self.other_app_at_paste(session, look, app);
+            }
+            EngineMsg::MemoryPressure(pressure) => self.memory_pressure_changed(pressure),
+            EngineMsg::WriterLoaded => self.writer_loaded = self.cached_local_llm.is_some(),
+            EngineMsg::AppInFront { app } => self.app_came_to_front(app),
             EngineMsg::AttachStream { session } => {
                 let recording = matches!(self.session, SessionState::Recording { session: s, .. } if s == session);
                 if recording && self.loaded_model.is_some() && self.model_load_in_flight.is_none() {
@@ -1161,7 +1161,8 @@ impl EngineActor {
 
     pub(super) fn begin_session_meta(&mut self, session: SessionId, model: ModelId) {
         self.idle_unload_at = None;
-        let style = if self.settings.picked() == ModePick::Auto {
+        let auto = self.settings.picked() == ModePick::Auto;
+        let style = if auto {
             StyleState::Looking { ahead: None }
         } else {
             StyleState::Decided(None)
@@ -1172,12 +1173,19 @@ impl EngineActor {
             mode: selected.clone(),
             selected,
             style,
+            auto,
             selected_text: None,
             rewrite: None,
             model,
             app: None,
             blocked_by: None,
             looked_at: None,
+            look_read: 0,
+            told: None,
+            heard: None,
+            transcript: None,
+            writing_since: None,
+            written_again: false,
             last_delivery: None,
             last_deliver_ms: None,
             cancel_flag: Arc::new(AtomicBool::new(false)),
@@ -1246,6 +1254,7 @@ impl EngineActor {
                 self.kept.dictation_started();
                 self.learning.finish();
                 if let Some(session) = self.session.session_id() {
+                    self.tell_expected_style(session);
                     self.look_at_app(session);
                 }
             }
@@ -1289,53 +1298,6 @@ impl EngineActor {
                     }
                 }
             },
-        }
-    }
-
-    pub(super) fn rearm_idle_unload(&mut self) {
-        if self.session != SessionState::Idle
-            || (self.loaded_model.is_none() && self.cached_local_llm.is_none())
-            || self.model_load_in_flight.is_some()
-            || self.kept.is_busy()
-        {
-            self.idle_unload_at = None;
-            return;
-        }
-        match self.settings.warm.unload_after_idle_secs {
-            Some(0) => {
-                let stt_unloaded = if self.loaded_model.is_none() {
-                    true
-                } else if let Ok(mut stt) = self.stt.try_lock() {
-                    stt.unload();
-                    true
-                } else {
-                    false
-                };
-                if stt_unloaded {
-                    if let Some(id) = self.loaded_model.take() {
-                        self.log_model_unloaded(
-                            ModelLoadKind::Speech,
-                            Some(id.to_string()),
-                            "idle",
-                        );
-                    }
-                    self.kept.set_model(None);
-                    self.loaded_capabilities = None;
-                    if let Some(audio) = self.audio.as_mut() {
-                        audio.disarm();
-                    }
-                    self.unload_cached_llm("idle");
-                    self.idle_unload_at = None;
-                } else {
-                    self.idle_unload_at = Some(Instant::now() + Duration::from_millis(50));
-                }
-            }
-            Some(secs) => {
-                self.idle_unload_at = Some(Instant::now() + Duration::from_secs(u64::from(secs)));
-            }
-            None => {
-                self.idle_unload_at = None;
-            }
         }
     }
 }

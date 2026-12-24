@@ -10,12 +10,13 @@ mod pieces;
 pub mod pipeline;
 pub mod prompts;
 mod smart;
+mod sounds;
 pub mod vocab;
 mod vocab_support;
 
 pub use accept::{
     AcceptanceDecision, ModelRewrite, RejectReason, accept_model_output, check_model_output,
-    cuts_from_model, is_messy, rewrite_from_model,
+    cuts_from_model, is_messy, model_may_cut, rewrite_from_model,
 };
 pub use false_starts::{
     FalseStartCandidate, FalseStartKind, accept_clean_false_start_output,
@@ -25,7 +26,8 @@ pub use fillers::remove_fillers;
 pub use format::apply_formatting;
 pub use learn::{
     CorrectionCandidate, Look, MergeOutcome, Noticed, Watched, extract_correction, forget,
-    merge_correction, teach,
+    is_guard_of, merge_correction, raise_capitals, said_again, spelled_out, take_back, teach,
+    teach_asked,
 };
 pub use pieces::{Piece, fit_between, pieces};
 pub use pipeline::{

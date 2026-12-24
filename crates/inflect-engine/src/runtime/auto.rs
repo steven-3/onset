@@ -1,5 +1,10 @@
 //! What the mode Auto does in the app in front, for the menu that shows it (`Settings::auto_choice`).
+//!
+//! The menu reads the app and does not take what the shell said last (`Engine::app_in_front`): an
+//! id says neither which page a browser shows nor that the cursor is in a password field, and
+//! Windows says nothing.
 
+use super::field::{ask_for_the_page, page_is_untold};
 use super::{EngineActor, Reply};
 use inflect_core::StyleChoice;
 use std::thread;
@@ -14,13 +19,13 @@ impl EngineActor {
         let _ = thread::Builder::new()
             .name("inflect-auto-here".to_owned())
             .spawn(move || {
-                let mut app = front_app.current().ok().flatten();
-                if let Some(app) = &mut app
-                    && !app.is_secure_field
-                    && app.page.as_ref().is_some_and(|page| page.hosts.is_none())
-                {
-                    app.page = front_app.web_page(app).or(app.page.take());
-                }
+                let app = front_app.current().ok().flatten().map(|app| {
+                    if page_is_untold(&app) {
+                        ask_for_the_page(front_app.as_ref(), app)
+                    } else {
+                        app
+                    }
+                });
                 let _ = reply.send(settings.auto_choice(app.as_ref()));
             });
     }

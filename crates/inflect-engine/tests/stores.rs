@@ -1,7 +1,8 @@
 use inflect_core::{
-    Activation, AppContext, HistoryEntry, HistoryId, HistoryPolicy, HistoryStatus, InflectError,
-    Mode, ModeId, ModeKind, ModelId, PolishBackend, ProviderConfig, ProviderId, ProviderKind,
-    SecretRef, Settings, Timings, UpdateChannel, UpdateSettings, VocabEntry, VocabId, VocabSource,
+    Activation, AppContext, AppStyles, HistoryEntry, HistoryId, HistoryPolicy, HistoryStatus,
+    InflectError, Mode, ModeId, ModeKind, ModelId, PolishBackend, ProviderConfig, ProviderId,
+    ProviderKind, SecretRef, Settings, Timings, UpdateChannel, UpdateSettings, VocabEntry, VocabId,
+    VocabSource, WarmPolicy,
 };
 use inflect_engine::{HistoryQuery, HistoryStore, SettingsStore, VocabStore};
 use serde_json::Value;
@@ -62,6 +63,7 @@ fn sample_entry(
         blocked_by: None,
         style: None,
         rewrite: None,
+        made: None,
     }
 }
 
@@ -128,7 +130,7 @@ fn settings_store_atomic_write_roundtrip_and_schema_version() {
     let raw = fs::read_to_string(&path).expect("read raw settings json");
     assert!(raw.contains('\n'), "settings json must be human-readable");
     let parsed: Value = serde_json::from_str(&raw).expect("valid json");
-    assert_eq!(parsed["schema_version"], 7);
+    assert_eq!(parsed["schema_version"], 8);
 
     // Ensure no leftover temp files remain in the parent directory.
     let entries: Vec<_> = fs::read_dir(path.parent().unwrap())
@@ -389,6 +391,105 @@ fn version_four_adds_prompt_once_without_replacing_a_selected_custom_mode_or_opt
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// 300 seconds was what every install started with, so nobody chose it. Any other time stays.
+#[test]
+fn the_old_start_value_for_idle_models_becomes_automatic() {
+    let dir = temp_dir("settings-warm");
+    let path = dir.join("settings.json");
+    let store = SettingsStore::new(&path);
+    for (file, want) in [
+        (
+            r#"{ "schema_version": 6, "warm": { "unload_after_idle_secs": 300, "preroll_ms": 0 } }"#,
+            Some(WarmPolicy::AUTOMATIC),
+        ),
+        (r#"{ "schema_version": 6 }"#, Some(WarmPolicy::AUTOMATIC)),
+        (
+            r#"{ "schema_version": 6, "warm": { "unload_after_idle_secs": 60, "preroll_ms": 0 } }"#,
+            Some(60),
+        ),
+        (
+            r#"{ "schema_version": 6, "warm": { "unload_after_idle_secs": null, "preroll_ms": 0 } }"#,
+            None,
+        ),
+        (
+            r#"{ "schema_version": 7, "warm": { "unload_after_idle_secs": 300, "preroll_ms": 0 } }"#,
+            Some(WarmPolicy::AUTOMATIC),
+        ),
+        (
+            r#"{ "schema_version": 7, "warm": { "unload_after_idle_secs": 600, "preroll_ms": 0 } }"#,
+            Some(600),
+        ),
+        (
+            r#"{ "schema_version": 8, "warm": { "unload_after_idle_secs": 300, "preroll_ms": 0 } }"#,
+            Some(300),
+        ),
+    ] {
+        fs::write(&path, file).unwrap();
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded.warm.unload_after_idle_secs, want, "{file}");
+        store.save(&loaded).unwrap();
+        assert_eq!(store.load().unwrap(), loaded, "{file}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Both steps in one file: version 7 may already be on a user's disk, and what they chose since
+/// must survive version 8.
+#[test]
+fn versions_seven_and_eight_each_change_one_value_and_lose_nothing() {
+    let dir = temp_dir("settings-seven-eight");
+    let path = dir.join("settings.json");
+    let store = SettingsStore::new(&path);
+
+    let fresh = store.load().unwrap();
+    assert_eq!(fresh, Settings::default());
+    assert!(fresh.smart_formatting);
+    assert_eq!(
+        fresh.warm.unload_after_idle_secs,
+        Some(WarmPolicy::AUTOMATIC)
+    );
+
+    let file = |version: u32| {
+        format!(
+            r#"{{ "schema_version": {version}, "mode": "casual", "mode_for_other_apps": "professional",
+                 "smart_formatting": false, "sounds": false, "app_styles": {{ "enabled": false }},
+                 "warm": {{ "unload_after_idle_secs": 300, "preroll_ms": 40 }} }}"#
+        )
+    };
+    for (version, smart_formatting, idle) in [
+        (6, true, WarmPolicy::AUTOMATIC),
+        (7, false, WarmPolicy::AUTOMATIC),
+        (8, false, 300),
+    ] {
+        fs::write(&path, file(version)).unwrap();
+        let loaded = store.load().unwrap();
+        let want = Settings {
+            mode: ModeId::casual(),
+            mode_for_other_apps: Some(ModeId::professional()),
+            smart_formatting,
+            sounds: false,
+            app_styles: AppStyles {
+                enabled: false,
+                ..AppStyles::default()
+            },
+            warm: WarmPolicy {
+                unload_after_idle_secs: Some(idle),
+                preroll_ms: 40,
+            },
+            ..Settings::default()
+        };
+        assert_eq!(loaded, want, "from version {version}");
+        store.save(&loaded).unwrap();
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .contains("\"schema_version\": 8")
+        );
+        assert_eq!(store.load().unwrap(), loaded, "after version {version}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn version_seven_turns_smart_formatting_on_once_and_keeps_it_off_after_that() {
     let dir = temp_dir("settings-smart-formatting");
@@ -447,7 +548,7 @@ fn version_five_loads_default_updates_and_version_six_preserves_chosen_updates()
     store.save(&chosen).unwrap();
     let raw = fs::read_to_string(&path).unwrap();
     let parsed: Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(parsed["schema_version"], 7);
+    assert_eq!(parsed["schema_version"], 8);
     assert_eq!(parsed["updates"]["channel"], "nightly");
     assert_eq!(parsed["updates"]["auto_check"], false);
     assert_eq!(store.load().unwrap(), chosen);

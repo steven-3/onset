@@ -18,6 +18,7 @@ fn sample_entry(app: Option<AppContext>) -> HistoryEntry {
         blocked_by: None,
         style: None,
         rewrite: None,
+        made: None,
     }
 }
 

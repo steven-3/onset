@@ -54,13 +54,10 @@ The hotel is in Leeds.|The hotel is in Leads.|Leeds>Leads
 
 # Would be right to learn, and is not: the rules would rather miss one than learn a wrong one.
 Rhea is on vacation.|Ria is on vacation.|-
-Start the engine x server.|Start the nginx server.|-
 Meet me at Warick station.|Meet me at Warwick station.|-
 Turn on wifi.|Turn on Wi-Fi.|-
 We met Isabel at the station.|We met Isabelle at the station.|-
-Push it to get lab tonight.|Push it to GitLab tonight.|-
 We moved to post man for testing.|We moved to Postman for testing.|-
-We use red is as a cache.|We use Redis as a cache.|-
 
 # Not a spelling.
 Her name is Izabel.|Her name is Isabelle.|-
@@ -187,3 +184,22 @@ Non so se il libro e qui, pero vengo.|Non so se il libro e qui, però vengo.|-
 Eu acho que ele esta em casa.|Eu acho que ele está em casa.|-
 Hij vind dat een goed idee.|Hij vindt dat een goed idee.|-
 Wer kommt heute.|Wehr kommt heute.|-
+
+# A name the recognizer does not know comes out as ordinary words that sound like it.
+Let's use clawed code to review this.|Let's use Claude code to review this.|clawed>Claude
+We asked quen to sum it up.|We asked Qwen to sum it up.|quen>Qwen
+Switch the model to rock four and try again.|Switch the model to Grok four and try again.|rock>Grok
+Open the clawed planner now.|Open the Claude planner now.|clawed>Claude
+Try the new cloud code release.|Try the new Claude code release.|cloud>Claude
+We render it with hicks field today.|We render it with Higgsfield today.|hicks field>Higgsfield
+The events are in post hawk already.|The events are in PostHog already.|post hawk>PostHog
+Send the invoice to Mara Chin.|Send the invoice to Mara Chen.|-
+I opened tea three code this morning.|I opened T3 Code this morning.|-
+Run the tests in Cloud Code first.|Run the tests in Claude Code first.|Cloud>Claude
+Our cat is on the roof.|Our dog is on the roof.|-
+Tell mom the soup is ready.|Tell Tom the soup is ready.|-
+I will ask my son about it.|I will ask my Sam about it.|-
+The team liked the plan.|The team liked the Plaza.|-
+Start the engine x server.|Start the nginx server.|engine x>nginx
+Push it to get lab tonight.|Push it to GitLab tonight.|get lab>GitLab
+We use red is as a cache.|We use Redis as a cache.|red is>Redis

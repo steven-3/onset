@@ -1,4 +1,4 @@
-use crate::audio::{AudioDevice, AudioLevel};
+use crate::audio::{AudioDevice, AudioLevel, Microphone};
 use crate::diagnostics::{HotkeyTapCheck, HotkeyTapHooks, HotkeyTapStats};
 use crate::error::{InflectError, PermissionKind, Result};
 use crate::history::{AppContext, HistoryEntry};
@@ -37,7 +37,40 @@ pub trait AudioSource: Send {
     fn requires_microphone_permission(&self) -> bool {
         true
     }
+    /// The microphone the last `start` opened.
+    fn microphone(&self) -> Option<Microphone> {
+        None
+    }
 }
+
+/// How much memory the computer has left for everybody.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryPressure {
+    Normal,
+    /// The system asks programs to give back what they can do without.
+    Short,
+    /// The system is about to end programs.
+    Critical,
+}
+
+/// The computer's memory, so that models stay loaded only where there is room for them.
+pub trait ComputerMemory: Send {
+    /// All of it, in bytes. `None` when it cannot be read; models then leave memory when idle.
+    fn total_bytes(&self) -> Option<u64> {
+        None
+    }
+    /// Calls `changed` from any thread whenever the pressure changes, until the value returned
+    /// is dropped.
+    fn watch(&self, _changed: Box<dyn Fn(MemoryPressure) + Send + Sync>) -> Option<Box<dyn Send>> {
+        None
+    }
+}
+
+/// A computer whose memory nobody knows.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct UnknownMemory;
+
+impl ComputerMemory for UnknownMemory {}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SttOptions {
@@ -373,6 +406,11 @@ pub trait PastedField {
     /// app. `None` when they left the app.
     fn read_after_leaving(&mut self, _range: Range<usize>) -> Option<FieldText> {
         None
+    }
+    /// After `FieldNews::Left`: whether the user has come back to the very same field, so that it
+    /// may be read again. Reads no text.
+    fn is_back(&mut self) -> bool {
+        false
     }
     /// Waits for news, at most `at_most`. A platform whose apps do not tell only waits.
     fn wait(&mut self, at_most: Duration) -> FieldNews {

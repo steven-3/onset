@@ -276,9 +276,29 @@ fn main() {
     }
 }
 
-const MAX_SPECULATIVE_DRAFT_TOKENS: usize = 64;
-const MIN_ADAPTIVE_DRAFT_TOKENS: usize = 8;
+// A GPU works on 8, 16, 32 or 64 tokens at a time, and one token more costs as much as the next
+// step: on an M4 a pass with the 1.5B model takes 17 ms for 2 to 8 tokens, 27 ms up to 16, 45 ms up
+// to 32 and 70 ms up to 64. With the token before it, a draft fills one of these steps.
+const MAX_SPECULATIVE_DRAFT_TOKENS: usize = 63;
+const MIN_ADAPTIVE_DRAFT_TOKENS: usize = 7;
 const RESYNC_SINGLE_TOKEN_DRAFT_CAP: usize = 12;
+/// The first draft fills the last pass over the prompt up to a multiple of this.
+const PROMPT_PASS_STEP: usize = 32;
+
+/// The next draft's length: twice as long after one that was right to its end, and short after one
+/// that was not. Where a model leaves words out it often does so again soon.
+fn next_draft_window(window: usize, all_right: bool) -> usize {
+    if all_right {
+        (window * 2 + 1).min(MAX_SPECULATIVE_DRAFT_TOKENS)
+    } else {
+        MIN_ADAPTIVE_DRAFT_TOKENS
+    }
+}
+
+/// How many draft tokens fit beside `prompt` tokens in the pass that ends the prompt.
+fn first_draft_window(prompt: usize) -> usize {
+    (prompt + MIN_ADAPTIVE_DRAFT_TOKENS).next_multiple_of(PROMPT_PASS_STEP) - prompt
+}
 
 #[allow(clippy::too_many_arguments)]
 fn run_completion(
@@ -383,11 +403,12 @@ fn run_completion(
             let space_in_batch = batch_size.saturating_sub(batch.n_tokens() as usize);
             let space_in_ctx = (context_size as usize).saturating_sub(total_prompt + 1);
             let space_in_gen = (max_tokens as usize).saturating_sub(1);
-            let draft_cap = MAX_SPECULATIVE_DRAFT_TOKENS
+            let draft_cap = first_draft_window(batch.n_tokens() as usize)
                 .min(space_in_batch)
                 .min(space_in_ctx)
                 .min(space_in_gen);
-            let (proposed, cursor) = propose_draft(&draft_source, &[], None, draft_cap, false);
+            let (proposed, cursor) =
+                propose_draft(&draft_source, &[], None, draft_cap, Place::Unknown);
             draft_cursor = cursor;
             active_draft.clear();
             active_draft.extend_from_slice(proposed);
@@ -408,7 +429,7 @@ fn run_completion(
     let mut n_cur = total_prompt as i32;
     let max_pos = context_size as i32;
     let mut generated = 0u32;
-    let mut draft_window = MAX_SPECULATIVE_DRAFT_TOKENS;
+    let mut draft_window = MIN_ADAPTIVE_DRAFT_TOKENS;
     let mut emitted_tokens: Vec<LlamaToken> = Vec::with_capacity(draft_source.len() + 16);
     let mut pending_utf8: Vec<u8> = Vec::with_capacity(32);
     let mut piece_buf: Vec<u8> = Vec::with_capacity(32);
@@ -430,7 +451,7 @@ fn run_completion(
         let n_draft = active_draft.len();
         let mut next_lead: Option<LlamaToken> = None;
         let mut next_cursor: Option<usize> = draft_cursor;
-        let mut covered = false;
+        let mut place = Place::Unknown;
         let mut accepted = 0usize;
 
         for k in 0..=n_draft {
@@ -475,7 +496,7 @@ fn run_completion(
                 if let Some(&expected) = next_cursor.and_then(|c| draft_source.get(c)) {
                     source_piece.clear();
                     vocab.token_to_piece_into(expected, &mut source_piece, false, None);
-                    covered = writes_with_more(&piece_buf, &source_piece);
+                    place = place_after(&piece_buf, &source_piece);
                 }
                 if generated >= max_tokens || n_cur + 1 >= max_pos {
                     next_lead = None;
@@ -491,11 +512,7 @@ fn run_completion(
         };
 
         if n_draft > 0 {
-            if accepted == n_draft {
-                draft_window = (draft_window * 2).min(MAX_SPECULATIVE_DRAFT_TOKENS);
-            } else {
-                draft_window = (draft_window / 2).max(MIN_ADAPTIVE_DRAFT_TOKENS);
-            }
+            draft_window = next_draft_window(draft_window, accepted == n_draft);
         }
 
         if is_cancelled(cancelled_up_to, request_id) {
@@ -519,7 +536,7 @@ fn run_completion(
             &emitted_tokens,
             next_cursor,
             draft_cap,
-            covered,
+            place,
         );
         draft_cursor = cursor;
         active_draft.clear();
@@ -647,15 +664,41 @@ fn extract_transcript_inner(user_prompt: &str) -> &str {
     user_prompt.trim()
 }
 
-/// The next draft: the transcript's tokens from where the model is in it. `covered` says the
-/// model's last token wrote the transcript's token at `cursor` with more before it (".\n" for a
-/// line break after an item the model ended), so the transcript goes on after that token.
+/// Where the model is in the transcript once its token was not the transcript's next one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// It wrote the next token with more before it (".\n" for a line break after an item it ended),
+    /// so the transcript goes on after that token.
+    After,
+    /// It wrote a mark the transcript does not have there. Unless its token is found elsewhere,
+    /// the transcript most likely goes on with the same token.
+    Before,
+    /// It wrote something in place of the next token, or left words out.
+    Unknown,
+}
+
+fn place_after(model: &[u8], transcript: &[u8]) -> Place {
+    let is_a_mark = |piece: &[u8]| {
+        !String::from_utf8_lossy(piece)
+            .chars()
+            .any(char::is_alphanumeric)
+    };
+    if writes_with_more(model, transcript) {
+        Place::After
+    } else if is_a_mark(model) && !is_a_mark(transcript) {
+        Place::Before
+    } else {
+        Place::Unknown
+    }
+}
+
+/// The next draft: the transcript's tokens from where the model is in it.
 fn propose_draft<'a>(
     source: &'a [LlamaToken],
     emitted: &[LlamaToken],
     cursor: Option<usize>,
     max_draft: usize,
-    covered: bool,
+    place: Place,
 ) -> (&'a [LlamaToken], Option<usize>) {
     if source.is_empty() || max_draft == 0 {
         return (&[], cursor);
@@ -667,7 +710,7 @@ fn propose_draft<'a>(
     let last = *emitted.last().expect("emitted non-empty");
     if let Some(c) = cursor
         && c < source.len()
-        && (covered || source[c] == last)
+        && (place == Place::After || source[c] == last)
     {
         let start = c + 1;
         let end = (start + max_draft).min(source.len());
@@ -705,7 +748,17 @@ fn propose_draft<'a>(
         }
     }
 
-    (&[], cursor)
+    // The token is nowhere near: it stands for the transcript's next one, or before it.
+    let Some(next) = cursor.filter(|&c| c < source.len()) else {
+        return (&[], cursor);
+    };
+    let start = if place == Place::Before {
+        next
+    } else {
+        next + 1
+    };
+    let end = (start + max_draft.min(MIN_ADAPTIVE_DRAFT_TOKENS)).min(source.len());
+    (&source[start..end], Some(start))
 }
 
 /// The model's token writes the transcript's token with more before it: ".\n" for "\n".
@@ -835,11 +888,40 @@ mod tests {
         // was rejected at its first token. The transcript goes on after the line break.
         let source = tokens(&[1, 9, 11, 12, 13, 10, 2, 9, 14, 15]);
         let emitted = tokens(&[1, 9, 11, 12, 13, 99]);
-        let (draft, cursor) = propose_draft(&source, &emitted, Some(5), 64, true);
+        let (draft, cursor) = propose_draft(&source, &emitted, Some(5), 64, Place::After);
         assert_eq!(draft, &source[6..]);
         assert_eq!(cursor, Some(6));
         assert!(writes_with_more(b".\n", b"\n"));
         assert!(!writes_with_more(b"\n", b"\n"));
         assert!(!writes_with_more(b"-", b" second"));
+    }
+
+    #[test]
+    fn a_token_that_is_not_in_the_transcript_stands_for_the_next_one_or_before_it() {
+        let source = tokens(&[1, 2, 3, 4, 5]);
+        // "colour" for "color".
+        let place = place_after(b" colour", b" color");
+        let (draft, cursor) = propose_draft(&source, &tokens(&[1, 99]), Some(1), 64, place);
+        assert_eq!((draft, cursor), (&source[2..], Some(2)));
+        // A comma the transcript does not have.
+        let place = place_after(b",", b" color");
+        let (draft, cursor) = propose_draft(&source, &tokens(&[1, 99]), Some(1), 64, place);
+        assert_eq!((draft, cursor), (&source[1..], Some(1)));
+        // Nothing is left of the transcript.
+        let (draft, _) = propose_draft(&source, &tokens(&[5, 99]), Some(5), 64, place);
+        assert!(draft.is_empty());
+    }
+
+    /// A pass costs a step more for one token over it.
+    #[test]
+    fn a_draft_and_the_token_before_it_fill_a_step_of_the_gpu() {
+        let mut window = next_draft_window(MAX_SPECULATIVE_DRAFT_TOKENS, false);
+        for step in [8, 16, 32, 64, 64] {
+            assert_eq!(window + 1, step);
+            window = next_draft_window(window, true);
+        }
+        for (prompt, pass) in [(23, 32), (25, 32), (26, 64), (57, 64), (60, 96)] {
+            assert_eq!(prompt + first_draft_window(prompt), pass, "{prompt}");
+        }
     }
 }

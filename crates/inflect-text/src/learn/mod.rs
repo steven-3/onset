@@ -4,19 +4,24 @@
 
 mod judge;
 mod ordinary;
+mod said_again;
 mod sound;
 mod teach;
 mod watch;
 
-pub(crate) use judge::is_calendar_word;
-pub(crate) use ordinary::{is_function_word, is_ordinary};
-pub use teach::{forget, teach};
+pub(crate) use judge::{is_calendar_word, said_apart};
+pub(crate) use ordinary::{is_everyday, is_function_word, is_known_name, is_ordinary};
+pub use said_again::{said_again, spelled_out};
+pub(crate) use sound::plain_letters;
+pub(crate) use teach::edge_of;
+pub use teach::{forget, is_guard_of, raise_capitals, take_back, teach, teach_asked};
 pub use watch::{Look, Noticed, Watched};
 
 use crate::phonetic::{
     ascii_letters_lower, damerau_levenshtein, is_common_english_word, normalize_spelling,
     phonetic_code,
 };
+use crate::sounds::{Sounds, apart};
 use inflect_core::{Result, VocabEntry, VocabId, VocabSource};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,7 +121,13 @@ pub fn extract_correction(inserted: &str, edited: &str) -> Result<Option<Correct
         return Ok(None);
     }
 
-    if !is_plausible_mishearing(heard_letters.as_bytes(), repl_letters.as_bytes()) {
+    if !is_plausible_mishearing(heard_letters.as_bytes(), repl_letters.as_bytes())
+        && apart(
+            &Sounds::of(&heard),
+            &Sounds::of(&said_apart(&replacement)),
+            400,
+        ) > 400
+    {
         return Ok(None);
     }
 

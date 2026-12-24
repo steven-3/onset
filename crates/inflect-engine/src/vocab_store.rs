@@ -15,7 +15,8 @@ struct VocabDocument {
     undone: Vec<UndoneWord>,
 }
 
-/// A word Onset learned by itself and the user took out again with Undo.
+/// A word Onset wrote a term for by itself, and the user took that back: with Undo, or by writing
+/// the word again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct UndoneWord {
     heard: String,
@@ -69,6 +70,12 @@ impl VocabStore {
             }),
         }
         self.write(entries, undone)
+    }
+
+    /// Every word the user has put back, with the term that had been written for it.
+    pub fn put_back(&self) -> Vec<(String, String)> {
+        let undone = self.all_undone().into_iter();
+        undone.map(|word| (word.heard, word.term)).collect()
     }
 
     fn all_undone(&self) -> Vec<UndoneWord> {

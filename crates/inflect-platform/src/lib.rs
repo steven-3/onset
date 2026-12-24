@@ -4,6 +4,7 @@ pub mod inject;
 pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
+pub mod memory;
 pub mod permissions;
 pub mod secrets;
 pub mod windows;
@@ -16,6 +17,7 @@ pub use hotkey::{
 #[cfg(target_os = "macos")]
 pub use inject::InsertionStrategy;
 pub use inject::PlatformTextInjector;
+pub use memory::PlatformMemory;
 pub use permissions::PlatformPermissions;
 pub use secrets::PlatformSecretStore;
 

@@ -32,6 +32,42 @@ pub struct AudioDevice {
     pub is_default: bool,
 }
 
+/// How a microphone is connected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MicrophoneKind {
+    BuiltIn,
+    Bluetooth,
+    Usb,
+    /// A program that acts as a microphone.
+    Virtual,
+    /// An iPhone or iPad used as one.
+    Continuity,
+    /// Any other, and any a later version names that this one does not know.
+    #[serde(other)]
+    Other,
+}
+
+impl MicrophoneKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::BuiltIn => "built_in",
+            Self::Bluetooth => "bluetooth",
+            Self::Usb => "usb",
+            Self::Virtual => "virtual",
+            Self::Continuity => "continuity",
+            Self::Other => "other",
+        }
+    }
+}
+
+/// The microphone of a recording, without its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Microphone {
+    pub kind: MicrophoneKind,
+    pub sample_rate: u32,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

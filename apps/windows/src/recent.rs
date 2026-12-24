@@ -267,6 +267,7 @@ mod tests {
             blocked_by: None,
             style: None,
             rewrite: None,
+            made: None,
         }
     }
 

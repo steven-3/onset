@@ -47,6 +47,7 @@ fn diagnostics_snapshot_and_log_observe_lifecycle_dedup_cancel_and_latency() {
             &paths,
             paths.models_dir().join("test.gguf"),
         )),
+        memory: Box::new(inflect_core::UnknownMemory),
     };
 
     let engine =
@@ -321,6 +322,7 @@ fn failure_reasons_redact_signed_download_urls_home_paths_and_provider_bodies() 
         secrets: Box::new(FakeSecrets),
         llm_factory: Arc::new(FakeLlmFactory),
         models: Arc::new(models),
+        memory: Box::new(inflect_core::UnknownMemory),
     };
 
     let engine =
@@ -487,6 +489,7 @@ fn disabled_log_mode_never_creates_log_file() {
             &paths,
             paths.models_dir().join("test.gguf"),
         )),
+        memory: Box::new(inflect_core::UnknownMemory),
     };
 
     let engine = Engine::with_adapters(paths.clone(), adapters).expect("create engine");
