@@ -863,3 +863,9 @@ q001	prompt	fix	pair	Offer Friday or Saturday, uh, no, wait, not Friday, Saturda
 q002	prompt	fix	pair	Paint it red or blue, no, not red, blue or green.	Paint it blue or green.
 q003	prompt	fix	range	The camp runs from the third to the ninth of May, no, sorry, the fourth to the ninth of May.	The camp runs from the fourth to the ninth of May.
 q004	prompt	keep	range	The ferry goes from the island to the harbor, no, the cable car goes to the harbor.	=
+z030	strict	keep	one-word	Turn left at the mill. No, wait at the mill and I'll pick you up.	=
+z031	strict	keep	one-word	Stir for a minute. No, wait two minutes.	=
+z032	strict	keep	one-word	Go in through the back. No, wait by the door.	=
+z033	strict	fix	one-word	Set the timer to five minutes. No, wait, ten minutes.	Set the timer to ten minutes.
+z034	strict	fix	one-word	Set the timer to five minutes, no wait ten minutes.	Set the timer to ten minutes.
+z035	strict	fix	one-word	We meet at the mill, no wait at the station.	We meet at the station.
