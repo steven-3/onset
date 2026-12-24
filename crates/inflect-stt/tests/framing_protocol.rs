@@ -154,6 +154,7 @@ fn all_requests_and_responses_round_trip() {
     let opts = SttOptions {
         language: Some("en".to_owned()),
         hints: vec!["NoteSector".to_owned(), "Inflect".to_owned()],
+        names: vec!["Kaitlyn".to_owned()],
         word_timings: true,
         without_slips: true,
         live_preview: true,
@@ -179,6 +180,10 @@ fn all_requests_and_responses_round_trip() {
         Request::StreamFeed {
             stream_id: 42,
             samples: samples.clone(),
+        },
+        Request::StreamNames {
+            stream_id: 42,
+            names: vec!["Kaitlyn".to_owned(), "Thessaly Street".to_owned()],
         },
         Request::StreamFinish { stream_id: 42 },
         Request::StreamAbort { stream_id: 42 },

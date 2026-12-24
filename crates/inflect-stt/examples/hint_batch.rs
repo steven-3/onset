@@ -24,12 +24,14 @@ fn main() {
             .samples::<i16>()
             .map(|s| f32::from(s.expect("sample")) / 32768.0)
             .collect();
+        let hints: Vec<String> = hints
+            .split('|')
+            .filter(|h| !h.is_empty())
+            .map(str::to_owned)
+            .collect();
         let opts = SttOptions {
-            hints: hints
-                .split('|')
-                .filter(|h| !h.is_empty())
-                .map(str::to_owned)
-                .collect(),
+            names: hints.clone(),
+            hints,
             word_timings: words,
             ..SttOptions::default()
         };

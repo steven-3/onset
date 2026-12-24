@@ -6,8 +6,9 @@
 //! file, event or History entry has them, and no service is told of them.
 
 use super::EngineActor;
+use super::field::SecureField;
 use inflect_core::SessionId;
-use inflect_text::{Nearby, VocabMatcher, go_on, names_to_know};
+use inflect_text::{Nearby, VocabMatcher, go_on, names_to_hear, names_to_know};
 use std::borrow::Cow;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, OnceLock};
@@ -37,6 +38,24 @@ impl Around {
             return Cow::Borrowed(text);
         }
         go_on(text, &self.before_cursor, &self.after_cursor)
+    }
+}
+
+/// The taught words, and the names of a window that may still be read.
+pub(super) struct NamesToCome {
+    taught: Vec<String>,
+    nearby: Arc<OnceLock<Around>>,
+    field: Arc<SecureField>,
+}
+
+impl NamesToCome {
+    /// What a recognizer listens for. `None` until the window was read and the field looked at,
+    /// and for good over a field that takes secret text.
+    pub(super) fn with_the_window(&self) -> Option<Vec<String>> {
+        self.nearby
+            .get()
+            .filter(|_| !self.field.seen_now())
+            .map(|around| names_to_hear(&self.taught, Some(&around.words)))
     }
 }
 
@@ -85,6 +104,17 @@ impl EngineActor {
             .filter(|m| m.session == session && !m.secure_field.found())
             .and_then(|m| m.nearby.get())
             .map(|around| &around.words)
+    }
+
+    /// What the recognizer listens for in `session`, for the thread that records it, which gets
+    /// the names of the window as soon as they are read.
+    pub(super) fn names_to_come(&self, session: SessionId) -> NamesToCome {
+        let meta = self.active_meta.as_ref().filter(|m| m.session == session);
+        NamesToCome {
+            taught: self.vocab_matcher.hints().to_vec(),
+            nearby: meta.map(|m| m.nearby.clone()).unwrap_or_default(),
+            field: meta.map(|m| m.secure_field.clone()).unwrap_or_default(),
+        }
     }
 
     /// The user's vocabulary, with the apps `session` may name and the words its window shows.

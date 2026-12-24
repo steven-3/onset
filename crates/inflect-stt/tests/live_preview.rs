@@ -18,6 +18,8 @@ const MODEL_FILE: &str = "cohere-transcribe-2.0-nano-Q8_0.gguf";
 const PARAKEET_FILE: &str = "parakeet-unified-en-0.6b-Q8_0.gguf";
 const CLIP: &str = "normal-pace.wav";
 const VOCAB_CLIP: &str = "vocab-notesector.wav";
+const NAMES_CLIP: &str = "names.wav";
+const HEARD_RIGHT_CLIP: &str = "names-heard-right.wav";
 
 fn model_path(file: &str) -> Option<PathBuf> {
     let dir = std::env::var_os("INFLECT_MODELS_DIR")
@@ -189,6 +191,7 @@ fn room(seconds: usize, rms: f32) -> Vec<f32> {
 const LIVE: SttOptions = SttOptions {
     language: None,
     hints: Vec::new(),
+    names: Vec::new(),
     word_timings: false,
     live_preview: true,
     without_slips: false,
@@ -553,4 +556,91 @@ fn parakeet_with_vocabulary_shows_no_previews_while_speech_continues() {
         without.shown
     );
     assert_eq!(with.text, without.text);
+}
+
+#[test]
+fn a_name_on_the_list_is_heard_and_one_nobody_said_changes_nothing() {
+    let (Some(model), Some(audio)) = (model_path(MODEL_FILE), clip(NAMES_CLIP)) else {
+        eprintln!("skipped: needs {MODEL_FILE} and fixtures/{NAMES_CLIP} (make fixtures)");
+        return;
+    };
+    let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    let mut engine = NativeSttEngine::new();
+    engine.load(&model).unwrap();
+    let listening_for = |names: &[&str]| SttOptions {
+        names: names.iter().map(|&name| name.to_owned()).collect(),
+        ..SttOptions::default()
+    };
+    let said = listening_for(&["Siobhan", "Xiomara", "Resend"]);
+    let plain = engine.transcribe(&audio, &listening_for(&[])).unwrap().text;
+    let named = engine.transcribe(&audio, &said).unwrap().text;
+    println!("{plain}\n{named}");
+    assert!(!said.names.iter().all(|name| plain.contains(name.as_str())));
+    assert!(said.names.iter().all(|name| named.contains(name.as_str())));
+    // "we send the invoices" is no "Resend", and every other word stays.
+    assert!(named.ends_with("we send the invoices by post."), "{named}");
+
+    let unsaid = listening_for(&["Caoimhe", "Bramblewick", "Turso", "Raghunathan"]);
+    assert_eq!(engine.transcribe(&audio, &unsaid).unwrap().text, plain);
+
+    // The names of a window arrive when the stream already runs.
+    let mut stream = engine.start_stream(&SttOptions::default()).unwrap();
+    for (n, piece) in audio.chunks(SAMPLE_RATE as usize / 10).enumerate() {
+        if n == 3 {
+            stream.listen_for(&said.names).unwrap();
+        }
+        stream.feed(piece).unwrap();
+    }
+    let streamed = stream.finish().unwrap().text;
+    assert_eq!(words(&streamed), words(&named));
+}
+
+#[test]
+fn a_listed_name_replaces_no_word_that_was_heard_right() {
+    let (Some(model), Some(audio)) = (model_path(MODEL_FILE), clip(HEARD_RIGHT_CLIP)) else {
+        eprintln!("skipped: needs {MODEL_FILE} and fixtures/{HEARD_RIGHT_CLIP} (make fixtures)");
+        return;
+    };
+    let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    let mut engine = NativeSttEngine::new();
+    engine.load(&model).unwrap();
+    // Somebody else, and a sentence that would say the opposite.
+    let names = ["Erin", "Marlin", "node.js"].map(str::to_owned).to_vec();
+    let opts = SttOptions {
+        names,
+        ..SttOptions::default()
+    };
+    let named = engine.transcribe(&audio, &opts).unwrap().text;
+    for said in ["Aaron", "Marlon", "want no JS on"] {
+        assert!(named.contains(said), "{named}");
+    }
+}
+
+/// A window can show such text, and the words said into it must not be lost over it.
+#[test]
+fn a_word_the_library_refuses_fails_no_dictation() {
+    let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    for (file, name) in [(MODEL_FILE, NAMES_CLIP), (PARAKEET_FILE, VOCAB_CLIP)] {
+        let (Some(model), Some(audio)) = (model_path(file), clip(name)) else {
+            eprintln!("skipped: needs {file} and fixtures/{name} (make fixtures)");
+            continue;
+        };
+        let mut engine = NativeSttEngine::new();
+        engine.load(&model).unwrap();
+        let odd = ["Lorcan\0", "\0", "<unk>", "<|en|>", "\nmeeting\n"].map(str::to_owned);
+        let opts = SttOptions {
+            hints: odd.to_vec(),
+            names: odd.to_vec(),
+            ..SttOptions::default()
+        };
+        let plain = engine.transcribe(&audio, &SttOptions::default()).unwrap();
+        assert_eq!(engine.transcribe(&audio, &opts).unwrap().text, plain.text);
+
+        let mut stream = engine.start_stream(&SttOptions::default()).unwrap();
+        stream.listen_for(&odd).unwrap();
+        for piece in audio.chunks(SAMPLE_RATE as usize / 10) {
+            stream.feed(piece).unwrap();
+        }
+        assert_eq!(words(&stream.finish().unwrap().text), words(&plain.text));
+    }
 }

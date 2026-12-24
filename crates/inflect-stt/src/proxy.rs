@@ -955,6 +955,23 @@ impl ProxySttStream {
         }
         Ok(worker)
     }
+
+    /// Runs `ask` with the helper of this stream. A helper that fails it is gone afterwards.
+    fn with_worker(&self, ask: impl FnOnce(&mut LiveWorker, Duration) -> Result<()>) -> Result<()> {
+        let mut guard = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        let done = self
+            .active_worker(&mut guard)
+            .and_then(|worker| ask(worker, self.request_timeout));
+        if done.is_err()
+            && guard
+                .worker
+                .as_ref()
+                .is_some_and(|w| w.generation == self.worker_gen)
+        {
+            guard.take_and_kill_worker(false, self.shutdown_grace);
+        }
+        done
+    }
 }
 
 impl SttStream for ProxySttStream {
@@ -964,38 +981,33 @@ impl SttStream for ProxySttStream {
             let _ = self.active_worker(&mut guard)?;
             return Ok(());
         }
-
-        let mut guard = self.slot.lock().unwrap_or_else(|e| e.into_inner());
-        let timeout = self.request_timeout;
         let stream_id = self.stream_id;
-
-        let res = (|| -> Result<()> {
-            let worker = self.active_worker(&mut guard)?;
+        self.with_worker(|worker, timeout| {
             for chunk in audio.chunks(AUDIO_CHUNK_SAMPLES) {
                 worker.send_stream_feed(stream_id, chunk)?;
-                match worker.recv(timeout, "stream_feed")? {
-                    Response::StreamAck { stream_id: got } if got == stream_id => {}
-                    other => {
-                        return Err(InflectError::Stt(format!(
-                            "unexpected response to StreamFeed: {other:?}"
-                        )));
-                    }
-                }
+                expect_stream_ack(
+                    worker.recv(timeout, "stream_feed")?,
+                    stream_id,
+                    "StreamFeed",
+                )?;
             }
             Ok(())
-        })();
+        })
+    }
 
-        if let Err(err) = res {
-            if guard
-                .worker
-                .as_ref()
-                .is_some_and(|w| w.generation == self.worker_gen)
-            {
-                guard.take_and_kill_worker(false, self.shutdown_grace);
-            }
-            return Err(err);
-        }
-        Ok(())
+    fn listen_for(&mut self, names: &[String]) -> Result<()> {
+        let stream_id = self.stream_id;
+        self.with_worker(|worker, timeout| {
+            worker.send(&Request::StreamNames {
+                stream_id,
+                names: names.to_vec(),
+            })?;
+            expect_stream_ack(
+                worker.recv(timeout, "stream_names")?,
+                stream_id,
+                "StreamNames",
+            )
+        })
     }
 
     fn live(&self) -> LiveText {
@@ -1065,6 +1077,15 @@ impl Drop for ProxySttStream {
         } else {
             guard.take_and_kill_worker(false, self.shutdown_grace);
         }
+    }
+}
+
+fn expect_stream_ack(resp: Response, stream_id: u64, label: &str) -> Result<()> {
+    match resp {
+        Response::StreamAck { stream_id: got } if got == stream_id => Ok(()),
+        other => Err(InflectError::Stt(format!(
+            "unexpected response to {label}: {other:?}"
+        ))),
     }
 }
 

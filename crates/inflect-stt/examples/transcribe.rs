@@ -184,9 +184,9 @@ fn run() -> Result<(), String> {
     let opts = SttOptions {
         language: args.language.clone(),
         hints: args.hints.clone(),
+        names: args.hints.clone(),
         word_timings: args.word_timings,
-        without_slips: false,
-        live_preview: false,
+        ..SttOptions::default()
     };
 
     let mut partials: Vec<String> = Vec::new();

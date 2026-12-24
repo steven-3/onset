@@ -214,6 +214,8 @@ struct FakeSttControl {
     fed_sample_counts: Arc<Mutex<Vec<usize>>>,
     live_fed_samples: Arc<AtomicUsize>,
     seen_opts: Arc<Mutex<Vec<SttOptions>>>,
+    /// The names streams were told to listen for.
+    told: Arc<Mutex<Vec<Vec<String>>>>,
     warm_up_paths: Arc<Mutex<Vec<PathBuf>>>,
     streaming: Arc<AtomicBool>,
     vocabulary_hints: Arc<AtomicBool>,
@@ -354,6 +356,7 @@ impl FakeSttControl {
             fed_sample_counts: Arc::new(Mutex::new(Vec::new())),
             live_fed_samples: Arc::new(AtomicUsize::new(0)),
             seen_opts: Arc::new(Mutex::new(Vec::new())),
+            told: Arc::default(),
             warm_up_paths: Arc::new(Mutex::new(Vec::new())),
             streaming: Arc::new(AtomicBool::new(true)),
             vocabulary_hints: Arc::new(AtomicBool::new(true)),
@@ -482,6 +485,11 @@ impl SttStream for FakeSttStream {
         self.ctrl
             .live_fed_samples
             .fetch_add(audio.len(), Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn listen_for(&mut self, names: &[String]) -> Result<()> {
+        self.ctrl.told.lock().unwrap().push(names.to_vec());
         Ok(())
     }
 
@@ -4180,6 +4188,49 @@ fn a_word_without_a_voice_is_written_and_a_noise_is_not() {
         assert_eq!(pasted.first().map(String::as_str), written, "{label}");
         assert!(errors(&rig).is_empty());
     }
+}
+
+#[test]
+fn the_recognizer_listens_for_the_names_on_the_screen() {
+    let names = [
+        "Siobhan Quillfeather",
+        "Siobhan",
+        "Quillfeather",
+        "Opus 5.6",
+    ];
+    let holds_them = |told: &[String]| names.iter().all(|name| told.iter().any(|t| t == name));
+
+    // A stream opens before the window was read, and is told once.
+    let rig = Rig::new("names-stream", "ask Siobhan.");
+    dictate_over(&rig, A_WINDOW, 1);
+    let told = rig.stt.told.lock().unwrap().clone();
+    assert!(told.len() == 1 && holds_them(&told[0]), "{told:?}");
+    assert!(rig.stt.seen_opts.lock().unwrap()[0].names.is_empty());
+
+    // A recognizer without a stream gets them with the recording.
+    rig.stt.streams.store(false, Ordering::SeqCst);
+    dictate_over(&rig, A_WINDOW, 2);
+    let opts = rig.stt.seen_opts.lock().unwrap().last().cloned().unwrap();
+    assert!(holds_them(&opts.names), "{opts:?}");
+
+    // Nothing of a window over a password field reaches the helper.
+    let rig = Rig::new("names-secret", "ask Siobhan.");
+    rig.front_app.set_secure(true);
+    *rig.front_app.screen.lock().unwrap() = Some(ScreenText {
+        pieces: vec![A_WINDOW.to_owned()],
+        ..ScreenText::default()
+    });
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, 100);
+    assert!(wait_count(&rig, 1, is_level));
+    std::thread::sleep(Duration::from_millis(50));
+    rig.hotkey.emit(HotkeyEventKind::Up, 200);
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Error(_)))
+    }));
+    assert!(rig.stt.told.lock().unwrap().is_empty());
+    let opts = rig.stt.seen_opts.lock().unwrap();
+    assert!(opts.iter().all(|opts| opts.names.is_empty()), "{opts:?}");
 }
 
 #[test]

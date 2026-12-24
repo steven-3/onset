@@ -652,7 +652,7 @@ impl super::EngineActor {
             to_mail: self.about(session).to_mail,
             place: self.about(session).place,
             own_name: self.own_name.clone(),
-            opts: self.build_stt_options(),
+            opts: self.stt_options_for(session),
             field: self.field_of(session).unwrap_or_default(),
         }
     }

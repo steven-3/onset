@@ -14,7 +14,7 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 use transcribe_cpp::sys::TRANSCRIBE_EXT_KIND_PARAKEET_BUFFERED_STREAM;
@@ -139,6 +139,8 @@ fn env_flag(name: &str) -> bool {
 #[derive(Debug, Clone, Copy)]
 struct ModelProfile {
     supports_vocabulary: bool,
+    /// It takes `SttOptions::names`.
+    hears_names: bool,
     supports_context_prompt: bool,
     supports_parakeet_buffered: bool,
     supports_transcript_style: bool,
@@ -459,6 +461,9 @@ impl SttEngine for NativeSttEngine {
             streaming: raw_caps.supports_streaming,
         };
         let is_whisper = arch == "whisper";
+        // Parakeet leaves its streaming decoder for a list, and Whisper reads one as text said
+        // before. Both get what the user taught Onset and nothing of the window.
+        let hears_names = supports_vocabulary && arch == "cohere_v2";
 
         self.loaded = Some(LoadedNative {
             model_path: model_path.to_path_buf(),
@@ -472,6 +477,7 @@ impl SttEngine for NativeSttEngine {
             },
             profile: ModelProfile {
                 supports_vocabulary,
+                hears_names,
                 supports_context_prompt,
                 supports_parakeet_buffered,
                 supports_transcript_style,
@@ -648,7 +654,7 @@ impl SttEngine for NativeSttEngine {
                         let _ = ready_tx.send(Ok(()));
                         let clauses = ClauseDecoder {
                             session: &mut session,
-                            opts: &opts_owned,
+                            opts: opts_owned,
                             language: &language,
                             profile,
                             trim: plan.trim,
@@ -728,11 +734,7 @@ fn build_run_options(
         } else {
             TimestampKind::None
         },
-        vocabulary: if profile.supports_vocabulary {
-            opts.hints.clone()
-        } else {
-            Vec::new()
-        },
+        vocabulary: vocabulary(opts, profile),
         prompt: if profile.supports_context_prompt {
             context_prompt
         } else {
@@ -746,6 +748,47 @@ fn build_run_options(
         ..Default::default()
     }
 }
+
+/// The words the model listens for.
+fn vocabulary(opts: &SttOptions, profile: ModelProfile) -> Vec<String> {
+    let words = if profile.hears_names {
+        &opts.names
+    } else if profile.supports_vocabulary {
+        &opts.hints
+    } else {
+        return Vec::new();
+    };
+    let mut words: Vec<String> = words.iter().filter(|w| can_be_listed(w)).cloned().collect();
+    if profile.hears_names && !words.is_empty() {
+        words.push(HEARD_RIGHT.clone());
+    }
+    words
+}
+
+/// The library refuses the whole pass for one word with a null character, and with some models for
+/// one that holds a mark of theirs like `<|en|>`. What was said would be lost.
+fn can_be_listed(word: &str) -> bool {
+    !word.contains(|c: char| c.is_control() || matches!(c, '<' | '['))
+}
+
+/// Words the model writes only when they were said, for `names.h` of the vendored library: "Aaron"
+/// does not become the "Erin" of the window, nor "him" a "Tim". The rules after the recognizer
+/// still write a name as the window or the user does where both sound the same.
+static HEARD_RIGHT: LazyLock<String> = LazyLock::new(|| {
+    let lists = [
+        LITTLE_WORDS,
+        include_str!("../../inflect-text/data/known_names.txt"),
+        include_str!("../../inflect-text/data/peoples_names.txt"),
+    ];
+    let words = lists.iter().flat_map(|list| list.split_whitespace());
+    words.fold("\n".to_owned(), |all, word| all + word + "\n")
+});
+
+const LITTLE_WORDS: &str = "a about after all am an and any are as at be been before but by can \
+    could did do does down each for from get go got had has have he her here him his how i if im in \
+    into is it its just me more most much must my no not now of off on one or our out over own she \
+    should so some than that the their them then there these they this those to too two under until \
+    up us was we were what when where which who why will with would yes yet you your";
 
 fn convert_transcript(
     raw: transcribe_cpp::Transcript,

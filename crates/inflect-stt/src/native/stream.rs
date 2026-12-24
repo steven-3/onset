@@ -76,6 +76,7 @@ pub(super) enum StreamCmd {
         /// Where speech last ended in the stream, as of the end of these samples.
         speech_end: Option<usize>,
     },
+    Names(Vec<String>),
     Finish {
         reply_tx: Sender<Result<Transcript>>,
         started_at: Instant,
@@ -326,6 +327,14 @@ impl SttStream for NativeSttStream {
         Ok(())
     }
 
+    fn listen_for(&mut self, names: &[String]) -> Result<()> {
+        self.check_alive()?;
+        self.cmd_tx
+            .as_ref()
+            .and_then(|tx| tx.send(StreamCmd::Names(names.to_vec())).ok())
+            .ok_or_else(|| InflectError::Stt("STT stream already closed".to_owned()))
+    }
+
     fn live(&self) -> LiveText {
         let guard = self.shared.lock().unwrap_or_else(|e| e.into_inner());
         guard.live.clone()
@@ -414,6 +423,8 @@ pub(super) fn run_native_stream_loop(
 
     while let Ok(cmd) = cmd_rx.recv() {
         match cmd {
+            // The one model that streams by itself takes no names.
+            StreamCmd::Names(_) => {}
             StreamCmd::Feed { samples, .. } => {
                 if failed.is_some() {
                     continue;
@@ -480,7 +491,7 @@ pub(super) enum Decoded {
 /// Runs the recognizer one clause at a time and keeps the transcript committed so far.
 pub(super) struct ClauseDecoder<'a> {
     pub(super) session: &'a mut Session,
-    pub(super) opts: &'a SttOptions,
+    pub(super) opts: SttOptions,
     pub(super) language: &'a PassLanguage,
     pub(super) profile: ModelProfile,
     pub(super) trim: Option<TrimConfig>,
@@ -565,7 +576,7 @@ impl ClauseDecoder<'_> {
             None
         };
         let run_opts = build_run_options(
-            self.opts,
+            &self.opts,
             self.language,
             self.profile,
             prompt,
@@ -599,7 +610,7 @@ impl ClauseDecoder<'_> {
         };
         let converted = convert_transcript(
             raw,
-            self.opts,
+            &self.opts,
             self.language,
             start_ms.saturating_add(lead_ms),
             samples_to_ms(samples.len()),
@@ -1254,6 +1265,13 @@ pub(super) fn run_pause_chunked_loop(
         };
 
         match cmd {
+            StreamCmd::Names(names) => {
+                if clauses.opts.names != names {
+                    clauses.opts.names = names;
+                    // It was decoded without them.
+                    ahead = None;
+                }
+            }
             StreamCmd::Feed {
                 samples,
                 speech_end: end,
