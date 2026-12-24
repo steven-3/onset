@@ -264,6 +264,21 @@ fn names_of_tools_are_written_right_in_every_mode_but_raw() {
 }
 
 #[test]
+fn a_short_sentence_full_of_names_is_no_other_language() {
+    let matcher = VocabMatcher::default();
+    assert_eq!(
+        polish_with_matcher(
+            "ES Lint complains about unused variables",
+            &Mode::clean(),
+            &matcher,
+            Formatting::Plain
+        )
+        .unwrap(),
+        "ESLint complains about unused variables"
+    );
+}
+
+#[test]
 fn a_dictation_in_another_language_keeps_its_words() {
     let matcher = VocabMatcher::default();
     for said in [
