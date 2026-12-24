@@ -191,6 +191,7 @@ const LIVE: SttOptions = SttOptions {
     hints: Vec::new(),
     word_timings: false,
     live_preview: true,
+    without_slips: false,
 };
 
 /// Raised to the loudness of a voice, the sound of a room makes the recognizer write "Yeah" and

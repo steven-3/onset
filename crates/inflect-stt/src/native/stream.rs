@@ -365,6 +365,7 @@ impl Drop for NativeSttStream {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run_native_stream_loop(
     session: &mut Session,
     opts: &SttOptions,

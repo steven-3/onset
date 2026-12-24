@@ -272,7 +272,19 @@ fn name_at(words: &[Word<'_>], i: usize, own: &VocabMatcher) -> Option<(usize, S
             best = Some((end, format!("{}s", heard.write)));
         }
     }
-    let (end, name) = best?;
+    let (end, mut name) = best?;
+    let around = Around {
+        words,
+        start: i,
+        end,
+    };
+    // "npm install react": a package has small letters.
+    if around.is_typed_as_a_package() {
+        if name.contains([' ', '.']) {
+            return None;
+        }
+        name = name.to_lowercase();
+    }
     let said = said(words, i, end);
     (said != name && !is_own(&said, &name, own)).then_some((end, name))
 }
@@ -473,6 +485,16 @@ mod tests {
             ),
             ("Fix the E.S. Lint warnings.", "Fix the ESLint warnings."),
             ("Run NPM install.", "Run npm install."),
+            (
+                "Run npm install react and superbase.",
+                "Run npm install react and Supabase.",
+            ),
+            ("npm install Superbase vite", "npm install supabase vite"),
+            ("Sudo brew install docker.", "Sudo brew install docker."),
+            (
+                "Use npm install for superbase.",
+                "Use npm install for Supabase.",
+            ),
             ("Call me on my I phone.", "Call me on my iPhone."),
             (
                 "Generate the drizzle migration.",

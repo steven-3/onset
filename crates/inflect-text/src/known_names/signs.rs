@@ -87,6 +87,41 @@ impl Around<'_> {
                 .is_some_and(|w| w.is_any(&["get", "got", "had", "has", "have"]))
     }
 
+    /// The name is what a command installs or starts: "brew install docker", "npx supabase".
+    pub fn is_typed_as_a_package(&self) -> bool {
+        const VERBS: &[&str] = &[
+            "add",
+            "create",
+            "exec",
+            "i",
+            "install",
+            "remove",
+            "uninstall",
+            "update",
+            "upgrade",
+        ];
+        for back in 1..=6 {
+            let Some(word) = self.before(back) else {
+                return false;
+            };
+            if word.is_any(&["bunx", "npx"]) {
+                return back == 1;
+            }
+            if word.is_any(VERBS) {
+                return self.before(back + 1).is_some_and(|w| {
+                    w.is_any(&[
+                        "apt", "brew", "bun", "cargo", "cask", "npm", "pip", "pnpm", "yarn",
+                    ])
+                });
+            }
+            // Other packages may stand between, but no words of a sentence.
+            if is_function_word(&word.core.to_ascii_lowercase()) {
+                return false;
+            }
+        }
+        false
+    }
+
     /// Nothing was said but the name, and it is heard as two words: "Type script."
     fn is_all_there_is(&self) -> bool {
         self.start == 0 && self.end == self.words.len() && self.end > 1

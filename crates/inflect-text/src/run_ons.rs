@@ -104,6 +104,11 @@ const TIMES: &[&str] = &[
 /// What a sentence may end on after a comma.
 const ASIDES: &[&str] = &["i am afraid", "it turns out"];
 const JOINS: &[&str] = &["and", "but", "or", "so"];
+/// Words that no "if" or "when" belongs to, so the clause it opens waits for what follows: "a bell
+/// where if I ring it, it stays on". In "call me when you arrive" it does not.
+const LEADS_INTO_A_CLAUSE: &[&str] = &[
+    "and", "because", "but", "how", "is", "like", "or", "so", "then", "where", "which",
+];
 /// Verbs whose object may be the clause after the comma: "I think, we should".
 const TAKES_A_CLAUSE: &[&str] = &[
     "ask", "asked", "believe", "guess", "hope", "know", "mean", "means", "said", "say", "saying",
@@ -195,9 +200,21 @@ pub(crate) fn breaks(sentence: &str) -> Vec<usize> {
         let opens_with = part[usize::from(joined && part.len() > 1)].lower.as_str();
         // "What I want is when you open it, it should ring", "and if it rains, we stay".
         let within = part.windows(2).any(|pair| {
-            (matches!(pair[0].lower.as_str(), "and" | "but" | "is" | "so")
+            (LEADS_INTO_A_CLAUSE.contains(&pair[0].lower.as_str())
                 || TAKES_A_CLAUSE.contains(&pair[0].lower.as_str()))
-                && matches!(pair[1].lower.as_str(), "if" | "once" | "when" | "while")
+                && matches!(
+                    pair[1].lower.as_str(),
+                    "after"
+                        | "before"
+                        | "if"
+                        | "instead"
+                        | "once"
+                        | "unless"
+                        | "until"
+                        | "when"
+                        | "whenever"
+                        | "while"
+                )
         });
         if within
             || WAITS.contains(&opens_with)
@@ -404,6 +421,14 @@ fn opens_a_sentence(rest: &[Word<'_>]) -> bool {
     };
     if OPENINGS.iter().any(starts) {
         return rest.len() > 2;
+    }
+    // "Her name is Dana Hale, that's with one L, and she starts in June": an aside.
+    if word(0) == "that's"
+        && rest
+            .get(len)
+            .is_some_and(|word| JOINS.contains(&word.lower.as_str()))
+    {
+        return false;
     }
     // "They come on Monday, which is great."
     if matches!(word(0), "which" | "who") && is_auxiliary(word(1)) {
@@ -635,7 +660,10 @@ mod tests {
             "The updated list, I sent it yesterday.",
             "Anyone interested in the van, please let me know.",
             "So it doesn't fall, we tied it to the fence.",
+            "We need a bell where if I ring it twice, it stays on.",
+            "There is another one where instead of lamps, it was a row of candles.",
             "The van comes on Monday, which is great.",
+            "Her name is Dana Hale, that's with one L, and she starts in June.",
             "I spoke to the baker, who is on holiday from Friday.",
             "So we can park the van, they opened the gate.",
             "We packed the van, we locked the shed, and we drove off.",
