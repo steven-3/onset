@@ -7,9 +7,9 @@ use crate::engine::TranscriptionRun;
 use crate::log::ModelLoadKind;
 use inflect_audio::{SpeechGate, read_wav_16k_mono, trim_to_speech};
 use inflect_core::{
-    AudioLevel, AudioSource, InflectError, LiveText, Mode, ModeId, ModelCapabilities, ModelId,
-    Result, SessionEvent, SessionId, SessionState, SttEngine, SttOptions, SttStream, Timings,
-    Transcript, copy,
+    AudioLevel, AudioSource, InflectError, LiveText, Mode, ModeId, ModeKind, ModelCapabilities,
+    ModelId, Result, SessionEvent, SessionId, SessionState, SttEngine, SttOptions, SttStream,
+    Timings, Transcript, copy,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -417,7 +417,10 @@ impl EngineActor {
                     .map(|installed| installed.spec.id)
             });
         let target_mode = self.resolve_mode(mode_id.as_ref().unwrap_or(&self.settings.mode));
-        let stt_opts = self.build_stt_options();
+        let stt_opts = SttOptions {
+            without_slips: !matches!(target_mode.kind, ModeKind::Raw),
+            ..self.build_stt_options()
+        };
         let loaded_model = self.loaded_model.clone();
         let polish = self.polish_job(target_mode, Some(self.settings.llm_timeout_ms));
 
@@ -493,6 +496,8 @@ impl EngineActor {
             language: None,
             hints: self.vocab_matcher.hints().to_vec(),
             word_timings: false,
+            // Every other mode drops them later anyway, and so do the styles an app rule picks.
+            without_slips: !matches!(self.dictation_mode(None).kind, ModeKind::Raw),
             // The user's choice, for a bar that shows live words.
             live_preview: self.settings.live_words
                 && self
