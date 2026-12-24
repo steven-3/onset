@@ -81,6 +81,10 @@ fn what_belongs_together_stays_together() {
             "Fix the header on the landing page. Make the save button bigger. It's hard to hit on a phone. Remove the old banner. Rename the tab to Billing.",
             "Fix the header on the landing page.\n- Make the save button bigger. It's hard to hit on a phone.\n- Remove the old banner.\n- Rename the tab to Billing.",
         ),
+        (
+            "The links don't work on a phone. I tap on them and nothing happens. So can you fix that?",
+            "The links don't work on a phone. I tap on them and nothing happens. So fix that.",
+        ),
         // What is about all of them stands by itself.
         (
             "Three things. The date on the invoice is the day it was made and not the day it was sent. The file is huge, like four megabytes for one page. The email has no subject. Fix all of them and send me a picture.",

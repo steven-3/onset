@@ -280,7 +280,11 @@ fn line(sentence: &str, first: bool, answers: bool) -> Option<Line> {
     let then = |word: &String| matches!(word.as_str(), "then" | "finally" | "afterwards" | "next");
     Some(Line {
         text: finished(text),
-        joined: finished(if topic { text } else { joined }),
+        joined: if topic {
+            finished(text)
+        } else {
+            joined_to_the_last(joined, text)
+        },
         step: false,
         topic,
         follows: after_that
@@ -295,6 +299,29 @@ fn line(sentence: &str, first: bool, answers: bool) -> Option<Line> {
                 .take(4)
                 .any(|two| two == ["more", "thing"] || two == ["other", "thing"]),
     })
+}
+
+/// "So can you fix that" is "So fix that", as "Can you fix that" is "Fix that".
+fn joined_to_the_last(joined: &str, text: &str) -> String {
+    let word = joined.strip_suffix(text).map_or("", str::trim);
+    let asks = matches!(lower_words(word).as_slice(), [one] if one == "so" || one == "but")
+        && text.starts_with(char::is_lowercase);
+    if !asks {
+        return finished(joined);
+    }
+    let said = finished(text);
+    let mut rest = said.chars();
+    let first = rest.next().map(|c| c.to_ascii_lowercase());
+    let own_capital = said.starts_with("I ") || said.starts_with("I'");
+    if own_capital {
+        return format!("{} {said}", capitalized(word));
+    }
+    format!(
+        "{} {}{}",
+        capitalized(word),
+        first.map(String::from).unwrap_or_default(),
+        rest.as_str()
+    )
 }
 
 /// The words of a line as people type them.
