@@ -1,5 +1,6 @@
 //! What the words of a line say, for the prompt's rules and for the check of a model's lines.
 
+use crate::smart::{is_code, keeps_its_case};
 use std::collections::BTreeSet;
 
 /// A word of a text, without the marks around it.
@@ -97,7 +98,7 @@ pub(super) fn number_word(word: &str) -> Option<&'static str> {
 
 /// Words that mean the same in a request, by their stems.
 const SAME: &[&[&str]] = &[
-    &["remove", "delete", "drop", "throw", "hide", "rid"],
+    &["remove", "delete", "drop", "rid"],
     &["picture", "image", "photo"],
     &["megabyte", "mb"],
     &["gigabyte", "gb"],
@@ -538,6 +539,87 @@ const ORDERS: &[&str] = &[
     "write",
 ];
 
+/// What may stand before an order: "and then", "only", "maybe".
+fn leads_to_an_order(word: &str) -> bool {
+    matches!(
+        word,
+        "also"
+            | "then"
+            | "just"
+            | "please"
+            | "only"
+            | "and"
+            | "but"
+            | "now"
+            | "first"
+            | "instead"
+            | "maybe"
+            | "always"
+            | "after"
+            | "that"
+            | "so"
+            | "obviously"
+    )
+}
+
+/// The verb of an order, when `text` is one.
+pub(super) fn order_of(text: &str) -> Option<String> {
+    is_order(text).then(|| {
+        words_of(text)
+            .into_iter()
+            .map(|word| word.lower)
+            .find(|word| !leads_to_an_order(word))
+    })?
+}
+
+/// `word` is a program and `next` belongs to its command: "npm install", "git push".
+fn is_a_program(word: &str, next: &str) -> bool {
+    const PROGRAMS: &[&str] = &[
+        "npm", "npx", "pnpm", "kubectl", "git", "cargo", "docker", "gh", "yarn",
+    ];
+    PROGRAMS.contains(&word)
+        && next.starts_with(|c: char| c.is_ascii_lowercase())
+        && !is_a_finite_verb(next)
+        && !is_empty_word(next)
+        && keeps_its_case(word, next)
+}
+
+/// The pieces of a text that nobody may write another way: what is in quotation marks, code,
+/// paths, options, addresses, names with a capital inside, amounts with their sign, and a program
+/// with its command.
+pub(super) fn exact(text: &str) -> BTreeSet<String> {
+    let text = text.replace(['“', '”'], "\"");
+    let mut out: BTreeSet<String> = text
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .map(|quoted| format!("\"{}\"", quoted.trim_end_matches(['.', ','])))
+        .collect();
+    let tokens: Vec<&str> = text
+        .split_whitespace()
+        .map(|token| {
+            token
+                .trim_start_matches(['(', '"', '`'])
+                .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '"', '`'])
+        })
+        .filter(|token| !token.is_empty())
+        .collect();
+    for (at, token) in tokens.iter().enumerate() {
+        let camel = token
+            .chars()
+            .zip(token.chars().skip(1))
+            .any(|(one, two)| one.is_lowercase() && two.is_uppercase());
+        let amount = token.contains(['$', '€', '£', '%']);
+        let next = tokens.get(at + 1).copied().unwrap_or_default();
+        if is_a_program(&token.to_lowercase(), next) {
+            out.insert(format!("{} {next}", token.to_lowercase()));
+        } else if is_code(token) || camel || amount {
+            out.insert((*token).to_owned());
+        }
+    }
+    out
+}
+
 /// Orders that say more than the action: "Don't", "Never", "No icons", "Only the first one".
 fn opens_an_order(first: &str) -> bool {
     matches!(first, "don't" | "never" | "let's" | "double")
@@ -550,33 +632,13 @@ pub(super) fn is_order(text: &str) -> bool {
         .iter()
         .take_while(|word| !word.opens || word.start == words[0].start)
         .map(|word| word.lower.as_str())
-        .skip_while(|word| {
-            matches!(
-                *word,
-                "also"
-                    | "then"
-                    | "just"
-                    | "please"
-                    | "only"
-                    | "and"
-                    | "but"
-                    | "now"
-                    | "first"
-                    | "instead"
-                    | "maybe"
-                    | "always"
-                    | "after"
-                    | "that"
-                    | "so"
-                    | "obviously"
-            )
-        })
+        .skip_while(|word| leads_to_an_order(word))
         .collect();
     let Some(&first) = words.first() else {
         return false;
     };
     let next = words.get(1).copied().unwrap_or_default();
-    (ORDERS.contains(&first)
+    ((ORDERS.contains(&first) || is_a_program(first, next))
         // "The search" lost its "the": "Search is broken", "Test results are in the log".
         && !words.iter().skip(1).take(2).any(|word| is_a_finite_verb(word)))
         || opens_an_order(first)

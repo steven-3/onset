@@ -306,6 +306,13 @@ struct Behavior {
         try expect(await words(ModeEditor(mode: custom)), shows: [CoreCopy.languageModelNeeded, download],
                    hides: [keepsText], "Mode editor without a model")
         try expect(await words(ModesPage()), shows: [CoreCopy.languageModelNeeded], "Modes without a model")
+        guard let prompt = store.settings.modes.first(where: { $0.kind == .prompt }) else { throw EngineFailure(message: "No Prompt mode") }
+        try expect(await words(ModeEditor(mode: prompt)), shows: [keepsText], hides: [CoreCopy.languageModelNeeded, download],
+                   "Prompt without a model")
+        let auto = store.settings.pick
+        store.pick(prompt.pick)
+        precondition(store.languageModelOffer == nil, "Prompt works without a language model")
+        store.pick(auto)
         try expect(await words(HistoryPage()), shows: [CoreCopy.languageModelOffer, download], "History without a model")
 
         store.languageModelOffer.map { offered in _ = store.perform { try $0.download(offered) } }
@@ -342,7 +349,7 @@ struct Behavior {
         store.reload()
         try expect(await words(HistoryPage()), hides: ["Word rules only"], "A History row before What you said")
         try expect(await words(HistoryPage(raw: true)), shows: ["Word rules only: no language model"], "A History row with its raw words")
-        print("PASS the app says when Prompt and Professional have no language model, offers it, and stops once it is there")
+        print("PASS the app says when Professional has no language model, offers it, and stops once it is there")
     }
 
     /// A click on a mode picks it for every app and one on Auto lets the app choose again. The two buttons of

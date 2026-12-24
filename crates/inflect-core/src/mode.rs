@@ -79,6 +79,13 @@ impl Mode {
         }
     }
 
+    /// Whether the mode cannot do what it says without the language model on this computer. Word
+    /// rules write a prompt by themselves, and a model only says its lines better.
+    pub fn needs_local_model(&self) -> bool {
+        !matches!(self.kind, ModeKind::Prompt)
+            && self.polish == PolishBackend::Llm(ProviderId::local())
+    }
+
     /// The modes the list shows, in order.
     pub fn built_in() -> Vec<Self> {
         vec![

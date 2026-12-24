@@ -130,11 +130,165 @@ fn a_correction_stands_in_place_of_what_it_corrects() {
         ),
         (
             "Rename it everywhere, no wait, only in the api folder.",
-            "Rename it only in the api folder.",
+            "Rename it only in the API folder.",
         ),
         (
             "The button does nothing, no error, no message. Find out why.",
             "The button does nothing, no error, no message. Find out why.",
+        ),
+    ]);
+}
+
+#[test]
+fn a_correction_in_doubt_keeps_every_word() {
+    check(&[
+        (
+            "I work on Monday, on Tuesday and, sorry, on Friday too.",
+            "I work on Monday, on Tuesday and, sorry, on Friday too.",
+        ),
+        (
+            "Send it by email, no, just in the app. And log it. Don't add a setting.",
+            "Send it by email, no, just in the app.\n- Log it.\n- Don't add a setting.",
+        ),
+        // The color was not taken back with the place.
+        (
+            "I want the export button in blue on the right. No, put it in the menu.",
+            "I want the export button in blue on the right. No, put it in the menu.",
+        ),
+        (
+            "Don't rename it everywhere, no, only in the docs.",
+            "Don't rename it everywhere, no, only in the docs.",
+        ),
+    ]);
+}
+
+#[test]
+fn code_labels_and_commands_stand_as_the_other_steps_wrote_them() {
+    check(&[
+        (
+            "So npm install fails on my machine. Can you look at package dot json? And don't touch the lock file.",
+            "npm install fails on my machine.\n- Look at package.json.\n- Don't touch the lock file.",
+        ),
+        (
+            "First, um, git pull, then npm run build, and then open localhost colon three thousand.",
+            "1. git pull.\n2. npm run build.\n3. Open localhost:3000.",
+        ),
+        // What is in quotes is a label and no "please" to anybody.
+        (
+            "The error says, quote, please try again, end quote. Change that. Can you make it say, quote, could you try later, end quote.",
+            "The error says \"please try again\".\n- Change that.\n- Make it say \"could you try later\".",
+        ),
+        (
+            "Git push dash dash force with lease.",
+            "git push --force-with-lease",
+        ),
+    ]);
+}
+
+/// Every path, option, name in code, figure and command the other steps wrote is in the prompt.
+#[test]
+fn no_code_is_lost_or_changed_on_the_way_into_the_lines() {
+    let set = |name: &str| {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/");
+        std::fs::read_to_string(format!("{root}{name}")).unwrap()
+    };
+    let around = "The page is slow today. Look at the second one first.";
+    let mut wrong = Vec::new();
+    let mut count = 0;
+    for (name, column) in [("spoken-code/open.tsv", 1), ("formatting/digits.tsv", 2)] {
+        let set = set(name);
+        for line in set.lines().filter(|line| !line.starts_with('#')).skip(1) {
+            let Some(said) = line.split('\t').nth(column) else {
+                continue;
+            };
+            // Alone, and as one of several lines.
+            for said in [said.to_owned(), format!("{} {around}", said.trim_end())] {
+                let draft = draft(&said);
+                let (words, text) = (draft.words(), draft.text());
+                let tokens = |text: &str| -> Vec<String> {
+                    text.split_whitespace()
+                        .map(|word| word.trim_matches(['.', ',', '?', '!', '(', ')', ':', '"']))
+                        .filter(|word| {
+                            word.contains(|c: char| c.is_ascii_digit() || "/_@.\\=".contains(c))
+                                || word.starts_with("--")
+                                || word.chars().skip(1).any(char::is_uppercase)
+                        })
+                        .map(str::to_owned)
+                        .collect()
+                };
+                let wrote = tokens(&text);
+                count += 1;
+                for token in tokens(words) {
+                    // The number of an item is written again by the layout.
+                    if !wrote.contains(&token) && !text.contains(&format!("{token}. ")) {
+                        wrong.push(format!("{token} of {words:?}\n{text}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(count > 400, "{count}");
+    assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+}
+
+#[test]
+fn nothing_that_was_meant_goes_for_the_sake_of_the_layout() {
+    check(&[
+        // Three things, and an answer to one's own question.
+        (
+            "The button, the button label and the icon should be blue. Leave the rest alone. Test it on a phone.",
+            "The button, the button label and the icon should be blue.\n- Leave the rest alone.\n- Test it on a phone.",
+        ),
+        (
+            "Do we need the cache? Yes. Then keep it. But make it smaller. Not sure how much.",
+            "Do we need the cache? Yes.\n- Then keep it.\n- Make it smaller.\n- Not sure how much.",
+        ),
+        (
+            "Is it the proxy? I don't know. Check the logs. Don't restart anything.",
+            "Is it the proxy? I don't know.\n- Check the logs.\n- Don't restart anything.",
+        ),
+        // Questions stay questions.
+        (
+            "Can we delete the old export folder?",
+            "Can we delete the old export folder?",
+        ),
+        (
+            "Can we move the button without breaking the grid?",
+            "Can we move the button without breaking the grid?",
+        ),
+        (
+            "The login. Why does it fail? Is it the proxy?",
+            "The login:\n- Why does it fail?\n- Is it the proxy?",
+        ),
+        (
+            "We ship on Monday, not Friday, right?",
+            "We ship on Monday, not Friday, right?",
+        ),
+        (
+            "Write a slogan for a bakery. I need three ideas. Make them short. No puns.",
+            "Write a slogan for a bakery.\n- I need 3 ideas.\n- Make them short.\n- No puns.",
+        ),
+        (
+            "I need a test user for staging. Give it admin rights. Call it demo.",
+            "I need a test user for staging.\n- Give it admin rights.\n- Call it demo.",
+        ),
+        // Two orders about one thing are no double.
+        (
+            "Scroll the list up. Scroll the list down. See if it jumps.",
+            "Scroll the list up.\n- Scroll the list down.\n- See if it jumps.",
+        ),
+        (
+            "Use the cache. Clear the cache on logout. Keep the timeout.",
+            "Use the cache.\n- Clear the cache on logout.\n- Keep the timeout.",
+        ),
+        // How sure, how much and when.
+        (
+            "The plans are basically the same, but the second one is kind of slow. The moment I log in, it crashes. Find out why.",
+            "The plans are basically the same, but the second one is kind of slow.\n- The moment I log in, it crashes.\n- Find out why.",
+        ),
+        (
+            "The list was, I don't know, eight pages long. Cut it down. Keep the first page.",
+            "The list was, I don't know, 8 pages long.\n- Cut it down.\n- Keep the first page.",
         ),
     ]);
 }
@@ -184,7 +338,7 @@ fn a_wish_stays_a_wish_and_talk_goes() {
 fn a_list_the_speaker_made_and_another_language_keep_their_words() {
     check(&[
         (
-            "One, fix the header. Two, it basically needs three rows. Three, ship it.",
+            "One, fix the header. Two, um, it needs like, it needs three rows. Three, ship it.",
             "1. Fix the header\n2. It needs 3 rows\n3. Ship it",
         ),
         (
@@ -294,6 +448,39 @@ fn a_line_that_says_something_else_gives_way_to_the_speakers_own() {
         assert_eq!(wrote.text, rules, "{wrong}");
         assert!(wrote.refused.is_some(), "{wrong}");
     }
+}
+
+#[test]
+fn a_model_writes_no_code_another_way() {
+    let said = "The build breaks in src/routes.ts since yesterday. Run git rebase -i first. Call the class DateRangePicker. Run the tests with --release. The label says \"please try again\".";
+    let kept = [
+        "- The build breaks in src/routes.ts since yesterday.",
+        "- Run git rebase -i first.",
+        "- Call the class DateRangePicker.",
+        "- Run the tests with --release.",
+        "- The label says \"please try again\".",
+    ];
+    let rules = draft(said).text();
+    let same = with_model(said, "", &kept.join("\n"));
+    assert!(same.used);
+    assert_eq!(same.text, rules);
+    for (at, wrong) in [
+        (0, "- The build breaks in src/route.ts since yesterday."),
+        (0, "- The build breaks in routes.ts since yesterday."),
+        (1, "- Run git rebase first."),
+        (1, "- Rebase with git -i first."),
+        (2, "- Call the class Daterangepicker."),
+        (3, "- Run the tests with release."),
+        (4, "- The label says \"try again\"."),
+        (4, "- The label says please."),
+    ] {
+        let mut lines = kept;
+        lines[at] = wrong;
+        let wrote = with_model(said, "", &lines.join("\n"));
+        assert_eq!(wrote.text, rules, "{wrong}");
+    }
+    let lead = with_model(said, "Fix the build in src/route.ts.", "");
+    assert_eq!(lead.text, rules);
 }
 
 #[test]

@@ -33,6 +33,8 @@ pub struct PromptDraft {
     /// The words themselves, for a dictation with no line that says something, and for one the
     /// speaker laid out as a list.
     words: String,
+    /// The words end without a mark, as a command does.
+    open: bool,
     /// Another language than English: only the layout is made.
     foreign: bool,
 }
@@ -69,6 +71,7 @@ impl PromptDraft {
                 lines(words)
             },
             words: listed.unwrap_or_else(|| words.to_owned()),
+            open: words.ends_with(char::is_alphanumeric),
             foreign,
         }
     }
@@ -78,6 +81,7 @@ impl PromptDraft {
         Self {
             lines: Vec::new(),
             words: text,
+            open: true,
             foreign: false,
         }
     }
@@ -282,6 +286,9 @@ impl PromptDraft {
         for line in &self.lines[1..] {
             text = format!("{text} {}", line.joined);
         }
+        if self.open && text.ends_with('.') {
+            text.pop();
+        }
         text
     }
 
@@ -378,7 +385,12 @@ impl PromptDraft {
                 .chain(chars)
                 .collect();
             let name = name.strip_prefix("about ").unwrap_or(&name);
-            return if lines::announces_a_count(name) || lines::announces_with_words(name) {
+            // "The login. Why does it fail?" asks for no work.
+            let only_asks = self.lines[1..].iter().all(|line| line.text.ends_with('?'));
+            return if only_asks
+                || lines::announces_a_count(name)
+                || lines::announces_with_words(name)
+            {
                 format!("{}:", capitalized(name))
             } else {
                 format!("Work on {name}.")

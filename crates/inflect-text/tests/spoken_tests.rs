@@ -1,13 +1,27 @@
 //! What someone says and what they would write, on invented dictations: restarts, repeats, words
 //! said to the listener, and marks where the speaker only took a breath.
 
-use inflect_core::{Mode, ModeKind};
+use inflect_core::{CodePlace, Mode, ModeKind};
 use inflect_text::{
-    AcceptanceDecision, Formatting, ModelRewrite, check_model_output, cuts_from_model,
-    polish_with_rules,
+    AcceptanceDecision, Formatting, ModelRewrite, VocabMatcher, check_model_output,
+    cuts_from_model, polish_with_rules, prompt_draft_for_place,
 };
 
 const CASES: &str = include_str!("../../../fixtures/cleanup/spoken.tsv");
+
+/// A dictation in Prompt before it is laid out in lines.
+fn prompt_words(said: &str) -> String {
+    let matcher = VocabMatcher::default();
+    let (draft, _) = prompt_draft_for_place(
+        said,
+        &Mode::prompt(),
+        &matcher,
+        Formatting::Plain,
+        CodePlace::Code,
+    )
+    .unwrap();
+    draft.words().to_owned()
+}
 
 /// Plain, as digits and lists are another matter.
 fn written(text: &str, mode: &Mode) -> String {
@@ -75,8 +89,13 @@ fn speech_becomes_what_a_person_would_write() {
                 (Some((_, ended)), ModeKind::Professional) => ended,
                 _ => want,
             };
-            // Prompt also cuts openers and "can you", which `prompt_cleanup_tests` covers.
-            let got = written(case.input, &mode);
+            // Prompt also cuts openers, "can you" and the "and" before a line, which
+            // `prompt_format_tests` covers. What was meant stays in its lines too.
+            let got = if matches!(mode.kind, ModeKind::Prompt) && case.kind != "keep" {
+                prompt_words(case.input)
+            } else {
+                written(case.input, &mode)
+            };
             if got == want {
                 continue;
             }

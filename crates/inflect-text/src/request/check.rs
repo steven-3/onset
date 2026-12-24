@@ -4,7 +4,9 @@
 
 use super::ask::item_text;
 use super::lines::{Line, ended};
-use super::words::{Word, hard, is_empty_word, is_order, key, number_word, says, wishes, words_of};
+use super::words::{
+    Word, exact, hard, is_empty_word, is_order, key, number_word, order_of, says, wishes, words_of,
+};
 use super::{LONGEST_LEAD, takes_back};
 use crate::accept::{RejectReason, capitalized, lower_words, split_sentences};
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,6 +37,8 @@ pub(super) struct Checked<'a> {
     /// Every word the speaker said.
     all: BTreeSet<String>,
     all_hard: BTreeSet<String>,
+    /// The code, paths, options and labels said, which stay as they are.
+    all_exact: BTreeSet<String>,
     pub refused: Option<RejectReason>,
 }
 
@@ -44,6 +48,7 @@ impl<'a> Checked<'a> {
             source,
             all: source.iter().flat_map(|line| says(&line.text)).collect(),
             all_hard: source.iter().flat_map(|line| hard(&line.text)).collect(),
+            all_exact: source.iter().flat_map(|line| exact(&line.text)).collect(),
             refused: None,
         }
     }
@@ -281,12 +286,16 @@ impl<'a> Checked<'a> {
             if takes_back(&line.text)
                 && let Some(before) = out.last_mut()
             {
-                let values = hard(&before.last);
+                // "No, 9" gives another value. "No, leave it" gives none.
+                let values = if hard(&line.text).is_empty() {
+                    BTreeSet::new()
+                } else {
+                    std::mem::replace(&mut before.hard, hard(&line.text))
+                };
                 before.lines.end = at + 1;
                 before.text = format!("{} {}", before.text, line.text);
                 before.last.clone_from(&line.text);
                 before.says.retain(|word| !values.contains(word));
-                before.hard = hard(&line.text);
                 before.says.extend(says(&line.text));
                 continue;
             }
@@ -301,6 +310,13 @@ impl<'a> Checked<'a> {
         out
     }
 
+    /// A path, an option or a name in code that nobody said this way. A label may get its marks.
+    fn writes_other_code(&self, line: &str) -> bool {
+        exact(line)
+            .iter()
+            .any(|piece| !piece.starts_with('"') && !self.all_exact.contains(piece))
+    }
+
     /// What a line says that the speaker did not.
     fn adds(&self, line: &str, sources: &[&Said]) -> Option<RejectReason> {
         let words = words_of(line);
@@ -309,6 +325,9 @@ impl<'a> Checked<'a> {
         }
         if !hard(line).is_subset(&self.all_hard.union(&self.all).cloned().collect()) {
             return Some(RejectReason::AddedContent);
+        }
+        if self.writes_other_code(line) {
+            return Some(RejectReason::ChangedLiteral);
         }
         let new: Vec<String> = says(line)
             .into_iter()
@@ -417,6 +436,9 @@ impl<'a> Checked<'a> {
         }
         if !hard(lead).is_subset(&self.all_hard.union(&self.all).cloned().collect()) {
             return Err(RejectReason::AddedContent);
+        }
+        if self.writes_other_code(lead) {
+            return Err(RejectReason::ChangedLiteral);
         }
         let lead_says = says(lead);
         let new: Vec<&String> = lead_says
@@ -649,6 +671,9 @@ fn loses(said: &Said, line: &str, near: &[&str], beside: usize) -> Option<Reject
         } else {
             RejectReason::DroppedName
         });
+    }
+    if !exact(&said.last).is_subset(&exact(&around)) {
+        return Some(RejectReason::ChangedLiteral);
     }
     if said.lines.len() == 1 {
         // "Table 2, one lamp and two chairs" has two twos.
@@ -1156,7 +1181,22 @@ pub(super) fn is_all_in(one: &str, other: &str) -> bool {
                 BOUNDS
                     .iter()
                     .any(|(words, _)| words.contains(&word.as_str()))
-                    || matches!(word.as_str(), "just" | "because" | "one" | "same" | "also")
+                    || matches!(
+                        word.as_str(),
+                        "just"
+                            | "because"
+                            | "one"
+                            | "same"
+                            | "also"
+                            | "up"
+                            | "down"
+                            | "on"
+                            | "off"
+                            | "in"
+                            | "out"
+                            | "into"
+                            | "from"
+                    )
             })
             .collect()
     };
@@ -1167,11 +1207,22 @@ pub(super) fn is_all_in(one: &str, other: &str) -> bool {
     content.peek().is_some()
         && content.all(|word| says_other.contains(word))
         && (wishes(other) || !wishes(one))
+        && !asks_for_another_action(one, other)
+        && exact(one).is_subset(&exact(other))
         && hard(one).is_subset(&hard(other).union(&says_other).cloned().collect())
         && bounds(one).is_subset(&bounds(other))
         && negations(one).len() <= negations(other).len()
         && !(guesses(one) && !guesses(other))
         && (one.ends_with('?') == other.ends_with('?'))
+}
+
+/// "Use the cache" and "Clear the cache" are two orders. "Make a script" and "Write a script" are
+/// one.
+fn asks_for_another_action(one: &str, other: &str) -> bool {
+    let makes = |verb: &str| matches!(verb, "make" | "write" | "create" | "build" | "add");
+    order_of(one)
+        .zip(order_of(other))
+        .is_some_and(|(one, other)| key(&one) != key(&other) && !(makes(&one) && makes(&other)))
 }
 
 /// Verbs a line may use for what the speaker said another way.

@@ -623,7 +623,13 @@ pub fn auto_choice(settings: FfiSettings, app: Option<FfiAppContext>) -> FfiStyl
     Settings::from(settings).auto_choice(app.as_ref()).into()
 }
 
-/// Whether the selected mode, or a style a rule may choose, asks for the built-in language model.
+/// Whether the mode cannot do what it says without the built-in language model.
+#[uniffi::export]
+pub fn needs_local_model(mode: FfiMode) -> bool {
+    inflect_core::Mode::from(mode).needs_local_model()
+}
+
+/// Whether the selected mode, or a style a rule may choose, needs the built-in language model.
 #[uniffi::export]
 pub fn wants_local_model(selected: FfiMode, styles: FfiAppStyles) -> bool {
     AppStyles::from(styles).want_local_model(&selected.into())

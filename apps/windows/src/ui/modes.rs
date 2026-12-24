@@ -232,8 +232,8 @@ pub fn view(model: &Model) -> Node {
     page(PAGE_MODES, [new], PAGE_SCROLL, body)
 }
 
-fn needs_model(model: &Model, polish: &PolishBackend) -> bool {
-    *polish == PolishBackend::Llm(ProviderId::local()) && !model.has_model(ModelKind::Llm)
+fn needs_model(model: &Model, mode: &Mode) -> bool {
+    mode.needs_local_model() && !model.has_model(ModelKind::Llm)
 }
 
 fn row(model: &Model, mode: &Mode) -> Node {
@@ -246,7 +246,7 @@ fn row(model: &Model, mode: &Mode) -> Node {
         Type::Label
     };
     let mut about = vec![kit::text(summary, Type::Help, colors::MUTED, Some(2)).fill()];
-    if needs_model(model, &mode.polish) {
+    if needs_model(model, mode) {
         let models = Msg::Go(Page::Models);
         about.push(link(
             format!("needs-model.{id}"),
@@ -410,7 +410,7 @@ pub fn sheet(model: &Model, sheet: &ModeSheet) -> Node {
             &mode.name
         }
     };
-    inside.push(card(vec![rewrite_with(model, &mode.polish)]));
+    inside.push(card(vec![rewrite_with(model, mode)]));
     inside.extend(problem(model));
     let delete = (sheet.instructions().is_some() && !sheet.is_new()).then(|| {
         let delete = Msg::Mode(ModeMsg::Delete(mode.id.clone()));
@@ -429,7 +429,8 @@ pub fn sheet(model: &Model, sheet: &ModeSheet) -> Node {
 }
 
 /// What writes the words of a mode, and where they go for it.
-fn rewrite_with(model: &Model, polish: &PolishBackend) -> Node {
+fn rewrite_with(model: &Model, mode: &Mode) -> Node {
+    let polish = &mode.polish;
     let service = model.service_name(polish);
     let local = PolishBackend::Llm(ProviderId::local());
     let now = match (&service, polish) {
@@ -437,7 +438,7 @@ fn rewrite_with(model: &Model, polish: &PolishBackend) -> Node {
         (None, PolishBackend::Rules) => MODE_WORD_RULES,
         (None, PolishBackend::Llm(_)) => MODE_BUILT_IN_MODEL,
     };
-    let note = if needs_model(model, polish) {
+    let note = if needs_model(model, mode) {
         LANGUAGE_MODEL_NEEDED.to_owned()
     } else {
         service

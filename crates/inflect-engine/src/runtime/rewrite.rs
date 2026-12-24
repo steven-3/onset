@@ -1092,6 +1092,14 @@ impl EngineActor {
         {
             finished.outcome = Some(RewriteOutcome::StillLoading);
         }
+        // This Mac said only now that it has no such model. The rules wrote the prompt, and the
+        // next dictation gets the installed model.
+        let no_such_model = |answer: &Answer| matches!(answer, Err(Miss::Failed(error)) if apple::is_missing(error));
+        if rewriting.by == By::Apple && rewriting.answers.values().any(no_such_model) {
+            finished.outcome = None;
+            finished.partly = None;
+            self.handle_apple_model_missing();
+        }
         let password_field = matches!(
             &finished.outcome,
             Some(RewriteOutcome::Refused(reason)) if reason == PASSWORD_FIELD
@@ -1151,6 +1159,10 @@ impl EngineActor {
     fn rewrite_ended(&mut self, session: SessionId, mode: &Mode, outcome: RewriteOutcome) {
         if let Some(reason) = outcome.fell_back() {
             self.log_fell_back(session, mode, reason);
+        }
+        // Word rules write a prompt by themselves, so History misses no model there.
+        if outcome == RewriteOutcome::NoModel && matches!(mode.kind, ModeKind::Prompt) {
+            return;
         }
         let service = outcome != RewriteOutcome::NoModel
             && matches!(&mode.polish, PolishBackend::Llm(id) if self.settings.providers.iter()
@@ -1336,6 +1348,8 @@ impl PolishJob {
         let sources: Vec<String> = draft.sources().cloned().collect();
         let Some((provider, _)) = self.provider else {
             run.fallback_reason = match &self.mode.polish {
+                // The rules lay a prompt out. Nothing is missing.
+                PolishBackend::Llm(_) if draft.prompt.is_some() => None,
                 PolishBackend::Llm(_) => Some("no language model available".to_owned()),
                 PolishBackend::Rules => (self.not_ready && !sources.is_empty())
                     .then(|| "local model not ready".to_owned()),

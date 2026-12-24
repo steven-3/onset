@@ -5,8 +5,7 @@
 
 use crate::history::AppContext;
 use crate::ids::ModeId;
-use crate::ids::ProviderId;
-use crate::mode::{Mode, ModeKind, PolishBackend};
+use crate::mode::{Mode, ModeKind};
 use crate::page::{PageTitle, host_matches, is_browser};
 use serde::{Deserialize, Serialize};
 
@@ -259,18 +258,17 @@ impl AppStyles {
         styles
     }
 
-    /// Whether a dictation in the selected mode, or in the style of a rule that is on, asks the
-    /// language model on this computer for a rewrite. Without one, both are written by rules.
+    /// Whether the selected mode, or the style of a rule that is on, needs the language model on
+    /// this computer. Without one it is written by rules.
     pub fn want_local_model(&self, selected: &Mode) -> bool {
-        let wants = |mode: &Mode| mode.polish == PolishBackend::Llm(ProviderId::local());
         // As in `style_for`: Raw keeps every word, whatever the app.
-        wants(selected)
+        selected.needs_local_model()
             || (self.enabled
                 && !matches!(selected.kind, ModeKind::Raw)
                 && self
                     .rules()
                     .iter()
-                    .any(|rule| rule.enabled && wants(&rule.style.mode())))
+                    .any(|rule| rule.enabled && rule.style.mode().needs_local_model()))
     }
 
     /// Whether `app` was read well enough to choose by. An app without an id says nothing, and
@@ -730,6 +728,8 @@ const BUILT_IN_RULES: &[BuiltInRule] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ids::ProviderId;
+    use crate::mode::PolishBackend;
     use crate::page::WebPage;
 
     fn app(id: &str, title: Option<&str>) -> AppContext {
@@ -780,7 +780,9 @@ mod tests {
         }
         let casual_only = AppStyles::with_rules(true, &casual_only);
         for (what, styles, mode, wanted) in [
-            ("Prompt selected", &off, Mode::prompt(), true),
+            ("Professional selected", &off, Mode::professional(), true),
+            // The rules lay a prompt out by themselves.
+            ("Prompt selected", &off, Mode::prompt(), false),
             ("rules on beside Clean", &on, Mode::clean(), true),
             ("rules off beside Clean", &off, Mode::clean(), false),
             (
@@ -795,7 +797,7 @@ mod tests {
                 &off,
                 Mode {
                     polish: PolishBackend::Llm(ProviderId::new("service")),
-                    ..Mode::prompt()
+                    ..Mode::professional()
                 },
                 false,
             ),

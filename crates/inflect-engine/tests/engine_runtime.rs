@@ -5662,9 +5662,17 @@ fn fell_back_lines(rig: &Rig) -> Vec<String> {
 
 #[test]
 fn a_rewrite_with_no_language_model_installed_says_so_in_history_and_in_the_log() {
-    for (label, selected, app) in [
-        ("no-llm-selected", ModeId::professional(), "com.apple.Notes"),
-        ("no-llm-rule", ModeId::clean(), "com.apple.Terminal"),
+    let missing = Some(Rewrite::here(RewriteOutcome::NoModel));
+    for (label, selected, app, said) in [
+        (
+            "no-llm-selected",
+            ModeId::professional(),
+            "com.apple.Notes",
+            missing.clone(),
+        ),
+        ("no-llm-rule", ModeId::clean(), "com.apple.mail", missing),
+        // Word rules write a prompt, so nothing is missing.
+        ("no-llm-prompt", ModeId::clean(), "com.apple.Terminal", None),
     ] {
         let rig = Rig::logged(label, "um the harbour tour starts at nine");
         select_mode(&rig, selected);
@@ -5672,11 +5680,7 @@ fn a_rewrite_with_no_language_model_installed_says_so_in_history_and_in_the_log(
         rig.front_app.set_app(app, "An app", None);
         hold_and_release(&rig);
 
-        assert_eq!(
-            newest_rewrite(&rig),
-            Some(Rewrite::here(RewriteOutcome::NoModel)),
-            "{label}"
-        );
+        assert_eq!(newest_rewrite(&rig), said, "{label}");
         rig.engine.shutdown().unwrap();
         let lines = fell_back_lines(&rig);
         assert_eq!(lines.len(), 1, "{label}: {lines:?}");
@@ -8175,7 +8179,7 @@ fn a_spoken_list_with_a_learned_name_goes_through_prompt_without_the_model() {
     hold_and_release(&rig);
     assert_eq!(
         pasted(&rig),
-        ["1. Open the report\n2. It needs 3 rows\n3. Ship it"]
+        ["1. Open the report\n2. It basically needs 3 rows\n3. Ship it"]
     );
 }
 
@@ -8233,6 +8237,21 @@ fn the_installed_model_writes_prompt_where_apples_is_missing() {
 }
 
 #[test]
+fn a_mac_that_says_late_that_it_has_no_model_gets_the_rules_prompt_and_no_complaint() {
+    let (rig, apple) = rig_with_apples_model("apple-missing-late", REQUEST, false);
+    *apple.edit.lock().unwrap() = None;
+    *apple.response.lock().unwrap() = Err(InflectError::Llm(
+        "apple model unavailable: needs macOS 26".to_owned(),
+    ));
+    hold_and_release(&rig);
+    assert_eq!(
+        pasted(&rig),
+        [ITS_PROMPT.replace("There are 40 rows in it", "It has 40 rows in there")]
+    );
+    assert_eq!(newest_rewrite(&rig), None);
+}
+
+#[test]
 fn a_late_model_leaves_prompt_its_layout() {
     let (rig, apple) = rig_with_apples_model("apple-late", REQUEST, false);
     *apple.delay.lock().unwrap() = Duration::from_secs(4);
@@ -8281,7 +8300,7 @@ fn a_prompt_rewrite_wrong_in_one_sentence_is_used_for_the_others() {
     rig.engine.update_settings(settings).unwrap();
     *rig.llm.response.lock().unwrap() =
         Ok("- Open the report.\n- It has 14 rows.\n- Check the footer.".to_owned());
-    let expected = "Open the report.\n- It has 40 rows.\n- Check the footer.\n- The colors of the second table are fine and nobody in the team has asked for new ones, so leave them alone.";
+    let expected = "Open the report.\n- It basically has 40 rows.\n- Check the footer.\n- The colors of the second table are fine and nobody in the team has asked for new ones, so leave them alone.";
 
     hold_and_release(&rig);
     let run = rig

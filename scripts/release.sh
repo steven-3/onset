@@ -237,6 +237,13 @@ stage_build() {
         echo "release.sh: expected Onset.app at '$app_path'" >&2
         exit 1
     fi
+    local helper
+    for helper in inflect-stt-worker inflect-llm-worker inflect-apple-worker; do
+        if ! codesign --verify --strict "$app_path/Contents/Helpers/$helper" >/dev/null 2>&1; then
+            echo "release.sh: $helper is missing from Onset.app or not signed" >&2
+            exit 1
+        fi
+    done
     refuse_private_paths "$app_path"
 
     local mac_zip_name="Onset-${version}-mac-arm64.zip"

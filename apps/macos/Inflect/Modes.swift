@@ -56,7 +56,7 @@ struct ModesPage: View {
                     .accessibilityLabel(name).accessibilityValue(about)
                     .accessibilityIdentifier(mode == nil ? "app_styles.enabled" : "")
                     .accessibilityHint(active ? "" : "Use this mode").accessibilityAddTraits(active ? .isSelected : [])
-                if mode?.polish == .llm("local") && store.missingLanguageModel != nil {
+                if let mode, needsLocalModel(mode: mode.record), store.missingLanguageModel != nil {
                     Button(CoreCopy.languageModelNeeded) { store.openLanguageModels() }.buttonStyle(.textLink)
                 }
             }
@@ -115,7 +115,7 @@ struct ModeEditor: View {
             }
             Card {
                 SettingRow("Rewrite with", help: note) { backend }
-                if mode.polish == .llm("local") && store.languageModels.isEmpty {
+                if needsLocalModel(mode: mode.record) && store.languageModels.isEmpty {
                     Rule()
                     VStack(alignment: .leading, spacing: Space.gap) {
                         Text(CoreCopy.languageModelNeeded).font(Type.label)
@@ -165,7 +165,8 @@ struct ModeEditor: View {
     private var note: String? {
         switch mode.polish {
         case .rules: return mode.custom ? "Word rules can’t follow instructions." : CoreCopy.languageModelKeepsText
-        case .llm("local"): return store.languageModels.isEmpty ? nil : CoreCopy.languageModelKeepsText
+        case .llm("local"):
+            return needsLocalModel(mode: mode.record) && store.languageModels.isEmpty ? nil : CoreCopy.languageModelKeepsText
         case let .llm(id):
             let name = store.settings.providers.first { $0.id == id }?.name ?? id.value
             return "This mode sends text to \(name). Audio stays on this Mac."

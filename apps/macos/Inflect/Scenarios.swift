@@ -4,7 +4,7 @@ import SwiftUI
 enum Scenario: String, CaseIterable {
     case fresh, typical, worst
     case noModel = "no-model", downloading, failed
-    /// A speech model, and no language model for Prompt and Professional.
+    /// A speech model, and no language model for Professional.
     case rulesOnly = "no-language-model"
     case microphone, accessibility, monitoring = "input-monitoring", rejected, engine
 

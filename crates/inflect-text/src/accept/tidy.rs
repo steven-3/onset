@@ -9,6 +9,7 @@ use super::prompt::{
 };
 use super::{AcceptanceDecision, Formatting};
 use crate::fillers::{is_auxiliary, is_mention_word, joins_with_a_comma, opens_with_a_verb};
+use crate::smart::keeps_its_case;
 
 /// `rules` without its spoken fluff, or `None` when nothing goes or the edit would not pass the
 /// check a model's edit of the same text must pass. What the word rules cut before is no part of
@@ -223,10 +224,14 @@ fn cut_openers(sentence: &str, first: bool, about_words: bool) -> Option<String>
     Some(capitalized(&sentence[spans[at].0..]))
 }
 
-/// `text` with a capital first letter, unless its first word is code ("useEffect", "src/app.ts").
+/// `text` with a capital first letter, unless its first word is code ("useEffect", "src/app.ts",
+/// "npm").
 pub fn capitalized(text: &str) -> String {
     let word = text.split_whitespace().next().unwrap_or_default();
-    let is_code = word.chars().skip(1).any(char::is_uppercase)
+    let is_code = keeps_its_case(
+        word,
+        text.trim_start().get(word.len()..).unwrap_or_default(),
+    ) || word.chars().skip(1).any(char::is_uppercase)
         || word
             .trim_end_matches(['.', ',', '?', '!', ':', ';'])
             .contains(|c: char| !c.is_alphanumeric() && !matches!(c, '\'' | '’' | '-'));

@@ -304,11 +304,11 @@ pub fn models_speech_about(installed: bool, in_use: bool) -> &'static str {
 
 pub fn models_rewriting_about(installed: bool) -> &'static str {
     if installed {
-        "Rewrites your words in Prompt and Professional. Installed. Without it, word rules only \
-         take out fillers and false starts."
+        "Rewrites your words in Professional. Installed. Without it, word rules only take out \
+         fillers and false starts. Prompt works without it."
     } else {
-        "Rewrites your words in Prompt and Professional. Not installed, so word rules only take \
-         out fillers and false starts."
+        "Rewrites your words in Professional. Not installed, so word rules only take out \
+         fillers and false starts. Prompt works without it."
     }
 }
 
@@ -438,7 +438,7 @@ const THIS_COMPUTER: &str = if cfg!(target_os = "windows") {
 
 // The language model that rewrites, for a person who has not heard of one.
 pub const LANGUAGE_MODEL_OFFER: &str =
-    "Prompt and Professional need the language model to rewrite your words.";
+    "Professional needs the language model to rewrite your words.";
 pub const LANGUAGE_MODEL_NEEDED: &str = "Needs the language model";
 pub const LANGUAGE_MODEL_WITHOUT: &str = "Until you download it, simple word rules do the work. \
      They take out fillers and false starts, and reword nothing.";

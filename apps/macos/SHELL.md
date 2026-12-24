@@ -105,7 +105,7 @@ The build wrapper changes into `apps/macos`. The native renderer uses the Rust c
 | typical | Installed models, populated lists, search, compact workspace, setup trial, listening, paused, clipboard-only and disabled history |
 | worst | Mixed scripts, emoji, long selectors, a multi-modifier shortcut and 1,000 history entries |
 | no-model | Access granted without a speech model |
-| no-language-model | Prompt and Professional without a language model: the offer in the menu and History, Models, its download and a failed one |
+| no-language-model | Professional without a language model: the offer in the menu and History, Models, its download and a failed one |
 | downloading, failed | Progress, disk space recovery and retry |
 | microphone, accessibility, input-monitoring | Each denied permission and its recovery instructions |
 | rejected | Saved service with a rejected key |

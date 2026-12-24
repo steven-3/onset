@@ -66,9 +66,27 @@ for worker in "${workers[@]}"; do
 done
 
 # The helper for Apple's on-device model. It starts on any macOS and says when there is no model.
-xcrun swiftc -O -swift-version 6 -target arm64-apple-macos14.0 -file-prefix-map "$PWD=." \
-    AppleModel/main.swift -o .build/Helpers/inflect-apple-worker
-codesign "${sign_args[@]}" .build/Helpers/inflect-apple-worker
+# It needs the macOS 26 SDK, which an older Xcode does not have. Another Xcode on this computer
+# then compiles the helper, and the app itself is built with the chosen one as before.
+has_apple_model() {
+    local sdk
+    sdk=$(DEVELOPER_DIR="$1" xcrun --sdk macosx --show-sdk-path 2>/dev/null) || return 1
+    [[ -n "$sdk" && -d "$sdk/System/Library/Frameworks/FoundationModels.framework" ]]
+}
+apple_worker=.build/Helpers/inflect-apple-worker
+rm -f "$apple_worker"
+apple_model_xcode=""
+for xcode in "${DEVELOPER_DIR:-$(xcode-select -p)}" /Applications/Xcode*.app/Contents/Developer; do
+    if has_apple_model "$xcode"; then apple_model_xcode="$xcode"; break; fi
+done
+if [[ -n "$apple_model_xcode" ]]; then
+    DEVELOPER_DIR="$apple_model_xcode" xcrun --sdk macosx swiftc -O -swift-version 6 \
+        -target arm64-apple-macos14.0 -file-prefix-map "$PWD=." AppleModel/main.swift -o "$apple_worker"
+    codesign "${sign_args[@]}" "$apple_worker"
+else
+    echo "No Xcode here has the macOS 26 SDK, so Prompt cannot ask Apple's model. Install Xcode 26 or newer." >&2
+    if [[ "$configuration" == Release ]]; then exit 1; fi
+fi
 
 xcodegen generate
 
