@@ -5,8 +5,8 @@ use inflect_core::{
     Result, SecretStore, SttEngine, TextInjector, WarmPolicy,
 };
 use inflect_llm::{
-    ConnectionVerdict, LocalLlamaOptions, ProviderBuildOptions, build_provider_with_options,
-    test_connection_with_options,
+    ConnectionVerdict, LocalLlamaOptions, LocalLlamaProvider, ProviderBuildOptions,
+    build_provider_with_options, test_connection_with_options,
 };
 use inflect_models::{
     DiskUsage, DownloadCancel, GgufInspection, HuggingFaceCandidate, HuggingFaceClient,
@@ -38,6 +38,11 @@ pub trait LlmProviderFactory: Send + Sync {
         secrets: &dyn SecretStore,
         timeout: Duration,
     ) -> ConnectionVerdict;
+
+    /// Apple's on-device model, where the app brings the helper for it.
+    fn build_apple(&self) -> Option<Arc<dyn LlmProvider>> {
+        None
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -84,6 +89,10 @@ impl LlmProviderFactory for RealLlmProviderFactory {
     ) -> ConnectionVerdict {
         let options = self.build_options(WarmPolicy::default());
         test_connection_with_options(config, secrets, &options, timeout)
+    }
+
+    fn build_apple(&self) -> Option<Arc<dyn LlmProvider>> {
+        Some(Arc::new(LocalLlamaProvider::apple()?))
     }
 }
 

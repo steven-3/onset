@@ -25,6 +25,9 @@ impl EngineActor {
             provider.unload();
             self.log_model_unloaded(ModelLoadKind::Llm, Some(cfg.id.to_string()), reason);
         }
+        if let Some(apple) = self.apple.take() {
+            apple.unload();
+        }
         self.writer_loaded = false;
         self.cached_remote_llm = None;
     }
@@ -330,7 +333,8 @@ impl EngineActor {
         let llm_worker = self
             .cached_local_llm
             .as_ref()
-            .and_then(|(_, p)| p.worker_pid());
+            .and_then(|(_, p)| p.worker_pid())
+            .or_else(|| self.apple.worker_pid());
         HelperPids {
             stt_worker,
             llm_worker,

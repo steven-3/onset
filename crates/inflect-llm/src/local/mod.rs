@@ -38,6 +38,18 @@ use std::time::{Duration, Instant};
 
 pub const WORKER_BINARY_NAME: &str = "inflect-llm-worker";
 pub const WORKER_BINARY_ENV: &str = "INFLECT_LLM_WORKER";
+/// The Mac app's helper for Apple's on-device model (apps/macos/AppleModel). It speaks the same
+/// protocol and has no model file.
+const APPLE_WORKER_BINARY_NAME: &str = "inflect-apple-worker";
+const APPLE_WORKER_BINARY_ENV: &str = "INFLECT_APPLE_WORKER";
+/// How an error of that helper starts where this Mac cannot run the model.
+pub const APPLE_MODEL_UNAVAILABLE: &str = "apple model unavailable";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Helper {
+    Llama,
+    Apple,
+}
 
 #[derive(Debug, Clone)]
 pub struct LocalLlamaOptions {
@@ -65,6 +77,7 @@ pub struct LocalLlamaProvider {
     id: ProviderId,
     model_path: PathBuf,
     options: LocalLlamaOptions,
+    helper: Helper,
     #[cfg(feature = "local-llama")]
     worker: Arc<WorkerSlot>,
 }
@@ -89,8 +102,34 @@ impl LocalLlamaProvider {
             id,
             model_path,
             options,
+            helper: Helper::Llama,
             #[cfg(feature = "local-llama")]
             worker: Arc::new(WorkerSlot::new()),
+        }
+    }
+
+    /// Apple's on-device model, when its helper is beside this program. Whether this Mac can run
+    /// the model is known once the helper has started.
+    #[cfg(feature = "local-llama")]
+    pub fn apple() -> Option<Self> {
+        let worker_binary = locate_helper(APPLE_WORKER_BINARY_NAME, APPLE_WORKER_BINARY_ENV)
+            .filter(|_| cfg!(target_os = "macos"))?;
+        let options = LocalLlamaOptions {
+            unload_after_idle: None,
+            worker_binary: Some(worker_binary),
+            ..LocalLlamaOptions::default()
+        };
+        Some(Self {
+            helper: Helper::Apple,
+            ..Self::with_options(ProviderId::local(), PathBuf::new(), options)
+        })
+    }
+
+    #[cfg(feature = "local-llama")]
+    fn check_model_file(&self) -> std::result::Result<(), String> {
+        match self.helper {
+            Helper::Llama => validate_gguf_file(&self.model_path),
+            Helper::Apple => Ok(()),
         }
     }
 
@@ -173,7 +212,7 @@ impl LocalLlamaProvider {
         #[cfg(feature = "local-llama")]
         {
             let _ = remaining_or_expired(deadline)?;
-            validate_gguf_file(&self.model_path).map_err(InflectError::Llm)?;
+            self.check_model_file().map_err(InflectError::Llm)?;
 
             let mut guard = self.worker.lock_until(deadline, None)?;
             guard.check_alive();
@@ -214,7 +253,7 @@ impl LocalLlamaProvider {
         }
         #[cfg(feature = "local-llama")]
         {
-            if let Err(detail) = validate_gguf_file(&self.model_path) {
+            if let Err(detail) = self.check_model_file() {
                 return ConnectionVerdict::WrongModel { detail };
             }
             match locate_worker_binary(self.options.worker_binary.as_deref()) {
@@ -262,7 +301,7 @@ impl LlmProvider for LocalLlamaProvider {
         {
             let started = Instant::now();
             let _ = remaining_or_expired(req.deadline)?;
-            validate_gguf_file(&self.model_path).map_err(InflectError::Llm)?;
+            self.check_model_file().map_err(InflectError::Llm)?;
 
             let mut guard = self.worker.lock_until(req.deadline, None)?;
             guard.check_alive();
@@ -326,7 +365,7 @@ impl LocalLlamaProvider {
                 ));
             }
             let _ = remaining_or_expired(req.deadline)?;
-            validate_gguf_file(&self.model_path).map_err(InflectError::Llm)?;
+            self.check_model_file().map_err(InflectError::Llm)?;
 
             let mut guard = self.worker.lock_until(req.deadline, cancel)?;
             self.complete_with_guard(&mut guard, req, cancel, started, on_token)
@@ -557,31 +596,42 @@ pub(crate) fn locate_worker_binary(explicit: Option<&Path>) -> Result<PathBuf> {
         )));
     }
 
-    if let Some(from_env) = env::var_os(WORKER_BINARY_ENV)
+    locate_helper(WORKER_BINARY_NAME, WORKER_BINARY_ENV).ok_or_else(|| {
+        InflectError::Llm(format!(
+            "local llama worker binary '{WORKER_BINARY_NAME}{}' not found; build it with `cargo build --release -p inflect-llm --features local-llama-worker --bin {WORKER_BINARY_NAME}`",
+            env::consts::EXE_SUFFIX
+        ))
+    })
+}
+
+/// The helper `name`: the one `variable` names, or one beside this program or on the PATH.
+#[cfg(feature = "local-llama")]
+fn locate_helper(name: &str, variable: &str) -> Option<PathBuf> {
+    if let Some(from_env) = env::var_os(variable)
         && !from_env.is_empty()
     {
         let p = PathBuf::from(from_env);
         if p.is_file() {
-            return Ok(p);
+            return Some(p);
         }
     }
 
-    let bin_name = format!("{WORKER_BINARY_NAME}{}", env::consts::EXE_SUFFIX);
+    let bin_name = format!("{name}{}", env::consts::EXE_SUFFIX);
     if let Ok(exe) = env::current_exe()
         && let Some(dir) = exe.parent()
     {
         let direct = dir.join(&bin_name);
         if direct.is_file() {
-            return Ok(direct);
+            return Some(direct);
         }
         if let Some(parent) = dir.parent() {
             let sibling = parent.join(&bin_name);
             if sibling.is_file() {
-                return Ok(sibling);
+                return Some(sibling);
             }
             let helpers = parent.join("Helpers").join(&bin_name);
             if helpers.is_file() {
-                return Ok(helpers);
+                return Some(helpers);
             }
         }
     }
@@ -590,14 +640,12 @@ pub(crate) fn locate_worker_binary(explicit: Option<&Path>) -> Result<PathBuf> {
         for dir in env::split_paths(&path_var) {
             let candidate = dir.join(&bin_name);
             if candidate.is_file() {
-                return Ok(candidate);
+                return Some(candidate);
             }
         }
     }
 
-    Err(InflectError::Llm(format!(
-        "local llama worker binary '{bin_name}' not found; build it with `cargo build --release -p inflect-llm --features local-llama-worker --bin {WORKER_BINARY_NAME}`"
-    )))
+    None
 }
 
 #[cfg(feature = "local-llama")]

@@ -231,8 +231,10 @@ fn mode_info(mode: &Mode) -> ModeInfo {
     }
 }
 
+/// The rules lay a prompt out by themselves, and an edit of whole sentences would lose that.
 fn rewrites(mode: &Mode) -> bool {
-    matches!(mode.polish, PolishBackend::Llm(_)) && !matches!(mode.kind, ModeKind::Raw)
+    matches!(mode.polish, PolishBackend::Llm(_))
+        && !matches!(mode.kind, ModeKind::Raw | ModeKind::Prompt)
 }
 
 fn mode_by_id(id: &str) -> Mode {
@@ -311,7 +313,9 @@ mod tests {
     fn only_modes_a_model_improves_ask_for_one() {
         let engine = engine(&[]);
         let ask = |mode: &str| engine.rewrite_request("can you send it".into(), mode.into());
-        assert!(ask("casual").is_none() && ask("clean").is_none() && ask("raw").is_none());
+        for rules_alone in ["casual", "clean", "raw", "prompt"] {
+            assert!(ask(rules_alone).is_none(), "{rules_alone}");
+        }
         for mode in modes().into_iter().filter(|mode| mode.rewrites) {
             assert!(ask(&mode.id).is_some(), "{}", mode.id);
         }
@@ -441,29 +445,28 @@ mod tests {
     #[test]
     fn a_rewrite_in_another_language_may_not_drop_a_word_that_is_a_filler_in_english() {
         let german = TextEngine::new(Vec::new(), true, Some("de-DE".into()));
-        for mode in ["professional", "prompt"] {
-            let accepts = |said: &str, wrote: &str| {
-                let request = german.rewrite_request(said.into(), mode.into()).unwrap();
-                german
-                    .accept_rewrite(request.source, wrote.into(), mode.into())
-                    .is_some()
-            };
-            let said = "Was will er morgen im Park machen";
-            assert!(
-                accepts(said, "Was will er morgen im Park machen?"),
-                "{mode}"
-            );
-            assert!(!accepts(said, "Was will morgen im Park machen?"), "{mode}");
-            let said = "Ich komme morgen nicht zum Treffen in Berlin";
-            assert!(
-                accepts(said, "Ich komme morgen nicht zum Treffen in Berlin."),
-                "{mode}"
-            );
-            assert!(
-                !accepts(said, "Ich komme morgen zum Treffen in Berlin."),
-                "{mode}"
-            );
-        }
+        let mode = "professional";
+        let accepts = |said: &str, wrote: &str| {
+            let request = german.rewrite_request(said.into(), mode.into()).unwrap();
+            german
+                .accept_rewrite(request.source, wrote.into(), mode.into())
+                .is_some()
+        };
+        let said = "Was will er morgen im Park machen";
+        assert!(
+            accepts(said, "Was will er morgen im Park machen?"),
+            "{mode}"
+        );
+        assert!(!accepts(said, "Was will morgen im Park machen?"), "{mode}");
+        let said = "Ich komme morgen nicht zum Treffen in Berlin";
+        assert!(
+            accepts(said, "Ich komme morgen nicht zum Treffen in Berlin."),
+            "{mode}"
+        );
+        assert!(
+            !accepts(said, "Ich komme morgen zum Treffen in Berlin."),
+            "{mode}"
+        );
     }
 
     #[test]

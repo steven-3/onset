@@ -1,9 +1,11 @@
-//! What the Prompt style does without a model, and with a rewrite that is only partly usable.
+//! The words of a Prompt dictation before they are laid out (`prompt_format_tests.rs`), and what a
+//! rewrite of plain sentences may change of them, as in a language whose lines are not checked.
 
 use inflect_core::{Mode, ModeKind};
 use inflect_text::{
     AcceptanceDecision, Formatting, ModelRewrite, RejectReason, VocabMatcher, check_model_output,
-    cuts_from_model, polish_with_rules, prepare_for_model, rewrite_from_model,
+    cuts_from_model, polish_with_rules, prepare_for_model, prompt_draft_with_hits,
+    rewrite_from_model,
 };
 
 fn rules(text: &str, mode: &Mode) -> String {
@@ -11,7 +13,13 @@ fn rules(text: &str, mode: &Mode) -> String {
 }
 
 fn prompt(text: &str) -> String {
-    rules(text, &Mode::prompt())
+    words(text, Formatting::Smart)
+}
+
+fn words(text: &str, formatting: Formatting) -> String {
+    let matcher = VocabMatcher::compile(&[]);
+    let (draft, _) = prompt_draft_with_hits(text, &Mode::prompt(), &matcher, formatting).unwrap();
+    draft.words().to_owned()
 }
 
 /// What goes out for `raw` when the model wrote `model`, and why it was not used whole.
@@ -197,8 +205,8 @@ fn every_prompt_rules_text_passes_the_check_a_rewrite_must_pass() {
         for (said, _) in cases(set) {
             let wrote = prompt(&said);
             // Prompt and Clean also differ in their figures, which are no cut.
-            let plain = |mode| polish_with_rules(&said, &mode, &[], Formatting::Plain).unwrap();
-            if plain(Mode::prompt()) == plain(Mode::clean()) {
+            let clean = polish_with_rules(&said, &Mode::clean(), &[], Formatting::Plain).unwrap();
+            if words(&said, Formatting::Plain) == clean {
                 continue;
             }
             // The text a model would edit, which holds the lists and digits the rules write.

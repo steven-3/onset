@@ -27,7 +27,7 @@ targets:
           set -eu
           helpers="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
           mkdir -p "$helpers"
-          for worker in inflect-llm-worker inflect-stt-worker; do
+          for worker in inflect-llm-worker inflect-stt-worker inflect-apple-worker; do
               if test -x "$SRCROOT/.build/Helpers/$worker"; then
                   cp "$SRCROOT/.build/Helpers/$worker" "$helpers/$worker"
               else

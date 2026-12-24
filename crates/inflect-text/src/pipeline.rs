@@ -2,9 +2,10 @@ use crate::accept::cut_spoken_fluff;
 use crate::false_starts::remove_safe_false_starts;
 use crate::fillers::remove_fillers;
 use crate::format::format_for;
+use crate::request::PromptDraft;
 use crate::smart::{self, Figures, Formatting};
 use crate::vocab::{VocabMatchResult, VocabMatcher};
-use inflect_core::{Mode, ModeKind, Result, VocabEntry};
+use inflect_core::{Mode, ModeKind, Result, VocabEntry, VocabId};
 
 pub fn polish_with_rules(
     text: &str,
@@ -38,7 +39,22 @@ pub fn polish_with_matcher_with_hits(
     matcher: &VocabMatcher,
     formatting: Formatting,
 ) -> Result<VocabMatchResult> {
-    polish_traced(text, mode, matcher, formatting, &mut Vec::new())
+    let mut polished = polish_traced(text, mode, matcher, formatting, &mut Vec::new())?;
+    if matches!(mode.kind, ModeKind::Prompt) {
+        polished.text = PromptDraft::new(&polished.text, formatting).text();
+    }
+    Ok(polished)
+}
+
+/// The words of a dictation in the Prompt mode before they are laid out as a prompt.
+pub fn prompt_draft_with_hits(
+    text: &str,
+    mode: &Mode,
+    matcher: &VocabMatcher,
+    formatting: Formatting,
+) -> Result<(PromptDraft, Vec<VocabId>)> {
+    let words = polish_traced(text, mode, matcher, formatting, &mut Vec::new())?;
+    Ok((PromptDraft::new(&words.text, formatting), words.matched_ids))
 }
 
 /// The names of the smart formatting rules that changed `text` on its way through the Clean or

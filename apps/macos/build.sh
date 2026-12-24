@@ -65,6 +65,11 @@ for worker in "${workers[@]}"; do
     codesign "${sign_args[@]}" ".build/Helpers/$worker"
 done
 
+# The helper for Apple's on-device model. It starts on any macOS and says when there is no model.
+xcrun swiftc -O -swift-version 6 -target arm64-apple-macos14.0 -file-prefix-map "$PWD=." \
+    AppleModel/main.swift -o .build/Helpers/inflect-apple-worker
+codesign "${sign_args[@]}" .build/Helpers/inflect-apple-worker
+
 xcodegen generate
 
 version_args=()

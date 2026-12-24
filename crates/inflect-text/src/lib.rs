@@ -9,6 +9,7 @@ mod phonetic;
 mod pieces;
 pub mod pipeline;
 pub mod prompts;
+mod request;
 mod smart;
 mod sounds;
 pub mod vocab;
@@ -32,9 +33,10 @@ pub use learn::{
 pub use pieces::{Piece, fit_between, pieces};
 pub use pipeline::{
     polish_with_matcher, polish_with_matcher_with_hits, polish_with_rules, prepare_for_model,
-    smart_rules_fired,
+    prompt_draft_with_hits, smart_rules_fired,
 };
 pub use prompts::{PromptPair, build_mode_prompt, build_piece_prompt};
+pub use request::{PromptDraft, PromptRewrite, prompt_instructions};
 pub use smart::Formatting;
 pub use vocab::{
     FuzzyStrictness, VocabMatchResult, VocabMatcher, apply_vocabulary, vocabulary_hints,

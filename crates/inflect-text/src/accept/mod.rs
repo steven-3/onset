@@ -10,8 +10,9 @@ mod tidy;
 
 use cuts::leaves_out_a_sentence;
 pub use cuts::{ModelRewrite, cuts_from_model, is_messy, model_may_cut, rewrite_from_model};
+pub(crate) use prompt::{asks_for_an_action, lower_words, without_opener, word_spans};
 use prompt::{check_prompt_output, dropped_qualifier, lost_a_question};
-pub(crate) use tidy::{cut_spoken_fluff, split_sentences};
+pub(crate) use tidy::{capitalized, cut_spoken_fluff, split_sentences};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RejectReason {

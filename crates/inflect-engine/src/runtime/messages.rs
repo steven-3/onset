@@ -310,6 +310,8 @@ pub(crate) enum EngineMsg {
         session: SessionId,
         text: Option<String>,
     },
+    /// This Mac cannot run Apple's on-device model.
+    AppleModelMissing,
     RewriteAnswer {
         session: SessionId,
         id: u64,

@@ -16,7 +16,7 @@ struct AppleRewriting: View {
             Section {
                 LabeledContent(SettingWords.label("rewrite_with_apple_intelligence"), value: "Off")
             } footer: {
-                Footnote("Turn on Apple Intelligence in Settings to improve Professional and Prompt.")
+                Footnote("Turn on Apple Intelligence in Settings to improve Professional.")
             }
         default:
             EmptyView()

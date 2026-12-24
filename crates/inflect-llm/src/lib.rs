@@ -20,5 +20,8 @@ pub use factory::{
 pub use gemini::{DEFAULT_GEMINI_BASE_URL, GeminiProvider};
 pub use http::{ConnectionVerdict, RemoteModel};
 pub use inflect_core::{PROVIDER_PRESETS, ProviderPreset, ProviderProtocol, find_provider_preset};
-pub use local::{LocalLlamaOptions, LocalLlamaProvider, WORKER_BINARY_ENV, WORKER_BINARY_NAME};
+pub use local::{
+    APPLE_MODEL_UNAVAILABLE, LocalLlamaOptions, LocalLlamaProvider, WORKER_BINARY_ENV,
+    WORKER_BINARY_NAME,
+};
 pub use openai::OpenAiCompatibleProvider;

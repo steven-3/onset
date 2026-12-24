@@ -8,7 +8,7 @@ apps/macos/build.sh --release
 open apps/macos/.build/Build/Products/Release/Onset.app
 ```
 
-The Release build requires both model workers. Copy Onset.app to Applications on the target Mac before granting permissions. The script verifies a local signature. It does not notarize the app or sign it with Developer ID. Run `apps/macos/build.sh` for the optimized Local build at `apps/macos/.build/Build/Products/Local/Onset.app`. Local can build with a missing worker, but recognition requires `inflect-stt-worker` and local language models require `inflect-llm-worker`.
+The Release build requires both model workers. Copy Onset.app to Applications on the target Mac before granting permissions. The script verifies a local signature. It does not notarize the app or sign it with Developer ID. Run `apps/macos/build.sh` for the optimized Local build at `apps/macos/.build/Build/Products/Local/Onset.app`. Local can build with a missing worker, but recognition requires `inflect-stt-worker` and local language models require `inflect-llm-worker`. The script also compiles `inflect-apple-worker` from `AppleModel/main.swift`, which asks Apple's on-device model for the Prompt mode. macOS 14 and 15 do not have that model, and Onset then uses the installed one.
 
 ## Opening and quitting Onset
 

@@ -1,3 +1,4 @@
+mod apple;
 mod auto;
 mod delivery;
 mod diagnostics;
@@ -21,6 +22,7 @@ use crate::history_store::HistoryStore;
 use crate::log::{LogEvent, LogHandle, LogMode, LogSender, ModelLoadKind, open_log_handle};
 use crate::settings_store::SettingsStore;
 use crate::vocab_store::VocabStore;
+use apple::AppleModel;
 use failure::Fault;
 use history::HistoryCmd;
 use inflect_core::{
@@ -285,6 +287,7 @@ pub(crate) fn spawn_runtime(
         warm_up_threads: Vec::new(),
         cached_local_llm: None,
         cached_remote_llm: None,
+        apple: AppleModel::default(),
         llm_threads: Vec::new(),
         delivery_warmed: false,
         idle_unload_at: None,
@@ -369,6 +372,7 @@ struct EngineActor {
     warm_up_threads: Vec<JoinHandle<()>>,
     cached_local_llm: Option<(ProviderConfig, Arc<dyn LlmProvider>)>,
     cached_remote_llm: Option<(ProviderConfig, Arc<dyn LlmProvider>)>,
+    apple: AppleModel,
     llm_threads: Vec<JoinHandle<()>>,
     delivery_warmed: bool,
     idle_unload_at: Option<Instant>,
@@ -511,6 +515,9 @@ impl EngineActor {
         self.cached_remote_llm = None;
         if let Some((_, provider)) = &llm_provider {
             provider.unload();
+        }
+        if let Some(apple) = self.apple.take() {
+            apple.unload();
         }
         for handle in self.llm_threads.drain(..) {
             let _ = handle.join();
@@ -830,6 +837,7 @@ impl EngineActor {
                 id,
                 answer,
             } => self.handle_rewrite_answer(session, id, answer),
+            EngineMsg::AppleModelMissing => self.handle_apple_model_missing(),
             EngineMsg::CaptureFailed { session, error } => {
                 self.fail_dictation(session, Fault::Capture, error, None);
             }
@@ -998,7 +1006,7 @@ impl EngineActor {
                 self.other_app_at_paste(session, look, app);
             }
             EngineMsg::MemoryPressure(pressure) => self.memory_pressure_changed(pressure),
-            EngineMsg::WriterLoaded => self.writer_loaded = self.cached_local_llm.is_some(),
+            EngineMsg::WriterLoaded => self.writer_loaded = self.has_a_writer(),
             EngineMsg::AppInFront { app } => self.app_came_to_front(app),
             EngineMsg::AttachStream { session } => {
                 let recording = matches!(self.session, SessionState::Recording { session: s, .. } if s == session);

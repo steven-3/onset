@@ -309,6 +309,11 @@ fn requests_an_action(words: &[String]) -> bool {
     })
 }
 
+/// `text` asks the assistant to do something: "can you rename it?".
+pub(crate) fn asks_for_an_action(text: &str) -> bool {
+    requests_an_action(&lower_words(text))
+}
+
 /// The request stops before what its last word waits for: "shut the gate instead of". After a
 /// question word or a second subject a preposition may end it: "tell me what it is for".
 fn is_unfinished(rest: &[String]) -> bool {
@@ -422,7 +427,7 @@ fn find_run(words: &[String], phrase: &str) -> Option<usize> {
 }
 
 /// Lowercase words with straight apostrophes kept inside them.
-pub(super) fn lower_words(text: &str) -> Vec<String> {
+pub(crate) fn lower_words(text: &str) -> Vec<String> {
     let text = text.replace('’', "'");
     word_spans(&text)
         .into_iter()
@@ -704,7 +709,7 @@ static LIST_MARKERS: LazyLock<Vec<String>> = LazyLock::new(|| {
 });
 
 /// The byte ranges of the words of `text`: letters, digits and apostrophes inside a word.
-pub(super) fn word_spans(text: &str) -> Vec<(usize, usize)> {
+pub(crate) fn word_spans(text: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     let mut start = None;
     for (at, ch) in text.char_indices() {
@@ -921,7 +926,7 @@ pub(super) fn sentence_len(text: &str) -> usize {
     text.len()
 }
 
-pub(super) fn without_opener(sentence: &str) -> String {
+pub(crate) fn without_opener(sentence: &str) -> String {
     let mut rest = sentence;
     let mut was_framed_as_question = false;
     while let Some((len, frame)) = leading_opener(rest) {

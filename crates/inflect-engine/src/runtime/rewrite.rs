@@ -9,7 +9,7 @@
 
 use super::pipeline::empty_transcript;
 use super::style::SetAside;
-use super::{EngineActor, EngineMsg, Reply, StyleState, elapsed_ms, epoch_ms};
+use super::{EngineActor, EngineMsg, Reply, StyleState, apple, elapsed_ms, epoch_ms};
 use crate::engine::PolishRun;
 use crate::log::{FallbackLogPayload, LogEvent};
 use inflect_core::{
@@ -18,9 +18,10 @@ use inflect_core::{
     SessionEvent, SessionId, SessionState, Transcript, VocabEntry, VocabId,
 };
 use inflect_text::{
-    Formatting, ModelRewrite, RejectReason, VocabMatchResult, VocabMatcher, build_mode_prompt,
-    build_piece_prompt, cuts_from_model, fit_between, model_may_cut, pieces,
-    polish_with_matcher_with_hits, prepare_for_model, rewrite_from_model,
+    Formatting, ModelRewrite, PromptDraft, PromptPair, RejectReason, VocabMatchResult,
+    VocabMatcher, build_mode_prompt, build_piece_prompt, cuts_from_model, fit_between,
+    model_may_cut, pieces, polish_with_matcher_with_hits, prepare_for_model,
+    prompt_draft_with_hits, prompt_instructions, rewrite_from_model,
 };
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,6 +34,11 @@ const LOCAL_LLM_WARM_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long Clean waits for the model after release. Clean is the rules' text; the model only
 /// takes more out of it, and one piece of 15 to 40 words takes it 100 to 300 ms.
 const CLEAN_WAIT_MS: u32 = 400;
+/// How long Prompt waits for a model on this computer after release. What it wrote until then is
+/// used, and the rules write the rest.
+const PROMPT_WAIT_MS: u32 = 1_000;
+/// How long it waits for a model at work on a request of a few words.
+const SHORT_PROMPT_WAIT_MS: u32 = 150;
 /// How long the built-in model may take for one piece. The time after release is shorter and
 /// ends a request by a cancel, which leaves the helper running.
 const LOCAL_ANSWER_LIMIT: Duration = Duration::from_secs(10);
@@ -47,9 +53,42 @@ enum Writer {
     Missing(RewriteOutcome),
     Model {
         provider: Arc<dyn LlmProvider>,
-        /// The model runs on this computer, so it may read the words before release.
-        local: bool,
+        by: By,
     },
+}
+
+/// Where a model runs, and what it can be trusted with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum By {
+    /// The installed model. It runs on this computer, so it may read the words before release.
+    Local,
+    /// Apple's, on this computer too.
+    Apple,
+    /// A connected service, which gets the words after release, all at once.
+    Service,
+}
+
+impl By {
+    fn local(self) -> bool {
+        self != Self::Service
+    }
+
+    /// The 1.5B model made up what to do in a third of its first lines.
+    fn leads(self) -> bool {
+        self != Self::Local
+    }
+}
+
+/// About how long Apple's model takes for an answer: 0.4 seconds to read, and 25 ms for each word
+/// it writes. A first line has 12 words at most.
+fn apple_answer(prompt: Option<&PromptDraft>, source: &str) -> Duration {
+    let first_line = prompt.is_some_and(|prompt| prompt.asks_for_lead() == source);
+    let words = if first_line {
+        12
+    } else {
+        source.split_whitespace().count()
+    };
+    Duration::from_millis(400 + 25 * words as u64)
 }
 
 /// Why a request brought no text.
@@ -80,6 +119,9 @@ struct Draft {
     asks: Vec<Ask>,
     /// The text is edited in pieces by the built-in model.
     split: bool,
+    /// The lines of a Prompt dictation.
+    prompt: Option<PromptDraft>,
+    by: By,
     formatting: Formatting,
 }
 
@@ -124,12 +166,36 @@ impl Draft {
         matcher: &VocabMatcher,
         formatting: Formatting,
         prompt_formatting: Formatting,
-        local: bool,
+        by: By,
     ) -> Result<Self> {
-        let rules = polish_with_matcher_with_hits(text, mode, matcher, formatting)?;
-        let split = in_pieces(mode, local);
-        let asks = if split {
-            pieces(&rules.text)
+        let mut prompt = None;
+        let mut words = None;
+        let rules = if matches!(mode.kind, ModeKind::Prompt) {
+            let (draft, matched_ids) = prompt_draft_with_hits(text, mode, matcher, formatting)?;
+            let text = draft.text();
+            if draft.is_foreign() {
+                words = Some(draft.words().to_owned());
+            } else {
+                prompt = Some(draft);
+            }
+            VocabMatchResult { text, matched_ids }
+        } else {
+            polish_with_matcher_with_hits(text, mode, matcher, formatting)?
+        };
+        let split = prompt.is_none() && in_pieces(mode, by.local());
+        let asks = if let Some(prompt) = &prompt {
+            prompt
+                .asks(by.leads(), !by.local())
+                .into_iter()
+                .map(|source| Ask {
+                    source,
+                    rules: String::new(),
+                    gap: String::new(),
+                    skip: false,
+                })
+                .collect()
+        } else if split {
+            pieces(words.as_deref().unwrap_or(&rules.text))
                 .into_iter()
                 .map(|piece| Ask {
                     source: piece.text.to_owned(),
@@ -141,7 +207,7 @@ impl Draft {
         } else {
             vec![Ask {
                 source: prepare_for_model(text, mode, matcher, formatting).text,
-                rules: rules.text.clone(),
+                rules: words.unwrap_or_else(|| rules.text.clone()),
                 gap: String::new(),
                 skip: false,
             }]
@@ -151,6 +217,8 @@ impl Draft {
             rules,
             asks,
             split,
+            prompt,
+            by,
             formatting: prompt_formatting,
         })
     }
@@ -160,6 +228,10 @@ impl Draft {
     }
 
     /// The texts to ask about, in order.
+    fn is_a_short_prompt(&self) -> bool {
+        self.prompt.as_ref().is_some_and(PromptDraft::is_short)
+    }
+
     fn sources(&self) -> impl Iterator<Item = &String> {
         self.asks
             .iter()
@@ -168,7 +240,12 @@ impl Draft {
     }
 
     fn request(&self, source: &str, vocab: &[VocabEntry], deadline: Instant) -> Result<LlmRequest> {
-        let prompt = if self.split {
+        let prompt = if self.prompt.is_some() {
+            PromptPair {
+                system: prompt_instructions(self.by.leads()).to_owned(),
+                user: source.to_owned(),
+            }
+        } else if self.split {
             build_piece_prompt(&self.mode, source, self.formatting)?
         } else {
             let transcript = Transcript {
@@ -179,7 +256,7 @@ impl Draft {
         };
         // An edit is no longer than its piece. A model that goes on is repeating itself.
         let words = u32::try_from(source.split_whitespace().count()).unwrap_or(u32::MAX);
-        let most = if self.split {
+        let most = if self.split || (self.prompt.is_some() && self.by.local()) {
             words.saturating_mul(3).saturating_add(32)
         } else {
             MAX_LLM_TOKENS
@@ -198,7 +275,21 @@ impl Draft {
         let (mut asked, mut used, mut changed) = (false, false, false);
         let mut rejected: Option<(RejectReason, &'static str)> = None;
         let mut miss: Option<Miss> = None;
-        for ask in &self.asks {
+        if let Some(prompt) = &self.prompt {
+            let answer = |source: &str| answers.get(source)?.as_deref().ok();
+            let rewrite = prompt.with_answers(self.by.leads(), !self.by.local(), answer);
+            asked = !self.asks.is_empty();
+            used = rewrite.used;
+            rejected = rewrite
+                .refused
+                .map(|reason| (reason, reason.as_str_for_part()));
+            miss = self.sources().find_map(|source| match answers.get(source) {
+                None => Some(Miss::TooSlow),
+                Some(answer) => answer.as_ref().err().cloned(),
+            });
+            text = rewrite.text;
+        }
+        for ask in self.asks.iter().filter(|_| self.prompt.is_none()) {
             let mut out = None;
             if ask.skip {
                 // What any answer would have given, "Can you check it?" as "Check it." included.
@@ -275,6 +366,9 @@ impl Draft {
             (None, Some(Miss::TooSlow)) => Some(RewriteOutcome::TooSlow),
             (None, Some(Miss::Failed(_))) => Some(RewriteOutcome::ModelError),
         };
+        if used && self.prompt.is_none() && matches!(self.mode.kind, ModeKind::Prompt) {
+            text = PromptDraft::new(&text, Formatting::Foreign).text();
+        }
         let (text, hits) = if used || changed {
             let after = matcher.apply_with_hits(&text);
             let hits = merge_vocab_hits(&self.rules.matched_ids, &after.matched_ids);
@@ -297,7 +391,7 @@ impl Draft {
 pub(super) struct Rewriting {
     session: SessionId,
     provider: Arc<dyn LlmProvider>,
-    local: bool,
+    by: By,
     /// What the model made of each text it was asked about.
     answers: HashMap<String, Answer>,
     /// What is still to be asked, in order.
@@ -348,6 +442,31 @@ impl Rewriting {
         }
     }
 
+    /// Nobody waits for a new first line when the one from the last pause still says what to do.
+    fn keep_early_lead(&mut self) {
+        let answers = &self.answers;
+        if let Some(prompt) = &self.draft.prompt
+            && prompt
+                .early_lead(|source| answers.get(source)?.as_deref().ok())
+                .is_some()
+        {
+            let ask = prompt.asks_for_lead();
+            self.draft.asks.retain(|other| other.source != ask);
+        }
+    }
+
+    /// Nobody waits for a few words: what the model has written of them, or is at work on, is
+    /// all it is asked.
+    fn ask_no_more_when_short(&mut self) {
+        if self.by.local() && self.draft.is_a_short_prompt() {
+            let (answers, running) = (&self.answers, &self.running);
+            self.draft.asks.retain(|ask| {
+                answers.contains_key(&ask.source)
+                    || running.as_ref().is_some_and(|r| r.source == ask.source)
+            });
+        }
+    }
+
     pub(super) fn deadline(&self) -> Option<Instant> {
         self.release.map(|release| release.deadline)
     }
@@ -359,13 +478,19 @@ impl EngineActor {
     /// one it is written by rules. A mode the user selected keeps the provider it names. Clean
     /// has only ever the built-in model.
     fn writer(&mut self, session: Option<SessionId>, mode: &Mode) -> Writer {
+        if let Some(provider) = self.apple_model_for(mode) {
+            return Writer::Model {
+                provider,
+                by: By::Apple,
+            };
+        }
         let provider_id = match &mode.polish {
             PolishBackend::Llm(id) => id,
             PolishBackend::Rules if matches!(mode.kind, ModeKind::Clean) => {
                 return match self.local_llama_provider() {
                     Some(provider) => Writer::Model {
                         provider,
-                        local: true,
+                        by: By::Local,
                     },
                     None => Writer::Rules,
                 };
@@ -386,7 +511,11 @@ impl EngineActor {
         match self.get_or_build_llm(&config) {
             Ok(provider) => Writer::Model {
                 provider,
-                local: is_local(&config),
+                by: if is_local(&config) {
+                    By::Local
+                } else {
+                    By::Service
+                },
             },
             Err(_) => Writer::Missing(RewriteOutcome::ModelError),
         }
@@ -419,6 +548,7 @@ impl EngineActor {
         match &mode.polish {
             // Whether a model is installed is looked up later: capture does not wait for it.
             PolishBackend::Rules => only_cuts(&mode),
+            PolishBackend::Llm(_) if self.may_use_apple(&mode) => true,
             PolishBackend::Llm(id) => self
                 .resolve_provider_config(id)
                 .is_some_and(|cfg| matches!(cfg.kind, ProviderKind::LocalLlama { .. })),
@@ -434,16 +564,14 @@ impl EngineActor {
         if matches!(mode.polish, PolishBackend::Rules) && !only_cuts(&mode) {
             return;
         }
-        if let Writer::Model {
-            provider,
-            local: true,
-        } = self.writer(None, &mode)
+        if let Writer::Model { provider, by } = self.writer(None, &mode)
+            && by.local()
         {
-            self.warm_writer(provider, mode);
+            self.warm_writer(provider, by, mode);
         }
     }
 
-    fn warm_writer(&mut self, provider: Arc<dyn LlmProvider>, mode: Mode) {
+    fn warm_writer(&mut self, provider: Arc<dyn LlmProvider>, by: By, mode: Mode) {
         // Clean works without the model. It does not load one that is to leave memory at once.
         if only_cuts(&mode) && self.settings.warm.unload_after_idle_secs == Some(0) {
             return;
@@ -454,7 +582,10 @@ impl EngineActor {
             .name("inflect-llm-warm".to_owned())
             .spawn(move || {
                 let deadline = Instant::now() + LOCAL_LLM_WARM_TIMEOUT;
-                if provider.warm(deadline).is_err() {
+                if let Err(error) = provider.warm(deadline) {
+                    if by == By::Apple && apple::is_missing(&error.to_string()) {
+                        let _ = tx.send(EngineMsg::AppleModelMissing);
+                    }
                     return;
                 }
                 let _ = tx.send(EngineMsg::WriterLoaded);
@@ -462,7 +593,12 @@ impl EngineActor {
                 // keeps what it has read. Have it read them while the user is still speaking,
                 // so the first piece starts at its own words. The prompt is built on this
                 // thread to keep the key-down path free of it.
-                let prompt = if in_pieces(&mode, true) {
+                let prompt = if matches!(mode.kind, ModeKind::Prompt) {
+                    Ok(PromptPair {
+                        system: prompt_instructions(by.leads()).to_owned(),
+                        user: String::new(),
+                    })
+                } else if in_pieces(&mode, true) {
                     build_piece_prompt(&mode, "", formatting)
                 } else {
                     build_mode_prompt(&mode, &empty_transcript(), None, &[], formatting)
@@ -502,13 +638,12 @@ impl EngineActor {
         }
         let mode = self.dictation_mode(Some(session));
         // Never sends words to a service while recording.
-        let Writer::Model {
-            provider,
-            local: true,
-        } = self.writer(Some(session), &mode)
-        else {
+        let Writer::Model { provider, by } = self.writer(Some(session), &mode) else {
             return;
         };
+        if !by.local() {
+            return;
+        }
         let formatting = self.text_formatting(None);
         let prompt_formatting = self.prompt_formatting();
         let Ok(draft) = Draft::new(
@@ -517,11 +652,11 @@ impl EngineActor {
             &self.vocab_matcher,
             formatting,
             prompt_formatting,
-            true,
+            by,
         ) else {
             return;
         };
-        self.go_on_rewriting(session, draft, provider, true, None);
+        self.go_on_rewriting(session, draft, provider, by, None);
     }
 
     /// Starts the rewrite of `session`, or goes on with the one under way when it is by the same
@@ -531,7 +666,7 @@ impl EngineActor {
         session: SessionId,
         draft: Draft,
         provider: Arc<dyn LlmProvider>,
-        local: bool,
+        by: By,
         release: Option<Release>,
     ) {
         let goes_on = self.rewriting.as_ref().is_some_and(|r| {
@@ -555,7 +690,7 @@ impl EngineActor {
             None => self.rewriting.insert(Rewriting {
                 session,
                 provider,
-                local,
+                by,
                 answers: HashMap::new(),
                 wanted: VecDeque::new(),
                 running: None,
@@ -564,6 +699,10 @@ impl EngineActor {
             }),
         };
         rewriting.release = release;
+        if release.is_some() {
+            rewriting.keep_early_lead();
+            rewriting.ask_no_more_when_short();
+        }
         rewriting.look_what_is_missing();
         if !may_ask {
             rewriting.wanted.clear();
@@ -577,6 +716,16 @@ impl EngineActor {
         let Some(rewriting) = self.rewriting.as_mut().filter(|r| r.running.is_none()) else {
             return;
         };
+        if rewriting.by == By::Apple
+            && let Some(release) = rewriting.release
+        {
+            // Nobody waits for an answer that would come too late.
+            let left = release.deadline.saturating_duration_since(Instant::now());
+            let prompt = rewriting.draft.prompt.as_ref();
+            rewriting
+                .wanted
+                .retain(|source| apple_answer(prompt, source) <= left);
+        }
         let Some(source) = rewriting.wanted.pop_front() else {
             if rewriting.release.is_some() {
                 self.finish_rewriting();
@@ -586,7 +735,7 @@ impl EngineActor {
         let session = rewriting.session;
         let release = rewriting.release;
         let deadline = match release {
-            Some(release) if !rewriting.local => release.deadline,
+            Some(release) if !rewriting.by.local() => release.deadline,
             _ => Instant::now() + LOCAL_ANSWER_LIMIT,
         };
         let request = rewriting
@@ -660,7 +809,7 @@ impl EngineActor {
         let released = rewriting.release.is_some();
         match answer {
             Ok(text) => {
-                self.writer_loaded |= rewriting.local;
+                self.writer_loaded |= rewriting.by.local();
                 rewriting.answers.insert(running.source, Ok(text));
             }
             Err(miss) => {
@@ -725,14 +874,18 @@ impl EngineActor {
         } else {
             self.writer(Some(session), &mode)
         };
-        let local = cuts || matches!(writer, Writer::Model { local: true, .. });
+        let by = match writer {
+            Writer::Model { by, .. } => by,
+            Writer::Rules | Writer::Missing(_) if cuts => By::Local,
+            Writer::Rules | Writer::Missing(_) => By::Service,
+        };
         let draft = match Draft::new(
             &transcript.text,
             &mode,
             &matcher,
             formatting,
             prompt_formatting,
-            local,
+            by,
         ) {
             Ok(draft) => draft,
             Err(error) => {
@@ -744,8 +897,8 @@ impl EngineActor {
         if cuts && draft.sources().next().is_some() {
             writer = self.writer(Some(session), &mode);
         }
-        let (provider, local) = match writer {
-            Writer::Model { provider, local } => (provider, local),
+        let (provider, by) = match writer {
+            Writer::Model { provider, by } => (provider, by),
             Writer::Rules => {
                 self.cancel_rewriting();
                 self.finish_polish(
@@ -772,6 +925,10 @@ impl EngineActor {
         let mut wait_ms = self.settings.llm_timeout_ms.max(1);
         if cuts {
             wait_ms = wait_ms.min(CLEAN_WAIT_MS);
+        } else if by.local() && draft.is_a_short_prompt() {
+            wait_ms = wait_ms.min(SHORT_PROMPT_WAIT_MS);
+        } else if matches!(mode.kind, ModeKind::Prompt) && by.local() {
+            wait_ms = wait_ms.min(PROMPT_WAIT_MS);
         }
         // Words written again for another app keep the time limit they started with, and get at
         // least the short one.
@@ -780,7 +937,7 @@ impl EngineActor {
             started_at,
             deadline: limit(since, wait_ms).max(limit(started_at, wait_ms.min(CLEAN_WAIT_MS))),
         };
-        self.go_on_rewriting(session, draft, provider, local, Some(release));
+        self.go_on_rewriting(session, draft, provider, by, Some(release));
     }
 
     /// Ends the polish step with what the model has answered so far.
@@ -799,7 +956,7 @@ impl EngineActor {
             .draft
             .finish(&rewriting.answers, &self.vocab_matcher);
         if finished.outcome == Some(RewriteOutcome::TooSlow)
-            && rewriting.local
+            && rewriting.by.local()
             && !self.writer_loaded
         {
             finished.outcome = Some(RewriteOutcome::StillLoading);
@@ -886,8 +1043,14 @@ impl EngineActor {
     pub(super) fn polish_job(&mut self, mode: Mode, timeout_ms: Option<u32>) -> PolishJob {
         let mut not_ready = false;
         let mut provider = match self.writer(None, &mode) {
-            Writer::Model { provider, local } => Some((provider, local)),
+            Writer::Model { provider, by } => Some((provider, by)),
             Writer::Rules | Writer::Missing(_) => None,
+        };
+        // Whether this Mac runs Apple's model shows only when it is asked.
+        let instead = if matches!(provider, Some((_, By::Apple))) {
+            self.local_llama_provider()
+        } else {
+            None
         };
         let mut wait_ms = timeout_ms.unwrap_or(self.settings.llm_timeout_ms).max(1);
         if only_cuts(&mode) && timeout_ms.is_none() {
@@ -895,7 +1058,7 @@ impl EngineActor {
             // As after a release: the next text finds the model loaded.
             if let Some((cold, _)) = provider.take_if(|(provider, _)| !provider.is_ready_now()) {
                 not_ready = true;
-                self.warm_writer(cold, mode.clone());
+                self.warm_writer(cold, By::Local, mode.clone());
             }
         }
         if provider.is_some() || not_ready {
@@ -904,6 +1067,7 @@ impl EngineActor {
         PolishJob {
             mode,
             provider,
+            instead,
             not_ready,
             wait_ms,
             vocab: self.vocab_entries.clone(),
@@ -963,7 +1127,9 @@ impl EngineActor {
 /// goes through the same pieces and the same checks, one request after another.
 pub(super) struct PolishJob {
     mode: Mode,
-    provider: Option<(Arc<dyn LlmProvider>, bool)>,
+    provider: Option<(Arc<dyn LlmProvider>, By)>,
+    /// The installed model, for when Apple's turns out to be missing.
+    instead: Option<Arc<dyn LlmProvider>>,
     /// Clean's model is still loading, so the rules write this text.
     not_ready: bool,
     wait_ms: u32,
@@ -973,17 +1139,27 @@ pub(super) struct PolishJob {
 }
 
 impl PolishJob {
-    pub(super) fn run(self, transcript: &Transcript) -> Result<(PolishRun, Vec<VocabId>)> {
+    pub(super) fn run(mut self, transcript: &Transcript) -> Result<(PolishRun, Vec<VocabId>)> {
         let started = Instant::now();
-        let local =
-            only_cuts(&self.mode) || self.provider.as_ref().is_some_and(|(_, local)| *local);
+        let warm_by = started + Duration::from_millis(u64::from(self.wait_ms));
+        if let Some((apple, By::Apple)) = &self.provider
+            && let Err(error) = apple.warm(warm_by)
+            && apple::is_missing(&error.to_string())
+        {
+            self.provider = self.instead.take().map(|llama| (llama, By::Local));
+        }
+        let by = match &self.provider {
+            Some((_, by)) => *by,
+            None if only_cuts(&self.mode) => By::Local,
+            None => By::Service,
+        };
         let draft = Draft::new(
             &transcript.text,
             &self.mode,
             &self.matcher,
             Formatting::for_language(self.smart_formatting, transcript.language.as_deref()),
             Formatting::for_language(self.smart_formatting, None),
-            local,
+            by,
         )?;
         let rules_ms = elapsed_ms(started);
         let mut run = PolishRun {
@@ -1020,7 +1196,7 @@ impl PolishJob {
                 continue;
             }
             let answer = match draft.request(&source, &self.vocab, deadline) {
-                Ok(request) => ask_and_wait(&provider, request, local, deadline),
+                Ok(request) => ask_and_wait(&provider, request, by.local(), deadline),
                 Err(error) => Err(Miss::Failed(error.to_string())),
             };
             answers.insert(source, answer);

@@ -246,7 +246,7 @@ Clean text replaces the live words. It is already copied: a check in `success` a
 
 ### 9.4 Modes
 One card of modes: the name, `mode_summary` under it, a check on the chosen one. Tap selects, long press offers Try it.
-A second card, "Example": under "You say" a sentence with the words the chosen mode drops struck through in `muted`, under "Onset writes" its `mode_example`, then Try it. It follows the choice in 180 ms. For Professional and Prompt the switch for Apple Intelligence follows, where the iPhone has it. No modes of one's own yet.
+A second card, "Example": under "You say" a sentence with the words the chosen mode drops struck through in `muted`, under "Onset writes" its `mode_example`, then Try it. It follows the choice in 180 ms. For Professional the switch for Apple Intelligence follows, where the iPhone has it. No modes of one's own yet.
 
 ### 9.5 Vocabulary (`12-vocabulary`)
 Toolbar: plus. The search field is always under the title. Rows: the word, "Heard as …" in `help`, `muted`. Swipe left: Delete, with Undo. Long press: Edit, Delete. Tap to edit in a sheet: Preferred spelling, Mishearing 1…, Add another mishearing, Delete word. Empty: `character.book.closed`, "Add your first word", "Add a name or phrase, then enter the ways Onset hears it. You can also fix a word in History.", button "Add a word".
@@ -256,7 +256,7 @@ Opened from History, as the app has no place for a fifth tab. No symbols in fron
 - **Dictation**
   - **Keyboard** (On or Off): Onset keyboard (goes to setup), Size when it opens (Last used, Compact, Full). Then Words appear while you talk, Auto-correction, Auto-capitalization, Key clicks, Haptics, Swipe to type.
   - **Microphone**: Stay ready after a dictation (Off, 5 minutes, 15 minutes, 1 hour; default 5 minutes). Help: "While it is ready, iOS shows the orange dot. Nothing is recorded until you tap Dictate." Another choice counts at once. The app listens through the iPhone's own microphone, also with a Bluetooth headset, so music keeps its quality.
-  - **Speech**: language, its download, "Rewrite with Apple Intelligence" where available, for Professional and Prompt.
+  - **Speech**: language, its download, "Rewrite with Apple Intelligence" where available, for Professional.
   - Smart formatting.
 - **History**: Save history. Keep dictations for. Foot: "Your history is stored on this iPhone."
 - **About Onset**: version, privacy, the page that compares the keyboard with Apple's (12), Dictation starts (how fast the last 20 in the keyboard began, with Copy), credits, and the licenses, read from `LICENSE` and `THIRD_PARTY.md`: a card for each heading, a row for each line of a table.

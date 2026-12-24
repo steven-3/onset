@@ -75,6 +75,8 @@ impl EngineActor {
     fn writer_bytes(&self) -> u64 {
         let config = match &self.cached_local_llm {
             Some((config, _)) => Some(config.clone()),
+            // The system holds Apple's model, for every app.
+            None if self.apple.is_in_use() => None,
             None => self.resolve_provider_config(&ProviderId::local()),
         };
         match config.map(|config| config.kind) {
@@ -108,11 +110,15 @@ impl EngineActor {
                 .is_some()
                 .then(|| self.stay(ModelLoadKind::Speech))
                 .flatten(),
-            self.cached_local_llm
-                .is_some()
+            self.has_a_writer()
                 .then(|| self.stay(ModelLoadKind::Llm))
                 .flatten(),
         )
+    }
+
+    /// A language model on this computer is in use.
+    pub(super) fn has_a_writer(&self) -> bool {
+        self.cached_local_llm.is_some() || self.apple.is_in_use()
     }
 
     fn may_unload(&self) -> bool {
@@ -192,7 +198,7 @@ impl EngineActor {
         {
             return;
         }
-        if self.cached_local_llm.is_some() {
+        if self.has_a_writer() {
             self.unload_cached_llm("memory_short");
         }
         if pressure == MemoryPressure::Critical {

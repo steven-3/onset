@@ -19,7 +19,6 @@ use inflect_engine::{
     HuggingFaceCandidate, HuggingFaceRepo, HuggingFaceSearchResult, LlmProviderFactory, LogMode,
     ModelRepository,
 };
-use inflect_text::{Formatting, build_piece_prompt};
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1143,6 +1142,10 @@ struct FakeLlmBehavior {
     primed_with: Arc<Mutex<Vec<LlmRequest>>>,
     fake_pid: Arc<Mutex<Option<u32>>>,
     alive: Arc<AtomicBool>,
+    /// Loading fails with this.
+    warm_error: Arc<Mutex<Option<String>>>,
+    /// Apple's on-device model, on a Mac whose app has the helper for it.
+    apple: Arc<Mutex<Option<FakeLlmBehavior>>>,
 }
 
 impl FakeLlmBehavior {
@@ -1166,6 +1169,8 @@ impl FakeLlmBehavior {
             primed_with: Arc::new(Mutex::new(Vec::new())),
             fake_pid: Arc::new(Mutex::new(None)),
             alive: Arc::new(AtomicBool::new(false)),
+            warm_error: Arc::default(),
+            apple: Arc::default(),
         }
     }
 }
@@ -1191,6 +1196,9 @@ impl LlmProvider for FakeLlmProvider {
         let gate = self.behavior.warm_gate.lock().unwrap().clone();
         if let Some(gate) = gate {
             gate.wait();
+        }
+        if let Some(error) = self.behavior.warm_error.lock().unwrap().clone() {
+            return Err(InflectError::Llm(error));
         }
         self.behavior.alive.store(true, Ordering::SeqCst);
         Ok(())
@@ -1270,6 +1278,12 @@ impl LlmProviderFactory for FakeLlmBehavior {
             id: config.id.clone(),
             behavior: self.clone(),
         }))
+    }
+
+    fn build_apple(&self) -> Option<Arc<dyn LlmProvider>> {
+        let behavior = self.apple.lock().unwrap().clone()?;
+        let id = ProviderId::local();
+        Some(Arc::new(FakeLlmProvider { id, behavior }))
     }
 
     fn test_connection(
@@ -6443,26 +6457,30 @@ fn applied(style: Style, rule: &str) -> Option<AppliedStyle> {
 
 /// What the built-in model is told in Prompt.
 fn prompt_instructions() -> String {
-    build_piece_prompt(&Mode::prompt(), "", Formatting::Smart)
-        .unwrap()
-        .system
+    inflect_text::prompt_instructions(false).to_owned()
+}
+
+/// A request long enough for a model, which is asked for it in two parts, and the prompt.
+const REQUEST: &str = "Can you open the report? It has 40 rows in there. And check the footer on Friday. The colors of the second table are fine and nobody in the team has asked for new ones, so leave them alone.";
+const ITS_PROMPT: &str = "Open the report.\n- There are 40 rows in it.\n- Check the footer on Friday.\n- The colors of the second table are fine and nobody in the team has asked for new ones, so leave them alone.";
+
+/// What a model answers when it is asked for lines of `REQUEST`.
+fn its_lines(asked: &str) -> String {
+    if asked.contains("40 rows") {
+        "- Open the report.\n- There are 40 rows in it.\n- Check the footer on Friday."
+    } else {
+        "- The colors of the second table are fine and nobody in the team has asked for new ones, so leave them alone."
+    }
+    .to_owned()
 }
 
 #[test]
 fn a_rule_writes_a_dictation_to_a_terminal_in_the_prompt_style_and_history_records_it() {
-    let rig = rig_in_front_of(
-        "style-terminal",
-        "um can you send the report on friday",
-        "com.apple.Terminal",
-        "Terminal",
-    );
-    *rig.llm.response.lock().unwrap() = Ok("Send the report on Friday.".to_owned());
+    let rig = rig_in_front_of("style-terminal", REQUEST, "com.apple.Terminal", "Terminal");
+    *rig.llm.edit.lock().unwrap() = Some(its_lines);
     hold_and_release(&rig);
 
-    assert_eq!(
-        rig.injector.pasted.lock().unwrap().as_slice(),
-        ["Send the report on Friday."]
-    );
+    assert_eq!(rig.injector.pasted.lock().unwrap().as_slice(), [ITS_PROMPT]);
     assert_eq!(
         style_choices(&rig),
         [StyleChoice {
@@ -6481,7 +6499,7 @@ fn a_rule_writes_a_dictation_to_a_terminal_in_the_prompt_style_and_history_recor
         "the model was primed for another mode"
     );
     let asked = rig.llm.seen_system_prompts.lock().unwrap().clone();
-    assert_eq!(asked, [prompt_instructions()]);
+    assert_eq!(asked, [prompt_instructions(), prompt_instructions()]);
     let history = rig.engine.history().unwrap();
     assert_eq!(history[0].mode, ModeId::prompt());
     assert_eq!(history[0].style, applied(Style::Prompt, "terminals"));
@@ -6532,39 +6550,34 @@ fn a_rule_writes_a_dictation_to_messages_in_the_casual_style_without_a_model() {
 
 #[test]
 fn the_rewrite_ahead_of_release_is_written_in_the_style_a_rule_chose() {
-    let rig = rig_in_front_of(
-        "style-ahead",
-        "send the report on friday",
-        "com.apple.Terminal",
-        "Terminal",
-    );
-    *rig.llm.response.lock().unwrap() = Ok("Send the report on Friday.".to_owned());
+    let rig = rig_in_front_of("style-ahead", REQUEST, "com.apple.Terminal", "Terminal");
+    *rig.llm.edit.lock().unwrap() = Some(its_lines);
 
     rig.audio.push_chunk(speech_samples(3_200));
     rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
     assert!(wait_count(&rig, 1, is_level));
-    rig.stt.settle("send the report on friday");
+    rig.stt.settle(REQUEST);
     let deadline = Instant::now() + Duration::from_secs(2);
-    while rig.llm.seen_system_prompts.lock().unwrap().is_empty() && Instant::now() < deadline {
+    while rig.llm.seen_system_prompts.lock().unwrap().len() < 2 && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));
     }
     let ahead = rig.llm.seen_system_prompts.lock().unwrap().clone();
-    assert_eq!(ahead.len(), 1, "no rewrite ran while the key was held");
-    assert_eq!(ahead[0], prompt_instructions());
+    assert_eq!(
+        ahead,
+        [prompt_instructions(), prompt_instructions()],
+        "both parts are written while the key is held"
+    );
 
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
     assert!(wait_count(&rig, 1, |e| matches!(
         e,
         ObservedEvent::Finished(_)
     )));
-    assert_eq!(
-        rig.injector.pasted.lock().unwrap().as_slice(),
-        ["Send the report on Friday."]
-    );
+    assert_eq!(rig.injector.pasted.lock().unwrap().as_slice(), [ITS_PROMPT]);
     let asked = rig.llm.seen_system_prompts.lock().unwrap().clone();
     assert_eq!(
         asked.len(),
-        1,
+        2,
         "the rewrite ahead was not used at release: {} requests",
         asked.len()
     );
@@ -7028,10 +7041,8 @@ fn the_app_in_front_at_release_decides_the_style() {
 /// out, and what was cut for the first app does not.
 #[test]
 fn words_that_move_to_a_coding_assistant_are_rewritten_for_it() {
-    let said = "Can you open the report? It basically has 40 rows.";
-    let wrote = "Open the report. It has 40 rows.";
-    let rig = rig_in_front_of("style-into-prompt", said, "com.apple.Notes", "Notes");
-    *rig.llm.response.lock().unwrap() = Ok(wrote.to_owned());
+    let rig = rig_in_front_of("style-into-prompt", REQUEST, "com.apple.Notes", "Notes");
+    *rig.llm.edit.lock().unwrap() = Some(its_lines);
     rig.audio.push_chunk(speech_samples(3_200));
     rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
     assert!(wait_count(&rig, 1, is_level));
@@ -7058,7 +7069,7 @@ fn words_that_move_to_a_coding_assistant_are_rewritten_for_it() {
         history[0].rewrite.as_ref().map(|r| r.outcome.clone()),
         Some(RewriteOutcome::Used)
     );
-    assert_eq!(pasted(&rig), [wrote]);
+    assert_eq!(pasted(&rig), [ITS_PROMPT]);
 }
 
 /// With the app the shell saw in front, the bar has the right mode at key down, before
@@ -7570,32 +7581,113 @@ fn a_spoken_list_with_a_learned_name_goes_through_prompt_without_the_model() {
     assert_eq!(pasted(&rig), [list]);
     assert!(asked(&rig).is_empty(), "{:?}", asked(&rig));
 
-    // With a filler in one item the model is asked, and what it does to the list is not taken.
     let rig = rig_with_a_model(
-        "prompt-list-asked",
+        "prompt-list-talk",
         "One, open the report. Two, it basically needs three rows. Three, ship it.",
         ModeId::prompt(),
     );
     with_settings(&rig, |s| s.smart_formatting = true);
-    *rig.llm.response.lock().unwrap() =
-        Ok("Open the report, it needs 4 rows and ship it.".to_owned());
     hold_and_release(&rig);
-    assert!(!asked(&rig).is_empty());
-    let text = pasted(&rig).remove(0);
-    let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines.len(), 3, "{text}");
-    assert_eq!((lines[0], lines[2]), ("1. Open the report", "3. Ship it"));
-    assert!(
-        lines[1].starts_with("2. ") && lines[1].contains("3 rows"),
-        "{text}"
+    assert_eq!(
+        pasted(&rig),
+        ["1. Open the report\n2. It needs 3 rows\n3. Ship it"]
     );
+}
+
+/// Prompt on a Mac that has Apple's model, which writes the first line and the lines of
+/// `REQUEST`.
+fn rig_with_apples_model(label: &str, transcript: &str, installed: bool) -> (Rig, FakeLlmBehavior) {
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    if installed {
+        models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
+    }
+    let rig = Rig::with_models(label, transcript, models, true);
+    let apple = FakeLlmBehavior::immediate("");
+    *apple.edit.lock().unwrap() = Some(|asked| {
+        if asked.ends_with("Write only the first line.") {
+            "Open the report and check the footer.".to_owned()
+        } else {
+            its_lines(asked)
+        }
+    });
+    *rig.llm.apple.lock().unwrap() = Some(apple.clone());
+    select_mode(&rig, ModeId::prompt());
+    (rig, apple)
+}
+
+#[test]
+fn apples_model_writes_prompt_with_its_own_first_line_and_no_model_installed() {
+    let (rig, _) = rig_with_apples_model("apple", REQUEST, false);
+    hold_and_release(&rig);
+    assert_eq!(
+        pasted(&rig),
+        [ITS_PROMPT.replacen("report.", "report and check the footer.", 1)]
+    );
+    assert!(asked(&rig).is_empty());
+    let kept = rig.engine.history().unwrap()[0].rewrite.clone();
+    assert_eq!(kept.map(|r| r.outcome), Some(RewriteOutcome::PartlyUsed));
+}
+
+#[test]
+fn the_installed_model_writes_prompt_where_apples_is_missing() {
+    let (rig, apple) = rig_with_apples_model("apple-missing", REQUEST, true);
+    *apple.warm_error.lock().unwrap() = Some("apple model unavailable: not enabled".to_owned());
+    *rig.llm.edit.lock().unwrap() = Some(its_lines);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    wait_until("the installed model loads instead", || {
+        rig.llm.alive.load(Ordering::SeqCst)
+    });
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+    assert_eq!(pasted(&rig), [ITS_PROMPT]);
+    assert!(apple.seen_user_prompts.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_late_model_leaves_prompt_its_layout() {
+    let (rig, apple) = rig_with_apples_model("apple-late", REQUEST, false);
+    *apple.delay.lock().unwrap() = Duration::from_secs(4);
+    let started = Instant::now();
+    hold_and_release(&rig);
+    assert!(started.elapsed() < Duration::from_millis(3_000));
+    assert_eq!(
+        pasted(&rig),
+        [ITS_PROMPT.replace("There are 40 rows in it", "It has 40 rows in there")]
+    );
+}
+
+#[test]
+fn a_request_of_a_few_words_does_not_wait_for_apples_model() {
+    for (at, (said, prompt)) in [
+        (
+            "Um, can you rename the settings page to preferences?",
+            "Rename the settings page to preferences.",
+        ),
+        (
+            "Can you open the report? It has 40 rows in there. And check the footer on Friday.",
+            "Open the report.\n- It has 40 rows in there.\n- Check the footer on Friday.",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (rig, apple) = rig_with_apples_model(&format!("apple-short-{at}"), said, true);
+        hold_and_release(&rig);
+        assert_eq!(pasted(&rig), [prompt]);
+        assert!(apple.seen_user_prompts.lock().unwrap().is_empty());
+        assert!(asked(&rig).is_empty());
+    }
 }
 
 /// A Prompt rewrite that is wrong in one sentence gives its other sentences, the same way for a
 /// dictation and for a text polished in Settings, and both say what was refused.
 #[test]
 fn a_prompt_rewrite_wrong_in_one_sentence_is_used_for_the_others() {
-    let said = "Can you open the report? It basically has 40 rows. Could you check the footer?";
+    let said = "Can you open the report? It basically has 40 rows. Could you check the footer? The colors of the second table are fine and nobody in the team has asked for new ones, so leave them alone.";
     let models = FakeModelRepo::with_installed("cohere-nano");
     models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
     let rig = Rig::build(temp_paths("prompt-part"), said, models, true, LogMode::File);
@@ -7603,8 +7695,8 @@ fn a_prompt_rewrite_wrong_in_one_sentence_is_used_for_the_others() {
     settings.mode = ModeId::prompt();
     rig.engine.update_settings(settings).unwrap();
     *rig.llm.response.lock().unwrap() =
-        Ok("Open the report. It has 14 rows. Check the footer.".to_owned());
-    let expected = "Open the report. It has 40 rows. Check the footer.";
+        Ok("- Open the report.\n- It has 14 rows.\n- Check the footer.".to_owned());
+    let expected = "Open the report.\n- It has 40 rows.\n- Check the footer.\n- The colors of the second table are fine and nobody in the team has asked for new ones, so leave them alone.";
 
     hold_and_release(&rig);
     let run = rig
@@ -7619,10 +7711,10 @@ fn a_prompt_rewrite_wrong_in_one_sentence_is_used_for_the_others() {
     assert!(run.used_llm);
     assert_eq!(
         run.fallback_reason.as_deref(),
-        Some("model output rejected (DroppedContent)")
+        Some("model output rejected (AddedContent)")
     );
     let log = rig.log();
-    assert!(log.contains("reason=partly_dropped_content"), "{log}");
+    assert!(log.contains("reason=partly_added_content"), "{log}");
     assert_eq!(kept.outcome, RewriteOutcome::PartlyUsed);
 }
 

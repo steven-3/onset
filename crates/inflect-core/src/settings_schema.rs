@@ -239,7 +239,7 @@ pub const IOS_SETTINGS: &[IosSetting] = &[
     IosSetting {
         id: "rewrite_with_apple_intelligence",
         label: "Rewrite with Apple Intelligence",
-        help: "Improves Professional and Prompt. Your words stay on this iPhone.",
+        help: "Improves Professional. Your words stay on this iPhone.",
     },
 ];
 

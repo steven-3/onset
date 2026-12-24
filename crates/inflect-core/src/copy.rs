@@ -568,7 +568,9 @@ pub fn mode_summary(kind: &ModeKind) -> &str {
         ModeKind::Clean => "Removes fillers and false starts.",
         ModeKind::Professional => "Corrects grammar and punctuation.",
         ModeKind::Casual => "Reads like a text message.",
-        ModeKind::Prompt => "Turns speech into a direct request for an AI assistant.",
+        ModeKind::Prompt => {
+            "Writes a prompt for an AI assistant: what to do first, then the details as a list."
+        }
         ModeKind::Custom { instructions } => instructions.as_str(),
     }
 }

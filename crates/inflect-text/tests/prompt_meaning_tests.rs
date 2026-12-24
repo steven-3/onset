@@ -2,8 +2,8 @@
 
 use inflect_core::{Mode, ModeKind};
 use inflect_text::{
-    AcceptanceDecision, Formatting, ModelRewrite, check_model_output, cuts_from_model,
-    polish_with_rules,
+    AcceptanceDecision, Formatting, ModelRewrite, VocabMatcher, check_model_output,
+    cuts_from_model, polish_with_rules, prompt_draft_with_hits,
 };
 
 /// What goes out when the built-in model, asked to leave words out, wrote `model` for `said`.
@@ -524,7 +524,10 @@ fn prompt_rules_cut_empty_tags_and_tails() {
             "Take the bus or whatever he drives.",
         ),
     ] {
-        let got = polish_with_rules(said, &Mode::prompt(), &[], Formatting::Smart).unwrap();
+        let matcher = VocabMatcher::compile(&[]);
+        let (draft, _) =
+            prompt_draft_with_hits(said, &Mode::prompt(), &matcher, Formatting::Smart).unwrap();
+        let got = draft.words();
         if got != want {
             wrong.push(format!("{said:?}\n want {want:?}\n got  {got:?}"));
         }
