@@ -175,6 +175,7 @@ done
 # Allowlist of inbox Windows 10 and 11 system DLLs (lowercased; PE import names are case-insensitive).
 # Excludes all MinGW/GCC runtime DLLs (libstdc++-6.dll, libgcc_s_seh-1.dll, libwinpthread-1.dll,
 # libgomp-1.dll), MSVC redistributables (vcruntime140.dll, msvcp140.dll), and GPU/ggml DLLs.
+# netapi32.dll is for the name on an account of this PC, asked of this PC alone on a thread of its own.
 is_allowed_windows_system_dll() {
     case "$1" in
         advapi32.dll|\
@@ -191,6 +192,7 @@ is_allowed_windows_system_dll() {
         kernel32.dll|\
         mmdevapi.dll|\
         msvcrt.dll|\
+        netapi32.dll|\
         ntdll.dll|\
         ole32.dll|\
         oleaut32.dll|\
