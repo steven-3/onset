@@ -244,3 +244,35 @@ fn letters_written_as_initials_do_not_end_the_sentence() {
         "Call Jon. He will call back."
     );
 }
+
+/// Raw is what the recognizer heard. Every other mode writes the names of tools right, also for
+/// the language model, and Casual leaves them their capital.
+#[test]
+fn names_of_tools_are_written_right_in_every_mode_but_raw() {
+    let said = "quen is slow today so open T three code and ask clawed code to check it";
+    let matcher = VocabMatcher::default();
+    let write = |mode: Mode| polish_with_matcher(said, &mode, &matcher, Formatting::Smart).unwrap();
+    assert_eq!(write(Mode::raw()), said);
+    let named = "Qwen is slow today so open T3 Code and ask Claude Code to check it";
+    assert_eq!(write(Mode::clean()), named);
+    assert_eq!(write(Mode::casual()), named);
+    assert_eq!(write(Mode::professional()), format!("{named}."));
+    assert_eq!(
+        prepare_for_model(said, &Mode::professional(), &matcher, Formatting::Smart).text,
+        named
+    );
+}
+
+#[test]
+fn a_dictation_in_another_language_keeps_its_words() {
+    let matcher = VocabMatcher::default();
+    for said in [
+        "Ich trage das in die api ein.",
+        "El cursor no se mueve en linear.",
+    ] {
+        assert_eq!(
+            polish_with_matcher(said, &Mode::clean(), &matcher, Formatting::Foreign).unwrap(),
+            said
+        );
+    }
+}

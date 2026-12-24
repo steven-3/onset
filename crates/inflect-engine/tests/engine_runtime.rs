@@ -819,6 +819,8 @@ struct FakeFrontApp {
     before_cursor: Arc<Mutex<Option<char>>>,
     /// Times that character was read.
     cursor_reads: Arc<AtomicUsize>,
+    /// The apps that run.
+    running: Arc<Mutex<Vec<String>>>,
     field: Arc<FakeField>,
 }
 
@@ -940,6 +942,7 @@ impl FakeFrontApp {
             lookups: Arc::new(AtomicUsize::new(0)),
             before_cursor: Arc::new(Mutex::new(None)),
             cursor_reads: Arc::new(AtomicUsize::new(0)),
+            running: Arc::default(),
             field: Arc::default(),
         }
     }
@@ -1002,6 +1005,10 @@ impl FrontApp for FakeFrontApp {
     fn current_and_char_before_cursor(&self) -> Result<(Option<AppContext>, Option<char>)> {
         self.cursor_reads.fetch_add(1, Ordering::SeqCst);
         Ok((self.current()?, *self.before_cursor.lock().unwrap()))
+    }
+
+    fn app_names(&self) -> Vec<String> {
+        self.running.lock().unwrap().clone()
     }
 
     fn pasted_field(&self, _app: &AppContext) -> Option<Box<dyn PastedField>> {
@@ -3742,6 +3749,36 @@ fn dictate_again(rig: &Rig, count: usize) {
         e,
         ObservedEvent::Finished(_)
     )));
+}
+
+#[test]
+fn a_running_app_is_written_by_its_name_and_the_log_does_not_name_it() {
+    let rig = Rig::logged(
+        "app-names",
+        "Please open ghost fox and look at T three code.",
+    );
+    *rig.front_app.running.lock().unwrap() = ["Notes", "Ghostfox Nightly", "T3 Code (Nightly)"]
+        .map(str::to_owned)
+        .into();
+    let levels = count(&rig, is_level);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, levels + 1, is_level));
+    // The names are read on a thread of their own.
+    std::thread::sleep(Duration::from_millis(200));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["Please open Ghostfox and look at T3 Code."]
+    );
+    let log = rig.log().to_lowercase();
+    assert!(!log.is_empty());
+    assert!(!log.contains("ghost") && !log.contains("t3"), "{log}");
 }
 
 #[test]

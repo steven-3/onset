@@ -11,8 +11,10 @@ mod names;
 mod numbers;
 mod sound_alikes;
 mod spelling;
-mod words;
+pub(crate) mod words;
 
+use crate::known_names::write_names;
+use crate::vocab::VocabMatcher;
 use cues::{Cues, cues};
 pub(crate) use english::{is_foreign_word, is_spoken_english_word, looks_english};
 use std::borrow::Cow;
@@ -84,25 +86,33 @@ pub(crate) struct Respelled<'a> {
 
 /// Puts right what the recognizer wrote in pieces or for another word, whatever the formatting:
 /// product names ("post hog"), numbers with their unit ("$14 50 cents"), hundreds ("two fifty
-/// five") and words that sound like the one meant ("we cell shoes"), but none that `keep` names.
-/// Runs before the vocabulary, which may overrule a name.
-pub(crate) fn repair(text: &str, keep: impl Fn(&str) -> bool) -> Cow<'_, str> {
+/// five") and words that sound like the one meant ("we cell shoes"), but none the vocabulary
+/// reads. Runs before the vocabulary, which may overrule a name.
+pub(crate) fn repair<'a>(text: &'a str, vocabulary: &VocabMatcher) -> Cow<'a, str> {
     let found = cues(text);
     let mut out = Cow::Borrowed(text);
-    if !looks_english(text) {
-        return out;
-    }
-    if found.has(Cues::NAMES)
+    let english = looks_english(text);
+    if english
+        && found.has(Cues::NAMES)
         && let Some(changed) = names::fix_names(&out)
     {
         out = Cow::Owned(changed);
+    }
+    // A sentence full of names holds few English words: "Generate the drizzle migration".
+    if (english || !looks_foreign(text))
+        && let Some(changed) = write_names(&out, vocabulary)
+    {
+        out = Cow::Owned(changed);
+    }
+    if !english {
+        return out;
     }
     if found.has(Cues::UNITS)
         && let Some(changed) = numbers::join_units(&out)
     {
         out = Cow::Owned(changed);
     }
-    if let Some(changed) = sound_alikes::right_words(&out, keep) {
+    if let Some(changed) = sound_alikes::right_words(&out, |word| vocabulary.reads(word)) {
         out = Cow::Owned(changed);
     }
     out

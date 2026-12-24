@@ -87,7 +87,7 @@ fn polish_traced(
     }
 
     let formatting = smart::for_text(text, formatting);
-    let repaired = smart::repair(text, |word| matcher.reads(word));
+    let repaired = smart::repair(text, matcher);
     let spelled = smart::respell(&repaired, formatting, fired);
     let cleaned = remove_fillers(&spelled.text)?;
     let cleaned = if cleaned.trim().is_empty() {
@@ -138,7 +138,7 @@ pub fn prepare_for_model(
     let repaired = if as_heard {
         std::borrow::Cow::Borrowed(text)
     } else {
-        smart::repair(text, |word| matcher.reads(word))
+        smart::repair(text, matcher)
     };
     let spelled = smart::respell(&repaired, formatting, &mut Vec::new());
     let matched = matcher.apply_with_hits_keeping(&spelled.text, &spelled.spelled);

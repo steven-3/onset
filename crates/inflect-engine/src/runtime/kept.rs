@@ -629,7 +629,7 @@ impl super::EngineActor {
             ended_at_ms: epoch_ms(),
             status: HistoryStatus::Cancelled,
             timings,
-            matcher: self.vocab_matcher.clone(),
+            matcher: self.matcher_for(session),
             smart_formatting: self.settings.smart_formatting,
             opts: self.build_stt_options(),
             field: self.field_of(session).unwrap_or_default(),

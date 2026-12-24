@@ -495,7 +495,7 @@ impl EngineActor {
         let Ok(draft) = Draft::new(
             &text,
             &mode,
-            &self.vocab_matcher,
+            &self.matcher_for(session),
             formatting,
             prompt_formatting,
             true,
@@ -671,7 +671,7 @@ impl EngineActor {
             self.set_style_aside(session, SetAside::PasswordField);
         }
         let mode = self.dictation_mode(Some(session));
-        let matcher = self.vocab_matcher.clone();
+        let matcher = self.matcher_for(session);
         let formatting = self.text_formatting(transcript.language.as_deref());
         let prompt_formatting = self.prompt_formatting();
         // Beside a rule's style, the selected mode's text, which costs rules only: the paste

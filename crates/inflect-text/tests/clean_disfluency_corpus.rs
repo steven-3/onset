@@ -84,13 +84,13 @@ const CORPUS: &[Case] = &[
         "S06",
         Kind::Stutter,
         "Into, into T3 code rather",
-        "Into T3 code rather",
+        "Into T3 Code rather",
     ),
     case(
         "S07",
         Kind::Stutter,
         "into, into T3 code rather.",
-        "Into T3 code rather.",
+        "Into T3 Code rather.",
     ),
     // Single-word function-word stutters with commas (sentence-start and mid-sentence)
     case(

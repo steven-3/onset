@@ -1,3 +1,4 @@
+use crate::known_names::{AppNames, is_word_of_a_name};
 use crate::learn::{is_function_word, is_ordinary};
 use crate::phonetic::{
     FastMap, PhoneticCode, StackBuf, ascii_letters_lower, damerau_levenshtein, fnv1a_bytes,
@@ -93,9 +94,23 @@ pub struct VocabMatcher {
     max_merged_len: usize,
     max_fuzzy_len: usize,
     hints: Vec<String>,
+    apps: AppNames,
 }
 
 impl VocabMatcher {
+    /// This vocabulary for a dictation that may name `apps`, the running apps by name with the one
+    /// its words go to first.
+    pub fn with_apps<S: AsRef<str>>(&self, apps: &[S]) -> Self {
+        Self {
+            apps: AppNames::new(apps),
+            ..self.clone()
+        }
+    }
+
+    pub(crate) fn apps(&self) -> &AppNames {
+        &self.apps
+    }
+
     pub fn compile(entries: &[VocabEntry]) -> Self {
         Self::compile_inner(entries, FuzzyStrictness::Balanced, true)
     }
@@ -317,6 +332,7 @@ impl VocabMatcher {
             max_merged_len,
             max_fuzzy_len,
             hints,
+            apps: AppNames::default(),
         }
     }
 
@@ -324,9 +340,14 @@ impl VocabMatcher {
         self.terms.is_empty()
     }
 
-    /// Whether `word` is a word of an enabled term, spelled as the term spells it: "Face" of
-    /// "Hugging Face".
+    /// Whether `word` is a word of an enabled term or of a built-in name, spelled as it is there:
+    /// "Face" of "Hugging Face".
     pub(crate) fn has_term_word(&self, word: &str) -> bool {
+        self.has_own_word(word) || is_word_of_a_name(word)
+    }
+
+    /// Whether `word` is a word of an enabled term, spelled as the term spells it.
+    pub(crate) fn has_own_word(&self, word: &str) -> bool {
         self.terms.iter().any(|t| {
             t.term
                 .get(&self.arena)

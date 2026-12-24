@@ -51,6 +51,17 @@ impl FrontApp for PlatformFrontApp {
         }
     }
 
+    // Linux keeps the default: no names.
+    #[cfg(target_os = "macos")]
+    fn app_names(&self) -> Vec<String> {
+        crate::macos::front_app::app_names()
+    }
+
+    #[cfg(target_os = "windows")]
+    fn app_names(&self) -> Vec<String> {
+        crate::windows::front_app_names()
+    }
+
     // Windows keeps the default for now: it notices no corrections yet.
     #[cfg(target_os = "macos")]
     fn pasted_field(&self, app: &AppContext) -> Option<Box<dyn PastedField>> {

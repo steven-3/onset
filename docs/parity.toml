@@ -234,6 +234,14 @@ windows = { status = "partial", note = "`inflect vocab` works. \"Fix a word\" in
 ios = { status = "partial", note = "words are taught in Vocabulary or with Fix a word in History, and the shared rules apply them in the app and the keyboard", checked = "Rust tests (`inflect-mobile`) and tests on the Mac (`AppTests`)" }
 
 [[features]]
+id = "known-names"
+group = "dictation"
+title = "Names of tools, AI models and running apps are written right without teaching them (\"T three code\" is \"T3 Code\", \"a Quinn model\" is \"a Qwen model\"). A name that is an ordinary word too (\"cursor\", \"linear\", \"slack\") is one only where the words beside it say so, and in doubt the word stays. Your own vocabulary comes first. Not in Raw, and not in another language"
+mac = { status = "done", note = "always on, not shown in Vocabulary. The names of the running apps are read at key down, kept for that dictation only and never logged", checked = "Text rules tests (`known_names` and `pipeline_tests.rs` in `inflect-text`), an engine test with made-up apps (`engine_runtime.rs`), and system voices read into files, run through Parakeet, Cohere and Whisper. Real use: unchecked" }
+windows = { status = "partial", note = "the shared text rules, with the apps that have a window on the taskbar", checked = "The same Rust tests. Reading the names has not run on Windows" }
+ios = { status = "partial", note = "the shared list, linked into the app and the keyboard. iOS does not tell which apps run", checked = "Rust tests (`inflect-text`)" }
+
+[[features]]
 id = "learn-from-edits"
 group = "dictation"
 title = "Learn a name's spelling when it is corrected right after a dictation"

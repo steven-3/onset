@@ -2,7 +2,7 @@
 /// word the rules read. "(quote," is lead "(", core "quote", trail ",". "$10,000." is lead "$",
 /// core "10,000", trail ".".
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Word<'a> {
+pub(crate) struct Word<'a> {
     pub gap: &'a str,
     pub lead: &'a str,
     pub core: &'a str,
@@ -37,7 +37,7 @@ impl Word<'_> {
     }
 }
 
-pub(super) fn split(text: &str) -> Vec<Word<'_>> {
+pub(crate) fn split(text: &str) -> Vec<Word<'_>> {
     let mut words = Vec::with_capacity(text.len() / 5 + 1);
     let mut rest = text;
     while !rest.is_empty() {
@@ -77,7 +77,7 @@ pub(super) fn split(text: &str) -> Vec<Word<'_>> {
 }
 
 /// Builds the rewritten text one word at a time.
-pub(super) struct Out {
+pub(crate) struct Out {
     text: String,
 }
 
@@ -163,7 +163,7 @@ impl Out {
 }
 
 /// Writes `text` with its first letter in upper case.
-pub(super) fn push_capitalized(out: &mut String, text: &str) {
+pub(crate) fn push_capitalized(out: &mut String, text: &str) {
     let mut done = false;
     for ch in text.chars() {
         if !done && ch.is_alphabetic() {

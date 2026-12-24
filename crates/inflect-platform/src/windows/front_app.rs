@@ -138,6 +138,18 @@ pub fn open_apps() -> Vec<AppContext> {
     apps
 }
 
+/// The names of the app in front and of the apps with a window on the taskbar.
+pub fn front_app_names() -> Vec<String> {
+    let front = front_app_current().ok().flatten();
+    let mut names: Vec<String> = Vec::new();
+    for app in front.into_iter().chain(open_apps()) {
+        if !names.contains(&app.app_name) {
+            names.push(app.app_name);
+        }
+    }
+    names
+}
+
 unsafe extern "system" fn enum_window_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
     // SAFETY: `lparam` points to the `Vec<HWND>` owned by `open_apps`.
     let windows = unsafe { &mut *(lparam as *mut Vec<HWND>) };
