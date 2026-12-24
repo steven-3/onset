@@ -6,8 +6,8 @@ use crate::log::{DeliveredLogPayload, LogEvent};
 use inflect_core::{
     AppContext, AppliedStyle, BuildInfo, DeliveryOutcome, DictationOutcome, FailureKind,
     FailureReason, HistoryEntry, HistoryId, HistoryStatus, InflectError, LastDelivery,
-    LastDictation, Made, Mode, ModelId, NotPastedReason, PasteBehavior, PendingHistory, Result,
-    Rewrite, SessionId, copy, needs_space_before,
+    LastDictation, Made, Mode, ModeKind, ModelId, NotPastedReason, PasteBehavior, PendingHistory,
+    Result, Rewrite, SessionId, copy, needs_space_before,
 };
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -46,6 +46,11 @@ impl EngineActor {
             .unwrap_or_default();
         let style = self.style_at_paste(session);
         let field = self.field_of(session).unwrap_or_default();
+        let around = self
+            .active_meta
+            .as_ref()
+            .filter(|m| m.session == session && !matches!(m.mode.kind, ModeKind::Raw))
+            .map(|m| m.nearby.clone());
         let tx = self.self_tx.clone();
 
         let _ = thread::Builder::new()
@@ -114,11 +119,18 @@ impl EngineActor {
                     return;
                 }
 
-                // Only the paste gets the space. History and a copy keep the words as they are.
-                let pasted = if needs_space_before(before_cursor, &text) {
-                    Cow::Owned(format!(" {text}"))
+                // Only the paste fits itself into the text around the cursor. History and a copy
+                // keep the words as they are.
+                let pasted = around
+                    .as_ref()
+                    .and_then(|around| around.get())
+                    .map_or(Cow::Borrowed(text.as_str()), |around| {
+                        around.go_on(&text, before_cursor)
+                    });
+                let pasted = if needs_space_before(before_cursor, &pasted) {
+                    Cow::Owned(format!(" {pasted}"))
                 } else {
-                    Cow::Borrowed(text.as_str())
+                    pasted
                 };
                 let clipboard_only = PasteBehavior {
                     paste_at_cursor: false,

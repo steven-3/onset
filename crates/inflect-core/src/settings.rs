@@ -514,6 +514,9 @@ pub struct Settings {
     /// speaker meant them. Every mode but Raw, which the list no longer shows. On by default, and
     /// a file from before settings version 7, when it was off by default, loads with it on.
     pub smart_formatting: bool,
+    /// The names in the window in front help with a dictation into it. What is read lives in
+    /// memory for that dictation and goes nowhere. On unless the user turns it off.
+    pub read_screen: bool,
     /// The app a dictation goes to picks its style: the mode Auto. A file written before this
     /// existed loads with the built-in rules enabled. An explicit opt-out stays off.
     pub app_styles: AppStyles,
@@ -547,6 +550,7 @@ impl Default for Settings {
             launch_at_login: false,
             learn_from_edits: true,
             smart_formatting: true,
+            read_screen: true,
             app_styles: AppStyles::default(),
             live_words: false,
             updates: UpdateSettings::default(),

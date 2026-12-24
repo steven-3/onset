@@ -18,8 +18,8 @@ use inflect_core::{
     RewriteOutcome, SessionEvent, SessionId, SessionState, Transcript, VocabEntry, VocabId,
 };
 use inflect_text::{
-    Formatting, Letter, ModelRewrite, OwnName, RejectReason, VocabMatchResult, VocabMatcher,
-    build_mode_prompt, build_piece_prompt, capitalized, cuts_from_model, fit_between,
+    Formatting, Letter, ModelRewrite, Nearby, OwnName, RejectReason, VocabMatchResult,
+    VocabMatcher, build_mode_prompt, build_piece_prompt, capitalized, cuts_from_model, fit_between,
     lay_out_letter, model_may_cut, pieces, polish_with_matcher_with_hits, prepare_for_model,
     rewrite_from_model,
 };
@@ -81,6 +81,26 @@ pub(super) struct About<'a> {
     /// The words go to a mail.
     pub(super) to_mail: bool,
     pub(super) own_name: Option<&'a OwnName>,
+    /// The names it may have, when they were read.
+    pub(super) nearby: Option<&'a Nearby>,
+}
+
+/// `text` as heard, with a name where it has something that sounds like one and is no word.
+fn with_names_nearby<'a>(
+    text: &'a str,
+    mode: &Mode,
+    matcher: &VocabMatcher,
+    formatting: Formatting,
+    about: About<'_>,
+) -> Cow<'a, str> {
+    if matches!(mode.kind, ModeKind::Raw) || formatting == Formatting::Foreign {
+        return Cow::Borrowed(text);
+    }
+    about
+        .nearby
+        .unwrap_or_else(|| Nearby::without_a_window())
+        .put_right(text, |word| matcher.reads(word))
+        .map_or(Cow::Borrowed(text), Cow::Owned)
 }
 
 /// The text the rules make of a dictation, and in Professional the letter it was read as.
@@ -91,7 +111,8 @@ pub(super) fn written_by_rules(
     formatting: Formatting,
     about: About<'_>,
 ) -> Result<(VocabMatchResult, Option<Letter>)> {
-    let text = with_own_name(text, mode, about);
+    let text = with_names_nearby(text, mode, matcher, formatting, about);
+    let text = with_own_name(&text, mode, about);
     let mut rules = polish_with_matcher_with_hits(&text, mode, matcher, formatting)?;
     let letter = (matches!(mode.kind, ModeKind::Professional) && formatting != Formatting::Foreign)
         .then(|| Letter::read(&rules.text, about.to_mail, about.own_name));
@@ -211,7 +232,10 @@ impl Draft {
                 .collect()
         } else {
             vec![Ask {
-                source: prepare_for_model(text, mode, matcher, formatting).text,
+                source: {
+                    let text = with_names_nearby(text, mode, matcher, formatting, about);
+                    prepare_for_model(&text, mode, matcher, formatting).text
+                },
                 rules: rules.text.clone(),
                 gap: String::new(),
                 skip: false,
@@ -791,6 +815,8 @@ impl EngineActor {
             let about = About {
                 to_mail: false,
                 own_name: self.own_name.get().and_then(Option::as_ref),
+                // It goes out over a password field, where no window is read.
+                nearby: None,
             };
             meta.selected_text = written_by_rules(
                 &transcript.text,
@@ -1013,6 +1039,7 @@ impl EngineActor {
                 .as_ref()
                 .is_some_and(|m| m.session == session && m.to_mail),
             own_name: self.own_name.get().and_then(Option::as_ref),
+            nearby: self.names_nearby(session),
         }
     }
 
@@ -1094,6 +1121,7 @@ impl PolishJob {
             About {
                 to_mail: self.to_mail,
                 own_name: self.own_name.get().and_then(Option::as_ref),
+                nearby: None,
             },
         )?;
         let rules_ms = elapsed_ms(started);

@@ -364,12 +364,51 @@ pub trait FrontApp: Send + Sync {
         Vec::new()
     }
 
+    /// The text of the window in front, what is nearest to the cursor first, for the names a
+    /// dictation may be about. Takes up to `budget`, and is never called on the way of a
+    /// dictation. `None` when nothing may be read there (a password field, a private browser
+    /// window, a password manager, secure input) and where the platform cannot read windows.
+    fn screen_text(&self, _budget: Duration) -> Option<ScreenText> {
+        None
+    }
+
     /// The text field that has just taken a paste in `app`, to see whether the user corrects a
     /// name in it. `None` when another app is in front by now, when the field takes secret text,
     /// and where the platform cannot read fields. Called after the paste, on a thread of its own
     /// that also uses and drops what it gets.
     fn pasted_field(&self, _app: &AppContext) -> Option<Box<dyn PastedField>> {
         None
+    }
+}
+
+/// What the window in front shows. It lives as long as one dictation: it cannot be serialized, so
+/// that it gets into no file, log or message, and its `Debug` says only how much there is.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct ScreenText {
+    pub app_name: String,
+    pub window_title: Option<String>,
+    /// The text of the focused field right before the cursor, and right after it.
+    pub before_cursor: String,
+    pub after_cursor: String,
+    /// The visible text in pieces, those nearest to the cursor first.
+    pub pieces: Vec<String>,
+}
+
+impl ScreenText {
+    pub fn is_empty(&self) -> bool {
+        self.window_title.is_none()
+            && self.before_cursor.is_empty()
+            && self.after_cursor.is_empty()
+            && self.pieces.is_empty()
+    }
+}
+
+impl std::fmt::Debug for ScreenText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let bytes = self.pieces.iter().map(String::len).sum::<usize>()
+            + self.before_cursor.len()
+            + self.after_cursor.len();
+        write!(f, "ScreenText({} pieces, {bytes} bytes)", self.pieces.len())
     }
 }
 

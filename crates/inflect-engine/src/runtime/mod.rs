@@ -1,4 +1,3 @@
-mod app_names;
 mod auto;
 mod delivery;
 mod diagnostics;
@@ -10,6 +9,7 @@ pub(crate) mod learning;
 mod management;
 mod memory;
 mod messages;
+mod nearby;
 mod pipeline;
 mod rewrite;
 mod style;
@@ -116,7 +116,10 @@ pub(super) struct ActiveSessionMeta {
     /// Whether the words go to a field that takes secret text.
     pub(super) secure_field: Arc<field::SecureField>,
     /// The apps that ran at key down, once they are read.
-    pub(super) app_names: app_names::AppNames,
+    pub(super) app_names: nearby::AppNames,
+    /// The names it may have, those of the window in front among them, once they are read. Gone
+    /// with this session.
+    pub(super) nearby: Arc<OnceLock<nearby::Around>>,
 }
 
 /// Where a dictation's style stands. With app styles off it is decided from the start, but for
@@ -1208,6 +1211,7 @@ impl EngineActor {
             paste: Arc::new(PasteClaim::default()),
             secure_field: Arc::new(field::SecureField::new(session, self.log.clone())),
             app_names: Arc::default(),
+            nearby: Arc::default(),
         });
     }
 
@@ -1273,7 +1277,7 @@ impl EngineActor {
                 if let Some(session) = self.session.session_id() {
                     self.tell_expected_style(session);
                     self.look_at_app(session);
-                    self.read_app_names(session);
+                    self.read_names(session);
                 }
             }
             self.idle_unload_at = None;

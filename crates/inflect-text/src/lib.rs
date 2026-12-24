@@ -7,6 +7,7 @@ pub mod format;
 mod known_names;
 pub mod learn;
 mod letter;
+mod nearby;
 mod own_name;
 mod phonetic;
 mod pieces;
@@ -29,12 +30,14 @@ pub use false_starts::{
 };
 pub use fillers::remove_fillers;
 pub use format::apply_formatting;
+pub use known_names::names_to_know;
 pub use learn::{
     CorrectionCandidate, Look, MergeOutcome, Noticed, Watched, extract_correction, forget,
     is_guard_of, merge_correction, raise_capitals, said_again, spelled_out, take_back, teach,
     teach_asked,
 };
 pub use letter::{Letter, lay_out_letter};
+pub use nearby::{Nearby, go_on};
 pub use own_name::OwnName;
 pub use pieces::{Piece, fit_between, pieces};
 pub use pipeline::{

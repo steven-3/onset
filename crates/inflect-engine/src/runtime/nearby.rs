@@ -1,0 +1,106 @@
+//! The names a dictation may have: those of the window in front, of the apps that run, and the ones
+//! Onset knows.
+//!
+//! They are read on a thread of its own right after the key goes down, and used by whatever comes
+//! after that: a dictation never waits for them. They live in the session and go with it. No log,
+//! file, event or History entry has them, and no service is told of them.
+
+use super::EngineActor;
+use inflect_core::SessionId;
+use inflect_text::{Nearby, VocabMatcher, go_on, names_to_know};
+use std::borrow::Cow;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, OnceLock};
+use std::thread;
+use std::time::Duration;
+
+/// How long a window may be read. The key is held for longer than that.
+const READ_BUDGET: Duration = Duration::from_millis(400);
+
+pub(super) type AppNames = Arc<OnceLock<Vec<String>>>;
+
+/// The names that are likely in a dictation, and what was read around the cursor.
+pub(crate) struct Around {
+    pub(super) words: Nearby,
+    before_cursor: String,
+    after_cursor: String,
+}
+
+impl Around {
+    /// `text` as it goes into the sentence at the cursor. `now` is the character before the cursor
+    /// at the paste: when it is another one than the one that was read, the cursor has moved, and
+    /// the text stays as it is.
+    pub(super) fn go_on<'a>(&self, text: &'a str, now: Option<char>) -> Cow<'a, str> {
+        if now.is_none() || self.before_cursor.chars().next_back() != now {
+            return Cow::Borrowed(text);
+        }
+        go_on(text, &self.before_cursor, &self.after_cursor)
+    }
+}
+
+impl EngineActor {
+    /// Reads which apps run and what the window in front shows for `session`, in the background.
+    pub(super) fn read_names(&self, session: SessionId) {
+        let Some(meta) = self.active_meta.as_ref().filter(|m| m.session == session) else {
+            return;
+        };
+        // Words for the clipboard can go anywhere.
+        let may_read = self.settings.read_screen && self.words_go_into_the_field();
+        let front_app = self.front_app.clone();
+        let running = meta.app_names.clone();
+        let nearby = meta.nearby.clone();
+        let field = meta.secure_field.clone();
+        let cancelled = meta.cancel_flag.clone();
+        let _ = thread::Builder::new()
+            .name("inflect-names".to_owned())
+            .spawn(move || {
+                let apps = front_app.app_names();
+                let names = names_to_know(&apps);
+                let _ = running.set(apps);
+                let screen = may_read
+                    .then(|| front_app.screen_text(READ_BUDGET))
+                    .flatten()
+                    .filter(|_| !field.found());
+                if cancelled.load(Ordering::SeqCst) {
+                    return;
+                }
+                let words = Nearby::new(screen.as_ref(), &names);
+                let screen = screen.unwrap_or_default();
+                let _ = nearby.set(Around {
+                    words,
+                    before_cursor: screen.before_cursor,
+                    after_cursor: screen.after_cursor,
+                });
+            });
+    }
+
+    /// The names `session` may have, once they are read. None of a window over a field that takes
+    /// secret text.
+    pub(super) fn names_nearby(&self, session: SessionId) -> Option<&Nearby> {
+        self.active_meta
+            .as_ref()
+            .filter(|m| m.session == session && !m.secure_field.found())
+            .and_then(|m| m.nearby.get())
+            .map(|around| &around.words)
+    }
+
+    /// The user's vocabulary, with the apps `session` may name and the words its window shows.
+    pub(super) fn matcher_for(&self, session: SessionId) -> Arc<VocabMatcher> {
+        let apps = self
+            .active_meta
+            .as_ref()
+            .filter(|m| m.session == session)
+            .and_then(|m| m.app_names.get());
+        let nearby = self.names_nearby(session);
+        if apps.is_none() && nearby.is_none() {
+            return self.vocab_matcher.clone();
+        }
+        let mut matcher = self
+            .vocab_matcher
+            .with_apps(apps.map_or(&[][..], Vec::as_slice));
+        if let Some(nearby) = nearby {
+            matcher = matcher.with_words_shown(nearby);
+        }
+        Arc::new(matcher)
+    }
+}

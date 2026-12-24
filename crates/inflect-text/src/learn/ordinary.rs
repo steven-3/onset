@@ -269,6 +269,8 @@ mod tests {
     #[test]
     fn the_lists_are_sorted_for_binary_search() {
         assert!(FUNCTION_WORDS.windows(2).all(|pair| pair[0] < pair[1]));
+        let names: Vec<&str> = KNOWN_NAMES.lines().collect();
+        assert!(names.windows(2).all(|pair| pair[0] < pair[1]));
         let words: Vec<&str> = ORDINARY.lines().collect();
         assert!(words.len() > 20_000);
         assert!(words.windows(2).all(|pair| pair[0] < pair[1]));

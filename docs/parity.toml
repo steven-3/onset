@@ -263,9 +263,18 @@ ios = { status = "partial", note = "words are taught in Vocabulary or with Fix a
 id = "known-names"
 group = "dictation"
 title = "Names of tools, AI models and running apps are written right without teaching them (\"T three code\" is \"T3 Code\", \"a Quinn model\" is \"a Qwen model\"). A name that is an ordinary word too (\"cursor\", \"linear\", \"slack\") is one only where the words beside it say so, and in doubt the word stays. Your own vocabulary comes first. Not in Raw, and not in another language"
-mac = { status = "done", note = "always on, not shown in Vocabulary. The names of the running apps are read at key down, kept for that dictation only and never logged", checked = "Text rules tests (`known_names` and `pipeline_tests.rs` in `inflect-text`), an engine test with made-up apps (`engine_runtime.rs`), and system voices read into files, run through Parakeet, Cohere and Whisper. Real use: unchecked" }
+mac = { status = "done", note = "always on, not shown in Vocabulary. The names of the running apps are read at key down, kept for that dictation only and never logged. A word that does not exist and sounds nearly like one of these names becomes the name (\"vercell\"), but a name the window in front shows stays as it is there", checked = "Text rules tests (`known_names` and `pipeline_tests.rs` in `inflect-text`), an engine test with made-up apps (`engine_runtime.rs`), and system voices read into files, run through Parakeet, Cohere and Whisper. Real use: unchecked" }
 windows = { status = "partial", note = "the shared text rules, with the apps that have a window on the taskbar", checked = "The same Rust tests. Reading the names has not run on Windows" }
 ios = { status = "partial", note = "the shared list, linked into the app and the keyboard. iOS does not tell which apps run", checked = "Rust tests (`inflect-text`)" }
+
+[[features]]
+id = "read-screen"
+group = "dictation"
+title = "Names, files and versions spelled as the window in front shows them"
+settings = ["read_screen"]
+mac = { status = "done", note = ", on by default. Reads the visible text of the window in front through Accessibility while the key is held, and forgets it with the dictation. Never password fields, password managers, private browser windows, or browsers that do not tell which windows are private, and nothing while the focused field counts as one for passwords, by the rule that also stops a paste. In Chrome, Brave and Edge the page is there from the second dictation on, because Onset first asks the browser to make it readable. A dictation inside a sentence goes on with it", checked = "Rule tests (`inflect-text/src/nearby`), engine tests with a made-up window (`engine_runtime.rs`), a real AppKit window (`inflect-platform/tests/macos_screen_text.rs`), titles of private windows (`browser_tree.rs`). Unchecked by hand in other apps" }
+windows = { status = "not-started", note = ". The rules and the engine are shared. Missing: `FrontApp::screen_text`, and Windows in the setting's platforms", checked = "" }
+ios = { status = "not-applicable", note = "a keyboard sees only the text around the cursor", checked = "" }
 
 [[features]]
 id = "learn-from-edits"

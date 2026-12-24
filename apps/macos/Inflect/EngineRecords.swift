@@ -20,6 +20,7 @@ extension Settings {
         launchAtLogin = value.launchAtLogin
         learnFromEdits = value.learnFromEdits
         smartFormatting = value.smartFormatting
+        readScreen = value.readScreen
         appStyles = value.appStyles
         liveWords = value.liveWords
         updates = value.updates
@@ -42,6 +43,7 @@ extension Settings {
         value.launchAtLogin = launchAtLogin
         value.learnFromEdits = learnFromEdits
         value.smartFormatting = smartFormatting
+        value.readScreen = readScreen
         value.appStyles = appStyles
         value.liveWords = liveWords
         value.updates = updates

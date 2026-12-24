@@ -1,0 +1,34 @@
+# What Onset sees and keeps
+
+This is about the Mac app. The iPhone app has [its own page](apps/ios/PRIVACY.md).
+
+## Your voice
+
+Onset turns it into text on your Mac. The recording is never written to disk and never sent anywhere.
+
+## The window you dictate into
+
+When you hold the key, Onset reads the text of the window in front: what is visible in it, and a little text on each side of the cursor. That is how it knows that you said "Opus 5.6" and not "Hope it's top and six", and how to spell the name of the person whose mail you answer. It uses the Accessibility permission you gave it to paste. It takes no picture of your screen and asks for no permission to record it.
+
+- **It is gone after the dictation.** The text is in memory while you talk and until your words are pasted. It is not written to a file, to History or to the log.
+- **It stays on your Mac.** No service gets it, not even in a mode that you have connected to one. Your own words go to that service, with a name spelled as the window shows it when you said that name.
+- **Some windows are never read:** a window whose focused field is a password field, one that Onset cannot tell from a password field while macOS protects typing (secure input), password managers, and private browser windows. A password field anywhere else in the window is left out. Safari, Chrome, Brave and Edge tell Onset whether a window is private. Other browsers do not, so Onset reads nothing in them.
+- **You can turn it off:** Settings > General > **Use names from your screen**. Then no window is read at all.
+
+A browser makes the text of a page readable only when an app asks for it. Onset asks when you dictate in Chrome, Brave or Edge, and takes the request back five minutes after the last dictation there.
+
+## The text you just dictated
+
+For up to three minutes after a paste, Onset looks at the words it typed and up to about 100 characters on each side, to see whether you correct the spelling of a name. It keeps only the pair it learned, such as "Katelyn" and "Kaitlyn", in your Vocabulary. Settings > General > **Learn from your corrections** turns that off.
+
+It also reads the name of the app in front, the title of its window and in a browser the site of the page, to choose a style, and the names of the other apps that run, to spell them. The name on your account on this Mac is used to spell it under a mail. None of that is kept beyond the style and the app a dictation in History was written for.
+
+## What is kept
+
+History keeps the text of your dictations until you delete it or the time you set is over. Settings > Privacy turns it off. Everything Onset keeps is in `~/Library/Application Support/Onset` on your Mac. Keys for services are in the Keychain.
+
+## What leaves your Mac
+
+- Searching for or downloading a model asks Hugging Face, when you do it.
+- A mode that you connect to a language model service sends the text of each dictation in that mode to it, with spellings from your Vocabulary.
+- Looking for updates asks GitHub, when **Check automatically** is on. It sends the version of Onset and nothing about you.

@@ -1,4 +1,5 @@
 pub mod ax;
+pub mod browser_tree;
 pub mod clock;
 pub mod front_app;
 pub mod hotkey;
@@ -8,6 +9,7 @@ pub mod memory;
 pub mod page;
 pub mod pasted_field;
 pub mod permissions;
+pub mod screen_text;
 pub mod secrets;
 mod secure_input;
 

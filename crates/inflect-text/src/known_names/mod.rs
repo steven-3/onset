@@ -73,11 +73,8 @@ impl AppNames {
                 continue;
             };
             apps.running.push(key(name));
-            // "Notes" and "System Settings" are words first. A built-in name knows better how it
-            // is heard.
-            let words = || name.split(|c: char| !c.is_alphanumeric());
-            let ordinary = words().all(|w| w.is_empty() || is_ordinary(&w.to_lowercase()));
-            if ordinary || key(name).len() < 4 || HEARD.contains_key(&key(name)) {
+            // A built-in name knows better how it is heard.
+            if is_ordinary_name(name) || key(name).len() < 4 || HEARD.contains_key(&key(name)) {
                 continue;
             }
             for way in spoken(name) {
@@ -99,6 +96,27 @@ impl AppNames {
             .find(|(way, _)| way == folded.as_bytes())
             .map(|(_, name)| name.as_str())
     }
+}
+
+/// The names a dictation is likely to have whatever its window shows: the built-in ones that mean
+/// nothing else, and `apps`, the running apps as the system names them.
+pub fn names_to_know<S: AsRef<str>>(apps: &[S]) -> Vec<String> {
+    let built_in = NAMES
+        .iter()
+        .filter(|(_, kind, sense, _)| *sense == Sense::Always && *kind != Kind::Letters)
+        .map(|(write, ..)| (*write).to_owned());
+    let apps = apps
+        .iter()
+        .filter_map(|name| plain_name(name.as_ref()))
+        .filter(|name| !is_ordinary_name(name))
+        .map(str::to_owned);
+    built_in.chain(apps).collect()
+}
+
+/// "Notes" and "System Settings" are words first.
+fn is_ordinary_name(name: &str) -> bool {
+    name.split(|c: char| !c.is_alphanumeric())
+        .all(|word| word.is_empty() || is_ordinary(&word.to_lowercase()))
 }
 
 /// An app's name without what a build adds to it: "T3 Code" of "T3 Code (Nightly)".
@@ -340,8 +358,16 @@ fn split_ending(core: &str) -> Option<(&str, &str)> {
         .find_map(|ending| Some((core.strip_suffix(ending)?, ending)))
 }
 
-/// The user's vocabulary writes these words itself, or reads them as they are.
+/// The user's vocabulary writes these words itself, or reads them as they are, or the window in
+/// front shows them so.
 fn is_own(said: &str, name: &str, own: &VocabMatcher) -> bool {
+    let of_the_name = |word: &str| name.split(' ').any(|n| n.eq_ignore_ascii_case(word));
+    if said
+        .split(' ')
+        .any(|word| own.is_shown(word) && !of_the_name(word))
+    {
+        return true;
+    }
     if own.is_empty() {
         return false;
     }

@@ -8,9 +8,9 @@ use inflect_core::{
     MicrophoneKind, Mode, ModeId, ModeKind, ModePick, ModelCapabilities, ModelId, ModelKind,
     ModelSource, ModelSpec, NotPastedReason, PasteBehavior, PastedField, PermissionKind,
     PermissionState, Permissions, PolishBackend, ProviderConfig, ProviderId, ProviderKind,
-    RecordingTrigger, Result, Rewrite, RewriteOutcome, SecretRef, SecretStore, SttEngine,
-    SttInterrupt, SttOptions, SttStream, Style, StyleChoice, TextInjector, Transcript, VocabEntry,
-    VocabId, VocabSource, WarmPolicy, WebPage, copy,
+    RecordingTrigger, Result, Rewrite, RewriteOutcome, ScreenText, SecretRef, SecretStore,
+    SttEngine, SttInterrupt, SttOptions, SttStream, Style, StyleChoice, TextInjector, Transcript,
+    VocabEntry, VocabId, VocabSource, WarmPolicy, WebPage, copy,
 };
 use inflect_core::{InputHolder, SecretField, SecretWhy};
 use inflect_engine::{
@@ -835,6 +835,9 @@ struct FakeFrontApp {
     /// The apps that run.
     running: Arc<Mutex<Vec<String>>>,
     field: Arc<FakeField>,
+    /// What the window in front shows, and how often it was read.
+    screen: Arc<Mutex<Option<ScreenText>>>,
+    screen_reads: Arc<AtomicUsize>,
 }
 
 /// The text field a dictation goes into, when it can be read at all.
@@ -964,6 +967,8 @@ impl FakeFrontApp {
             cursor_reads: Arc::new(AtomicUsize::new(0)),
             running: Arc::default(),
             field: Arc::default(),
+            screen: Arc::default(),
+            screen_reads: Arc::default(),
         }
     }
 
@@ -1092,6 +1097,11 @@ impl FrontApp for FakeFrontApp {
 
     fn app_names(&self) -> Vec<String> {
         self.running.lock().unwrap().clone()
+    }
+
+    fn screen_text(&self, _budget: Duration) -> Option<ScreenText> {
+        self.screen_reads.fetch_add(1, Ordering::SeqCst);
+        self.screen.lock().unwrap().clone()
     }
 
     fn pasted_field(&self, _app: &AppContext) -> Option<Box<dyn PastedField>> {
@@ -3948,6 +3958,130 @@ fn a_second_dictation_in_a_row_is_pasted_with_a_space_that_history_does_not_keep
             .all(|e| !matches!(e, ObservedEvent::Finished(h) if h.final_text != "The lamp is on.")),
         "the app is told the words without the space"
     );
+}
+
+/// "Quinn" is a name that recognizers write for Qwen, but not where a Quinn is on the screen.
+#[test]
+fn a_name_on_the_screen_is_not_taken_for_one_onset_knows() {
+    let rig = Rig::new("screen-quinn", "pull the quinn model.");
+    dictate_over(&rig, "Notes", 1);
+    dictate_over(&rig, "From: Quinn Quillfeather", 2);
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["Pull the Qwen model.", "Pull the Quinn model."]
+    );
+}
+
+/// A dictation into a window that shows `text`, long enough for the window to be read.
+fn dictate_over(rig: &Rig, text: &str, count: usize) {
+    *rig.front_app.screen.lock().unwrap() = Some(ScreenText {
+        pieces: vec![text.to_owned()],
+        ..ScreenText::default()
+    });
+    let levels = self::count(rig, is_level);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(rig, levels + 1, is_level));
+    std::thread::sleep(Duration::from_millis(50));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(rig, count, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+}
+
+const A_WINDOW: &str = "From: Siobhan Quillfeather\nAssistant   Opus 5.6   High effort";
+
+#[test]
+fn names_on_the_screen_are_spelled_as_they_are_there_and_kept_nowhere() {
+    let rig = Rig::new("screen-names", "ask shivon to use opus 5.6 for it.");
+    dictate_over(&rig, A_WINDOW, 1);
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        ["Ask Siobhan to use Opus 5.6 for it."]
+    );
+    // History keeps what was heard as it was heard.
+    let entry = &rig.engine.history().unwrap()[0];
+    assert_eq!(entry.raw_text, "ask shivon to use opus 5.6 for it.");
+
+    // The next window knows nothing of the last one.
+    dictate_over(&rig, "Notes", 2);
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap()[1],
+        "Ask shivon to use Opus 5.6 for it."
+    );
+
+    // What was on the screen and not said is in no file.
+    let mut folders = vec![rig.paths.root().to_path_buf()];
+    let mut files = 0;
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                files += 1;
+                let bytes = fs::read(&path).unwrap();
+                let text = String::from_utf8_lossy(&bytes).to_lowercase();
+                assert!(!text.contains("quillfeather"), "{}", path.display());
+            }
+        }
+    }
+    assert!(files > 0);
+}
+
+#[test]
+fn a_dictation_inside_a_sentence_goes_on_with_it() {
+    let rig = Rig::new("screen-goes-on", "the lamp is on.");
+    let show = |before: &str, after: &str, now: char| {
+        *rig.front_app.screen.lock().unwrap() = Some(ScreenText {
+            before_cursor: before.to_owned(),
+            after_cursor: after.to_owned(),
+            ..ScreenText::default()
+        });
+        *rig.front_app.before_cursor.lock().unwrap() = Some(now);
+    };
+    let dictate = |count: usize| {
+        let levels = self::count(&rig, is_level);
+        rig.audio.push_chunk(speech_samples(3_200));
+        rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+        assert!(wait_count(&rig, levels + 1, is_level));
+        std::thread::sleep(Duration::from_millis(50));
+        rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+        assert!(wait_count(&rig, count, |e| matches!(
+            e,
+            ObservedEvent::Finished(_)
+        )));
+        rig.injector.pasted.lock().unwrap()[count - 1].clone()
+    };
+    show("I can see that", " and the door too", 't');
+    assert_eq!(dictate(1), " the lamp is on");
+    assert_eq!(
+        rig.engine.history().unwrap()[0].final_text,
+        "The lamp is on."
+    );
+    // The cursor is somewhere else by now.
+    show("I can see that", " and the door too", '.');
+    assert_eq!(dictate(2), " The lamp is on.");
+}
+
+#[test]
+fn the_screen_is_not_read_when_it_may_not_be() {
+    let rig = Rig::new("screen-off", "ask shivon to use opus 5.6 for it.");
+    with_settings(&rig, |settings| settings.read_screen = false);
+    dictate_over(&rig, A_WINDOW, 1);
+    assert_eq!(rig.front_app.screen_reads.load(Ordering::SeqCst), 0);
+
+    // Words for the clipboard can go anywhere.
+    with_settings(&rig, |settings| {
+        settings.read_screen = true;
+        settings.paste.paste_at_cursor = false;
+    });
+    dictate_over(&rig, A_WINDOW, 2);
+    assert_eq!(rig.front_app.screen_reads.load(Ordering::SeqCst), 0);
+    for entry in rig.engine.history().unwrap() {
+        assert_eq!(entry.final_text, "Ask shivon to use Opus 5.6 for it.");
+    }
 }
 
 #[test]

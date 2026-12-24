@@ -1,5 +1,6 @@
 use crate::known_names::{AppNames, is_word_of_a_name};
 use crate::learn::{edge_of, is_everyday, is_function_word, is_known_name, is_ordinary};
+use crate::nearby::Nearby;
 use crate::phonetic::{
     FastMap, PhoneticCode, StackBuf, ascii_letters_lower, damerau_levenshtein, fnv1a_bytes,
     normalize_spelling, phonetic_code,
@@ -104,6 +105,8 @@ pub struct VocabMatcher {
     max_fuzzy_len: usize,
     hints: Vec<String>,
     apps: AppNames,
+    /// Words the window in front shows, in lower case and sorted.
+    shown: Vec<String>,
 }
 
 /// Where an ordinary word is a term, because it was one there before: "rock" in "rock four".
@@ -147,6 +150,16 @@ impl VocabMatcher {
             apps: AppNames::new(apps),
             ..self.clone()
         }
+    }
+
+    /// This vocabulary for a dictation into a window with the words of `nearby`.
+    pub fn with_words_shown(mut self, nearby: &Nearby) -> Self {
+        self.shown = nearby.shown_words();
+        self
+    }
+
+    pub(crate) fn is_shown(&self, word: &str) -> bool {
+        !self.shown.is_empty() && self.shown.binary_search(&word.to_lowercase()).is_ok()
     }
 
     pub(crate) fn apps(&self) -> &AppNames {
@@ -406,6 +419,7 @@ impl VocabMatcher {
             max_fuzzy_len,
             hints,
             apps: AppNames::default(),
+            shown: Vec::new(),
         }
     }
 
@@ -440,7 +454,7 @@ impl VocabMatcher {
     }
 
     /// Whether `word`, in any case, is a word of an enabled term or of what it is heard as.
-    pub(crate) fn reads(&self, word: &str) -> bool {
+    pub fn reads(&self, word: &str) -> bool {
         self.rule_words
             .iter()
             .any(|w| w.get(&self.arena).eq_ignore_ascii_case(word))

@@ -10,4 +10,4 @@ About 7,600 of the words above, the ones with a score of 95 or more: what people
 
 # `known_names.txt`
 
-About 1,700 names in lower case that are no ordinary word: the words with a capital and a score of 75 or more in the same file. A recognizer knows how to write these, so `src/vocab.rs` does not take one for a misheard name of the vocabulary.
+About 1,900 names in lower case that are no ordinary word, sorted: the words with a capital and a score of 75 or more in the same file, and countries, who comes from them, American states, large cities and common first names that are not in it, written down for Onset. A recognizer knows how to write these and heard what it wrote. So `src/vocab.rs` does not take one for a misheard name of the vocabulary, and with "Gemini" in the window in front `src/nearby/place.rs` leaves "Germany" alone.

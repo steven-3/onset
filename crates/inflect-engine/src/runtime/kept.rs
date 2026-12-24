@@ -489,6 +489,7 @@ impl Worker {
         let about = About {
             to_mail: context.to_mail,
             own_name: context.own_name.get().and_then(Option::as_ref),
+            nearby: None,
         };
         let final_text = written_by_rules(
             &transcript.text,

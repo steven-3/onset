@@ -12,7 +12,7 @@ mod watch;
 pub(crate) use judge::{is_calendar_word, said_apart};
 pub(crate) use ordinary::{is_everyday, is_function_word, is_known_name, is_ordinary};
 pub use said_again::{said_again, spelled_out};
-pub(crate) use sound::plain_letters;
+pub(crate) use sound::{plain_letters, said_as};
 pub(crate) use teach::edge_of;
 pub use teach::{forget, is_guard_of, raise_capitals, take_back, teach, teach_asked};
 pub use watch::{Look, Noticed, Watched};

@@ -370,6 +370,16 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             platforms: &[SettingPlatform::MacOs],
         },
         SettingDescriptor {
+            id: "read_screen",
+            group: SettingGroup::Dictation,
+            label: "Use names from your screen",
+            help: "Spells names, files and versions the way the window you dictate into shows them. What Onset reads stays on this Mac and is forgotten after each dictation.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.read_screen),
+            // The others follow once they read windows.
+            platforms: &[SettingPlatform::MacOs],
+        },
+        SettingDescriptor {
             id: "live_words",
             group: SettingGroup::Dictation,
             label: "Show words as you talk",
@@ -549,6 +559,7 @@ pub fn get_setting(settings: &Settings, id: &str) -> Result<SettingValue> {
         "activation" => SettingValue::Choice(activation_to_id(settings.activation).to_owned()),
         "smart_formatting" => SettingValue::Bool(settings.smart_formatting),
         "learn_from_edits" => SettingValue::Bool(settings.learn_from_edits),
+        "read_screen" => SettingValue::Bool(settings.read_screen),
         "live_words" => SettingValue::Bool(settings.live_words),
         "mic_device" => SettingValue::ListItem(settings.mic_device.clone()),
         "speech_model" => {
@@ -636,6 +647,7 @@ pub fn set_setting(settings: &mut Settings, id: &str, value: SettingValue) -> Re
         }
         ("smart_formatting", SettingValue::Bool(v)) => settings.smart_formatting = v,
         ("learn_from_edits", SettingValue::Bool(v)) => settings.learn_from_edits = v,
+        ("read_screen", SettingValue::Bool(v)) => settings.read_screen = v,
         ("live_words", SettingValue::Bool(v)) => settings.live_words = v,
         ("mic_device", SettingValue::ListItem(v)) => settings.mic_device = v,
         ("speech_model", SettingValue::ListItem(v)) => {
