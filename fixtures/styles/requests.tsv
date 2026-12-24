@@ -122,3 +122,9 @@ Q117	I'm not sure about the name of this function, process data says nothing. Wh
 Q118	Use the same spacing on all the cards, sixteen pixels. The titles should be on one line and get cut off with dots when they're too long. On the phone it can be two lines. Don't touch the card on the home page, Lena is working on that one.	16 pixels | one line | dots | 2 lines | home page | Lena
 Q119	So we have this cron job that cleans up old files, and last night it deleted files that were still in use. That can't happen again. It should check if a file is open or was changed in the last day. Also I want a dry run flag so that I can see what it would delete.	cron job | still in use | last day | dry run
 Q120	Read the error in the terminal and tell me what's wrong. Don't fix it yet.	terminal | what's wrong | don't fix
+Q121	Raise the wait from ten seconds to thirty, no wait, twenty seconds, and tell the user when it runs out.	from 10 seconds | 20 seconds | runs out
+Q122	Dr. Hansen gets the first copy. Mrs. Ito gets the second one. Print both of them on Monday.	Dr. Hansen | Mrs. Ito | Monday
+Q123	With the drawer closed, the map should fill the window. With it open, keep the map at half. And the zoom has to stay the same.	drawer closed | with it open | half | zoom
+Q124	Make the tile about like 40 pixels high. Can you round the corners? Not all of them. Only the outer ones.	40 pixels | not all of them | outer
+Q125	When somebody types a wrong code we say this code doesn't exist. We should always say the same thing. Please change it. They can still ask for a new code.	we say | always | can still ask
+Q126	Make the menu wider. Actually, leave the menu alone and make the text smaller.	actually | leave the menu alone | text smaller

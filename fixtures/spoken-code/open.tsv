@@ -244,3 +244,5 @@ term	git diff dash dash stat	git diff --stat
 term	nano dot bash rc	nano .bashrc
 term	vim dot bash rc	vim .bashrc
 term	cat dot git ignore	cat .gitignore
+code	Write it into to do dot md.	Write it into todo.md.
+code	Ignore files that end in dot part or dot crdownload.	Ignore files that end in .part or .crdownload.

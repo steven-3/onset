@@ -15,7 +15,8 @@ mod tidy;
 use cuts::leaves_out_a_sentence;
 pub use cuts::{ModelRewrite, cuts_from_model, is_messy, model_may_cut, rewrite_from_model};
 pub(crate) use prompt::{
-    asks_for_an_action, lower_words, so_says_what_for, without_opener, word_spans, word_stem,
+    asks_for_an_action, ends_in_a_title, lower_words, so_says_what_for, without_opener, word_spans,
+    word_stem,
 };
 use prompt::{check_prompt_output, dropped_qualifier, lost_a_question};
 pub use tidy::capitalized;

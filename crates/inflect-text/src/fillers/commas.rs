@@ -4,6 +4,7 @@
 //! a list, and none inside a clause ("the, um, shared folder").
 
 use super::like::{may_take_an_object, starts_a_noun_phrase};
+use super::marks::ends_a_clause_before;
 use super::restarts::{collide, two_subjects};
 use super::{
     LIKE_OBJECT_FOLLOWERS, MODALS, NP_OPENERS, NUMBER_WORDS, SUBJECTS, Token,
@@ -53,6 +54,16 @@ fn comma_stays(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
     let (word, next) = (tokens[i].lower_str(arena), tokens[i + 1].lower_str(arena));
     let after_next = word_after_next(tokens, i, arena);
     if before && opens_before_a_pause(tokens, i, arena) {
+        return true;
+    }
+    // "Before we go on, um, a question": "go on" takes nothing after it. "When I click on, um, a
+    // button" does.
+    let ends_with_a_particle = i > 0
+        && matches!(
+            (tokens[i - 1].lower_str(arena), word),
+            ("go" | "goes" | "move" | "moves" | "carry", "on") | ("log" | "logs" | "sign", "in")
+        );
+    if before && ends_with_a_particle && ends_a_clause_before(tokens, i, arena) {
         return true;
     }
     // "Send it to, um, you" is one phrase; "send it to, um, you could call" is not.

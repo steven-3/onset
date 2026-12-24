@@ -157,9 +157,9 @@ DI151	label	The Q three numbers look good.	The Q3 numbers look good.
 DI152	label	It runs on the M four chip.	It runs on the M4 chip.		
 DI153	word	Plan B one of us can explain.	=		
 DI154	word	He has two cats, one white and one black.	He has 2 cats, one white and one black.	=	
-DI155	more-digits	The build takes four minutes and the tests take two.	The build takes 4 minutes and the tests take two.		
+DI155	more-digits	The build takes four minutes and the tests take two.	The build takes 4 minutes and the tests take two.		The build takes 4 minutes and the tests take 2.
 DI156	more-digits	We need a hundred and fifty invitations by the twelfth.	We need 150 invitations by the 12th.		
-DI157	more-digits	Set the padding to twelve pixels and the radius to eight.	Set the padding to 12 pixels and the radius to eight.		
+DI157	more-digits	Set the padding to twelve pixels and the radius to eight.	Set the padding to 12 pixels and the radius to eight.		Set the padding to 12 pixels and the radius to 8.
 DI158	more-digits	The new phone has a six point one inch screen.	The new phone has a 6.1 inch screen.		
 DI159	more-digits	Our revenue grew from two million to three million dollars.	Our revenue grew from 2 million to $3 million.		
 DI160	more-digits	Send it to extension four one two.	Send it to extension 412.		
@@ -198,3 +198,5 @@ DI192	more-digits	She ran it in three hours and twelve minutes.	She ran it in 3 
 DI193	more-digits	We need five nines of uptime.	=		
 DI194	more-digits	It is about eight by ten feet.	It is about 8 by 10 feet.		
 DI195	units	Sales fell three and a half percent in the south.	Sales fell 3.5% in the south.		
+DI196	label	Step 1 and two are done, step three is open.	Step 1 and 2 are done, step 3 is open.		
+DI197	label	The icon on the left, the round one, is broken.	=		

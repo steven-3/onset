@@ -3,6 +3,7 @@
 # Columns: id, half, fix or keep, kind, input, the text Clean writes ('=' means the input). A row to keep looks like a correction and is none.
 # Rows of half "join" came when the steps for lists, mails and spoken code were put beside this one.
 # Rows of half "review" are what a reader of the finished rules found: a correction that broke the sentence, or took a word with it that was still meant.
+# Rows of half "prompt" are the kinds of fault a reader of finished prompts found, each in other words than theirs.
 # Written before the rules. Do not edit to fit an output. Changed twice since: a time the new version does not say anew stays (u023), and so does what was said of the old thing (j016).
 id	half	group	kind	input	want
 t001	dev	fix	time	The dentist is at three, no, four thirty.	The dentist is at four thirty.
@@ -734,3 +735,16 @@ v068	review	fix	amount	We need two of the big ones and four small ones, no, thre
 v069	review	fix	time	The shop opens at nine in the morning and closes at six, no, seven in the evening.	The shop opens at nine in the morning and closes at seven in the evening.
 v070	review	fix	time	The bakery opens at five in the morning and the bank at eight, no, nine in the morning.	The bakery opens at five in the morning and the bank at nine in the morning.
 v071	review	fix	amount	Three of the lamps and five of the chairs, no, four of the lamps.	Four of the lamps and five of the chairs.
+p001	prompt	fix	amount	Raise the limit from five megabytes to ten, no wait, twenty megabytes.	Raise the limit from five megabytes to twenty megabytes.
+p002	prompt	fix	amount	Set the pause from two minutes to four, sorry, three minutes, and tell the crew.	Set the pause from two minutes to three minutes, and tell the crew.
+p003	prompt	keep	amount	Change the fee from five dollars to nine, no, from six dollars.	=
+p004	prompt	fix	amount	Move the group from five people to eight, no, ten people.	Move the group from five people to ten people.
+p005	prompt	fix	place	Put the badge top left, no, bottom right.	Put the badge bottom right.
+p006	prompt	fix	order	Show the ruler. Actually, hide it.	Hide the ruler.
+p007	prompt	fix	order	Remove the hint under the field, no, keep it.	Keep the hint under the field.
+p008	prompt	keep	order	Make the chart smaller. Actually, leave the chart alone and make the legend smaller.	=
+p009	prompt	fix	word	The guide is free on the web, no, paid.	The guide is paid on the web.
+p010	prompt	fix	word	Notes are public by default, no, private by default.	Notes are private by default.
+p011	prompt	fix	word	Make the title bigger, no, the subtitle.	Make the subtitle bigger.
+p012	prompt	fix	phrase	Send the receipt by email, no, by email and in the app.	Send the receipt by email and in the app.
+p013	prompt	keep	mixed	Before we go on, a question about the plan.	=

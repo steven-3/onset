@@ -244,9 +244,11 @@ fn takes_cuts(mode: &Mode) -> bool {
 }
 
 /// Clean asks for no rewrite: the model may only leave out words, and History says nothing
-/// about one that did not.
+/// about one that did not. So does Prompt in another language than English, whose filler no
+/// rule knows.
 fn only_cuts(mode: &Mode) -> bool {
-    matches!(mode.kind, ModeKind::Clean) && matches!(mode.polish, PolishBackend::Rules)
+    matches!(mode.kind, ModeKind::Clean | ModeKind::Prompt)
+        && matches!(mode.polish, PolishBackend::Rules)
 }
 
 impl Draft {
@@ -289,8 +291,13 @@ impl Draft {
             vec![flat]
         };
         let asks = if let Some(prompt) = &prompt {
-            prompt
-                .asks(by.leads(), !by.local())
+            // Word rules write the prompt, unless a model was picked for the mode.
+            let lines = if only_cuts(mode) {
+                Vec::new()
+            } else {
+                prompt.asks(by.leads(), !by.local())
+            };
+            lines
                 .into_iter()
                 .map(|source| Ask {
                     source,
@@ -597,7 +604,7 @@ impl EngineActor {
     /// Who edits in `mode`. For `session`, a style a rule chose runs only on the built-in local
     /// kind, whatever the provider's id, so a rule never sends words off this computer; without
     /// one it is written by rules. A mode the user selected keeps the provider it names. Clean
-    /// has only ever the built-in model.
+    /// has only ever the built-in model, and so has a prompt that word rules write.
     fn writer(&mut self, session: Option<SessionId>, mode: &Mode) -> Writer {
         if let Some(provider) = self.apple_model_for(mode) {
             return Writer::Model {
@@ -607,7 +614,7 @@ impl EngineActor {
         }
         let provider_id = match &mode.polish {
             PolishBackend::Llm(id) => id,
-            PolishBackend::Rules if matches!(mode.kind, ModeKind::Clean) => {
+            PolishBackend::Rules if only_cuts(mode) => {
                 return match self.local_llama_provider() {
                     Some(provider) => Writer::Model {
                         provider,
@@ -682,7 +689,9 @@ impl EngineActor {
     }
 
     pub(super) fn warm_local_llm_for(&mut self, mode: Mode) {
-        if matches!(mode.polish, PolishBackend::Rules) && !only_cuts(&mode) {
+        // Most prompts have nothing for the model. One in another language loads it by asking,
+        // at the first pause.
+        if matches!(mode.polish, PolishBackend::Rules) && !matches!(mode.kind, ModeKind::Clean) {
             return;
         }
         if let Writer::Model { provider, by } = self.writer(None, &mode)

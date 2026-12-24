@@ -13,7 +13,7 @@ use crate::smart::Formatting;
 use check::{Checked, Out};
 use lines::{Line, ended, lines};
 use std::ops::Range;
-use words::{is_a_finite_verb, is_order, wishes, words_of};
+use words::{is_a_finite_verb, is_empty_word, is_order, wishes, words_of};
 
 pub use ask::prompt_instructions;
 
@@ -118,14 +118,9 @@ impl PromptDraft {
         if self.lines.is_empty() || self.lines.iter().all(|line| line.text.ends_with('?')) {
             return Vec::new();
         }
+        // Little is left to say better in a few words, and nobody waits for it.
         if self.is_one_line() {
-            // Little is left to say better in a few words, and nobody waits for it. A correction
-            // the rules left standing is worth it.
-            return if self.lines.iter().any(|line| takes_back(&line.text)) {
-                vec![self.ask(Part::Whole, 0..self.lines.len())]
-            } else {
-                Vec::new()
-            };
+            return Vec::new();
         }
         if whole {
             return vec![self.ask(Part::Whole, 0..self.lines.len())];
@@ -136,8 +131,8 @@ impl PromptDraft {
             .map(|group| self.ask(Part::Lines, group))
             .collect();
         if leads
-            && !self.introduces_steps(0)
-            && !self.lines[0].step
+            // Steps say what to do by themselves.
+            && !self.lines.iter().take(2).any(|line| line.step)
             && !lines::announces_with_words(&self.lines[0].text)
         {
             // The last lines are still good in the speaker's words when time runs out.
@@ -220,18 +215,6 @@ impl PromptDraft {
 
     fn with_whole(&self, wrote: &str, mut checked: Checked<'_>) -> PromptRewrite {
         let all = 0..self.lines.len();
-        if self.is_one_line() {
-            let items = checked.lines(wrote, all);
-            if items.iter().any(|item| !item.by_model) {
-                return self.by_rules(checked.refused);
-            }
-            let text: Vec<&str> = items.iter().map(|item| item.text.as_str()).collect();
-            return PromptRewrite {
-                text: text.join(" "),
-                used: true,
-                refused: checked.refused,
-            };
-        }
         let (first, rest) = wrote.trim().split_once('\n').unwrap_or((wrote.trim(), ""));
         if rest.trim().is_empty() || ask::is_item(first) {
             let items = checked.lines(wrote, all);
@@ -350,8 +333,9 @@ impl PromptDraft {
         items.retain(|item| {
             !item.from.iter().all(|&at| self.lines[at].topic && at == 0) || item.from.is_empty()
         });
+        let summed_up = lead.is_some();
         let lead = lead.unwrap_or_else(|| self.lead_of(&mut items));
-        let (lead, items) = without_doubles(lead, items);
+        let (lead, items) = without_doubles(lead, items, summed_up);
         let mut out = lead;
         if items.first().is_some_and(|item| item.step) && out.ends_with('.') {
             out.pop();
@@ -376,25 +360,9 @@ impl PromptDraft {
 
     fn lead_of(&self, items: &mut Vec<Out>) -> String {
         if self.lines[0].topic {
+            // What to do about it stands below. "Work on the search" would be an order nobody gave.
             let name = self.lines[0].text.trim_end_matches(['.', ':']);
-            let mut chars = name.chars();
-            let name: String = chars
-                .next()
-                .into_iter()
-                .flat_map(char::to_lowercase)
-                .chain(chars)
-                .collect();
-            let name = name.strip_prefix("about ").unwrap_or(&name);
-            // "The login. Why does it fail?" asks for no work.
-            let only_asks = self.lines[1..].iter().all(|line| line.text.ends_with('?'));
-            return if only_asks
-                || lines::announces_a_count(name)
-                || lines::announces_with_words(name)
-            {
-                format!("{}:", capitalized(name))
-            } else {
-                format!("Work on {name}.")
-            };
+            return format!("{}:", capitalized(name));
         }
         let fits = |item: &Out| !item.step && item.text.split_whitespace().count() <= LONGEST_LEAD;
         // Steps with nothing before them: "Write that into the readme" says what they are for.
@@ -409,14 +377,20 @@ impl PromptDraft {
         }
         let asks = |item: &Out| {
             fits(item)
-                && !item.text.starts_with("No ")
                 && !item.text.ends_with('?')
                 && is_order(&item.text)
+                && !check::rules_out(&item.text)
                 && stands_alone(&item.text)
                 && check::names_something(&item.text)
         };
         // "I really like the new settings. One thing though, ..."
-        if items.len() > 1 && check::only_praises(&items[0].text) && fits(&items[1]) {
+        // "I'm on the train, so just quickly. The build is red."
+        let beside = |text: &str| check::only_praises(text) || check::only_excuses(text);
+        if items.len() > 1
+            && beside(&items[0].text)
+            && fits(&items[1])
+            && !check::opens_with_a_pronoun(&items[1].text)
+        {
             return items.remove(1).text;
         }
         let aside = |item: &Out| item.from.iter().any(|&at| self.lines[at].aside);
@@ -424,9 +398,11 @@ impl PromptDraft {
         let at = if wishes(&first.text) || first.text.ends_with('?') || fits(first) {
             0
         } else {
+            // Only the first thing asked for is surely the main one.
             items
                 .iter()
-                .position(|item| asks(item) && !aside(item))
+                .position(|item| check::asks(&item.text) || item.text.ends_with('?'))
+                .filter(|&at| asks(&items[at]) && !aside(&items[at]))
                 .unwrap_or(0)
         };
         items.remove(at).text
@@ -464,9 +440,18 @@ fn points_at_steps(text: &str) -> bool {
     }) && (is_order(text) || text.to_lowercase().contains("order"))
 }
 
-/// The line names what it is about, so it can stand before the others.
+/// The line names what it is about, so it can stand before the others. "Stop the deploy if it's
+/// still running" has named it before the "it".
 fn stands_alone(text: &str) -> bool {
-    !words_of(text).iter().any(|word| {
+    let words = words_of(text);
+    let named = words
+        .windows(2)
+        .position(|two| {
+            matches!(two[0].lower.as_str(), "the" | "a" | "an" | "my" | "our")
+                && !is_empty_word(&two[1].lower)
+        })
+        .unwrap_or(words.len());
+    !words[..named].iter().any(|word| {
         matches!(
             word.lower.as_str(),
             "it" | "its"
@@ -502,56 +487,71 @@ fn takes_back(text: &str) -> bool {
         ("no" | "wait" | "sorry", _) => comma(0) || matches!(word(1), "wait" | "sorry" | "no"),
         ("or", "no" | "not" | "rather" | "actually") => true,
         ("actually", "no" | "wait") => true,
+        // "Actually, keep it." "Actually, the header is wrong too" goes on.
+        ("actually", _)
+            if words::is_order(text)
+                && !words
+                    .iter()
+                    .any(|w| matches!(w.lower.as_str(), "also" | "too")) =>
+        {
+            true
+        }
+        ("actually", _) => {
+            words.iter().skip(1).take(3).any(|word| {
+                matches!(
+                    word.lower.as_str(),
+                    "it" | "that" | "them" | "not" | "don't"
+                )
+            }) && !words[1..]
+                .iter()
+                .any(|word| is_a_finite_verb(&word.lower) && word.lower != "don't")
+        }
+        ("hold" | "hang", "on") | ("scratch", "that") | ("never", "mind") => true,
+        ("on", "second") => matches!(word(2), "thought" | "thoughts"),
         // "Not five, more like three." "Not delete, pause." adds to what was said.
         ("not", _) => comma(1) && matches!(word(2), "but" | "more" | "like" | "rather"),
         _ => false,
     }
 }
 
-/// The first line and the others without a line that only says again what another one says.
-fn without_doubles(mut lead: String, mut items: Vec<Out>) -> (String, Vec<Out>) {
-    let mut at = 0;
-    while at < items.len() {
-        let twice = |other: &Out| {
-            check::parts(&other.text)
-                .iter()
-                .any(|part| check::says_no_more(&items[at].text, part))
-        };
+/// The first line and the others without a line that only says again what another one says. Two
+/// lines about the same things may still say two things ("Between the header and the first card
+/// there is too much space", "Between the cards it's okay"), so of the speaker's own lines only one
+/// said again word for word goes. `summed_up`: a model wrote the first line from the others.
+fn without_doubles(mut lead: String, items: Vec<Out>, summed_up: bool) -> (String, Vec<Out>) {
+    let twice = |one: &Out, other: &str| {
+        check::parts(other)
+            .iter()
+            .any(|part| check::is_said_again(&one.text, part))
+    };
+    let mut out: Vec<Out> = Vec::with_capacity(items.len());
+    for (at, item) in items.iter().enumerate() {
+        if item.step {
+            out.push(item.clone());
+            continue;
+        }
         let later = items[at + 1..]
             .iter()
-            .any(|other| !other.step && twice(other));
-        if later && !items[at].step {
-            items.remove(at);
-        } else {
-            at += 1;
-        }
-    }
-    let mut out: Vec<Out> = Vec::with_capacity(items.len());
-    for item in items {
-        if item.step {
-            out.push(item);
+            .any(|other| !other.step && twice(item, &other.text));
+        if later || twice(item, &lead) || out.iter().any(|other| twice(item, &other.text)) {
             continue;
         }
-        if check::is_all_in(&item.text, &lead) || check::only_points_back(&item.text, &lead) {
-            continue;
+        if summed_up && check::asks(&item.text) {
+            if check::is_all_in(&item.text, &lead) || check::only_points_back(&item.text, &lead) {
+                continue;
+            }
+            // "I need a script that finds doubles" and "Write a script that finds doubles in
+            // downloads": the fuller one says what to do.
+            if out.is_empty()
+                && check::is_all_in(&lead.replace(" also ", " "), &item.text)
+                && item.text.split_whitespace().count() <= LONGEST_LEAD + 4
+                && (is_order(&item.text) || !is_order(&lead))
+            {
+                lead.clone_from(&item.text);
+                continue;
+            }
         }
-        // "I need a script that finds doubles" and "Write a script that finds doubles in
-        // downloads": the fuller one says what to do.
-        if out.is_empty()
-            && check::is_all_in(&lead.replace(" also ", " "), &item.text)
-            && item.text.split_whitespace().count() <= LONGEST_LEAD + 4
-            && (is_order(&item.text) || !is_order(&lead))
-        {
-            lead = item.text;
-            continue;
-        }
-        if out
-            .iter()
-            .any(|other| !other.step && check::says_no_more(&item.text, &other.text))
-        {
-            continue;
-        }
-        out.push(item);
+        out.push(item.clone());
     }
     (lead, out)
 }

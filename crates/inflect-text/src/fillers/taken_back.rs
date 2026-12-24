@@ -401,6 +401,7 @@ impl<'t> Said<'t, '_> {
                 .or_else(|| self.with_a_limit(&place, new))
                 .or_else(|| self.same_clause(&place, new))
                 .or_else(|| self.same_verb(&place, new))
+                .or_else(|| self.another_order(&place, new))
                 .or_else(|| self.same_kind(&place, new))
                 .or_else(|| self.same_opening(&place, new))
                 .or_else(|| {
@@ -444,6 +445,10 @@ impl<'t> Said<'t, '_> {
             ("it's" | "that's" | "its", _) => 1,
             ("it" | "that", "is" | "was") => 2,
             ("make" | "do" | "say", "it" | "that") => 2,
+            // "No, let's make it sixty", "no, let's say sixty".
+            ("let's", "make" | "do" | "say") => {
+                2 + usize::from(matches!(self.word(at + 2), "it" | "that"))
+            }
             ("they're" | "i'm" | "we're", _) => return None,
             _ => return None,
         };
@@ -458,6 +463,25 @@ impl<'t> Said<'t, '_> {
             return true;
         }
         let word = self.word(end);
+        // "49, no, 59 euros a month".
+        let rate = matches!(word, "a" | "an")
+            && matches!(
+                self.word(end + 1),
+                "minute"
+                    | "hour"
+                    | "day"
+                    | "night"
+                    | "week"
+                    | "month"
+                    | "year"
+                    | "person"
+                    | "piece"
+                    | "user"
+                    | "seat"
+            );
+        if rate {
+            return true;
+        }
         let verb = is_auxiliary(word) || tells(word);
         if verb {
             return opens;
@@ -524,6 +548,10 @@ impl<'t> Said<'t, '_> {
             )
             .or_else(|| self.one_of_them(place, &new))?;
         let tight = !cue.paused_before || !cue.paused_after;
+        // "From five to nine, no, from six": the start of the range is not where the cue stands.
+        if new.has_preposition && self.word(new.from) == "from" && self.word(old.from) == "to" {
+            return None;
+        }
         if cue.wants_a_number && !new.is_a_plain_number() && old.kinds != new.kinds {
             return None;
         }
@@ -928,7 +956,17 @@ impl<'t> Said<'t, '_> {
         if from + 1 == cue.start || (from..cue.start).any(|k| self.has_a_verb(k)) {
             return None;
         }
-        if self.says_the_same(from..cue.start, at..end) || cue.start - from > end - at + 3 {
+        if self.says_the_same(from..cue.start, at..end) {
+            // "By mail, no, by mail and in the app": the new version says more.
+            let more = end < stretch && self.word(end) == "and" && cue.force == Force::Strong;
+            return more.then_some(Fix {
+                old: from..cue.start,
+                between: cue.start..cue.start,
+                new: at..stretch,
+                it: None,
+            });
+        }
+        if cue.start - from > end - at + 3 {
             return None;
         }
         let before = from.checked_sub(1).filter(|_| from > place.start);
@@ -949,10 +987,16 @@ impl<'t> Said<'t, '_> {
         }
         // "We painted the ceiling white, no, the walls": they are white now.
         let last = cue.start - 1;
-        let stays = |k: usize| is_quality(self.word(k)) || is_a_color(self.word(k));
+        let stays = |k: usize| says_a_state(self.word(k));
+        // "Make the first row bold, no, the header": it says what to make of it.
+        let made = from > place.start
+            && matches!(
+                self.word(from - 1),
+                "make" | "keep" | "leave" | "turn" | "paint"
+            );
         if opens_a_name(first)
             && tail == cue.start
-            && last - from == end - at
+            && (last - from == end - at || made)
             && last > from + 1
             && self.is_content(last - 1)
             && stays(last)
@@ -1118,7 +1162,14 @@ impl<'t> Said<'t, '_> {
 
     /// The word at `at` is a verb with its subject. "The left shelf" holds none.
     fn tells(&self, at: usize) -> bool {
-        tells(self.word(at)) && !(at > 0 && points(self.word(at - 1)))
+        let before = if at > 0 { self.word(at - 1) } else { "" };
+        // "The top left corner".
+        let a_side = self.word(at) == "left"
+            && matches!(
+                before,
+                "top" | "bottom" | "upper" | "lower" | "far" | "to" | "on"
+            );
+        tells(self.word(at)) && !points(before) && !a_side
     }
 
     /// The word at `at` makes a clause of the words around it.
@@ -1179,6 +1230,7 @@ impl<'t> Said<'t, '_> {
                 before.is_none_or(|b| {
                     self.stops(b)
                         || joins(self.word(b))
+                        || (order && self.word(b) == "please")
                         || (who && matches!(self.word(b), "that" | "if" | "when"))
                 })
             })?;
@@ -1313,6 +1365,68 @@ impl<'t> Said<'t, '_> {
             between: tail..cue.start,
             new: at + 1..end,
             it: None,
+        })
+    }
+
+    /// "Put the lamp above the table, no, leave it on the shelf" and "show the date, no, hide it":
+    /// two orders about one thing. Nothing but its place may stand in the old one.
+    fn another_order(&self, place: &Place<'_>, at: usize) -> Option<Fix> {
+        let cue = place.cue;
+        let verb = at + usize::from(self.word(at) == "let's");
+        let moves = {
+            let there = self.next(verb + 1);
+            is_preposition(there)
+                || matches!(
+                    there,
+                    "where" | "there" | "here" | "as" | "inside" | "outside"
+                )
+        };
+        if !matches!(self.next(verb), "it" | "them") {
+            return None;
+        }
+        let strong = cue.force == Force::Strong;
+        let another = |k: usize| {
+            let (old, new) = (self.word(k), self.word(verb));
+            // "Remove the hint. Actually, keep it": nobody means both.
+            (strong && moves && places(old) && places(new))
+                || (keeps(old) && drops(new))
+                || (drops(old) && keeps(new))
+                || (strong && old != new && drops(old) && drops(new))
+        };
+        let from = (place.start..cue.start).rev().find(|&k| {
+            another(k)
+                && (k == place.start
+                    || self.stops(k - 1)
+                    || joins(self.word(k - 1))
+                    || matches!(self.word(k - 1), "please" | "let's"))
+        })?;
+        let (it, name) = match self.it_stands_for(at, from, cue.start) {
+            It::Is(it, name) if name.start == from + 1 => (Some((it, name.clone())), name.end),
+            It::Nothing if matches!(self.word(from + 1), "it" | "them") => (None, from + 2),
+            _ => return None,
+        };
+        // "In the corner next to the door" is one place, "on the right in blue" says more.
+        let place_of_it = name..cue.start;
+        let only_says_where = place_of_it.is_empty()
+            || (place_of_it.len() <= PHRASE
+                && is_preposition(self.word(name))
+                && (name + 1..cue.start).all(|k| {
+                    let word = self.word(k);
+                    (!is_preposition(word) || matches!(word, "of" | "to"))
+                        && !joins(word)
+                        && !self.has_a_verb(k)
+                }));
+        // "Remove the hint under the field, no, keep it": the place says which hint.
+        let it = match it {
+            Some((it, name)) if !moves => Some((it, name.start..cue.start)),
+            None if !moves && !place_of_it.is_empty() => return None,
+            it => it,
+        };
+        only_says_where.then_some(Fix {
+            old: from..cue.start,
+            between: cue.start..cue.start,
+            new: at..self.stretch(at),
+            it,
         })
     }
 
@@ -1495,6 +1609,20 @@ impl<'t> Said<'t, '_> {
             .find(|&k| is_preposition(self.word(k)) || joins(self.word(k)))
             .unwrap_or(self.stretch(at));
         let plain = (at..end).all(|k| self.is_content(k));
+        let two_for_two = (last > place.start).then(|| Fix {
+            old: last - 1..cue.start,
+            between: cue.start..cue.start,
+            new: at..end,
+            it: None,
+        });
+        // "Top left, no, bottom right".
+        if end - at == 2
+            && last > place.start
+            && !self.stops(last - 1)
+            && (0..2).all(|n| are_opposites_or_colors(self.word(last - 1 + n), self.word(at + n)))
+        {
+            return two_for_two;
+        }
         if plain
             && (2..=3).contains(&(end - at))
             && self.word(end - 1) == self.word(last)
@@ -1502,6 +1630,10 @@ impl<'t> Said<'t, '_> {
             && last > place.start
         {
             let before = last - 1;
+            // "To the top right, no wait, bottom right".
+            if end - at == 2 && are_opposites_or_colors(self.word(before), self.word(at)) {
+                return two_for_two;
+            }
             // "Oak table, no, pine table": how much of it goes is not clear.
             if self.stops(before) || !self.is_content(before) || takes_a_thing(self.word(before)) {
                 return Some(Fix {
@@ -1569,18 +1701,63 @@ impl<'t> Said<'t, '_> {
     /// One word for another: "blue, no, green".
     fn one_word(&self, place: &Place<'_>, at: usize) -> Option<Fix> {
         let cue = place.cue;
-        let last = cue.start - 1;
-        let (old, new) = (self.word(last), self.word(at));
+        let mut last = cue.start - 1;
+        // "They are viewers by default, no, editors": the default is not what is corrected.
+        let set = last > place.start + 1
+            && !self.stops(last - 1)
+            && is_a_set_phrase(self.word(last - 1), self.word(last));
+        if set {
+            last -= 2;
+        }
+        let new = self.word(at);
+        // "It is free on the web, no, paid": the word it is set against stands further back.
+        if cue.force == Force::Strong
+            && self.stops(at)
+            && !place.crosses
+            && !are_opposites_or_colors(self.word(last), new)
+        {
+            let mut against = (place.start..last)
+                .filter(|&k| are_opposites_or_colors(self.word(k), new) && !self.stops(k));
+            if let (Some(k), None) = (against.next(), against.next())
+                && self.is_a_tail(k + 1..cue.start)
+                && !is_negated(self.word(k.saturating_sub(1)))
+            {
+                return Some(Fix {
+                    old: k..k + 1,
+                    between: k + 1..cue.start,
+                    new: at..at + 1,
+                    it: None,
+                });
+            }
+        }
+        let old = self.word(last);
+        let alike = are_opposites_or_colors(old, new);
+        // "Make it red. No wait, orange." Of two sentences only a plain swap is sure.
+        let across = place.crosses && !(alike && cue.force == Force::Strong && self.stops(at));
         if cue.force == Force::Low
             || cue.wants_a_number
-            || place.crosses
+            || across
             || last == place.start
             || self.stops(last - 1)
+            || (set && self.stops(last))
             || old == new
         {
             return None;
         }
-        let alike = are_opposites_or_colors(old, new);
+        // "They get mails about updates by plan, no, invoices": many of something are said in the
+        // place of many.
+        let many = |k: usize| {
+            let word = self.word(k);
+            word.len() > 3 && word.ends_with('s') && !word.ends_with("ss") && self.is_content(k)
+        };
+        if !alike
+            && many(at)
+            && !many(last)
+            && is_preposition(self.word(last - 1))
+            && (place.start..last - 1).any(many)
+        {
+            return None;
+        }
         // "Salty, I mean sweet" corrects, "good, I mean, great" goes on.
         if self.says_where(at).is_some() {
             return None;
@@ -1611,14 +1788,19 @@ impl<'t> Said<'t, '_> {
         // "In the garage, no, upstairs", "take the bus, no, walk".
         let after_an_opener = points(self.word(last - 1)) || is_preposition(self.word(last - 1));
         let no_noun = after_an_opener
-            && (names_no_thing(new) || is_plain_verb(new) || IMPERATIVE_STARTERS.contains(&new));
+            && (names_no_thing(new)
+                || is_plain_verb(new)
+                || IMPERATIVE_STARTERS.contains(&new)
+                // "Free on the web, no, paid".
+                || (points(self.word(last - 1))
+                    && (is_quality(new) || new.ends_with("ed") || says_a_state(new))));
         if no_noun && !alike {
             return None;
         }
         // "He left, no, stayed" would be fine. "It rained, no, people left" has a subject.
         (sure && (turned || (fits && ends))).then_some(Fix {
-            old: last..cue.start,
-            between: cue.start..cue.start,
+            old: last..last + 1,
+            between: last + 1..cue.start,
             new: at..at + 1,
             it: None,
         })
@@ -2003,6 +2185,11 @@ const PAIRS: &[&[&str]] = &[
     &["brother", "sister"],
     &["mother", "father"],
     &["weekly", "daily", "monthly", "yearly"],
+    &["free", "paid"],
+    &["public", "private", "shared"],
+    &["enabled", "disabled"],
+    &["visible", "hidden"],
+    &["required", "optional"],
 ];
 
 /// Two words of one small set, of which only one can be meant.
@@ -2010,6 +2197,88 @@ fn are_opposites_or_colors(one: &str, other: &str) -> bool {
     PAIRS
         .iter()
         .any(|set| set.contains(&one) && set.contains(&other))
+}
+
+/// An order that says where something goes, or that it stays there.
+fn places(word: &str) -> bool {
+    matches!(
+        word,
+        "put" | "move" | "place" | "leave" | "keep" | "set" | "show"
+    )
+}
+
+/// An order by which something is there.
+fn keeps(word: &str) -> bool {
+    matches!(word, "show" | "keep" | "leave" | "enable" | "include")
+}
+
+/// An order by which it is not.
+fn drops(word: &str) -> bool {
+    matches!(
+        word,
+        "hide" | "remove" | "delete" | "drop" | "disable" | "skip" | "archive"
+    )
+}
+
+/// What something can be made: "make the title bigger", "keep the row visible".
+fn says_a_state(word: &str) -> bool {
+    is_quality(word)
+        || is_a_color(word)
+        || matches!(
+            word,
+            "bigger"
+                | "smaller"
+                | "larger"
+                | "higher"
+                | "lower"
+                | "longer"
+                | "shorter"
+                | "faster"
+                | "slower"
+                | "wider"
+                | "narrower"
+                | "darker"
+                | "lighter"
+                | "thicker"
+                | "thinner"
+                | "taller"
+                | "brighter"
+                | "bolder"
+                | "simpler"
+                | "easier"
+                | "bold"
+                | "italic"
+                | "visible"
+                | "hidden"
+                | "public"
+                | "private"
+                | "optional"
+                | "required"
+                | "paid"
+                | "free"
+                | "clickable"
+                | "sticky"
+                | "round"
+                | "transparent"
+        )
+}
+
+/// "By default", "for now": it says how the whole sentence is meant, and is no thing.
+fn is_a_set_phrase(one: &str, two: &str) -> bool {
+    matches!(
+        (one, two),
+        (
+            "by",
+            "default" | "accident" | "mistake" | "hand" | "itself" | "far"
+        ) | ("for", "now" | "example" | "sure" | "free" | "once")
+            | ("at", "first" | "least" | "most" | "once" | "all" | "last")
+            | (
+                "in",
+                "general" | "total" | "advance" | "between" | "particular"
+            )
+            | ("on", "purpose" | "top" | "demand" | "average")
+            | ("as", "well" | "usual")
+    )
 }
 
 /// A verb that names what it takes right after: "need milk".

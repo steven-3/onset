@@ -264,12 +264,14 @@ struct Behavior {
         }
         let store = Store(engine)
 
-        // Auto wants the model for some apps. Of the modes, Prompt wants it and Clean does not.
+        // Auto wants the model for some apps. Of the modes, Professional wants it, Clean and Prompt do not.
         precondition(store.settings.picked == .auto && store.languageModelOffer?.id == model.id)
         store.pick(.mode(id: "clean"))
         precondition(store.languageModelOffer == nil, "Clean alone needs no language model")
         store.pick(.mode(id: "prompt"))
-        precondition(store.languageModelOffer?.id == model.id, "Prompt without a language model went unmentioned")
+        precondition(store.languageModelOffer == nil, "Word rules write a prompt")
+        store.pick(.mode(id: "professional"))
+        precondition(store.languageModelOffer?.id == model.id, "Professional without a language model went unmentioned")
         engine.status = .noModel
         precondition(store.languageModelOffer == nil, "The offer stands beside a dictation that cannot start")
         engine.status = .ready

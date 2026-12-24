@@ -198,6 +198,21 @@ impl Said<'_, '_> {
             }
         }
         let mut cue = cue?;
+        // "No, you know what, show all of it".
+        let said = |k: usize, words: &[&str]| {
+            words
+                .iter()
+                .enumerate()
+                .all(|(n, w)| self.word(k + n) == *w)
+        };
+        if cue.paused_after
+            && !self.ends(cue.end - 1)
+            && said(cue.end, &["you", "know", "what"])
+            && self.stops(cue.end + 2)
+            && cue.end + 3 < self.tokens.len()
+        {
+            cue.end += 3;
+        }
         // "On Monday, or no, better on Tuesday" says which one is right with one word more.
         let sets_apart = matches!(self.word(cue.end), "rather" | "better")
             && self.goes_on(cue.end - 1)

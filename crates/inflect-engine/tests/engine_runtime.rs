@@ -5652,6 +5652,18 @@ fn select_mode(rig: &Rig, mode: ModeId) {
     rig.engine.update_settings(settings).unwrap();
 }
 
+/// Prompt with "Built-in model" picked for it in Modes. Word rules write it otherwise.
+fn select_prompt_by_a_model(rig: &Rig) {
+    let mut settings = rig.engine.settings();
+    settings.mode = ModeId::prompt();
+    for mode in &mut settings.modes {
+        if mode.kind == ModeKind::Prompt {
+            mode.polish = PolishBackend::Llm(ProviderId::local());
+        }
+    }
+    rig.engine.update_settings(settings).unwrap();
+}
+
 fn fell_back_lines(rig: &Rig) -> Vec<String> {
     rig.log()
         .lines()
@@ -5683,8 +5695,12 @@ fn a_rewrite_with_no_language_model_installed_says_so_in_history_and_in_the_log(
         assert_eq!(newest_rewrite(&rig), said, "{label}");
         rig.engine.shutdown().unwrap();
         let lines = fell_back_lines(&rig);
-        assert_eq!(lines.len(), 1, "{label}: {lines:?}");
-        assert!(lines[0].ends_with(" reason=no_model"), "{}", lines[0]);
+        assert_eq!(
+            lines.len(),
+            usize::from(said.is_some()),
+            "{label}: {lines:?}"
+        );
+        assert!(lines.iter().all(|line| line.ends_with(" reason=no_model")));
         assert!(!rig.log().contains("harbour"), "the log holds the words");
     }
 }
@@ -5816,7 +5832,11 @@ fn rig_with_a_model(label: &str, transcript: &str, mode: ModeId) -> Rig {
     let models = FakeModelRepo::with_installed("cohere-nano");
     models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
     let rig = Rig::with_models(label, transcript, models, true);
-    select_mode(&rig, mode);
+    if mode == ModeId::prompt() {
+        select_prompt_by_a_model(&rig);
+    } else {
+        select_mode(&rig, mode);
+    }
     rig
 }
 
@@ -6865,13 +6885,24 @@ fn its_lines(asked: &str) -> String {
     .to_owned()
 }
 
+/// `REQUEST` as word rules write it.
+fn prompt_by_rules() -> String {
+    ITS_PROMPT.replace("There are 40 rows in it", "It has 40 rows in there")
+}
+
+/// Word rules write a prompt at once, with a model installed too: neither it nor Apple's is
+/// loaded or asked.
 #[test]
 fn a_rule_writes_a_dictation_to_a_terminal_in_the_prompt_style_and_history_records_it() {
     let rig = rig_in_front_of("style-terminal", REQUEST, "com.apple.Terminal", "Terminal");
-    *rig.llm.edit.lock().unwrap() = Some(its_lines);
+    let apple = FakeLlmBehavior::immediate("Rewrite the report.");
+    *rig.llm.apple.lock().unwrap() = Some(apple.clone());
     hold_and_release(&rig);
 
-    assert_eq!(rig.injector.pasted.lock().unwrap().as_slice(), [ITS_PROMPT]);
+    assert_eq!(
+        rig.injector.pasted.lock().unwrap().as_slice(),
+        [prompt_by_rules()]
+    );
     assert_eq!(
         style_choices(&rig),
         [StyleChoice {
@@ -6881,6 +6912,22 @@ fn a_rule_writes_a_dictation_to_a_terminal_in_the_prompt_style_and_history_recor
         }],
         "one event per dictation"
     );
+    assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
+    assert!(apple.seen_user_prompts.lock().unwrap().is_empty());
+    let history = rig.engine.history().unwrap();
+    assert_eq!(history[0].mode, ModeId::prompt());
+    assert_eq!(history[0].style, applied(Style::Prompt, "terminals"));
+    assert_eq!(history[0].rewrite, None);
+}
+
+/// A model picked for Prompt writes it, on the instructions it read while the key was held.
+#[test]
+fn a_model_picked_for_prompt_writes_it() {
+    let rig = rig_with_a_model("prompt-by-model", REQUEST, ModeId::prompt());
+    *rig.llm.edit.lock().unwrap() = Some(its_lines);
+    hold_and_release(&rig);
+
+    assert_eq!(pasted(&rig), [ITS_PROMPT]);
     let primed = rig.llm.primed_with.lock().unwrap().clone();
     assert!(
         !primed.is_empty()
@@ -6891,9 +6938,6 @@ fn a_rule_writes_a_dictation_to_a_terminal_in_the_prompt_style_and_history_recor
     );
     let asked = rig.llm.seen_system_prompts.lock().unwrap().clone();
     assert_eq!(asked, [prompt_instructions(), prompt_instructions()]);
-    let history = rig.engine.history().unwrap();
-    assert_eq!(history[0].mode, ModeId::prompt());
-    assert_eq!(history[0].style, applied(Style::Prompt, "terminals"));
 }
 
 #[test]
@@ -7112,22 +7156,22 @@ fn a_rule_writes_a_dictation_to_messages_in_the_casual_style_without_a_model() {
 
 #[test]
 fn the_rewrite_ahead_of_release_is_written_in_the_style_a_rule_chose() {
-    let rig = rig_in_front_of("style-ahead", REQUEST, "com.apple.Terminal", "Terminal");
-    *rig.llm.edit.lock().unwrap() = Some(its_lines);
+    let said = format!("{FIRST_PIECE} {SECOND_PIECE}");
+    let rig = rig_in_front_of("style-ahead", &said, "com.apple.mail", "Mail");
+    *rig.llm.edit.lock().unwrap() = Some(many);
 
     rig.audio.push_chunk(speech_samples(3_200));
     rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
     assert!(wait_count(&rig, 1, is_level));
-    rig.stt.settle(REQUEST);
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while rig.llm.seen_system_prompts.lock().unwrap().len() < 2 && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    rig.stt.settle(&said);
+    let count = || rig.llm.seen_system_prompts.lock().unwrap().len();
+    wait_until("both parts are written while the key is held", || {
+        count() == 2
+    });
     let ahead = rig.llm.seen_system_prompts.lock().unwrap().clone();
-    assert_eq!(
-        ahead,
-        [prompt_instructions(), prompt_instructions()],
-        "both parts are written while the key is held"
+    assert!(
+        ahead.iter().all(|asked| asked.contains("Professional")),
+        "{ahead:?}"
     );
 
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
@@ -7135,14 +7179,8 @@ fn the_rewrite_ahead_of_release_is_written_in_the_style_a_rule_chose() {
         e,
         ObservedEvent::Finished(_)
     )));
-    assert_eq!(rig.injector.pasted.lock().unwrap().as_slice(), [ITS_PROMPT]);
-    let asked = rig.llm.seen_system_prompts.lock().unwrap().clone();
-    assert_eq!(
-        asked.len(),
-        2,
-        "the rewrite ahead was not used at release: {} requests",
-        asked.len()
-    );
+    assert_eq!(pasted(&rig), [many(&said)]);
+    assert_eq!(count(), 2, "the rewrite ahead was not used at release");
 }
 
 #[test]
@@ -7626,12 +7664,10 @@ fn the_app_in_front_at_release_decides_the_style() {
     }
 }
 
-/// From an app with no rule into one that asks for the model: its rewrite is the one that goes
-/// out, and what was cut for the first app does not.
+/// From an app with no rule into a coding assistant: the words are laid out as a prompt.
 #[test]
-fn words_that_move_to_a_coding_assistant_are_rewritten_for_it() {
+fn words_that_move_to_a_coding_assistant_are_laid_out_for_it() {
     let rig = rig_in_front_of("style-into-prompt", REQUEST, "com.apple.Notes", "Notes");
-    *rig.llm.edit.lock().unwrap() = Some(its_lines);
     rig.audio.push_chunk(speech_samples(3_200));
     rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
     assert!(wait_count(&rig, 1, is_level));
@@ -7654,11 +7690,8 @@ fn words_that_move_to_a_coding_assistant_are_rewritten_for_it() {
     )));
     let history = rig.engine.history().unwrap();
     assert_eq!(history[0].style, applied(Style::Prompt, "assistants"));
-    assert_eq!(
-        history[0].rewrite.as_ref().map(|r| r.outcome.clone()),
-        Some(RewriteOutcome::Used)
-    );
-    assert_eq!(pasted(&rig), [ITS_PROMPT]);
+    assert_eq!(history[0].rewrite, None);
+    assert_eq!(pasted(&rig), [prompt_by_rules()]);
 }
 
 /// With the app the shell saw in front, the bar has the right mode at key down, before
@@ -7710,7 +7743,7 @@ fn a_computer_with_room_has_its_models_ready_before_the_first_dictation() {
     let read = |rig: &Rig| rig.llm.primed_with.lock().unwrap().len();
     wait_until("nothing was read ahead", || read(&rig) == 1);
     rig.engine
-        .app_in_front(Some("com.apple.Terminal".to_owned()), "Terminal".into());
+        .app_in_front(Some("com.apple.mail".to_owned()), "Mail".into());
     wait_until("the new app's style was not read", || read(&rig) == 2);
     {
         let primed = rig.llm.primed_with.lock().unwrap();
@@ -7719,7 +7752,7 @@ fn a_computer_with_room_has_its_models_ready_before_the_first_dictation() {
     // The same app once more says nothing new.
     let unloads = rig.stt.unload_count.load(Ordering::SeqCst);
     rig.engine
-        .app_in_front(Some("com.apple.Terminal".to_owned()), "Terminal".into());
+        .app_in_front(Some("com.apple.mail".to_owned()), "Mail".into());
     assert!(rig.engine.is_model_loaded());
     assert_eq!(read(&rig), 2);
     assert_eq!(rig.stt.unload_count.load(Ordering::SeqCst), unloads);
@@ -8183,6 +8216,24 @@ fn a_spoken_list_with_a_learned_name_goes_through_prompt_without_the_model() {
     );
 }
 
+/// No rule reads another language, so a prompt in one still gets the installed model's cuts
+/// and marks, as before.
+#[test]
+fn a_prompt_in_another_language_still_goes_to_the_installed_model() {
+    let said = "die rechnung zeigt den falschen betrag weil die steuer nicht stimmt";
+    let marked = "Die Rechnung zeigt den falschen Betrag, weil die Steuer nicht stimmt.";
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
+    let rig = Rig::with_models("prompt-german", said, models, true);
+    *rig.llm.response.lock().unwrap() = Ok(marked.to_owned());
+    let run = rig
+        .engine
+        .polish_text(said, Some(&ModeId::prompt()), Some(3_000))
+        .unwrap();
+    assert_eq!(run.final_text, marked);
+    assert_eq!(asked(&rig).len(), 1);
+}
+
 /// Prompt on a Mac that has Apple's model, which writes the first line and the lines of
 /// `REQUEST`.
 fn rig_with_apples_model(label: &str, transcript: &str, installed: bool) -> (Rig, FakeLlmBehavior) {
@@ -8200,7 +8251,7 @@ fn rig_with_apples_model(label: &str, transcript: &str, installed: bool) -> (Rig
         }
     });
     *rig.llm.apple.lock().unwrap() = Some(apple.clone());
-    select_mode(&rig, ModeId::prompt());
+    select_prompt_by_a_model(&rig);
     (rig, apple)
 }
 
@@ -8244,10 +8295,7 @@ fn a_mac_that_says_late_that_it_has_no_model_gets_the_rules_prompt_and_no_compla
         "apple model unavailable: needs macOS 26".to_owned(),
     ));
     hold_and_release(&rig);
-    assert_eq!(
-        pasted(&rig),
-        [ITS_PROMPT.replace("There are 40 rows in it", "It has 40 rows in there")]
-    );
+    assert_eq!(pasted(&rig), [prompt_by_rules()]);
     assert_eq!(newest_rewrite(&rig), None);
 }
 
@@ -8258,10 +8306,7 @@ fn a_late_model_leaves_prompt_its_layout() {
     let started = Instant::now();
     hold_and_release(&rig);
     assert!(started.elapsed() < Duration::from_millis(3_000));
-    assert_eq!(
-        pasted(&rig),
-        [ITS_PROMPT.replace("There are 40 rows in it", "It has 40 rows in there")]
-    );
+    assert_eq!(pasted(&rig), [prompt_by_rules()]);
 }
 
 #[test]
@@ -8295,9 +8340,7 @@ fn a_prompt_rewrite_wrong_in_one_sentence_is_used_for_the_others() {
     let models = FakeModelRepo::with_installed("cohere-nano");
     models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
     let rig = Rig::build(temp_paths("prompt-part"), said, models, true, LogMode::File);
-    let mut settings = rig.engine.settings();
-    settings.mode = ModeId::prompt();
-    rig.engine.update_settings(settings).unwrap();
+    select_prompt_by_a_model(&rig);
     *rig.llm.response.lock().unwrap() =
         Ok("- Open the report.\n- It has 14 rows.\n- Check the footer.".to_owned());
     let expected = "Open the report.\n- It basically has 40 rows.\n- Check the footer.\n- The colors of the second table are fine and nobody in the team has asked for new ones, so leave them alone.";

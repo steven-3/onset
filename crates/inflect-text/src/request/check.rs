@@ -37,6 +37,8 @@ pub(super) struct Checked<'a> {
     /// Every word the speaker said.
     all: BTreeSet<String>,
     all_hard: BTreeSet<String>,
+    /// The same with the words that only join others.
+    all_words: BTreeSet<String>,
     /// The code, paths, options and labels said, which stay as they are.
     all_exact: BTreeSet<String>,
     pub refused: Option<RejectReason>,
@@ -48,6 +50,11 @@ impl<'a> Checked<'a> {
             source,
             all: source.iter().flat_map(|line| says(&line.text)).collect(),
             all_hard: source.iter().flat_map(|line| hard(&line.text)).collect(),
+            all_words: source
+                .iter()
+                .flat_map(|line| lower_words(&line.text))
+                .map(|word| key(&word))
+                .collect(),
             all_exact: source.iter().flat_map(|line| exact(&line.text)).collect(),
             refused: None,
         }
@@ -422,6 +429,9 @@ impl<'a> Checked<'a> {
         {
             return Some(RejectReason::ChangedNegation);
         }
+        if let Some(reason) = turns_an_order(&said, line) {
+            return Some(reason);
+        }
         // What is so became an order: "The timer keeps running" and "Keep the timer running".
         if is_order(line) && !asks(&said) && !keeps_doing(&said) {
             return Some(RejectReason::ChangedCertainty);
@@ -429,11 +439,59 @@ impl<'a> Checked<'a> {
         None
     }
 
+    /// The first line says what a question asks, or what the speaker's own first line says, or
+    /// an order that came after the first one. Then the speaker's own words do better: nothing
+    /// stands there twice, and no side wish comes first.
+    fn takes_the_place_of_a_line(&self, lead: &str, first_ask: usize) -> bool {
+        let content = |text: &str| -> BTreeSet<String> {
+            says(text)
+                .into_iter()
+                .filter(|word| {
+                    !is_plain_verb(word) && !LEAD_WORDS.iter().any(|plain| key(plain) == *word)
+                })
+                .collect()
+        };
+        let wrote = content(lead);
+        let holds = |line: &Line| !wrote.is_empty() && wrote.is_subset(&content(&line.text));
+        let verb = order_of(lead).map(|verb| key(&verb));
+        // "The upload fails. ... Find out why it fails." names what the order points at.
+        let given = verb.as_ref().is_some_and(|verb| {
+            let mut asked = self.source.iter().filter(|line| asks(&line.text));
+            asked.any(|line| {
+                lower_words(&line.text)
+                    .iter()
+                    .any(|word| key(word) == *verb)
+            })
+        });
+        self.source.iter().enumerate().any(|(at, line)| {
+            holds(line)
+                && (line.text.ends_with('?')
+                    || (at == 0 && (!given || asks(&line.text)))
+                    || (at > first_ask
+                        && !holds(&self.source[first_ask])
+                        && verb
+                            .as_ref()
+                            .is_some_and(|verb| says(&line.text).contains(verb))))
+        })
+    }
+
     /// The first line may say less than the others, and nothing else.
     fn lead_holds(&self, lead: &str) -> Result<(), RejectReason> {
         let words = words_of(lead);
         if words.is_empty() {
             return Err(RejectReason::Empty);
+        }
+        // "I'm not happy with the start page. What do you think?" asks for no work, and "Fix the
+        // start page" would start it.
+        let Some(first_ask) = self
+            .source
+            .iter()
+            .position(|line| !line.text.ends_with('?') && asks(&line.text))
+        else {
+            return Err(RejectReason::ChangedCertainty);
+        };
+        if self.takes_the_place_of_a_line(lead, first_ask) {
+            return Err(RejectReason::ChangedOrder);
         }
         if words.len() > LONGEST_LEAD {
             return Err(RejectReason::LengthDrift);
@@ -468,6 +526,44 @@ impl<'a> Checked<'a> {
             .filter(|word| self.all.contains(*word))
             .collect();
         if known.is_empty() {
+            return Err(RejectReason::AddedContent);
+        }
+        // "Fix the feedback on the header": what to do about it is what the speaker said.
+        let its_own = matches!(words[0].lower.as_str(), "find" | "make" | "stop" | "let");
+        if !asks
+            && !its_own
+            && order_of(lead).is_some_and(|verb| !self.all_words.contains(&key(&verb)))
+        {
+            return Err(RejectReason::AddedContent);
+        }
+        // "The field is empty after I go back" does not say to find out why.
+        const WANTS_TO_KNOW: &[&str] = &[
+            "why",
+            "find",
+            "check",
+            "look",
+            "figure",
+            "know",
+            "see",
+            "what",
+            "how",
+            "reason",
+            "cause",
+            "idea",
+            "whether",
+            "understand",
+            "investigate",
+            "wonder",
+            "wondering",
+            "sure",
+        ];
+        let wants_to_know = self.source.iter().any(|line| {
+            line.text.contains('?')
+                || lower_words(&line.text)
+                    .iter()
+                    .any(|word| WANTS_TO_KNOW.contains(&word.as_str()))
+        });
+        if words[0].lower == "find" && !wants_to_know {
             return Err(RejectReason::AddedContent);
         }
         // What the speaker only guesses, has tried or rules out is not what to do.
@@ -512,6 +608,27 @@ impl<'a> Checked<'a> {
                     | "tell"
             )
         });
+        // "Is that a mistake?" is asked, and not to be found out. "Can we go back to it?" asks
+        // for it.
+        let asked_only = |word: &String| {
+            let mut lines = self
+                .source
+                .iter()
+                .filter(|line| says(&line.text).contains(word))
+                .peekable();
+            lines.peek().is_some()
+                && lines.all(|line| {
+                    let first = lower_words(&line.text);
+                    line.text.ends_with('?')
+                        && matches!(
+                            first.first().map(String::as_str),
+                            Some("is" | "are" | "was" | "were" | "does" | "do" | "did" | "has")
+                        )
+                })
+        };
+        if !asks && known.iter().any(|word| asked_only(word)) {
+            return Err(RejectReason::ChangedCertainty);
+        }
         if !asks_whether && known.iter().any(|word| !sure.contains(*word)) {
             return Err(RejectReason::ChangedCertainty);
         }
@@ -654,6 +771,8 @@ impl<'a> Checked<'a> {
         if let Some(first) = words.first()
             && self.all.contains(&key(&first.lower))
             && !is_plain_verb(&key(&first.lower))
+            // "Find out why it fails" gets the name of what fails.
+            && first.lower != "find"
             && let Some(object) = content.get(1).filter(|word| self.all.contains(*word))
             && !self.source.iter().any(|line| {
                 let says = says(&line.text);
@@ -684,6 +803,14 @@ fn written(wrote: &str) -> Vec<String> {
 /// What of `said` is not in the model's line for it. `near` is that line and the ones beside it,
 /// and `beside` how many of the speaker's lines it stands for.
 fn loses(said: &Said, line: &str, near: &[&str], beside: usize) -> Option<RejectReason> {
+    // What a correction in doubt means only the speaker knows.
+    if split_sentences(&said.text)
+        .iter()
+        .skip(1)
+        .any(|sentence| takes_back(sentence.text))
+    {
+        return Some(RejectReason::ChangedOrder);
+    }
     let around = near.join(" ");
     let near_says = says(&around);
     let near_hard: BTreeSet<String> = hard(&around).union(&near_says).cloned().collect();
@@ -696,6 +823,11 @@ fn loses(said: &Said, line: &str, near: &[&str], beside: usize) -> Option<Reject
     }
     if !exact(&said.last).is_subset(&exact(&around)) {
         return Some(RejectReason::ChangedLiteral);
+    }
+    if !rough_numbers(&said.last).is_subset(&rough_numbers(&around))
+        || names_fewer_than_it_counts(line)
+    {
+        return Some(RejectReason::ChangedNumbers);
     }
     if said.lines.len() == 1 {
         // "Table 2, one lamp and two chairs" has two twos.
@@ -856,6 +988,170 @@ const BOUNDS: &[(&[&str], &[&str])] = &[
     (&["under", "below"], &["less", "within", "max", "most"]),
     (&["over", "above"], &["more", "than"]),
 ];
+
+/// An order in `line` that `said` gives to somebody else, only allows, or never gives.
+fn turns_an_order(said: &str, line: &str) -> Option<RejectReason> {
+    let (spoke, wrote) = (lower_words(said), lower_words(line));
+    let same = |one: &String, other: &String| key(one) == key(other);
+    // "If it's fine I'll tell you" is no "if it's fine, tell me".
+    for two in wrote
+        .windows(2)
+        .filter(|two| two[1] == "me" || two[1] == "you")
+    {
+        let other = if two[1] == "me" { "you" } else { "me" };
+        let has = |who: &str| {
+            spoke
+                .windows(2)
+                .any(|said| same(&said[0], &two[0]) && said[1] == who)
+        };
+        if has(other) && !has(&two[1]) {
+            return Some(RejectReason::ChangedActor);
+        }
+    }
+    // "In the app they look fine" does not say how the app looks.
+    if let ["the", place, ..] = &wrote.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        let named: Vec<usize> = (1..spoke.len())
+            .filter(|&k| spoke[k] == *place && spoke[k - 1] == "the")
+            .collect();
+        let only_where = named.iter().all(|&k| {
+            k >= 2
+                && matches!(
+                    spoke[k - 2].as_str(),
+                    "in" | "on" | "at" | "with" | "for" | "from"
+                )
+        });
+        if !named.is_empty() && only_where {
+            return Some(RejectReason::ChangedActor);
+        }
+    }
+    // "If it takes less than a day, use it" is no "decide if it takes less than a day".
+    let weighs = |words: &[String]| {
+        words.windows(2).any(|two| {
+            matches!(two[1].as_str(), "if" | "whether")
+                && matches!(
+                    two[0].as_str(),
+                    "decide" | "check" | "see" | "out" | "test" | "verify" | "determine" | "ask"
+                )
+        })
+    };
+    if weighs(&wrote) && !weighs(&spoke) && !said.contains('?') {
+        return Some(RejectReason::ChangedCertainty);
+    }
+    let words = words_of(line);
+    for (at, word) in words.iter().enumerate() {
+        let opens = at == 0
+            || line[words[at - 1].end..word.start].contains([',', '.', ':', ';'])
+            || matches!(words[at - 1].lower.as_str(), "and" | "then" | "but");
+        let from = &line[word.start..];
+        // "We say this email doesn't exist" is what happens now, and no "say this email doesn't
+        // exist".
+        let on = words.get(at + 1).map_or("", |word| word.lower.as_str());
+        let theirs = |k: usize| {
+            k > 0
+                && matches!(
+                    spoke[k - 1].as_str(),
+                    "i" | "we" | "he" | "she" | "they" | "you"
+                )
+        };
+        let mut said_at = (0..spoke.len())
+            .filter(|&k| spoke[k] == word.lower && spoke.get(k + 1).is_some_and(|w| w == on))
+            .peekable();
+        if opens && at > 0 && !said.contains('?') && said_at.peek().is_some() && said_at.all(theirs)
+        {
+            return Some(RejectReason::ChangedActor);
+        }
+        if !opens || !is_order(from) || matches!(word.lower.as_str(), "and" | "then" | "but") {
+            continue;
+        }
+        let Some(verb) = order_of(from) else {
+            continue;
+        };
+        let places: Vec<usize> = (0..spoke.len())
+            .filter(|&k| same(&spoke[k], &verb))
+            .collect();
+        if places.is_empty() {
+            // "The logo should go to the start page" moves nothing. "It should be at the top" may
+            // be "put it at the top".
+            if !matches!(
+                verb.as_str(),
+                "make"
+                    | "keep"
+                    | "let"
+                    | "put"
+                    | "leave"
+                    | "don't"
+                    | "never"
+                    | "do"
+                    | "stop"
+                    | "avoid"
+                    | "prevent"
+                    | "only"
+                    | "no"
+                    | "have"
+            ) {
+                return Some(RejectReason::AddedContent);
+            }
+            continue;
+        }
+        let before = |k: usize, words: &[&str]| {
+            spoke[k.saturating_sub(2)..k]
+                .iter()
+                .any(|word| words.contains(&word.as_str()))
+        };
+        // "I'll merge it", "you can upload it then".
+        const OTHERS: &[&str] = &["i", "i'll", "we", "we'll", "he", "she", "they", "i've"];
+        let given_away = |k: usize| {
+            before(k, OTHERS)
+                && !before(k, &["want", "need", "should", "like", "to", "can", "could"])
+        };
+        // "We could buy one" weighs it.
+        let allowed = |k: usize| {
+            k >= 2
+                && !said.contains('?')
+                && matches!(spoke[k - 2].as_str(), "you" | "we" | "i" | "they")
+                && matches!(spoke[k - 1].as_str(), "can" | "may" | "could" | "might")
+        };
+        if places.iter().all(|&k| given_away(k)) {
+            return Some(RejectReason::ChangedActor);
+        }
+        if places.iter().all(|&k| allowed(k)) {
+            return Some(RejectReason::ChangedCertainty);
+        }
+    }
+    None
+}
+
+/// "About 20", "nearly 20": the number is a rough one.
+fn rough_numbers(text: &str) -> BTreeSet<String> {
+    let words = words_of(text);
+    words
+        .windows(2)
+        .filter(|two| {
+            matches!(
+                two[0].lower.as_str(),
+                "about" | "around" | "roughly" | "nearly" | "almost" | "like" | "approximately"
+            ) && (two[1].is_number() || number_word(&two[1].lower).is_some())
+        })
+        .map(|two| key(&two[1].lower))
+        .collect()
+}
+
+/// "Create three roles: owner, editor." names fewer than it counts.
+fn names_fewer_than_it_counts(line: &str) -> bool {
+    let Some((counts, names)) = line.split_once(": ") else {
+        return false;
+    };
+    let count = words_of(counts)
+        .iter()
+        .rev()
+        .take(3)
+        .find_map(|word| key(&word.lower).parse::<usize>().ok());
+    let named = names
+        .split([',', ';'])
+        .flat_map(|part| part.split(" and "))
+        .count();
+    count.is_some_and(|count| (2..=9).contains(&count) && (2..count).contains(&named))
+}
 
 /// The parts of a line between its pauses, and what a "because" adds.
 fn clauses(text: &str) -> Vec<&str> {
@@ -1143,6 +1439,66 @@ pub(super) fn asks(text: &str) -> bool {
     wishes(text) || clauses(text).iter().any(|clause| is_order(clause))
 }
 
+/// "Don't touch the login", "no icons": it says what not to do.
+pub(super) fn rules_out(text: &str) -> bool {
+    let words = lower_words(text);
+    words.iter().take(2).any(|word| {
+        matches!(
+            word.as_str(),
+            "no" | "not" | "never" | "ignore" | "forget" | "leave" | "keep"
+        ) || word.ends_with("n't")
+    })
+}
+
+/// "It is odd", "that's bad": the line before says what is meant.
+pub(super) fn opens_with_a_pronoun(text: &str) -> bool {
+    lower_words(text).first().is_some_and(|word| {
+        matches!(
+            word.as_str(),
+            "it" | "its"
+                | "it's"
+                | "that"
+                | "that's"
+                | "this"
+                | "they"
+                | "they're"
+                | "them"
+                | "these"
+                | "those"
+                | "he"
+                | "she"
+        )
+    })
+}
+
+/// Every word of `one` stands in `other`, in the same order: the speaker said it twice.
+pub(super) fn is_said_again(one: &str, other: &str) -> bool {
+    let words = |text: &str| -> Vec<String> {
+        lower_words(text)
+            .into_iter()
+            .filter(|word| !matches!(word.as_str(), "a" | "an" | "the" | "also" | "people" | "me"))
+            .map(|word| match word.as_str() {
+                "tell" | "tells" | "says" => "say".to_owned(),
+                _ => key(&word),
+            })
+            .collect()
+    };
+    let (one, other) = (words(one), words(other));
+    let mut rest = other.iter();
+    !one.is_empty() && one.iter().all(|word| rest.any(|next| next == word))
+}
+
+/// "I'm on the train, so just quickly." speaks of the speaker and asks for nothing.
+pub(super) fn only_excuses(text: &str) -> bool {
+    let words = lower_words(text);
+    let word = |at: usize| words.get(at).map_or("", String::as_str);
+    word(0) == "i'm"
+        && matches!(word(1), "on" | "in" | "at" | "driving" | "walking" | "just")
+        && words.len() <= 12
+        && !asks(text)
+        && !text.ends_with('?')
+}
+
 /// "I like how the settings turned out." asks for nothing.
 pub(super) fn only_praises(text: &str) -> bool {
     let words = lower_words(text);
@@ -1164,24 +1520,13 @@ pub(super) fn only_points_back(item: &str, lead: &str) -> bool {
         && negations(item).is_empty()
         && !guesses(item)
         && !item.ends_with('?')
+        // "They can delete it" allows something.
+        && !words.iter().any(|word| matches!(word.as_str(), "can" | "could" | "may" | "might"))
         && !words.iter().any(|word| {
             BOUNDS
                 .iter()
                 .any(|(bounds, _)| bounds.contains(&word.as_str()))
         })
-}
-
-/// Everything `one` says is in `other`, its verb too, and `other` says at most twice as much.
-pub(super) fn says_no_more(one: &str, other: &str) -> bool {
-    let (says_one, says_other) = (says(one), says(other));
-    // "Stop the popup from appearing" and "I don't want the popup to come up".
-    let stops = |text: &str| text.starts_with("Stop ");
-    if stops(other) && one.to_lowercase().starts_with("i don't want") {
-        return is_all_in(one, &format!("Don't {}", other.trim_start_matches("Stop ")));
-    }
-    is_all_in(one, other)
-        && says_one.is_subset(&says_other)
-        && says_one.len() * 2 >= says_other.len()
 }
 
 /// A line and what it says in each part: "Make it blue, and make it wide".
@@ -1220,12 +1565,17 @@ pub(super) fn is_all_in(one: &str, other: &str) -> bool {
             })
             .collect()
     };
+    // Which verb asks for it may differ. "Show an example, they can delete it" also says that they
+    // can delete it.
+    let asks_with = order_of(one).map(|verb| key(&verb));
     let mut content = says_one
         .iter()
         .filter(|word| !is_plain_verb(word))
         .peekable();
     content.peek().is_some()
-        && content.all(|word| says_other.contains(word))
+        && says_one.iter().all(|word| {
+            says_other.contains(word) || (is_plain_verb(word) && asks_with.as_ref() == Some(word))
+        })
         && (wishes(other) || !wishes(one))
         && !asks_for_another_action(one, other)
         && exact(one).is_subset(&exact(other))

@@ -15,7 +15,7 @@ final class MockEngineClient: EngineClient {
             Mode(id: "casual", name: "Casual", kind: .casual),
             Mode(id: "clean", name: "Clean", kind: .clean, polish: .llm("local")),
             Mode(id: "professional", name: "Professional", kind: .professional, polish: .llm("local")),
-            Mode(id: "prompt", name: "Prompt", kind: .prompt, polish: .llm("local")),
+            Mode(id: "prompt", name: "Prompt", kind: .prompt, polish: .rules),
             Mode(id: "meeting", name: "Meeting notes", kind: .custom(instructions:
                 "Turn my notes into short action items. Start each item with a verb. Keep names, owners and due dates exactly as I said them. If I didn’t mention a deadline, leave it out."), polish: .llm("local"))
         ],

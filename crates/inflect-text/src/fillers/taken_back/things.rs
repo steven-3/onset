@@ -464,6 +464,31 @@ impl Said<'_, '_> {
                 })
                 .count()
         };
+        // "From ten seconds to thirty, no, twenty seconds": the last number is the one that ends
+        // the range, and its unit was said with the first.
+        let ends_a_range = first.end == end
+            && !first.has_unit()
+            && first.is_a_plain_number()
+            && !wanted.has_preposition
+            && first.core > start + 1
+            && self.word(first.core - 1) == "to"
+            && fitting.iter().any(|thing| {
+                let to = first.core - 1;
+                let same_noun = thing.end + 1 == to && self.word(thing.end) == noun;
+                thing.core > 0
+                    && self.word(thing.core - 1) == "from"
+                    && (thing.has_unit() && wanted.has_unit() && thing.end == to || same_noun)
+                    && !self.stops(thing.end - 1)
+                    && !self.stops(to - 1)
+            });
+        if ends_a_range {
+            return Some(Thing {
+                from: first.core,
+                has_preposition: false,
+                lead: first.core,
+                ..*first
+            });
+        }
         let nearest = fitting
             .iter()
             .rev()

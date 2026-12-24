@@ -149,7 +149,10 @@ fn comma_splits_a_phrase(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
         left,
         "in" | "on" | "at" | "into" | "from" | "of" | "with" | "for"
     ) {
-        return is_article(right) && !has_its_own_verb(tokens, i + 1, arena) && !closes(4);
+        return is_article(right)
+            && !has_its_own_verb(tokens, i + 1, arena)
+            && !closes(4)
+            && !ends_a_clause_before(tokens, i, arena);
     }
     // "I think, that we should": what is thought.
     right == "that"
@@ -171,6 +174,22 @@ fn comma_splits_a_phrase(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
         )
         && (SUBJECTS.contains(&after) || is_article(after))
         && !closes(6)
+}
+
+/// "Before we go on, a question": the comma after `i` ends the clause the sentence opens with.
+pub(super) fn ends_a_clause_before(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
+    let start = (0..=i)
+        .rev()
+        .find(|&k| is_sentence_start(tokens, k))
+        .unwrap_or(0);
+    let start = start + usize::from(matches!(word(tokens, start, arena), "and" | "so" | "but"));
+    let subject = subject_root(word(tokens, start + 1, arena)).is_some();
+    subject
+        && matches!(
+            word(tokens, start, arena),
+            "before" | "after" | "when" | "if" | "once" | "while" | "until" | "unless" | "since"
+        )
+        && !tokens[start..i].iter().any(Token::ends_comma)
 }
 
 /// "In the hall the lamp was on": a verb after the phrase at `start` makes it a subject.

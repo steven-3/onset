@@ -918,11 +918,23 @@ pub(super) fn list_marker_len(line: &str) -> usize {
     }
 }
 
+/// "Dr." and "Mrs." stand before a name, so no sentence ends there.
+pub(crate) fn ends_in_a_title(text: &str) -> bool {
+    let word = text.split_whitespace().next_back().unwrap_or_default();
+    matches!(
+        word.trim_start_matches(|c: char| !c.is_alphanumeric()),
+        "Dr." | "Mr." | "Mrs." | "Ms." | "Mx." | "Prof."
+    )
+}
+
 /// The length of the first sentence of `text`, with the spaces after its end mark.
 pub(super) fn sentence_len(text: &str) -> usize {
     let bytes = text.as_bytes();
     for (at, &byte) in bytes.iter().enumerate() {
-        if matches!(byte, b'.' | b'?' | b'!') && bytes.get(at + 1) == Some(&b' ') {
+        if matches!(byte, b'.' | b'?' | b'!')
+            && bytes.get(at + 1) == Some(&b' ')
+            && !ends_in_a_title(&text[..=at])
+        {
             let spaces = bytes[at + 1..].iter().take_while(|&&b| b == b' ').count();
             return at + 1 + spaces;
         }

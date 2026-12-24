@@ -674,10 +674,23 @@ impl Line<'_> {
         if !self.sign_near(i, "./_") {
             return None;
         }
+        // "To do dot md".
+        if self.is(i, "to")
+            && self.is(i + 1, "do")
+            && (i..i + 3).all(|k| self.joined(k))
+            && self.sign(i + 2) == Some('.')
+            && let Some((ending, end)) = self.ending(i + 3)
+            && ENDINGS.contains(&ending.as_str())
+        {
+            return Some((format!("todo.{ending}"), end));
+        }
         let leads = matches!(self.sign(i), Some('.' | '/' | '_'));
         // The word before a sign may only say what comes: "open dot env".
         let part_of_it = !self.is_any(i, JOINING)
-            && (!self.is_any(i, LEADING) || self.is(i + 1, "underscore") || self.pair(i).is_some())
+            && (!self.is_any(i, LEADING)
+                || self.is(i + 1, "underscore")
+                || self.pair(i).is_some()
+                || self.names_a_file(i))
             && self.sign(i).is_none();
         if !leads && !part_of_it {
             return None;
@@ -686,6 +699,66 @@ impl Line<'_> {
             .into_iter()
             .filter(|c| c.text.contains(['.', '/', '_']) && c.end > i + 1)
             .find_map(|c| self.judged(i, c))
+    }
+
+    /// Word `i` is the last one of a file's name, though it may also say what comes: "in order
+    /// list dot tsx" and "the page dot tsx", but "the page takes dot pdf files".
+    fn names_a_file(&self, i: usize) -> bool {
+        let of_a_file = self.sign(i + 1) == Some('.')
+            && self.joined(i)
+            && self.joined(i + 1)
+            && self.ending(i + 2).is_some_and(|(ending, end)| {
+                ENDINGS.contains(&ending.as_str())
+                    && self.after(end).is_none_or(|w| {
+                        !w.is_any(&[
+                            "and",
+                            "ending",
+                            "extension",
+                            "file",
+                            "files",
+                            "format",
+                            "or",
+                        ])
+                    })
+            });
+        let noun = self.is_any(
+            i,
+            &[
+                "call", "download", "endpoint", "export", "file", "find", "folder", "import",
+                "list", "page", "path", "post", "print", "route", "type", "upload", "url",
+            ],
+        );
+        of_a_file
+            && noun
+            && self.before(i).is_some_and(|w| {
+                w.is_any(&[
+                    "at", "from", "his", "in", "inside", "into", "my", "of", "our", "the", "their",
+                    "this", "your",
+                ]) || !w.is_any(JOINING) && !w.is_any(LEADING)
+            })
+    }
+
+    /// "They end in dot part": whatever the ending is, it is one.
+    fn spoken_ending(&self, i: usize, lower: &str, end: usize) -> Found {
+        let ending = lower.strip_prefix('.')?;
+        let about_endings = self.in_code()
+            && ending.len() > 1
+            && ending.bytes().all(|b| b.is_ascii_alphanumeric())
+            && self.near(
+                i,
+                &[
+                    "end",
+                    "ending",
+                    "endings",
+                    "ends",
+                    "extension",
+                    "extensions",
+                ],
+            )
+            && self.before(i).is_some_and(|w| {
+                w.is_any(&["and", "ending", "extension", "in", "is", "on", "or", "with"])
+            });
+        about_endings.then(|| (lower.to_owned(), end))
     }
 
     fn judged(&self, i: usize, chain: Chain) -> Found {
@@ -721,6 +794,9 @@ impl Line<'_> {
         }
         if let Some(name) = self.dot_file(&lower, end) {
             return Some((name, end));
+        }
+        if let Some(found) = self.spoken_ending(i, &lower, end) {
+            return Some(found);
         }
         // "All dot ts files".
         if slashes == 0

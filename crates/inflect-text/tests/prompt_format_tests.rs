@@ -73,11 +73,11 @@ fn a_topic_alone_is_no_first_line() {
     check(&[
         (
             "Yeah, so the calendar. The week should start on Monday. And show the birthdays.",
-            "Work on the calendar.\n- The week should start on Monday.\n- Show the birthdays.",
+            "The calendar:\n- The week should start on Monday.\n- Show the birthdays.",
         ),
         (
             "This one's about the backup and it's a bit longer. Keep it for 30 days. Send a message when it fails.",
-            "Work on the backup.\n- Keep it for 30 days.\n- Send a message when it fails.",
+            "The backup:\n- Keep it for 30 days.\n- Send a message when it fails.",
         ),
         (
             "Two things. The menu is too wide on a phone. And the logo is blurry on my screen.",
@@ -241,7 +241,7 @@ fn nothing_that_was_meant_goes_for_the_sake_of_the_layout() {
         ),
         (
             "Do we need the cache? Yes. Then keep it. But make it smaller. Not sure how much.",
-            "Do we need the cache? Yes.\n- Then keep it.\n- Make it smaller.\n- Not sure how much.",
+            "Do we need the cache? Yes.\n- Then keep it.\n- Make it smaller. Not sure how much.",
         ),
         (
             "Is it the proxy? I don't know. Check the logs. Don't restart anything.",
@@ -389,15 +389,16 @@ const UPLOAD_BY_RULES: &str = "The upload fails for about 1 in 5 people.\n- I al
 
 #[test]
 fn a_model_says_the_lines_and_the_first_one_when_it_keeps_to_what_was_said() {
+    let said = "The upload fails for about 1 in 5 people. I already tried a longer timeout. It retries 5 times, it should only retry 3 times. Don't touch the login. Find out why it fails.";
     let wrote = with_model(
-        UPLOAD,
-        "Find out why the upload fails for some people.",
-        "- The upload fails for about 1 in 5 people.\n- I already tried a longer timeout.\n- It retries 5 times and should only retry 3 times.\n- Don't touch the login.\n- I think it's the proxy.",
+        said,
+        "Find out why the upload fails.",
+        "- The upload fails for about 1 in 5 people.\n- I already tried a longer timeout.\n- It retries 5 times and should only retry 3 times.\n- Don't touch the login.",
     );
     assert!(wrote.used);
     assert_eq!(
         wrote.text,
-        "Find out why the upload fails for some people.\n- The upload fails for about 1 in 5 people.\n- I already tried a longer timeout.\n- It retries 5 times and should only retry 3 times.\n- Don't touch the login.\n- I think it's the proxy."
+        "Find out why the upload fails.\n- The upload fails for about 1 in 5 people.\n- I already tried a longer timeout.\n- It retries 5 times and should only retry 3 times.\n- Don't touch the login."
     );
 }
 
@@ -612,4 +613,113 @@ fn what_happens_is_no_order_and_a_question_is_no_request() {
         "{}",
         wrote.text
     );
+}
+
+#[test]
+fn lines_that_lean_on_each_other_stay_together() {
+    check(&[
+        (
+            "Can you round the corners? Not all of them. Only the outer ones.",
+            "Round the corners. Not all of them. Only the outer ones.",
+        ),
+        (
+            "With the drawer closed, the map should fill the window. With it open, keep the map at half. And the zoom has to stay the same.",
+            "With the drawer closed, the map should fill the window.\n- With it open, keep the map at half.\n- The zoom has to stay the same.",
+        ),
+        (
+            "Dr. Hansen gets the first copy. Mrs. Ito gets the second one. Print both of them on Monday.",
+            "Dr. Hansen gets the first copy.\n- Mrs. Ito gets the second one.\n- Print both of them on Monday.",
+        ),
+        // Which of the two holds is in the word "actually".
+        (
+            "Make the menu wider. Actually, leave the menu alone and make the text smaller.",
+            "Make the menu wider. Actually, leave the menu alone and make the text smaller.",
+        ),
+    ]);
+}
+
+#[test]
+fn the_first_line_is_what_the_request_is_about() {
+    check(&[
+        (
+            "The comments feature. People can't delete their own comments. Add a button for that.",
+            "The comments feature:\n- People can't delete their own comments.\n- Add a button for that.",
+        ),
+        (
+            "I'm on the train so the line is bad. Rename the folder to archive. Keep the old name in the docs.",
+            "Rename the folder to archive.\n- I'm on the train so the line is bad.\n- Keep the old name in the docs.",
+        ),
+        (
+            "Okay, next. When I scroll fast the pictures flicker. They are loaded too late. Load them earlier.",
+            "When I scroll fast the pictures flicker.\n- They are loaded too late.\n- Load them earlier.",
+        ),
+        (
+            "Okay so here's what I'm thinking. People open the app and see an empty list. Show them an example. They can delete it.",
+            "People open the app and see an empty list.\n- Show them an example.\n- They can delete it.",
+        ),
+    ]);
+}
+
+#[test]
+fn only_a_line_said_twice_word_for_word_goes() {
+    let said = "Between the header and the list there is too much space. Between the rows it's okay. Make the first one smaller.";
+    assert!(draft(said).text().contains("Between the rows it's okay."));
+}
+
+#[test]
+fn a_first_line_never_says_more_or_less_than_was_asked() {
+    for (said, wrong) in [
+        // What the speaker weighs is no order.
+        (
+            "The scanner is broken. We could buy one that costs 80 a month. Or we build a small one. What do you think?",
+            "Buy one that costs 80 a month.",
+        ),
+        (
+            "The new table is empty for some people. Is that a mistake or on purpose? The old one has 30 rows.",
+            "Find out if the new table is a mistake or on purpose.",
+        ),
+        (
+            "The voucher field is empty after I go back. The button says pay now when the amount is zero. It should say finish order.",
+            "Find out why the voucher field is empty and the button says pay now.",
+        ),
+        (
+            "The names look fine in the app. In the export they are broken. It's probably the encoding. Look into it.",
+            "The app looks fine, but it's probably the encoding.",
+        ),
+    ] {
+        let wrote = with_model(said, wrong, "");
+        assert_eq!(wrote.text, draft(said).text(), "{wrong}");
+    }
+}
+
+#[test]
+fn a_line_never_turns_who_does_what() {
+    for (said, wrong) in [
+        (
+            "The reset is next. When somebody types a wrong code we say this code doesn't exist. We should always say the same thing.",
+            "- The reset is next.\n- When somebody types a wrong code, say this code doesn't exist.\n- We should always say the same thing.",
+        ),
+        (
+            "Run the checks first. If they pass I'll tell you and then you can upload it. Keep the old build.",
+            "- Run the checks first.\n- If they pass, tell me and then upload it.\n- Keep the old build.",
+        ),
+        (
+            "The logo looks lost. The logo should go to the start page when I click it. Keep the color.",
+            "- The logo looks lost.\n- Move the logo to the start page when I click it.\n- Keep the color.",
+        ),
+    ] {
+        assert_eq!(
+            with_model(said, "", wrong).text,
+            draft(said).text(),
+            "{wrong}"
+        );
+    }
+    // A permission is not lost beside a first line with the same words.
+    let said = "People open the app and see an empty list. Let's show them an example project the first time. They can delete it. It should have 2 tasks.";
+    let wrote = with_model(
+        said,
+        "Show an example project the first time people open the app.",
+        "- People open the app and see an empty list.\n- Show an example project the first time, they can delete it.\n- It should have 2 tasks.",
+    );
+    assert!(wrote.text.contains("can delete it"), "{}", wrote.text);
 }

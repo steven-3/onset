@@ -11,7 +11,7 @@ pub enum ModeKind {
     },
     /// A text message: the speaker's own words with fillers out and relaxed punctuation. Rules.
     Casual,
-    /// A request to a coding assistant or a terminal, stated directly. Local model.
+    /// A request to a coding assistant or a terminal, laid out as a prompt. Rules.
     Prompt,
 }
 
@@ -70,12 +70,14 @@ impl Mode {
         }
     }
 
+    /// Rules write it. A model on this computer may, where the user picks one for the mode: it
+    /// says some lines better, and takes seconds for it.
     pub fn prompt() -> Self {
         Self {
             id: ModeId::prompt(),
             name: "Prompt".to_owned(),
             kind: ModeKind::Prompt,
-            polish: PolishBackend::Llm(ProviderId::local()),
+            polish: PolishBackend::Rules,
         }
     }
 

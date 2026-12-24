@@ -130,7 +130,7 @@ fn settings_store_atomic_write_roundtrip_and_schema_version() {
     let raw = fs::read_to_string(&path).expect("read raw settings json");
     assert!(raw.contains('\n'), "settings json must be human-readable");
     let parsed: Value = serde_json::from_str(&raw).expect("valid json");
-    assert_eq!(parsed["schema_version"], 9);
+    assert_eq!(parsed["schema_version"], 10);
 
     // Ensure no leftover temp files remain in the parent directory.
     let entries: Vec<_> = fs::read_dir(path.parent().unwrap())
@@ -524,7 +524,7 @@ fn versions_seven_to_nine_each_change_one_value_and_lose_nothing() {
         assert!(
             fs::read_to_string(&path)
                 .unwrap()
-                .contains("\"schema_version\": 9")
+                .contains("\"schema_version\": 10")
         );
         assert_eq!(store.load().unwrap(), loaded, "after version {version}");
     }
@@ -538,7 +538,7 @@ fn what_the_user_chose_survives_every_older_version() {
     let dir = temp_dir("settings-every-version");
     let path = dir.join("settings.json");
     let store = SettingsStore::new(&path);
-    let versions = (1..=9).map(|v| format!(r#""schema_version": {v}, "#));
+    let versions = (1..=10).map(|v| format!(r#""schema_version": {v}, "#));
     for version in std::iter::once(String::new()).chain(versions) {
         let file = format!(
             r#"{{ {version}"mode": "professional", "sounds": false,
@@ -612,6 +612,40 @@ fn live_words_come_on_once_for_an_older_file_and_a_choice_made_since_is_kept() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Word rules write Prompt from version 10 on. Every older file names the built-in model there.
+#[test]
+fn an_older_file_gets_a_prompt_by_word_rules_once() {
+    let dir = temp_dir("settings-prompt-rules");
+    let path = dir.join("settings.json");
+    let store = SettingsStore::new(&path);
+    let writer = |settings: &Settings, id: &ModeId| settings.find_mode(id).unwrap().polish;
+    let local = PolishBackend::Llm(ProviderId::local());
+    let service = PolishBackend::Llm(ProviderId::new("openai"));
+    let save_as = |version: u32, polish: &PolishBackend| {
+        let mut settings = Settings::default();
+        for mode in &mut settings.modes {
+            if mode.kind == ModeKind::Prompt {
+                mode.polish = polish.clone();
+            }
+        }
+        store.save(&settings).unwrap();
+        let raw = fs::read_to_string(&path).unwrap();
+        let raw = raw.replace(
+            "\"schema_version\": 10",
+            &format!("\"schema_version\": {version}"),
+        );
+        fs::write(&path, raw).unwrap();
+        store.load().unwrap()
+    };
+    let older = save_as(9, &local);
+    assert_eq!(writer(&older, &ModeId::prompt()), PolishBackend::Rules);
+    assert_eq!(writer(&older, &ModeId::professional()), local);
+    // A connected service was somebody's choice, and so is the model picked since.
+    assert_eq!(writer(&save_as(9, &service), &ModeId::prompt()), service);
+    assert_eq!(writer(&save_as(10, &local), &ModeId::prompt()), local);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn version_five_loads_default_updates_and_version_six_preserves_chosen_updates() {
     let dir = temp_dir("settings-updates");
@@ -645,7 +679,7 @@ fn version_five_loads_default_updates_and_version_six_preserves_chosen_updates()
     store.save(&chosen).unwrap();
     let raw = fs::read_to_string(&path).unwrap();
     let parsed: Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(parsed["schema_version"], 9);
+    assert_eq!(parsed["schema_version"], 10);
     assert_eq!(parsed["updates"]["channel"], "nightly");
     assert_eq!(parsed["updates"]["auto_check"], false);
     assert_eq!(store.load().unwrap(), chosen);

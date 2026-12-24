@@ -407,7 +407,7 @@ pub(super) fn is_figure(
     if let Some(range) = range_around(words, i) {
         return figures != Figures::Formal || !starts_sentence(words, range.from);
     }
-    if is_label(words, i, value) {
+    if is_label(words, i, value) || goes_on_a_label(words, i) {
         return true;
     }
     let starts = starts_sentence(words, i);
@@ -425,7 +425,9 @@ pub(super) fn is_figure(
         return false;
     }
     let Some(next) = next else {
-        return false;
+        // "It retries 5 times, it should only retry three."
+        let last = words[i].ends_sentence() || i + 1 == words.len();
+        return figures == Figures::Terse && value > 1 && last && counted_before(words, i);
     };
     let before = i.checked_sub(1).map(|at| &words[at]);
     if value == 1 {
@@ -669,6 +671,10 @@ fn is_label(words: &[Word<'_>], i: usize, value: u64) -> bool {
     if !follows_label(words, i) {
         return false;
     }
+    // "The round one" is the thing that is round.
+    if value == 1 && i > 1 && words[i - 2].is_any(&["the", "a", "an", "this", "that", "other"]) {
+        return false;
+    }
     let next = words.get(i + 1).filter(|_| words[i].trail.is_empty());
     match next {
         None => true,
@@ -681,6 +687,29 @@ fn is_label(words: &[Word<'_>], i: usize, value: u64) -> bool {
             .is_some_and(|w| w.is_any(&["the", "this", "that", "our", "my", "your", "a"])),
         Some(next) => next.is_any(AFTER_LABEL) || !counts_something(words, i + 1),
     }
+}
+
+/// "Step one and two are fine": the second number labels the same word.
+fn goes_on_a_label(words: &[Word<'_>], i: usize) -> bool {
+    let Some(first) = i.checked_sub(2) else {
+        return false;
+    };
+    let next = words.get(i + 1).filter(|_| words[i].trail.is_empty());
+    words[i - 1].is_any(&["and", "or"])
+        && words[i - 1].trail.is_empty()
+        && is_number(&words[first])
+        && follows_label(words, first)
+        && words[first].trail.is_empty()
+        && next.is_none_or(|next| next.is_any(AFTER_LABEL) && !counts_something(words, i + 1))
+}
+
+/// A count stands before word `i` in its sentence.
+fn counted_before(words: &[Word<'_>], i: usize) -> bool {
+    const REACH: usize = 12;
+    (i.saturating_sub(REACH)..i)
+        .rev()
+        .take_while(|&k| !words[k].ends_sentence())
+        .any(|k| is_number(&words[k]) && noun_of_count(words, k, 2).is_some())
 }
 
 pub(super) fn follows_label(words: &[Word<'_>], i: usize) -> bool {

@@ -1,5 +1,7 @@
 use crate::storage::{default_schema_version, read_json_if_exists, write_json_atomic};
-use inflect_core::{Mode, ModeId, ModeKind, Result, Settings, WarmPolicy};
+use inflect_core::{
+    Mode, ModeId, ModeKind, PolishBackend, ProviderId, Result, Settings, WarmPolicy,
+};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -21,8 +23,11 @@ use std::path::{Path, PathBuf};
 /// it becomes automatic. Any other choice stays, and so does five minutes chosen after it.
 /// Version 9 made `live_words` start on. Every older file carries the old start value, chosen or
 /// not, so it is turned on once. Turned off after that, it stays off.
+/// Version 10 made word rules the start value of what writes Prompt. Every older file names the
+/// built-in model there, chosen or not, so it changes once. A connected service stays, and so
+/// does the built-in model chosen after it.
 /// `spoken_language` and `read_screen` needed no version: a file without them gets their defaults.
-pub const SETTINGS_SCHEMA_VERSION: u32 = 9;
+pub const SETTINGS_SCHEMA_VERSION: u32 = 10;
 const OLD_HISTORY_CAP: u32 = 1_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -75,6 +80,14 @@ impl SettingsStore {
         }
         if doc.schema_version < 9 {
             settings.live_words = true;
+        }
+        if doc.schema_version < 10 {
+            let built_in = PolishBackend::Llm(ProviderId::local());
+            for mode in &mut settings.modes {
+                if mode.kind == ModeKind::Prompt && mode.polish == built_in {
+                    mode.polish = PolishBackend::Rules;
+                }
+            }
         }
         Ok(settings)
     }
