@@ -3,13 +3,17 @@
 //!
 //! Needs macOS voices, Cohere Transcribe 2 Nano in the models folder, and the path of
 //! `Nemotron-3-Diarization-Q8_0.gguf` in `INFLECT_OWN_VOICE_MODEL`. Without them it says so and
-//! passes.
+//! passes. `INFLECT_STT_WORKER` names another helper to test than the one built with the test.
 #![cfg(all(feature = "native", target_os = "macos"))]
 
 use inflect_core::{SttEngine, SttOptions};
+use inflect_stt::framing::DEFAULT_MAX_FRAME_BYTES;
 use inflect_stt::native::{NativeConfig, NativeSttEngine};
+use inflect_stt::protocol::{Request, Response, read_response, write_request};
+use std::io::{BufReader, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 const MODEL_FILE: &str = "cohere-transcribe-2.0-nano-Q8_0.gguf";
@@ -31,7 +35,10 @@ fn models() -> Option<(PathBuf, PathBuf)> {
 
 /// `text` in a macOS voice at `level` dBFS.
 fn say(voice: &str, text: &str, level: f32) -> Vec<f32> {
-    let dir = std::env::temp_dir().join(format!("own-voice-{}-{voice}", std::process::id()));
+    // The tests run beside each other.
+    static SAID: AtomicU32 = AtomicU32::new(0);
+    let at = SAID.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("own-voice-{}-{at}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("said.wav");
     let said = Command::new("say")
@@ -152,4 +159,116 @@ fn somebody_across_the_room_is_not_written_down() {
             assert!(text.contains(word), "{word} is missing: {text}");
         }
     }
+}
+
+/// How a helper is made to leave.
+#[derive(Clone, Copy, Debug)]
+enum Leaves {
+    /// Told to.
+    Told,
+    /// Whoever started it is gone.
+    Alone,
+    /// It was sent something it cannot read.
+    Confused,
+}
+
+struct Helper {
+    stdin: ChildStdin,
+    answers: BufReader<ChildStdout>,
+}
+
+impl Helper {
+    fn tell(&mut self, request: &Request) {
+        write_request(&mut self.stdin, request, DEFAULT_MAX_FRAME_BYTES).unwrap();
+    }
+
+    fn ask(&mut self, request: &Request) {
+        self.tell(request);
+        loop {
+            let answer = read_response(&mut self.answers, DEFAULT_MAX_FRAME_BYTES);
+            match answer.unwrap().expect("an answer") {
+                Response::StreamLive { .. } | Response::LearnedVoice { .. } => {}
+                Response::Error(error) => panic!("{error:?}"),
+                _ => return,
+            }
+        }
+    }
+}
+
+/// Starts the real helper, has it load both models, feeds it `sound`, and makes it leave
+/// `after_ms` later. Says how it ended.
+fn leave(speech: &Path, voices: &Path, sound: &[f32], after_ms: u64, how: Leaves) -> ExitStatus {
+    let path = |path: &Path| path.to_str().unwrap().to_owned();
+    let mut child = Command::new(
+        std::env::var_os("INFLECT_STT_WORKER")
+            .unwrap_or_else(|| env!("CARGO_BIN_EXE_inflect-stt-worker").into()),
+    )
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null())
+    .spawn()
+    .unwrap();
+    let mut helper = Helper {
+        stdin: child.stdin.take().unwrap(),
+        answers: BufReader::new(child.stdout.take().unwrap()),
+    };
+    helper.tell(&Request::OwnVoice {
+        model_path: Some(path(voices)),
+    });
+    helper.ask(&Request::Load {
+        model_path: path(speech),
+    });
+    if !sound.is_empty() {
+        // The speaker model has to be there to listen.
+        std::thread::sleep(Duration::from_secs(3));
+        let (stream_id, opts) = (1, SttOptions::default());
+        helper.ask(&Request::StreamBegin { stream_id, opts });
+        for part in sound.chunks(16_000) {
+            let samples = part.to_vec();
+            helper.ask(&Request::StreamFeed { stream_id, samples });
+        }
+    }
+    std::thread::sleep(Duration::from_millis(after_ms));
+    match how {
+        Leaves::Told => helper.ask(&Request::Shutdown),
+        Leaves::Alone => {}
+        Leaves::Confused => helper.stdin.write_all(&[1, 0, 0, 0, 0xff]).unwrap(),
+    }
+    drop(helper);
+    child.wait().unwrap()
+}
+
+/// The speaker model loads and listens beside the requests, so it may be at work when the helper
+/// has to go.
+#[test]
+fn the_helper_leaves_cleanly_whatever_the_speaker_model_is_doing() {
+    let Some((speech, voices)) = models() else {
+        eprintln!("skipped: no models");
+        return;
+    };
+    let text = "The first draft of the plan is ready for everybody to read. ";
+    let mut sound = say(USER, &text.repeat(9), -26.0);
+    sound.truncate(24_000 * MS);
+    let mut aborted = Vec::new();
+    for how in [Leaves::Told, Leaves::Alone, Leaves::Confused] {
+        for (sound, after_ms) in [
+            (&[][..], 0),
+            (&[], 10),
+            (&[], 50),
+            (&[], 120),
+            (&[], 300),
+            (&[], 800),
+            (&sound, 0),
+            (&sound, 20),
+            (&sound, 100),
+            (&sound, 400),
+        ] {
+            let ended = leave(&speech, &voices, sound, after_ms, how);
+            if !ended.success() {
+                let doing = if sound.is_empty() { "loads" } else { "listens" };
+                aborted.push(format!("{how:?} {after_ms} ms, {doing}: {ended}"));
+            }
+        }
+    }
+    assert!(aborted.is_empty(), "{aborted:#?}");
 }

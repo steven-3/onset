@@ -2,6 +2,7 @@ pub mod audio;
 pub mod build_info;
 pub mod copy;
 pub mod diagnostics;
+pub mod end_process;
 pub mod error;
 pub mod failure;
 pub mod fs_ops;
@@ -35,6 +36,7 @@ pub use diagnostics::{
     HotkeyTapCheck, HotkeyTapHooks, HotkeyTapKind, HotkeyTapStats, HotkeyTimestampUnit,
     LastDelivery, LastDictation, ReadinessSnapshot,
 };
+pub use end_process::end_process;
 pub use error::{InflectError, PermissionKind, Result};
 pub use failure::{
     FailureKind, FailureReason, MAX_FAILURE_DETAIL_CHARS, WebFault, web_request_failure,

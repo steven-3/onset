@@ -1,4 +1,4 @@
-use inflect_core::{InflectError, SttEngine, SttOptions, SttStream};
+use inflect_core::{InflectError, SttEngine, SttOptions, SttStream, end_process};
 use inflect_stt::framing::DEFAULT_MAX_FRAME_BYTES;
 use inflect_stt::native::{NativeConfig, NativeSttEngine, PassCancel};
 use inflect_stt::protocol::{
@@ -142,8 +142,9 @@ fn main() {
         }
     }
 
-    drop(active_stream);
-    engine.unload();
+    // Every answer is flushed as it is written. The threads of the speaker model may still be at
+    // work, and nothing here waits for them.
+    end_process(0)
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
