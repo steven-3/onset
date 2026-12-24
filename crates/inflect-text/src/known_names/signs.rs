@@ -288,7 +288,7 @@ const LEADS_TO: &[&str] = &[
 ];
 
 /// Words that say a sentence is about software.
-const SOFTWARE: &[&str] = &[
+pub(super) const SOFTWARE: &[&str] = &[
     "agent",
     "agents",
     "app",

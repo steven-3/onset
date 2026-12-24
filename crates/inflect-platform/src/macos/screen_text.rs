@@ -46,11 +46,14 @@ const PASSWORD_MANAGERS: &[&str] = &[
     "com.callpod.keeper",
     "com.dashlane.",
     "com.enpass.",
+    "com.hicknhacksoftware.MacPass",
+    "com.keepassium.",
     "com.keepersecurity.",
     "com.lastpass.",
     "com.markmcguill.strongbox",
     "com.nordpass.",
     "com.nordvpn.nordpass",
+    "com.outercorner.Secrets",
     "com.roboform.",
     "com.sinew.enpass",
     "in.sinew.enpass",
@@ -65,7 +68,7 @@ pub fn read(budget: Duration) -> Option<ScreenText> {
     let info = front_app::frontmost_app_info()?;
     // An app without an id may be anything, a password manager too.
     let bundle = info.bundle_id.as_deref()?;
-    if is_password_manager(bundle) {
+    if is_password_manager(bundle, &info.app_name) {
         return None;
     }
     let (secret, focused) = front_app::focused_field(&info, false);
@@ -99,11 +102,15 @@ pub fn read(budget: Duration) -> Option<ScreenText> {
     Some(text)
 }
 
-fn is_password_manager(bundle: &str) -> bool {
-    let bundle = bundle.to_ascii_lowercase();
+/// By its id, and any app that says so in its id or its name.
+fn is_password_manager(bundle: &str, name: &str) -> bool {
+    let (bundle, name) = (bundle.to_ascii_lowercase(), name.to_ascii_lowercase());
     PASSWORD_MANAGERS
         .iter()
         .any(|start| bundle.starts_with(&start.to_ascii_lowercase()))
+        || ["password", "passwort", "keepass", "keychain", "vaultwarden"]
+            .iter()
+            .any(|word| bundle.contains(word) || name.contains(word))
 }
 
 /// Reads `window` outwards from `focused`, or from its first child when nothing has the focus.
@@ -454,11 +461,14 @@ mod tests {
             "com.apple.Passwords",
             "com.apple.keychainaccess",
             "org.keepassxc.KeePassXC",
+            "com.hicknhacksoftware.MacPass",
+            "org.example.keepass-reader",
         ] {
-            assert!(is_password_manager(bundle), "{bundle}");
+            assert!(is_password_manager(bundle, "App"), "{bundle}");
         }
+        assert!(is_password_manager("org.example.safe", "Password Safe"));
         for bundle in ["com.apple.mail", "com.apple.TextEdit", ""] {
-            assert!(!is_password_manager(bundle), "{bundle}");
+            assert!(!is_password_manager(bundle, "Compass"), "{bundle}");
         }
     }
 

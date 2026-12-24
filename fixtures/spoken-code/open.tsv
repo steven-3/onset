@@ -238,3 +238,9 @@ term	kubectl apply dash f app dot yaml dash dash wait	kubectl apply -f app.yaml 
 code	Rename config dot py to settings dot py, no, to options dot py.	Rename config.py to options.py.
 code	Please run git rebase dash i and squash it.	Please run git rebase -i and squash it.
 prose	The file is called report dot pdf, no, summary dot pdf.	The file is called summary.pdf.
+term	git checkout dash dash source slash app dot ts	git checkout -- src/app.ts
+term	git restore dash dash readme dot md	git restore -- README.md
+term	git diff dash dash stat	git diff --stat
+term	nano dot bash rc	nano .bashrc
+term	vim dot bash rc	vim .bashrc
+term	cat dot git ignore	cat .gitignore

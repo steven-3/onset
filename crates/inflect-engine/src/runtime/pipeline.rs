@@ -6,6 +6,7 @@ use super::{
 use crate::engine::TranscriptionRun;
 use crate::log::ModelLoadKind;
 use inflect_audio::{SpeechGate, read_wav_16k_mono, trim_to_speech};
+use inflect_core::voice::is_guess_for_a_noise;
 use inflect_core::{
     AudioLevel, AudioSource, InflectError, LiveText, Mode, ModeId, ModeKind, ModelCapabilities,
     ModelId, Result, SessionEvent, SessionId, SessionState, SttEngine, SttOptions, SttStream,
@@ -527,6 +528,7 @@ fn run_audio_pump(
             samples: Vec::new(),
             stream: None,
             speech: None,
+            sound: None,
             stream_lost: false,
         };
     }
@@ -604,6 +606,7 @@ fn run_audio_pump(
                     samples,
                     stream: None,
                     speech: gate.speech(),
+                    sound: gate.sound_without_a_voice(),
                     stream_lost: false,
                 };
             }
@@ -683,6 +686,7 @@ fn run_audio_pump(
             samples: Vec::new(),
             stream: None,
             speech: None,
+            sound: None,
             stream_lost: false,
         };
     }
@@ -693,6 +697,7 @@ fn run_audio_pump(
         samples,
         stream,
         speech: gate.speech(),
+        sound: gate.sound_without_a_voice(),
         stream_lost,
     }
 }
@@ -729,6 +734,36 @@ fn hear_word_out(audio: &mut dyn AudioSource, hear: &mut dyn FnMut(&[f32]) -> bo
 /// Transcribes a finished capture. The second value is the audio, given back when the dictation
 /// was cancelled first and when the recognizer failed, so it can still go to History.
 fn run_transcribe_job(
+    stt: Arc<Mutex<Box<dyn SttEngine>>>,
+    mut captured: CaptureOutput,
+    opts: &SttOptions,
+    cancel_flag: &AtomicBool,
+    turn: u64,
+) -> (Result<Transcript>, Option<Vec<f32>>) {
+    let sound = captured
+        .sound
+        .take()
+        .filter(|_| captured.speech.is_none() && !cancel_flag.load(Ordering::SeqCst));
+    let Some(sound) = sound else {
+        return transcribe_speech(stt, captured, opts, cancel_flag, turn);
+    };
+    // No voice, but a sound as loud as a word, and nothing of it went to the stream yet.
+    if let Some(stream) = captured.stream.as_mut()
+        && stream.feed(&captured.samples[sound.clone()]).is_err()
+    {
+        captured.stream = None;
+    }
+    captured.speech = Some(sound);
+    let (heard, _) = transcribe_speech(stt, captured, opts, cancel_flag, turn);
+    // It was a noise far more often than a word, so a failure is not worth a message.
+    let heard = heard
+        .ok()
+        .filter(|heard| !is_guess_for_a_noise(&heard.text))
+        .unwrap_or_else(empty_transcript);
+    (Ok(heard), None)
+}
+
+fn transcribe_speech(
     stt: Arc<Mutex<Box<dyn SttEngine>>>,
     captured: CaptureOutput,
     opts: &SttOptions,

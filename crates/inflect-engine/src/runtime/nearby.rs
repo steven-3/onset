@@ -22,6 +22,8 @@ pub(super) type AppNames = Arc<OnceLock<Vec<String>>>;
 /// The names that are likely in a dictation, and what was read around the cursor.
 pub(crate) struct Around {
     pub(super) words: Nearby,
+    /// The app it was read in.
+    app: String,
     before_cursor: String,
     after_cursor: String,
 }
@@ -29,9 +31,9 @@ pub(crate) struct Around {
 impl Around {
     /// `text` as it goes into the sentence at the cursor. `now` is the character before the cursor
     /// at the paste: when it is another one than the one that was read, the cursor has moved, and
-    /// the text stays as it is.
-    pub(super) fn go_on<'a>(&self, text: &'a str, now: Option<char>) -> Cow<'a, str> {
-        if now.is_none() || self.before_cursor.chars().next_back() != now {
+    /// the text stays as it is. So it does when the paste goes to another app than `app`.
+    pub(super) fn go_on<'a>(&self, text: &'a str, now: Option<char>, app: &str) -> Cow<'a, str> {
+        if app != self.app || now.is_none() || self.before_cursor.chars().next_back() != now {
             return Cow::Borrowed(text);
         }
         go_on(text, &self.before_cursor, &self.after_cursor)
@@ -68,6 +70,7 @@ impl EngineActor {
                 let screen = screen.unwrap_or_default();
                 let _ = nearby.set(Around {
                     words,
+                    app: screen.app_name,
                     before_cursor: screen.before_cursor,
                     after_cursor: screen.after_cursor,
                 });

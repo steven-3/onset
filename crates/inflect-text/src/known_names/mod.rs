@@ -345,6 +345,19 @@ fn sense_of(heard: &Heard, letters: &str, around: &Around<'_>) -> Option<Sense> 
     }
 }
 
+/// Whether `word` is a built-in name in some sentences and none in others: [`write_names`] knows
+/// from the words around it when "quinn" is "Qwen" and when it is somebody.
+pub(crate) fn may_be_a_name(word: &str) -> bool {
+    HEARD
+        .get(&key(word))
+        .is_some_and(|heard| heard.sense != Sense::Always)
+}
+
+/// Whether `word` is one of somebody who works with software, or always a built-in name.
+pub(crate) fn is_about_software(word: &str) -> bool {
+    signs::SOFTWARE.iter().any(|w| w.eq_ignore_ascii_case(word)) || is_a_name(word)
+}
+
 /// Whether `word` alone is always a built-in name: "npm".
 fn is_a_name(word: &str) -> bool {
     HEARD

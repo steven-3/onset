@@ -3,6 +3,8 @@
 
 use super::Said;
 use super::things::is_sign;
+use crate::fillers::MODALS;
+use crate::fillers::like::is_ly_adverb;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Force {
@@ -121,6 +123,10 @@ impl Said<'_, '_> {
         {
             return None;
         }
+        // "We should probably wait, no rush": what the sentence says, and no cue.
+        if !paused_before && self.word(at) == "wait" && self.leads_to_a_verb(before) {
+            return None;
+        }
         let mut end = at;
         let mut cue: Option<Cue> = None;
         let mut count = 0;
@@ -191,12 +197,54 @@ impl Said<'_, '_> {
                 break;
             }
         }
-        let cue = cue?;
+        let mut cue = cue?;
+        // "On Monday, or no, better on Tuesday" says which one is right with one word more.
+        let sets_apart = matches!(self.word(cue.end), "rather" | "better")
+            && self.goes_on(cue.end - 1)
+            && !self.stops(cue.end)
+            && cue.force == Force::Strong
+            && self.thing_or_phrase(cue.end + 1);
+        cue.end += usize::from(sets_apart);
         // "He can wait. Never mind that."
         if !cue.paused_before && self.ends(cue.end - 1) {
             return None;
         }
         self.is_meant_as_one(&cue).then_some(cue)
+    }
+
+    /// "Should", "can" or "to" stands at `at`, or before the adverbs that end there.
+    fn leads_to_a_verb(&self, at: usize) -> bool {
+        let adverb = |word: &str| {
+            is_ly_adverb(word)
+                || matches!(
+                    word,
+                    "just" | "also" | "still" | "even" | "always" | "maybe" | "rather" | "well"
+                )
+        };
+        let Some(lead) = (0..=at).rev().take(4).find(|&k| !adverb(self.word(k))) else {
+            return false;
+        };
+        let word = self.word(lead);
+        (lead..at).all(|k| !self.stops(k))
+            && (MODALS.contains(&word)
+                || word.ends_with("'ll")
+                || matches!(
+                    word,
+                    "to" | "let's"
+                        | "please"
+                        | "may"
+                        | "i'd"
+                        | "we'd"
+                        // Not "it" and "you": "I'll call you wait no".
+                        | "i"
+                        | "we"
+                        | "they"
+                ))
+    }
+
+    /// "On Tuesday", "at four", "nine": what can stand in the place of something said before.
+    fn thing_or_phrase(&self, at: usize) -> bool {
+        super::things::is_preposition(self.word(at)) || self.thing(at).is_some()
     }
 
     /// What follows a cue without a pause may be part of it: "sorry about", "wait until", "no one".
@@ -208,7 +256,34 @@ impl Said<'_, '_> {
         match self.word(cue.end - 1) {
             "no" => !matches!(
                 next,
-                "one" | "matter" | "longer" | "more" | "way" | "problem"
+                "one"
+                    | "matter"
+                    | "longer"
+                    | "more"
+                    | "way"
+                    // "It can wait, no rush" denies the rush.
+                    | "rush"
+                    | "hurry"
+                    | "pressure"
+                    | "stress"
+                    | "worries"
+                    | "worry"
+                    | "need"
+                    | "problem"
+                    | "problems"
+                    | "trouble"
+                    | "doubt"
+                    | "idea"
+                    | "clue"
+                    | "kidding"
+                    | "joke"
+                    | "offense"
+                    | "harm"
+                    | "point"
+                    | "reason"
+                    | "big"
+                    | "thanks"
+                    | "thank"
             ),
             "sorry" => !matches!(
                 next,

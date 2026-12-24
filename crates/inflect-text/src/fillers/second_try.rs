@@ -106,6 +106,15 @@ impl<'t> Line<'t, '_> {
         let (first, again) = (self.word(i), self.word(m));
         let end = m - 1;
         let paused = self.tokens[end].pauses();
+        // "Look at the at sign", "at the at rule".
+        if again == "at"
+            && matches!(
+                self.next(m),
+                "sign" | "signs" | "symbol" | "mention" | "mentions" | "rule" | "rules" | "handle"
+            )
+        {
+            return false;
+        }
         // A pause inside it: two parts of what was said, not one try.
         if (i..end).any(|k| self.tokens[k].pauses() || !self.tokens[k].trailing.is_empty())
             || !matches!(self.tokens[end].trailing, "" | "," | "—" | "–")
@@ -206,7 +215,15 @@ impl<'t> Line<'t, '_> {
         // "So we can, so I can hang it": a helper verb stands where its verb should. "What it's
         // for, what it costs" is whole: "what" is what it takes.
         let asks = matches!(first, "what" | "where" | "who" | "how" | "which" | "why");
-        let left_hanging = is_auxiliary(self.word(end)) || leads_a_phrase(self.word(end));
+        // "Are you in, are you out?" asks twice.
+        let other_way = {
+            let last = (m..self.tokens.len())
+                .find(|&k| !self.tokens[k].trailing.is_empty())
+                .map_or("", |k| self.word(k));
+            says_which_way(self.word(end)) && says_which_way(last)
+        };
+        let left_hanging =
+            !other_way && (is_auxiliary(self.word(end)) || leads_a_phrase(self.word(end)));
         if left_hanging && len > 1 && !asks {
             let whole = subject_root(first).is_some()
                 // "It is, it just needs a push" answers.
@@ -243,7 +260,24 @@ impl<'t> Line<'t, '_> {
             && is_phrase
             && self.holds_what_it_says(i, m)
             && self.is_named_at_once(i, m)
+            && !self.is_an_item(i, m)
             && !self.is_a_splice(i, m)
+    }
+
+    /// "The door, the back door, the garage", "a pan, a small pan, and a lid": the second phrase
+    /// stops, and another one of the same shape comes after it. Both are items of a list.
+    fn is_an_item(&self, i: usize, m: usize) -> bool {
+        let stop = (m..(m + m - i + LATER).min(self.tokens.len()))
+            .find(|&k| !self.tokens[k].trailing.is_empty());
+        let Some(stop) = stop.filter(|&k| self.tokens[k].trailing == ",") else {
+            return false;
+        };
+        let and = matches!(self.word(stop + 1), "and" | "or");
+        let item = stop + 1 + usize::from(and);
+        let opens = |word: &str| points(word) || owns(word);
+        let word = self.word(item);
+        (leads_a_phrase(self.word(m)) && leads_a_phrase(word))
+            || (opens(self.word(m)) && opens(word))
     }
 
     /// The last word of the first phrase comes back in the second before another phrase starts:
@@ -474,15 +508,23 @@ impl<'t> Line<'t, '_> {
             .tokens
             .get(i + 1)
             .is_some_and(|tok| tok.starts_uppercase());
-        (plain && opens(word) && follows && word != next && !named && !self.next(i + 1).is_empty())
-            .then_some(i + 1)
-            // "When it the engine starts".
-            .or_else(|| {
-                let before = i.checked_sub(1).map_or("", |b| self.word(b));
-                let after_a_joiner = is_condition(before) || before == "because";
-                (word == "it" && after_a_joiner && matches!(next, "the" | "my" | "our" | "your"))
-                    .then_some(i + 1)
-            })
+        // "Its the best": what a recognizer writes for "it's the".
+        let is_it = word == "its" && next == "the";
+        (plain
+            && !is_it
+            && opens(word)
+            && follows
+            && word != next
+            && !named
+            && !self.next(i + 1).is_empty())
+        .then_some(i + 1)
+        // "When it the engine starts".
+        .or_else(|| {
+            let before = i.checked_sub(1).map_or("", |b| self.word(b));
+            let after_a_joiner = is_condition(before) || before == "because";
+            (word == "it" && after_a_joiner && matches!(next, "the" | "my" | "our" | "your"))
+                .then_some(i + 1)
+        })
     }
 
     /// "For specifically for", "only will only": one word on both sides of an adverb or a helper.
@@ -834,6 +876,11 @@ fn is_condition(word: &str) -> bool {
         word,
         "if" | "when" | "unless" | "until" | "while" | "whether" | "although" | "since"
     )
+}
+
+/// "In" or "out", "on" or "off".
+fn says_which_way(word: &str) -> bool {
+    matches!(word, "in" | "out" | "on" | "off" | "up" | "down")
 }
 
 /// A preposition that opens a phrase.

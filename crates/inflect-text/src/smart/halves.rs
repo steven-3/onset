@@ -107,7 +107,7 @@ fn goes_on_alone(words: &[Word<'_>], end: usize) -> bool {
         && words.get(end).is_some_and(|w| {
             w.is_any(&[
                 "are", "came", "did", "failed", "had", "has", "have", "is", "left", "more", "of",
-                "was", "went", "were",
+                "other", "others", "was", "went", "were",
             ])
         })
 }

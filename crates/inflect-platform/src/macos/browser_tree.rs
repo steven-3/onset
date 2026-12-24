@@ -3,8 +3,8 @@
 //!
 //! A Chromium browser takes about two seconds to build the tree after the first request. Nothing
 //! waits for that: the first dictation in a browser goes without the page, the next one has it.
-//! Onset takes its request back after some minutes without a dictation there, and leaves the switch
-//! alone when it was on before, for VoiceOver.
+//! Onset takes its request back after some minutes without a dictation there and when it quits, and
+//! leaves the switch alone when it was on before, for VoiceOver.
 
 use crate::macos::{ax, page};
 use inflect_core::page::is_browser;
@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 
 /// How long a page stays readable after the last dictation in that browser.
 const KEEP_TREE: Duration = Duration::from_secs(5 * 60);
+/// How long a browser that is busy may keep Onset from quitting.
+const ANSWER_SECS: f32 = 0.5;
 const SWITCH: &str = "AXEnhancedUserInterface";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,6 +123,23 @@ struct Kept {
     used: Instant,
 }
 
+impl Kept {
+    fn give_back(&self) {
+        // SAFETY: A pid and the standard constructor. For an app that is gone the switch fails.
+        let app = unsafe { AXUIElement::new_application(self.pid) };
+        ax::set_messaging_timeout(&app, ANSWER_SECS);
+        switch(&app, false);
+    }
+}
+
+/// Takes the request back from every browser, because Onset quits. Left on, the next start would
+/// find it on and take it for somebody else's.
+pub fn give_all_back() {
+    for browser in KEPT.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+        browser.give_back();
+    }
+}
+
 static KEPT: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
 
 /// Takes the request back from every browser without a dictation for `KEEP_TREE`. Ends with the
@@ -132,10 +151,7 @@ fn give_back_unused() {
         kept.retain(|browser| {
             let unused = browser.used.elapsed() >= KEEP_TREE;
             if unused {
-                // SAFETY: A pid and the standard constructor. For an app that is gone the switch
-                // fails.
-                let app = unsafe { AXUIElement::new_application(browser.pid) };
-                switch(&app, false);
+                browser.give_back();
             }
             !unused
         });

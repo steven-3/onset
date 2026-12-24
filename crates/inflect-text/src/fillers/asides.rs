@@ -331,7 +331,12 @@ fn softens(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
         return false;
     };
     let (prev, next) = (tokens[p].lower_str(arena), tokens[n].lower_str(arena));
-    if KIND_OF_TAXONOMIC_PREV.contains(&prev) || talks_of_words(tokens, arena) {
+    // "Kind of raining, kind of snowing": said of both on purpose.
+    let own = tokens[i].lower_str(arena);
+    let twice = (0..tokens.len().saturating_sub(1)).any(|k| {
+        k != i && tokens[k].lower_str(arena) == own && tokens[k + 1].lower_str(arena) == "of"
+    });
+    if twice || KIND_OF_TAXONOMIC_PREV.contains(&prev) || talks_of_words(tokens, arena) {
         return false;
     }
     let who = SUBJECTS.contains(&prev)

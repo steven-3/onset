@@ -37,6 +37,14 @@ impl SpeechGate {
         Some(padded(self.start?..self.voice.end()?, self.heard))
     }
 
+    /// The longest loud sound when no voice was heard in the whole recording, and the sound kept
+    /// around it. A short word can be all breath ("thanks", "stop"), so the recognizer is asked
+    /// before it is lost. `None` when somebody spoke or nothing was loud.
+    pub fn sound_without_a_voice(&self) -> Option<Range<usize>> {
+        let sound = self.voice.loud_sound().filter(|_| !self.had_speech())?;
+        Some(padded(sound, self.heard))
+    }
+
     /// Samples since somebody last clearly talked. `None` before the first word.
     pub fn since_talk(&self) -> Option<usize> {
         self.voice.since_talk()

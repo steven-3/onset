@@ -54,6 +54,17 @@ const WHISPERED_FRAMES: usize = 40;
 const VOICE_FRAMES: usize = 6;
 /// The same whatever the pitch does. In a room as loud as the voice it seems to jump.
 const UNSTEADY_VOICE_FRAMES: usize = 9;
+/// "Stop", "six" and "test" hold a vowel too short for that. In a sound of this many frames that
+/// stands far above the room, and is loud, this many frames with vocal cords in them are a voice.
+/// A click is shorter, and a sound longer than `SHORT_WORD_FRAMES` has time for a whole vowel.
+const LOUD_FRAMES: usize = 8;
+const LOUD_VOICED_FRAMES: usize = 3;
+const SHORT_WORD_FRAMES: usize = 60;
+/// How far above what stands out (14 dB), and how loud at least (-50 dBFS).
+const LOUD_OVER: f32 = 5.0;
+const LEAST_LOUD: f32 = 0.003;
+/// The stop of a "t" or a "p" inside a word is silent for less than this.
+const LOUD_GAP_FRAMES: usize = 5;
 /// Somebody whose voice was heard this recently needs only half of that to be heard again.
 const STILL_THERE_FRAMES: usize = 300;
 /// The same for whispering. A creaking chair rises and falls twice in three seconds too.
@@ -115,6 +126,7 @@ struct Talk {
     in_a_row: usize,
     steady: usize,
     whisper: Whisper,
+    loud: Loud,
     /// Where the newest voice was heard, in frames.
     voice: Option<Range<usize>>,
     /// The newest frame that was clear. One alone can be a click.
@@ -123,6 +135,38 @@ struct Talk {
     end: Option<usize>,
     /// Frames since then that stand well out from the room.
     distinct: usize,
+}
+
+/// The newest sound far above the room.
+#[derive(Debug, Clone, Default)]
+struct Loud {
+    at: Range<usize>,
+    frames: usize,
+    voiced: usize,
+    /// The longest such sound so far, and how many loud frames it had.
+    longest: Option<(Range<usize>, usize)>,
+}
+
+impl Loud {
+    /// Takes in a loud frame. Whether the sound it belongs to is a short word.
+    fn hear(&mut self, frame: usize, voiced: bool) -> bool {
+        if self.frames == 0 || frame > self.at.end + LOUD_GAP_FRAMES {
+            *self = Self {
+                at: frame..frame,
+                longest: self.longest.take(),
+                ..Self::default()
+            };
+        }
+        self.at.end = frame + 1;
+        self.frames += 1;
+        self.voiced += usize::from(voiced);
+        let longest = self.longest.as_ref().map_or(0, |(_, frames)| *frames);
+        if self.frames >= LOUD_FRAMES.max(longest) {
+            self.longest = Some((self.at.clone(), self.frames));
+        }
+        (LOUD_FRAMES..=SHORT_WORD_FRAMES).contains(&self.frames)
+            && self.voiced >= LOUD_VOICED_FRAMES
+    }
 }
 
 impl Talk {
@@ -170,6 +214,11 @@ impl Talk {
             if is_voice {
                 self.voice = Some(frame + 1 - self.in_a_row..frame + 1);
             }
+        }
+        if heard.rms >= (least * LOUD_OVER).max(LEAST_LOUD)
+            && self.loud.hear(frame, heard.voiced.is_some())
+        {
+            self.voice = Some(self.loud.at.clone());
         }
         let beside = self
             .voice
@@ -342,6 +391,13 @@ impl VoiceTracker {
         Some(frames * VOICE_FRAME_SAMPLES)
     }
 
+    /// The longest sound far above the room, in samples, whether a voice was heard in it or not.
+    /// "Thanks" can be all breath, and so can a chair.
+    pub fn loud_sound(&self) -> Option<Range<usize>> {
+        let (at, _) = self.talk.as_ref()?.loud.longest.as_ref()?;
+        Some(at.start * VOICE_FRAME_SAMPLES..at.end * VOICE_FRAME_SAMPLES)
+    }
+
     /// The speech these samples revealed, from the first of it to the last. It can lie up to
     /// a second back.
     pub fn push(&mut self, samples: &[f32]) -> Option<Range<usize>> {
@@ -486,6 +542,25 @@ pub fn sound_range(samples: &[f32]) -> Option<Range<usize>> {
         ..VoiceTracker::new()
     };
     voice.push(samples)
+}
+
+/// Whether `text` is what a recognizer writes for a noise. It hears a word in nearly every sound
+/// that is raised to the loudness of a voice, and it is one of these.
+pub fn is_guess_for_a_noise(text: &str) -> bool {
+    let words = || {
+        text.split_whitespace()
+            .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+            .filter(|word| !word.is_empty())
+    };
+    let guess = |word: &str| {
+        [
+            "ah", "bye", "hm", "hmm", "mhm", "mm", "mm-hmm", "oh", "ok", "okay", "so", "thank",
+            "the", "uh", "um", "yeah", "you",
+        ]
+        .iter()
+        .any(|guess| word.eq_ignore_ascii_case(guess))
+    };
+    words().all(guess)
 }
 
 /// Whether a voice sounds anywhere in the recording: 60 ms in which the sound repeats itself as
@@ -927,6 +1002,64 @@ mod tests {
             near(found.start, 800) && near(found.end, 2_940),
             "{found:?}"
         );
+    }
+
+    /// One syllable with a vowel of `voiced_ms` between two breathy consonants: "six".
+    fn short_word(voiced_ms: usize, hz: f32, rms: f32) -> Vec<f32> {
+        let vowel = (0..voiced_ms * MS).map(|i| {
+            let tone =
+                |times: f32| (std::f32::consts::TAU * hz * times * i as f32 / 16_000.0).sin();
+            rms * 2f32.sqrt() * (0.6 * tone(1.0) + 0.6 * tone(2.0) + 0.5 * tone(5.0))
+        });
+        let hiss = |ms| room(ms, rms * 0.5);
+        [hiss(90), vowel.collect(), silence(30), hiss(80)].concat()
+    }
+
+    #[test]
+    fn a_word_with_a_short_vowel_is_speech_also_after_a_long_pause() {
+        for hz in [85.0, 120.0, 210.0] {
+            for level in [-20.0, -32.0] {
+                let word = short_word(85, hz, db(level));
+                let one = [silence(500), word.clone(), silence(400)].concat();
+                let ms = one.len() / MS;
+                let found = speech_range(&over(&room(ms, db(-68.0)), &one));
+                let found = found.unwrap_or_else(|| panic!("{hz} Hz at {level} dBFS"));
+                assert!(near(found.start, 500), "{hz} Hz at {level} dBFS: {found:?}");
+                let after = [talk(880, db(-26.0)), silence(4_000), word, silence(400)].concat();
+                let ms = after.len() / MS;
+                let mut voice = VoiceTracker::new();
+                voice.push(&over(&room(ms, db(-68.0)), &after));
+                assert!(voice.end().unwrap() > 4_900 * MS, "{hz} Hz at {level} dBFS");
+            }
+        }
+    }
+
+    #[test]
+    fn a_word_that_is_all_breath_is_a_loud_sound_and_a_click_is_none() {
+        let said = [silence(500), room(180, db(-30.0)), silence(400)].concat();
+        let mut voice = VoiceTracker::new();
+        voice.push(&over(&room(1_080, db(-68.0)), &said));
+        assert_eq!(voice.end(), None);
+        let sound = voice.loud_sound().expect("a loud sound");
+        assert!(near(sound.start, 500) && near(sound.end, 680), "{sound:?}");
+        for said in [
+            vec![],
+            [silence(500), room(30, db(-20.0)), silence(400)].concat(),
+        ] {
+            let mut voice = VoiceTracker::new();
+            voice.push(&over(&room(said.len() / MS, db(-68.0)), &said));
+            assert_eq!(voice.loud_sound(), None);
+        }
+    }
+
+    #[test]
+    fn a_guess_for_a_noise_is_told_from_a_word() {
+        for guess in ["Yeah.", "Thank you.", "", "Okay", "Mm-hmm.", "Yeah, yeah."] {
+            assert!(is_guess_for_a_noise(guess), "{guess}");
+        }
+        for word in ["Thanks.", "Stop.", "Six.", "No.", "Thank him.", "Ja."] {
+            assert!(!is_guess_for_a_noise(word), "{word}");
+        }
     }
 
     #[test]

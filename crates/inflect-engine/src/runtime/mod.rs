@@ -62,6 +62,8 @@ struct CaptureOutput {
     stream: Option<Box<dyn SttStream>>,
     /// Where somebody spoke in `samples`. `None` when nobody did.
     speech: Option<Range<usize>>,
+    /// A loud sound in `samples` when nobody spoke, which may be a word that is all breath.
+    sound: Option<Range<usize>>,
     /// The recognizer stream broke before the end. `samples` has everything all the same.
     stream_lost: bool,
 }
@@ -506,6 +508,7 @@ impl EngineActor {
         }
         self.hotkey.set_tap_hooks(HotkeyTapHooks::default());
         self.learning.stop();
+        self.front_app.stop_reading_windows();
         self.cancel_active_session_internal();
         self.pending_transcribe = None;
         self.cancel_rewriting();

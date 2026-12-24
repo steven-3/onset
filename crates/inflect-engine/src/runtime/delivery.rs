@@ -121,12 +121,13 @@ impl EngineActor {
 
                 // Only the paste fits itself into the text around the cursor. History and a copy
                 // keep the words as they are.
-                let pasted = around
-                    .as_ref()
-                    .and_then(|around| around.get())
-                    .map_or(Cow::Borrowed(text.as_str()), |around| {
-                        around.go_on(&text, before_cursor)
-                    });
+                let pasted = around.as_ref().and_then(|around| around.get()).map_or(
+                    Cow::Borrowed(text.as_str()),
+                    |around| {
+                        let to = app.as_ref().map_or("", |app| app.app_name.as_str());
+                        around.go_on(&text, before_cursor, to)
+                    },
+                );
                 let pasted = if needs_space_before(before_cursor, &pasted) {
                     Cow::Owned(format!(" {pasted}"))
                 } else {

@@ -343,6 +343,10 @@ impl Line<'_> {
         if self.joined(i + 1) && self.sign(i + 2).is_some() {
             return after_a_program.then(|| ("--".to_owned(), i + 2));
         }
+        // "Git checkout dash dash source slash app dot ts" ends the options before a file.
+        if after_a_program && self.names_files_after_git(i) {
+            return Some(("--".to_owned(), i + 2));
+        }
         let first = self.words.get(i + 2)?;
         let known = first.is_any(&[
             "all", "no", "in", "with", "from", "after", "before", "since",
@@ -409,6 +413,27 @@ impl Line<'_> {
             end = after;
         }
         Some((text, end))
+    }
+
+    /// The two dashes at word `i` stand between a git command and a path: no option of git is
+    /// followed by a slash or a dot right after its name.
+    fn names_files_after_git(&self, i: usize) -> bool {
+        const TAKE_FILES: &[&str] = &[
+            "add", "blame", "checkout", "diff", "log", "reset", "restore", "rm", "show",
+        ];
+        let start = (0..i)
+            .rev()
+            .take_while(|&k| !self.words[k].ends_sentence())
+            .find(|&k| self.is(k, "git"));
+        let takes_files = start.is_some_and(|git| (git + 1..i).any(|k| self.is_any(k, TAKE_FILES)));
+        takes_files
+            && self.joined(i + 1)
+            && self.joined(i + 2)
+            && matches!(self.sign(i + 3), Some('/' | '.'))
+            && self
+                .chains(i + 2, "./-_")
+                .first()
+                .is_some_and(|path| path.end > i + 4)
     }
 
     /// Options of one letter said one by one, or as a word no language has: "r f", "fd".

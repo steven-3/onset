@@ -3,7 +3,11 @@
 use super::pick::Kind;
 use super::sound::{DISTANCES, Distances, ONES, Phone};
 use super::{Likely, Part, Way, parts, phones, sound, word_phones};
-use crate::learn::{is_function_word, is_known_name, is_ordinary, plain_letters};
+use crate::fillers::is_auxiliary;
+use crate::known_names::{is_about_software, may_be_a_name};
+use crate::learn::{
+    is_function_word, is_ordinary, is_somebodys_name, names_sound_alike, plain_letters,
+};
 
 /// The most words a run may have. "Hope it's top and six" has five.
 const MAX_RUN: usize = 9;
@@ -22,6 +26,23 @@ struct Token<'a> {
     /// The recognizer may have made it up: no ordinary English word, no number, no name everybody
     /// knows and no abbreviation.
     unusual: bool,
+    /// People are called this, or everybody knows the name: it was heard right.
+    known: bool,
+}
+
+impl Token<'_> {
+    /// It stands for somebody or something with a name of its own.
+    fn is_a_name(&self) -> bool {
+        self.known || (self.has_capital() && (self.unusual || !self.starts_sentence))
+    }
+
+    fn is_last_of(&self, run: &[Self]) -> bool {
+        run.last().is_some_and(|last| last.start == self.start)
+    }
+
+    fn has_capital(&self) -> bool {
+        self.word.starts_with(char::is_uppercase)
+    }
 }
 
 /// `words[at]` in place of the tokens from `from` to `to`.
@@ -44,14 +65,24 @@ pub(super) fn put_right(
     }
     let mut swaps: Vec<Swap> = Vec::new();
     let mut taken: Vec<(usize, usize)> = (0..tokens.len())
-        .filter(|&at| tokens[at].unusual && taught(tokens[at].word))
+        .filter(|&at| (tokens[at].unusual || tokens[at].known) && taught(tokens[at].word))
         .map(|at| (at, at + 1))
         .collect();
+    let code = words.iter().filter(|w| w.kind() == Kind::Code).count();
+    let software = code > 2
+        || tokens
+            .iter()
+            .any(|t| is_about_software(t.word) || MORE_SOFTWARE.contains(&&*t.word.to_lowercase()));
     for (at, likely) in words.iter().enumerate() {
         let mut best: Vec<Swap> = Vec::new();
         for way in &likely.ways {
             for (from, to, away) in runs_like(way, &tokens, &DISTANCES) {
                 let run = &tokens[from..to];
+                // "Kurt is here" spells "Kurtis", and is about Kurt.
+                let two = run.len() > 1 && run.iter().any(|t| t.known && !t.is_last_of(run));
+                if two && way.words.len() == 1 && !run.iter().all(Token::is_a_name) {
+                    continue;
+                }
                 if reads(run, likely.text()) {
                     if !is_written(text, run, likely.text()) && restyles(likely, way, run) {
                         best.push(Swap {
@@ -64,7 +95,10 @@ pub(super) fn put_right(
                         // Right as it is. Nothing else may go there.
                         taken.push((from, to));
                     }
-                } else if sounds_meant(likely, way, run, away) {
+                } else if sounds_meant(likely, way, run, away)
+                    && !(likely.kind() == Kind::Known
+                        && (names_somebody(&tokens, from) || run[0].has_capital() && !software))
+                {
                     best.push(Swap { at, from, to, away });
                 }
             }
@@ -224,6 +258,18 @@ fn sounds_meant(likely: &Likely, way: &Way, run: &[Token], away: f32) -> bool {
         unusual |= !way.words.contains(&heard);
     }
     let several = run.len() > 1;
+    // "The average is five point six": the verb belongs to the sentence.
+    let verb = |t: &Token| is_auxiliary(&t.word.to_lowercase());
+    if several
+        && run
+            .iter()
+            .any(|t| verb(t) && !way.words.contains(&t.word.to_lowercase()))
+    {
+        return false;
+    }
+    if is_somebody_else(likely, way, run) || !every_part_is_heard(likely, way, run) {
+        return false;
+    }
     // The word itself is in the run, with something beside it that belongs to the sentence.
     if several
         && run
@@ -239,7 +285,10 @@ fn sounds_meant(likely: &Likely, way: &Way, run: &[Token], away: f32) -> bool {
     if likely.kind() == Kind::Known {
         // Nothing says that it is about this name now, so only a word that does not exist and
         // sounds nearly like it is one.
-        return unusual && weight >= 2.5 && away <= 0.15;
+        return unusual
+            && weight >= 2.5
+            && away <= 0.15
+            && !run.iter().any(|t| may_be_a_name(t.word));
     }
     // Measured on 2,620 sentences read from books, each with twelve windows that had nothing to do
     // with it: with these limits about one sentence in a thousand has something put in.
@@ -274,6 +323,143 @@ fn sounds_meant(likely: &Likely, way: &Way, run: &[Token], away: f32) -> bool {
     };
     away <= limit
 }
+
+/// More words of a dictation about software: a capital inside it is a product's more often than a
+/// person's.
+const MORE_SOFTWARE: &[&str] = &[
+    "api",
+    "cluster",
+    "container",
+    "deployment",
+    "domain",
+    "env",
+    "folder",
+    "hosted",
+    "hosting",
+    "logs",
+    "pipeline",
+    "pod",
+    "pods",
+    "production",
+    "staging",
+];
+
+/// "Hi Quinn", "Dear Mr. Kwan": the word at `at` is somebody.
+fn names_somebody(tokens: &[Token], at: usize) -> bool {
+    at > 0
+        && matches!(
+            &*tokens[at - 1].word.to_lowercase(),
+            "hi" | "hello"
+                | "hey"
+                | "dear"
+                | "mr"
+                | "mrs"
+                | "ms"
+                | "miss"
+                | "dr"
+                | "aunt"
+                | "uncle"
+                | "thanks"
+                | "best"
+                | "regards"
+        )
+}
+
+/// How far the sound of `heard` is from `goal`, as a part of what `goal` weighs.
+fn apart(heard: &[Phone], goal: &[Phone]) -> f32 {
+    let weight: f32 = goal.iter().map(|p| p.weight()).sum();
+    let mut row = vec![0.0; goal.len() + 1];
+    for (n, phone) in goal.iter().enumerate() {
+        row[n + 1] = row[n] + phone.weight();
+    }
+    for phone in heard {
+        hear(*phone, goal, &mut row, goal.len(), f32::MAX, &DISTANCES);
+    }
+    row[goal.len()] / weight.max(0.1)
+}
+
+/// The window names Jonas, and somebody spoke of Jonah. A name that people have was heard right
+/// unless it is said just as the one in the window ("Caitlin", "Kaitlyn"). Another word with a
+/// capital must sound nearly like it.
+fn is_somebody_else(likely: &Likely, way: &Way, run: &[Token]) -> bool {
+    if likely.kind() != Kind::Name || !way.digits.is_empty() {
+        return false;
+    }
+    let differs = |token: &Token, word: &str| {
+        let nearly = || !token.known && apart(&token.phones, &word_phones(word)) <= 0.15;
+        is_another_form(token.word, word) || !(names_sound_alike(token.word, word) || nearly())
+    };
+    if run.len() == way.words.len() {
+        return run
+            .iter()
+            .zip(&way.words)
+            .any(|(token, word)| token.is_a_name() && differs(token, word));
+    }
+    // "Jonah is late" with "Jonas" in the window. "Raghu Nathan" are the halves of one name.
+    way.words.len() == 1 && run.iter().any(|t| t.known) && !run.iter().all(Token::is_a_name)
+}
+
+/// "Ivanov" and "Ivanova", "Henrik" and "Henrike" are two people.
+fn is_another_form(one: &str, other: &str) -> bool {
+    let (one, other) = (plain(one), plain(other));
+    let open = |name: &str| name.ends_with(['a', 'i', 'o', 'u']);
+    // "Christian" and "Christin", "Cristiana" and "Cristina".
+    if open(&one) != open(&other) || one.contains("ia") != other.contains("ia") {
+        return true;
+    }
+    let (short, long) = if one.len() < other.len() {
+        (one, other)
+    } else {
+        (other, one)
+    };
+    short.len() > 5
+        && long
+            .strip_prefix(&*short)
+            .is_some_and(|rest| matches!(rest, "e" | "le" | "ne"))
+}
+
+/// A right number does not make up for a name nobody said ("it took five point six seconds"), and
+/// two words of an identifier not for the third ("use the store" is no `useAuthStore`).
+fn every_part_is_heard(likely: &Likely, way: &Way, run: &[Token]) -> bool {
+    let is_number = |word: &str| word == "point" || sound::is_number_word(word);
+    if likely.kind() == Kind::Code && run.len() > 1 {
+        let mut words = way.words.iter().filter(|w| w.len() > 2 && !is_number(w));
+        return words.all(|word| {
+            let goal = word_phones(word);
+            (0..run.len()).any(|at| {
+                let article = matches!(&*run[at].word.to_lowercase(), "the" | "a" | "an" | "of");
+                let two = run.get(at + 1).map(|next| {
+                    let both = run[at].phones.iter().chain(&next.phones);
+                    both.copied().collect::<Vec<_>>()
+                });
+                !article && apart(&run[at].phones, &goal) <= PART
+                    || two.is_some_and(|both| apart(&both, &goal) <= PART)
+                    || run[at].word.eq_ignore_ascii_case(word)
+            })
+        });
+    }
+    let name = way.words.iter().take_while(|w| !is_number(w)).count();
+    if way.digits.is_empty() || name == 0 {
+        return true;
+    }
+    let goal = phones(way.words[..name].iter().map(String::as_str));
+    let mut heard = Vec::new();
+    for token in run {
+        let letters = token.word.contains(|c: char| c.is_alphabetic());
+        if !token.digits.is_empty() && (!letters || is_number(&token.word.to_lowercase())) {
+            break;
+        }
+        heard.extend_from_slice(&token.phones);
+        // "VX9" holds both.
+        if apart(&heard, &goal) <= PART || !token.digits.is_empty() {
+            return true;
+        }
+    }
+    false
+}
+
+/// How far a part of a term may be from what was heard for it.
+const PART: f32 = 0.55;
 
 /// Whether the words in `run`, which are those of `likely`, are to be written as on the screen.
 fn restyles(likely: &Likely, way: &Way, run: &[Token]) -> bool {
@@ -351,6 +537,7 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
         };
         let abbreviation = base.chars().all(char::is_uppercase);
         let contraction = word.contains(['\'', '’']) && owner.is_none();
+        let known = is_somebodys_name(&lower);
         out.push(Token {
             word: base,
             start: word_start,
@@ -362,9 +549,10 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
                 && !abbreviation
                 && lower.len() >= 3
                 && !is_ordinary(&lower)
-                && !is_known_name(&lower)
+                && !known
                 && !is_function_word(&lower)
                 && !base.contains(['\'', '’']),
+            known,
             digits,
             ends_sentence,
             starts_sentence,
@@ -503,6 +691,106 @@ mod tests {
         ] {
             assert_eq!(near.put_right(heard, |_| false), None, "{heard}");
         }
+    }
+
+    fn stays(near: &Nearby, said: &[&str]) {
+        for heard in said {
+            assert_eq!(near.put_right(heard, |_| false), None, "{heard}");
+        }
+    }
+
+    #[test]
+    fn a_number_does_not_bring_a_name_nobody_said() {
+        let near = with("Opus 5.6   Haiku 4.9   Qwen3.5 is running   From: Marcus Webb");
+        stays(
+            &near,
+            &[
+                "The average is five point six.",
+                "It took five point six seconds.",
+                "The rate went up to 5.6 percent.",
+                "The top is five point six inches.",
+                "We closed at five point six.",
+                "It costs four point nine.",
+                "It costs 4.9 euros.",
+                "It is three point five meters long.",
+                "We ran three point five miles.",
+                "The markers were dry.",
+            ],
+        );
+        for (heard, right) in [
+            ("Hope it's top and six agents.", "Opus 5.6 agents."),
+            ("Use open us 5.6 for that.", "Use Opus 5.6 for that."),
+            ("Try hi coo four point nine.", "Try Haiku 4.9."),
+            ("Load quen 3.5 now.", "Load Qwen3.5 now."),
+            ("Ask marcus web about it.", "Ask Marcus Webb about it."),
+        ] {
+            let got = near.put_right(heard, |_| false);
+            assert_eq!(got.as_deref(), Some(right), "{heard}");
+        }
+    }
+
+    #[test]
+    fn somebody_with_a_similar_name_is_somebody_else() {
+        for (screen, said) in [
+            (
+                "From: Jonas Keller",
+                &[
+                    "Jonah is late again.",
+                    "I think Jonah is right.",
+                    "Jonah Keller called.",
+                ][..],
+            ),
+            ("From: Lukas Brandt", &["Luca is on his way."]),
+            ("To: Niklas", &["Nicola is here."]),
+            ("To: Kerstin", &["I asked Karsten to send it."]),
+            (
+                "To: Stefan",
+                &["Steffen signed it.", "Ask Steffi to sign it."],
+            ),
+            ("To: Ivanov", &["Please ask Mrs. Ivanova."]),
+            ("To: Bjarne", &["Ask Bjorn for it."]),
+            ("To: Henrik", &["Ask Henrike for it."]),
+            ("To: Mikkel", &["Ask Mikaela for it."]),
+            ("To: Christin", &["Ask Christian for it."]),
+            ("To: Kurtis", &["I think Kurt is here."]),
+        ] {
+            stays(&with(screen), said);
+        }
+    }
+
+    #[test]
+    fn nobody_is_written_as_a_tool() {
+        let near = Nearby::without_a_window();
+        stays(
+            near,
+            &[
+                "Hi Quinn, can we meet on Friday?",
+                "Hi Collin, the keys are at the front desk.",
+                "Dear Mr. Kwan, thank you for your letter.",
+                "I talked about Vercelli with my sister yesterday.",
+                "Tell Quinn I said hello.",
+                "Ask Quinn to look at the server.",
+                "Hi Vercelo, the server is down.",
+                "I met Vercelo at the market.",
+            ],
+        );
+        for name in include_str!("../../data/peoples_names.txt").lines() {
+            let (first, rest) = name.split_at(1);
+            let said = format!("I asked {}{rest} about the server.", first.to_uppercase());
+            assert_eq!(near.put_right(&said, |_| false), None);
+        }
+    }
+
+    #[test]
+    fn an_identifier_is_said_whole() {
+        let near = with("const useAuthStore = create(); fetchUserList();");
+        stays(
+            &near,
+            &[
+                "Use the store near the office.",
+                "Fetch the list from the table.",
+            ],
+        );
     }
 
     #[test]

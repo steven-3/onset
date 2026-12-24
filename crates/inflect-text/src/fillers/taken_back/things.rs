@@ -442,13 +442,34 @@ impl Said<'_, '_> {
             })
             .filter(|thing| thing.fits(wanted))
             .collect();
-        // "Five people at eight, no, six people": the one that counts the same.
+        // "Five people at eight, no, six people": the one that counts the same. Not across a pause,
+        // and not where a number stands right before: "5 seconds in dev, 10, no, 15 seconds".
         let noun = self.next(wanted.end - 1);
-        let counts_it = |thing: &Thing| !noun.is_empty() && self.next(thing.end - 1) == noun;
+        let first = fitting.first()?;
+        let right_before = first.end == end
+            && (wanted.has_preposition || !self.with_its_opening(start, *first).has_preposition);
+        let counts_it = |thing: &Thing| {
+            !noun.is_empty()
+                // "Two of the small ones": what is counted comes after the "of".
+                && (!is_preposition(noun) || noun == "of")
+                && self.next(thing.end - 1) == noun
+                && (thing.end..end - 1).all(|k| !self.stops(k))
+        };
+        // "Three of the lamps and five of the chairs, no, four of the lamps": the lamps.
+        let in_common = |thing: &Thing| {
+            (0..end - thing.end)
+                .take_while(|n| {
+                    let word = self.word(wanted.end + n);
+                    !word.is_empty() && self.word(thing.end + n) == word
+                })
+                .count()
+        };
         let nearest = fitting
             .iter()
-            .find(|thing| counts_it(thing))
-            .or(fitting.first())?;
+            .rev()
+            .filter(|thing| !right_before && counts_it(thing))
+            .max_by_key(|thing| in_common(thing))
+            .unwrap_or(first);
         Some(self.with_its_opening(start, *nearest))
     }
 

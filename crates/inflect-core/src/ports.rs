@@ -372,6 +372,9 @@ pub trait FrontApp: Send + Sync {
         None
     }
 
+    /// Onset quits. Whatever was asked of other apps to read their windows is taken back.
+    fn stop_reading_windows(&self) {}
+
     /// The text field that has just taken a paste in `app`, to see whether the user corrects a
     /// name in it. `None` when another app is in front by now, when the field takes secret text,
     /// and where the platform cannot read fields. Called after the paste, on a thread of its own

@@ -2,7 +2,8 @@
 # Rows of half "dev" were read while the rules were written. Rows of half "hold" were only counted until the end, and the few that failed then were fixed. Rows of half "third" came after that, and named what the rules still got wrong.
 # Columns: id, half, fix or keep, kind, input, the text Clean writes ('=' means the input). A row to keep looks like a correction and is none.
 # Rows of half "join" came when the steps for lists, mails and spoken code were put beside this one.
-# Written before the rules. Do not edit to fit an output. Changed once since: a time the new version does not say anew stays (u023).
+# Rows of half "review" are what a reader of the finished rules found: a correction that broke the sentence, or took a word with it that was still meant.
+# Written before the rules. Do not edit to fit an output. Changed twice since: a time the new version does not say anew stays (u023), and so does what was said of the old thing (j016).
 id	half	group	kind	input	want
 t001	dev	fix	time	The dentist is at three, no, four thirty.	The dentist is at four thirty.
 t002	hold	fix	time	The bus leaves at 6.15, sorry, 6.45.	The bus leaves at 6.45.
@@ -655,10 +656,81 @@ j012	join	fix	file	Look at login.tsx, no, logout.tsx for the button.	Look at log
 j013	join	fix	file	Run it with dash dash verbose, no, dash dash debug.	Run it with dash dash debug.
 j014	join	keep	file	Add dash dash no dash cache to the build.	=
 j015	join	keep	file	Apply it with dash dash wait and look again.	=
-j016	join	keep	file	I marked it with a red dot on the map, no, a blue dot.	=
+j016	join	fix	file	I marked it with a red dot on the map, no, a blue dot.	I marked it with a blue dot on the map.
 j017	join	keep	file	If the option is supplied wait waits for one of them.	=
 j018	join	keep	clause	The cat ran off, no, it came back.	=
 j019	join	keep	clause	It is not that the lamp is broken, no, it is only switched off.	=
 j020	join	keep	number	I counted five and six, no more.	=
 j021	join	fix	restart	Dana will, Dana will bring the ladder.	Dana will bring the ladder.
 j022	join	keep	restart	If Dana can, Dana can bring the ladder.	=
+v001	review	fix	limit	Use the cache on the server, no, only on the client.	Use the cache only on the client.
+v002	review	fix	limit	I'm in the office on Monday, no, only on Tuesday.	I'm in the office only on Tuesday.
+v003	review	fix	limit	Could you come on Tuesday, or no, better on Wednesday?	Could you come on Wednesday?
+v004	review	fix	limit	Could you call me on Monday, or no, rather on Tuesday?	Could you call me on Tuesday?
+v005	review	fix	limit	Send it to Anna, or no, rather to Peter.	Send it to Peter.
+v006	review	fix	limit	Come at three, no, better at four.	Come at four.
+v007	review	keep	limit	Never on Monday, no, only on Friday.	=
+v008	review	keep	adverb	Go to the shop, no, back to the house.	=
+v009	review	keep	adverb	Send it to the office, no, straight to the warehouse.	=
+v010	review	keep	adverb	I'm at the office, no, already on the train.	=
+v011	review	keep	adverb	Put the box in the garage, no, upstairs.	=
+v012	review	keep	adverb	Meet me in the hall, no, later in the garden.	=
+v013	review	keep	adverb	Leave it at the desk, no, right by the door.	=
+v014	review	keep	verb	Go to the shop, no, look in the cellar.	=
+v015	review	keep	verb	Take the bus, no, stay at home.	=
+v016	review	keep	verb	Please reply to me, not to Tom, no wait, reply to both of us.	=
+v017	review	keep	verb	Bring a blanket, no, wait by the car.	=
+v018	review	keep	order	The first test is broken. Delete that. The second one is fine.	=
+v019	review	keep	order	There's an old helper in utils. Delete that. There's a new one in lib.	=
+v020	review	keep	order	I see a console log in the handler. Delete that. I also want better error messages.	=
+v021	review	keep	order	You may get an automatic reminder. Ignore that. You have already paid.	=
+v022	review	keep	order	There is a typo in the title. Delete that. There is a space before the dot.	=
+v023	review	keep	order	I see a warning in the log. Ignore that. I see another one in the console.	=
+v024	review	fix	order	Order six chairs. Delete that. Order eight chairs.	Order eight chairs.
+v025	review	fix	order	We meet at the station. Ignore that. We meet at the hotel.	We meet at the hotel.
+v026	review	fix	number	We sold 12 on Friday, 15, no, 16 on Saturday.	We sold 12 on Friday, 16 on Saturday.
+v027	review	fix	number	We paid 300 euros in March, 400, no, 500 euros in April.	We paid 300 euros in March, 500 euros in April.
+v028	review	fix	number	Set width to 100 on mobile, 200, no, 300 on desktop.	Set width to 100 on mobile, 300 on desktop.
+v029	review	fix	number	The timeout is 5 seconds in dev, 10, no, 15 seconds in prod.	The timeout is 5 seconds in dev, 15 seconds in prod.
+v030	review	fix	number	Bring three chairs from home and four, no, five chairs from the office.	Bring three chairs from home and five chairs from the office.
+v031	review	fix	number	It costs about a hundred, no, two hundred euros.	It costs about two hundred euros.
+v032	review	fix	number	A quarter past six, no, half past six.	Half past six.
+v033	review	fix	number	It took a thousand, no, two thousand tries.	It took two thousand tries.
+v034	review	fix	number	Two of them are broken, no, three of them, I counted twice.	Three of them are broken, I counted twice.
+v035	review	fix	number	Three of the lamps work, no, four of the lamps.	Four of the lamps work.
+v036	review	keep	wait	We should probably wait, no rush.	=
+v037	review	keep	wait	This can definitely wait, no pressure at all.	=
+v038	review	keep	wait	It can probably wait, actually no hurry at all.	=
+v039	review	keep	wait	We should definitely wait no hurry.	=
+v040	review	keep	wait	Let's just wait, no need to push it.	=
+v041	review	keep	wait	Take the week, no stress.	=
+v042	review	keep	flat	My nephew sorry gotta run	=
+v043	review	keep	flat	That restaurant is phenomenal i mean honestly	That restaurant is phenomenal I mean honestly
+v044	review	keep	flat	He forgot the umbrella oh wait nevermind	=
+v045	review	keep	flat	Fix the dropdown i mean properly	Fix the dropdown I mean properly
+v046	review	keep	flat	The scrollbar disappears i mean sometimes	The scrollbar disappears I mean sometimes
+v047	review	keep	flat	I'm in berlin sorry typo	=
+v048	review	fix	flat	we fly to tallinn sorry vilnius on friday	We fly to vilnius on friday
+v049	review	fix	shape	Move the search above the list, no, the filter above the list.	Move the filter above the list.
+v050	review	fix	shape	Copy the name from the form, no, the email from the profile.	Copy the email from the profile.
+v051	review	keep	shape	Show the total under the table, no, the average.	=
+v052	review	fix	shape	Move the red box to the shelf, no, the blue box.	Move the blue box to the shelf.
+v053	review	fix	shape	Half a cup, no, a full cup of rice.	A full cup of rice.
+v054	review	fix	shape	Give me half the cake, no, the whole cake.	Give me the whole cake.
+v055	review	fix	lead	First update the tests, no, first the docs, then the tests.	First update the docs, then the tests.
+v056	review	fix	lead	Next refactor the parser, no, next the lexer.	Next refactor the lexer.
+v057	review	fix	lead	Tomorrow clean the kitchen, no, tomorrow the bathroom.	Tomorrow clean the bathroom.
+v058	review	fix	lead	First fix the header, then the footer, no, first the footer, then the header.	First fix the footer, then the header.
+v059	review	fix	lead	Maybe call the office, no, maybe the shop.	Maybe call the shop.
+v060	review	fix	lead	First paint the fence, no, first clean the fence.	First clean the fence.
+v061	review	fix	subject	My left ear hurts, no, my right ear.	My right ear hurts.
+v062	review	fix	subject	The login page crashes, no, the signup page, when I press enter.	The signup page crashes, when I press enter.
+v063	review	fix	subject	The first test fails, no the second test, with a timeout.	The second test fails, with a timeout.
+v064	review	fix	subject	My brother arrives, no my sister, on Friday.	My sister arrives, on Friday.
+v065	review	fix	subject	The server crashed, no, the database.	The database crashed.
+v066	review	fix	subject	I think my left knee hurts, no, my right knee.	I think my right knee hurts.
+v067	review	keep	subject	The baby slept, no, the dog.	=
+v068	review	fix	amount	We need two of the big ones and four small ones, no, three of the big ones.	We need three of the big ones and four small ones.
+v069	review	fix	time	The shop opens at nine in the morning and closes at six, no, seven in the evening.	The shop opens at nine in the morning and closes at seven in the evening.
+v070	review	fix	time	The bakery opens at five in the morning and the bank at eight, no, nine in the morning.	The bakery opens at five in the morning and the bank at nine in the morning.
+v071	review	fix	amount	Three of the lamps and five of the chairs, no, four of the lamps.	Four of the lamps and five of the chairs.

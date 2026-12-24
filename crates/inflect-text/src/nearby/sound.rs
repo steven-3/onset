@@ -388,6 +388,10 @@ fn by_the_letters(word: &str) -> Vec<Phone> {
     out
 }
 
+pub(crate) fn is_number_word(word: &str) -> bool {
+    ONES.contains(&word) || TENS.contains(&word)
+}
+
 /// A number of up to three digits as people say it: "five", "forty two".
 pub(crate) fn number_words(number: &str) -> Vec<&'static str> {
     let digits = || {

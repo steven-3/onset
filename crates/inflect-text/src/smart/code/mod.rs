@@ -393,7 +393,12 @@ impl<'a> Line<'a> {
                 {
                     break;
                 }
-                if self.whole && sign == '.' && !after_sign && self.is_next_dotfile(&text, k + 1) {
+                let opened = program(&text).is_some() && self.dotfile(k + 1).is_some();
+                if self.whole
+                    && sign == '.'
+                    && !after_sign
+                    && (opened || self.is_next_dotfile(&text, k + 1))
+                {
                     break;
                 }
                 text.push(sign);
@@ -438,7 +443,10 @@ impl<'a> Line<'a> {
             if self.is_any(k, tables::JOINING) && !inside && self.numeronym(k).is_none() {
                 break;
             }
-            let ending = text.ends_with('.').then(|| self.ending(k)).flatten();
+            // "Dot bash rc" is one name, and "dot bash" an ending.
+            let ending = (text.ends_with('.') && self.dotfile(k).is_none())
+                .then(|| self.ending(k))
+                .flatten();
             let last = || column.then(|| (self.words[k].core.to_owned(), k + 1));
             let Some((name, end)) = ending.or_else(|| self.name(k)).or_else(last) else {
                 break;
@@ -461,6 +469,11 @@ impl<'a> Line<'a> {
         let stem = before.strip_suffix('_').unwrap_or_default();
         stem.ends_with("ed") && self.is_any(i, &["at", "by", "to"])
             || ["group", "order", "sort"].contains(&stem) && self.is(i, "by")
+    }
+
+    /// "Bash rc", "git ignore": a file whose name starts with a dot, said in two words.
+    fn dotfile(&self, i: usize) -> Option<&'static str> {
+        self.pair(i).filter(|name| tables::DOTFILES.contains(name))
     }
 
     /// "Dot env" after a name that is whole starts the next one: "copy dot env dot example dot
