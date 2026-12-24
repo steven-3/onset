@@ -15,7 +15,7 @@ struct CompareKeyboards: View {
             Section {
                 LabeledContent("Strength", value: model.settings.tapStrength, format: .number.precision(.fractionLength(2)))
                     .monospacedDigit()
-                Slider(value: Bindable(model).settings.tapStrength, in: KeyFeel.strengths, step: 0.02) { Text("Strength") }
+                Slider(value: Bindable(model.settings).tapStrength, in: KeyFeel.strengths, step: 0.02) { Text("Strength") }
                 TextField("Type here", text: $text)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)

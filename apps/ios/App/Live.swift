@@ -27,8 +27,6 @@ final class Live {
             settings: settings, library: library,
             talk: .init(listener: listener, clean: { await cleaner.clean($0, mode: $1) }, copy: Phone.copy),
             speech: .apple())
-        // iOS may have ended the app on the page that compares two.
-        settings.feelOnTrial = nil
         model.soundForMeasuring = { listener.soundForMeasuring() }
         NewNoteIntent.start = model.newNote
     }
