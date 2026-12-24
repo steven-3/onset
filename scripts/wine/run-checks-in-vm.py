@@ -1066,6 +1066,7 @@ def step_5_helpers(
         notes.append(f"STT transcribe ({speech_model}, {d_tr:.2f}s): {transcript!r}{match_note}")
 
     # 5b: Exercise inflect-llm-worker.exe via polish --mode professional if an LLM model is installed.
+    # It takes 10 to 16 s in this VM, and more than 25 s when the Mac is busy with other work.
     if installed_llm:
         rc_llm, out_llm, err_llm, d_llm = run_cmd(
             [
@@ -1076,10 +1077,10 @@ def step_5_helpers(
                 "--mode",
                 "professional",
                 "--timeout-ms",
-                "25000",
+                "90000",
             ],
             env=env,
-            timeout=60.0,
+            timeout=120.0,
         )
         append_log(logs, f"5b polish --mode professional (rc={rc_llm}, {d_llm:.2f}s)", f"{out_llm}\n[stderr]\n{err_llm}")
         if rc_llm != 0 or "backend=llm" not in out_llm:
