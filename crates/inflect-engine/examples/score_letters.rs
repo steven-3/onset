@@ -12,7 +12,7 @@
 //! added:    words in the mail that are neither said nor wanted.
 //! left:     words said and written that the wanted mail does without.
 
-use inflect_core::{DataPaths, ModeId};
+use inflect_core::{AppContext, DataPaths, ModeId};
 use inflect_engine::Engine;
 use inflect_text::OwnName;
 use std::process::ExitCode;
@@ -68,8 +68,11 @@ fn run() -> Result<(), String> {
             .polish_text_for(
                 named.as_deref().unwrap_or(said),
                 Some(&mode),
-                to == "mail",
                 Some(wait_ms),
+                (to == "mail").then(|| AppContext {
+                    bundle_id: Some("com.apple.mail".to_owned()),
+                    ..AppContext::default()
+                }),
             )
             .map_err(|e| format!("{id}: {e}"))?;
         let wanted = wanted.replace("\\n", "\n");

@@ -3990,6 +3990,34 @@ fn dictate_over(rig: &Rig, text: &str, count: usize) {
     )));
 }
 
+/// The names come first, so a restart and a correction are read with the names in them.
+#[test]
+fn a_restart_and_a_correction_with_names_from_the_screen_leave_one_name() {
+    let window = "From: Siobhan Quillfeather\nTo: Tomasz Brzezny";
+    for (label, said, want) in [
+        (
+            "screen-restart",
+            "shivon will, shivon will bring the ladder.",
+            "Siobhan will bring the ladder.",
+        ),
+        (
+            "screen-correction",
+            "send the keys to dana, no wait, to shivon.",
+            "Send the keys to Siobhan.",
+        ),
+        (
+            "screen-taken-back",
+            "ask shivon for the keys, no, ask Dana for the keys.",
+            "Ask Dana for the keys.",
+        ),
+    ] {
+        let rig = Rig::new(label, said);
+        dictate_over(&rig, window, 1);
+        let pasted = rig.injector.pasted.lock().unwrap().clone();
+        assert_eq!(pasted, [want], "{said}");
+    }
+}
+
 const A_WINDOW: &str = "From: Siobhan Quillfeather\nAssistant   Opus 5.6   High effort";
 
 #[test]
@@ -6879,6 +6907,41 @@ fn a_dictation_that_moves_between_a_mail_and_a_note_gets_the_lines_of_where_it_e
     }
 }
 
+/// The style is Professional all along, and yet a terminal takes a command and Notes does not.
+#[test]
+fn a_command_is_written_for_the_app_in_front_at_release() {
+    let said = "Git checkout dash b feature slash login.";
+    let (terminal, notes) = (
+        ("com.apple.Terminal", "Terminal"),
+        ("com.apple.Notes", "Notes"),
+    );
+    for (label, from, to, want) in [
+        (
+            "into-terminal",
+            notes,
+            terminal,
+            "git checkout -b feature/login",
+        ),
+        ("out-of-terminal", terminal, notes, said),
+    ] {
+        let rig = rig_in_front_of(label, said, from.0, from.1);
+        let mut settings = rig.engine.settings();
+        settings.app_styles.enabled = false;
+        settings.mode = ModeId::professional();
+        rig.engine.update_settings(settings).unwrap();
+        rig.models
+            .remove(&ModelId::new("qwen2.5-1.5b-instruct-q4_k_m"))
+            .unwrap();
+        rig.audio.push_chunk(speech_samples(3_200));
+        rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+        assert!(wait_count(&rig, 1, is_level));
+        rig.front_app.set_app(to.0, to.1, None);
+        release(&rig);
+        let pasted = rig.injector.pasted.lock().unwrap().clone();
+        assert_eq!(pasted, [want], "{label}");
+    }
+}
+
 /// The model edits the body. The greeting and the sign-off are not its to change, and the lines
 /// are there whatever it writes.
 #[test]
@@ -7104,6 +7167,33 @@ fn auto_here_asks_a_browser_for_its_page() {
     let here = rig.engine.auto_here().unwrap();
     assert_eq!(here.mode, ModeId::professional());
     assert_eq!(here.app_name.as_deref(), Some("Google Chrome"));
+}
+
+#[test]
+fn a_terminal_gets_a_command_as_it_is_typed_and_no_model_sees_it() {
+    let said = "Git checkout dash b feature slash login.";
+    let rig = rig_in_front_of("command", said, "com.apple.Terminal", "Terminal");
+    *rig.llm.response.lock().unwrap() = Ok("Check out the login feature.".to_owned());
+    hold_and_release(&rig);
+    let pasted = || rig.injector.pasted.lock().unwrap().clone();
+    assert_eq!(pasted(), ["git checkout -b feature/login"]);
+    assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
+
+    // The app counts with its style off too, and Raw is what was heard.
+    let run = |mode: ModeId, app: Option<AppContext>| {
+        let run = rig.engine.polish_text_for(said, Some(&mode), None, app);
+        run.unwrap().final_text
+    };
+    let terminal = AppContext {
+        bundle_id: Some("com.apple.Terminal".to_owned()),
+        ..AppContext::default()
+    };
+    assert_eq!(
+        run(ModeId::clean(), Some(terminal.clone())),
+        "git checkout -b feature/login"
+    );
+    assert_eq!(run(ModeId::raw(), Some(terminal)), said);
+    assert_eq!(run(ModeId::clean(), None), said);
 }
 
 #[test]

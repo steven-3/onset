@@ -291,7 +291,35 @@ fn should_keep_single_repeat(
             && next_w.is_some_and(|nw| SO_OPENER_FOLLOWERS.binary_search(&nw).is_ok());
         return !clearly_opener_stutter;
     } else if KEEP_DOUBLES.binary_search(&w).is_ok() {
-        return true;
+        // "Very, um, very good" looked for a word. "No, um, no" is said twice.
+        let stresses = matches!(
+            w,
+            "bad"
+                | "big"
+                | "deep"
+                | "down"
+                | "far"
+                | "good"
+                | "great"
+                | "hard"
+                | "high"
+                | "huge"
+                | "long"
+                | "many"
+                | "more"
+                | "much"
+                | "nice"
+                | "old"
+                | "really"
+                | "slow"
+                | "small"
+                | "tiny"
+                | "too"
+                | "up"
+                | "very"
+        );
+        let goes_on = !tokens[last].ends_sentence() && next_active(tokens, last).is_some();
+        return !(stresses && goes_on && tokens[start].had_hesitation_after);
     }
     if is_proper_name_repeat(tokens, start, last, w) {
         return true;

@@ -16,6 +16,9 @@ impl Cues {
     pub const NAMES: Cues = Cues(1 << 6);
     pub const UNITS: Cues = Cues(1 << 7);
     pub const RUNS: Cues = Cues(1 << 8);
+    pub const CODE: Cues = Cues(1 << 9);
+    /// A number in digits.
+    pub const DIGITS: Cues = Cues(1 << 10);
 
     const fn with(self, other: Cues) -> Cues {
         Cues(self.0 | other.0)
@@ -46,16 +49,21 @@ const WORDS: &[(&str, Cues)] = &[
     ("ay", Cues::SPELLING),
     ("billion", Cues::NUMBERS),
     ("bullet", Cues::LISTS),
+    ("call", Cues::CODE),
+    ("called", Cues::CODE),
+    ("camel", Cues::CODE),
     ("cee", Cues::SPELLING),
     ("cent", MONEY),
     ("cents", MONEY),
     ("claud", Cues::NAMES),
     ("clawed", Cues::NAMES),
     ("cloud", Cues::NAMES),
+    ("dash", Cues::CODE),
     ("december", DATE),
     ("dee", Cues::SPELLING),
     ("dollar", Cues::NUMBERS),
     ("dollars", Cues::NUMBERS),
+    ("dot", Cues::CODE),
     ("ee", Cues::SPELLING),
     ("ef", Cues::SPELLING),
     ("eff", Cues::SPELLING),
@@ -93,17 +101,24 @@ const WORDS: &[(&str, Cues)] = &[
     ("fourthly", Cues::LISTS),
     ("gpt", Cues::NAMES),
     ("hog", Cues::NAMES),
+    ("hook", Cues::CODE),
+    ("hooks", Cues::CODE),
+    ("host", Cues::CODE),
     ("hub", Cues::NAMES),
     ("hundred", Cues::NUMBERS),
+    ("hyphen", Cues::CODE),
     ("january", DATE),
     ("july", DATE),
     ("june", DATE),
     ("k", Cues::UNITS),
+    ("kebab", Cues::CODE),
     ("lastly", Cues::LISTS),
     ("line", Cues::BREAKS),
+    ("localhost", Cues::CODE),
     ("march", DATE),
     ("may", DATE),
     ("million", Cues::NUMBERS),
+    ("named", Cues::CODE),
     ("nine", COUNT),
     ("nineteen", COUNT),
     ("nineteenth", Cues::NUMBERS),
@@ -112,6 +127,8 @@ const WORDS: &[(&str, Cues)] = &[
     ("ninth", ORDINAL),
     ("ninthly", Cues::LISTS),
     ("november", DATE),
+    ("npm", Cues::CODE),
+    ("npx", Cues::CODE),
     ("number", Cues::LISTS),
     ("o", Cues::UNITS),
     ("october", DATE),
@@ -121,9 +138,13 @@ const WORDS: &[(&str, Cues)] = &[
     ("paren", Cues::QUOTES),
     ("parentheses", Cues::QUOTES),
     ("parenthesis", Cues::QUOTES),
+    ("pascal", Cues::CODE),
     ("percent", Cues::NUMBERS),
     ("pm", Cues::NUMBERS),
+    ("pnpm", Cues::CODE),
     ("point", Cues::NUMBERS),
+    ("port", Cues::CODE),
+    ("ports", Cues::CODE),
     ("quotation", Cues::QUOTES),
     ("quotations", Cues::QUOTES),
     ("quote", Cues::QUOTES),
@@ -146,6 +167,8 @@ const WORDS: &[(&str, Cues)] = &[
     ("sixthly", Cues::LISTS),
     ("sixtieth", Cues::NUMBERS),
     ("sixty", TENS),
+    ("slash", Cues::CODE),
+    ("snake", Cues::CODE),
     ("ten", COUNT),
     ("tenth", ORDINAL),
     ("tenthly", Cues::LISTS),
@@ -162,6 +185,7 @@ const WORDS: &[(&str, Cues)] = &[
     ("twentieth", Cues::NUMBERS),
     ("twenty", TENS),
     ("two", COUNT),
+    ("underscore", Cues::CODE),
     ("unquote", Cues::QUOTES),
     ("vee", Cues::SPELLING),
     ("wye", Cues::SPELLING),
@@ -189,8 +213,15 @@ pub(super) fn cues(text: &str) -> Cues {
         }
         single_letter_before = single_letter;
         if word.bytes().any(|b| b.is_ascii_digit()) {
-            found = found.with(ORDINAL).with(Cues::RUNS);
+            found = found.with(ORDINAL).with(Cues::RUNS).with(Cues::DIGITS);
             continue;
+        }
+        // "Billing at example.com" and "camelCase user id".
+        if word.len() > 4 && word.contains(['.', 'C', 'c']) {
+            let lower = word.to_ascii_lowercase();
+            if lower.contains('.') || ["camelcase", "pascalcase"].contains(&lower.as_str()) {
+                found = found.with(Cues::CODE);
+            }
         }
         // "C-O-M-A"
         if word.len() >= 3 && word.as_bytes()[1] == b'-' {

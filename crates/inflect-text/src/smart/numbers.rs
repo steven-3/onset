@@ -14,7 +14,7 @@ use super::counts::{
 use super::words::{Out, Word, split};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Class {
+pub(super) enum Class {
     Unit,
     Teen,
     Tens,
@@ -25,7 +25,7 @@ enum Class {
 }
 
 /// Every number word, its value, its class, and whether it is the ordinal form.
-const NUMBER_WORDS: &[(&str, u64, Class, bool)] = &[
+pub(super) const NUMBER_WORDS: &[(&str, u64, Class, bool)] = &[
     ("zero", 0, Class::Unit, false),
     ("one", 1, Class::Unit, false),
     ("two", 2, Class::Unit, false),
@@ -87,7 +87,7 @@ const NUMBER_WORDS: &[(&str, u64, Class, bool)] = &[
     ("ninetieth", 90, Class::Tens, true),
 ];
 
-const MONTHS: &[&str] = &[
+pub(super) const MONTHS: &[&str] = &[
     "january",
     "february",
     "march",
@@ -574,7 +574,10 @@ fn name_at(words: &[Word<'_>], i: usize) -> Option<(String, usize)> {
         && (counts_no_name(words, i + 2)
             || words
                 .get(i + 2)
-                .is_some_and(|w| is_number(w) || w.is_any(&["of", "point", "or", "to"])));
+                .is_some_and(|w| is_number(w) || w.is_any(&["of", "point", "or"]))
+            // "Rooms B two to five", but "from S three to R two".
+            || words.get(i + 2).is_some_and(|w| w.is("to"))
+                && words.get(i + 3).is_some_and(is_number));
     (!more).then(|| (format!("{letter}{value}{}", number.trail), i + 2))
 }
 
@@ -754,7 +757,10 @@ fn amount_at(words: &[Word<'_>], i: usize, figures: Figures) -> Option<(String, 
         };
         return Some((format!("v{digits}{}", words[end - 1].trail), end));
     }
-    if let Some(value) = and_a_half(words, i).or_else(|| leading_point(words, i)) {
+    if let Some((digits, end)) = and_a_half(words, i) {
+        return Some(with_unit(words, end, &digits).unwrap_or((digits, end)));
+    }
+    if let Some(value) = leading_point(words, i) {
         return Some(value);
     }
     if digits_only
@@ -1024,6 +1030,33 @@ pub(super) fn join_units(text: &str) -> Option<String> {
     changed.then(|| out.finish())
 }
 
+/// "Dinner at 6 30" is at 6:30. "At 5 20 people came" may be two numbers.
+fn time_in_two(words: &[Word<'_>], i: usize) -> Option<(String, usize)> {
+    let (hour, minutes) = (&words[i], words.get(i + 1)?);
+    let after_at = i > 0
+        && words[i - 1].is_any(&["at", "by", "until", "till"])
+        && words[i - 1].trail.is_empty();
+    let is_hour = hour.lead.is_empty() && matches!(hour.core.parse(), Ok(1..=23));
+    let is_minutes = minutes.lead.is_empty()
+        && minutes.core.len() == 2
+        && minutes.core.bytes().all(|b| b.is_ascii_digit())
+        && matches!(minutes.core.parse(), Ok(0..=59));
+    const GO_ON: &[&str] = &[
+        "am", "pm", "a.m", "p.m", "and", "or", "but", "so", "on", "in", "to", "for", "with",
+        "today", "tomorrow", "tonight", "because", "if", "when",
+    ];
+    let ends = minutes.ends_clause()
+        || words
+            .get(i + 2)
+            .is_none_or(|next| next.starts_line() || next.is_any(GO_ON));
+    (after_at && is_hour && is_minutes && ends).then(|| {
+        (
+            format!("{}:{}{}", hour.core, minutes.core, minutes.trail),
+            i + 2,
+        )
+    })
+}
+
 fn joined_at(words: &[Word<'_>], i: usize) -> Option<(String, usize)> {
     let word = &words[i];
     let digits =
@@ -1033,6 +1066,9 @@ fn joined_at(words: &[Word<'_>], i: usize) -> Option<(String, usize)> {
             && let Some((cents, trail, end)) = cents_after(words, i + 1)
         {
             return Some((format!("{}.{cents:02}{trail}", word.core), end));
+        }
+        if let Some(time) = time_in_two(words, i) {
+            return Some(time);
         }
         return scaled(words, i + 1, word.core);
     }
@@ -1261,7 +1297,7 @@ fn decimal(words: &[Word<'_>], phrase: Phrase, digits: String) -> (String, usize
 }
 
 /// The digits after "point": "five", "two five", "twenty five", "5".
-fn fraction_at(words: &[Word<'_>], at: usize) -> Option<(String, usize)> {
+pub(super) fn fraction_at(words: &[Word<'_>], at: usize) -> Option<(String, usize)> {
     let first = words.get(at)?;
     if !first.lead.is_empty() {
         return None;
@@ -1595,7 +1631,7 @@ pub(super) fn is_number(word: &Word<'_>) -> bool {
             .all(|part| number_word(part).is_some_and(|(_, _, _, ordinal)| !ordinal))
 }
 
-fn grouped(value: u64) -> String {
+pub(super) fn grouped(value: u64) -> String {
     let digits = value.to_string();
     if value < 1_000 {
         return digits;
@@ -1610,7 +1646,7 @@ fn grouped(value: u64) -> String {
     out
 }
 
-fn ordinal_suffix(value: u64) -> &'static str {
+pub(super) fn ordinal_suffix(value: u64) -> &'static str {
     match (value % 10, value % 100) {
         (_, 11..=13) => "th",
         (1, _) => "st",

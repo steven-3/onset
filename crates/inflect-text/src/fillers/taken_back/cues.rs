@@ -2,6 +2,7 @@
 //! something else far more often, so a cue is one only where the speaker stopped before it.
 
 use super::Said;
+use super::things::is_sign;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Force {
@@ -107,6 +108,10 @@ impl Said<'_, '_> {
             || self.tokens[at].leading.contains('(')
             || self.tokens[at].has_newline_before()
         {
+            return None;
+        }
+        // "Dash dash no dash cache": the name of an option.
+        if is_sign(self.word(before)) {
             return None;
         }
         let paused_before = self.stops(before);

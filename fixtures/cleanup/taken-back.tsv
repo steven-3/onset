@@ -1,6 +1,7 @@
 # Said, taken back and said right, as a recognizer writes it, and what belongs in the text. Every sentence is invented.
 # Rows of half "dev" were read while the rules were written. Rows of half "hold" were only counted until the end, and the few that failed then were fixed. Rows of half "third" came after that, and named what the rules still got wrong.
 # Columns: id, half, fix or keep, kind, input, the text Clean writes ('=' means the input). A row to keep looks like a correction and is none.
+# Rows of half "join" came when the steps for lists, mails and spoken code were put beside this one.
 # Written before the rules. Do not edit to fit an output. Changed once since: a time the new version does not say anew stays (u023).
 id	half	group	kind	input	want
 t001	dev	fix	time	The dentist is at three, no, four thirty.	The dentist is at four thirty.
@@ -639,3 +640,25 @@ f232	third	keep	mixed	Never mind the price, two of them will do.	=
 f233	third	keep	mixed	She likes tea, he likes coffee, no sugar.	=
 f234	third	keep	mixed	Scratch the old paint off, then sand it.	=
 f235	third	keep	mixed	The answer to the first question is no, to the second question yes.	=
+j001	join	fix	time	The bill is four hundred and ten, sorry, four hundred and twenty euros.	The bill is four hundred and twenty euros.
+j002	join	fix	number	Version two point one, no, two point two is out.	Version two point two is out.
+j003	join	fix	number	Chapter three, sorry, four is the long one.	Chapter four is the long one.
+j004	join	fix	number	He has six hundred and fifty, no, six hundred and fifteen stamps.	He has six hundred and fifteen stamps.
+j005	join	fix	clause	The train leaves at seven, no, it leaves at eight.	The train leaves at eight.
+j006	join	fix	clause	The market opens at ten on Sunday, no, it opens at nine.	The market opens at nine on Sunday.
+j007	join	fix	clause	My brother works in Leeds, no, he works in York.	My brother works in York.
+j008	join	fix	name	Hi Jonas, I mean, hi Jonah, the keys are at the desk.	Hi Jonah, the keys are at the desk.
+j009	join	fix	file	The logo is in the file cover dot txt, no, title dot txt.	The logo is in the file title dot txt.
+j010	join	fix	file	The bug is in auth slash login dot tsx, I mean, auth slash logout dot tsx.	The bug is in auth slash logout dot tsx.
+j011	join	fix	file	Open server slash routes dot ts, no, index dot ts and read it.	Open server slash index dot ts and read it.
+j012	join	fix	file	Look at login.tsx, no, logout.tsx for the button.	Look at logout.tsx for the button.
+j013	join	fix	file	Run it with dash dash verbose, no, dash dash debug.	Run it with dash dash debug.
+j014	join	keep	file	Add dash dash no dash cache to the build.	=
+j015	join	keep	file	Apply it with dash dash wait and look again.	=
+j016	join	keep	file	I marked it with a red dot on the map, no, a blue dot.	=
+j017	join	keep	file	If the option is supplied wait waits for one of them.	=
+j018	join	keep	clause	The cat ran off, no, it came back.	=
+j019	join	keep	clause	It is not that the lamp is broken, no, it is only switched off.	=
+j020	join	keep	number	I counted five and six, no more.	=
+j021	join	fix	restart	Dana will, Dana will bring the ladder.	Dana will bring the ladder.
+j022	join	keep	restart	If Dana can, Dana can bring the ladder.	=

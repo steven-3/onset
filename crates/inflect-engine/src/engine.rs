@@ -3,7 +3,7 @@ use crate::history_store::HistoryQuery;
 use crate::log::{DEFAULT_LOG_SHUTDOWN_TIMEOUT, LogHandle, LogMode, UpdateStep};
 use crate::runtime::{AppInFront, EngineMsg, spawn_runtime};
 use inflect_core::{
-    AudioDevice, DataPaths, DiagnosticsProcess, DiagnosticsSnapshot, DownloadProgress,
+    AppContext, AudioDevice, DataPaths, DiagnosticsProcess, DiagnosticsSnapshot, DownloadProgress,
     EngineObserver, EngineStatus, FailureKind, FailureReason, HistoryEntry, HistoryId,
     HotkeyArmState, InflectError, InstalledModel, LearnedWord, Mode, ModeId, ModelCapabilities,
     ModelId, ModelKind, ModelSpec, PermissionKind, PermissionState, ProviderConfig, ProviderId,
@@ -587,24 +587,25 @@ impl Engine {
         mode: Option<&ModeId>,
         timeout_ms: Option<u32>,
     ) -> Result<PolishRun> {
-        self.polish_text_for(text, mode, false, timeout_ms)
+        self.polish_text_for(text, mode, timeout_ms, None)
     }
 
-    /// `polish_text`, for words that go to a mail when `to_mail` says so.
+    /// [`Engine::polish_text`] for a text that goes to `app`: a terminal gets commands as they
+    /// are typed there.
     pub fn polish_text_for(
         &self,
         text: &str,
         mode: Option<&ModeId>,
-        to_mail: bool,
         timeout_ms: Option<u32>,
+        app: Option<AppContext>,
     ) -> Result<PolishRun> {
         let text = text.to_owned();
         let mode = mode.cloned();
         self.call_res(|reply| EngineMsg::PolishText {
             text,
             mode,
-            to_mail,
             timeout_ms,
+            app,
             reply,
         })
     }

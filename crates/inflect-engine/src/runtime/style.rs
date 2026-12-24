@@ -14,8 +14,8 @@ use super::field::{Moment, SecureField};
 use super::{EngineActor, ObserverEvent, StyleState, epoch_ms};
 use crate::log::{LogEvent, StyleLogPayload};
 use inflect_core::{
-    AppContext, AppStyles, AppliedStyle, Mode, ModeKind, ModePick, SessionEvent, SessionId,
-    SessionState, Style, StyleChoice, is_mail,
+    AppContext, AppStyles, AppliedStyle, CodePlace, Mode, ModeKind, ModePick, SessionEvent,
+    SessionId, SessionState, Style, StyleChoice, is_mail,
 };
 use std::sync::Arc;
 
@@ -46,6 +46,8 @@ pub(super) struct StyleAtPaste {
     looked_at: Option<AppContext>,
     /// Another app may still change the style.
     follows: bool,
+    /// The mode they were written in.
+    mode: Mode,
     /// The words were laid out as a mail, or as none. `None` in a mode that lays nothing out.
     mail_lines: Option<bool>,
     field: Arc<SecureField>,
@@ -69,8 +71,9 @@ impl StyleAtPaste {
         let other_style = self.follows
             && style_of(&self.styles.style_for(&self.selected, Some(app)))
                 != style_of(&self.applied);
-        let other_lines =
-            self.may_write_again && self.mail_lines.is_some_and(|mail| mail != is_mail(app));
+        let other_lines = self.may_write_again
+            && (self.mail_lines.is_some_and(|mail| mail != is_mail(app))
+                || !same_place(app, self.looked_at.as_ref(), &self.mode));
         (other_lines || other_style).then_some(SetAside::OtherApp)
     }
 }
@@ -78,6 +81,12 @@ impl StyleAtPaste {
 /// `app`, unless a password field has the focus in it.
 fn known_app(app: Option<&AppContext>) -> Option<&AppContext> {
     app.filter(|app| !app.secret_field().is_some_and(|field| field.certain))
+}
+
+/// Whether as much of the code said out loud is written as code in `app` as where `looked_at` was
+/// read.
+fn same_place(app: &AppContext, looked_at: Option<&AppContext>, mode: &Mode) -> bool {
+    CodePlace::of(Some(app), &mode.kind) == CodePlace::of(looked_at, &mode.kind)
 }
 
 fn lays_out_mail(mode: &Mode) -> bool {
@@ -229,7 +238,9 @@ impl EngineActor {
             before.clone()
         };
         let to_mail = is_mail(&app);
-        let same_lines = to_mail == meta.to_mail || !lays_out_mail(&meta.mode);
+        // The same style in a terminal and in an editor, and yet a command is typed in one only.
+        let same_lines = (to_mail == meta.to_mail || !lays_out_mail(&meta.mode))
+            && same_place(&app, meta.looked_at.as_ref(), &meta.mode);
         if style_of(&applied) == style_of(before) && same_lines {
             meta.style = StyleState::Decided(applied);
             meta.to_mail = to_mail;
@@ -438,6 +449,7 @@ impl EngineActor {
             applied: applied.clone(),
             looked_at: meta.looked_at.clone(),
             follows,
+            mode: meta.mode.clone(),
             mail_lines: lays_out_mail(&meta.mode).then_some(meta.to_mail),
             field: meta.secure_field.clone(),
             selected_text: meta.selected_text.clone(),

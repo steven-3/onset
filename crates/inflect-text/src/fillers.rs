@@ -19,7 +19,6 @@ use repeats::remove_stutters_and_repeats;
 pub(crate) use restarts::collide;
 use restarts::remove_restarts;
 use second_try::remove_first_tries;
-use taken_back::take_back;
 pub use taken_back::without_what_was_taken_back;
 
 /// How far speech is taken towards what a person would write.
@@ -68,8 +67,6 @@ pub(crate) fn from_speech(text: &str, depth: Depth) -> Result<String> {
 
     remove_hesitations(&mut tokens, &lower_arena);
     compact(&mut tokens);
-    // Before the fillers: "I mean" and "actually" may take back what stands before them.
-    take_back(&mut tokens, &lower_arena);
 
     // "The, like, you know, the": without the second one the first stands before other words.
     for _ in 0..2 {
@@ -1795,11 +1792,12 @@ const LEADS_TO_A_WORD: &[&str] = &[
 ];
 
 const KEEP_DOUBLES: &[&str] = &[
-    "again", "bad", "big", "blah", "bye", "deep", "done", "down", "etc", "far", "fast", "go",
-    "gone", "good", "great", "ha", "had", "hard", "hello", "help", "hey", "high", "hot", "huge",
-    "knock", "la", "long", "love", "many", "more", "much", "never", "nice", "no", "now", "oh",
-    "ok", "okay", "old", "please", "ready", "really", "right", "slow", "small", "so", "sorry",
-    "stop", "sure", "that", "tiny", "too", "up", "very", "wait", "way", "well", "yeah", "yes",
+    "again", "bad", "big", "blah", "bye", "dash", "deep", "done", "dot", "down", "etc", "far",
+    "fast", "go", "gone", "good", "great", "ha", "had", "hard", "hello", "help", "hey", "high",
+    "hot", "huge", "knock", "la", "long", "love", "many", "more", "much", "never", "nice", "no",
+    "now", "oh", "ok", "okay", "old", "please", "ready", "really", "right", "slow", "small", "so",
+    "sorry", "stop", "sure", "that", "tiny", "too", "up", "very", "wait", "way", "well", "yeah",
+    "yes",
 ];
 
 const THAT_STUTTER_FOLLOWERS: &[&str] = &[

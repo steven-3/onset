@@ -4,7 +4,7 @@ use super::Said;
 use crate::fillers::{NUMBER_WORDS, is_function_stutter_word};
 
 /// What a thing is. More than one bit where only the rest of the sentence could tell.
-pub(super) type Kinds = u8;
+pub(super) type Kinds = u16;
 const TIME: Kinds = 1;
 const NUMBER: Kinds = 2;
 const MONEY: Kinds = 4;
@@ -15,6 +15,8 @@ const DATE: Kinds = 32;
 const ORDINAL: Kinds = 64;
 /// "Twice", "three times".
 const OFTEN: Kinds = 128;
+/// "Budget dot pdf", "source slash main dot rs".
+const CODE: Kinds = 256;
 
 /// "On next Monday morning", "at three thirty pm", "about twenty dollars".
 #[derive(Debug, Clone, Copy)]
@@ -55,6 +57,10 @@ impl Thing {
 
     pub(super) fn is_a_plain_number(&self) -> bool {
         self.kinds & NUMBER != 0
+    }
+
+    pub(super) fn is_code(&self) -> bool {
+        self.kinds & CODE != 0
     }
 
     /// One can stand where the other stood.
@@ -150,6 +156,20 @@ pub(super) fn is_part_of_the_day(word: &str) -> bool {
         word,
         "morning" | "afternoon" | "evening" | "night" | "noon" | "midday"
     )
+}
+
+/// A sign of a file name or a path, said out loud.
+pub(super) fn is_sign(word: &str) -> bool {
+    matches!(word, "dot" | "slash" | "dash" | "hyphen" | "underscore")
+}
+
+/// "Login.tsx" and "src/main.rs", as the recognizer may write them. Not "a.m" and "2.5".
+fn is_written_code(word: &str) -> bool {
+    word.split_once(['.', '/', '_'])
+        .is_some_and(|(name, rest)| {
+            let letters = |part: &str| part.bytes().filter(u8::is_ascii_alphabetic).count() > 1;
+            letters(name) && letters(rest)
+        })
 }
 
 fn is_ordinal(word: &str) -> bool {
@@ -328,6 +348,9 @@ impl Said<'_, '_> {
         if is_ordinal(word) {
             return Some((at + 1, ORDINAL));
         }
+        if let Some(end) = self.end_of_code(at) {
+            return Some((end, CODE));
+        }
         let mut kinds = number_kinds(word);
         if kinds == 0 {
             return None;
@@ -357,6 +380,35 @@ impl Said<'_, '_> {
         Some((end, if kinds == 0 { NUMBER } else { kinds }))
     }
 
+    /// Where a file name or a path that starts at `at` ends: "config dot py".
+    fn end_of_code(&self, at: usize) -> Option<usize> {
+        if is_written_code(self.word(at)) {
+            return Some(at + 1);
+        }
+        // "A red dot on the map" names no file.
+        let part = |k: usize| {
+            let word = self.word(k);
+            !word.is_empty() && !is_sign(word) && !is_function_stutter_word(word)
+        };
+        let (mut end, mut signed) = (at + 1, false);
+        if !part(at) {
+            return None;
+        }
+        while is_sign(self.next(end - 1)) && !self.stops(end) && part(end + 1) {
+            signed |= matches!(self.word(end), "dot" | "slash" | "underscore");
+            end += 2;
+        }
+        signed.then_some(end)
+    }
+
+    /// Where the last name of a path starts: "routes" in "server slash routes dot ts".
+    pub(super) fn last_of_the_path(&self, path: &Thing) -> usize {
+        (path.core..path.core_end)
+            .rev()
+            .find(|&k| self.word(k) == "slash")
+            .map_or(path.core, |k| k + 1)
+    }
+
     /// The nearest thing before `end` that `wanted` could take the place of.
     pub(super) fn thing_before(&self, start: usize, end: usize, wanted: &Thing) -> Option<Thing> {
         let fitting: Vec<Thing> = (start..end)
@@ -369,6 +421,12 @@ impl Said<'_, '_> {
                     && !thing.has_lead()
                     && before.is_some_and(|b| {
                         is_number(self.word(b))
+                            || is_sign(self.word(b))
+                            // "Ten" in "four hundred and ten", "one" in "two point one".
+                            || (start.max(at.saturating_sub(8))..b).any(|k| {
+                                is_number(self.word(k))
+                                    && self.core(k).is_some_and(|(end, _)| end > at)
+                            })
                             || (thing.kinds & (ORDINAL | NUMBER) != 0 && self.is_a_month(b))
                     });
                 // "Past two" and "two" are the end of "half past two".

@@ -17,7 +17,7 @@
 use inflect_core::{
     AppContext, AudioLevel, DataPaths, DownloadProgress, EngineObserver, EngineStatus, FrontApp,
     HistoryEntry, InflectError, ModeId, ModelId, PasteBehavior, ProviderConfig, ProviderId,
-    ProviderKind, RecordingTrigger, Result, VocabEntry, VocabId, VocabSource, is_mail,
+    ProviderKind, RecordingTrigger, Result, VocabEntry, VocabId, VocabSource,
 };
 use inflect_engine::{Engine, EngineAdapters};
 use serde::Deserialize;
@@ -278,8 +278,7 @@ fn write(
         }
         None => (case.text.clone().unwrap_or_default(), None, None),
     };
-    let to_mail = case.app().as_ref().is_some_and(is_mail);
-    let run = engine.polish_text_for(&heard, Some(mode), to_mail, options.wait_ms)?;
+    let run = engine.polish_text_for(&heard, Some(mode), options.wait_ms, case.app())?;
     Ok(json!({
         "heard": heard,
         "final": run.final_text,

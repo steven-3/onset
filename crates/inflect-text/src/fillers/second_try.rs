@@ -716,7 +716,9 @@ impl<'t> Line<'t, '_> {
                 ));
         // "Get one, get one free" and "he said, he said it twice" are whole both times.
         let named = points(on) || owns(on) || super::NUMBER_WORDS.contains(&on);
-        let waits = names_what_it_takes(self.word(last)) || (named && len > 1);
+        // "Dana will, Dana will bring it".
+        let helps = is_auxiliary(self.word(last)) && !is_negated(self.word(last));
+        let waits = names_what_it_takes(self.word(last)) || ((named || helps) && len > 1);
         (self.tokens[last].trailing == ","
             && unbroken
             && !relates

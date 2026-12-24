@@ -89,7 +89,8 @@ pub use settings_schema::{
 };
 pub use spacing::needs_space_before;
 pub use style::{
-    AddedRule, AppStyles, AppliedStyle, RuleChange, Style, StyleChoice, StyleRule, is_mail,
+    AddedRule, AppStyles, AppliedStyle, CodePlace, RuleChange, Style, StyleChoice, StyleRule,
+    is_mail,
 };
 pub use transcript::{Segment, Transcript};
 pub use vocab::{LearnedWord, VocabEntry, VocabSource};

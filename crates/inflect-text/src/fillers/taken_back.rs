@@ -57,10 +57,7 @@ fn may_take_back(tokens: &[Token<'_>], arena: &str) -> bool {
 }
 
 /// Runs on compacted tokens and leaves them compacted. Says whether it changed them.
-pub(super) fn take_back(tokens: &mut Vec<Token<'_>>, arena: &str) -> bool {
-    if !may_take_back(tokens, arena) {
-        return false;
-    }
+fn take_back(tokens: &mut Vec<Token<'_>>, arena: &str) -> bool {
     let mut changed = false;
     let mut at = 1;
     while at < tokens.len() {
@@ -396,6 +393,7 @@ impl<'t> Said<'t, '_> {
             let fix = self
                 .named_again(&place, new)
                 .or_else(|| self.same_clause(&place, new))
+                .or_else(|| self.same_verb(&place, new))
                 .or_else(|| self.same_kind(&place, new))
                 .or_else(|| self.same_opening(&place, new))
                 .or_else(|| {
@@ -470,6 +468,9 @@ impl<'t> Said<'t, '_> {
     fn same_kind(&self, place: &Place<'_>, at: usize) -> Option<Fix> {
         let cue = place.cue;
         let new = self.thing(at)?;
+        if self.is_a_marker_again(at, cue.start) {
+            return None;
+        }
         if let Some(until) = self.range_from(&new) {
             // "January to March, no, January to April".
             let old = (place.start..cue.start)
@@ -519,6 +520,10 @@ impl<'t> Said<'t, '_> {
         // "I'd say Wednesday, no wait, Thursday works best."
         let opens = old.from == place.start
             || self.stops(old.from - 1)
+            // "Version two, no, three is out."
+            || (old.from == place.start + 1
+                && self.is_content(place.start)
+                && !self.is_an_order(place.start))
             || (cue.force == Force::Strong
                 && matches!(
                     self.word(old.from - 1),
@@ -538,6 +543,16 @@ impl<'t> Said<'t, '_> {
         let mut new_from = at;
         if old.is_a_date() && !new.is_a_date() && !new.is_a_day() && old.core_end > old.core + 1 {
             (from, new_from) = (old.core + 1, new.core);
+        }
+        // "Server slash routes dot ts, no, index dot ts": the folder is still meant.
+        if new.is_code() && from == old.core {
+            if self.last_of_the_path(&new) == new.core {
+                from = self.last_of_the_path(&old);
+            }
+            let written = |thing: &Thing| self.word(thing.core).contains('/');
+            if written(&old) && !written(&new) {
+                return None;
+            }
         }
         let before = from.checked_sub(1).filter(|_| from > place.start);
         if before.is_some_and(|b| matches!(self.word(b), "not" | "never" | "no")) {
@@ -646,6 +661,15 @@ impl<'t> Said<'t, '_> {
         })
     }
 
+    /// "Two, delete line four. Actually, two, delete line five": the number of a list item that is
+    /// said anew, which `smart/lists.rs` puts in its place.
+    fn is_a_marker_again(&self, at: usize, cue: usize) -> bool {
+        self.stops(at)
+            && (0..cue).any(|k| {
+                self.word(k) == self.word(at) && self.stops(k) && (k == 0 || self.stops(k - 1))
+            })
+    }
+
     /// "January to April", "nine to five": where the second one ends.
     fn range_from(&self, thing: &Thing) -> Option<usize> {
         let to = matches!(
@@ -728,7 +752,9 @@ impl<'t> Said<'t, '_> {
                     .filter(|thing| thing.core == k + 1 && thing.is_a_plain_number())
                     .is_some_and(|thing| thing.end == cue.start || k == at)
         };
-        if !(names || leads || (thing && self.is_content(at)) || numbered(at)) {
+        // "Dash dash hard, no wait, dash dash soft".
+        let option = matches!(first, "dash" | "hyphen");
+        if !(names || leads || option || (thing && self.is_content(at)) || numbered(at)) {
             return None;
         }
         // The new phrase, up to a stop or to a word that joins.
@@ -772,7 +798,15 @@ impl<'t> Said<'t, '_> {
         let same = near
             .iter()
             .copied()
-            .find(|&k| self.word(k) == first && !(leads && when(k) && !when(at)));
+            .find(|&k| self.word(k) == first && !(leads && when(k) && !when(at)))
+            // "Dash dash" is one sign, and starts with its first word.
+            .map(|k| {
+                if k > place.start && self.word(k - 1) == first && !self.stops(k - 1) {
+                    k - 1
+                } else {
+                    k
+                }
+            });
         // "I'm nervous about the trip. I mean, my first flight": it explains.
         // "It's too long, I mean, too boring" goes on.
         if counts && cue.only_i_mean {
@@ -782,7 +816,7 @@ impl<'t> Said<'t, '_> {
         let run_on = !cue.paused_before || !cue.paused_after;
         let loose = opens_a_name(first) && !run_on && !explains;
         let from = same
-            .filter(|&k| names || leads || thing || numbered(k))
+            .filter(|&k| names || leads || option || thing || numbered(k))
             .or_else(|| {
                 loose.then(|| near.iter().copied().find(|&k| opens_a_name(self.word(k))))?
             })?;
@@ -927,6 +961,7 @@ impl<'t> Said<'t, '_> {
         let first = self.word(at);
         let order = self.is_an_order(at);
         let who = subject_root(first).is_some() || first == "let's";
+        let greets = matches!(first, "hi" | "hello" | "hey" | "dear");
         let from = (place.start..cue.start)
             .rev()
             .filter(|&k| self.word(k) == first)
@@ -968,6 +1003,8 @@ impl<'t> Said<'t, '_> {
                     .is_some_and(|(a, b)| a.fits(&b) && a.end == cue.start && b.end == end);
                 alike >= 2 && swapped && self.ends(end - 1)
             }
+            // "Hi Jonas, I mean, hi Jonah".
+            Force::Medium if greets => same_shape,
             Force::Medium if order => same_shape || alike >= 2,
             Force::Medium => alike >= 3 || (alike >= 2 && same_shape),
             Force::Low => order && cue.paused_after && !place.crosses && (same_shape || alike >= 2),
@@ -1015,6 +1052,41 @@ impl<'t> Said<'t, '_> {
             between: tail,
             new: at..end,
             it,
+        })
+    }
+
+    /// "The train leaves at seven, no, it leaves at eight": the new clause only points at the
+    /// subject, and says the verb again.
+    fn same_verb(&self, place: &Place<'_>, at: usize) -> Option<Fix> {
+        let cue = place.cue;
+        let points_back = matches!(self.word(at), "it" | "he" | "she" | "they");
+        if cue.force < Force::Strong || place.crosses || !points_back || self.stops(at) {
+            return None;
+        }
+        let end = self.stretch(at);
+        let verb = self.word(at + 1);
+        let from = (place.start + 1..cue.start - 1).find(|&k| self.word(k) == verb)?;
+        // Its subject stands right before it, and is no other pronoun.
+        let who = subject_root(self.word(from - 1)).is_none() && self.is_content(from - 1);
+        let whole = (from..cue.start - 1).all(|k| !self.stops(k));
+        let plain = |words: Range<usize>| {
+            words
+                .clone()
+                .all(|k| !is_negated(self.word(k)) && !joins(self.word(k)))
+        };
+        let says_more = end > at + 2 && end - at <= PHRASE;
+        if !(who && whole && says_more && plain(from..cue.start) && plain(at..end)) {
+            return None;
+        }
+        let tail = self
+            .when_of(from + 1..cue.start, at + 2..end)
+            .filter(|&when| when > from + 1)
+            .unwrap_or(cue.start);
+        Some(Fix {
+            old: from..tail,
+            between: tail..cue.start,
+            new: at + 1..end,
+            it: None,
         })
     }
 
@@ -1151,8 +1223,11 @@ impl<'t> Said<'t, '_> {
     /// "She lives in lisbon i mean porto": without marks and capitals a word no list knows.
     fn unmarked_name(&self, cue: &Cue, at: usize) -> Option<usize> {
         let word = self.word(at);
+        // "If the option is supplied wait waits for one": a lone "wait" is a name or a verb too.
+        let only_wait = cue.end == cue.start + 1 && self.word(cue.start) == "wait";
         (!cue.paused_before
             && !cue.paused_after
+            && !only_wait
             && !self.tokens[at].starts_uppercase()
             && word.len() > 3
             && word.bytes().all(|b| b.is_ascii_lowercase())
