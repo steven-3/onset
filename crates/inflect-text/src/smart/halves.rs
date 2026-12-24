@@ -1,7 +1,7 @@
 //! Numbers a speech model wrote in two styles side by side: "1.8 point one", "a hundred and $40",
 //! "19 ninety nine", "3 thirty PM", "$1 million two hundred thousand". Each half alone is a
 //! wrong number, so the two become one, or both stay as they were heard: "100 and three were
-//! broken" may be two numbers.
+//! broken" and "100 and two beers" may be two numbers.
 //!
 //! Runs before the other number rules, which read what this leaves in one style.
 
@@ -211,8 +211,8 @@ fn rest_in_words(words: &[Word<'_>], i: usize) -> Joined {
     // "In 2000 twenty six people came".
     let may_be_year = number.dollar.is_empty() && !number.text.contains(',') && value >= 1_900;
     let fits = match scale {
-        1_000 => and && rest < 1_000 || (100..1_000).contains(&rest) && !may_be_year,
-        100 => rest < 100 && and,
+        1_000 if !and => (100..1_000).contains(&rest) && !may_be_year,
+        1_000 | 100 => and && rest < scale && !(may_be_year || starts_anew(words, rest, end)),
         // "20 five minutes", but "20 two person tents" and "$20 five times".
         _ => {
             !and && value < 100
@@ -224,6 +224,15 @@ fn rest_in_words(words: &[Word<'_>], i: usize) -> Joined {
     };
     let own_noun = !number.dollar.is_empty() && !stands_alone(words, end);
     (fits && !own_noun).then(|| (format!("{}{}", number.dollar, grouped(value + rest)), end))
+}
+
+/// "One for 200 and one for 300", "he owes me 100 and two beers", "it was 300 and ten percent of
+/// that": the number after the "and" is most often one of its own, and a sum of the two reads right
+/// and is wrong.
+fn starts_anew(words: &[Word<'_>], rest: u64, end: usize) -> bool {
+    let next = words.get(end).filter(|_| words[end - 1].trail.is_empty());
+    rest < 20
+        || next.is_some_and(|w| w.is_any(&["percent", "for", "at", "per", "each", "to", "from"]))
 }
 
 /// A plural follows, and no size: "minutes", not "minute meetings". "He scored 40 two minutes

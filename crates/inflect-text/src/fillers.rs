@@ -674,7 +674,7 @@ fn is_hesitation(tokens: &[Token<'_>], idx: usize, arena: &str) -> bool {
     if !is_hesitation_word(w) {
         return false;
     }
-    if is_mentioned_hesitation(tokens, idx, arena) {
+    if is_mentioned_hesitation(tokens, idx, arena) || is_half_of_a_word(tokens, idx, arena) {
         return false;
     }
     match w {
@@ -695,6 +695,35 @@ fn is_hesitation(tokens: &[Token<'_>], idx: usize, arena: &str) -> bool {
         }
         _ => true,
     }
+}
+
+/// "Uh oh", "uh huh", "nuh uh" and "mm hmm" are words. So is the sound a sentence is about: "mm is
+/// the unit", "hmm is not an answer".
+fn is_half_of_a_word(tokens: &[Token<'_>], idx: usize, arena: &str) -> bool {
+    let word = |at: usize| tokens.get(at).map_or("", |tok| tok.lower_str(arena));
+    let unbroken = |at: usize| tokens[at].trailing.is_empty();
+    let before = idx.checked_sub(1).filter(|&b| unbroken(b));
+    let after = if unbroken(idx) { word(idx + 1) } else { "" };
+    if matches!(
+        (word(idx), after),
+        ("uh", "oh" | "huh") | ("mm", "hmm" | "hm")
+    ) || before
+        .is_some_and(|b| matches!((word(b), word(idx)), ("nuh", "uh") | ("mm", "hmm" | "hm")))
+    {
+        return true;
+    }
+    let asks = tokens[idx..]
+        .iter()
+        .find(|tok| tok.ends_sentence())
+        .is_some_and(|tok| tok.terminal_punct() == Some('?'))
+        || matches!(
+            word(idx + 2),
+            "it" | "that" | "this" | "there" | "he" | "she" | "they" | "anyone" | "someone"
+        );
+    matches!(word(idx), "er" | "mm" | "hmm" | "hm")
+        && matches!(after, "is" | "isn't" | "was" | "stands" | "means")
+        && is_sentence_start(tokens, idx)
+        && !asks
 }
 
 pub(crate) fn is_hesitation_word(lower: &str) -> bool {
