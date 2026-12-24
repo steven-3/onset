@@ -519,8 +519,9 @@ impl ClauseDecoder<'_> {
         let Some(mut own_voice) = self.own_voice.take() else {
             return self.decode(samples, start_ms, silence_fill, force_word_timings, None);
         };
+        let timed = self.opts.word_timings || force_word_timings;
         let user = |own_voice: &OwnVoice| {
-            if self.opts.word_timings || force_word_timings {
+            if timed {
                 own_voice.only_user(samples, start)
             } else {
                 own_voice.users_words(samples, start)
