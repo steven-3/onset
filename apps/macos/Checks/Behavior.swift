@@ -311,7 +311,7 @@ struct Behavior {
         guard let prompt = store.settings.modes.first(where: { $0.kind == .prompt }) else { throw EngineFailure(message: "No Prompt mode") }
         try expect(await words(ModeEditor(mode: prompt)), shows: [keepsText], hides: [CoreCopy.languageModelNeeded, download],
                    "Prompt without a model")
-        let auto = store.settings.pick
+        let auto = store.settings.picked
         store.pick(prompt.pick)
         precondition(store.languageModelOffer == nil, "Prompt works without a language model")
         store.pick(auto)
