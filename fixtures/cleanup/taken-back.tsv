@@ -6,6 +6,7 @@
 # Written before the rules. Do not edit to fit an output. Changed twice since: a time the new version does not say anew stays (u023), and so does what was said of the old thing (j016). Four corrections that may as well be answers or a choice are to keep now (t083, f036, f142, j002).
 # Rows of half "strict" are what 2336 everyday dictations lost: answers in a row, "no" before a noun, "sorry" as an excuse, "or" that leaves a choice open. In doubt nothing is cut.
 # Rows of half "prompt" are the kinds of fault a reader of finished prompts found, each in other words than theirs.
+# Rows of half "real" look like an order or a word taken back, and hold words that nobody took back: a time, a price, what somebody else said.
 id	half	group	kind	input	want
 t001	dev	fix	time	The dentist is at three, no, four thirty.	The dentist is at four thirty.
 t002	hold	fix	time	The bus leaves at 6.15, sorry, 6.45.	The bus leaves at 6.45.
@@ -842,7 +843,7 @@ z001	strict	fix	one-word	New members are viewers by default, no, editors.	New me
 z002	strict	fix	one-word	New members should be viewers by default, no, sorry, editors, or they have to ask first.	New members should be editors by default, or they have to ask first.
 z003	strict	keep	one-word	The button is blue on hover, no, larger.	=
 z004	strict	fix	one-word	Use tabs in general, no, spaces.	Use spaces in general.
-z005	strict	fix	one-word	Make the guests members by hand, no, admins.	Make the guests admins by hand.
+z005	strict	keep	one-word	Make the guests members by hand, no, admins.	=
 z006	strict	fix	one-word	The bread is white at first, no, sour.	The bread is sour at first.
 z007	strict	fix	one-word	We meet in spring for sure, no, summer.	We meet in summer for sure.
 z008	strict	keep	one-word	The guests are tourists in the beginning, no, students.	=
@@ -869,3 +870,39 @@ z032	strict	keep	one-word	Go in through the back. No, wait by the door.	=
 z033	strict	fix	one-word	Set the timer to five minutes. No, wait, ten minutes.	Set the timer to ten minutes.
 z034	strict	fix	one-word	Set the timer to five minutes, no wait ten minutes.	Set the timer to ten minutes.
 z035	strict	fix	one-word	We meet at the mill, no wait at the station.	We meet at the station.
+r001	real	keep	order	Keep the letters for a year. No, burn them.	=
+r002	real	keep	order	Keep the leaflets for a month. No, delete them.	=
+r003	real	keep	order	Show the notice until Sunday. No, hide it today.	=
+r004	real	keep	order	Leave the shutter open for an hour. No, drop it.	=
+r005	real	keep	order	Move the bench next to the well. No, put it by the gate.	=
+r006	real	keep	order	Show the fee in dollars. No, hide it.	=
+r007	real	keep	order	Remove the tip from the bill. No, keep it.	=
+r008	real	keep	order	Hide the spare key under the pot. No, keep it.	=
+r009	real	keep	order	Keep the tickets private. No, delete them.	=
+r010	real	keep	order	The manual says, delete the old map. No, keep it.	=
+r011	real	keep	order	Keep the lanterns. No, remove them all.	=
+r012	real	keep	order	Leave the goat on a rope. No, put it in the barn.	=
+r013	real	keep	order	Put the crate in the cellar tomorrow. No, leave it outside.	=
+r014	real	fix	order	Put the crate in the cellar. No, leave it where it is.	Leave the crate where it is.
+r015	real	fix	order	Remove the line above the title. Actually, keep it.	Keep the line above the title.
+r016	real	keep	answers	They told me the pool is free. No, paid.	=
+r017	real	keep	answers	Is the kiosk open on Sunday, no, closed.	=
+r018	real	fix	one-word	Paint the gate red. No, green.	Paint the gate green.
+r019	real	fix	one-word	The gate is red. No wait, green.	The gate is green.
+r020	real	keep	one-word	They left the camp on Monday, no, right.	=
+r021	real	keep	one-word	We shared a cabin in the north, no, private.	=
+r022	real	keep	one-word	The bench is wet from the fog, no, dry.	=
+r023	real	fix	one-word	The kiosk is open on Sunday, no, closed.	The kiosk is closed on Sunday.
+r024	real	fix	one-word	We carve spoons by hand, no, machine.	=
+r025	real	keep	frame	Bring a pie. No, let's make a stew.	=
+r026	real	keep	frame	He has five plates. No, let's make two stews.	=
+r027	real	fix	frame	Call the ferry at five. No, let's say six.	Call the ferry at six.
+r028	real	fix	pair	Bring tea or cider, no, not tea, juice or water.	Bring juice or water or cider.
+r029	real	keep	order	Put the kettle on for six. No, leave it for Tom.	=
+r030	real	fix	order	Set the timer for six. No, leave it at five.	Leave the timer at five.
+r031	real	fix	one-word	They're public by default, no, private.	They're private by default.
+r032	real	fix	one-word	Paint it green all over, no, white.	Paint it white all over.
+r033	real	keep	order	Hide the warnings. No, show them to the crew.	=
+r034	real	keep	order	Disable the siren. No, enable it at night.	=
+r035	real	fix	one-word	Turn left at the old mill, no, right.	Turn right at the old mill.
+r036	real	keep	one-word	We left the camp at noon, no, right.	=

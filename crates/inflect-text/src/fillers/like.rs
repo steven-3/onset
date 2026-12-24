@@ -1443,7 +1443,7 @@ pub(super) fn starts_a_noun_phrase(word: &str) -> bool {
 }
 
 /// A verb in its plain form that is no noun.
-pub(super) fn is_plain_verb(word: &str) -> bool {
+pub(crate) fn is_plain_verb(word: &str) -> bool {
     PLAIN_VERBS.contains(&word)
         || MORE_PLAIN_VERBS.contains(&word)
         // "Optimize", "simplify".
@@ -1491,7 +1491,7 @@ pub(super) fn may_take_an_object(word: &str) -> bool {
 }
 
 /// A verb nobody stops after: "we need", "want to buy".
-pub(super) fn names_what_it_takes(word: &str) -> bool {
+pub(crate) fn names_what_it_takes(word: &str) -> bool {
     NEEDS_AN_OBJECT.contains(&word) || TAKES_A_THING.contains(&word)
 }
 

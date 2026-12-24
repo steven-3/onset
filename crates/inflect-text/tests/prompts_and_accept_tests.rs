@@ -575,3 +575,46 @@ fn a_professional_edit_keeps_a_quotation_mark_without_its_pair() {
         AcceptanceDecision::Reject(RejectReason::ChangedLiteral)
     );
 }
+
+/// Whichever model wrote the edit: a "you know" or an "I guess" that the sentence needs is no
+/// filler.
+#[test]
+fn a_model_leaves_out_talk_and_nothing_else() {
+    let decide = |said: &str, wrote: &str, mode: &ModeKind| {
+        accept_model_output(said, wrote, mode, Formatting::Smart).is_some()
+    };
+    for mode in [ModeKind::Clean, ModeKind::Professional] {
+        for (said, wrote) in [
+            (
+                "Just so you know, I'm not angry with you.",
+                "Just so I'm not angry with you.",
+            ),
+            (
+                "Ask the people you know, they all agree.",
+                "Ask the people, they all agree.",
+            ),
+            (
+                "I guess we left the keys in the car.",
+                "We left the keys in the car.",
+            ),
+            (
+                "When I say soon, I mean today or tomorrow.",
+                "When I say soon, today or tomorrow.",
+            ),
+        ] {
+            assert!(!decide(said, wrote, &mode), "{wrote}");
+        }
+        for (said, wrote) in [
+            (
+                "The gate sticks, you know, when it rains.",
+                "The gate sticks when it rains.",
+            ),
+            (
+                "I mean, the gate only sticks when it rains.",
+                "The gate only sticks when it rains.",
+            ),
+        ] {
+            assert!(decide(said, wrote, &mode), "{wrote}");
+        }
+    }
+}

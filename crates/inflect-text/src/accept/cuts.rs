@@ -17,7 +17,7 @@ use crate::common_words::is_common_english_word;
 use crate::false_starts::{accept_clean_false_start_output, has_false_start_candidate};
 use crate::fillers::{
     clash, collide, drops_a_named_word, is_function_stutter_word, is_mention_word, is_plain_action,
-    joins_with_a_comma, opens_with_a_verb,
+    is_plain_verb, joins_with_a_comma, names_what_it_takes, opens_with_a_verb, waits_for_a_clause,
 };
 use inflect_core::ModeKind;
 
@@ -386,6 +386,10 @@ fn abandoned(line: &Line<'_>, from: usize, to: usize) -> bool {
     if (joins(&after[0]) && after[0] != dropped[0]) || dropped.last().is_some_and(joins) {
         return false;
     }
+    // "You and you and you, come here."
+    if joins(&dropped[0]) && from > 0 && dropped.last() == Some(&line.words[from - 1]) {
+        return false;
+    }
     // "It's late, so we, we stop": the word that says why goes with the first try.
     if matches!(dropped[0].as_str(), "so" | "because") && after[0] != dropped[0] {
         return false;
@@ -518,35 +522,16 @@ fn filler_len(line: &Line<'_>, at: usize, mode: &ModeKind) -> Option<usize> {
             None
         }
         ("basically" | "honestly", _) => {
-            let says_how = BE.contains(&prev) || word(1) == "the" && word(2) == "same";
+            // "He answered honestly, and she cried."
+            let says_how = BE.contains(&prev)
+                || word(1) == "the" && word(2) == "same"
+                || (at > 0 && !line.pause(at) && line.pause(at + 1));
             (!says_how).then_some(1)
         }
         ("you", "know") => {
-            let ends = line.pause(at + 2);
             let tag = [word(2), word(3), word(4)] == ["what", "i", "mean"];
-            if tag && line.pause(at + 5) {
-                return Some(5);
-            }
-            let asks = at == 0 || matches!(prev, "do" | "did" | "if" | "that" | "as" | "let");
-            let object = matches!(
-                word(2),
-                "what"
-                    | "how"
-                    | "why"
-                    | "where"
-                    | "who"
-                    | "when"
-                    | "if"
-                    | "the"
-                    | "that"
-                    | "it"
-                    | "this"
-                    | "about"
-                    | "your"
-                    | "my"
-                    | "a"
-            );
-            (!asks && (ends || (!object && line.pause(at)))).then_some(2)
+            let len = if tag { 5 } else { 2 };
+            is_set_off(line, at, len).then_some(len)
         }
         ("kind" | "sort", "of") => {
             let names = KIND_OF_WHAT.contains(&prev) || line.pause(at + 2);
@@ -578,6 +563,71 @@ fn filler_len(line: &Line<'_>, at: usize, mode: &ModeKind) -> Option<usize> {
         }
         _ => None,
     }
+}
+
+/// "It opens, you know, when it wants to" and "you know, it's late": what is only talk has a pause
+/// on both sides. In "just so you know, it's late", "for all you know, it's gone" and "if you've
+/// been there, you know" the sentence needs it.
+fn is_set_off(line: &Line<'_>, at: usize, len: usize) -> bool {
+    let prev = at.checked_sub(1).map_or("", |before| line.word(before));
+    let ends = at + len >= line.words.len();
+    let joins = |word: &str| matches!(word, "and" | "but" | "so" | "or");
+    // "It works, and you know, it's fast".
+    let joined = !ends && matches!(prev, "and" | "but" | "because" | "well" | "yeah");
+    let clause = (0..at).rev().find(|&k| line.pause(k)).unwrap_or(0);
+    let opener = (clause..at)
+        .map(|k| line.word(k))
+        .find(|word| !joins(word) && *word != "even");
+    let goes_on = !ends && !joins(line.word(at + len));
+    // "You know what I mean, but he doesn't."
+    let needed = !goes_on
+        && if at == 0 {
+            !ends
+        } else {
+            line.pause(at) && opener.is_some_and(waits_for_a_clause)
+        };
+    line.pause(at + len)
+        && (line.pause(at) || joined)
+        && !needed
+        && !matches!(prev, "know" | "knows")
+}
+
+/// The phrases somebody talks with, each with a meaning of its own where it is not set off.
+const TALK: &[[&str; 2]] = &[
+    ["you", "know"],
+    ["i", "mean"],
+    ["i", "guess"],
+    ["i", "suppose"],
+    ["i", "think"],
+];
+
+/// `wrote`, an edit of `said`, leaves out a "you know" or an "I guess" that the sentence needs.
+pub(super) fn loses_more_than_talk(said: &str, wrote: &str) -> bool {
+    let wrote = lower_words(wrote);
+    let count = |words: &[String], phrase: &[&str; 2]| {
+        words.windows(2).filter(|two| *two == phrase).count()
+    };
+    let meant: Vec<[&str; 2]> = split_sentences(said)
+        .iter()
+        .flat_map(|sentence| {
+            let words = lower_words(sentence.text);
+            let line = Line::new(sentence.text, &words);
+            let whole = line.spans.len() == words.len();
+            (0..words.len().saturating_sub(1))
+                .filter(|&at| !whole || !is_set_off(&line, at, 2))
+                .filter_map(|at| {
+                    let phrase = TALK
+                        .iter()
+                        .find(|phrase| words[at] == phrase[0] && words[at + 1] == phrase[1])?;
+                    // What stands beside a word like it was said twice.
+                    let again = words[at + 2..].starts_with(&words[at..at + 2]);
+                    (!again).then_some(*phrase)
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    TALK.iter()
+        .any(|phrase| meant.iter().filter(|other| *other == phrase).count() > count(&wrote, phrase))
 }
 
 /// "Like" is a verb, compares, or gives an example.
@@ -688,10 +738,11 @@ fn like_means_something(line: &Line<'_>, at: usize) -> bool {
         // "It is like putting a lock on an open door."
         return !(degree || next.ends_with("ly") || line.pause(at + 1));
     }
-    matches!(
-        prev,
-        "just" | "exactly" | "more" | "less" | "much" | "lot" | "bit" | "almost" | "not"
-    ) && !(acts || degree)
+    // "My kids like the pool", "he runs like the wind", "shoes like these": without a pause it may
+    // go only where the word before it cannot end anything.
+    // "Check the pump and like listen for a rattle."
+    let joined = JOINS.contains(&prev) && is_plain_verb(next);
+    !(degree || joined || names_what_it_takes(prev) || NEEDS_A_NOUN.contains(&prev))
 }
 
 /// `line` without the words marked in `cut`. A pause before them stays, unless they stood
@@ -778,6 +829,12 @@ const LEFT_OPEN: &[&str] = &[
     "i", "the", "a", "an", "to", "we", "of", "my", "your", "our", "if", "is", "are", "was", "with",
     "or", "but", "should", "could", "can", "would", "will", "be", "for", "i'm", "it's", "just",
     "like", "because", "when", "gonna", "gotta", "wanna", "have", "that's", "there's",
+];
+
+/// Words that something has to follow, so a "like" between is none of the sentence: "put like a
+/// small lamp there".
+const NEEDS_A_NOUN: &[&str] = &[
+    "a", "an", "at", "for", "in", "my", "of", "on", "our", "put", "the", "their", "with", "your",
 ];
 
 /// Words that join a filler to what stands before it ("and yeah", "also yeah").
