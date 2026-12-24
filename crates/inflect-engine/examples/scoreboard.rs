@@ -52,6 +52,8 @@ impl Case {
             bundle_id: Some(id.clone()),
             window_title: self.title.clone(),
             is_secure_field: false,
+            secret: None,
+            page: None,
         })
     }
 }
