@@ -136,6 +136,10 @@ pub(crate) enum EngineMsg {
     },
     /// The user corrected a word in the field a dictation was pasted into.
     CorrectionNoticed(super::learning::Correction),
+    /// The user is done with the field of this watch: they sent it, or left it for good.
+    FieldLeft {
+        watch: u64,
+    },
     UndoLearned {
         word: LearnedWord,
         reply: Reply<Result<bool>>,

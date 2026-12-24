@@ -395,3 +395,72 @@ fn apply_vocabulary_convenience_function_matches_compiled_matcher() {
     let out = apply_vocabulary("Open note secret and check note sektor.", &vocab).unwrap();
     assert_eq!(out, "Open NoteSector and check NoteSector.");
 }
+
+/// The recommended speech model takes no hints and writes what it knows. Invented names, and what
+/// it made of them when a system voice said them.
+#[test]
+fn a_name_is_found_by_its_sound_in_the_words_written_for_it() {
+    let vocab: Vec<VocabEntry> = [
+        "Tobiah Lindqvist",
+        "Vexera",
+        "Quorbit",
+        "NoteHarbor",
+        "T3 Code",
+        "Kasimir Dolan",
+    ]
+    .iter()
+    .map(|term| entry(term, term, &[]))
+    .collect();
+    let matcher = VocabMatcher::compile(&vocab);
+    for (heard, written) in [
+        (
+            "I asked Tobia Lindquist twice.",
+            "I asked Tobiah Lindqvist twice.",
+        ),
+        ("Open Vexara now.", "Open Vexera now."),
+        ("Is vexera's page up?", "Is Vexera's page up?"),
+        (
+            "We moved to Corbit last week.",
+            "We moved to Quorbit last week.",
+        ),
+        (
+            "Put it in note harber today.",
+            "Put it in NoteHarbor today.",
+        ),
+        ("Start tea three code again.", "Start T3 Code again."),
+        ("Start T three code again.", "Start T3 Code again."),
+        ("Casimir Dolan has it.", "Kasimir Dolan has it."),
+    ] {
+        assert_eq!(matcher.apply(heard), written);
+    }
+    for text in [
+        "It isn't a note for the harbor.",
+        "Take three codes with you.",
+        "The orbit is stable, and the core bit is new.",
+        "I met Travis and Alexis at the harbor.",
+        "He was vexed by the error.",
+        "The castle is on the hill.",
+    ] {
+        assert_eq!(matcher.apply(text), text);
+    }
+}
+
+/// Raw keeps what the recognizer wrote, except for the ways a word is known to be heard.
+#[test]
+fn raw_writes_no_name_that_only_sounds_alike() {
+    let raw = inflect_core::Settings::default()
+        .modes
+        .into_iter()
+        .find(|m| m.kind == inflect_core::ModeKind::Raw)
+        .unwrap_or_else(|| {
+            let mut mode = inflect_core::Settings::default().modes.remove(0);
+            mode.kind = inflect_core::ModeKind::Raw;
+            mode
+        });
+    let vocab = [entry("v", "Vexera", &["vex era"])];
+    let polish = |text: &str| {
+        inflect_text::polish_with_rules(text, &raw, &vocab, inflect_text::Formatting::Smart)
+            .unwrap()
+    };
+    assert_eq!(polish("open vexara and vex era"), "open vexara and Vexera");
+}

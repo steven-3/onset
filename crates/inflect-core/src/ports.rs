@@ -374,6 +374,11 @@ pub trait PastedField {
     fn read_after_leaving(&mut self, _range: Range<usize>) -> Option<FieldText> {
         None
     }
+    /// After `FieldNews::Left`: whether the user has come back to the very same field, so that it
+    /// may be read again. Reads no text.
+    fn is_back(&mut self) -> bool {
+        false
+    }
     /// Waits for news, at most `at_most`. A platform whose apps do not tell only waits.
     fn wait(&mut self, at_most: Duration) -> FieldNews {
         std::thread::sleep(at_most);

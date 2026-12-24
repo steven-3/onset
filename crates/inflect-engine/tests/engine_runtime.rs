@@ -910,6 +910,10 @@ impl PastedField for OpenField {
         })
     }
 
+    fn is_back(&mut self) -> bool {
+        !self.field.state.lock().unwrap().left
+    }
+
     fn wait(&mut self, at_most: Duration) -> FieldNews {
         let deadline = Instant::now() + at_most;
         let mut state = self.field.state.lock().unwrap();
@@ -7437,5 +7441,140 @@ fn an_edit_in_vocabulary_keeps_what_is_known_about_an_ordinary_word() {
     assert_eq!(
         pasted(&rig)[1..],
         ["Please mark the date.", "I had coffee with Marc again."]
+    );
+}
+
+fn says(rig: &Rig, text: &str) {
+    *rig.stt.transcript_text.lock().unwrap() = text.to_owned();
+}
+
+/// Somebody dictates two sentences, and only then sees the name in the first one.
+#[test]
+fn a_name_corrected_in_the_dictation_before_the_last_one_counts() {
+    let rig = Rig::new("learn-earlier", KATELYN);
+    let field = &rig.front_app.field;
+    field.holds(&format!("{KATELYN}|"));
+    dictate_again(&rig, 1);
+    field.wait_for_reads(1);
+    let more = "She has the big box too.";
+    says(&rig, more);
+    field.holds(&format!("{KATELYN} {more}|"));
+    dictate_again(&rig, 2);
+    field.wait_for_reads(4);
+    field.holds(&format!("Please ask Kaitlyn a|bout the keys. {more}"));
+    let word = wait_learned(&rig, 1);
+    assert_eq!(
+        (word.heard.as_str(), word.term.as_str()),
+        ("Katelyn", "Kaitlyn")
+    );
+}
+
+/// Somebody looks the name up in another app, and comes back to write it.
+#[test]
+fn a_name_corrected_after_coming_back_to_the_field_counts() {
+    let rig = Rig::new("learn-back-again", KATELYN);
+    let field = &rig.front_app.field;
+    field.holds(&format!("{KATELYN}|"));
+    dictate_again(&rig, 1);
+    field.wait_for_reads(1);
+    field.leave();
+    std::thread::sleep(Duration::from_millis(700));
+    let reads = field.reads.load(Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(field.reads.load(Ordering::SeqCst), reads, "read while away");
+    field.holds("Please ask Kaitlyn a|bout the keys.");
+    assert_eq!(wait_learned(&rig, 1).term, "Kaitlyn");
+}
+
+/// Nobody touched the text: the same words were said again and one came out right.
+#[test]
+fn a_dictation_said_again_with_one_name_right_teaches_it_once_it_was_left_alone() {
+    let first = "Move the files to versel before lunch.";
+    let second = "Move the files to Vercel before lunch.";
+    let rig = Rig::new("learn-again", first);
+    let field = &rig.front_app.field;
+    field.holds(&format!("{first}|"));
+    dictate_again(&rig, 1);
+    field.wait_for_reads(1);
+    // Deleted, and said again.
+    field.holds("|");
+    field.wait_for_reads(1);
+    std::thread::sleep(Duration::from_millis(50));
+    says(&rig, second);
+    field.holds(&format!("{second}|"));
+    dictate_again(&rig, 2);
+    field.wait_for_reads(1);
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(learned(&rig).is_empty(), "the user may still change it");
+    // Sent.
+    field.holds("|");
+    let word = wait_learned(&rig, 1);
+    assert_eq!(
+        (word.heard.as_str(), word.term.as_str()),
+        ("versel", "Vercel")
+    );
+    assert!(rig.engine.undo_learned(&word).unwrap());
+    assert!(rig.engine.list_vocab().unwrap().is_empty());
+}
+
+#[test]
+fn a_name_spelled_out_loud_is_learned_from_the_dictation_itself() {
+    let rig = Rig::new(
+        "learn-spelled",
+        "Please ask Caitlin, K A I T L Y N, about the keys.",
+    );
+    with_settings(&rig, |s| s.smart_formatting = true);
+    dictate_again(&rig, 1);
+    assert_eq!(pasted(&rig), [KAITLYN]);
+    let word = wait_learned(&rig, 1);
+    assert_eq!(
+        (word.heard.as_str(), word.term.as_str()),
+        ("Caitlin", "Kaitlyn")
+    );
+    says(&rig, "I will ask Caitlin again.");
+    dictate_again(&rig, 2);
+    assert_eq!(pasted(&rig)[1], "I will ask Kaitlyn again.");
+}
+
+/// The word was right this time, and the user has to write it again. That happens once.
+#[test]
+fn a_learned_word_the_user_writes_back_goes_by_itself() {
+    let rig = Rig::new("learn-back", KATELYN);
+    dictate_and_correct(&rig);
+    wait_learned(&rig, 1);
+    let field = &rig.front_app.field;
+    field.holds(&format!("{KAITLYN}|"));
+    dictate_again(&rig, 2);
+    field.wait_for_reads(1);
+    field.holds("Please ask Katelyn a|bout the keys.");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !rig.engine.list_vocab().unwrap().is_empty() {
+        assert!(Instant::now() < deadline, "it is still there");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    field.leave();
+    dictate_again(&rig, 3);
+    assert_eq!(pasted(&rig), [KATELYN, KAITLYN, KATELYN]);
+    assert_eq!(learned(&rig).len(), 1, "nothing is told about it");
+}
+
+/// "claude", typed in a hurry over "clawed".
+#[test]
+fn a_word_learned_in_small_letters_never_takes_a_capital_and_gets_it_back() {
+    let rig = Rig::new("learn-capital", "Ask clawed about the keys.");
+    let field = &rig.front_app.field;
+    field.holds("Ask clawed about the keys.|");
+    dictate_again(&rig, 1);
+    field.wait_for_reads(1);
+    field.holds("Ask claude a|bout the keys.");
+    assert_eq!(wait_learned(&rig, 1).term, "claude");
+    field.leave();
+    says(&rig, "I will ask Claude about it.");
+    dictate_again(&rig, 2);
+    says(&rig, "Ask clawed about the keys.");
+    dictate_again(&rig, 3);
+    assert_eq!(
+        pasted(&rig)[1..],
+        ["I will ask Claude about it.", "Ask Claude about the keys."]
     );
 }

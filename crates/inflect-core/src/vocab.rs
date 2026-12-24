@@ -16,7 +16,8 @@ pub struct VocabEntry {
     pub enabled: bool,
     pub hits: u32,
     /// The words of `heard_as`, or the term itself, that are ordinary words too ("mark" for
-    /// "Marc"). They become the term only where the text around them shows a name. Set by Onset
+    /// "Marc"). They become the term only where the text around them shows a name. One with the
+    /// words beside it ("rock four" for "Grok") says where it was the term once, and is it again. Set by Onset
     /// for what it learned by itself; a word the user typed in is replaced everywhere.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub in_names: Vec<String>,

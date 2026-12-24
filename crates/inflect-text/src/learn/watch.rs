@@ -25,8 +25,8 @@ const EDGE: usize = 24;
 const SETTLED: Duration = Duration::from_secs(3);
 /// How long ago the last change must be when the field is lost, as by sending the message, in an
 /// app that tells about every change. A shorter time could mean that the last letters of the word
-/// were never seen.
-const SEEN_WHOLE: Duration = Duration::from_millis(150);
+/// were never seen. Nobody types two letters and sends in this time.
+const SEEN_WHOLE: Duration = Duration::from_millis(80);
 /// How long a word must have been seen the same when the app does not tell, and letters could have
 /// been typed since the last look.
 const SEEN_TWICE: Duration = Duration::from_millis(900);
@@ -35,6 +35,9 @@ const SEEN_TWICE: Duration = Duration::from_millis(900);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Noticed {
     pub correction: CorrectionCandidate,
+    /// It can only be another spelling. Otherwise the user put other words in the place of a term
+    /// that was named in `Watched::knows`, and nothing is known about them.
+    pub is_spelling: bool,
     /// The user went on changing the word that taught something last. This is what it should have
     /// taught.
     pub replaces_last: bool,
@@ -65,16 +68,20 @@ pub struct Watched {
     length: usize,
     changes: Vec<Change>,
     taught: Vec<(Range<usize>, CorrectionCandidate)>,
+    /// The terms the vocabulary may have written into the insertion.
+    terms: Vec<String>,
     is_told: bool,
     edges: Edges,
 }
 
-/// The ends of the paragraphs right before and behind the insertion, when the app reads them
-/// without a space between: Chromium leaves paragraph breaks out of its text.
+/// The ends of the paragraphs right before and behind the insertion and of the ones in it, when the
+/// app reads them without a space between: Chromium leaves paragraph breaks out of its text.
 #[derive(Default)]
 struct Edges {
     before: Option<String>,
     behind: Option<String>,
+    /// The end of each paragraph of the insertion and the start of the next one.
+    inside: Vec<(String, String)>,
 }
 
 /// A change that will teach something once it is finished.
@@ -82,6 +89,7 @@ struct Change {
     /// The words of `old` that were changed.
     at: Range<usize>,
     correction: CorrectionCandidate,
+    is_spelling: bool,
     since: Instant,
     last_seen: Instant,
     /// The cursor is not at the word any more.
@@ -89,7 +97,12 @@ struct Change {
 }
 
 /// A change in one look, with the bytes of the field's text that hold it now.
-type Judged = (Range<usize>, CorrectionCandidate, Range<usize>);
+struct Judged {
+    at: Range<usize>,
+    correction: CorrectionCandidate,
+    is_spelling: bool,
+    bytes: Range<usize>,
+}
 
 impl Watched {
     /// Where to look for `inserted` just after the paste, when the cursor stands behind it.
@@ -134,9 +147,18 @@ impl Watched {
             ours,
             changes: Vec::new(),
             taught: Vec::new(),
+            terms: Vec::new(),
             is_told: false,
             edges,
         })
+    }
+
+    /// The terms of the vocabulary, to notice when one was written that was not meant.
+    pub fn knows(&mut self, terms: impl IntoIterator<Item = String>) {
+        self.terms = terms
+            .into_iter()
+            .filter(|term| self.inserted.contains(term.as_str()))
+            .collect();
     }
 
     /// The app tells about changes as they happen, and each is followed by a look at once.
@@ -147,6 +169,13 @@ impl Watched {
     /// What to read of the field next: the insertion, and a little on each side.
     pub fn range(&self) -> Range<usize> {
         self.start.saturating_sub(REACH)..self.start + self.length + 2 * REACH
+    }
+
+    /// What to read to find `earlier`, a text that went into the field before this one.
+    pub fn range_before(&self, earlier: &str) -> Option<Range<usize>> {
+        let length = utf16(earlier);
+        (length <= LONGEST)
+            .then(|| self.start.saturating_sub(length + LONGEST)..self.start + self.length + REACH)
     }
 
     /// Whether a change waits to be finished, so the next look should come soon.
@@ -187,7 +216,13 @@ impl Watched {
             if old.is_empty() || !self.is_ours(&old) {
                 continue;
             }
-            for (at, correction, bytes) in self.judged(old, &new[now_at]) {
+            for judged in self.judged(old, &new[now_at]) {
+                let Judged {
+                    at,
+                    correction,
+                    is_spelling,
+                    bytes,
+                } = judged;
                 if self
                     .taught
                     .iter()
@@ -203,6 +238,7 @@ impl Watched {
                 changes.push(Change {
                     at,
                     correction,
+                    is_spelling,
                     since,
                     last_seen: now,
                     // At either end of the word somebody may still be typing it.
@@ -239,9 +275,15 @@ impl Watched {
     /// What the words `new` in place of `old` teach.
     fn judged(&self, old: Range<usize>, new: &[Word]) -> Vec<Judged> {
         let judge = |old: Range<usize>, new: &[Word]| -> Option<Judged> {
-            let correction = judge(&self.old[old.clone()], new, &self.inserted)?;
-            let bytes = new.first()?.start..new.last()?.end;
-            Some((old, correction, bytes))
+            let words = &self.old[old.clone()];
+            let correction = judge(words, new, &self.inserted);
+            let is_spelling = correction.is_some();
+            Some(Judged {
+                at: old,
+                correction: correction.or_else(|| self.not_the_term(words, new))?,
+                is_spelling,
+                bytes: new.first()?.start..new.last()?.end,
+            })
         };
         if let Some(found) = judge(old.clone(), new) {
             return vec![found];
@@ -271,6 +313,20 @@ impl Watched {
         Vec::new()
     }
 
+    /// `new` in the place of a term the vocabulary may have written.
+    fn not_the_term(&self, old: &[Word], new: &[Word]) -> Option<CorrectionCandidate> {
+        let joined = |words: &[Word]| -> String {
+            let words: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+            let phrase = words.join(" ");
+            phrase.strip_suffix("'s").unwrap_or(&phrase).to_owned()
+        };
+        let heard = joined(old);
+        (new.len() <= 4 && self.terms.contains(&heard)).then(|| CorrectionCandidate {
+            heard,
+            replacement: joined(new),
+        })
+    }
+
     /// Keeps up with text typed before the insertion, which moves it.
     fn follow(&mut self, same: &[(usize, usize)], new: &[Word], field: &FieldText) {
         if let Some((old, now)) = same.iter().find(|(old, _)| self.ours.contains(old)) {
@@ -286,7 +342,12 @@ impl Watched {
                 self.changes.push(change);
                 continue;
             }
-            let Change { at, correction, .. } = change;
+            let Change {
+                at,
+                correction,
+                is_spelling,
+                ..
+            } = change;
             let replaces_last = self.taught.last().is_some_and(|(last, _)| *last == at);
             if replaces_last {
                 self.taught.pop();
@@ -298,6 +359,7 @@ impl Watched {
             self.taught.push((at, correction.clone()));
             out.push(Noticed {
                 correction,
+                is_spelling,
                 replaces_last,
             });
         }
@@ -333,21 +395,38 @@ fn cursor_byte(field: &FieldText) -> Option<usize> {
 impl Edges {
     /// `inserted` ends at the cursor. A letter or a mark right against it is another paragraph's.
     fn of(inserted: &str, field: &FieldText) -> Self {
-        let Some(end) = cursor_byte(field) else {
-            return Self::default();
+        let mut inside = Vec::new();
+        let mut whole = String::with_capacity(inserted.len());
+        for line in inserted.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            if !whole.is_empty() {
+                inside.push((last_of(&whole).to_owned(), first_of(line).to_owned()));
+            }
+            whole.push_str(line);
+        }
+        // Either the app reads the breaks, or it leaves out every one.
+        let (inserted, inside) = if !inside.is_empty() && field.text.contains(&whole) {
+            (whole.as_str(), inside)
+        } else {
+            (inserted, Vec::new())
         };
-        let (until, behind) = field.text.split_at(end);
-        let Some(before) = until.trim_end().strip_suffix(inserted) else {
-            return Self::default();
+        let around = || {
+            let (until, behind) = field.text.split_at(cursor_byte(field)?);
+            let before = until.trim_end().strip_suffix(inserted)?;
+            Some((until, before, behind))
         };
-        let first = before.char_indices().rev().take(EDGE).last();
-        let last = behind.char_indices().nth(EDGE);
+        let Some((until, before, behind)) = around() else {
+            return Self {
+                inside,
+                ..Self::default()
+            };
+        };
         Self {
             before: before
                 .ends_with(|c: char| !c.is_whitespace())
-                .then(|| before[first.map_or(0, |(at, _)| at)..].to_owned()),
+                .then(|| last_of(before).to_owned()),
             behind: (until.trim_end() == until && behind.starts_with(char::is_alphanumeric))
-                .then(|| behind[..last.map_or(behind.len(), |(at, _)| at)].to_owned()),
+                .then(|| first_of(behind).to_owned()),
+            inside,
         }
     }
 
@@ -357,9 +436,33 @@ impl Edges {
         let before = before.and_then(|edge| Some(text.find(edge)? + edge.len()));
         let behind = self.behind.as_deref().and_then(|edge| text.rfind(edge));
         let mut places: Vec<usize> = before.into_iter().chain(behind).collect();
+        // A name at either side may have been corrected, so one of the two is enough.
+        let mut from = 0;
+        for (end, start) in &self.inside {
+            let rest = &text[from..];
+            let place = rest
+                .find(&format!("{end}{start}"))
+                .map(|at| at + end.len())
+                .or_else(|| rest.find(start.as_str()).filter(|_| start.len() > 3))
+                .or_else(|| Some(rest.find(end.as_str()).filter(|_| end.len() > 3)? + end.len()));
+            if let Some(place) = place {
+                from += place;
+                places.push(from);
+            }
+        }
         places.sort_unstable();
         places
     }
+}
+
+fn first_of(text: &str) -> &str {
+    let end = text.char_indices().nth(EDGE);
+    &text[..end.map_or(text.len(), |(at, _)| at)]
+}
+
+fn last_of(text: &str) -> &str {
+    let first = text.char_indices().rev().take(EDGE).last();
+    &text[first.map_or(0, |(at, _)| at)..]
 }
 
 /// The words of what was read, without the ones cut at its ends.
@@ -392,7 +495,7 @@ fn whole_words(field: &FieldText, edges: &Edges) -> Vec<Word> {
 }
 
 /// The longest run of words both have in the same order, as pairs of places.
-fn same_words(old: &[String], new: &[Word]) -> Vec<(usize, usize)> {
+pub(super) fn same_words(old: &[String], new: &[Word]) -> Vec<(usize, usize)> {
     let is_same = |(old, new): &(&String, &Word)| **old == new.text;
     let head = old.iter().zip(new).take_while(is_same).count();
     let (old_rest, new_rest) = (&old[head..], &new[head..]);
@@ -434,7 +537,7 @@ fn same_words(old: &[String], new: &[Word]) -> Vec<(usize, usize)> {
 }
 
 /// The stretches between the words that stayed.
-fn hunks(
+pub(super) fn hunks(
     same: &[(usize, usize)],
     old_len: usize,
     new_len: usize,

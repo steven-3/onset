@@ -192,6 +192,16 @@ impl PastedField for AxPastedField {
         self.text(range, Instant::now() + READ_BUDGET)
     }
 
+    fn is_back(&mut self) -> bool {
+        if front_pid() != Some(self.pid) || !self.has_focus() {
+            return false;
+        }
+        self.is_left = false;
+        self.news.left.set(false);
+        self.news.focus.set(false);
+        true
+    }
+
     fn wait(&mut self, at_most: Duration) -> FieldNews {
         if self.observer.is_none() {
             std::thread::sleep(at_most);

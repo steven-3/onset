@@ -3,11 +3,14 @@
 //! word, a tense, a typo, a number, another person) must teach nothing, so each rule here says
 //! no unless the edit can only be a spelling.
 
-use super::ordinary::{is_function_word, is_ordinary, is_ordinary_phrase, plain_words};
+use super::ordinary::{
+    is_function_word, is_known_name, is_ordinary, is_ordinary_phrase, plain_words,
+};
 use super::sound::{names_sound_alike, plain_letters};
 use super::{CorrectionCandidate, has_valid_term_chars, is_plausible_mishearing};
 use crate::phonetic::{damerau_levenshtein, phonetic_code};
 use crate::smart::{looks_english, looks_foreign};
+use crate::sounds::{Sounds, apart};
 
 /// A word of some text, without the punctuation around it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -228,6 +231,69 @@ fn is_other_form(a: &str, b: &str) -> bool {
 }
 
 fn sounds_the_same(heard: &str, meant: &str, heard_letters: &str, meant_letters: &str) -> bool {
+    let is_slip = starts_lower(heard)
+        && is_ordinary(heard_letters)
+        && (heard_letters.len() >= 6 || starts_lower(meant))
+        && !is_known_name(meant_letters)
+        && is_typed_wrong(heard_letters, meant_letters);
+    !is_slip
+        && (is_the_same_name(heard, meant, heard_letters, meant_letters)
+            || is_heard_for(heard, meant))
+}
+
+/// Whether `heard` is what a recognizer that does not know `meant` writes for it: "clawed" for
+/// "Claude", "rock" for "Grok". People also put a name in the place of an ordinary word or of
+/// another name on purpose, and then the two hardly ever sound alike. The shorter they are the
+/// likelier that is, and the closer they have to be.
+fn is_heard_for(heard: &str, meant: &str) -> bool {
+    let (a, b) = (Sounds::of(heard), Sounds::of(&said_apart(meant)));
+    let words = plain_words(heard);
+    let is_name = words.len() == 1 && heard.starts_with(char::is_uppercase);
+    let ordinary = words.iter().all(|w| w.len() == 1 || is_ordinary(w));
+    // Written like no person's name: "PostHog", "T3 Code".
+    let is_brand = meant.chars().any(|c| c.is_ascii_digit())
+        || meant.split(' ').any(|word| {
+            word.chars().any(char::is_lowercase) && word.chars().skip(1).any(char::is_uppercase)
+        });
+    let known = is_known_name(&meant.to_lowercase());
+    let limit = match (is_name, ordinary) {
+        // Two names. Only `is_the_same_name` tells those apart.
+        (true, false) if !is_brand => return false,
+        (true, _) if !is_brand => 60,
+        (true, _) => 150,
+        _ if known => 100,
+        _ if a.weight().min(b.weight()) < 300 => 230,
+        (_, true) => 260,
+        (_, false) => 340,
+    };
+    apart(&a, &b, limit) <= limit
+}
+
+/// `typed` is `word` with a slip of the finger in it: "meetign".
+fn is_typed_wrong(word: &str, typed: &str) -> bool {
+    let sorted = |s: &str| {
+        let mut letters = s.as_bytes().to_vec();
+        letters.sort_unstable();
+        letters
+    };
+    damerau_levenshtein(word.as_bytes(), typed.as_bytes()) <= 1 || sorted(word) == sorted(typed)
+}
+
+/// `term` with its parts as words of their own: "NoteSector" is said as two.
+pub(crate) fn said_apart(term: &str) -> String {
+    let mut out = String::with_capacity(term.len() + 4);
+    let mut was_lower = false;
+    for c in term.chars() {
+        if was_lower && c.is_uppercase() {
+            out.push(' ');
+        }
+        was_lower = c.is_lowercase();
+        out.push(c);
+    }
+    out
+}
+
+fn is_the_same_name(heard: &str, meant: &str, heard_letters: &str, meant_letters: &str) -> bool {
     let several = heard.contains(' ');
     if !several && !meant.contains(' ') {
         if names_sound_alike(heard, meant) {
