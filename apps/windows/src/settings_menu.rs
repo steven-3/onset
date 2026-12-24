@@ -6,7 +6,7 @@ use crate::recent::{escape_mnemonics, one_line, one_line_preview};
 use crate::tray_model::windows_hotkey_label;
 use inflect_core::{
     HotkeyBinding, InflectError, Mode, ModeId, Result, SettingDescriptor, SettingKind,
-    SettingListSource, SettingValue, Settings, WarmPolicy, set_setting,
+    SettingListSource, SettingValue, Settings, WarmPolicy, language_menu, set_setting,
 };
 use inflect_engine::Engine;
 use std::ops::RangeInclusive;
@@ -282,10 +282,25 @@ fn list_choices(
     settings: &Settings,
     lists: &MenuLists,
 ) -> Choices {
-    let modes;
+    let (modes, languages);
     let read = match source {
         SettingListSource::Microphones => lists.microphones.as_ref(),
         SettingListSource::SpeechModels => lists.speech_models.as_ref(),
+        SettingListSource::Languages => {
+            // Every language of any model. The engine speaks English to a model that does not
+            // know the chosen one.
+            languages = Some(
+                language_menu(now, None, &[])
+                    .choices
+                    .into_iter()
+                    .map(|(id, name)| ListChoice {
+                        id: id.to_owned(),
+                        name: name.to_owned(),
+                    })
+                    .collect(),
+            );
+            Some(&languages)
+        }
         SettingListSource::Modes => {
             modes = Some(
                 settings

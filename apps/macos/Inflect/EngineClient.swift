@@ -125,6 +125,8 @@ nonisolated struct Settings: Codable {
     var activation = Activation.holdAndDoubleTap
     var micDevice: String?
     var speechModel: ModelId?
+    /// A language code, or "any". Nil is this Mac's first language.
+    var spokenLanguage: String?
     /// Read and changed with `picked`, `pick` and `otherApps`.
     var mode: ModeId = "clean"
     var modeForOtherApps: ModeId?

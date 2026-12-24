@@ -9,7 +9,7 @@ use inflect_audio::{SpeechGate, read_wav_16k_mono, trim_to_speech};
 use inflect_core::{
     AudioLevel, AudioSource, InflectError, LiveText, Mode, ModeId, ModeKind, ModelCapabilities,
     ModelId, Result, SessionEvent, SessionId, SessionState, SttEngine, SttOptions, SttStream,
-    Timings, Transcript, copy,
+    Timings, Transcript, copy, wanted_language,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -493,7 +493,10 @@ impl EngineActor {
 
     pub(super) fn build_stt_options(&self) -> SttOptions {
         SttOptions {
-            language: None,
+            language: wanted_language(
+                self.settings.spoken_language.as_deref(),
+                self.computer_language.as_deref(),
+            ),
             hints: self.vocab_matcher.hints().to_vec(),
             word_timings: false,
             // Every other mode drops them later anyway, and so do the styles an app rule picks.

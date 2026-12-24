@@ -488,6 +488,10 @@ pub struct Settings {
     pub activation: Activation,
     pub mic_device: Option<String>,
     pub speech_model: Option<ModelId>,
+    /// The language the user speaks: a code such as `en`, or [`crate::ANY_LANGUAGE`]. `None` is
+    /// this computer's first language, or English when the speech model does not know it. A
+    /// file written before this existed loads with `None`.
+    pub spoken_language: Option<String>,
     /// The mode picked for every app, or on Auto the mode of the apps no rule names. Read it with
     /// `picked` and change it with `pick` (`pick.rs`).
     pub mode: ModeId,
@@ -530,6 +534,7 @@ impl Default for Settings {
             activation: Activation::default(),
             mic_device: None,
             speech_model: None,
+            spoken_language: None,
             mode: ModeId::clean(),
             mode_for_other_apps: None,
             modes: Mode::built_in(),

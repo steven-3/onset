@@ -263,6 +263,7 @@ pub(crate) fn spawn_runtime(
         self_tx: tx.clone(),
         obs_tx,
         settings,
+        computer_language: inflect_platform::first_language(),
         session: SessionState::Idle,
         next_session: SessionId(1),
         active_meta: None,
@@ -340,6 +341,8 @@ struct EngineActor {
     self_tx: mpsc::Sender<EngineMsg>,
     obs_tx: mpsc::Sender<(Arc<dyn EngineObserver>, ObserverEvent)>,
     settings: Settings,
+    /// This computer's first language when Onset started, as a tag such as `en-US`.
+    computer_language: Option<String>,
     session: SessionState,
     next_session: SessionId,
     active_meta: Option<ActiveSessionMeta>,

@@ -95,6 +95,13 @@ pub const UNDO: &str = "Undo";
 /// Under "Learn from your corrections" while nothing may be kept.
 pub const LEARN_NEEDS_HISTORY: &str = "Off while dictations are not saved.";
 
+/// The last choice under "Language", for people who mix languages.
+pub const ANY_LANGUAGE_LABEL: &str = "Any language";
+/// Under "Language" when the speech model leaves no choice.
+pub fn only_language(name: &str) -> String {
+    format!("This speech model knows only {name}.")
+}
+
 pub const HISTORY_RAW: &str = "What you said";
 /// In place of the words of a dictation that a password field was part of.
 pub const HISTORY_HIDDEN: &str = "Kept from a password field";

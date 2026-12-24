@@ -322,13 +322,14 @@ impl Drop for NativeSttStream {
 pub(super) fn run_native_stream_loop(
     session: &mut Session,
     opts: &SttOptions,
+    language: &PassLanguage,
     profile: ModelProfile,
     parakeet_buffered: bool,
     cmd_rx: Receiver<StreamCmd>,
     ready_tx: Sender<Result<()>>,
     shared: &Arc<Mutex<StreamSharedState>>,
 ) {
-    let run_opts = build_run_options(opts, profile, None, false);
+    let run_opts = build_run_options(opts, language, profile, None, false);
     let stream_opts = StreamOptions {
         family: if parakeet_buffered {
             // Spike's balanced (70, 7, 7) config: ~72 ms finalize p50, clean accuracy.
@@ -393,7 +394,8 @@ pub(super) fn run_native_stream_loop(
                 let res = stream.finalize().map(|_| {
                     let infer_ms = elapsed_ms(started_at);
                     let snap = stream.snapshot();
-                    convert_transcript(snap, opts, 0, samples_to_ms(total_samples), infer_ms)
+                    let audio_ms = samples_to_ms(total_samples);
+                    convert_transcript(snap, opts, language, 0, audio_ms, infer_ms)
                 });
                 let mapped = res.map_err(|err| {
                     InflectError::Stt(format!("native stream finalize failed: {err}"))
@@ -429,12 +431,14 @@ pub(super) enum Decoded {
 pub(super) struct ClauseDecoder<'a> {
     pub(super) session: &'a mut Session,
     pub(super) opts: &'a SttOptions,
+    pub(super) language: &'a PassLanguage,
     pub(super) profile: ModelProfile,
     pub(super) trim: Option<TrimConfig>,
     pub(super) runs: RunControl,
     pub(super) text: String,
     pub(super) segments: Vec<Segment>,
-    pub(super) language: Option<String>,
+    /// The language of the first clause that has one.
+    pub(super) heard_language: Option<String>,
 }
 
 impl ClauseDecoder<'_> {
@@ -466,12 +470,18 @@ impl ClauseDecoder<'_> {
         } else {
             None
         };
-        let run_opts = build_run_options(self.opts, self.profile, prompt, force_word_timings);
+        let run_opts = build_run_options(
+            self.opts,
+            self.language,
+            self.profile,
+            prompt,
+            force_word_timings,
+        );
         let mut pcm = raise_soft_speech(pcm);
         if silence_fill > 0 {
             pcm.to_mut().extend(std::iter::repeat_n(0.0, silence_fill));
         }
-        let raw = match self.session.run(&pcm, &run_opts) {
+        let raw = match self.language.run(self.session, &pcm, run_opts) {
             Ok(raw) => raw,
             Err(_) if self.session.was_aborted() => return Ok(Decoded::Cancelled),
             Err(err) => {
@@ -493,10 +503,10 @@ impl ClauseDecoder<'_> {
         } else {
             Vec::new()
         };
-        let language = raw.language.clone();
         let converted = convert_transcript(
             raw,
             self.opts,
+            self.language,
             start_ms.saturating_add(lead_ms),
             samples_to_ms(samples.len()),
             0,
@@ -504,15 +514,15 @@ impl ClauseDecoder<'_> {
         Ok(Decoded::Clause(Clause {
             text: converted.text,
             segments: converted.segments,
-            language,
+            language: converted.language,
             words,
             lead_samples,
         }))
     }
 
     fn commit(&mut self, clause: Clause) {
-        if self.language.is_none() {
-            self.language = clause.language;
+        if self.heard_language.is_none() {
+            self.heard_language = clause.language;
         }
         self.text = join_chunk_text(&self.text, &clause.text);
         self.segments.extend(clause.segments);
@@ -1106,9 +1116,9 @@ pub(super) fn run_pause_chunked_loop(
                     text: std::mem::take(&mut clauses.text),
                     segments: std::mem::take(&mut clauses.segments),
                     language: clauses
-                        .language
+                        .heard_language
                         .take()
-                        .or_else(|| normalize_language(&clauses.opts.language)),
+                        .or_else(|| clauses.language.expected.clone()),
                     audio_ms,
                     infer_ms,
                 });

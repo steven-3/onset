@@ -661,6 +661,13 @@ pub fn setting_descriptors() -> Vec<FfiSettingDescriptor> {
         .collect()
 }
 
+/// The languages to choose from with a speech model that lists `model_languages`, and the one in
+/// use when `choice` is what the settings hold.
+#[uniffi::export]
+pub fn language_menu(choice: Option<String>, model_languages: Vec<String>) -> FfiLanguageMenu {
+    inflect_engine::language_menu(choice.as_deref(), &model_languages).into()
+}
+
 #[uniffi::export]
 pub fn get_setting_value(settings: FfiSettings, id: String) -> Result<FfiSettingValue, FfiError> {
     let core: Settings = settings.into();

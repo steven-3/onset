@@ -7,6 +7,7 @@ extension Settings {
         activation = value.activation
         micDevice = value.micDevice
         speechModel = value.speechModel.map { ModelId($0) }
+        spokenLanguage = value.spokenLanguage
         mode = ModeId(value.mode)
         modeForOtherApps = value.modeForOtherApps.map { ModeId($0) }
         modes = value.modes.map(Mode.init)
@@ -30,6 +31,7 @@ extension Settings {
         value.activation = activation
         value.micDevice = micDevice
         value.speechModel = speechModel?.value
+        value.spokenLanguage = spokenLanguage
         value.mode = mode.value
         value.modeForOtherApps = modeForOtherApps?.value
         value.providers = providers.map(\.record)
