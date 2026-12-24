@@ -15,6 +15,7 @@ members = [
     "crates/inflect-mobile",
     "crates/inflect-cli",
 ]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -39,6 +40,10 @@ inflect-models = { path = "crates/inflect-models" }
 inflect-update = { path = "crates/inflect-update" }
 inflect-platform = { path = "crates/inflect-platform" }
 inflect-engine = { path = "crates/inflect-engine" }
+
+# The speech library with one change of ours. vendor/README.md says what, why and how to undo it.
+[patch.crates-io]
+transcribe-cpp-sys = { path = "vendor/transcribe-cpp-sys" }
 
 [profile.release]
 opt-level = 3

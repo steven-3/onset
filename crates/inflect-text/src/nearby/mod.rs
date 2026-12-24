@@ -11,7 +11,7 @@ mod place;
 mod sound;
 
 use crate::known_names::names_to_know;
-use crate::learn::is_ordinary;
+use crate::learn::{is_ordinary, is_ordinary_phrase};
 use crate::smart::looks_foreign;
 pub use go_on::go_on;
 use inflect_core::ScreenText;
@@ -21,8 +21,28 @@ use sound::Phone;
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-/// The most hints a recognizer gets. More of them pull ordinary words towards names.
-const MAX_HINTS: usize = 60;
+/// The most names a recognizer listens for. In 1,246 clips a list of 50 wrote one of them for
+/// another name that sounds like it, and longer ones did so more often.
+const MAX_NAMES: usize = 50;
+/// How many of them the window has room for, however many words the user taught Onset.
+const ROOM_FOR_THE_WINDOW: usize = 20;
+
+/// What a recognizer that hears names better when it knows them listens for: of the words the user
+/// `taught` Onset, in their order, those that are names, then the names the window shows. A name
+/// that is an ordinary word too ("Linear", "Corrections") is not among them: the recognizer knows
+/// the word, and would write it for others that sound like it.
+pub fn names_to_hear(taught: &[String], nearby: Option<&Nearby>) -> Vec<String> {
+    let numbered = |name: &str| name.contains(|c: char| c.is_ascii_digit());
+    let shown: Vec<String> = nearby.into_iter().flat_map(Nearby::names).collect();
+    taught
+        .iter()
+        .filter(|name| numbered(name) || !is_ordinary_phrase(name))
+        .take(MAX_NAMES - shown.len().min(ROOM_FOR_THE_WINDOW))
+        .cloned()
+        .chain(shown)
+        .take(MAX_NAMES)
+        .collect()
+}
 
 #[derive(Default)]
 pub struct Nearby {
@@ -105,13 +125,14 @@ impl Nearby {
         self.words.is_empty()
     }
 
-    /// For a recognizer that takes words to listen for, the most likely ones first.
-    pub fn hints(&self) -> Vec<String> {
+    /// The names the window shows, those nearest to the cursor first. Not what is said in other
+    /// words than it is written in, like a file, and not a name with the number that only stands
+    /// beside it ("Kaitlyn 10" in a chat).
+    fn names(&self) -> impl Iterator<Item = String> {
         self.words
             .iter()
-            .take(MAX_HINTS)
+            .filter(|w| w.kind() == Kind::Name && !ends_in_a_count(w.text()))
             .map(|w| w.term.text.clone())
-            .collect()
     }
 
     /// `text` with the words of the screen where it has something that sounds like them. `None`
@@ -124,6 +145,12 @@ impl Nearby {
         }
         place::put_right(text, &self.words, &taught)
     }
+}
+
+/// "Kaitlyn 10", not "Opus 5.6".
+fn ends_in_a_count(name: &str) -> bool {
+    let last = name.rsplit(' ').next().unwrap_or_default();
+    last.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// The words `term` is said in, for each way to say it.
@@ -300,6 +327,32 @@ mod tests {
             .into_iter()
             .map(|way| way.words.join(" "))
             .collect()
+    }
+
+    #[test]
+    fn a_recognizer_listens_for_names_only() {
+        let screen = ScreenText {
+            before_cursor: "I spoke with Siobhan".to_owned(),
+            pieces: vec![
+                "Kaitlyn 10:02  Opus 5.6 is done, see src/ledger_test.py and kubectl".to_owned(),
+            ],
+            ..ScreenText::default()
+        };
+        let nearby = Nearby::new(Some(&screen), &["Vercel".to_owned()]);
+        let taught = ["Zustand", "Linear", "Hugging Face", "Opus 4.8"].map(str::to_owned);
+        assert_eq!(
+            names_to_hear(&taught, Some(&nearby)),
+            [
+                "Zustand", "Opus 4.8", "Siobhan", "Kaitlyn", "Opus 5.6", "Opus"
+            ]
+        );
+        assert_eq!(names_to_hear(&taught, None), ["Zustand", "Opus 4.8"]);
+
+        // Many taught words leave room for the names of the window.
+        let many: Vec<String> = (0..80).map(|n| format!("Zustand {n}")).collect();
+        let heard = names_to_hear(&many, Some(&nearby));
+        assert_eq!(heard.len(), MAX_NAMES);
+        assert_eq!(heard[MAX_NAMES - 4..], names_to_hear(&[], Some(&nearby)));
     }
 
     #[test]

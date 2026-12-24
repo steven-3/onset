@@ -120,7 +120,7 @@ mod tests {
         assert_eq!(nano.license, "Apache 2.0");
         assert_eq!(nano.language_count(), 14);
         assert!(nano.capabilities.word_timings);
-        assert!(!nano.capabilities.vocabulary_hints);
+        assert!(nano.capabilities.vocabulary_hints);
         assert!(!nano.capabilities.streaming);
         let nano_bench = nano.benchmarks.as_ref().expect("nano benchmarks");
         assert_eq!(nano_bench.word_errors, Some(189));

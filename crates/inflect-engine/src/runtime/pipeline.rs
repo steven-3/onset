@@ -1,4 +1,5 @@
 use super::failure::Fault;
+use super::nearby::NamesToCome;
 use super::{
     ActiveCapture, CaptureOutput, EngineActor, EngineMsg, ObserverEvent, PendingTranscribe, Reply,
     StopCaptureCmd, StyleState, elapsed_ms, epoch_ms,
@@ -12,6 +13,7 @@ use inflect_core::{
     ModelId, Result, SessionEvent, SessionId, SessionState, SttEngine, SttOptions, SttStream,
     Timings, Transcript, copy, wanted_language,
 };
+use inflect_text::names_to_hear;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -168,11 +170,12 @@ impl EngineActor {
         let device = self.settings.mic_device.clone();
         let engine_tx = self.self_tx.clone();
         let want_ahead = self.may_rewrite_ahead();
+        let names = self.names_to_come(session);
         let handle = thread::Builder::new()
             .name("inflect-audio-pump".to_owned())
             .spawn(move || {
                 run_audio_pump(
-                    session, audio, device, want_ahead, stop_rx, stream_rx, engine_tx,
+                    session, audio, device, want_ahead, names, stop_rx, stream_rx, engine_tx,
                 )
             });
 
@@ -301,6 +304,8 @@ impl EngineActor {
             // The helper most likely died. Its model is loaded again before the transcription.
             self.forget_dead_recognizer();
         }
+        // Before the next look at the field, which would hold the names back while it runs.
+        let stt_opts = self.stt_options_for(session);
         // Beside the transcription, so the rewrite after it does not wait for the look.
         self.look_at_field_on_release(session);
 
@@ -310,7 +315,6 @@ impl EngineActor {
             .filter(|m| m.session == session)
             .map(|m| m.cancel_flag.clone())
             .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
-        let stt_opts = self.build_stt_options();
 
         if self.model_load_in_flight.is_some() || self.loaded_model.is_none() {
             self.pending_transcribe = Some(PendingTranscribe {
@@ -492,6 +496,16 @@ impl EngineActor {
             });
     }
 
+    /// [`Self::build_stt_options`] with the names of the window `session` was said into, for a
+    /// pass over all of it.
+    pub(super) fn stt_options_for(&self, session: SessionId) -> SttOptions {
+        let mut opts = self.build_stt_options();
+        if let Some(names) = self.names_to_come(session).with_the_window() {
+            opts.names = names;
+        }
+        opts
+    }
+
     pub(super) fn build_stt_options(&self) -> SttOptions {
         SttOptions {
             language: wanted_language(
@@ -499,6 +513,7 @@ impl EngineActor {
                 self.computer_language.as_deref(),
             ),
             hints: self.vocab_matcher.hints().to_vec(),
+            names: names_to_hear(self.vocab_matcher.hints(), None),
             word_timings: false,
             // Every other mode drops them later anyway, and so do the styles an app rule picks.
             without_slips: !matches!(self.dictation_mode(None).kind, ModeKind::Raw),
@@ -512,11 +527,13 @@ impl EngineActor {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_audio_pump(
     session: SessionId,
     mut audio: Box<dyn AudioSource>,
     device: Option<String>,
     want_ahead: bool,
+    names: NamesToCome,
     stop_rx: mpsc::Receiver<StopCaptureCmd>,
     stream_rx: mpsc::Receiver<Box<dyn SttStream>>,
     engine_tx: mpsc::Sender<EngineMsg>,
@@ -540,6 +557,7 @@ fn run_audio_pump(
     let mut gate = SpeechGate::new();
     let mut stream: Option<Box<dyn SttStream>> = None;
     let mut stream_lost = false;
+    let mut told_names = false;
     let mut sent_first_sample = false;
     let mut sent_exhausted = false;
     let mut last_level_at: Option<Instant> = None;
@@ -557,6 +575,16 @@ fn run_audio_pump(
                 stream_backlog.clear();
             }
             stream = Some(arrived);
+        }
+        if !told_names
+            && fed.is_ok()
+            && let Some(s) = stream.as_mut()
+            && let Some(names) = names.with_the_window()
+        {
+            told_names = true;
+            if !names.is_empty() {
+                fed = s.listen_for(&names);
+            }
         }
 
         drain_buf.clear();

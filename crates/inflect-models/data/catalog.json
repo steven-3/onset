@@ -19,7 +19,7 @@
         "nl", "pl", "zh", "ja", "ko", "vi", "ar"
       ],
       "capabilities": {
-        "vocabulary_hints": false,
+        "vocabulary_hints": true,
         "word_timings": true,
         "streaming": false
       },
@@ -51,7 +51,7 @@
         "nl", "pl", "zh", "ja", "ko", "vi", "ar"
       ],
       "capabilities": {
-        "vocabulary_hints": false,
+        "vocabulary_hints": true,
         "word_timings": true,
         "streaming": false
       },

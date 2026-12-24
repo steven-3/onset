@@ -133,6 +133,8 @@ fn env_flag(name: &str) -> bool {
 #[derive(Debug, Clone, Copy)]
 struct ModelProfile {
     supports_vocabulary: bool,
+    /// It takes `SttOptions::names`.
+    hears_names: bool,
     supports_context_prompt: bool,
     supports_parakeet_buffered: bool,
     supports_transcript_style: bool,
@@ -412,6 +414,9 @@ impl SttEngine for NativeSttEngine {
             streaming: raw_caps.supports_streaming,
         };
         let is_whisper = arch == "whisper";
+        // Parakeet leaves its streaming decoder for a list, and Whisper reads one as text said
+        // before. Both get what the user taught Onset and nothing of the window.
+        let hears_names = supports_vocabulary && arch == "cohere_v2";
 
         self.loaded = Some(LoadedNative {
             model_path: model_path.to_path_buf(),
@@ -425,6 +430,7 @@ impl SttEngine for NativeSttEngine {
             },
             profile: ModelProfile {
                 supports_vocabulary,
+                hears_names,
                 supports_context_prompt,
                 supports_parakeet_buffered,
                 supports_transcript_style,
@@ -581,7 +587,7 @@ impl SttEngine for NativeSttEngine {
                         let _ = ready_tx.send(Ok(()));
                         let clauses = ClauseDecoder {
                             session: &mut session,
-                            opts: &opts_owned,
+                            opts: opts_owned,
                             language: &language,
                             profile,
                             trim: plan.trim,
@@ -660,11 +666,7 @@ fn build_run_options(
         } else {
             TimestampKind::None
         },
-        vocabulary: if profile.supports_vocabulary {
-            opts.hints.clone()
-        } else {
-            Vec::new()
-        },
+        vocabulary: vocabulary(opts, profile),
         prompt: if profile.supports_context_prompt {
             context_prompt
         } else {
@@ -676,6 +678,17 @@ fn build_run_options(
             TranscriptStyle::Default
         },
         ..Default::default()
+    }
+}
+
+/// The words the model listens for.
+fn vocabulary(opts: &SttOptions, profile: ModelProfile) -> Vec<String> {
+    if profile.hears_names {
+        opts.names.clone()
+    } else if profile.supports_vocabulary {
+        opts.hints.clone()
+    } else {
+        Vec::new()
     }
 }
 

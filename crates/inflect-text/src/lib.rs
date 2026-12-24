@@ -38,7 +38,7 @@ pub use learn::{
     teach_asked,
 };
 pub use letter::{Letter, lay_out_letter};
-pub use nearby::{Nearby, go_on};
+pub use nearby::{Nearby, go_on, names_to_hear};
 pub use own_name::OwnName;
 pub use pieces::{Piece, fit_between, pieces};
 pub use pipeline::{

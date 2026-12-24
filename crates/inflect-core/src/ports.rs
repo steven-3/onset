@@ -75,7 +75,12 @@ impl ComputerMemory for UnknownMemory {}
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SttOptions {
     pub language: Option<String>,
+    /// The words the user taught Onset, for a recognizer with a vocabulary of its own.
     pub hints: Vec<String>,
+    /// The names among those words and in the window in front, for a recognizer that takes them
+    /// in place of `hints`: one that they make neither slower nor worse at other words.
+    #[serde(default)]
+    pub names: Vec<String>,
     pub word_timings: bool,
     /// Leave out fillers, repeated words and false starts, where the recognizer can. It hears the
     /// voice, so it tells a slip from a word that was meant better than rules that read the text.
@@ -103,6 +108,10 @@ pub struct LiveText {
 
 pub trait SttStream: Send {
     fn feed(&mut self, audio: &[f32]) -> Result<()>;
+    /// `SttOptions::names`, for a stream that was opened before they were read.
+    fn listen_for(&mut self, _names: &[String]) -> Result<()> {
+        Ok(())
+    }
     /// Returns at once: never waits for the recognizer or a helper process.
     fn live(&self) -> LiveText {
         LiveText::default()

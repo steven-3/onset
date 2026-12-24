@@ -11,7 +11,8 @@ mod watch;
 
 pub(crate) use judge::{is_calendar_word, said_apart};
 pub(crate) use ordinary::{
-    is_everyday, is_function_word, is_known_name, is_ordinary, is_somebodys_name,
+    is_everyday, is_function_word, is_known_name, is_ordinary, is_ordinary_phrase,
+    is_somebodys_name,
 };
 pub use said_again::{said_again, spelled_out};
 pub(crate) use sound::{names_sound_alike, plain_letters, said_as};

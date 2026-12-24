@@ -234,6 +234,7 @@ fn cmd_latency(args: &[String]) -> Result<(), String> {
     let audio_s = samples.len() as f64 / f64::from(SAMPLE_RATE);
     let opts = SttOptions {
         language,
+        names: hints.clone(),
         hints,
         word_timings: false,
         without_slips: false,
@@ -332,6 +333,7 @@ fn cmd_lifecycle(args: &[String]) -> Result<(), String> {
     let opts = SttOptions {
         language: Some("en".to_owned()),
         hints: Vec::new(),
+        names: Vec::new(),
         word_timings: false,
         without_slips: false,
         live_preview: false,
@@ -456,6 +458,7 @@ fn cmd_batch(args: &[String]) -> Result<(), String> {
 
     let opts = SttOptions {
         language,
+        names: hints.clone(),
         hints,
         word_timings: false,
         without_slips: false,

@@ -18,6 +18,7 @@ const MODEL_FILE: &str = "cohere-transcribe-2.0-nano-Q8_0.gguf";
 const PARAKEET_FILE: &str = "parakeet-unified-en-0.6b-Q8_0.gguf";
 const CLIP: &str = "normal-pace.wav";
 const VOCAB_CLIP: &str = "vocab-notesector.wav";
+const NAMES_CLIP: &str = "names.wav";
 
 fn model_path(file: &str) -> Option<PathBuf> {
     let dir = std::env::var_os("INFLECT_MODELS_DIR")
@@ -189,6 +190,7 @@ fn room(seconds: usize, rms: f32) -> Vec<f32> {
 const LIVE: SttOptions = SttOptions {
     language: None,
     hints: Vec::new(),
+    names: Vec::new(),
     word_timings: false,
     live_preview: true,
     without_slips: false,
@@ -553,4 +555,41 @@ fn parakeet_with_vocabulary_shows_no_previews_while_speech_continues() {
         without.shown
     );
     assert_eq!(with.text, without.text);
+}
+
+#[test]
+fn a_name_on_the_list_is_heard_and_one_nobody_said_changes_nothing() {
+    let (Some(model), Some(audio)) = (model_path(MODEL_FILE), clip(NAMES_CLIP)) else {
+        eprintln!("skipped: needs {MODEL_FILE} and fixtures/{NAMES_CLIP} (make fixtures)");
+        return;
+    };
+    let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    let mut engine = NativeSttEngine::new();
+    engine.load(&model).unwrap();
+    let listening_for = |names: &[&str]| SttOptions {
+        names: names.iter().map(|&name| name.to_owned()).collect(),
+        ..SttOptions::default()
+    };
+    let said = listening_for(&["Siobhan", "Xiomara", "Resend"]);
+    let plain = engine.transcribe(&audio, &listening_for(&[])).unwrap().text;
+    let named = engine.transcribe(&audio, &said).unwrap().text;
+    println!("{plain}\n{named}");
+    assert!(!said.names.iter().all(|name| plain.contains(name.as_str())));
+    assert!(said.names.iter().all(|name| named.contains(name.as_str())));
+    // "we send the invoices" is no "Resend", and every other word stays.
+    assert!(named.ends_with("we send the invoices by post."), "{named}");
+
+    let unsaid = listening_for(&["Caoimhe", "Bramblewick", "Turso", "Raghunathan"]);
+    assert_eq!(engine.transcribe(&audio, &unsaid).unwrap().text, plain);
+
+    // The names of a window arrive when the stream already runs.
+    let mut stream = engine.start_stream(&SttOptions::default()).unwrap();
+    for (n, piece) in audio.chunks(SAMPLE_RATE as usize / 10).enumerate() {
+        if n == 3 {
+            stream.listen_for(&said.names).unwrap();
+        }
+        stream.feed(piece).unwrap();
+    }
+    let streamed = stream.finish().unwrap().text;
+    assert_eq!(words(&streamed), words(&named));
 }

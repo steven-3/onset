@@ -230,6 +230,18 @@ fn handle_request(
                 "no active stream with id {stream_id}"
             )))),
         },
+        Request::StreamNames { stream_id, names } => match active_stream.as_mut() {
+            Some((id, stream)) if *id == stream_id => match stream.listen_for(&names) {
+                Ok(()) => Response::StreamAck { stream_id },
+                Err(err) => {
+                    *active_stream = None;
+                    Response::Error(WireError::from_inflect(&err))
+                }
+            },
+            _ => Response::Error(WireError::from_inflect(&InflectError::Stt(format!(
+                "no active stream with id {stream_id}"
+            )))),
+        },
         Request::StreamFinish { stream_id } => match active_stream.take() {
             Some((id, stream)) if id == stream_id => match stream.finish() {
                 Ok(tx) => Response::Transcript(tx),

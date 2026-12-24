@@ -14,6 +14,7 @@ const TAG_STREAM_FINISH: u8 = 0x09;
 const TAG_STREAM_ABORT: u8 = 0x0A;
 const TAG_SHUTDOWN: u8 = 0x0B;
 const TAG_INTERRUPT: u8 = 0x0D;
+const TAG_STREAM_NAMES: u8 = 0x0E;
 
 const TAG_LOADED: u8 = 0x81;
 const TAG_WARMED_UP: u8 = 0x82;
@@ -119,6 +120,11 @@ pub enum Request {
         stream_id: u64,
         samples: Vec<f32>,
     },
+    /// Names to listen for in what the stream decodes from here on.
+    StreamNames {
+        stream_id: u64,
+        names: Vec<String>,
+    },
     StreamFinish {
         stream_id: u64,
     },
@@ -214,6 +220,11 @@ pub fn write_request(
         Request::StreamFeed { stream_id, samples } => {
             write_stream_feed(writer, *stream_id, samples, max_frame_bytes)
         }
+        Request::StreamNames { stream_id, names } => {
+            let id = stream_id.to_le_bytes();
+            let body = encode_json(names)?;
+            write_frame_parts(writer, &[&[TAG_STREAM_NAMES], &id, &body], max_frame_bytes)
+        }
         Request::StreamFinish { stream_id } => {
             let id = stream_id.to_le_bytes();
             write_frame_parts(writer, &[&[TAG_STREAM_FINISH], &id], max_frame_bytes)
@@ -294,6 +305,11 @@ pub fn decode_request(frame: &[u8]) -> Result<Request> {
             let (stream_id, tail) = split_u64(rest, "StreamFeed")?;
             let samples = decode_f32_le(tail)?;
             Ok(Request::StreamFeed { stream_id, samples })
+        }
+        TAG_STREAM_NAMES => {
+            let (stream_id, tail) = split_u64(rest, "StreamNames")?;
+            let names = decode_json(tail, "StreamNames")?;
+            Ok(Request::StreamNames { stream_id, names })
         }
         TAG_STREAM_FINISH => {
             let (stream_id, tail) = split_u64(rest, "StreamFinish")?;
