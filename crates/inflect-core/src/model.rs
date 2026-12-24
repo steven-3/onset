@@ -1,6 +1,6 @@
 use crate::ids::ModelId;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ModelKind {
@@ -79,6 +79,17 @@ pub struct ModelSpec {
     pub recommended: bool,
     #[serde(default)]
     pub benchmarks: Option<ModelBenchmarks>,
+}
+
+/// Whether the model in `file` only edits dictations, and wants the request it was made for: it
+/// follows no other instructions. Told by its name, as the user may have brought the file.
+pub fn is_made_for_dictation(file: &Path) -> bool {
+    file.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            name.to_ascii_lowercase()
+                .starts_with("openwhispr-text-edit-")
+        })
 }
 
 impl ModelSpec {

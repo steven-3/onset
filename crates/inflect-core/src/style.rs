@@ -779,11 +779,19 @@ mod tests {
             }
         }
         let casual_only = AppStyles::with_rules(true, &casual_only);
+        let own_mode = Mode {
+            kind: ModeKind::Custom {
+                instructions: "Write it as a haiku.".to_owned(),
+            },
+            polish: PolishBackend::Llm(ProviderId::local()),
+            ..Mode::professional()
+        };
         for (what, styles, mode, wanted) in [
-            ("Professional selected", &off, Mode::professional(), true),
-            // The rules lay a prompt out by themselves.
+            ("Professional selected", &off, Mode::professional(), false),
             ("Prompt selected", &off, Mode::prompt(), false),
-            ("rules on beside Clean", &on, Mode::clean(), true),
+            ("rules on beside Clean", &on, Mode::clean(), false),
+            ("a mode of their own", &off, own_mode.clone(), true),
+            ("a mode of their own, rules on", &on, own_mode, true),
             ("rules off beside Clean", &off, Mode::clean(), false),
             (
                 "Casual rules beside Clean",

@@ -222,6 +222,10 @@ pub trait LlmProvider: Send + Sync {
     fn is_ready_now(&self) -> bool {
         true
     }
+    /// Whether the model only edits dictations: see [`crate::is_made_for_dictation`].
+    fn is_made_for_dictation(&self) -> bool {
+        false
+    }
     /// Reads the start of a request that is about to come, so the request itself has less to
     /// read. `req` holds the instructions and no transcript. A provider that keeps nothing
     /// between requests has nothing to do here.

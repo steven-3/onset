@@ -329,12 +329,33 @@ pub fn models_speech_about(installed: bool, in_use: bool) -> &'static str {
 
 pub fn models_rewriting_about(installed: bool) -> &'static str {
     if installed {
-        "Rewrites your words in Professional. Installed. Without it, word rules only take out \
-         fillers and false starts. Prompt works without it."
+        "Follows the instructions of modes you write yourself, and also edits in Clean and \
+         Professional. Installed. The built-in modes work without it."
     } else {
-        "Rewrites your words in Professional. Not installed, so word rules only take out \
-         fillers and false starts. Prompt works without it."
+        "Only modes you write yourself need a language model. Not installed. The built-in modes \
+         work without it."
     }
+}
+
+/// What a person reads before a model whose license asks something of them is downloaded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelLicense {
+    pub about: String,
+    pub read: &'static str,
+    pub page: &'static str,
+}
+
+/// `None` for a license such as Apache 2.0 or MIT, which the row of the model names or leaves out.
+pub fn model_license(license: &str) -> Option<ModelLicense> {
+    license.to_ascii_uppercase().starts_with("AGPL").then(|| ModelLicense {
+        about: format!(
+            "Its makers share this model under the {license} license. It comes from their page and \
+             is not part of Onset, which has the MIT license. You may use it for free. Read the \
+             license before you pass the model on or build something with it."
+        ),
+        read: "Read the license",
+        page: "https://www.gnu.org/licenses/agpl-3.0.html",
+    })
 }
 
 pub fn models_services_about(connected: bool) -> &'static str {
@@ -463,8 +484,8 @@ const THIS_COMPUTER: &str = if cfg!(target_os = "windows") {
 
 // The language model that rewrites, for a person who has not heard of one.
 pub const LANGUAGE_MODEL_OFFER: &str =
-    "Professional needs the language model to rewrite your words.";
-pub const LANGUAGE_MODEL_NEEDED: &str = "Needs the language model";
+    "Your own mode needs a language model to follow its instructions.";
+pub const LANGUAGE_MODEL_NEEDED: &str = "Needs a language model";
 pub const LANGUAGE_MODEL_WITHOUT: &str = "Until you download it, simple word rules do the work. \
      They take out fillers and false starts, and reword nothing.";
 

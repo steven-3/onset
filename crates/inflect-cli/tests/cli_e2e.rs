@@ -479,7 +479,7 @@ fn config_modes_vocab_and_models_commands_persist_across_invocations() {
     let models_list = run_cli(&home, &["models", "list"]);
     assert!(models_list.status.success());
     let list_stdout = String::from_utf8_lossy(&models_list.stdout);
-    assert!(list_stdout.contains("4 speech, 2 llm"));
+    assert!(list_stdout.contains("4 speech, 3 llm"));
     assert!(list_stdout.contains("local-tiny-whisper"));
 
     let rm_model = run_cli(&home, &["models", "rm", "local-tiny-whisper"]);

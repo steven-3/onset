@@ -853,6 +853,12 @@ pub fn models_rewriting_about(installed: bool) -> String {
     copy::models_rewriting_about(installed).to_owned()
 }
 
+/// What to show before a model with this license is downloaded, when its license asks for it.
+#[uniffi::export]
+pub fn model_license(license: String) -> Option<FfiModelLicense> {
+    copy::model_license(&license).map(Into::into)
+}
+
 #[uniffi::export]
 pub fn models_services_about(connected: bool) -> String {
     copy::models_services_about(connected).to_owned()

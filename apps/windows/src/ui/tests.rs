@@ -855,6 +855,32 @@ fn a_model_is_downloaded_followed_cancelled_and_used() {
 }
 
 #[test]
+fn a_license_that_asks_something_is_shown_before_the_download() {
+    let mut model = on(Page::Models);
+    let at = model
+        .catalog
+        .iter()
+        .position(|it| it.license == "AGPL-3.0")
+        .unwrap();
+    let role = ModelRole::Other(at as u8);
+    let download = format!("download.{}", model.catalog[at].id);
+    assert_eq!(press(&mut model, &download), []);
+    assert!(all_words(&shown(&model)).contains("AGPL-3.0"));
+    press(&mut model, "cancel");
+    assert_eq!(model.sheet, None);
+    press(&mut model, &download);
+    assert_eq!(
+        press(&mut model, "license"),
+        [Effect::Browse("https://www.gnu.org/licenses/agpl-3.0.html")]
+    );
+    assert_eq!(
+        press(&mut model, "get-licensed"),
+        [Effect::Ask(WindowCommand::Download(role))]
+    );
+    assert_eq!(model.sheet, None);
+}
+
+#[test]
 fn without_a_speech_model_the_recommended_one_is_the_main_button() {
     let mut model = on(Page::Models);
     model.host = host(&TrayStatusContext {

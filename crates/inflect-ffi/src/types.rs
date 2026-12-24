@@ -2173,3 +2173,20 @@ impl From<SettingDescriptor> for FfiSettingDescriptor {
         }
     }
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiModelLicense {
+    pub about: String,
+    pub read: String,
+    pub page: String,
+}
+
+impl From<inflect_core::copy::ModelLicense> for FfiModelLicense {
+    fn from(value: inflect_core::copy::ModelLicense) -> Self {
+        Self {
+            about: value.about,
+            read: value.read.to_owned(),
+            page: value.page.to_owned(),
+        }
+    }
+}

@@ -92,7 +92,7 @@ fn validate_section(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use inflect_core::ModelSource;
+    use inflect_core::{ModelSource, is_made_for_dictation};
 
     fn is_hex(s: &str, expected_len: usize) -> bool {
         s.len() == expected_len && s.bytes().all(|b| b.is_ascii_hexdigit())
@@ -103,7 +103,7 @@ mod tests {
         let catalog = builtin_catalog().expect("load builtin catalog");
         let speech = builtin_catalog_by_kind(ModelKind::Speech).expect("speech catalog");
         assert_eq!(speech.len(), 4);
-        assert_eq!(catalog.len(), 7);
+        assert_eq!(catalog.len(), 8);
 
         let recommended: Vec<&ModelSpec> = speech.iter().filter(|m| m.recommended).collect();
         assert_eq!(recommended.len(), 1);
@@ -197,9 +197,9 @@ mod tests {
     }
 
     #[test]
-    fn llm_section_contains_two_pinned_models_with_qwen25_recommended() {
+    fn llm_section_contains_three_pinned_models_with_qwen25_recommended() {
         let llms = builtin_catalog_by_kind(ModelKind::Llm).expect("llm catalog");
-        assert_eq!(llms.len(), 2);
+        assert_eq!(llms.len(), 3);
 
         let recommended: Vec<&ModelSpec> = llms.iter().filter(|m| m.recommended).collect();
         assert_eq!(recommended.len(), 1);
@@ -230,6 +230,16 @@ mod tests {
             Some("00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4")
         );
         assert_eq!(qwen35.license, "Apache-2.0");
+
+        let edits = &llms[2];
+        assert_eq!(edits.name, "OpenWhispr Text Edit 0.8B");
+        assert_eq!(edits.license, "AGPL-3.0");
+        assert!(inflect_core::copy::model_license(&edits.license).is_some());
+        assert!(!edits.recommended);
+        let ModelSource::HuggingFace { filename, .. } = &edits.source else {
+            panic!("comes from its makers' page");
+        };
+        assert!(is_made_for_dictation(std::path::Path::new(filename)));
 
         for spec in &llms {
             assert_eq!(spec.kind, ModelKind::Llm);

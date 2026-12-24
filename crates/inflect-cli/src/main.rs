@@ -9,7 +9,7 @@ mod metrics;
 use clap::{Parser, Subcommand, ValueEnum};
 use inflect_core::{
     AppContext, DataPaths, FrontApp, InflectError, ModeId, ModelId, ModelKind, Result, VocabEntry,
-    VocabId, VocabSource, WebPage,
+    VocabId, VocabSource, WebPage, copy,
 };
 use inflect_engine::{AUDIO_WAV_ENV, Engine, EngineAdapters};
 use std::path::PathBuf;
@@ -521,6 +521,11 @@ fn handle_models(engine: &Engine, action: ModelsCommand) -> Result<()> {
         }
         ModelsCommand::Pull { model_id } => {
             let id = ModelId::new(model_id);
+            let list = engine.list_models()?;
+            let spec = list.catalog.iter().find(|spec| spec.id == id);
+            if let Some(license) = spec.and_then(|spec| copy::model_license(&spec.license)) {
+                eprintln!("{} {}: {}", license.about, license.read, license.page);
+            }
             let installed = engine.pull_model(&id, &mut |progress| {
                 eprintln!(
                     "downloading {}: {:?} ({} / {:?} bytes)",
