@@ -14,6 +14,10 @@ use std::time::{Duration, Instant};
 // Serialize real-model worker tests so only one llama.cpp model instance is loaded at a time.
 static REAL_WORKER_LOCK: Mutex<()> = Mutex::new(());
 
+/// Time for the model to load or to answer. These tests check what a cancel ends, not how fast
+/// the computer is: under Wine beside other builds, a few tokens have taken more than 10 s.
+const PATIENCE: Duration = Duration::from_secs(90);
+
 struct SpawnedWorker {
     child: Child,
     stdin: Option<ChildStdin>,
@@ -66,10 +70,10 @@ impl SpawnedWorker {
             stdin: Some(stdin),
             lines_rx: rx,
         };
-        let ready = worker.read_event(Duration::from_secs(15));
+        let ready = worker.read_event(PATIENCE);
         assert!(
             matches!(ready, Some(WorkerEvent::Ready { .. })),
-            "expected Ready event within 15s, got {ready:?}"
+            "expected Ready event, got {ready:?}"
         );
         worker
     }
@@ -188,7 +192,7 @@ fn complete_req(id: u64, transcript: &str, max_tokens: u32) -> WorkerRequest {
         user_prompt: format!("<transcript>\n{transcript}\n</transcript>"),
         max_tokens,
         temperature: 0.0,
-        timeout_ms: 10_000,
+        timeout_ms: PATIENCE.as_millis() as u64,
     }
 }
 
@@ -206,7 +210,7 @@ fn worker_preserves_cancel_delivered_before_complete_request() {
     worker.send(&complete_req(1, "send the report on friday", 32));
 
     let first_event = worker
-        .read_event(Duration::from_secs(10))
+        .read_event(PATIENCE)
         .expect("worker exited before responding");
     worker.shutdown();
 
@@ -228,7 +232,7 @@ fn worker_late_cancel_for_finished_request_does_not_affect_next_request() {
     let mut worker = SpawnedWorker::spawn(&model);
 
     worker.send(&complete_req(1, "hello", 1));
-    let (_, term1) = worker.read_until_terminal(Duration::from_secs(10));
+    let (_, term1) = worker.read_until_terminal(PATIENCE);
     assert!(
         matches!(term1, WorkerEvent::Done { .. }),
         "request 1 must finish with Done, got {term1:?}"
@@ -238,7 +242,7 @@ fn worker_late_cancel_for_finished_request_does_not_affect_next_request() {
     worker.send(&WorkerRequest::Cancel { id: 1 });
     worker.send(&complete_req(2, "send the report on friday", 16));
 
-    let (text2, term2) = worker.read_until_terminal(Duration::from_secs(10));
+    let (text2, term2) = worker.read_until_terminal(PATIENCE);
     worker.shutdown();
 
     assert!(
@@ -263,7 +267,7 @@ fn worker_second_request_cancel_survives_first_request_ending() {
     let mut worker = SpawnedWorker::spawn(&model);
 
     worker.send(&complete_req(1, "hello", 1));
-    let (_, term1) = worker.read_until_terminal(Duration::from_secs(10));
+    let (_, term1) = worker.read_until_terminal(PATIENCE);
     assert!(
         matches!(term1, WorkerEvent::Done { .. }),
         "request 1 must finish with Done, got {term1:?}"
@@ -273,7 +277,7 @@ fn worker_second_request_cancel_survives_first_request_ending() {
     worker.send(&WorkerRequest::Cancel { id: 2 });
     worker.send(&complete_req(2, "stale draft", 32));
     let event2 = worker
-        .read_event(Duration::from_secs(10))
+        .read_event(PATIENCE)
         .expect("worker exited before cancelling request 2");
     assert!(
         matches!(event2, WorkerEvent::Cancelled),
@@ -282,7 +286,7 @@ fn worker_second_request_cancel_survives_first_request_ending() {
 
     // Request 3 must still run cleanly after request 2 was cancelled.
     worker.send(&complete_req(3, "send the report on friday", 16));
-    let (text3, term3) = worker.read_until_terminal(Duration::from_secs(10));
+    let (text3, term3) = worker.read_until_terminal(PATIENCE);
     worker.shutdown();
 
     assert!(
@@ -312,7 +316,7 @@ fn worker_eof_cancels_running_completion_and_exits() {
 
     // Wait until generation has actually started before closing stdin.
     let first = worker
-        .read_event(Duration::from_secs(10))
+        .read_event(PATIENCE)
         .expect("worker exited before emitting first token");
     assert!(
         matches!(first, WorkerEvent::Token { .. }),
@@ -321,7 +325,7 @@ fn worker_eof_cancels_running_completion_and_exits() {
 
     worker.close_stdin();
 
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     let mut saw_cancelled = false;
     loop {
         let remaining = deadline
@@ -337,7 +341,7 @@ fn worker_eof_cancels_running_completion_and_exits() {
         }
     }
 
-    let exit_deadline = Instant::now() + Duration::from_secs(5);
+    let exit_deadline = Instant::now() + PATIENCE;
     let status = loop {
         if let Some(status) = worker.child.try_wait().expect("try_wait") {
             break status;
@@ -380,7 +384,7 @@ fn real_worker_stale_cancel_after_speculative_done_does_not_cancel_final_request
     );
 
     provider
-        .warm(Instant::now() + Duration::from_secs(15))
+        .warm(Instant::now() + PATIENCE)
         .expect("warm real worker");
     let pid1 = provider.worker_pid().expect("warm worker pid");
 
@@ -393,7 +397,7 @@ fn real_worker_stale_cancel_after_speculative_done_does_not_cancel_final_request
         user_prompt: "Begin the list at 1 and do not stop early.".to_owned(),
         max_tokens: 256,
         temperature: 0.0,
-        deadline: Instant::now() + Duration::from_secs(10),
+        deadline: Instant::now() + PATIENCE,
     };
     let p_active_cancel = provider.clone();
     let active_cancel_handle = active_cancel.clone();
@@ -429,7 +433,7 @@ fn real_worker_stale_cancel_after_speculative_done_does_not_cancel_final_request
         user_prompt: "<transcript>\nhello\n</transcript>".to_owned(),
         max_tokens: 1,
         temperature: 0.0,
-        deadline: Instant::now() + Duration::from_secs(10),
+        deadline: Instant::now() + PATIENCE,
     };
     let p_cancel = provider.clone();
     let cancel_handle = spec_cancel.clone();
@@ -454,7 +458,7 @@ fn real_worker_stale_cancel_after_speculative_done_does_not_cancel_final_request
         user_prompt: "<transcript>\nsend the report on friday\n</transcript>".to_owned(),
         max_tokens: 16,
         temperature: 0.0,
-        deadline: Instant::now() + Duration::from_secs(10),
+        deadline: Instant::now() + PATIENCE,
     };
     let final_res = provider.complete(&final_req, &mut |_| {});
     let pid_after = provider.worker_pid();
