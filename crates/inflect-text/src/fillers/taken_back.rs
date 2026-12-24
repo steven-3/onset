@@ -69,6 +69,7 @@ fn take_back(tokens: &mut Vec<Token<'_>>, arena: &str) -> bool {
         };
         match said.correction(&cue) {
             Some(mut fix) => {
+                fix.takes_both(&said, &cue);
                 // "Something more like a list, no, more like a table": one "more" is enough.
                 let first = fix.old.start;
                 if first > 1
@@ -105,6 +106,23 @@ struct Fix {
     new: Range<usize>,
     /// The token of an "it" and the words it stood for, which would go with `old`.
     it: Option<(usize, Range<usize>)>,
+}
+
+impl Fix {
+    /// "Friday or Saturday, no, not Friday, Saturday or Sunday": two take the place of two.
+    fn takes_both(&mut self, said: &Said<'_, '_>, cue: &Cue) {
+        let joiner = said.word(self.between.start);
+        let pair = self.between.start == self.old.end
+            && self.between.end == cue.start
+            && (2..=3).contains(&self.between.len())
+            && matches!(joiner, "or" | "and")
+            && (self.new.start + 1..self.new.end.saturating_sub(1))
+                .any(|at| said.word(at) == joiner);
+        if pair {
+            self.old.end = self.between.end;
+            self.between.start = self.between.end;
+        }
+    }
 }
 
 fn apply(tokens: &mut Vec<Token<'_>>, fix: &Fix, arena: &str) {
@@ -348,6 +366,37 @@ impl<'t> Said<'t, '_> {
     }
 
     /// What `cue` takes back, and what it puts there.
+    /// "The third to the ninth of May, no, the fourth to the ninth of May": all of it again, with
+    /// one other word. Only for a range, where neither half says enough.
+    fn all_but_one_word(&self, place: &Place<'_>, new: usize) -> Option<Fix> {
+        let end = self.stretch(new);
+        let count = end - new;
+        let start = place.cue.start.checked_sub(count)?;
+        if count < 5 || start < place.start || place.crosses {
+            return None;
+        }
+        let is_a_range = matches!(self.word(new), "the" | "from" | "between")
+            && (new + 1..end).any(|k| matches!(self.word(k), "to" | "until" | "and"));
+        if !is_a_range {
+            return None;
+        }
+        let other: Vec<usize> = (0..count)
+            .filter(|&k| self.word(start + k) != self.word(new + k))
+            .collect();
+        let [other] = other[..] else {
+            return None;
+        };
+        let one = self.word(start + other);
+        let two = self.word(new + other);
+        let names = |word: &str| !is_function_stutter_word(word) && !is_negated(word);
+        (other > 0 && names(one) && names(two)).then_some(Fix {
+            old: start..place.cue.start,
+            between: place.cue.start..place.cue.start,
+            new: new..end,
+            it: None,
+        })
+    }
+
     fn correction(&self, cue: &Cue) -> Option<Fix> {
         let last = cue.start - 1;
         let crosses = self.ends(last);
@@ -419,6 +468,7 @@ impl<'t> Said<'t, '_> {
             let stands_in = |fix: &Fix| !self.talks_back(cue, whole, fix.old.start, new);
             let fix = self
                 .named_again(&place, new)
+                .or_else(|| self.all_but_one_word(&place, new))
                 .or_else(|| self.with_a_limit(&place, new))
                 .or_else(|| self.same_clause(&place, new).filter(stands_in))
                 .or_else(|| self.same_verb(&place, new))

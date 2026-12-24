@@ -859,3 +859,7 @@ z018	strict	keep	one-word	The page is, no, that's the problem.	=
 z019	strict	keep	one-word	The error is, sorry, that's the old one.	=
 z020	strict	fix	one-word	The meeting is on Monday, no, it's Tuesday.	The meeting is on Tuesday.
 z021	strict	fix	one-word	Maybe try something more like a poster. Actually no, not like a poster, more like a postcard with a line on it.	Maybe try something more like a postcard with a line on it.
+q001	prompt	fix	pair	Offer Friday or Saturday, uh, no, wait, not Friday, Saturday or Sunday.	Offer Saturday or Sunday.
+q002	prompt	fix	pair	Paint it red or blue, no, not red, blue or green.	Paint it blue or green.
+q003	prompt	fix	range	The camp runs from the third to the ninth of May, no, sorry, the fourth to the ninth of May.	The camp runs from the fourth to the ninth of May.
+q004	prompt	keep	range	The ferry goes from the island to the harbor, no, the cable car goes to the harbor.	=

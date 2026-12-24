@@ -906,6 +906,19 @@ fn is_filler_you_know(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
 
     let prev_comma = prev.is_some_and(|p| tokens[p].pauses());
     let second_comma = second.pauses();
+    // "She says she'll come, but, you know. I can't wait.": the rest is left to the reader, and
+    // without the end of it two sentences would become one.
+    if second.ends_sentence()
+        && next.is_some()
+        && prev.is_some_and(|p| {
+            matches!(
+                tokens[p].lower_str(arena),
+                "but" | "and" | "so" | "because" | "or"
+            )
+        })
+    {
+        return false;
+    }
     // "If you know, you know".
     let word = |at: Option<usize>| at.map_or("", |at| tokens[at].lower_str(arena));
     let subject = prev.and_then(|p| prev_active(tokens, p));

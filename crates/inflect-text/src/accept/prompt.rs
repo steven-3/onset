@@ -275,6 +275,8 @@ const POLITE_FRAMES: &[&str] = &[
     "do you mind",
     "i was wondering if you could",
     "i wonder if you could",
+    "i wanted to ask if you could",
+    "i wanted to ask if you can",
     "do you think you could",
     "would you be able to",
     "can you",
@@ -358,7 +360,7 @@ fn is_a_task(rest: &[String]) -> bool {
         | ("make", "sure")
         | ("clean" | "set", "up")
         | ("double" | "let", "check" | "me") => return true,
-        ("take", "a") if word(2) == "look" => return true,
+        ("take" | "have", "a") if word(2) == "look" => return true,
         (_, "") => return false,
         ("check" | "verify" | "confirm" | "explain" | "investigate" | "ask", _) => return true,
         _ => {}
@@ -1046,6 +1048,8 @@ const OPENERS: &[(&str, bool)] = &[
     ("can you", true),
     ("could you", true),
     ("i was wondering if you could", true),
+    ("i wanted to ask if you could", true),
+    ("i wanted to ask if you can", true),
     ("i would like you to", false),
     ("i'd like you to", false),
     ("i need you to", false),

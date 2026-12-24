@@ -1473,37 +1473,62 @@ pub(super) fn opens_with_a_pronoun(text: &str) -> bool {
 
 /// Every word of `one` stands in `other`, in the same order: the speaker said it twice.
 pub(super) fn is_said_again(one: &str, other: &str) -> bool {
-    let words = |text: &str| -> Vec<String> {
-        lower_words(text)
-            .into_iter()
-            .filter(|word| !matches!(word.as_str(), "a" | "an" | "the" | "also" | "people" | "me"))
-            .map(|word| match word.as_str() {
-                "tell" | "tells" | "says" => "say".to_owned(),
-                _ => key(&word),
-            })
-            .collect()
-    };
-    let (one, other) = (words(one), words(other));
+    stands_in(&words_said(one), &words_said(other))
+}
+
+fn stands_in(one: &[String], other: &[String]) -> bool {
     let mut rest = other.iter();
     !one.is_empty() && one.iter().all(|word| rest.any(|next| next == word))
 }
 
-/// "I'm on the train, so just quickly." speaks of the speaker and asks for nothing.
-pub(super) fn only_excuses(text: &str) -> bool {
-    let words = lower_words(text);
-    let word = |at: usize| words.get(at).map_or("", String::as_str);
-    word(0) == "i'm"
-        && matches!(word(1), "on" | "in" | "at" | "driving" | "walking" | "just")
-        && words.len() <= 12
-        && !asks(text)
-        && !text.ends_with('?')
+fn words_said(text: &str) -> Vec<String> {
+    lower_words(text)
+        .into_iter()
+        .filter(|word| !matches!(word.as_str(), "a" | "an" | "the" | "also" | "people" | "me"))
+        .map(|word| match word.as_str() {
+            "tell" | "tells" | "says" => "say".to_owned(),
+            _ => key(&word),
+        })
+        .collect()
 }
 
-/// "I like how the settings turned out." asks for nothing.
-pub(super) fn only_praises(text: &str) -> bool {
+/// The lines without one that another line says again word for word. The last one of them stays.
+pub(super) fn said_once(lines: &[&str]) -> Vec<bool> {
+    let words: Vec<Vec<String>> = lines.iter().map(|line| words_said(line)).collect();
+    let all_parts: Vec<Vec<Vec<String>>> = lines
+        .iter()
+        .map(|line| parts(line).into_iter().map(words_said).collect())
+        .collect();
+    let twice = |one: usize, other: usize| {
+        all_parts[other]
+            .iter()
+            .any(|part| stands_in(&words[one], part))
+    };
+    let mut kept = vec![true; lines.len()];
+    for at in 0..lines.len() {
+        kept[at] = !(at + 1..lines.len()).any(|other| twice(at, other))
+            && !(0..at).any(|other| kept[other] && twice(at, other));
+    }
+    kept
+}
+
+/// "Does that make sense?", "What do you think about that?": a question about everything before it.
+pub(super) fn is_all_of_it(text: &str) -> bool {
     let words = lower_words(text);
-    let mut words = words.iter().map(String::as_str).filter(|w| *w != "really");
-    words.next() == Some("i") && matches!(words.next(), Some("like" | "love")) && !asks(text)
+    text.ends_with('?')
+        && (3..=8).contains(&words.len())
+        && !words
+            .iter()
+            .any(|word| matches!(word.as_str(), "i" | "it" | "happened" | "else"))
+        && words
+            .iter()
+            .any(|word| matches!(word.as_str(), "that" | "this" | "think"))
+        && says(text).iter().all(|word| {
+            matches!(
+                word.as_str(),
+                "sense" | "sens" | "work" | "possibl" | "clear"
+            )
+        })
 }
 
 /// "It should stop then." under "Stop the timer when I close the lid."

@@ -727,3 +727,13 @@ strict-go02	strict-go	The yard gets gets sun until noon.	The yard gets sun until
 strict-go03	strict-go	We should check check the lock.	We should check the lock.
 strict-go04	strict-go	We put it in a box, in a smaller box.	We put it in a smaller box.
 strict-go05	strict-go	Don't open that yet, I'm still, I'm still looking at it.	Don't open that yet, I'm still looking at it.
+aside-go01	commas	I think we should, um, I don't know, maybe skip the intro.	I think we should, I don't know, maybe skip the intro.
+aside-go02	commas	Use the, um, what's it called, the soldering iron.	Use the, what's it called, the soldering iron.
+aside-go03	commas	The pump, um, that leaks, so put it outside.	The pump, that leaks, so put it outside.
+aside-go04	commas	I'd like, um, not more than two rooms.	I'd like not more than 2 rooms.
+aside-go05	commas	The pump that leaks, um, stays outside.	The pump that leaks stays outside.
+left-open01	join	He says he'll come, but, you know. I don't want to wait.	He says he'll come, but you know. I don't want to wait.
+left-open02	join	It was cold, you know. We went home.	It was cold. We went home.
+modal01	starts	Maybe we could, maybe we should, uh, ask the two shops first.	Maybe we should ask the two shops first.
+modal02	starts	We could, we should ask them first.	=
+who-again01	starts	Guests would just, they'd just leave their bags here.	Guests would just leave their bags here.

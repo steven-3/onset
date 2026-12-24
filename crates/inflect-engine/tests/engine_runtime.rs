@@ -6871,7 +6871,9 @@ fn its_lines(asked: &str) -> String {
 
 /// `REQUEST` as word rules write it.
 fn prompt_by_rules() -> String {
-    ITS_PROMPT.replace("\n- There are 40 rows in it", " It has 40 rows in there")
+    ITS_PROMPT
+        .replace("There are 40 rows in it", "It has 40 rows in there")
+        .replace("\n- ", " ")
 }
 
 /// Word rules write a prompt at once, with a model installed too: neither it nor Apple's is
@@ -8327,7 +8329,7 @@ fn a_prompt_rewrite_wrong_in_one_sentence_is_used_for_the_others() {
     select_prompt_by_a_model(&rig);
     *rig.llm.response.lock().unwrap() =
         Ok("- Open the report.\n- It has 14 rows.\n- Check the footer.".to_owned());
-    let expected = "Open the report. It basically has 40 rows.\n- Check the footer.\n- The colors of the second table are fine and nobody in the team has asked for new ones, so leave them alone.";
+    let expected = "Open the report. It basically has 40 rows. Check the footer. The colors of the second table are fine and nobody in the team has asked for new ones, so leave them alone.";
 
     hold_and_release(&rig);
     let run = rig

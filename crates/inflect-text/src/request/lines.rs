@@ -25,6 +25,9 @@ pub(super) struct Line {
     pub follows: bool,
     /// Said beside the rest: "Also, ...", "One more thing, ...".
     pub aside: bool,
+    /// The second part of a long sentence as it went on: "and the bus stops at the door." Only a
+    /// list needs the sentence in two.
+    pub goes_on: Option<String>,
 }
 
 impl Line {
@@ -36,11 +39,27 @@ impl Line {
             topic: false,
             follows: false,
             aside: false,
+            goes_on: None,
         }
     }
 
     pub fn words(&self) -> usize {
         self.text.split_whitespace().count()
+    }
+
+    /// Writes the line behind the one before it: as the sentence went on, or with its "but".
+    pub fn add_to(&self, text: &mut String) {
+        match &self.goes_on {
+            Some(goes_on) if text.ends_with('.') => {
+                text.pop();
+                text.push_str(", ");
+                text.push_str(goes_on);
+            }
+            _ => {
+                text.push(' ');
+                text.push_str(&self.joined);
+            }
+        }
     }
 }
 
@@ -77,7 +96,8 @@ pub(super) fn lines(text: &str) -> Vec<Line> {
     }
 
     let mut out: Vec<Line> = Vec::new();
-    for (marker, sentence) in said {
+    let last = said.len().saturating_sub(1);
+    for (at, (marker, sentence)) in said.into_iter().enumerate() {
         let sentence = sentence.trim_end();
         if !marker.is_empty() {
             out.push(Line {
@@ -92,6 +112,7 @@ pub(super) fn lines(text: &str) -> Vec<Line> {
             *line = Line {
                 follows: line.follows,
                 aside: line.aside,
+                goes_on: line.goes_on.take(),
                 ..Line::new(corrected)
             };
             continue;
@@ -100,10 +121,26 @@ pub(super) fn lines(text: &str) -> Vec<Line> {
         let counted = out
             .last()
             .is_some_and(|line| line.topic && counted(&line.text).is_some());
+        // "I only want the date changed. That's all. No new library.": it says that this is enough.
+        if at < last
+            && says_that_is_enough(sentence)
+            && let Some(before) = out.last_mut().filter(|line| {
+                !line.step
+                    && lower_words(&line.text)
+                        .iter()
+                        .any(|word| matches!(word.as_str(), "just" | "only"))
+            })
+        {
+            before.text = format!("{} {}", before.text, ended(sentence));
+            before.joined = format!("{} {}", before.joined, ended(sentence));
+            continue;
+        }
+        let mut first_part = false;
         for part in split_long(sentence, if counted { 0 } else { LONG }) {
+            let second_part = std::mem::take(&mut first_part);
             // "Do we need it? Yes. Keep it."
             let answers = out.last().is_some_and(|before| before.text.ends_with('?'));
-            let Some(line) = line(part, out.is_empty(), answers) else {
+            let Some(mut line) = line(part, out.is_empty(), answers) else {
                 continue;
             };
             // "Try it on a copy. Not on the real one." and a correction no rule could carry out:
@@ -137,6 +174,9 @@ pub(super) fn lines(text: &str) -> Vec<Line> {
                 || super::check::opens_with_a_pronoun(&line.text);
             if line.words() <= 3
                 && says_little
+                && announced_count(&line.text).is_none()
+                // "Then a toast." comes next.
+                && !line.follows
                 && !line.topic
                 && !super::words::wishes(&line.text)
                 && !line.text.starts_with("There")
@@ -156,10 +196,32 @@ pub(super) fn lines(text: &str) -> Vec<Line> {
                 *topic = Line::new(format!("{name}: {}", decapitalized(&line.text)));
                 continue;
             }
+            if second_part {
+                line.goes_on = Some(goes_on(part, &line.text));
+            }
+            first_part = true;
             out.push(line);
         }
     }
     number_steps(out)
+}
+
+/// "That's all.", "That's it."
+fn says_that_is_enough(sentence: &str) -> bool {
+    matches!(
+        lower_words(sentence).join(" ").as_str(),
+        "that's all" | "that's it" | "that is all" | "that is it"
+    )
+}
+
+/// How a sentence went on where it is cut: "and the bus stops at the door."
+fn goes_on(part: &str, text: &str) -> String {
+    let said = ended(part);
+    if said.to_lowercase().ends_with(&text.to_lowercase()) {
+        return said;
+    }
+    let joins = part.split(' ').next().unwrap_or("and");
+    format!("{joins} {}", decapitalized(text))
 }
 
 /// A sentence that says nothing without the one before it: "Not all of them", "Only for admins",
@@ -188,14 +250,32 @@ fn leans(text: &str) -> bool {
                     | "nobody"
                     | "everybody"
             )
+            || ["'re", "'s", "'ll", "'ve"]
+                .iter()
+                .filter_map(|end| word.strip_suffix(end))
+                .any(|who| {
+                    matches!(
+                        who,
+                        "we" | "you" | "they" | "it" | "he" | "she" | "that" | "i"
+                    )
+                })
     }) || super::check::asks(text);
+    // "I need a plan for the rain. A real one."
+    let one_of_those = matches!(word(0), "a" | "an" | "the")
+        && words
+            .iter()
+            .take(4)
+            .any(|word| matches!(word.as_str(), "one" | "ones"));
     match word(0) {
+        _ if one_of_those => !says_itself,
         // "Or we build a small one": the next way to do it stands by itself.
         "or" => !matches!(
             word(1),
             "i" | "we" | "you" | "they" | "it" | "should" | "can" | "could" | "what" | "is"
         ),
-        "not" | "except" | "especially" | "otherwise" | "unless" | "including" | "like" => true,
+        // "Otherwise go ahead" is an order of its own.
+        "otherwise" => !is_order(&words[1..].join(" ")),
+        "not" | "except" | "especially" | "unless" | "including" | "like" => true,
         "which" => true,
         "so" => so_says_what_for(&words[1..]),
         "even" => matches!(word(1), "if" | "when" | "though" | "on" | "in" | "for"),
@@ -229,6 +309,10 @@ pub(super) fn spoken_list(text: &str) -> Option<String> {
     for line in text.split_inclusive('\n') {
         let item = item_text(line);
         if item.len() == line.trim().len() {
+            // "Okay. Step one, ..."
+            if items == 0 && out.is_empty() && without_lead_in(line, false).1.is_empty() {
+                continue;
+            }
             around += line.split_whitespace().count();
             out.push_str(line);
             continue;
@@ -278,6 +362,13 @@ fn line(sentence: &str, first: bool, answers: bool) -> Option<Line> {
         .take(3)
         .any(|two| two == ["after", "that"]);
     let then = |word: &String| matches!(word.as_str(), "then" | "finally" | "afterwards" | "next");
+    // "But then we have to wait" says what is wrong with it.
+    let but_then = spoken.iter().take(2).eq(["but", "then"]);
+    let nth_thing = spoken.windows(3).take(4).any(|three| {
+        three[0] == "the"
+            && matches!(three[1].as_str(), "second" | "third" | "fourth")
+            && three[2] == "thing"
+    });
     Some(Line {
         text: finished(text),
         joined: if topic {
@@ -288,16 +379,23 @@ fn line(sentence: &str, first: bool, answers: bool) -> Option<Line> {
         step: false,
         topic,
         follows: after_that
-            || spoken.iter().take(2).any(then)
+            || nth_thing
+            || (!but_then && spoken.iter().take(2).any(then))
             || spoken
                 .windows(3)
                 .take(2)
                 .any(|three| three == ["at", "the", "end"]),
-        aside: spoken.iter().take(2).any(|word| word == "also")
+        // "It also has a map" goes on about it.
+        aside: spoken
+            .iter()
+            .take(2)
+            .find(|word| !matches!(word.as_str(), "and" | "but" | "so" | "oh" | "okay"))
+            .is_some_and(|word| word == "also")
             || spoken
                 .windows(2)
                 .take(4)
                 .any(|two| two == ["more", "thing"] || two == ["other", "thing"]),
+        goes_on: None,
     })
 }
 
@@ -357,6 +455,9 @@ const LEAD_INS: &[&str] = &[
     "quick thing",
     "quick one",
     "quick question",
+    "good morning",
+    "good afternoon",
+    "good evening",
     "hey so",
     "hi so",
     "one thing though",
@@ -390,6 +491,7 @@ const LEAD_INS: &[&str] = &[
     "yeah",
     "yes",
     "yep",
+    "hello",
     "hey",
     "hmm",
     "alright",
@@ -411,7 +513,14 @@ const NEEDS_A_COMMA: &[&str] = &[
     "yes",
     "yep",
     "hey",
+    "hello",
+    "good morning",
+    "good afternoon",
+    "good evening",
     "i mean",
+    "let me think",
+    "let me see",
+    "let's see",
     "actually",
     "second",
     "third",
@@ -470,6 +579,8 @@ fn without_lead_in(sentence: &str, first: bool) -> (&str, &str) {
                 "well" | "right" => next == "now",
                 // "Make it blue. Actually, make it green": the word says which one holds.
                 "actually" => !first,
+                // "Hello, world" is a text.
+                "hello" => next == "world",
                 _ => false,
             };
             let set_off = comma
@@ -555,7 +666,33 @@ fn says_nothing(text: &str) -> bool {
             (words[0].as_str(), words.get(1).map(String::as_str)),
             ("what", Some("else" | "was"))
         );
-    NOTHING.contains(&words.join(" ").as_str()) || looks_for_words || only_counts(text)
+    NOTHING.contains(&words.join(" ").as_str())
+        || looks_for_words
+        || only_counts(text)
+        || only_warns_of_the_length(&words)
+        || only_greets(&words)
+}
+
+/// "This is going to be a bit long."
+fn only_warns_of_the_length(words: &[String]) -> bool {
+    let says = |at: usize| words.get(at).map_or("", String::as_str);
+    words.len() <= 9
+        && (says(0) == "this" && matches!(says(1), "is" | "will" | "might")
+            || matches!(says(0), "it's" | "this'll") && says(1) == "going")
+        && words
+            .last()
+            .is_some_and(|word| matches!(word.as_str(), "long" | "longer" | "quick" | "short"))
+}
+
+/// "Good morning.", "I hope you're doing well."
+fn only_greets(words: &[String]) -> bool {
+    match words {
+        [good, time] => {
+            good == "good" && matches!(time.as_str(), "morning" | "afternoon" | "evening")
+        }
+        [i, hope, .., well] => i == "i" && hope == "hope" && well == "well" && words.len() <= 6,
+        _ => false,
+    }
 }
 
 /// "Two more things." before them. "I need three ideas." asks for them.
@@ -581,6 +718,29 @@ pub(super) fn announces_with_words(text: &str) -> bool {
                 .any(|word| is_a_finite_verb(word) || matches!(word.as_str(), "and" | "but" | "if"))
             && !text.contains(',')
     })
+}
+
+/// How many points come after `text`, when it says so: "two bugs", "so that's really two things",
+/// "two changes though". `Some(None)` is "a few things".
+pub(super) fn announced_count(text: &str) -> Option<Option<usize>> {
+    let said = lower_words(text).join(" ");
+    let said = [
+        "that's really ",
+        "that's ",
+        "so that's really ",
+        "so that's ",
+    ]
+    .iter()
+    .find_map(|start| said.strip_prefix(start))
+    .unwrap_or(&said);
+    let said = said.strip_suffix(" though").unwrap_or(said);
+    if !announces_a_count(said) && !announces_with_words(said) {
+        return None;
+    }
+    Some(
+        said.split(' ')
+            .find_map(|word| number_word(word).unwrap_or(word).parse().ok()),
+    )
 }
 
 /// What follows "two things" or "a few bugs" at the start of `text`.
@@ -934,7 +1094,14 @@ fn without_thinking_aloud(text: &str) -> String {
         }) else {
             return text;
         };
-        let (left, right) = (&text[..at], &text[end..]);
+        let (left, mut right) = (&text[..at], &text[end..]);
+        // "With the, what's it called, the drill": one "the" is enough.
+        let last = left.rsplit(' ').next().unwrap_or_default();
+        if matches!(last, "the" | "a" | "an" | "my" | "our")
+            && let Some(rest) = right.strip_prefix(last).and_then(|r| r.strip_prefix(' '))
+        {
+            right = rest;
+        }
         let mark = if joins_with_a_comma(left, right, true, true) {
             ", "
         } else {
@@ -1044,6 +1211,8 @@ fn as_an_instruction(text: &str) -> String {
         "could you ",
         "would you ",
         "i was wondering if you could ",
+        "i wanted to ask if you could ",
+        "i wanted to ask if you can ",
         "i would like you to ",
         "i'd like you to ",
         "i need you to ",
@@ -1076,9 +1245,6 @@ fn as_an_instruction(text: &str) -> String {
             .any(|word| matches!(word.as_str(), "without" | "if" | "when" | "before"))
     {
         text = format!("{}.", capitalized(ask.trim_end_matches(['?', '.'])));
-    }
-    if let Some(rest) = strip_start(&text, "i'd say ").filter(|rest| is_order(rest)) {
-        text = capitalized(rest);
     }
     for frame in ASKS {
         // "Maybe it is decoded twice, could you check that?"
@@ -1146,11 +1312,16 @@ fn is_an_ask(ask: &str) -> bool {
             | "through"
     ) || matches!(
         words.first().map(String::as_str),
-        Some("add" | "write" | "create" | "fix" | "implement")
-    );
+        Some("add" | "write" | "create" | "fix" | "implement" | "draft" | "make")
+    ) || (words.first().is_some_and(|word| word == "have")
+        && words.get(1).is_some_and(|word| word == "a")
+        && words.get(2).is_some_and(|word| word == "look"));
     let whether =
         |word: &String| matches!(word.as_str(), "somehow" | "ever" | "even" | "still" | "or");
-    is_order(ask) && object != "by" && in_sight && !words.iter().any(whether)
+    (is_order(ask) || ask.to_lowercase().starts_with("have a look"))
+        && object != "by"
+        && in_sight
+        && !words.iter().any(whether)
 }
 
 fn in_quotes(text: &str, at: usize) -> bool {
@@ -1447,7 +1618,19 @@ fn split_long(sentence: &str, most: usize) -> Vec<&str> {
                 next += if ends_it { 3 } else { 0 };
                 let after = &rest[words.get(next)?.start..];
                 let frame_of_its_own = matches!(words[next].lower.as_str(), "if" | "when");
-                let own = (!framed || frame_of_its_own)
+                // "If it's the search, then wait a moment, and don't search at all": all of it hangs
+                // on the search. "The first is 480, the second is 610, and the third is 545" is one
+                // row.
+                let hangs = words[..at]
+                    .iter()
+                    .any(|word| matches!(word.lower.as_str(), "if" | "when" | "unless"));
+                let of_a_row = words[..at].iter().any(|word| word.lower == "second")
+                    && words[next..]
+                        .iter()
+                        .take(3)
+                        .any(|word| word.lower == "third");
+                let own = !of_a_row
+                    && ((!framed && !hangs) || frame_of_its_own)
                     && (is_order(after)
                         || asks_for_an_action(after)
                         || (matches!(
@@ -1503,37 +1686,91 @@ fn number_steps(lines: Vec<Line>) -> Vec<Line> {
         return lines;
     }
     let mut out = Vec::with_capacity(lines.len());
-    let starts = |line: &Line| lower_words(&line.text).first().cloned().unwrap_or_default();
     let mut at = 0;
     while at < lines.len() {
         let parts = steps_in(&lines[at].text);
-        // "It fails, then it passes, then it fails" tells what happened.
-        let to_do = |parts: &[String]| {
-            parts.len() >= 3 && parts.iter().filter(|part| is_order(part)).count() * 2 > parts.len()
-        };
-        if to_do(&parts) {
+        // "Boil it, then turn it down, then add the salt, right?" asks whether that is the order.
+        if !lines[at].text.ends_with('?') && are_to_do(&parts) {
             out.extend(parts.into_iter().map(step));
             at += 1;
-            continue;
+        } else if let Some((steps, next)) = steps_from(&lines, at) {
+            out.extend(steps.into_iter().map(step));
+            at = next;
+        } else {
+            out.push(lines[at].clone());
+            at += 1;
         }
-        if starts(&lines[at]) == "first" && !lines[at].text.ends_with('?') {
-            let last = (at + 1..lines.len()).rev().find(|&k| lines[k].follows);
-            let run: Vec<String> = last.map_or_else(Vec::new, |last| {
-                lines[at..=last]
-                    .iter()
-                    .flat_map(|line| steps_in(&line.text))
-                    .collect()
-            });
-            if let Some(last) = last.filter(|last| to_do(&run) && last - at < 12) {
-                out.extend(run.into_iter().map(step));
-                at = last + 1;
-                continue;
-            }
-        }
-        out.push(lines[at].clone());
-        at += 1;
     }
     out
+}
+
+/// "It fails, then it passes, then it fails" tells what happened.
+fn are_to_do(parts: &[String]) -> bool {
+    parts.len() >= 3 && parts.iter().filter(|part| is_order(part)).count() * 2 > parts.len()
+}
+
+/// The steps that start with the line at `at` and go on to the last "then", each with what is said
+/// about it, and the line after them.
+fn steps_from(lines: &[Line], at: usize) -> Option<(Vec<String>, usize)> {
+    let text = &lines[at].text;
+    let words = lower_words(text);
+    let word = |at: usize| words.get(at).map_or("", String::as_str);
+    let announced = at > 0 && {
+        let before = lower_words(&lines[at - 1].text).join(" ");
+        [
+            "step by step",
+            "the following",
+            "in this order",
+            "in that order",
+        ]
+        .iter()
+        .any(|order| before.ends_with(order))
+    };
+    let opens = word(0) == "first"
+        || (word(0) == "start" && matches!(word(1), "by" | "with"))
+        || (announced && is_order(text));
+    if !opens || text.ends_with('?') {
+        return None;
+    }
+    let row = lines[at + 1..]
+        .iter()
+        .take_while(|line| !line.aside && !line.topic)
+        .count();
+    let last = (at + 1..=at + row).rev().find(|&k| lines[k].follows)?;
+    let mut steps: Vec<String> = Vec::new();
+    let mut said_about = 0;
+    for (k, line) in lines.iter().enumerate().take(last + 1).skip(at) {
+        // "Only if that's fine, open the paint" is a step, "if that fails, stop" is not.
+        let on_condition = line.text.starts_with("Only ") && super::check::asks(&line.text);
+        let own = on_condition
+            || (is_order(&line.text)
+                && !super::check::rules_out(&line.text)
+                && !super::points::points_back(&line.text));
+        match steps.last_mut() {
+            Some(step) if k > at && !line.follows && !own => {
+                line.add_to(step);
+                said_about += 1;
+            }
+            _ => steps.extend(steps_in(&line.text)),
+        }
+    }
+    if last - at >= 12 || !are_to_do(&steps) {
+        return None;
+    }
+    // "If they fail, stop." goes with "Then run the tests.", and where every step has its own
+    // remark ("The old ones don't count."), so does the last.
+    let mut next = last + 1;
+    while let Some(line) = lines.get(next).filter(|line| {
+        let remark = said_about > 1 && !super::check::asks(&line.text) && !line.text.ends_with('?');
+        !line.aside
+            && !line.topic
+            && next < last + 3
+            && (super::points::points_back(&line.text) || (next == last + 1 && remark))
+    }) {
+        line.add_to(steps.last_mut()?);
+        next += 1;
+    }
+    Some((steps, next))
 }
 
 fn step(text: String) -> Line {

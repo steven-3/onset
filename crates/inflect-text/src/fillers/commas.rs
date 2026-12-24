@@ -82,6 +82,9 @@ fn comma_stays(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
     if again && (before || after) {
         return true;
     }
+    if before && after && opens_an_aside(tokens, i, arena) {
+        return true;
+    }
     if !before || needs_more(tokens, i, arena) {
         return false;
     }
@@ -89,6 +92,42 @@ fn comma_stays(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
         new_clause_after(tokens, i, arena)
     } else {
         !tokens[i].had_hesitation_after || !leads_on(tokens, i, arena)
+    }
+}
+
+/// "We should, um, I don't know, wait", "the, um, what's it called, the drill" and "the pump, um,
+/// that leaks, so": what follows is said beside the sentence or begins it again, and without the
+/// comma it would read on.
+fn opens_an_aside(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
+    let word = |at: usize| tokens.get(at).map_or("", |tok| tok.lower_str(arena));
+    let ends = tokens[i + 1..]
+        .iter()
+        .take(6)
+        .take_while(|tok| !tok.ends_sentence())
+        .position(Token::ends_comma);
+    let Some(ends) = ends.filter(|&ends| ends > 0) else {
+        return false;
+    };
+    match word(i + 1) {
+        "i" => {
+            matches!(word(i + 2), "think" | "guess" | "forget" | "dunno")
+                || (word(i + 2) == "don't" && word(i + 3) == "know" && ends == 2)
+        }
+        "what's" | "what" | "how" => {
+            (i + 2..=i + 1 + ends).any(|at| matches!(word(at), "called" | "name" | "say"))
+        }
+        "that" => {
+            // Only the first words of the sentence, and a verb after "that".
+            let verb = word(i + 2);
+            let first = (0..=i).rev().find(|&at| is_sentence_start(tokens, at));
+            ends == 1
+                && verb.ends_with('s')
+                && !verb.ends_with("ss")
+                && first.is_some_and(|first| {
+                    i - first <= 2 && matches!(word(first), "the" | "my" | "our")
+                })
+        }
+        _ => false,
     }
 }
 
@@ -261,6 +300,16 @@ pub(super) fn needs_more(tokens: &[Token<'_>], i: usize, arena: &str) -> bool {
         return true;
     }
     let joins = matches!(next, "and" | "but" | "so" | "or" | "because");
+    // "I'd like, um, two rooms."
+    if word == "like"
+        && i > 0
+        && matches!(
+            tokens[i - 1].lower_str(arena),
+            "i'd" | "we'd" | "would" | "you'd"
+        )
+    {
+        return !joins;
+    }
     match word {
         "it" | "you" | "this" | "that" | "these" | "those" | "her" | "there" | "here" => {
             // As an object it can end one: "open it", "told you".

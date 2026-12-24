@@ -6,6 +6,7 @@
 
 mod ask;
 mod check;
+mod layout;
 mod lines;
 mod points;
 mod words;
@@ -13,10 +14,10 @@ mod words;
 use crate::accept::{RejectReason, capitalized};
 use crate::smart::Formatting;
 use check::{Checked, Out};
+use layout::Block;
 use lines::{Line, ended, lines};
-use points::Shape;
 use std::ops::Range;
-use words::{is_a_finite_verb, is_empty_word, is_order, wishes, words_of};
+use words::{is_a_finite_verb, is_order, wishes, words_of};
 
 pub use ask::prompt_instructions;
 
@@ -110,78 +111,103 @@ impl PromptDraft {
         if self.is_one_line() {
             return self.one_line();
         }
-        let points = points::points(&self.lines);
-        match points::shape(&self.lines, &points) {
-            Shape::Paragraph => self.told(vec![points.concat()]),
-            Shape::Paragraphs => self.told(points::paragraphs(&self.lines, points)),
-            Shape::List => {
-                let items = points
-                    .into_iter()
-                    .map(|point| Out {
-                        text: self.said_together(&point),
-                        step: self.lines[point[0]].step,
-                        from: point,
-                        by_model: false,
-                    })
-                    .collect();
-                self.assemble(None, items)
-            }
-        }
+        self.laid_out()
     }
 
-    /// The lines of a point as the speaker said them.
-    fn said_together(&self, point: &[usize]) -> String {
-        let mut out = self.lines[point[0]].text.clone();
-        for &at in &point[1..] {
-            let line = &self.lines[at];
-            // "The search: it's better, but not great."
-            if self.lines[point[0]].topic && at == point[1] {
-                let name = out.trim_end_matches(['.', ':']);
-                out = format!("{name}: {}", lines::decapitalized(&line.text));
-                continue;
+    /// The speaker's lines, each once, as `layout.rs` puts them on the page.
+    fn laid_out(&self) -> String {
+        // A step is done as often as it was said.
+        let plain: Vec<usize> = (0..self.lines.len())
+            .filter(|&at| !self.lines[at].step && !self.lines[at].topic)
+            .collect();
+        let texts: Vec<&str> = plain
+            .iter()
+            .map(|&at| self.lines[at].text.as_str())
+            .collect();
+        let once = check::said_once(&texts);
+        let kept = |at: &usize| plain.binary_search(at).map_or(true, |at| once[at]);
+        let said = |lines: &[usize]| {
+            let lines: Vec<usize> = lines.iter().copied().filter(kept).collect();
+            (!lines.is_empty()).then(|| self.said_together(&lines))
+        };
+        let mut out = String::new();
+        for block in layout::blocks(&self.lines) {
+            let gap = if out.is_empty() { "" } else { "\n\n" };
+            match block {
+                Block::Paragraph(lines) => {
+                    if let Some(text) = said(&lines) {
+                        out = format!("{out}{gap}{text}");
+                    }
+                }
+                Block::List(lead, items) => {
+                    let mut lines: Vec<String> = Vec::new();
+                    if let Some(mut text) = said(&lead) {
+                        let steps = items.first().is_some_and(|item| self.lines[item[0]].step);
+                        let last = lead.last().map_or("", |&at| self.lines[at].text.as_str());
+                        let named = lead == [0] && self.lines[0].topic;
+                        let few = text.split_whitespace().count() <= LONGEST_LEAD;
+                        if (named || (steps && few) || lines::announced_count(last).is_some())
+                            && text.ends_with('.')
+                        {
+                            text.pop();
+                            text.push(':');
+                        }
+                        // A paragraph that does not lead to the steps stands apart from them.
+                        if steps && !text.ends_with(':') {
+                            text.push('\n');
+                        }
+                        lines.push(if named { capitalized(&text) } else { text });
+                    }
+                    let mut number = 0;
+                    for item in &items {
+                        let Some(text) = said(item) else { continue };
+                        if self.lines[item[0]].step {
+                            number += 1;
+                            lines.push(format!("{number}. {text}"));
+                        } else {
+                            lines.push(format!("- {}", self.without_but(item[0], text)));
+                        }
+                    }
+                    out = format!("{out}{gap}{}", lines.join("\n"));
+                }
             }
-            out = format!("{out} {}", line.joined);
         }
         out
     }
 
-    /// The prompt as paragraphs, without a line said twice.
-    fn told(&self, points: Vec<Vec<usize>>) -> String {
-        let all = self.rule_items(0..self.lines.len());
-        let (_, once) = without_doubles(String::new(), all, false);
-        let mut kept: Vec<usize> = once.iter().flat_map(|item| item.from.clone()).collect();
-        kept.extend((0..self.lines.len()).filter(|&at| self.lines[at].topic));
-        points
-            .into_iter()
-            .map(|point| {
-                point
-                    .into_iter()
-                    .filter(|at| kept.contains(at))
-                    .collect::<Vec<_>>()
-            })
-            .filter(|point| !point.is_empty())
-            .fold(String::new(), |out, point| self.with_paragraph(out, &point))
+    /// Below another item, a "but" at the start of one has nothing to turn against.
+    fn without_but(&self, at: usize, text: String) -> String {
+        let line = &self.lines[at];
+        match text.strip_prefix(&line.joined) {
+            Some(rest) => format!("{}{rest}", line.text),
+            None => text,
+        }
     }
 
-    /// Steps stand under the line that leads to them.
-    fn with_paragraph(&self, mut out: String, point: &[usize]) -> String {
-        let text = self.said_together(point);
-        if !self.lines[point[0]].step {
-            let gap = if out.is_empty() { "" } else { "\n\n" };
-            return format!("{out}{gap}{text}");
+    /// The lines of a point as the speaker said them. A "but" at its start stays: without it,
+    /// what is said against something reads as the next thing to do.
+    fn said_together(&self, point: &[usize]) -> String {
+        let first = &self.lines[point[0]];
+        let mut out = if first.joined.starts_with("But ") && point[0] > 0 {
+            first.joined.clone()
+        } else {
+            first.text.clone()
+        };
+        for (&before, &at) in point.iter().zip(&point[1..]) {
+            let line = &self.lines[at];
+            // "The search: it's better, but not great."
+            if first.topic && at == point[1] {
+                let name = out.trim_end_matches(['.', ':']);
+                out = format!("{name}: {}", lines::decapitalized(&line.text));
+                continue;
+            }
+            if before + 1 == at {
+                line.add_to(&mut out);
+            } else {
+                out = format!("{out} {}", line.joined);
+            }
         }
-        let first = point[0] == 0 || !self.lines[point[0] - 1].step;
-        let number = 1 + self.lines[..point[0]]
-            .iter()
-            .rev()
-            .take_while(|line| line.step)
-            .count();
-        if first && out.ends_with('.') {
-            out.pop();
-            out.push(':');
-        }
-        let gap = if out.is_empty() { "" } else { "\n" };
-        format!("{out}{gap}{number}. {text}")
+        out
     }
 
     /// What to ask a model, each text to be sent beside `prompt_instructions`, the most useful
@@ -325,7 +351,10 @@ impl PromptDraft {
             };
         }
         PromptRewrite {
-            text: self.assemble(lead, items),
+            text: match lead {
+                Some(lead) => self.assemble(lead, items),
+                None => self.with_lines(&items).laid_out(),
+            },
             used: true,
             refused: checked.refused,
         }
@@ -410,15 +439,33 @@ impl PromptDraft {
             .collect()
     }
 
-    /// The first line and the lines under it. Steps with nothing before them need none. Without a
-    /// model's first line the speaker's own words say what to do.
-    fn assemble(&self, lead: Option<String>, mut items: Vec<Out>) -> String {
+    /// The draft with a model's words in place of the speaker's lines.
+    fn with_lines(&self, items: &[Out]) -> Self {
+        let lines = items
+            .iter()
+            .filter_map(|item| {
+                let line = self.lines.get(*item.from.first()?)?;
+                let own = item.text == line.text;
+                Some(Line {
+                    text: item.text.clone(),
+                    joined: if own { &line.joined } else { &item.text }.clone(),
+                    goes_on: line.goes_on.clone().filter(|_| own),
+                    ..line.clone()
+                })
+            })
+            .collect();
+        Self {
+            lines,
+            ..self.clone()
+        }
+    }
+
+    /// The first line a model wrote and the lines under it.
+    fn assemble(&self, lead: String, mut items: Vec<Out>) -> String {
         items.retain(|item| {
             !item.from.iter().all(|&at| self.lines[at].topic && at == 0) || item.from.is_empty()
         });
-        let summed_up = lead.is_some();
-        let lead = lead.unwrap_or_else(|| self.lead_of(&mut items));
-        let (lead, items) = without_doubles(lead, items, summed_up);
+        let (lead, items) = without_doubles(lead, items, true);
         let mut out = lead;
         if items.first().is_some_and(|item| item.step) && out.ends_with('.') {
             out.pop();
@@ -439,56 +486,6 @@ impl PromptDraft {
             out.push_str(&item.text);
         }
         out
-    }
-
-    fn lead_of(&self, items: &mut Vec<Out>) -> String {
-        if self.lines[0].topic {
-            // What to do about it stands below. "Work on the search" would be an order nobody gave.
-            let name = self.lines[0].text.trim_end_matches(['.', ':']);
-            return format!("{}:", capitalized(name));
-        }
-        let fits = |item: &Out| !item.step && item.text.split_whitespace().count() <= LONGEST_LEAD;
-        // Steps with nothing before them: "Write that into the readme" says what they are for.
-        if items.first().is_some_and(|item| item.step) {
-            let points = items
-                .iter()
-                .position(|item| fits(item) && is_order(&item.text) && points_at_steps(&item.text));
-            return match points {
-                Some(at) => items.remove(at).text.replacen(" that ", " this ", 1),
-                None => String::new(),
-            };
-        }
-        let asks = |item: &Out| {
-            fits(item)
-                && !item.text.ends_with('?')
-                && is_order(&item.text)
-                && !check::rules_out(&item.text)
-                && stands_alone(&item.text)
-                && check::names_something(&item.text)
-        };
-        // "I really like the new settings. One thing though, ..."
-        // "I'm on the train, so just quickly. The build is red."
-        let beside = |text: &str| check::only_praises(text) || check::only_excuses(text);
-        if items.len() > 1
-            && beside(&items[0].text)
-            && fits(&items[1])
-            && !check::opens_with_a_pronoun(&items[1].text)
-        {
-            return items.remove(1).text;
-        }
-        let aside = |item: &Out| item.from.iter().any(|&at| self.lines[at].aside);
-        let first = &items[0];
-        let at = if wishes(&first.text) || first.text.ends_with('?') || fits(first) {
-            0
-        } else {
-            // Only the first thing asked for is surely the main one.
-            items
-                .iter()
-                .position(|item| check::asks(&item.text) || item.text.ends_with('?'))
-                .filter(|&at| asks(&items[at]) && !aside(&items[at]))
-                .unwrap_or(0)
-        };
-        items.remove(at).text
     }
 }
 
@@ -521,40 +518,6 @@ fn points_at_steps(text: &str) -> bool {
             "this" | "that" | "these" | "it" | "following"
         )
     }) && (is_order(text) || text.to_lowercase().contains("order"))
-}
-
-/// The line names what it is about, so it can stand before the others. "Stop the deploy if it's
-/// still running" has named it before the "it".
-fn stands_alone(text: &str) -> bool {
-    let words = words_of(text);
-    let named = words
-        .windows(2)
-        .position(|two| {
-            matches!(two[0].lower.as_str(), "the" | "a" | "an" | "my" | "our")
-                && !is_empty_word(&two[1].lower)
-        })
-        .unwrap_or(words.len());
-    !words[..named].iter().any(|word| {
-        matches!(
-            word.lower.as_str(),
-            "it" | "its"
-                | "it's"
-                | "that"
-                | "that's"
-                | "this"
-                | "them"
-                | "they"
-                | "those"
-                | "these"
-                | "there"
-                | "then"
-                | "both"
-                | "one"
-                | "ones"
-                | "instead"
-                | "also"
-        )
-    })
 }
 
 /// "No, at 9", "Or not two, more like four": it belongs to the line before it.

@@ -4,8 +4,8 @@
 
 use super::commas::is_auxiliary;
 use super::{
-    INCOMPLETE_PHRASE_TAILS, SUBJECTS, Token, is_function_stutter_word, is_negated,
-    is_sentence_start, is_subject_contraction, subject_root,
+    INCOMPLETE_PHRASE_TAILS, MODALS, SUBJECTS, Token, is_function_stutter_word, is_negated,
+    is_plain_verb, is_sentence_start, is_subject_contraction, opens_with_a_verb, subject_root,
 };
 use crate::common_words::is_common_english_word;
 
@@ -20,7 +20,9 @@ pub(super) fn remove_restarts(tokens: &mut [Token<'_>], arena: &str) {
             .or_else(|| asked_with_another_word(tokens, i, arena))
             .or_else(|| opened_before_a_condition(tokens, i, arena))
             .or_else(|| takes_the_other_one(tokens, i, arena))
-            .or_else(|| said_again_in_full(tokens, i, arena));
+            .or_else(|| said_again_in_full(tokens, i, arena))
+            .or_else(|| with_another_modal(tokens, i, arena))
+            .or_else(|| named_who_again(tokens, i, arena));
         if let Some(end) = end {
             tokens[end].transfer_cap |= is_sentence_start(tokens, i)
                 && (tokens[i].starts_uppercase() || tokens[i].transfer_cap);
@@ -28,11 +30,63 @@ pub(super) fn remove_restarts(tokens: &mut [Token<'_>], arena: &str) {
             for tok in &mut tokens[i..end] {
                 tok.removed = true;
             }
+            // "People would just, they'd just leave" has no pause left.
+            if i > 0 && tokens[i - 1].lower_str(arena) == tokens[end - 1].lower_str(arena) {
+                tokens[i - 1].strip_trailing_comma();
+            }
             i = end;
         } else {
             i += 1;
         }
     }
+}
+
+/// "Maybe we could, maybe we should ask": the same start with another modal verb, and the first one
+/// has no verb of its own.
+fn with_another_modal(tokens: &[Token<'_>], i: usize, arena: &str) -> Option<usize> {
+    let word = |at: usize| tokens.get(at).map_or("", |tok| tok.lower_str(arena));
+    if !opens_a_clause(tokens, i, arena) {
+        return None;
+    }
+    // "We could, we should ask" may be meant to grow.
+    (2..=3).find_map(|count| {
+        let (one, again) = (i + count, i + count + 1);
+        let two = again + count;
+        let verb = word(two + 1);
+        (in_one_go(tokens, i, two + 1)
+            && same_words(tokens, i, again, count, arena)
+            && (i..one).any(|at| SUBJECTS.contains(&word(at)))
+            && MODALS.contains(&word(one))
+            && MODALS.contains(&word(two))
+            && word(one) != word(two)
+            && !is_negated(word(one))
+            && !is_negated(word(two))
+            && tokens[one].pauses()
+            && (i..one).all(|at| !tokens[at].pauses())
+            && (!tokens[two].ends_comma() || tokens[two].had_hesitation_after)
+            && (is_plain_verb(verb) || opens_with_a_verb(verb, Some(word(two + 2)))))
+        .then_some(again)
+    })
+}
+
+/// "People would just, they'd just leave": who it is stays, and the second try only says it again.
+/// The words that go are the short ones.
+fn named_who_again(tokens: &[Token<'_>], i: usize, arena: &str) -> Option<usize> {
+    let word = |at: usize| tokens.get(at).map_or("", |tok| tok.lower_str(arena));
+    let shorts = match word(i.checked_sub(2)?) {
+        "would" => ["they'd", "he'd", "she'd", "it'd", "we'd"],
+        "will" => ["they'll", "he'll", "she'll", "it'll", "we'll"],
+        _ => return None,
+    };
+    (tokens[i - 1].pauses()
+        && word(i - 1) == word(i + 1)
+        && matches!(
+            word(i - 1),
+            "just" | "probably" | "really" | "never" | "always"
+        )
+        && shorts.contains(&word(i))
+        && in_one_go(tokens, i - 2, i + 2))
+    .then_some(i + 2)
 }
 
 /// Words that open a clause before its subject and stay when the subject is dropped.

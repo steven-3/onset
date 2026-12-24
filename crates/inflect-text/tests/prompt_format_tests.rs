@@ -1,5 +1,6 @@
-//! What a dictation in the Prompt mode looks like: a paragraph for a short request, one plain line
-//! and a list for things to do, and paragraphs for what tells more. The words themselves are in `prompt_cleanup_tests.rs`.
+//! What a dictation in the Prompt mode looks like: a paragraph for a short request, a list for
+//! things to do, counted things and steps, and paragraphs for what somebody tells. The words
+//! themselves are in `prompt_cleanup_tests.rs`.
 
 use inflect_core::{CodePlace, Mode};
 use inflect_text::{Formatting, PromptRewrite, VocabMatcher, prompt_draft_for_place};
@@ -74,7 +75,7 @@ fn what_belongs_together_stays_together() {
         // What tells something is paragraphs, one for each thing.
         (
             "So I tried the reading list on the train this morning and I have some thoughts. The, the offline part is really nice. It just works, you don't even notice it. But the search is a mess. You type a title, you hit enter, and it shows you every book by that author instead. That's not what anybody wants. So it should show the exact title first. And then the notes. When you write a long note and you turn the phone, the note is gone. I lost two of them like that, and it made me really angry. Can you find out why that happens and save the note while I'm typing? Oh wait, one more thing, can it remember where I stopped reading?",
-            "I tried the reading list on the train this morning and I have some thoughts.\n\nThe offline part is really nice. It just works, you don't even notice it.\n\nThe search is a mess. You type a title, you hit enter, and it shows you every book by that author instead. That's not what anybody wants. So it should show the exact title first.\n\nThe notes: when you write a long note and you turn the phone, the note is gone. I lost 2 of them like that, and it made me really angry. Find out why that happens and save the note while I'm typing.\n\nCan it remember where I stopped reading?",
+            "I tried the reading list on the train this morning and I have some thoughts.\n\nThe offline part is really nice. It just works, you don't even notice it.\n\nBut the search is a mess. You type a title, you hit enter, and it shows you every book by that author instead. That's not what anybody wants. So it should show the exact title first.\n\nThe notes: when you write a long note and you turn the phone, the note is gone. I lost 2 of them like that, and it made me really angry. Find out why that happens and save the note while I'm typing.\n\nCan it remember where I stopped reading?",
         ),
         // Things to do are a list, and each keeps what was said about it.
         (
@@ -88,17 +89,138 @@ fn what_belongs_together_stays_together() {
         // What is about all of them stands by itself.
         (
             "Three things. The date on the invoice is the day it was made and not the day it was sent. The file is huge, like four megabytes for one page. The email has no subject. Fix all of them and send me a picture.",
-            "3 things:\n- The date on the invoice is the day it was made and not the day it was sent.\n- The file is huge, like 4 megabytes for one page.\n- The email has no subject.\n- Fix all of them and send me a picture.",
+            "3 things:\n- The date on the invoice is the day it was made and not the day it was sent.\n- The file is huge, like 4 megabytes for one page.\n- The email has no subject.\n\nFix all of them and send me a picture.",
         ),
         // Steps in the middle of a longer dictation.
         (
             "We need to talk about the backup. It stopped for some people last week and nobody noticed until they lost a file. From what I can see the disk is full and nobody gets a message. That's really bad. I want two things. First, delete the backups that are older than a month. Second, if a backup fails, show a message in the app. Do the first one today, the second one can wait.",
-            "We need to talk about the backup. It stopped for some people last week and nobody noticed until they lost a file.\n\nFrom what I can see the disk is full and nobody gets a message. That's really bad.\n\nI want two things:\n1. Delete the backups that are older than a month.\n2. If a backup fails, show a message in the app.\n\nDo the first one today, the second one can wait.",
+            "We need to talk about the backup. It stopped for some people last week and nobody noticed until they lost a file. From what I can see the disk is full and nobody gets a message. That's really bad.\n\nI want two things:\n1. Delete the backups that are older than a month.\n2. If a backup fails, show a message in the app.\n\nDo the first one today, the second one can wait.",
         ),
         // The cancel button is not the save button.
         (
             "The settings form needs some work before we ship it next week. The save button is too small on every phone I tried. The cancel button should be gray instead of red, like in the other forms. The labels need more space.",
             "The settings form needs some work before we ship it next week.\n- The save button is too small on every phone I tried.\n- The cancel button should be gray instead of red, like in the other forms.\n- The labels need more space.",
+        ),
+    ]);
+}
+
+#[test]
+fn what_somebody_tells_is_paragraphs_and_the_order_comes_after_it() {
+    check(&[
+        (
+            "So I took the new scanner to the market on Saturday, and, um, the good news is that it reads the small labels now. The bad news is that it turns itself off when I put it down, and that only happens on battery. When it's plugged in, it's fine. So can you find out what's different on battery? Don't change anything yet, I only want to know why.",
+            "I took the new scanner to the market on Saturday, and the good news is that it reads the small labels now. The bad news is that it turns itself off when I put it down, and that only happens on battery. When it's plugged in, it's fine.\n\nFind out what's different on battery. Don't change anything yet, I only want to know why.",
+        ),
+        // What is said against an idea keeps its "but" and its place, and a long sentence is not
+        // cut in two where no list needs it.
+        (
+            "The choir gets the whole folder by mail every month, and that costs us a lot of stamps. My idea was to send only the new songs. But then we need to know who has which songs, and what happens when somebody joins in the middle of the year? I guess then they need the whole folder. Can you write that down as a plan, one page?",
+            "The choir gets the whole folder by mail every month, and that costs us a lot of stamps. My idea was to send only the new songs. But then we need to know who has which songs, and what happens when somebody joins in the middle of the year? I guess then they need the whole folder.\n\nWrite that down as a plan, one page.",
+        ),
+        // Nothing moves to the top.
+        (
+            "I like the new poster, but the letters are too close to each other. Red and pink, I can't tell them apart. The date is at the bottom, and it should be at the top. The map covers half of the picture. So put it on the back. And about the paper, take the thick one, except for the ones we hang outside, those get wet.",
+            "I like the new poster, but the letters are too close to each other.\n- Red and pink, I can't tell them apart.\n- The date is at the bottom, and it should be at the top.\n- The map covers half of the picture. So put it on the back.\n- About the paper, take the thick one, except for the ones we hang outside, those get wet.",
+        ),
+        // A question about all of it, and a limit on the job.
+        (
+            "I don't want you to plan the whole trip. I just want the train times for the way back. That's all. No hotels, no museums, no restaurants.",
+            "I don't want you to plan the whole trip. I just want the train times for the way back. That's all. No hotels, no museums, no restaurants.",
+        ),
+        (
+            "Look at the notes, and if it's the oven, then wait ten minutes before you put the bread in, and don't bake at all if the light stays red.",
+            "Look at the notes, and if it's the oven, then wait 10 minutes before you put the bread in, and don't bake at all if the light stays red.",
+        ),
+    ]);
+}
+
+#[test]
+fn counted_things_are_a_list_and_what_comes_after_them_is_not() {
+    check(&[
+        (
+            "Okay, so I have two problems. The first one is that the bell rings twice when somebody opens the gate. I think it's the cable, but I haven't checked. The second one is that the light in the hall goes off too early. The first one is more important, because it wakes the baby. The second one can wait.",
+            "2 problems:\n- The first one is that the bell rings twice when somebody opens the gate. I think it's the cable, but I haven't checked.\n- The second one is that the light in the hall goes off too early.\n\nThe first one is more important, because it wakes the baby. The second one can wait.",
+        ),
+        (
+            "The menu looks good. Two changes though. I don't want nuts in the salad, because my sister can't eat them. And the soup should come before the fish. Otherwise go ahead, and send me the bill.",
+            "The menu looks good. 2 changes though:\n- I don't want nuts in the salad, because my sister can't eat them.\n- The soup should come before the fish.\n\nOtherwise go ahead, and send me the bill.",
+        ),
+        (
+            "Can you make the sign bigger? And the same for the one at the back door. One more thing, the lamp above it is broken. One more thing, the paint on the fence is wet, so put up a note. And one more thing, don't start before I'm there.",
+            "- Make the sign bigger. The same for the one at the back door.\n- The lamp above it is broken.\n- The paint on the fence is wet, so put up a note.\n- Don't start before I'm there.",
+        ),
+        (
+            "There are three boxes in the cellar: the open ones, the ones with tape, and the old ones. The open ones should go to the kitchen. The ones with tape should go to my brother. The old ones can stay, but they need a label.",
+            "There are 3 boxes in the cellar: the open ones, the ones with tape, and the old ones.\n- The open ones should go to the kitchen.\n- The ones with tape should go to my brother.\n- The old ones can stay, but they need a label.",
+        ),
+    ]);
+}
+
+#[test]
+fn a_step_keeps_what_was_said_about_it() {
+    check(&[
+        (
+            "I need you to do the following. Check that every plant has a label. If one doesn't, write one, but not for the herbs. Then check the soil. It has to be wet. The cactus is always dry, I know that, so skip it. Then check that the windows are closed. The one in the attic doesn't count.",
+            "Do the following:\n1. Check that every plant has a label. If one doesn't, write one, but not for the herbs.\n2. Check the soil. It has to be wet. The cactus is always dry, I know that, so skip it.\n3. Check that the windows are closed. The one in the attic doesn't count.",
+        ),
+        (
+            "Let's do this step by step. Start by emptying the shelf. Then wipe it with a dry cloth. After that, put the books back, and if they fit, order them by color. Don't throw anything away until I've looked at it.",
+            "Let's do this step by step:\n1. Start by emptying the shelf.\n2. Wipe it with a dry cloth.\n3. After that, put the books back, and if they fit, order them by color.\n\nDon't throw anything away until I've looked at it.",
+        ),
+        (
+            "Do this in this order. First measure the wall. Then check that the old color is dry. And only if that's fine, open the paint. And then send me the bill.",
+            "Do this in this order:\n1. Measure the wall.\n2. Check that the old color is dry.\n3. Only if that's fine, open the paint.\n4. Send me the bill.",
+        ),
+        // Whether that is the order is what the speaker asks.
+        (
+            "Mix the flour with the water, then add the yeast, then add the salt, right? Or does the salt go in first? And, um, how long does it rest?",
+            "Mix the flour with the water, then add the yeast, then add the salt, right? Or does the salt go in first? How long does it rest?",
+        ),
+    ]);
+}
+
+#[test]
+fn each_point_holds_what_belongs_to_it() {
+    check(&[
+        // "It" is the ad and not the number, and the rain is no part of the bags.
+        (
+            "Write an ad for a used bike. It's a red one with 21 gears. The number to call is 555 0199. Don't make it sound like a shop. No price, please, people should ask. I'm in the office until four.",
+            "Write an ad for a used bike. It's a red one with 21 gears.\n- The number to call is 555 0199.\n- Don't make it sound like a shop.\n- No price, people should ask.\n- I'm in the office until four.",
+        ),
+        (
+            "Make a list for the picnic. We bring no glass, so only paper cups. It might rain in the afternoon. I'm good at salads. I'm bad at cakes. We have about two hours to prepare it all. I need a plan B for the weather. I mean, a real one, not just an umbrella.",
+            "Make a list for the picnic.\n- We bring no glass, so only paper cups.\n- It might rain in the afternoon.\n- I'm good at salads. I'm bad at cakes.\n- We have about 2 hours to prepare it all.\n- I need a plan B for the weather. A real one, not just an umbrella.",
+        ),
+        // An answer to one's own question is an opinion and stays with it.
+        (
+            "The club has to work without a boss. That means that everybody can open the door, that everybody pays the same, and that nobody decides alone about more than fifty euros. What should happen when two people want the room on the same day? I'd say ask both and look for another day. Don't share it. Sharing a room has never gone well for us.",
+            "The club has to work without a boss. That means that everybody can open the door, that everybody pays the same, and that nobody decides alone about more than 50 euros.\n\nWhat should happen when 2 people want the room on the same day? I'd say ask both and look for another day. Don't share it. Sharing a room has never gone well for us.",
+        ),
+    ]);
+}
+
+#[test]
+fn a_greeting_goes_whole_and_talk_is_not_cut_in_the_middle() {
+    check(&[
+        (
+            "Hello, good morning. I hope you're doing well. I wanted to ask if you could maybe help me with a letter to my dentist.",
+            "Help me with a letter to my dentist.",
+        ),
+        (
+            "Hey, good morning. Can you have a look at the heating from last night?",
+            "Have a look at the heating from last night.",
+        ),
+        (
+            "Okay, so let me think out loud here. We have two gardens and a hose.",
+            "Let me think out loud here. We have 2 gardens and a hose.",
+        ),
+        (
+            "Use the thing with the, um, what's it called, the paper filter. For the coffee.",
+            "Use the thing with the paper filter. For the coffee.",
+        ),
+        (
+            "Okay. Step one, find the key. Step two, open every window.",
+            "1. Find the key\n2. Open every window",
         ),
     ]);
 }
@@ -130,7 +252,7 @@ fn steps_in_their_order_are_numbered() {
     check(&[
         (
             "First run the migration on staging, then check the row counts, and then run it on production. Don't touch the old table.",
-            "1. Run the migration on staging.\n2. Check the row counts.\n3. Run it on production.\n- Don't touch the old table.",
+            "1. Run the migration on staging.\n2. Check the row counts.\n3. Run it on production.\n\nDon't touch the old table.",
         ),
         (
             "I want to get rid of the old logger. So first find every call, then replace it, then delete the file, and at the end run the linter.",
@@ -202,7 +324,7 @@ fn code_labels_and_commands_stand_as_the_other_steps_wrote_them() {
     check(&[
         (
             "So npm install fails on my machine. Can you look at package dot json? And don't touch the lock file.",
-            "npm install fails on my machine.\n- Look at package.json.\n- Don't touch the lock file.",
+            "npm install fails on my machine. Look at package.json. Don't touch the lock file.",
         ),
         (
             "First, um, git pull, then npm run build, and then open localhost colon three thousand.",
@@ -280,7 +402,7 @@ fn nothing_that_was_meant_goes_for_the_sake_of_the_layout() {
         ),
         (
             "Is it the proxy? I don't know. Check the logs. Don't restart anything.",
-            "Is it the proxy? I don't know.\n- Check the logs.\n- Don't restart anything.",
+            "Is it the proxy? I don't know. Check the logs. Don't restart anything.",
         ),
         // Questions stay questions.
         (
@@ -301,7 +423,7 @@ fn nothing_that_was_meant_goes_for_the_sake_of_the_layout() {
         ),
         (
             "Write a slogan for a bakery. I need three ideas. Make them short. No puns.",
-            "Write a slogan for a bakery.\n- I need 3 ideas. Make them short.\n- No puns.",
+            "Write a slogan for a bakery. I need 3 ideas. Make them short. No puns.",
         ),
         (
             "I need a test user for staging. Give it admin rights. Call it demo.",
@@ -575,7 +697,7 @@ fn a_line_cut_in_two_loses_neither_half() {
     );
     assert_eq!(
         wrote.text,
-        "The table sorts wrong.\n- It sorts the numbers as text. That's in src/usage.tsx.\n- Add a test for it."
+        "The table sorts wrong. It sorts the numbers as text. That's in src/usage.tsx. Add a test for it."
     );
 }
 
@@ -589,7 +711,7 @@ fn a_line_that_only_repeats_the_first_goes() {
     );
     assert_eq!(
         wrote.text,
-        "Write a script that finds files that are there twice.\n- Print a list.\n- Don't delete anything."
+        "Write a script that finds files that are there twice. Print a list. Don't delete anything."
     );
 }
 
@@ -662,7 +784,7 @@ fn lines_that_lean_on_each_other_stay_together() {
         ),
         (
             "Dr. Hansen gets the first copy. Mrs. Ito gets the second one. Print both of them on Monday.",
-            "Dr. Hansen gets the first copy.\n- Mrs. Ito gets the second one.\n- Print both of them on Monday.",
+            "Dr. Hansen gets the first copy. Mrs. Ito gets the second one. Print both of them on Monday.",
         ),
         // Which of the two holds is in the word "actually".
         (
@@ -681,7 +803,7 @@ fn the_first_line_is_what_the_request_is_about() {
         ),
         (
             "I'm on the train so the line is bad. Rename the folder to archive. Keep the old name in the docs.",
-            "Rename the folder to archive.\n- I'm on the train so the line is bad.\n- Keep the old name in the docs.",
+            "I'm on the train so the line is bad. Rename the folder to archive. Keep the old name in the docs.",
         ),
         (
             "Okay, next. When I scroll fast the pictures flicker. They are loaded too late. Load them earlier.",
