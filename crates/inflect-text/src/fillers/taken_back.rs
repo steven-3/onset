@@ -1621,7 +1621,7 @@ impl<'t> Said<'t, '_> {
         let after_an_opener = points(self.word(last - 1)) || is_preposition(self.word(last - 1));
         let no_noun = after_an_opener
             && (names_no_thing(new) || is_plain_verb(new) || IMPERATIVE_STARTERS.contains(&new));
-        if no_noun && !alike {
+        if !alike && (no_noun || self.another_may_be_meant(place, last)) {
             return None;
         }
         // "He left, no, stayed" would be fine. "It rained, no, people left" has a subject.
@@ -1631,6 +1631,19 @@ impl<'t> Said<'t, '_> {
             new: at..at + 1,
             it: None,
         })
+    }
+
+    /// "Viewers by default, no, editors", "blue on hover, no, green": what the one new word stands
+    /// for may be the last word or the one the last phrase was said about.
+    fn another_may_be_meant(&self, place: &Place<'_>, last: usize) -> bool {
+        let phrase = last - usize::from(points(self.word(last - 1)));
+        let Some(before) = phrase.checked_sub(2).filter(|&k| k >= place.start) else {
+            return false;
+        };
+        let word = self.word(before);
+        let is_a_verb =
+            self.has_a_verb(before) || is_plain_verb(word) || opens_with_a_verb(word, Some("the"));
+        is_preposition(self.word(phrase - 1)) && self.is_content(before) && !is_a_verb
     }
 
     /// "Scratch that" with nothing in its place: the last sentence or clause goes.
