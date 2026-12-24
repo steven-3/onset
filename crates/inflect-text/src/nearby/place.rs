@@ -203,7 +203,26 @@ fn sounds_meant(likely: &Likely, way: &Way, run: &[Token], away: f32) -> bool {
     if !is_part_of(&heard_digits, &way.digits) {
         return false;
     }
-    let unusual = run.iter().any(|t| t.unusual);
+    // "Python 3.14" is another version than 3.14.1, and was heard whole.
+    if heard_digits != way.digits
+        && run
+            .iter()
+            .any(|t| !t.digits.is_empty() && t.word.contains('.'))
+    {
+        return false;
+    }
+    // A word that is a part of the term was heard right: "kiln" for "kiln-photos.zip".
+    let term = plain(likely.text());
+    let is_part = |heard: &str| heard.len() >= 4 && heard != term && term.ends_with(heard);
+    let mut unusual = false;
+    for token in run.iter().filter(|t| t.unusual) {
+        let heard = plain(token.word);
+        // And a recognizer does not lose the start of a word and write the rest without a mistake.
+        if likely.kind() != Kind::Code && !way.words.contains(&heard) && is_part(&heard) {
+            return false;
+        }
+        unusual |= !way.words.contains(&heard);
+    }
     let several = run.len() > 1;
     // The word itself is in the run, with something beside it that belongs to the sentence.
     if several
@@ -269,14 +288,16 @@ fn restyles(likely: &Likely, way: &Way, run: &[Token]) -> bool {
 
 /// Whether `run` has the letters and digits of `term`, whatever stands between them.
 fn reads(run: &[Token], term: &str) -> bool {
-    let plain = |s: &str| -> String {
-        s.chars()
-            .filter(|c| c.is_alphanumeric())
-            .flat_map(char::to_lowercase)
-            .collect()
-    };
     let heard: String = run.iter().map(|t| plain(t.word)).collect();
     heard == plain(term)
+}
+
+/// The letters and digits of `text`, in lower case.
+fn plain(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 fn is_written(text: &str, run: &[Token], term: &str) -> bool {
@@ -416,12 +437,13 @@ mod tests {
 
     #[test]
     fn what_the_recognizer_knows_stays() {
-        let near = with("Gemini 4   ChatGPT   GPT-6.3   T3 Code   MacBook Pro");
+        let near = with("Gemini 4   ChatGPT   GPT-6.3   Python 3.14.1   T3 Code   MacBook Pro");
         for heard in [
             "We went to Germany and Spain.",
             "I like GPT 6.2 for that.",
             "The code is ready.",
             "The page with GPT Astra.",
+            "It needs Python 3.14 to run.",
         ] {
             assert_eq!(near.put_right(heard, |_| false), None, "{heard}");
         }
