@@ -91,7 +91,6 @@ fn config_for(worker: &Path, mode: &str) -> WorkerConfig {
     WorkerConfig {
         worker_path: Some(worker.to_path_buf()),
         worker_args: vec![mode.to_owned()],
-        own_voice: None,
         load_timeout: Duration::from_secs(2),
         request_timeout: Duration::from_millis(400),
         warm_up_timeout: Duration::from_secs(2),
@@ -399,6 +398,35 @@ fn whisper_declines_the_stream_and_keeps_its_helper_for_the_one_shot_path() {
         .expect("the whole recording goes through the one-shot path");
     assert_eq!(tx.text, "samples=10000");
     engine.unload();
+}
+
+/// The speaker model reaches a helper before its speech model, and one that runs at once. No
+/// answer comes, so the answers to what is asked next stay in step.
+#[test]
+fn the_helper_is_told_which_speaker_model_to_use() {
+    let dir = TempDir::new("own-voice");
+    let marker = dir.path.join("own-voice.marker");
+    let mut cfg = config_for(&fake_worker_bin(), "own_voice");
+    cfg.worker_args.push(marker.to_string_lossy().into_owned());
+    let mut engine = TranscribeCppEngine::with_worker_config(cfg);
+    let told = || fs::read_to_string(&marker).unwrap_or_default();
+
+    engine.set_own_voice(Some(Path::new("/a.gguf")));
+    assert!(engine.worker_pid().is_none(), "no helper starts for it");
+    engine.load(Path::new("/speech.gguf")).unwrap();
+    engine.set_own_voice(Some(Path::new("/a.gguf")));
+    engine.set_own_voice(None);
+    let heard = engine.transcribe(&[0.1; 800], &SttOptions::default());
+    assert_eq!(heard.unwrap().text, "samples=800");
+    assert_eq!(told(), "\"/a.gguf\"\nnull\n");
+
+    // A new helper is told nothing while the setting is off.
+    engine.unload();
+    engine.load(Path::new("/speech.gguf")).unwrap();
+    engine
+        .transcribe(&[0.1; 8], &SttOptions::default())
+        .unwrap();
+    assert!(!told().contains("null\nnull"), "{}", told());
 }
 
 #[test]

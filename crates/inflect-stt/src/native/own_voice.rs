@@ -5,6 +5,7 @@ use super::*;
 use inflect_core::own_voice::{Turn, others, silenced};
 use std::borrow::Cow;
 use std::ops::Range;
+use std::sync::OnceLock;
 use std::time::Duration;
 use transcribe_cpp::{
     DiarizeExtension, DiarizeOptions, DiarizeSession, Nemotron3DiarDiarizeOptions,
@@ -19,7 +20,10 @@ const OVERDUE_MS: u32 = 20_000;
 /// The least sound that can hold two people.
 const LEAST_MS: u32 = 1_500;
 
-/// The speaker model. Loaded once, beside the speech model.
+/// The speaker model, once it is loaded.
+pub(super) type Voices = Arc<OnceLock<VoiceModel>>;
+
+/// The speaker model, loaded beside the speech model.
 pub(super) struct VoiceModel {
     model: Model,
 }
@@ -36,7 +40,7 @@ impl VoiceModel {
     }
 
     /// Starts to listen to one dictation.
-    pub(super) fn listen(&self) -> Result<OwnVoice> {
+    fn listen(&self) -> Result<Listener> {
         let mut speakers = self.speakers()?;
         let (sound_tx, sound_rx) = mpsc::channel::<Look>();
         let (found_tx, found_rx) = mpsc::channel();
@@ -51,11 +55,10 @@ impl VoiceModel {
                 }
             })
             .map_err(|err| InflectError::Stt(format!("failed to spawn speaker thread: {err}")))?;
-        Ok(OwnVoice {
+        Ok(Listener {
             looks: sound_tx,
             found: found_rx,
             open: 0,
-            heard: Heard::default(),
         })
     }
 
@@ -73,17 +76,32 @@ impl VoiceModel {
     }
 }
 
-/// Follows one dictation. The speaker model runs on a thread of its own, so that nobody has to
-/// wait for it who cannot.
-pub(super) struct OwnVoice {
+/// Listens to one dictation with the speaker model, on a thread of its own, so that nobody has
+/// to wait for it who cannot.
+struct Listener {
     looks: Sender<Look>,
     found: Receiver<Found>,
     /// Looks not answered yet.
     open: usize,
+}
+
+/// Follows one dictation.
+pub(super) struct OwnVoice {
+    voices: Voices,
+    /// From the first look after the speaker model is loaded.
+    listener: Option<Listener>,
     heard: Heard,
 }
 
 impl OwnVoice {
+    pub(super) fn new(voices: Voices) -> Self {
+        Self {
+            voices,
+            listener: None,
+            heard: Heard::default(),
+        }
+    }
+
     pub(super) fn hear(&mut self, samples: &[f32]) {
         self.heard.hear(samples);
         if self.heard.overdue() {
@@ -93,26 +111,33 @@ impl OwnVoice {
 
     /// Begins to listen to who speaks up to sample `end` of the dictation.
     pub(super) fn look(&mut self, end: usize) {
-        if let Some(look) = self.heard.look(end)
-            && self.looks.send(look).is_ok()
+        if self.listener.is_none() {
+            self.listener = self.voices.get().and_then(|voices| voices.listen().ok());
+        }
+        if let Some(listener) = &mut self.listener
+            && let Some(look) = self.heard.look(end)
+            && listener.looks.send(look).is_ok()
         {
-            self.open += 1;
+            listener.open += 1;
         }
     }
 
     /// Waits for the looks under way, until `enough` says not to. Returns whether they changed
     /// what is known about `part` of the dictation.
     pub(super) fn learn(&mut self, part: &Range<usize>, enough: impl Fn() -> bool) -> bool {
+        let Some(listener) = &mut self.listener else {
+            return false;
+        };
         let before: Vec<_> = clipped(&self.heard.others, part).collect();
-        while self.open > 0 {
-            match self.found.recv_timeout(Duration::from_millis(2)) {
+        while listener.open > 0 {
+            match listener.found.recv_timeout(Duration::from_millis(2)) {
                 Ok((start, end, others)) => {
-                    self.open -= 1;
+                    listener.open -= 1;
                     self.heard.learn(start, end, others);
                 }
                 Err(RecvTimeoutError::Timeout) if !enough() => {}
                 Err(RecvTimeoutError::Timeout) => break,
-                Err(RecvTimeoutError::Disconnected) => self.open = 0,
+                Err(RecvTimeoutError::Disconnected) => listener.open = 0,
             }
         }
         !clipped(&self.heard.others, part).eq(before)
@@ -147,21 +172,20 @@ struct Speakers {
 
 impl Speakers {
     fn others(&mut self, sound: &[f32]) -> Option<Vec<Range<usize>>> {
-        // As the recognizer hears it. Unraised, somebody 40 dB softer than the user was no voice
-        // to the speaker model, while the recognizer wrote every word.
-        let segments = self
-            .session
-            .run(&raise_soft_speech(sound), &self.options)
-            .ok()?;
-        let turns: Vec<Turn> = segments
-            .iter()
-            .map(|segment| Turn {
+        others(sound, |sound| {
+            // As the recognizer hears it. Unraised, somebody 40 dB softer than the user was no
+            // voice to the speaker model, while the recognizer wrote every word.
+            let segments = self
+                .session
+                .run(&raise_soft_speech(sound), &self.options)
+                .ok()?;
+            let turns = segments.iter().map(|segment| Turn {
                 voice: segment.speaker_id.unsigned_abs(),
                 start: ms_to_samples(clamp_ms(segment.t0_ms)),
                 end: ms_to_samples(clamp_ms(segment.t1_ms)),
-            })
-            .collect();
-        Some(others(sound, &turns))
+            });
+            Some(turns.collect())
+        })
     }
 }
 
@@ -287,15 +311,17 @@ mod tests {
     fn nobody_waits_for_a_look_longer_than_they_can() {
         let (looks, sound) = mpsc::channel();
         let (found_tx, found) = mpsc::channel();
-        let heard = Heard::default();
-        let mut own_voice = OwnVoice {
+        let mut own_voice = OwnVoice::new(Voices::default());
+        let part = 0..3 * SECOND;
+        own_voice.hear(&vec![0.5; 3 * SECOND]);
+        // The speaker model is not loaded yet. What it missed until then it hears later.
+        own_voice.look(3 * SECOND);
+        assert!(!own_voice.learn(&part, || false));
+        own_voice.listener = Some(Listener {
             looks,
             found,
             open: 0,
-            heard,
-        };
-        let part = 0..3 * SECOND;
-        own_voice.hear(&vec![0.5; 3 * SECOND]);
+        });
         own_voice.look(3 * SECOND);
         assert!(!own_voice.learn(&part, || true));
         let look = sound.recv().unwrap();

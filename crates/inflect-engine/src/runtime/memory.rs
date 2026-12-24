@@ -66,9 +66,10 @@ impl Memory {
 type Stay = Option<Duration>;
 
 impl EngineActor {
+    /// The speech model, and the speaker model that comes and goes with it.
     fn speech_bytes(&self) -> u64 {
-        self.next_speech_model()
-            .map_or(0, |installed| installed.size_bytes)
+        let speech = self.next_speech_model().map_or(0, |model| model.size_bytes);
+        speech + self.own_voice.bytes()
     }
 
     /// The size of the built-in language model the next rewrite would use.

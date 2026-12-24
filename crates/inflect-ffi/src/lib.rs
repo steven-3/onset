@@ -668,6 +668,34 @@ pub fn language_menu(choice: Option<String>, model_languages: Vec<String>) -> Ff
     inflect_engine::language_menu(choice.as_deref(), &model_languages).into()
 }
 
+/// What the row of "Write only my voice" says.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiOwnVoiceAbout {
+    pub help: String,
+    /// Whether the setting can do anything with the speech model in use.
+    pub available: bool,
+    /// The model it needs, in the catalog and among the installed ones.
+    pub model_id: String,
+}
+
+/// `model` is the speech model in use, and `installed` the ids of the models that are there.
+#[uniffi::export]
+pub fn own_voice_about(
+    on: bool,
+    model: Option<FfiModelSpec>,
+    installed: Vec<String>,
+) -> FfiOwnVoiceAbout {
+    let model = model.map(|model| (model.name, model.capabilities.into()));
+    let model = model.as_ref().map(|(name, can)| (name.as_str(), *can));
+    let model_id = inflect_core::SPEAKER_MODEL.to_owned();
+    let (help, available) = copy::own_voice_about(on, model, installed.contains(&model_id));
+    FfiOwnVoiceAbout {
+        help,
+        available,
+        model_id,
+    }
+}
+
 #[uniffi::export]
 pub fn get_setting_value(settings: FfiSettings, id: String) -> Result<FfiSettingValue, FfiError> {
     let core: Settings = settings.into();

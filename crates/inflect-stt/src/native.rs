@@ -14,7 +14,7 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 use transcribe_cpp::sys::TRANSCRIBE_EXT_KIND_PARAKEET_BUFFERED_STREAM;
@@ -29,7 +29,7 @@ mod own_voice;
 mod stream;
 
 use language::PassLanguage;
-use own_voice::{OwnVoice, VoiceModel};
+use own_voice::{OwnVoice, VoiceModel, Voices};
 pub use stream::LiveListener;
 use stream::*;
 
@@ -82,8 +82,7 @@ pub struct NativeConfig {
     /// with `SttOptions::live_preview`. Needs `decode_ahead`.
     pub live_preview: bool,
     /// The speaker model that leaves out what others say while the user dictates. `None` writes
-    /// down every voice. Not for models that write while they listen (`capabilities.streaming`
-    /// without vocabulary), for Whisper, or for files.
+    /// down every voice. See [`ModelCapabilities::can_leave_out_others`].
     pub own_voice: Option<PathBuf>,
     /// Keep native `transcribe.cpp` and `ggml` stderr logging enabled.
     pub verbose_logging: bool,
@@ -109,8 +108,7 @@ impl Default for NativeConfig {
 impl NativeConfig {
     /// Applies test/diagnostic environment overrides (`INFLECT_STT_VERBOSE`,
     /// `INFLECT_STT_NO_TRIM_SILENCE`, `INFLECT_STT_NO_PAUSE_CHUNKING`,
-    /// `INFLECT_STT_NO_DECODE_AHEAD`, `INFLECT_STT_NO_LIVE_PREVIEW`), and the speaker model the
-    /// app names in `INFLECT_STT_OWN_VOICE`.
+    /// `INFLECT_STT_NO_DECODE_AHEAD`, `INFLECT_STT_NO_LIVE_PREVIEW`).
     pub fn from_env() -> Self {
         let mut cfg = Self::default();
         if env_flag("INFLECT_STT_VERBOSE") {
@@ -128,7 +126,6 @@ impl NativeConfig {
         if env_flag("INFLECT_STT_NO_LIVE_PREVIEW") {
             cfg.live_preview = false;
         }
-        cfg.own_voice = env::var_os(crate::proxy::OWN_VOICE_ENV).map(PathBuf::from);
         cfg
     }
 }
@@ -191,8 +188,7 @@ pub struct NativeSttEngine {
     cancel_handle: CancelHandle,
     live_listener: Option<LiveListener>,
     /// Empty until the speaker model is loaded, and for good when it cannot be.
-    voices: Arc<OnceLock<VoiceModel>>,
-    voices_asked: bool,
+    voices: Voices,
 }
 
 impl std::fmt::Debug for NativeSttEngine {
@@ -228,19 +224,20 @@ impl NativeSttEngine {
             cancel_handle: CancelHandle::default(),
             live_listener: None,
             voices: Arc::default(),
-            voices_asked: false,
         }
     }
 
-    /// Loads the speaker model beside whatever goes on. A dictation that starts before it is
-    /// there writes down every voice.
+    /// Loads the speaker model beside whatever goes on. A dictation that ends before it is there
+    /// writes down every voice.
     fn load_voices(&mut self) {
-        let Some(path) = self.config.own_voice.clone() else {
+        self.voices = Voices::default();
+        let can = self
+            .loaded
+            .as_ref()
+            .is_some_and(|loaded| loaded.info.capabilities.can_leave_out_others());
+        let Some(path) = self.config.own_voice.clone().filter(|_| can) else {
             return;
         };
-        if std::mem::replace(&mut self.voices_asked, true) {
-            return;
-        }
         let (voices, config) = (Arc::clone(&self.voices), self.config.clone());
         let _ = thread::Builder::new()
             .name("inflect-stt-voices".to_owned())
@@ -250,7 +247,7 @@ impl NativeSttEngine {
             });
     }
 
-    /// Whether the next stream leaves out what others say.
+    /// Whether the speaker model is loaded.
     pub fn hears_own_voice(&self) -> bool {
         self.voices.get().is_some()
     }
@@ -486,6 +483,14 @@ impl SttEngine for NativeSttEngine {
             }
             drop(loaded);
         }
+        self.voices = Voices::default();
+    }
+
+    fn set_own_voice(&mut self, model: Option<&Path>) {
+        if self.config.own_voice.as_deref() != model {
+            self.config.own_voice = model.map(Path::to_path_buf);
+            self.load_voices();
+        }
     }
 
     fn is_loaded(&self) -> bool {
@@ -599,8 +604,10 @@ impl SttEngine for NativeSttEngine {
         };
 
         let own_voice = match &strategy {
-            StreamStrategy::PauseChunked(_) => self.voices.get().and_then(|v| v.listen().ok()),
-            StreamStrategy::Native { .. } => None,
+            StreamStrategy::PauseChunked(_) if self.config.own_voice.is_some() => {
+                Some(OwnVoice::new(Arc::clone(&self.voices)))
+            }
+            _ => None,
         };
 
         let handle = thread::Builder::new()

@@ -59,6 +59,7 @@ pub use model::{
     DownloadPhase, DownloadProgress, InstalledModel, ModelBenchmarks, ModelCapabilities, ModelKind,
     ModelSource, ModelSpec,
 };
+pub use own_voice::SPEAKER_MODEL;
 pub use page::WebPage;
 pub use paths::{APP_BUNDLE_ID, DataPaths, INFLECT_HOME_ENV, INFLECT_MODELS_DIR_ENV};
 pub use pick::ModePick;

@@ -18,8 +18,6 @@ use std::time::{Duration, Instant};
 
 /// Environment variable overriding the path to the `inflect-stt-worker` helper binary.
 pub const INFLECT_STT_WORKER_ENV: &str = "INFLECT_STT_WORKER";
-/// Names the speaker model for the helper.
-pub(crate) const OWN_VOICE_ENV: &str = "INFLECT_STT_OWN_VOICE";
 
 const WORKER_BIN_NAME: &str = if cfg!(windows) {
     "inflect-stt-worker.exe"
@@ -36,9 +34,6 @@ pub struct WorkerConfig {
     pub worker_path: Option<PathBuf>,
     /// Extra command-line arguments passed to the helper binary.
     pub worker_args: Vec<String>,
-    /// The speaker model with which the helper leaves out what others say
-    /// (`NativeConfig::own_voice`). `None` writes down every voice.
-    pub own_voice: Option<PathBuf>,
     /// Timeout for starting the helper and loading a model.
     pub load_timeout: Duration,
     /// Timeout for a single transcribe, stream, or control RPC.
@@ -62,7 +57,6 @@ impl Default for WorkerConfig {
         Self {
             worker_path: None,
             worker_args: Vec::new(),
-            own_voice: None,
             load_timeout: Duration::from_secs(30),
             request_timeout: Duration::from_secs(30),
             warm_up_timeout: Duration::from_secs(60),
@@ -212,9 +206,6 @@ impl LiveWorker {
     fn spawn(config: &WorkerConfig, generation: u64) -> Result<Self> {
         let worker_bin = resolve_worker_path(config)?;
         let mut cmd = Command::new(&worker_bin);
-        if let Some(path) = &config.own_voice {
-            cmd.env(OWN_VOICE_ENV, path);
-        }
         cmd.args(&config.worker_args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -473,6 +464,12 @@ impl LiveWorker {
     }
 }
 
+fn own_voice(model: Option<&Path>) -> Request {
+    Request::OwnVoice {
+        model_path: model.and_then(Path::to_str).map(str::to_owned),
+    }
+}
+
 fn frame_write_error(err: FrameError) -> InflectError {
     InflectError::Stt(format!("failed sending frame to STT worker: {err}"))
 }
@@ -505,6 +502,8 @@ impl ProxySlot {
 /// loads the model; `unload` (and `Drop`) terminates the helper and reclaims all GPU memory.
 pub struct ProxySttEngine {
     config: WorkerConfig,
+    /// The speaker model the helper is to use.
+    own_voice: Option<PathBuf>,
     slot: Arc<Mutex<ProxySlot>>,
     interrupt: Arc<ProxyInterrupt>,
 }
@@ -602,6 +601,7 @@ impl ProxySttEngine {
     pub fn with_config(config: WorkerConfig) -> Self {
         Self {
             config,
+            own_voice: None,
             slot: Arc::new(Mutex::new(ProxySlot::new())),
             interrupt: Arc::default(),
         }
@@ -658,6 +658,9 @@ impl SttEngine for ProxySttEngine {
 
         let mut worker = LiveWorker::spawn(&self.config, generation)?;
         let load_res = (|| -> Result<LoadedInfo> {
+            if self.own_voice.is_some() {
+                worker.send(&own_voice(self.own_voice.as_deref()))?;
+            }
             worker.send(&Request::Load {
                 model_path: path_str.to_owned(),
             })?;
@@ -686,6 +689,18 @@ impl SttEngine for ProxySttEngine {
     fn unload(&mut self) {
         let mut guard = self.slot.lock().unwrap_or_else(|e| e.into_inner());
         guard.take_and_kill_worker(true, self.config.shutdown_grace);
+    }
+
+    fn set_own_voice(&mut self, model: Option<&Path>) {
+        if self.own_voice.as_deref() == model {
+            return;
+        }
+        self.own_voice = model.map(Path::to_path_buf);
+        let mut guard = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(worker) = guard.worker.as_mut() {
+            // A helper that is gone is noticed by whoever needs it next.
+            let _ = worker.send(&own_voice(model));
+        }
     }
 
     fn is_loaded(&self) -> bool {

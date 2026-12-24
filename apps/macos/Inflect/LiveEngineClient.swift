@@ -160,7 +160,7 @@ final class LiveEngineClient: EngineClient {
     }
     func importModel(_ path: String) async throws -> ModelKind {
         let model = try await run { try $0.importLocalModel(path: path, kind: nil) }
-        return model.spec.kind == .speech ? .speech : .llm
+        return ModelKind(model.spec.kind)
     }
     func inspect(_ candidate: ModelCandidate, kind: ModelKind) async throws -> ModelSpec {
         let info = try await run { try $0.inspectHuggingfaceCandidate(candidate: candidate) }

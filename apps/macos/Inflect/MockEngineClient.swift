@@ -51,7 +51,8 @@ final class MockEngineClient: EngineClient {
         .init(id: "nano", kind: .speech, name: "Cohere Transcribe 2 Nano",
               source: .huggingFace(repo: "CohereLabs/cohere-transcribe-2-nano", revision: "main", filename: "model.gguf"),
               sizeBytes: 528_000_000, license: "Apache 2.0",
-              languages: ["en","es","fr","de","it","pt","nl","pl","el","ar","ja","ko","zh","vi"]),
+              languages: ["en","es","fr","de","it","pt","nl","pl","el","ar","ja","ko","zh","vi"],
+              capabilities: .init(vocabularyHints: false, wordTimings: true, streaming: false)),
         .init(id: "parakeet", kind: .speech, name: "Parakeet Unified English",
               source: .huggingFace(repo: "nvidia/parakeet-unified-en", revision: "main", filename: "model.gguf"),
               sizeBytes: 731_000_000, license: "License", languages: ["en"]),
@@ -63,8 +64,13 @@ final class MockEngineClient: EngineClient {
               sizeBytes: 886_000_000, license: "MIT", languages: []),
         .init(id: "qwen", kind: .llm, name: "Qwen2.5 1.5B Instruct",
               source: .huggingFace(repo: "Qwen/Qwen2.5-1.5B-Instruct-GGUF", revision: "main", filename: "model.gguf"),
-              sizeBytes: 1_120_000_000, license: "Apache 2.0", languages: [])
+              sizeBytes: 1_120_000_000, license: "Apache 2.0", languages: []),
+        MockEngineClient.speakerModel
     ]
+    private static let speakerModel = ModelSpec(
+        id: ModelId(ownVoiceAbout(on: false, model: nil, installed: []).modelId), kind: .speaker, name: "Nemotron 3 Diarization",
+        source: .huggingFace(repo: "handy-computer/Nemotron-3-Diarization-gguf", revision: "main", filename: "model.gguf"),
+        sizeBytes: 109_000_000, license: "OpenMDW 1.1", languages: [])
     var installed: [InstalledModel] = []
     var permissions: [PermissionKind: PermissionState] = [.microphone: .granted, .accessibility: .granted]
     var microphones = [
@@ -97,7 +103,13 @@ final class MockEngineClient: EngineClient {
         }
     }
 
-    func updateSettings(_ settings: Settings) { self.settings = settings }
+    func updateSettings(_ settings: Settings) {
+        let turnedOn = settings.ownVoice && !self.settings.ownVoice
+        self.settings = settings
+        // As the engine: the model comes when the setting is turned on, and stops when it goes off.
+        if turnedOn { try? download(Self.speakerModel) }
+        if !settings.ownVoice { cancelDownload(Self.speakerModel.id) }
+    }
     /// The app the demo dictates into.
     var front = AppContext(bundleId: "com.apple.Notes", appName: "Notes")
     /// As the engine: the core chooses, from the app in front.
@@ -179,6 +191,7 @@ final class MockEngineClient: EngineClient {
     func cancelDownload(_ id: ModelId) { downloads.removeValue(forKey: id)?.cancel() }
     func deleteModel(_ id: ModelId) {
         installed.removeAll { $0.spec.id == id }
+        if id == Self.speakerModel.id { settings.ownVoice = false }
         if settings.speechModel == id {
             settings.speechModel = nil
             status = .noModel

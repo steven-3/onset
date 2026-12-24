@@ -461,11 +461,13 @@ fn handle_models(engine: &Engine, action: ModelsCommand) -> Result<()> {
                 .iter()
                 .filter(|m| m.kind == ModelKind::Llm)
                 .count();
+            let speaker_count = list.catalog.len() - speech_count - llm_count;
             println!(
-                "catalog: {} model(s) ({} speech, {} llm), installed: {} model(s)",
+                "catalog: {} model(s) ({} speech, {} llm, {} speaker), installed: {} model(s)",
                 list.catalog.len(),
                 speech_count,
                 llm_count,
+                speaker_count,
                 list.installed.len()
             );
             for spec in &list.catalog {
@@ -475,6 +477,7 @@ fn handle_models(engine: &Engine, action: ModelsCommand) -> Result<()> {
                 let kind_label = match spec.kind {
                     ModelKind::Speech => "speech",
                     ModelKind::Llm => "llm",
+                    ModelKind::Speaker => "speaker",
                 };
                 let state = if installed_entry.is_some() {
                     "installed"
@@ -503,6 +506,7 @@ fn handle_models(engine: &Engine, action: ModelsCommand) -> Result<()> {
                 let kind_label = match item.spec.kind {
                     ModelKind::Speech => "speech",
                     ModelKind::Llm => "llm",
+                    ModelKind::Speaker => "speaker",
                 };
                 println!(
                     "{marker} {:32} {:7} {:10} {} ({})",

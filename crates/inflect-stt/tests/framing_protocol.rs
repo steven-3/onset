@@ -184,6 +184,10 @@ fn all_requests_and_responses_round_trip() {
         Request::StreamAbort { stream_id: 42 },
         Request::Shutdown,
         Request::Interrupt,
+        Request::OwnVoice {
+            model_path: Some("/models/voices.gguf".to_owned()),
+        },
+        Request::OwnVoice { model_path: None },
     ];
 
     let mut wire = Vec::new();

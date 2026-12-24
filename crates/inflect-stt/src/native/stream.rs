@@ -519,7 +519,11 @@ impl ClauseDecoder<'_> {
         });
         if changed && matches!(decoded, Ok(Decoded::Clause(_) | Decoded::Silent)) {
             let user = own_voice.only_user(samples, start);
-            decoded = self.decode(&user, start_ms, silence_fill, force_word_timings, None);
+            let again = self.decode(&user, start_ms, silence_fill, force_word_timings, None);
+            // When the recognizer fails now, the words it heard before stay.
+            if again.is_ok() {
+                decoded = again;
+            }
         }
         self.own_voice = Some(own_voice);
         decoded

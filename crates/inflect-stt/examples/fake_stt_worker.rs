@@ -24,6 +24,7 @@ const TAG_STREAM_FINISH: u8 = 0x09;
 const TAG_STREAM_ABORT: u8 = 0x0A;
 const TAG_SHUTDOWN: u8 = 0x0B;
 const TAG_INTERRUPT: u8 = 0x0D;
+const TAG_OWN_VOICE: u8 = 0x0E;
 const TAG_STREAM_LIVE: u8 = 0x89;
 
 /// In the "interruptible" and "deaf" modes, a pass on more than a second of audio runs until it
@@ -366,6 +367,8 @@ fn main() {
                 }
                 interrupted = true;
             }
+            // Never answered, like the real helper.
+            TAG_OWN_VOICE => note(marker_file, &String::from_utf8_lossy(rest)),
             TAG_STREAM_ABORT => {
                 active_stream = None;
                 send_response(&mut writer, &Response::Ack);

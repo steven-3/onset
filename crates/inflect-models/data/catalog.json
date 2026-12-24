@@ -169,5 +169,23 @@
       "description": "Stronger rewrites, also with your own instructions. A larger download.",
       "recommended": false
     }
+  ],
+  "speaker": [
+    {
+      "id": "nemotron-3-diarization",
+      "kind": "Speaker",
+      "name": "Nemotron 3 Diarization",
+      "source": {
+        "HuggingFace": {
+          "repo": "handy-computer/Nemotron-3-Diarization-gguf",
+          "revision": "dfb4385f5adcd8a108821404b787dbf3835b4590",
+          "filename": "Nemotron-3-Diarization-Q8_0.gguf"
+        }
+      },
+      "sha256": "8bb6dbb3de10c94f2b413e83e0219f6a7c4a86e3a9be3074e2b46e17b9770028",
+      "size_bytes": 108664384,
+      "license": "OpenMDW 1.1",
+      "description": "Tells voices apart, for \"Write only my voice\". By NVIDIA, free to use."
+    }
   ]
 }

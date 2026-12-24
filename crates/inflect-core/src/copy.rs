@@ -4,6 +4,7 @@
 
 use crate::history::{HistoryStatus, NotPastedReason, Rewrite, RewriteOutcome};
 use crate::mode::ModeKind;
+use crate::model::ModelCapabilities;
 use crate::settings::Activation;
 use crate::style::Style;
 
@@ -92,6 +93,30 @@ pub fn learned_word(term: &str) -> String {
     format!("Learned {term}")
 }
 pub const UNDO: &str = "Undo";
+/// Under "Write only my voice".
+pub const OWN_VOICE_ABOUT: &str = "Leaves out other people in the room and the TV. Somebody about as loud as you is still written down.";
+
+/// The help line of "Write only my voice", and whether the setting can do anything with `model`,
+/// the name and the abilities of the speech model in use.
+pub fn own_voice_about(
+    on: bool,
+    model: Option<(&str, ModelCapabilities)>,
+    downloaded: bool,
+) -> (String, bool) {
+    match model {
+        Some((name, can)) if !can.can_leave_out_others() => (
+            format!("Does not work with {name}. It works with the Cohere models."),
+            false,
+        ),
+        _ if on && !downloaded => (
+            "Everybody is written down until the download is done.".to_owned(),
+            true,
+        ),
+        _ if !downloaded => (format!("{OWN_VOICE_ABOUT} Downloads 108 MB."), true),
+        _ => (OWN_VOICE_ABOUT.to_owned(), true),
+    }
+}
+
 /// Under "Learn from your corrections" while nothing may be kept.
 pub const LEARN_NEEDS_HISTORY: &str = "Off while dictations are not saved.";
 
@@ -642,6 +667,35 @@ mod tests {
         };
         assert_eq!(mode_summary(&custom), "Be concise.");
         assert_eq!(mode_example(&custom), None);
+    }
+
+    #[test]
+    fn write_only_my_voice_says_when_it_cannot_work() {
+        let pauses = ModelCapabilities {
+            word_timings: true,
+            ..Default::default()
+        };
+        let cohere = Some(("Cohere", pauses));
+        let (help, works) = own_voice_about(false, cohere, false);
+        assert!(works && help.ends_with("Downloads 108 MB."));
+        assert_eq!(
+            own_voice_about(true, cohere, false).0,
+            "Everybody is written down until the download is done."
+        );
+        for on in [false, true] {
+            assert_eq!(
+                own_voice_about(on, cohere, true),
+                (OWN_VOICE_ABOUT.to_owned(), true)
+            );
+            let parakeet = ModelCapabilities {
+                streaming: true,
+                ..pauses
+            };
+            let (help, works) = own_voice_about(on, Some(("Parakeet", parakeet)), true);
+            assert!(!works && help.starts_with("Does not work with Parakeet."));
+        }
+        // Before a speech model is chosen nothing speaks against it.
+        assert!(own_voice_about(false, None, false).1);
     }
 
     #[test]

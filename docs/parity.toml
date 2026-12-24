@@ -118,8 +118,9 @@ ios = { status = "partial", note = "Apple's recognizer hears all sound the micro
 id = "own-voice"
 group = "dictation"
 title = "Other people in the room and a television are not written down"
-mac = { status = "partial", note = "the helper can do it, and the app does not ask for it yet: the speaker model (109 MB) has no download and there is no switch. Somebody about as loud as the user is always written down", checked = "Tests of the rules (`inflect-core/src/own_voice.rs`) and of the helper (`inflect-stt/src/native/own_voice.rs`), a test with two macOS voices and both models (`inflect-stt/tests/own_voice.rs`), and recordings of people reading and of real meetings. No live microphone" }
-windows = { status = "partial", note = "the same helper, never tried on Windows", checked = "" }
+settings = ["own_voice"]
+mac = { status = "done", note = ", off by default: the \"Write only my voice\" switch in Settings > General. Turning it on fetches the speaker model (108 MB) with progress, and everybody is written down until it is there. It works with the Cohere models. With Parakeet and Whisper the switch is off and says so. Somebody about as loud as the user, or who speaks at the same time, is still written down. A dictation made again from its recording has everybody in it", checked = "Tests of the rules (`inflect-core/src/own_voice.rs`), of the helper (`inflect-stt/src/native/own_voice.rs`) and of the engine: the download, a helper that dies, turning it off (`engine_runtime.rs`). A test with two macOS voices and both models (`inflect-stt/tests/own_voice.rs`). Recordings of people reading and of real meetings through the real recognizer. The real download and two dictations from recordings through the whole engine with `inflect`. Behavior check, the row rendered in every state. No live microphone" }
+windows = { status = "partial", note = "the same helper and engine. The setting is not offered yet, because it was never tried on Windows", checked = "" }
 ios = { status = "not-started", note = "", checked = "" }
 
 [[features]]

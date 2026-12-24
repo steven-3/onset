@@ -14,6 +14,7 @@ const TAG_STREAM_FINISH: u8 = 0x09;
 const TAG_STREAM_ABORT: u8 = 0x0A;
 const TAG_SHUTDOWN: u8 = 0x0B;
 const TAG_INTERRUPT: u8 = 0x0D;
+const TAG_OWN_VOICE: u8 = 0x0E;
 
 const TAG_LOADED: u8 = 0x81;
 const TAG_WARMED_UP: u8 = 0x82;
@@ -129,6 +130,11 @@ pub enum Request {
     /// Ends the pass of the transcription begun last, which then answers with an
     /// `Interrupted` error. It is read beside the request in progress and never answered.
     Interrupt,
+    /// The speaker model for [`SttEngine::set_own_voice`](inflect_core::SttEngine::set_own_voice).
+    /// Never answered: a helper without it works as before.
+    OwnVoice {
+        model_path: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -224,6 +230,10 @@ pub fn write_request(
         }
         Request::Shutdown => write_frame_parts(writer, &[&[TAG_SHUTDOWN]], max_frame_bytes),
         Request::Interrupt => write_frame_parts(writer, &[&[TAG_INTERRUPT]], max_frame_bytes),
+        Request::OwnVoice { model_path } => {
+            let body = encode_json(model_path)?;
+            write_frame_parts(writer, &[&[TAG_OWN_VOICE], &body], max_frame_bytes)
+        }
     }
 }
 
@@ -313,6 +323,9 @@ pub fn decode_request(frame: &[u8]) -> Result<Request> {
             ensure_empty(rest, "Interrupt")?;
             Ok(Request::Interrupt)
         }
+        TAG_OWN_VOICE => Ok(Request::OwnVoice {
+            model_path: decode_json(rest, "OwnVoice")?,
+        }),
         other => Err(InflectError::Stt(format!(
             "unknown request frame tag 0x{other:02x}"
         ))),

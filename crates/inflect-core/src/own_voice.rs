@@ -11,10 +11,18 @@
 //! * Where the user speaks too, all sound stays. The recognizer follows the louder voice by
 //!   itself.
 //! * Sound as loud as the user stays, whoever it is said to be.
+//! * Somebody who turns away or walks through the room while they talk sounds softer and like
+//!   the room, and can be taken for another person. So both voices are heard two more times,
+//!   without those differences, and only who is somebody else each time is left out.
 
+use crate::audio::SAMPLE_RATE;
 use crate::voice::VOICE_FRAME_SAMPLES;
 use std::borrow::Cow;
 use std::ops::Range;
+
+/// The model in the catalog that hears who speaks when. It is fetched when the user turns
+/// `Settings::own_voice` on.
+pub const SPEAKER_MODEL: &str = "nemotron-3-diarization";
 
 /// One voice, from when it starts to when it pauses, in samples. Turns of several voices overlap
 /// when they speak at once.
@@ -42,20 +50,30 @@ const PAD_FRAMES: usize = 20;
 const ECHO_FRAMES: usize = 20;
 /// Sound fades out and in over this long, so that no click remains.
 const FADE_SAMPLES: usize = VOICE_FRAME_SAMPLES;
+/// The most of each voice that is compared (8 s), and the silence around both.
+const COMPARED_FRAMES: usize = 800;
+const COMPARED_GAP: usize = 40 * VOICE_FRAME_SAMPLES;
+/// The power both voices are compared at (-26 dBFS).
+const COMPARED_POWER: f32 = 0.002_5;
+/// Two voices are the same person when at least this share of what they say is given to one.
+const SAME_VOICE: f32 = 0.2;
+/// More voices than this are not compared, which takes time. The others stay.
+const COMPARED_VOICES: usize = 3;
 
-/// The parts of `sound` in which only people other than the user speak, in order.
-pub fn others(sound: &[f32], turns: &[Turn]) -> Vec<Range<usize>> {
+/// The parts of `sound` in which only people other than the user speak, in order. `listen` tells
+/// who speaks when in a sound, or `None` when it fails, and then nothing is known.
+pub fn others(
+    sound: &[f32],
+    mut listen: impl FnMut(&[f32]) -> Option<Vec<Turn>>,
+) -> Option<Vec<Range<usize>>> {
+    let turns = listen(sound)?;
     let mut voices: Vec<u32> = turns.iter().map(|turn| turn.voice).collect();
     voices.sort_unstable();
     voices.dedup();
-    let power: Vec<f32> = sound
-        .as_chunks::<VOICE_FRAME_SAMPLES>()
-        .0
-        .iter()
-        .map(|frame| power(frame))
-        .collect();
+    let frames = sound.as_chunks::<VOICE_FRAME_SAMPLES>().0;
+    let power: Vec<f32> = frames.iter().map(|frame| power(frame)).collect();
     if voices.len() < 2 || power.is_empty() {
-        return Vec::new();
+        return Some(Vec::new());
     }
 
     let speaks: Vec<Vec<bool>> = voices
@@ -91,14 +109,33 @@ pub fn others(sound: &[f32], turns: &[Turn]) -> Vec<Range<usize>> {
         .map(|v| (loudness(v), v))
         .max_by(|a, b| a.0.total_cmp(&b.0));
     let Some((user_power, user)) = user else {
-        return Vec::new();
+        return Some(Vec::new());
     };
+
+    let by_itself = |v: usize| -> Vec<f32> {
+        let some = alone[v].iter().take(COMPARED_FRAMES);
+        some.flat_map(|&i| frames[i]).collect()
+    };
+    let mut far: Vec<usize> = (0..voices.len())
+        .filter(|&v| v != user && alone[v].len() >= LEAST_OTHER_FRAMES)
+        .filter(|&v| loudness(v) <= user_power * FAR)
+        .collect();
+    far.sort_by_key(|&v| std::cmp::Reverse(alone[v].len()));
+    far.truncate(COMPARED_VOICES);
+    let mut left_out = Vec::new();
+    for v in far {
+        if are_two_people(&by_itself(user), &by_itself(v), &mut listen)? {
+            left_out.push(v);
+        }
+    }
+    if left_out.is_empty() {
+        return Some(Vec::new());
+    }
 
     let mut keep = widened(&speaks[user], PAD_FRAMES);
     let mut leave = vec![false; power.len()];
     for v in (0..voices.len()).filter(|&v| v != user) {
-        let far = alone[v].len() >= LEAST_OTHER_FRAMES && loudness(v) <= user_power * FAR;
-        let (into, by) = if far {
+        let (into, by) = if left_out.contains(&v) {
             (&mut leave, ECHO_FRAMES)
         } else {
             (&mut keep, PAD_FRAMES)
@@ -127,7 +164,102 @@ pub fn others(sound: &[f32], turns: &[Turn]) -> Vec<Range<usize>> {
             _ => found.push(start..end),
         }
     }
-    found
+    Some(found)
+}
+
+/// Whether `other`, soft and far away, is somebody else than `user`. Heard once as loud as the
+/// user, and once after the user was put into a room too, in the other order.
+fn are_two_people(
+    user: &[f32],
+    other: &[f32],
+    listen: &mut impl FnMut(&[f32]) -> Option<Vec<Turn>>,
+) -> Option<bool> {
+    let other = evened(other);
+    let looks = [
+        (evened(user), other.clone()),
+        (other, evened(&in_a_room(user))),
+    ];
+    for (first, second) in looks {
+        let gap = [0.0; COMPARED_GAP];
+        let seam = COMPARED_GAP * 3 / 2 + first.len();
+        let turns = listen(&[&gap[..], &first, &gap, &second, &gap].concat())?;
+        if shared(&turns, seam) >= SAME_VOICE {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
+/// How much of what is said before and after `seam` is said to be by the same voices, from 0
+/// to 1. All of it when nobody was heard on one side.
+fn shared(turns: &[Turn], seam: usize) -> f32 {
+    let before = |turn: &Turn| turn.end.min(seam).saturating_sub(turn.start) as f32;
+    let after = |turn: &Turn| turn.end.saturating_sub(turn.start.max(seam)) as f32;
+    let all_before: f32 = turns.iter().map(before).sum();
+    let all_after: f32 = turns.iter().map(after).sum();
+    if all_before == 0.0 || all_after == 0.0 {
+        return 1.0;
+    }
+    let mut voices: Vec<u32> = turns.iter().map(|turn| turn.voice).collect();
+    voices.sort_unstable();
+    voices.dedup();
+    let of = |voice: u32, part: &dyn Fn(&Turn) -> f32| -> f32 {
+        let its = turns.iter().filter(|turn| turn.voice == voice);
+        its.map(part).sum()
+    };
+    voices
+        .into_iter()
+        .map(|voice| (of(voice, &before) / all_before).min(of(voice, &after) / all_after))
+        .sum()
+}
+
+/// `sound` at `COMPARED_POWER`.
+fn evened(sound: &[f32]) -> Vec<f32> {
+    let frames = sound.as_chunks::<VOICE_FRAME_SAMPLES>().0;
+    let loud = loud_half(frames.iter().map(|frame| power(frame)).collect());
+    let gain = (COMPARED_POWER / loud.max(1e-12)).sqrt();
+    sound.iter().map(|s| (s * gain).clamp(-1.0, 1.0)).collect()
+}
+
+/// `sound` as it comes from across an ordinary room: an echo that dies away within half a second,
+/// has less of the high tones, and is twice as strong as what comes straight.
+fn in_a_room(sound: &[f32]) -> Vec<f32> {
+    const LASTS: f32 = 0.5;
+    /// An echo about every 2.5 ms, at uneven times.
+    const EVERY: usize = 40;
+    const FIRST: usize = 64;
+    /// A low pass at 3.5 kHz.
+    const SMOOTH: f32 = 0.253;
+    let rate = SAMPLE_RATE as f32;
+    let mut random = 0x02f6_e2b1_u32;
+    let mut echoes: Vec<(usize, f32)> = (FIRST..(LASTS * rate) as usize)
+        .step_by(EVERY)
+        .map(|at| {
+            random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let at = at + (random >> 16) as usize % EVERY;
+            let sign = if random >> 31 == 0 { 1.0 } else { -1.0 };
+            (at, sign * 10f32.powf(-3.0 * at as f32 / rate / LASTS))
+        })
+        .collect();
+    let strength: f32 = echoes.iter().map(|(_, gain)| gain * gain).sum();
+    for (_, gain) in &mut echoes {
+        *gain *= (2.0 / strength).sqrt();
+    }
+    let mut smooth = 0.0;
+    let dull: Vec<f32> = sound
+        .iter()
+        .map(|s| {
+            smooth += (1.0 - SMOOTH) * (s - smooth);
+            smooth
+        })
+        .collect();
+    let mut out = sound.to_vec();
+    for (at, gain) in echoes {
+        for (out, dull) in out.iter_mut().skip(at).zip(&dull) {
+            *out += gain * dull;
+        }
+    }
+    out
 }
 
 /// `sound`, which starts at sample `start` of the recording, with silence in `parts` of the
@@ -236,6 +368,33 @@ mod tests {
         (sound, turns)
     }
 
+    /// What is left out when `turns` are heard in `sound`, and two voices are always two people.
+    fn others(sound: &[f32], turns: &[Turn]) -> Vec<Range<usize>> {
+        let mut looks = 0;
+        let found = super::others(sound, |heard| {
+            looks += 1;
+            Some(if looks == 1 {
+                turns.to_vec()
+            } else {
+                two_halves(heard, [1, 2])
+            })
+        });
+        found.expect("nothing failed")
+    }
+
+    /// `voices` one after the other in a sound with a gap in the middle.
+    fn two_halves(sound: &[f32], voices: [u32; 2]) -> Vec<Turn> {
+        let loud: Vec<usize> = (0..sound.len()).filter(|&i| sound[i] != 0.0).collect();
+        let seam = loud
+            .windows(2)
+            .max_by_key(|pair| pair[1] - pair[0])
+            .map_or(0, |pair| pair[0] + 1);
+        let end = sound.len();
+        [(voices[0], 0, seam), (voices[1], seam, end)]
+            .map(|(voice, start, end)| Turn { voice, start, end })
+            .to_vec()
+    }
+
     fn near(sample: usize, ms: usize) -> bool {
         sample.abs_diff(ms * MS) <= 30 * MS
     }
@@ -282,6 +441,73 @@ mod tests {
         assert_eq!(others(&sound, &turns), []);
         assert_eq!(others(&sound, &[]), []);
         assert_eq!(others(&[], &turns), []);
+    }
+
+    #[test]
+    fn a_soft_voice_that_may_be_the_user_stays() {
+        let (sound, turns) = between(talk(1_500, 210.0, -40.0));
+        // Which of the two looks at both voices hears one person: neither, the first, the second.
+        for (same, left_out) in [(0, true), (2, false), (3, false)] {
+            let mut look = 0;
+            let found = super::others(&sound, |heard| {
+                look += 1;
+                Some(match look {
+                    1 => turns.to_vec(),
+                    _ if look == same => two_halves(heard, [1, 1]),
+                    _ => two_halves(heard, [1, 2]),
+                })
+            });
+            assert_eq!(found.unwrap().is_empty(), !left_out, "look {same}");
+        }
+        // Nobody heard on one side says nothing, and a look that fails neither.
+        let mut look = 0;
+        let found = super::others(&sound, |heard| {
+            look += 1;
+            Some(match look {
+                1 => turns.to_vec(),
+                _ => two_halves(heard, [1, 2])[..1].to_vec(),
+            })
+        });
+        assert_eq!(found, Some(vec![]));
+        for fails in 1..=3 {
+            let mut look = 0;
+            let found = super::others(&sound, |heard| {
+                look += 1;
+                (look != fails).then(|| match look {
+                    1 => turns.to_vec(),
+                    _ => two_halves(heard, [1, 2]),
+                })
+            });
+            assert_eq!(found, None);
+        }
+    }
+
+    #[test]
+    fn voices_are_compared_equally_loud() {
+        let (sound, turns) = between(talk(1_500, 210.0, -44.0));
+        let mut look = 0;
+        super::others(&sound, |heard| {
+            look += 1;
+            if look == 1 {
+                return Some(turns.to_vec());
+            }
+            let halves = two_halves(heard, [1, 2]);
+            let loud = halves.iter().map(|half| {
+                let sound = &heard[half.start..half.end];
+                loud_half(
+                    sound
+                        .as_chunks::<VOICE_FRAME_SAMPLES>()
+                        .0
+                        .iter()
+                        .map(|f| power(f))
+                        .collect(),
+                )
+            });
+            let loud: Vec<f32> = loud.collect();
+            assert!((loud[0] / loud[1]).log10().abs() < 0.05, "{loud:?}");
+            Some(halves)
+        });
+        assert_eq!(look, 3);
     }
 
     #[test]

@@ -6,6 +6,8 @@ use std::path::PathBuf;
 pub enum ModelKind {
     Speech,
     Llm,
+    /// Tells apart who speaks. Nobody chooses one: a setting fetches it.
+    Speaker,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,6 +30,16 @@ pub struct ModelCapabilities {
     pub vocabulary_hints: bool,
     pub word_timings: bool,
     pub streaming: bool,
+}
+
+impl ModelCapabilities {
+    /// Whether dictations with this model can leave out what other people say. That takes a model
+    /// that is decoded at the pauses, which hears a part again without them. Parakeet writes
+    /// while it listens. Whisper, the one without word timings, hears a dictation only at its end
+    /// and takes too long to hear it twice.
+    pub fn can_leave_out_others(self) -> bool {
+        self.word_timings && !self.streaming
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

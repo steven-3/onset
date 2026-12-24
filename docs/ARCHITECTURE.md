@@ -178,17 +178,49 @@ A text with letters of a script the language is not written in is decoded once m
 
 ### Only the user's voice
 
-Part of the helper, and not switched on yet: `WorkerConfig::own_voice` names a speaker model and is `None`.
+`Settings::own_voice`, "Write only my voice" in Settings > General of the Mac app and `inflect config set own_voice true`, off by default. With it, what other people and a television say while the user is silent is left out.
 
-With it, the helper leaves out what other people and a television say while the user is silent. `Nemotron-3-Diarization-Q8_0.gguf` (109 MB, OpenMDW 1.1, `handy-computer/Nemotron-3-Diarization-gguf`) runs in `transcribe-cpp` and says who speaks when. `inflect_core::own_voice` decides who the user is: the loudest voice, because nobody else sits as near to the microphone. A voice at least 8 dB softer is somebody else, and gets silence where the user does not speak within 200 ms. In doubt sound stays: a single voice, however soft, two voices about as loud, everything while the user speaks too, and anything within 5 dB of the user. So two people who take turns at one microphone are both written down.
+`Nemotron-3-Diarization-Q8_0.gguf` runs in `transcribe-cpp` and says who speaks when. `inflect_core::own_voice` decides who the user is: the loudest voice, because nobody else sits as near to the microphone. Somebody else is a voice at least 8 dB softer that still is another person when both are heard two more times: once equally loud, and once in the other order with the user put into a made-up room. Their sound becomes silence where the user does not speak within 200 ms. In doubt sound stays: a single voice, however soft, two voices about as loud, everything while the user speaks too, anything within 5 dB of the user, and everybody when a look fails. So two people who take turns at one microphone are both written down.
+
+The two extra looks are there because of people who turn away or walk through the room while they talk. They sound softer and like the room, and the model took them for somebody else: without the looks 32 of 487 words of such speakers were lost, with them none are. Of 792 pairs of one person near and then 9 to 20 dB softer in a room, 98 were taken for two people before and 8 are now. Of as many pairs of two people, 92% are told apart, and the others stay written down.
 
 Nothing about a voice is kept, so there is nothing to set up or to forget, and a new microphone or another person needs no learning. A stored voice was tried on paper: the voice numbers of ReDimNet2 for the same person whispering, laughing or sad lay among those of strangers, so they would have called the user somebody else.
 
-The speaker model listens on a thread of its own (`native/own_voice.rs`) to at most the last 27 s, whenever the helper decodes at a pause or at release, and every 20 s when nobody pauses. The decode starts at once. If the speaker model then finds somebody new in the same sound, the recognizer runs again without them. A release waits for the speaker model at most 100 ms after the words are there (`LATE_LOOK`), and then every word stays. A live preview leaves out only what an earlier look found, so words of others can show for a moment and go. The speaker model hears the sound raised as the recognizer does; without that it missed voices 40 dB under the user that the recognizer wrote down.
+The speaker model listens on a thread of its own (`native/own_voice.rs`) to at most the last 27 s, whenever the helper decodes at a pause or at release, and every 20 s when nobody pauses. The decode starts at once. If the speaker model then finds somebody new in the same sound, the recognizer runs again without them. When that run fails, the words of the first one stand. A release waits for the speaker model at most 100 ms after the words are there (`LATE_LOOK`), and then every word stays. A live preview leaves out only what an earlier look found, so words of others can show for a moment and go. The speaker model hears the sound raised as the recognizer does; without that it missed voices 40 dB under the user that the recognizer wrote down.
 
-It is used where the helper decodes at pauses: Cohere, and Parakeet with vocabulary. Parakeet's own streaming decoder, Whisper and recorded files write down everybody.
+It works with speech models that are decoded at pauses, have word timings and no streaming decoder of their own (`ModelCapabilities::can_leave_out_others`), which are the Cohere models. Parakeet writes while it listens, and Whisper takes too long to hear a dictation twice. The switch says so and cannot be turned on with them (`copy::own_voice_about`). Recorded files, and a dictation made again from its recording, have everybody in them.
 
-RESULTS
+The model (108 MB) is in the catalog as `ModelKind::Speaker` and is no choice of the user's. Turning the setting on downloads it like any other model, and until it is there dictations go on as before. The engine (`runtime/own_voice.rs`) names the file to the speech helper (`OwnVoice`, 0x0E, never answered) before it loads the speech model and before each dictation. The helper loads it beside the speech model, and a dictation that has begun uses it once it is loaded. Turning the setting off takes it out of memory at once, and it leaves with the speech model when that is unloaded. The file stays until it is deleted in Models > Manage storage, which turns the setting off. When the speech helper dies, it comes back without the speaker model for the rest of that dictation. The models manifest does not list the model, because an older Onset could not read a manifest with a kind it does not know. The store finds it by the name and size of its file.
+
+The model is by NVIDIA, converted by `handy-computer` (`handy-computer/Nemotron-3-Diarization-gguf`), under OpenMDW 1.1: free to use, change and share for any purpose, with no conditions on what it puts out and no warranty. Who passes it on has to keep the licence and its notices with it. Onset does not pass it on. Each computer fetches it from Hugging Face.
+
+Measured with Cohere Nano Q8 on an M4, on speakers no rule was tuned on. Words of the user missing and wrong, and words of others written down, first without the setting and then with it:
+
+| 16 recordings a row, 487 words | without: missing, wrong, others' | with |
+|---|---|---|
+| Alone, and alone in a room | 0, 7, 2 | the same text in all 32 |
+| Somebody talks in the pauses, 5 dB softer | 1, 9, 181 | the same |
+| 10 dB softer | 1, 9, 181 | 1, 9, 55 |
+| 15 dB softer | 1, 8, 180 | 0, 7, 56 |
+| 25 dB softer | 2, 10, 178 | 0, 8, 49 |
+| Somebody talks before, 10 dB softer | 1, 8, 180 | 1, 8, 56 |
+| Somebody talks after, 10 dB softer | 0, 7, 181 | 0, 7, 43 |
+| Somebody talks over the user, 15 dB softer | 0, 8, 6 | 2, 10, 4 |
+| 10 dB softer | 2, 11, 5 | 2, 11, 3 |
+| 5 dB softer, and as loud | 2, 22, 22 and 7, 127, 74 | the same |
+| Television, 20 dB softer | 1, 9, 27 | 1, 9, 2 |
+| Television, 12 dB softer | 2, 11, 23 | 1, 10, 7 |
+| A crowd, 15 and 8 dB softer | | the same |
+| Two people take turns, as loud | 0, 9, 2 | the same |
+| The user grows soft, or turns away | | the same |
+
+The two more missing with somebody talking over the user are "forever" for "for ever" and "onto" for "on to". In meetings recorded with a headset on every person, of which half had been used while the rules were made, 58 pieces with 1,768 words of the wearer went from 1,012 words of the others to 275, from 52 missing words to 65 and from 119 wrong ones to 99. The words newly missing were small ones, such as "or" and "hmm". Their sound was kept, and the recognizer left them out without the talk around them.
+
+Eight dictations of about a minute, each alone and with somebody talking in between (1,238 words): alone no word was missing or wrong that was not before, and in the others 355 words of somebody else became 28.
+
+The wait at release, with the key let go right at the last sound and the sound fed at speaking pace: alone a median of 113 ms against 103 (39 releases a side), and the slowest tenth from 179 ms against 162. Where somebody else had talked too, the recognizer ran twice: 280 ms against 161 (29 releases a side), the slowest tenth from 505 ms against 227. Other programs used the computer for most of this, and one release alone took 749 ms, which five more tries did not repeat. A release after a pause waits for nothing, as before.
+
+The helper's peak memory was 379 to 387 MB against 207 to 240 MB on short dictations, and 487 MB against 287 MB on ones of a minute. It used about a tenth more CPU time. One look takes 25 ms of an M4's GPU, or 65 to 95 ms where softer voices are compared.
 
 ### Words on screen while speaking
 

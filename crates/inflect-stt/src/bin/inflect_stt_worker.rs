@@ -108,6 +108,10 @@ fn main() {
             }
         };
 
+        if let Request::OwnVoice { model_path } = req {
+            engine.set_own_voice(model_path.as_deref().map(Path::new));
+            continue;
+        }
         let should_exit = matches!(req, Request::Shutdown);
         if matches!(req, Request::StreamBegin { .. }) {
             live_sent = 0;
@@ -259,5 +263,6 @@ fn handle_request(
         }
         // The reader thread handles it and never passes it on.
         Request::Interrupt => unreachable!("an interruption is read beside the requests"),
+        Request::OwnVoice { .. } => unreachable!("handled before, as it has no answer"),
     }
 }
