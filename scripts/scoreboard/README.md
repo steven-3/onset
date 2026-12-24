@@ -91,7 +91,8 @@ like `id`, `kind` and `split`. Its clips are judged on words and names only.
 
 Files are transcribed whole. A model that streams in the app (Parakeet) can write slightly other text
 there; `--session` plays the clip at speaking pace through a real dictation and shows both the text
-and the time from release to text. System voices speak more clearly than people. They compare
+and the time from release to text. The key goes up with the last word: the silence at the end is cut.
+On 22 clips the two ways heard the same words but for one, and differed in a few commas. System voices speak more clearly than people. They compare
 versions and models on the same words; real recordings say how good a speech model is.
 
 ## Any other model
