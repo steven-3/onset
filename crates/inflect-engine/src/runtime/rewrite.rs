@@ -16,7 +16,7 @@ use inflect_core::{
     AppContext, CodePlace, FrontApp, InflectError, LlmCancel, LlmProvider, LlmRequest, LlmResponse,
     Mode, ModeId, ModeKind, PolishBackend, ProviderConfig, ProviderId, ProviderKind, Result,
     Rewrite, RewriteOutcome, SessionEvent, SessionId, SessionState, Transcript, VocabEntry,
-    VocabId, is_mail,
+    VocabId, is_made_for_dictation, is_mail,
 };
 use inflect_text::{
     Formatting, Letter, ModelRewrite, Nearby, OwnName, PromptDraft, PromptPair, RejectReason,
@@ -27,6 +27,7 @@ use inflect_text::{
 };
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::thread;
@@ -678,7 +679,7 @@ impl EngineActor {
         let provider_id = match &mode.polish {
             PolishBackend::Llm(id) => id,
             PolishBackend::Rules if only_cuts(mode) => {
-                return match self.local_llama_provider() {
+                return match self.local_llama_provider(mode) {
                     Some(provider) => Writer::Model {
                         provider,
                         by: By::Local,
@@ -694,23 +695,12 @@ impl EngineActor {
         let is_local =
             |config: &ProviderConfig| matches!(config.kind, ProviderKind::LocalLlama { .. });
         let Some(config) = self
-            .resolve_provider_config(provider_id)
+            .resolve_provider_config(provider_id, mode.needs_instructions_followed())
             .filter(|config| !chosen_by_rule || is_local(config))
         else {
             return Writer::Missing(RewriteOutcome::NoModel);
         };
         match self.get_or_build_llm(&config) {
-            // It follows no instructions but its own, so it has nothing to do in other modes.
-            Ok(provider)
-                if provider.is_made_for_dictation()
-                    && !matches!(mode.kind, ModeKind::Clean | ModeKind::Professional) =>
-            {
-                if matches!(mode.kind, ModeKind::Custom { .. }) {
-                    Writer::Missing(RewriteOutcome::NoModel)
-                } else {
-                    Writer::Rules
-                }
-            }
             Ok(provider) => Writer::Model {
                 provider,
                 by: if is_local(&config) {
@@ -723,17 +713,26 @@ impl EngineActor {
         }
     }
 
-    /// Returns an already-cached local llama provider without evicting another mode's provider,
-    /// or builds the default local llama provider when no local worker is cached yet.
-    fn local_llama_provider(&mut self) -> Option<Arc<dyn LlmProvider>> {
-        if let Some((_, provider)) = &self.cached_local_llm {
-            return Some(Arc::clone(provider));
+    /// The built-in model for `mode`. One that another mode has loaded stays and does the work,
+    /// unless only one of the two is made for dictation.
+    fn local_llama_provider(&mut self, mode: &Mode) -> Option<Arc<dyn LlmProvider>> {
+        let instructions = mode.needs_instructions_followed();
+        let config = self
+            .resolve_provider_config(&ProviderId::local(), instructions)
+            .and_then(|config| match &config.kind {
+                ProviderKind::LocalLlama { model } => {
+                    let for_dictation = is_made_for_dictation(Path::new(model.as_str()));
+                    Some((config, for_dictation))
+                }
+                _ => None,
+            });
+        let for_dictation = config.as_ref().is_some_and(|(_, it)| *it);
+        if let Some((_, loaded)) = &self.cached_local_llm
+            && loaded.is_made_for_dictation() == for_dictation
+        {
+            return Some(Arc::clone(loaded));
         }
-        let config = self.resolve_provider_config(&ProviderId::local())?;
-        if !matches!(config.kind, ProviderKind::LocalLlama { .. }) {
-            return None;
-        }
-        self.get_or_build_llm(&config).ok()
+        self.get_or_build_llm(&config?.0).ok()
     }
 
     /// Whether text decoded ahead may be edited ahead: the mode has the built-in model, or the
@@ -752,7 +751,7 @@ impl EngineActor {
             PolishBackend::Rules => only_cuts(&mode),
             PolishBackend::Llm(_) if self.may_use_apple(&mode) => true,
             PolishBackend::Llm(id) => self
-                .resolve_provider_config(id)
+                .resolve_provider_config(id, mode.needs_instructions_followed())
                 .is_some_and(|cfg| matches!(cfg.kind, ProviderKind::LocalLlama { .. })),
         }
     }
@@ -1118,10 +1117,13 @@ impl EngineActor {
                 return;
             }
         };
-        let for_dictation = self
-            .cached_local_llm
-            .as_ref()
-            .is_some_and(|(_, provider)| provider.is_made_for_dictation());
+        // A model made for dictation is asked about more than that. When it is to be used, it is
+        // loaded by now.
+        let for_dictation = matches!(mode.kind, ModeKind::Clean)
+            && self
+                .cached_local_llm
+                .as_ref()
+                .is_some_and(|(_, provider)| provider.is_made_for_dictation());
         if cuts && (for_dictation || draft.sources().next().is_some()) {
             writer = self.writer(Some(session), &mode);
         }
@@ -1312,7 +1314,7 @@ impl EngineActor {
         };
         // Whether this Mac runs Apple's model shows only when it is asked.
         let instead = if matches!(provider, Some((_, By::Apple))) {
-            self.local_llama_provider()
+            self.local_llama_provider(&mode)
         } else {
             None
         };
@@ -1484,7 +1486,7 @@ impl PolishJob {
             run.fallback_reason = match &self.mode.polish {
                 // The rules lay a prompt out. Nothing is missing.
                 PolishBackend::Llm(_) if draft.prompt.is_some() => None,
-                PolishBackend::Llm(_) => Some("no language model available".to_owned()),
+                PolishBackend::Llm(_) => Some("no language model for this mode".to_owned()),
                 PolishBackend::Rules => (self.not_ready && !sources.is_empty())
                     .then(|| "local model not ready".to_owned()),
             };

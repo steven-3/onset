@@ -23,7 +23,9 @@ use inflect_core::copy::{
     model_license, models_rewriting_about, models_speech_about,
 };
 use inflect_core::tokens::{colors, layout, space};
-use inflect_core::{ModelId, ModelKind, ModelSpec, SettingValue};
+use inflect_core::{
+    InstalledModel, LanguageModels, ModelId, ModelKind, ModelSpec, SettingValue, language_model,
+};
 
 /// The setting that holds the speech model.
 const SPEECH_MODEL_ID: &str = "speech_model";
@@ -55,7 +57,7 @@ pub fn view(model: &Model) -> Node {
     ));
     body.push(explained_group(
         MODELS_REWRITING,
-        models_rewriting_about(installed(ModelKind::Llm)),
+        models_rewriting_about(LanguageModels::of(installed_models(model))),
         rows(model, ModelKind::Llm),
     ));
     body.push(services::group(model));
@@ -65,43 +67,44 @@ pub fn view(model: &Model) -> Node {
 /// The installed model that the engine takes. For speech, the one that is set, and the
 /// recommended one when none is.
 fn in_use(model: &Model, kind: ModelKind) -> Option<&ModelId> {
-    let mut here = model
-        .installed
-        .iter()
-        .flatten()
-        .filter(|it| it.kind == kind);
+    let here = installed_models(model);
     let settings = &model.host.settings;
-    let chosen = match kind {
-        ModelKind::Speech => settings.speech_model.as_ref(),
-        ModelKind::Llm => chosen_rewriting_model(settings),
+    let chosen = settings.speech_model.as_ref();
+    let found = match kind {
+        ModelKind::Speech => here.iter().find(|it| {
+            it.spec.kind == kind && chosen.map_or(it.spec.recommended, |id| it.spec.id == *id)
+        }),
+        ModelKind::Llm => language_model(here, chosen_rewriting_model(settings), false),
         ModelKind::Speaker => None,
     };
-    let found = match chosen {
-        Some(chosen) => here.find(|it| it.id == *chosen),
-        None if kind == ModelKind::Llm => {
-            let first = here.clone().next();
-            here.find(|it| it.recommended).or(first)
-        }
-        None => here.find(|it| it.recommended),
-    };
-    found.map(|it| &it.id)
+    found.map(|it| &it.spec.id)
+}
+
+fn installed_models(model: &Model) -> &[InstalledModel] {
+    model.installed.as_deref().unwrap_or_default()
 }
 
 /// The models of the catalog, then the installed ones it does not have.
 fn rows(model: &Model, kind: ModelKind) -> Vec<Node> {
-    let installed: Vec<&ModelSpec> = model
-        .installed
+    let installed: Vec<&ModelSpec> = installed_models(model)
         .iter()
-        .flatten()
+        .map(|it| &it.spec)
         .filter(|it| it.kind == kind)
         .collect();
+    let none_here = match kind {
+        // Beside one made for dictation, Onset still looks after the one that follows instructions.
+        ModelKind::Llm => {
+            LanguageModels::of(installed_models(model)) != LanguageModels::FollowInstructions
+        }
+        ModelKind::Speech | ModelKind::Speaker => installed.is_empty(),
+    };
     let of_catalog = model
         .catalog
         .iter()
         .enumerate()
         .filter(|(_, it)| it.kind == kind)
         .map(|(at, spec)| {
-            let role = role_of(model, at, spec, installed.is_empty());
+            let role = role_of(model, at, spec, none_here);
             if installed.iter().any(|it| it.id == spec.id)
                 && !model.host.models.state(role).is_busy()
             {

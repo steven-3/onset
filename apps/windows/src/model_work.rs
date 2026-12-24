@@ -10,7 +10,8 @@ use crate::process::append_shell_log;
 use crate::update_work::BackgroundPriority;
 use inflect_audio::MicAudioSource;
 use inflect_core::{
-    AudioSource, FailureKind, FailureReason, InflectError, ModelId, ModelKind, ModelSpec,
+    AudioSource, FailureKind, FailureReason, InflectError, LanguageModels, ModelId, ModelKind,
+    ModelSpec,
 };
 use inflect_engine::Engine;
 use inflect_models::{DownloadCancel, ModelStore};
@@ -68,7 +69,7 @@ impl ModelWork for WindowsModelWork {
             speech: of(ModelKind::Speech)
                 .map(|model| (model.spec.id.0.clone(), model.spec.recommended))
                 .collect(),
-            rewrite: of(ModelKind::Llm).next().is_some(),
+            rewrite: LanguageModels::of(&installed) == LanguageModels::FollowInstructions,
             broken: self.engine.speech_model_failed_to_load(),
         })
     }

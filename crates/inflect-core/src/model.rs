@@ -92,6 +92,47 @@ pub fn is_made_for_dictation(file: &Path) -> bool {
         })
 }
 
+/// The language models on this computer, as far as the modes care.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LanguageModels {
+    None,
+    /// Only ones made for dictation: they edit in Clean and Professional.
+    ForDictation,
+    /// One follows the instructions of a mode the user wrote, too.
+    FollowInstructions,
+}
+
+impl LanguageModels {
+    pub fn of(installed: &[InstalledModel]) -> Self {
+        if language_model(installed, None, true).is_some() {
+            Self::FollowInstructions
+        } else if language_model(installed, None, false).is_some() {
+            Self::ForDictation
+        } else {
+            Self::None
+        }
+    }
+}
+
+/// The installed language model that writes: the `chosen` one where it can do the work, else the
+/// recommended one, else any. One made for dictation follows no `instructions`, and comes after
+/// every other when nobody chose it.
+pub fn language_model<'a>(
+    installed: &'a [InstalledModel],
+    chosen: Option<&ModelId>,
+    instructions: bool,
+) -> Option<&'a InstalledModel> {
+    let for_dictation = |model: &InstalledModel| is_made_for_dictation(&model.path);
+    installed
+        .iter()
+        .filter(|model| model.spec.kind == ModelKind::Llm)
+        .filter(|model| !(instructions && for_dictation(model)))
+        .min_by_key(|model| {
+            let is_chosen = Some(&model.spec.id) == chosen;
+            (!is_chosen, for_dictation(model), !model.spec.recommended)
+        })
+}
+
 impl ModelSpec {
     pub fn language_count(&self) -> usize {
         self.languages.len()
@@ -149,6 +190,68 @@ mod tests {
         };
         let wer = measured.word_error_rate().expect("wer");
         assert!((wer - (189.0 / 6887.0)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_model_made_for_dictation_never_stands_in_for_one_that_follows_instructions() {
+        let model = |id: &str, kind, recommended| InstalledModel {
+            spec: ModelSpec {
+                id: ModelId::new(id),
+                kind,
+                name: id.to_owned(),
+                source: ModelSource::Url { url: String::new() },
+                sha256: None,
+                size_bytes: 1,
+                license: String::new(),
+                languages: Vec::new(),
+                capabilities: ModelCapabilities::default(),
+                description: None,
+                recommended,
+                benchmarks: None,
+            },
+            path: PathBuf::from(format!("/models/{id}.gguf")),
+            size_bytes: 1,
+            sha256: None,
+            installed_at: 0,
+        };
+        let speech = model("a-speech-model", ModelKind::Speech, true);
+        let dictation = model("openwhispr-text-edit-1", ModelKind::Llm, false);
+        let large = model("z-large", ModelKind::Llm, false);
+        let small = model("z-small", ModelKind::Llm, true);
+        let pick = |installed: &[&InstalledModel], chosen: Option<&str>| {
+            let installed: Vec<_> = installed.iter().map(|it| (*it).clone()).collect();
+            let chosen = chosen.map(ModelId::new);
+            [false, true].map(|instructions| {
+                language_model(&installed, chosen.as_ref(), instructions)
+                    .map(|it| it.spec.id.to_string())
+            })
+        };
+        let both = |id: &str| [Some(id.to_owned()), Some(id.to_owned())];
+
+        let two = [&speech, &dictation, &large];
+        assert_eq!(pick(&two, None), both("z-large"));
+        assert_eq!(pick(&two, Some("gone")), both("z-large"));
+        assert_eq!(
+            pick(&two, Some("openwhispr-text-edit-1")),
+            [&dictation, &large].map(|it| Some(it.spec.id.to_string()))
+        );
+        let all = [&dictation, &large, &small];
+        assert_eq!(pick(&all, None), both("z-small"));
+        assert_eq!(pick(&all, Some("z-large")), both("z-large"));
+        assert_eq!(
+            pick(&[&speech, &dictation], None),
+            [Some(dictation.spec.id.to_string()), None]
+        );
+        assert_eq!(pick(&[&speech], None), [None, None]);
+
+        for (installed, are) in [
+            (vec![], LanguageModels::None),
+            (vec![speech], LanguageModels::None),
+            (vec![dictation.clone()], LanguageModels::ForDictation),
+            (vec![dictation, large], LanguageModels::FollowInstructions),
+        ] {
+            assert_eq!(LanguageModels::of(&installed), are);
+        }
     }
 
     #[test]

@@ -214,7 +214,7 @@ extension SnapshotRenderer {
 
             if scenario == .rulesOnly || scenario == .typical, let client = store.engine as? MockEngineClient {
                 client.entries[0].mode = "prompt"
-                client.entries[0].rewrite = scenario == .typical ? "Rewritten on this Mac" : "Word rules only: no language model"
+                client.entries[0].rewrite = scenario == .typical ? "Rewritten on this Mac" : "Word rules only: no language model for this mode"
                 store.reload()
                 store.section = .history
                 try window("history-rewrite") { MainWindow { HistoryPage(raw: true) } }
@@ -233,6 +233,17 @@ extension SnapshotRenderer {
                 store.section = .history
                 try window("compact-history", size: LayoutSize.compactWindow) { Workspace() }
                 try render("new-mode") { ModeEditor(mode: Mode(name: "", kind: .custom(instructions: ""), polish: .llm("local"))) }
+                if let client = store.engine as? MockEngineClient, let editor = store.catalog.first(where: { $0.license.hasPrefix("AGPL") }) {
+                    let own = Mode(name: "Meeting notes", kind: .custom(instructions: "Write short bullet points."), polish: .llm("local"))
+                    store.perform { try $0.createMode(own) }
+                    client.install(editor)
+                    store.reload()
+                    try workspace("models-dictation-only", .models, height: Self.wholePage)
+                    try workspace("modes-dictation-only", .modes)
+                    try render("storage") { StorageManager() }
+                    store.perform { try $0.deleteModel(editor.id) }
+                    store.perform { try $0.deleteMode(own.id) }
+                }
                 for (name, phase) in [("downloading", DownloadPhase.downloading),
                                       ("failed", .failed(message: "Check your internet connection, then try again."))] {
                     store.engine.observer?(.downloadProgress(DownloadProgress(modelId: model.id,

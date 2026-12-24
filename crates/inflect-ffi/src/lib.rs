@@ -7,9 +7,10 @@ pub use types::*;
 use inflect_core::{
     APP_BUNDLE_ID, AppContext, AppStyles, AudioLevel, BuildInfo, DataPaths, DownloadProgress,
     EngineObserver, EngineStatus, HistoryEntry, HistoryId, HotkeyBinding, InflectError,
-    LearnedWord, ModeId, ModeKind, ModelId, PROVIDER_PRESETS, ProviderId, SecretRef, Settings,
-    StyleChoice, UpdateSettings, VocabId, copy, get_setting as core_get_setting,
-    set_setting as core_set_setting, setting_descriptors as core_setting_descriptors,
+    InstalledModel, LanguageModels, LearnedWord, ModeId, ModeKind, ModelId, PROVIDER_PRESETS,
+    ProviderId, SecretRef, Settings, StyleChoice, UpdateSettings, VocabId, copy,
+    get_setting as core_get_setting, language_model, set_setting as core_set_setting,
+    setting_descriptors as core_setting_descriptors,
 };
 use inflect_engine::{Engine, LogMode};
 use std::path::Path;
@@ -754,7 +755,6 @@ pub fn shared_copy() -> FfiSharedCopy {
         undo: copy::UNDO.to_owned(),
         learn_needs_history: copy::LEARN_NEEDS_HISTORY.to_owned(),
         language_model_offer: copy::LANGUAGE_MODEL_OFFER.to_owned(),
-        language_model_needed: copy::LANGUAGE_MODEL_NEEDED.to_owned(),
         language_model_without: copy::LANGUAGE_MODEL_WITHOUT.to_owned(),
         language_model_keeps_text: copy::language_model_keeps_text(),
         models_speech: copy::MODELS_SPEECH.to_owned(),
@@ -848,9 +848,33 @@ pub fn models_speech_about(installed: bool, in_use: bool) -> String {
     copy::models_speech_about(installed, in_use).to_owned()
 }
 
+/// What the language models on this computer can do.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiLanguageModels {
+    /// The one that edits in Clean and Professional. One made for dictation leaves the modes the
+    /// user wrote to another that is installed.
+    pub in_use: Option<String>,
+    /// What the page Models says about them.
+    pub about: String,
+    /// What a mode says that needs one, while none follows its instructions.
+    pub needed: Option<String>,
+}
+
+/// `chosen` is the model that the settings name for this computer.
 #[uniffi::export]
-pub fn models_rewriting_about(installed: bool) -> String {
-    copy::models_rewriting_about(installed).to_owned()
+pub fn language_models(
+    installed: Vec<FfiInstalledModel>,
+    chosen: Option<String>,
+) -> FfiLanguageModels {
+    let installed: Vec<InstalledModel> = installed.into_iter().map(Into::into).collect();
+    let chosen = chosen.map(ModelId::new);
+    let can = LanguageModels::of(&installed);
+    FfiLanguageModels {
+        in_use: language_model(&installed, chosen.as_ref(), false)
+            .map(|model| model.spec.id.to_string()),
+        about: copy::models_rewriting_about(can).to_owned(),
+        needed: copy::language_model_needed(can).map(str::to_owned),
+    }
 }
 
 /// What to show before a model with this license is downloaded, when its license asks for it.

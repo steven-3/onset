@@ -4,7 +4,7 @@
 
 use crate::history::{HistoryStatus, NotPastedReason, Rewrite, RewriteOutcome};
 use crate::mode::ModeKind;
-use crate::model::ModelCapabilities;
+use crate::model::{LanguageModels, ModelCapabilities};
 use crate::settings::Activation;
 use crate::style::Style;
 
@@ -96,6 +96,9 @@ pub const UNDO: &str = "Undo";
 /// Under "Write only my voice".
 pub const OWN_VOICE_ABOUT: &str = "Leaves out the TV and people softer than you. After each start Onset learns your voice first, while nobody else talks, and never saves it.";
 
+/// Before its download. The speaker model has no row on the page Models, so this names it.
+pub const OWN_VOICE_MODEL: &str = "Downloads Nemotron 3 Diarization (108 MB, OpenMDW 1.1 license).";
+
 /// The help line of "Write only my voice", and whether the setting can do anything with `model`,
 /// the name and the abilities of the speech model in use.
 pub fn own_voice_about(
@@ -112,7 +115,7 @@ pub fn own_voice_about(
             "Everybody is written down until the download is done.".to_owned(),
             true,
         ),
-        _ if !downloaded => (format!("{OWN_VOICE_ABOUT} Downloads 108 MB."), true),
+        _ if !downloaded => (format!("{OWN_VOICE_ABOUT} {OWN_VOICE_MODEL}"), true),
         _ => (OWN_VOICE_ABOUT.to_owned(), true),
     }
 }
@@ -327,13 +330,20 @@ pub fn models_speech_about(installed: bool, in_use: bool) -> &'static str {
     }
 }
 
-pub fn models_rewriting_about(installed: bool) -> &'static str {
-    if installed {
-        "Follows the instructions of modes you write yourself, and also edits in Clean and \
-         Professional. Installed. The built-in modes work without it."
-    } else {
-        "Only modes you write yourself need a language model. Not installed. The built-in modes \
-         work without it."
+pub fn models_rewriting_about(installed: LanguageModels) -> &'static str {
+    match installed {
+        LanguageModels::FollowInstructions => {
+            "Follows the instructions of modes you write yourself, and also edits in Clean and \
+             Professional. Installed. The built-in modes work without it."
+        }
+        LanguageModels::ForDictation => {
+            "Edits in Clean and Professional. Installed. Modes you write yourself need another \
+             model. The built-in modes work without one."
+        }
+        LanguageModels::None => {
+            "Only modes you write yourself need a language model. Not installed. The built-in \
+             modes work without it."
+        }
     }
 }
 
@@ -484,10 +494,18 @@ const THIS_COMPUTER: &str = if cfg!(target_os = "windows") {
 
 // The language model that rewrites, for a person who has not heard of one.
 pub const LANGUAGE_MODEL_OFFER: &str =
-    "Your own mode needs a language model to follow its instructions.";
-pub const LANGUAGE_MODEL_NEEDED: &str = "Needs a language model";
+    "Your own mode needs a language model that follows its instructions.";
 pub const LANGUAGE_MODEL_WITHOUT: &str = "Until you download it, simple word rules do the work. \
      They take out fillers and false starts, and reword nothing.";
+
+/// At a mode that needs one. `None` when it is there.
+pub fn language_model_needed(installed: LanguageModels) -> Option<&'static str> {
+    match installed {
+        LanguageModels::None => Some("Needs a language model"),
+        LanguageModels::ForDictation => Some("Needs another language model"),
+        LanguageModels::FollowInstructions => None,
+    }
+}
 
 /// Under a connected service: when Onset uses it.
 pub fn service_used_for(name: &str) -> String {
@@ -511,7 +529,8 @@ pub fn rewrite_label(rewrite: &Rewrite) -> String {
     let why = match &rewrite.outcome {
         RewriteOutcome::Used => return format!("Rewritten {by}"),
         RewriteOutcome::PartlyUsed => return format!("Partly rewritten {by}"),
-        RewriteOutcome::NoModel => "no language model",
+        // One may be installed that cannot do what the mode asks for.
+        RewriteOutcome::NoModel => "no language model for this mode",
         RewriteOutcome::Refused(reason) if reason == "password_field" => {
             "a password field was open"
         }
@@ -693,6 +712,18 @@ mod tests {
     }
 
     #[test]
+    fn a_model_made_for_dictation_is_not_said_to_follow_instructions() {
+        let about = models_rewriting_about(LanguageModels::ForDictation);
+        assert!(about.contains("Installed.") && about.contains("need another model"));
+        assert!(!about.contains("instructions"));
+        assert!(language_model_needed(LanguageModels::ForDictation).is_some());
+        assert_eq!(
+            language_model_needed(LanguageModels::FollowInstructions),
+            None
+        );
+    }
+
+    #[test]
     fn write_only_my_voice_says_when_it_cannot_work() {
         let pauses = ModelCapabilities {
             word_timings: true,
@@ -700,7 +731,7 @@ mod tests {
         };
         let cohere = Some(("Cohere", pauses));
         let (help, works) = own_voice_about(false, cohere, false);
-        assert!(works && help.ends_with("Downloads 108 MB."));
+        assert!(works && help.ends_with(OWN_VOICE_MODEL));
         assert_eq!(
             own_voice_about(true, cohere, false).0,
             "Everybody is written down until the download is done."
@@ -772,7 +803,7 @@ mod tests {
         }
         assert_eq!(
             rewrite_label(&Rewrite::here(RewriteOutcome::NoModel)),
-            "Word rules only: no language model"
+            "Word rules only: no language model for this mode"
         );
     }
 

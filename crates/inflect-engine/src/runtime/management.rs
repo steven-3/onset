@@ -8,7 +8,7 @@ use inflect_core::{
     DownloadPhase, DownloadProgress, HotkeyState, HotkeyTapKind, InflectError, InstalledModel,
     LlmProvider, Mode, ModeId, ModelCapabilities, ModelId, ModelKind, ModelSpec, PolishBackend,
     ProviderConfig, ProviderId, ProviderKind, Result, SPEAKER_MODEL, SessionState, Settings,
-    VocabEntry, VocabId,
+    VocabEntry, VocabId, is_made_for_dictation, language_model,
 };
 use inflect_llm::ConnectionVerdict;
 use inflect_models::{
@@ -527,6 +527,7 @@ impl EngineActor {
         result: Result<InstalledModel>,
     ) {
         self.active_downloads.remove(&model_id);
+        let asked_for = !(model_id.as_str() == SPEAKER_MODEL && self.own_voice.ends_quietly());
         if cancelled {
             self.emit_observer(ObserverEvent::DownloadProgress(DownloadProgress {
                 model_id,
@@ -544,7 +545,11 @@ impl EngineActor {
                 total_bytes: None,
                 phase: DownloadPhase::Failed { message },
             }));
-            self.emit_observer(ObserverEvent::Error(err));
+            if asked_for {
+                self.emit_observer(ObserverEvent::Error(err));
+            } else {
+                self.log_observer_error(&err);
+            }
         } else if let Ok(installed) = result {
             self.schedule_speech_warm_up(&installed);
             self.refresh_own_voice();
@@ -772,8 +777,13 @@ impl EngineActor {
     }
 
     /// The provider `id` names, with the file of its model when it runs here. `None` when there
-    /// is no such provider, or no model to run it with.
-    pub(super) fn resolve_provider_config(&self, id: &ProviderId) -> Option<ProviderConfig> {
+    /// is no such provider, or no model to run it with that can follow `instructions`, when it has
+    /// to.
+    pub(super) fn resolve_provider_config(
+        &self,
+        id: &ProviderId,
+        instructions: bool,
+    ) -> Option<ProviderConfig> {
         let mut config = match self.settings.providers.iter().find(|p| &p.id == id) {
             Some(config) => config.clone(),
             None if id == &ProviderId::local() => ProviderConfig {
@@ -786,25 +796,24 @@ impl EngineActor {
             None => return None,
         };
         if let ProviderKind::LocalLlama { model } = &mut config.kind {
-            *model = self.local_model_file(model)?;
+            *model = self.local_model_file(model, instructions)?;
         }
         Some(config)
     }
 
     /// The file of the local model `named` in the settings: an installed one, or a file given by
-    /// its path. When it is gone, or none is named, the recommended model or any other installed.
-    fn local_model_file(&self, named: &ModelId) -> Option<ModelId> {
-        if let Ok(Some(installed)) = self.models.find_installed(named) {
-            return Some(ModelId::new(installed.path.to_string_lossy().into_owned()));
-        }
-        if Path::new(named.as_str()).is_file() {
+    /// its path. When it is gone, cannot do the work, or none is named, another installed one.
+    fn local_model_file(&self, named: &ModelId, instructions: bool) -> Option<ModelId> {
+        let installed = self.models.list_installed().unwrap_or_default();
+        let file = Path::new(named.as_str());
+        if installed.iter().all(|model| model.spec.id != *named)
+            && file.is_file()
+            && !(instructions && is_made_for_dictation(file))
+        {
             return Some(named.clone());
         }
-        let installed = self.models.list_installed().ok()?;
-        let mut llms = installed.iter().filter(|m| m.spec.kind == ModelKind::Llm);
-        let first = llms.clone().next()?;
-        let chosen = llms.find(|m| m.spec.recommended).unwrap_or(first);
-        Some(ModelId::new(chosen.path.to_string_lossy().into_owned()))
+        let model = language_model(&installed, Some(named), instructions)?;
+        Some(ModelId::new(model.path.to_string_lossy().into_owned()))
     }
 
     pub(super) fn get_or_build_llm(
@@ -849,7 +858,8 @@ impl EngineActor {
         id: &ProviderId,
         reply: Reply<Result<ConnectionVerdict>>,
     ) {
-        let Some(config) = self.resolve_provider_config(id) else {
+        // The one in use on the page Models, whatever it can do.
+        let Some(config) = self.resolve_provider_config(id, false) else {
             let _ = reply.send(Err(InflectError::Llm(format!("provider not found: {id}"))));
             return;
         };

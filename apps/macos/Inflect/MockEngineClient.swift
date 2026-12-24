@@ -163,7 +163,7 @@ final class MockEngineClient: EngineClient {
     func clearHistory() { entries.removeAll() }
 
     func install(_ model: ModelSpec) {
-        installed.append(InstalledModel(spec: model, path: model.name, sizeBytes: model.sizeBytes,
+        installed.append(InstalledModel(spec: model, path: "\(model.id.value).gguf", sizeBytes: model.sizeBytes,
                                         installedAt: UInt64(Date().timeIntervalSince1970)))
     }
 

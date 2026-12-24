@@ -104,7 +104,7 @@ pub enum RewriteOutcome {
     Used,
     /// Parts of the model's text went out, and the rules' text for the rest.
     PartlyUsed,
-    /// No language model was there to ask.
+    /// No language model was there that can do what the mode asks for.
     NoModel,
     /// The model's text was turned down, with the short reason the log gives.
     Refused(String),

@@ -1,3 +1,4 @@
+use inflect_core::end_process;
 #[cfg(windows)]
 use inflect_llm::windows_helper::{disable_power_throttling, suppress_error_dialogs};
 use inflect_llm::worker_protocol::{WorkerEvent, WorkerRequest};
@@ -12,7 +13,6 @@ use std::env;
 use std::io::{self, BufRead, BufReader, Write};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
-use std::process;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -142,7 +142,7 @@ fn main() {
         Ok(a) => a,
         Err(msg) => {
             emit(&mut stdout, &WorkerEvent::Error { message: msg });
-            process::exit(2);
+            end_process(2);
         }
     };
 
@@ -156,7 +156,7 @@ fn main() {
                     message: format!("failed to initialize llama backend: {err}"),
                 },
             );
-            process::exit(1);
+            end_process(1);
         }
     };
     backend.void_logs();
@@ -171,7 +171,7 @@ fn main() {
                     message: format!("failed to load model {}: {err}", args.model.display()),
                 },
             );
-            process::exit(1);
+            end_process(1);
         }
     };
 
@@ -199,7 +199,7 @@ fn main() {
                     message: format!("failed to create llama context: {err}"),
                 },
             );
-            process::exit(1);
+            end_process(1);
         }
     };
 
@@ -218,7 +218,7 @@ fn main() {
                     message: format!("failed to start stdin reader thread: {err}"),
                 },
             );
-            process::exit(1);
+            end_process(1);
         }
     };
 
@@ -280,6 +280,7 @@ fn main() {
             }
         }
     }
+    end_process(0)
 }
 
 // A GPU works on 8, 16, 32 or 64 tokens at a time, and one token more costs as much as the next

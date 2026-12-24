@@ -266,8 +266,12 @@ mod tests {
         let model = &speakers[0];
         assert_eq!(model.id.as_str(), inflect_core::SPEAKER_MODEL);
         assert_eq!(model.license, "OpenMDW 1.1");
-        // The help line of the setting names the size.
-        assert_eq!(model.size_bytes.div_ceil(1_000_000), 109);
+        // The page Models has no row for it, so the setting names it.
+        let said = inflect_core::copy::OWN_VOICE_MODEL;
+        let size = format!("{} MB", model.size_bytes / 1_000_000);
+        for part in [&model.name, &model.license, &size] {
+            assert!(said.contains(part), "{part}");
+        }
         assert!(is_hex(model.sha256.as_deref().unwrap_or(""), 64));
         let ModelSource::HuggingFace { revision, .. } = &model.source else {
             panic!("{:?}", model.source);

@@ -56,8 +56,8 @@ struct ModesPage: View {
                     .accessibilityLabel(name).accessibilityValue(about)
                     .accessibilityIdentifier(mode == nil ? "app_styles.enabled" : "")
                     .accessibilityHint(active ? "" : "Use this mode").accessibilityAddTraits(active ? .isSelected : [])
-                if let mode, needsLocalModel(mode: mode.record), store.missingLanguageModel != nil {
-                    Button(CoreCopy.languageModelNeeded) { store.openLanguageModels() }.buttonStyle(.textLink)
+                if let mode, needsLocalModel(mode: mode.record), let needed = store.languageModels.needed {
+                    Button(needed) { store.openLanguageModels() }.buttonStyle(.textLink)
                 }
             }
             if let mode {
@@ -115,10 +115,10 @@ struct ModeEditor: View {
             }
             Card {
                 SettingRow("Rewrite with", help: note) { backend }
-                if needsLocalModel(mode: mode.record) && store.languageModels.isEmpty {
+                if let missing {
                     Rule()
                     VStack(alignment: .leading, spacing: Space.gap) {
-                        Text(CoreCopy.languageModelNeeded).font(Type.label)
+                        Text(missing).font(Type.label)
                         LanguageModelMissing()
                     }.cardRow()
                 }
@@ -161,12 +161,15 @@ struct ModeEditor: View {
         }
     }
 
+    /// What the mode says when no installed model can write it.
+    private var missing: String? { needsLocalModel(mode: mode.record) ? store.languageModels.needed : nil }
+
     /// Where the text goes with the chosen way to rewrite.
     private var note: String? {
         switch mode.polish {
         case .rules: return mode.custom ? "Word rules can’t follow instructions." : CoreCopy.languageModelKeepsText
         case .llm("local"):
-            return needsLocalModel(mode: mode.record) && store.languageModels.isEmpty ? nil : CoreCopy.languageModelKeepsText
+            return missing == nil ? CoreCopy.languageModelKeepsText : nil
         case let .llm(id):
             let name = store.settings.providers.first { $0.id == id }?.name ?? id.value
             return "This mode sends text to \(name). Audio stays on this Mac."

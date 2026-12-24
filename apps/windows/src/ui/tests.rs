@@ -21,10 +21,11 @@ use crate::update_model::UpdateState;
 use inflect_core::copy::{COPIED, HISTORY_FIX_NOT_FOUND, HISTORY_HIDDEN, HISTORY_RAW};
 use inflect_core::tokens::layout;
 use inflect_core::{
-    AppContext, AppStyles, EngineStatus, HistoryEntry, HistoryId, HistoryStatus, Mode, ModeId,
-    ModeKind, ModelId, ModelKind, PolishBackend, ProviderConfig, ProviderId, ProviderKind,
-    RecordingTrigger, SettingPlatform, SettingValue, Settings, Style, StyleRule, Timings,
-    VocabEntry, VocabId, VocabSource, find_provider_preset, setting_descriptors,
+    AppContext, AppStyles, EngineStatus, HistoryEntry, HistoryId, HistoryStatus, InstalledModel,
+    Mode, ModeId, ModeKind, ModelId, ModelKind, ModelSpec, PolishBackend, ProviderConfig,
+    ProviderId, ProviderKind, RecordingTrigger, SettingPlatform, SettingValue, Settings, Style,
+    StyleRule, Timings, VocabEntry, VocabId, VocabSource, find_provider_preset,
+    setting_descriptors,
 };
 use std::collections::HashMap;
 
@@ -574,9 +575,9 @@ fn furnished() -> Model {
         word("NoteSector", &["note sector", "note secret"]),
         word("Dayna", &["Dana"]),
     ])));
-    let here = model.catalog.iter().filter(|it| it.recommended).cloned();
-    let installed = Some(here.collect());
-    model.update(Msg::Lists(MenuLists::default(), installed));
+    let here = model.catalog.iter().filter(|it| it.recommended);
+    let here = Some(here.map(installed).collect());
+    model.update(Msg::Lists(MenuLists::default(), here));
     model
 }
 
@@ -783,6 +784,17 @@ fn a_word_is_found_by_its_spelling_or_by_how_it_is_heard() {
     }
 }
 
+/// `spec`, downloaded.
+fn installed(spec: &ModelSpec) -> InstalledModel {
+    InstalledModel {
+        spec: spec.clone(),
+        path: format!("{}.gguf", spec.id).into(),
+        size_bytes: spec.size_bytes,
+        sha256: None,
+        installed_at: 0,
+    }
+}
+
 /// The places of the speech models in the catalog that are not the recommended one, by id.
 fn other_speech_model(model: &Model) -> (ModelRole, String) {
     let at = model
@@ -834,7 +846,7 @@ fn a_model_is_downloaded_followed_cancelled_and_used() {
     );
     model.update(Msg::Lists(
         MenuLists::default(),
-        Some(model.catalog.clone()),
+        Some(model.catalog.iter().map(installed).collect()),
     ));
     let effects = press(&mut model, &format!("use.{id}"));
     assert_eq!(
@@ -852,6 +864,44 @@ fn a_model_is_downloaded_followed_cancelled_and_used() {
             ModelKind::Speech
         ))]
     );
+}
+
+/// A mode that the user wrote waits for a model that follows its instructions.
+#[test]
+fn a_model_made_for_dictation_leaves_the_users_own_mode_waiting() {
+    let mut model = on(Page::Modes);
+    let mode = model.host.settings.modes.last_mut().unwrap();
+    assert!(matches!(mode.kind, ModeKind::Custom { .. }));
+    mode.polish = PolishBackend::Llm(ProviderId::local());
+    let mark = format!("needs-model.{}", mode.id);
+    let of = |model: &Model, name: &str| {
+        let spec = model.catalog.iter().find(|it| it.name.contains(name));
+        installed(spec.unwrap())
+    };
+    let says = |model: &mut Model, page, here: Vec<InstalledModel>| {
+        model.update(Msg::Lists(MenuLists::default(), Some(here)));
+        model.update(Msg::Go(page));
+        let page = shown(model);
+        (page.item(&mark).is_some(), all_words(&page))
+    };
+    let edits = of(&model, "OpenWhispr");
+    let follows = of(&model, "Qwen3.5 4B");
+
+    let (waits, alone) = says(&mut model, Page::Modes, vec![edits.clone()]);
+    assert!(waits);
+    let (waits, none) = says(&mut model, Page::Modes, vec![]);
+    assert!(waits);
+    assert_ne!(alone, none);
+    let both = vec![edits.clone(), follows.clone()];
+    assert!(!says(&mut model, Page::Modes, both.clone()).0);
+
+    let in_use =
+        |words: &str, it: &InstalledModel| words.contains(&format!("{}, In use", it.spec.name));
+    let (_, words) = says(&mut model, Page::Models, vec![edits.clone()]);
+    assert!(in_use(&words, &edits));
+    assert!(words.contains("Modes you write yourself need another model"));
+    let (_, words) = says(&mut model, Page::Models, both);
+    assert!(in_use(&words, &follows) && !in_use(&words, &edits));
 }
 
 #[test]

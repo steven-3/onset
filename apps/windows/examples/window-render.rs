@@ -15,7 +15,7 @@ mod sample;
 
 #[cfg(not(windows))]
 mod pictures {
-    use super::sample::{SampleClock, sample_model};
+    use super::sample::{SampleClock, installed, sample_model};
     use inflect_core::copy::STATUS_NO_SPEECH_MODEL;
     use inflect_core::{ModeKind, PolishBackend, ProviderId, VocabId, find_provider_preset};
     use inflect_windows::model_setup::{ModelState, Problem};
@@ -142,7 +142,7 @@ mod pictures {
             shot("modes-no-model", &|m| {
                 m.page = Page::Modes;
                 m.host.models.rewrite = ModelState::Missing(None);
-                m.installed = Some(m.catalog.iter().take(1).cloned().collect());
+                m.installed = Some(m.catalog.iter().take(1).map(installed).collect());
             }),
             shot("modes-long", &|m| {
                 m.page = Page::Modes;
@@ -208,7 +208,7 @@ mod pictures {
                 size: (usual.0, 860.0),
                 ..shot("models-downloading", &|m| {
                     m.page = Page::Models;
-                    m.installed = Some(m.catalog.iter().take(1).cloned().collect());
+                    m.installed = Some(m.catalog.iter().take(1).map(installed).collect());
                     m.host.models.rewrite = ModelState::Downloading(Some(38));
                     let space = ModelState::Missing(Some(Problem::Unreachable));
                     m.host.models.others = vec![(1, ModelState::Queued), (2, space)];

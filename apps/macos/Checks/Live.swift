@@ -75,7 +75,7 @@ extension Application {
         try await press("Modes")
         let mode = Mode(name: "Alpine mode", kind: .custom(instructions: "Use short sentences."), polish: .llm("local"))
         try check(store.perform { try $0.createMode(mode) } && store.settings.modes.contains(mode), "custom mode created")
-        guard var languageModel = store.languageModels.first else { throw Failure(detail: "No language model available") }
+        guard var languageModel = store.installed.map(\.spec).first(where: { $0.kind == .llm }) else { throw Failure(detail: "No language model available") }
         languageModel.recommended = false
         store.useLanguageModel(languageModel)
         try check(store.settings.providers.contains { $0.id == "local" } && store.languageModel?.id == languageModel.id, "explicit local model saved")

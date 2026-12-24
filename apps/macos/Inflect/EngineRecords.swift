@@ -148,6 +148,12 @@ extension ModelSpec {
     }
 }
 
+extension InstalledModel {
+    var record: FfiInstalledModel {
+        FfiInstalledModel(spec: spec.record, path: path, sizeBytes: sizeBytes, sha256: sha256, installedAt: installedAt)
+    }
+}
+
 extension PermissionKind {
     init(_ kind: FfiPermissionKind) {
         self = switch kind {

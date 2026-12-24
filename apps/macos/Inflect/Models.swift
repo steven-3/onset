@@ -99,7 +99,7 @@ struct ModelsPage: View {
     }
 
     private var rewriting: some View {
-        CardGroup(CoreCopy.modelsRewriting, about: modelsRewritingAbout(installed: store.languageModel != nil)) {
+        CardGroup(CoreCopy.modelsRewriting, about: store.languageModels.about) {
             rows(.llm, recommend: false)
             if store.languageModel != nil {
                 Rule()
@@ -365,7 +365,7 @@ struct StorageManager: View {
         Card {
             ForEach(store.installed.map(\.spec)) { model in
                 if model.id != store.installed.first?.spec.id { Rule() }
-                SettingRow(model.name, help: model.size) {
+                SettingRow(model.name, help: model.details) {
                     Button("Delete…", role: .destructive) { deleting = model }
                         .fixedSize().accessibilityLabel("Delete \(model.name)")
                 }
