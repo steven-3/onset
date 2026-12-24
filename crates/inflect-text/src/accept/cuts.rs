@@ -293,6 +293,21 @@ fn cut_sentence(text: &str, words: &[String], gone: &[bool], mode: &ModeKind) ->
     Some(if nothing_left { String::new() } else { left })
 }
 
+/// Whether all words of the sentence `text` between the bytes `from` and `to` may go: filler, or
+/// a start that was dropped and made again.
+pub(super) fn may_all_go(text: &str, from: usize, to: usize) -> bool {
+    let words = lower_words(text);
+    let line = Line::new(text, &words);
+    let first = line.spans.iter().take_while(|span| span.0 < from).count();
+    let end = line.spans.iter().take_while(|span| span.1 <= to).count();
+    if line.spans.len() != words.len() || first >= end {
+        return false;
+    }
+    let mut cut = vec![false; words.len()];
+    cut_run(&line, first, end, &ModeKind::Clean, &mut cut);
+    cut.iter().filter(|&&cut| cut).count() == end - first
+}
+
 /// Marks what may go of the words the model left out from `from` to `to`.
 fn cut_run(line: &Line<'_>, from: usize, to: usize, mode: &ModeKind, cut: &mut [bool]) {
     // The longest abandoned start first. Its last words may stand before or after the run: in

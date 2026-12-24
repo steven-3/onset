@@ -305,6 +305,7 @@ pub(crate) fn spawn_runtime(
         idle_unload_at: None,
         memory: memory::Memory::watch(adapters.memory.as_ref(), tx.clone()),
         writer_loaded: false,
+        writer_ms_per_word: None,
         hotkey_started: false,
         hotkey_generation: 0,
         hotkey_state: HotkeyState::NotStarted,
@@ -393,6 +394,8 @@ struct EngineActor {
     memory: memory::Memory,
     /// The language model's helper has loaded its model.
     writer_loaded: bool,
+    /// How long the installed model last took for a word, its reading included.
+    writer_ms_per_word: Option<f32>,
     hotkey_started: bool,
     hotkey_generation: u64,
     hotkey_state: HotkeyState,

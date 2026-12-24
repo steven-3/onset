@@ -168,6 +168,24 @@
       "license": "Apache-2.0",
       "description": "Stronger rewrites, also with your own instructions. A larger download.",
       "recommended": false
+    },
+    {
+      "id": "openwhispr-text-edit-0.8b-v1-q8_0",
+      "kind": "Llm",
+      "name": "OpenWhispr Text Edit 0.8B",
+      "source": {
+        "HuggingFace": {
+          "repo": "OpenWhispr/openwhispr-text-edit-0.8b-GGUF",
+          "revision": "10d3c105d746f24f3ea7e18b151fef77ef62a39b",
+          "filename": "openwhispr-text-edit-0.8b-v1-Q8_0.gguf"
+        }
+      },
+      "sha256": "679ae96080489d6f97fd50222d59f9b25a7401973325ae383e700e127ecf989b",
+      "size_bytes": 811843616,
+      "license": "AGPL-3.0",
+      "languages": ["en"],
+      "description": "Made for dictation. Puts a little right in about one text in ten, in Clean and Professional only. Most people do not need it.",
+      "recommended": false
     }
   ]
 }

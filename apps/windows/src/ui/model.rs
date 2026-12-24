@@ -8,11 +8,12 @@ use super::icons::Icon;
 use super::modes::{ModeMsg, ModeSheet, TrySheet};
 use super::services::{ServiceMsg, ServiceSheet};
 use super::vocabulary::{WORD_SEARCH_FIELD, WordMsg, WordSheet};
+use crate::model_setup::ModelRole;
 use crate::recent::kept_from_password_field;
 use crate::settings_menu::{MenuLists, SettingChange};
 use inflect_core::copy::{
-    HISTORY_FIX_NOT_FOUND, PAGE_HISTORY, PAGE_MODELS, PAGE_MODES, PAGE_SETTINGS, PAGE_VOCABULARY,
-    SETTINGS_ABOUT, SETTINGS_GENERAL, SETTINGS_PRIVACY,
+    HISTORY_FIX_NOT_FOUND, ModelLicense, PAGE_HISTORY, PAGE_MODELS, PAGE_MODES, PAGE_SETTINGS,
+    PAGE_VOCABULARY, SETTINGS_ABOUT, SETTINGS_GENERAL, SETTINGS_PRIVACY,
 };
 use inflect_core::tokens::duration_ms;
 use inflect_core::{
@@ -143,6 +144,9 @@ pub enum Msg {
 
     Ask(WindowCommand),
     Browse(&'static str),
+    /// Shows a model's license before its download, and downloads it after that.
+    ShowLicense(ModelRole, ModelLicense),
+    DownloadLicensed(ModelRole),
     /// Something that was asked for did not work.
     Failed(String),
     CloseNotice,
@@ -232,6 +236,8 @@ pub enum Sheet {
     Try(TrySheet),
     Service(ServiceSheet),
     Confirm(Box<Confirm>),
+    /// The license of a model, before its download.
+    License(ModelRole, ModelLicense),
 }
 
 pub struct Model {
@@ -430,7 +436,7 @@ impl Model {
                     Some(Sheet::Mode(sheet)) => sheet.typed(field, words),
                     Some(Sheet::Try(sheet)) => sheet.typed(words),
                     Some(Sheet::Service(sheet)) => sheet.typed(field, words),
-                    Some(Sheet::Confirm(_)) | None => {}
+                    Some(Sheet::Confirm(_) | Sheet::License(..)) | None => {}
                 }
                 self.problem = None;
                 Vec::new()
@@ -549,6 +555,14 @@ impl Model {
             }
 
             Msg::Ask(command) => vec![Effect::Ask(command)],
+            Msg::ShowLicense(role, license) => {
+                self.open_sheet(Sheet::License(role, license));
+                Vec::new()
+            }
+            Msg::DownloadLicensed(role) => {
+                self.sheet = None;
+                vec![Effect::Ask(WindowCommand::Download(role))]
+            }
             Msg::Browse(page) => vec![Effect::Browse(page)],
             Msg::Failed(why) => {
                 self.not_saved(why);

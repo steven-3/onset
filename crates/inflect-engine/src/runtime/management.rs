@@ -26,6 +26,7 @@ impl EngineActor {
             self.log_model_unloaded(ModelLoadKind::Llm, Some(cfg.id.to_string()), reason);
         }
         self.writer_loaded = false;
+        self.writer_ms_per_word = None;
         self.cached_remote_llm = None;
     }
 
@@ -806,6 +807,7 @@ impl EngineActor {
         if is_local && let Some((old_cfg, old_provider)) = self.cached_local_llm.take() {
             old_provider.unload();
             self.writer_loaded = false;
+            self.writer_ms_per_word = None;
             self.log_model_unloaded(
                 ModelLoadKind::Llm,
                 Some(old_cfg.id.to_string()),

@@ -312,6 +312,27 @@ pub fn models_rewriting_about(installed: bool) -> &'static str {
     }
 }
 
+/// What a person reads before a model whose license asks something of them is downloaded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelLicense {
+    pub about: String,
+    pub read: &'static str,
+    pub page: &'static str,
+}
+
+/// `None` for a license such as Apache 2.0 or MIT, which the row of the model names or leaves out.
+pub fn model_license(license: &str) -> Option<ModelLicense> {
+    license.to_ascii_uppercase().starts_with("AGPL").then(|| ModelLicense {
+        about: format!(
+            "Its makers share this model under the {license} license. It comes from their page and \
+             is not part of Onset, which has the MIT license. You may use it for free. Read the \
+             license before you pass the model on or build something with it."
+        ),
+        read: "Read the license",
+        page: "https://www.gnu.org/licenses/agpl-3.0.html",
+    })
+}
+
 pub fn models_services_about(connected: bool) -> &'static str {
     if connected {
         "Rewrite with a service you have, in the modes you choose. Connected. Without one, \

@@ -22,7 +22,8 @@ mod vocab_support;
 
 pub use accept::{
     AcceptanceDecision, ModelRewrite, RejectReason, accept_model_output, capitalized,
-    check_model_output, cuts_from_model, is_messy, model_may_cut, rewrite_from_model,
+    check_model_output, cuts_from_model, dictation_model_may_help, edit_from_dictation_model,
+    is_messy, model_may_cut, rewrite_from_model,
 };
 pub use false_starts::{
     FalseStartCandidate, FalseStartKind, accept_clean_false_start_output,
@@ -44,7 +45,7 @@ pub use pipeline::{
     is_command_line, polish_for_place, polish_with_matcher, polish_with_matcher_with_hits,
     polish_with_rules, prepare_for_model, prepare_for_place, smart_rules_fired,
 };
-pub use prompts::{PromptPair, build_mode_prompt, build_piece_prompt};
+pub use prompts::{PromptPair, build_dictation_prompt, build_mode_prompt, build_piece_prompt};
 pub use smart::Formatting;
 pub use vocab::{
     FuzzyStrictness, VocabMatchResult, VocabMatcher, apply_vocabulary, vocabulary_hints,

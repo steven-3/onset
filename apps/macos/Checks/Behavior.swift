@@ -315,6 +315,14 @@ struct Behavior {
         store.cancelDownload(model.id)
         try expect(await words(HistoryPage()), shows: [download], "History after a cancelled download")
 
+        var licensed = model
+        licensed.license = "AGPL-3.0"
+        guard modelLicense(license: model.license) == nil, let license = modelLicense(license: licensed.license) else {
+            throw EngineFailure(message: "The AGPL is not shown before a download, or the MIT license is")
+        }
+        try expect(await words(LicenseSheet(model: licensed, license: license)), shows: [licensed.name, license.about, license.read, "Download"],
+                   "The license of a model before its download")
+
         let other = Store(engine)
         other.dismissLanguageModelOffer()
         precondition(other.languageModelOffer == nil && other.missingLanguageModel != nil)

@@ -56,7 +56,7 @@ pub use language::{
 pub use mode::{Mode, ModeKind, PolishBackend};
 pub use model::{
     DownloadPhase, DownloadProgress, InstalledModel, ModelBenchmarks, ModelCapabilities, ModelKind,
-    ModelSource, ModelSpec,
+    ModelSource, ModelSpec, is_made_for_dictation,
 };
 pub use page::WebPage;
 pub use paths::{APP_BUNDLE_ID, DataPaths, INFLECT_HOME_ENV, INFLECT_MODELS_DIR_ENV};

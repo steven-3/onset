@@ -20,7 +20,8 @@ use inflect_core::{
 };
 use inflect_text::{
     Formatting, Letter, ModelRewrite, Nearby, OwnName, RejectReason, VocabMatchResult,
-    VocabMatcher, build_mode_prompt, build_piece_prompt, capitalized, cuts_from_model, fit_between,
+    VocabMatcher, build_dictation_prompt, build_mode_prompt, build_piece_prompt, capitalized,
+    cuts_from_model, dictation_model_may_help, edit_from_dictation_model, fit_between,
     is_command_line, lay_out_letter, model_may_cut, pieces, polish_for_place, prepare_for_place,
     rewrite_from_model,
 };
@@ -167,6 +168,9 @@ struct Draft {
     /// The text is edited in pieces by the built-in model.
     split: bool,
     formatting: Formatting,
+    /// The words the user taught and the window shows, when a model made for dictation edits.
+    for_dictation: Option<Vec<String>>,
+    command: bool,
     /// In Professional, the greeting and the sign-off around the words a model edits.
     letter: Option<Letter>,
     to_mail: bool,
@@ -261,10 +265,28 @@ impl Draft {
             asks,
             split,
             formatting: prompt_formatting,
+            for_dictation: None,
+            command,
             letter,
             to_mail: about.to_mail,
             own_name: about.own_name.cloned(),
         })
+    }
+
+    /// The draft for `provider`. A model made for dictation is asked about more than Clean asks
+    /// another one, and in its own way.
+    fn for_provider(
+        mut self,
+        provider: &dyn LlmProvider,
+        names: impl FnOnce() -> Vec<String>,
+    ) -> Self {
+        if self.split && provider.is_made_for_dictation() {
+            for ask in &mut self.asks {
+                ask.skip = self.command || !dictation_model_may_help(&ask.rules);
+            }
+            self.for_dictation = Some(names());
+        }
+        self
     }
 
     fn leaves_out(&self) -> bool {
@@ -280,7 +302,9 @@ impl Draft {
     }
 
     fn request(&self, source: &str, vocab: &[VocabEntry], deadline: Instant) -> Result<LlmRequest> {
-        let prompt = if self.split {
+        let prompt = if let Some(names) = &self.for_dictation {
+            build_dictation_prompt(source, names)
+        } else if self.split {
             build_piece_prompt(&self.mode, source, self.formatting)?
         } else {
             let transcript = Transcript {
@@ -325,7 +349,9 @@ impl Draft {
                 match answers.get(&ask.source).unwrap_or(&Err(Miss::TooSlow)) {
                     Ok(wrote) => {
                         let kind = &self.mode.kind;
-                        let edit = if self.leaves_out() {
+                        let edit = if let Some(names) = &self.for_dictation {
+                            edit_from_dictation_model(&ask.rules, wrote, names)
+                        } else if self.leaves_out() {
                             cuts_from_model(&ask.rules, wrote, kind)
                         } else {
                             rewrite_from_model(
@@ -429,6 +455,7 @@ pub(super) struct Rewriting {
 struct Running {
     id: u64,
     source: String,
+    asked_at: Instant,
     cancel: LlmCancel,
 }
 
@@ -438,7 +465,37 @@ struct Release {
     deadline: Instant,
 }
 
+/// Reading the request takes about as long as writing this many words.
+const WORDS_TO_READ: usize = 8;
+
+fn words_to_write(source: &str) -> f32 {
+    (source.split_whitespace().count() + WORDS_TO_READ) as f32
+}
+
+impl Running {
+    fn ms_per_word(&self) -> f32 {
+        self.asked_at.elapsed().as_secs_f32() * 1_000.0 / words_to_write(&self.source)
+    }
+}
+
 impl Rewriting {
+    /// A model made for dictation is asked about every piece. After release nobody waits for an
+    /// answer that would come too late, so on a slow computer the rules' text goes out at once.
+    fn leave_what_would_be_late(&mut self, ms_per_word: Option<f32>) {
+        let (Some(release), Some(ms_per_word)) = (self.release, ms_per_word) else {
+            return;
+        };
+        if self.draft.for_dictation.is_none() {
+            return;
+        }
+        let left = release.deadline.saturating_duration_since(Instant::now());
+        let mut left = left.as_secs_f32() * 1_000.0;
+        self.wanted.retain(|source| {
+            left -= ms_per_word * words_to_write(source);
+            left > 0.0
+        });
+    }
+
     /// Ends the request under way, when there is one, and leaves the helper running.
     fn stop_running(&mut self) {
         if let Some(running) = self.running.take() {
@@ -501,6 +558,17 @@ impl EngineActor {
             return Writer::Missing(RewriteOutcome::NoModel);
         };
         match self.get_or_build_llm(&config) {
+            // It follows no instructions but its own, so it has nothing to do in other modes.
+            Ok(provider)
+                if provider.is_made_for_dictation()
+                    && !matches!(mode.kind, ModeKind::Clean | ModeKind::Professional) =>
+            {
+                if matches!(mode.kind, ModeKind::Custom { .. }) {
+                    Writer::Missing(RewriteOutcome::NoModel)
+                } else {
+                    Writer::Rules
+                }
+            }
             Ok(provider) => Writer::Model {
                 provider,
                 local: is_local(&config),
@@ -579,7 +647,9 @@ impl EngineActor {
                 // keeps what it has read. Have it read them while the user is still speaking,
                 // so the first piece starts at its own words. The prompt is built on this
                 // thread to keep the key-down path free of it.
-                let prompt = if in_pieces(&mode, true) {
+                let prompt = if provider.is_made_for_dictation() {
+                    Ok(build_dictation_prompt("", &[]))
+                } else if in_pieces(&mode, true) {
                     build_piece_prompt(&mode, "", formatting)
                 } else {
                     build_mode_prompt(&mode, &empty_transcript(), None, &[], formatting)
@@ -639,6 +709,7 @@ impl EngineActor {
         ) else {
             return;
         };
+        let draft = draft.for_provider(provider.as_ref(), || self.names_for_model(session));
         self.go_on_rewriting(session, draft, provider, true, None);
     }
 
@@ -695,6 +766,7 @@ impl EngineActor {
         let Some(rewriting) = self.rewriting.as_mut().filter(|r| r.running.is_none()) else {
             return;
         };
+        rewriting.leave_what_would_be_late(self.writer_ms_per_word);
         let Some(source) = rewriting.wanted.pop_front() else {
             if rewriting.release.is_some() {
                 self.finish_rewriting();
@@ -717,6 +789,7 @@ impl EngineActor {
         rewriting.running = Some(Running {
             id,
             source,
+            asked_at: Instant::now(),
             cancel: cancel.clone(),
         });
 
@@ -779,6 +852,9 @@ impl EngineActor {
         match answer {
             Ok(text) => {
                 self.writer_loaded |= rewriting.local;
+                if rewriting.local {
+                    self.writer_ms_per_word = Some(running.ms_per_word());
+                }
                 rewriting.answers.insert(running.source, Ok(text));
             }
             Err(miss) => {
@@ -852,7 +928,7 @@ impl EngineActor {
             self.writer(Some(session), &mode)
         };
         let local = cuts || matches!(writer, Writer::Model { local: true, .. });
-        let draft = match Draft::new(
+        let mut draft = match Draft::new(
             &transcript.text,
             &mode,
             &matcher,
@@ -868,8 +944,15 @@ impl EngineActor {
                 return;
             }
         };
-        if cuts && draft.sources().next().is_some() {
+        let for_dictation = self
+            .cached_local_llm
+            .as_ref()
+            .is_some_and(|(_, provider)| provider.is_made_for_dictation());
+        if cuts && (for_dictation || draft.sources().next().is_some()) {
             writer = self.writer(Some(session), &mode);
+        }
+        if let Writer::Model { provider, .. } = &writer {
+            draft = draft.for_provider(provider.as_ref(), || self.names_for_model(session));
         }
         let (provider, local) = match writer {
             Writer::Model { provider, local } => (provider, local),
@@ -918,6 +1001,12 @@ impl EngineActor {
         let Some(release) = rewriting.release else {
             return;
         };
+        // It was given up. How slow it is shows at least that much.
+        if let Some(running) = rewriting.running.as_ref().filter(|_| rewriting.local) {
+            let at_least = running.ms_per_word();
+            let known = self.writer_ms_per_word.unwrap_or(0.0);
+            self.writer_ms_per_word = Some(known.max(at_least));
+        }
         rewriting.stop_running();
         let session = rewriting.session;
         let mode = rewriting.draft.mode.clone();
@@ -1041,6 +1130,15 @@ impl EngineActor {
         }
     }
 
+    /// The words that may be in `session` and that a model spells wrong when nobody tells it.
+    fn names_for_model(&self, session: SessionId) -> Vec<String> {
+        let mut names = taught(&self.vocab_entries);
+        if let Some(nearby) = self.names_nearby(session) {
+            names.extend(nearby.hints());
+        }
+        names
+    }
+
     /// Where the words of `session` go, and who writes them.
     pub(super) fn about(&self, session: SessionId) -> About<'_> {
         let meta = self.active_meta.as_ref().filter(|m| m.session == session);
@@ -1141,6 +1239,10 @@ impl PolishJob {
                 nearby: None,
             },
         )?;
+        let draft = match &self.provider {
+            Some((provider, _)) => draft.for_provider(provider.as_ref(), || taught(&self.vocab)),
+            None => draft,
+        };
         let rules_ms = elapsed_ms(started);
         let mut run = PolishRun {
             raw_text: transcript.text.clone(),
@@ -1194,6 +1296,14 @@ impl PolishJob {
         run.total_ms = elapsed_ms(started);
         Ok((run, finished.hits))
     }
+}
+
+fn taught(entries: &[VocabEntry]) -> Vec<String> {
+    entries
+        .iter()
+        .filter(|entry| entry.enabled && entry.in_names.is_empty())
+        .map(|entry| entry.term.clone())
+        .collect()
 }
 
 /// One request, given up at `deadline` without ending the helper.

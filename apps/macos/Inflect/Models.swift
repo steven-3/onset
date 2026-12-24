@@ -157,6 +157,7 @@ private struct ModelRow: View {
 /// Starts, cancels or retries the download of `model`.
 struct ModelDownloadButton: View {
     @Environment(Store.self) private var store
+    @State private var license: FfiModelLicense?
     let model: ModelSpec
     var title = "Download"
 
@@ -171,8 +172,40 @@ struct ModelDownloadButton: View {
                 Button("Cancel") { store.cancelDownload(model.id) }.accessibilityLabel("Cancel download of \(model.name)")
             }
         } else {
-            Button(title, systemImage: "arrow.down.to.line") { store.perform { try $0.download(model) } }
-                .accessibilityLabel("Download \(model.name)")
+            Button(title, systemImage: "arrow.down.to.line") {
+                license = modelLicense(license: model.license)
+                if license == nil { store.perform { try $0.download(model) } }
+            }
+            .accessibilityLabel("Download \(model.name)")
+            .sheet(item: $license) { LicenseSheet(model: model, license: $0) }
+        }
+    }
+}
+
+extension FfiModelLicense: @retroactive Identifiable {
+    public var id: String { page }
+}
+
+/// What the license of `model` asks for, before its download.
+struct LicenseSheet: View {
+    @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let model: ModelSpec
+    let license: FfiModelLicense
+
+    var body: some View {
+        SheetPage(model.name) {
+            Text(license.about).foregroundStyle(Onset.secondary).fixedSize(horizontal: false, vertical: true)
+        } buttons: {
+            if let page = URL(string: license.page) {
+                Link("\(license.read) ↗", destination: page).buttonStyle(.textLink)
+            }
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Download") {
+                dismiss()
+                store.perform { try $0.download(model) }
+            }.buttonStyle(.main).keyboardShortcut(.defaultAction)
         }
     }
 }

@@ -740,7 +740,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let store = ModelStore::new(DataPaths::from_root(dir.path()));
 
-        assert_eq!(store.catalog().expect("catalog").len(), 6);
+        assert_eq!(store.catalog().expect("catalog").len(), 7);
         assert!(store.list_installed().expect("installed").is_empty());
         assert_eq!(
             store

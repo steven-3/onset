@@ -248,6 +248,10 @@ impl LlmProvider for LocalLlamaProvider {
         LocalLlamaProvider::is_ready_now(self)
     }
 
+    fn is_made_for_dictation(&self) -> bool {
+        inflect_core::is_made_for_dictation(&self.model_path)
+    }
+
     /// The helper keeps the state of the last prompt and reuses the part a new prompt shares
     /// with it. A request that stops after one token leaves the instructions read.
     fn prime(&self, req: &LlmRequest) -> Result<()> {

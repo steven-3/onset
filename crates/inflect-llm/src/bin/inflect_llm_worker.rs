@@ -179,6 +179,11 @@ fn main() {
     let mut ctx_params = LlamaContextParams::default()
         .with_n_ctx(NonZeroU32::new(args.context_size))
         .with_n_batch(batch_size);
+    if cannot_step_back(&model) {
+        ctx_params = ctx_params
+            .with_n_seq_max(SEQUENCES_WITH_SAVED_STATES)
+            .with_kv_unified(true);
+    }
     if let Some(threads) = args.threads {
         ctx_params = ctx_params
             .with_n_threads(threads)
@@ -221,7 +226,8 @@ fn main() {
     emit(&mut stdout, &WorkerEvent::Ready { load_ms });
 
     let idle_timeout = args.idle_timeout_ms.map(Duration::from_millis);
-    // Tokens whose state the context still holds from the last request.
+    // Tokens whose state the context still holds from the last request. For a model that cannot
+    // step back, the ones whose state is saved in `INSTRUCTIONS`.
     let mut cached: Vec<LlamaToken> = Vec::new();
     let mut batch = LlamaBatch::new(batch_size as usize, 1);
 
@@ -295,6 +301,84 @@ fn next_draft_window(window: usize, all_right: bool) -> usize {
     }
 }
 
+/// Some models (Qwen3.5) carry one state from word to word, so the context cannot drop the last
+/// tokens again. For them it keeps copies of that state: the one before the draft under way, and
+/// the one after the instructions every request of a mode starts with.
+fn cannot_step_back(model: &LlamaModel) -> bool {
+    model.is_recurrent() || model.is_hybrid()
+}
+
+const WRITING: i32 = 0;
+const BEFORE_DRAFT: i32 = 1;
+const INSTRUCTIONS: i32 = 2;
+const SEQUENCES_WITH_SAVED_STATES: u32 = 3;
+/// After a draft that was wrong, the tokens since the saved state are read again beside the next
+/// draft. Past this many they are read without one, and the state after them is saved.
+const MOST_READ_AGAIN: usize = 24;
+
+fn copy_state(ctx: &mut LlamaContext<'_>, from: i32, to: i32) -> Result<(), String> {
+    let copied = ctx
+        .clear_kv_cache_seq(u32::try_from(to).ok(), None, None)
+        .and_then(|_| ctx.copy_kv_cache_seq(from, to, None, None));
+    copied.map_err(|err| format!("failed to copy the state of {from} to {to}: {err}"))
+}
+
+/// Has the context hold the first tokens of `prompt`, the instructions, and returns how many.
+fn read_instructions(
+    ctx: &mut LlamaContext<'_>,
+    batch: &mut LlamaBatch<'_>,
+    batch_size: usize,
+    prompt: &[LlamaToken],
+    instructions: usize,
+    saved: &mut Vec<LlamaToken>,
+) -> Result<usize, String> {
+    // The last token may be written together with the first words of a transcript.
+    if !saved.is_empty() && prompt.starts_with(saved) && saved.len() + 4 >= instructions {
+        copy_state(ctx, INSTRUCTIONS, WRITING)?;
+        return Ok(saved.len());
+    }
+    saved.clear();
+    ctx.clear_kv_cache();
+    let head = &prompt[..instructions];
+    for (part, tokens) in head.chunks(batch_size).enumerate() {
+        batch.clear();
+        for (offset, token) in tokens.iter().enumerate() {
+            let at = (part * batch_size + offset) as i32;
+            batch
+                .add(*token, at, &[WRITING], false)
+                .map_err(|err| format!("failed to add prompt token to batch: {err}"))?;
+        }
+        ctx.decode(batch)
+            .map_err(|err| format!("prompt decode failed: {err}"))?;
+    }
+    copy_state(ctx, WRITING, INSTRUCTIONS)?;
+    saved.extend_from_slice(head);
+    Ok(instructions)
+}
+
+fn shared_start(a: &[LlamaToken], b: &[LlamaToken]) -> usize {
+    a.iter().zip(b).take_while(|(a, b)| a == b).count()
+}
+
+/// Keeps what the context holds of `prompt` from the last request, and returns how much that is.
+fn reuse_last_request(
+    ctx: &mut LlamaContext<'_>,
+    prompt: &[LlamaToken],
+    cached: &mut Vec<LlamaToken>,
+) -> usize {
+    let shared = shared_start(cached, prompt).min(prompt.len() - 1);
+    let kept = u32::try_from(shared)
+        .ok()
+        .filter(|&from| from > 0)
+        .is_some_and(|from| matches!(ctx.clear_kv_cache_seq(Some(0), Some(from), None), Ok(true)));
+    if !kept {
+        ctx.clear_kv_cache();
+    }
+    // Until the request finishes cleanly the context holds a state nobody recorded.
+    cached.clear();
+    if kept { shared } else { 0 }
+}
+
 /// How many draft tokens fit beside `prompt` tokens in the pass that ends the prompt.
 fn first_draft_window(prompt: usize) -> usize {
     (prompt + MIN_ADAPTIVE_DRAFT_TOKENS).next_multiple_of(PROMPT_PASS_STEP) - prompt
@@ -344,11 +428,10 @@ fn run_completion(
 
     // Most edits keep the spoken words verbatim, so use the transcript's own tokens as
     // speculative drafts and verify them in parallel inside the same forward pass.
-    // Recurrent and hybrid SSM models (e.g. Gated DeltaNet, Mamba) cannot roll back
-    // mid-sequence state on a draft mismatch, so skip speculative drafting for them.
+    let saves_states = cannot_step_back(model);
+    let inner = extract_transcript_inner(user_prompt);
     let mut draft_source: Vec<LlamaToken> = Vec::new();
-    if max_tokens > 1 && !model.is_recurrent() && !model.is_hybrid() {
-        let inner = extract_transcript_inner(user_prompt);
+    if max_tokens > 1 {
         if !inner.is_empty() {
             draft_source.reserve(inner.len() / 3 + 8);
             vocab.tokenize_into(inner.as_bytes(), &mut draft_source, false, false);
@@ -359,30 +442,26 @@ fn run_completion(
     // already holds for that shared start and evaluate only what follows it. The last prompt
     // token is always evaluated again because sampling needs its logits.
     let total_prompt = prompt_tokens.len();
-    let shared = cached
-        .iter()
-        .zip(&prompt_tokens)
-        .take_while(|(held, wanted)| held == wanted)
-        .count()
-        .min(total_prompt - 1);
-    let kept = u32::try_from(shared)
-        .ok()
-        .filter(|&from| from > 0)
-        .is_some_and(|from| matches!(ctx.clear_kv_cache_seq(Some(0), Some(from), None), Ok(true)));
-    if !kept {
-        ctx.clear_kv_cache();
-    }
-    // Until the request finishes cleanly the context holds a state nobody recorded.
-    cached.clear();
+    let mut pos = if saves_states {
+        let before_words = inner.as_ptr() as usize - user_prompt.as_ptr() as usize;
+        let head = prompt.find(user_prompt).map_or(0, |at| at + before_words);
+        let mut head_tokens = Vec::new();
+        vocab.tokenize_into(prompt[..head].as_bytes(), &mut head_tokens, true, true);
+        let instructions = shared_start(&head_tokens, &prompt_tokens).min(total_prompt - 1);
+        read_instructions(ctx, batch, batch_size, &prompt_tokens, instructions, cached)?
+    } else {
+        reuse_last_request(ctx, &prompt_tokens, cached)
+    };
 
     let mut active_draft: Vec<LlamaToken> = Vec::with_capacity(MAX_SPECULATIVE_DRAFT_TOKENS);
     let mut draft_cursor: Option<usize> = None;
     let mut logit_start = 0i32;
 
-    let mut pos = if kept { shared } else { 0 };
     while pos < total_prompt {
         if is_cancelled(cancelled_up_to, request_id) {
-            *cached = prompt_tokens[..pos].to_vec();
+            if !saves_states {
+                *cached = prompt_tokens[..pos].to_vec();
+            }
             emit(stdout, &WorkerEvent::Cancelled);
             return Ok(());
         }
@@ -400,6 +479,8 @@ fn run_completion(
         }
         if end == total_prompt {
             logit_start = batch.n_tokens() - 1;
+        }
+        if end == total_prompt && !saves_states {
             let space_in_batch = batch_size.saturating_sub(batch.n_tokens() as usize);
             let space_in_ctx = (context_size as usize).saturating_sub(total_prompt + 1);
             let space_in_gen = (max_tokens as usize).saturating_sub(1);
@@ -426,6 +507,10 @@ fn run_completion(
     let mut sampler = FastSampler::new(temperature, 42);
 
     let mut held = prompt_tokens;
+    // Where in `held` the state in `BEFORE_DRAFT` is, and how many tokens at its end the context
+    // lost with a draft that was wrong.
+    let mut saved_at = 0usize;
+    let mut unread = 0usize;
     let mut n_cur = total_prompt as i32;
     let max_pos = context_size as i32;
     let mut generated = 0u32;
@@ -437,10 +522,12 @@ fn run_completion(
 
     while generated < max_tokens && n_cur < max_pos {
         if is_cancelled(cancelled_up_to, request_id) {
-            if !active_draft.is_empty() {
-                let _ = ctx.clear_kv_cache_seq(Some(0), Some(n_cur as u32), None);
+            if !saves_states {
+                if !active_draft.is_empty() {
+                    let _ = ctx.clear_kv_cache_seq(Some(0), Some(n_cur as u32), None);
+                }
+                *cached = held;
             }
-            *cached = held;
             emit(stdout, &WorkerEvent::Cancelled);
             return Ok(());
         }
@@ -458,7 +545,7 @@ fn run_completion(
             let token = sampler.sample(ctx.get_logits_ith(logit_start + k as i32));
 
             if vocab.is_eog(token) {
-                if k < n_draft {
+                if k < n_draft && !saves_states {
                     rollback_kv(ctx, (n_cur + k as i32) as u32)?;
                 }
                 next_lead = None;
@@ -481,14 +568,17 @@ fn run_completion(
                 held.push(token);
                 accepted = k + 1;
                 if generated >= max_tokens || n_cur + k as i32 + 1 >= max_pos {
-                    if k + 1 < n_draft {
+                    if k + 1 < n_draft && !saves_states {
                         rollback_kv(ctx, (n_cur + k as i32 + 1) as u32)?;
                     }
                     next_lead = None;
                     break;
                 }
             } else {
-                if k < n_draft {
+                if k < n_draft && saves_states {
+                    copy_state(ctx, BEFORE_DRAFT, WRITING)?;
+                    unread = held.len() - saved_at;
+                } else if k < n_draft {
                     rollback_kv(ctx, (n_cur + k as i32) as u32)?;
                 }
                 n_cur += k as i32;
@@ -516,7 +606,9 @@ fn run_completion(
         }
 
         if is_cancelled(cancelled_up_to, request_id) {
-            *cached = held;
+            if !saves_states {
+                *cached = held;
+            }
             emit(stdout, &WorkerEvent::Cancelled);
             return Ok(());
         }
@@ -524,7 +616,7 @@ fn run_completion(
             return Err("request deadline expired".to_owned());
         }
 
-        let space_in_batch = batch_size.saturating_sub(1);
+        let space_in_batch = batch_size.saturating_sub(1 + unread);
         let space_in_ctx = (max_pos as usize).saturating_sub((n_cur as usize) + 2);
         let space_in_gen = (max_tokens - generated).saturating_sub(1) as usize;
         let draft_cap = draft_window
@@ -540,15 +632,27 @@ fn run_completion(
         );
         draft_cursor = cursor;
         active_draft.clear();
-        active_draft.extend_from_slice(proposed);
+        if unread <= MOST_READ_AGAIN {
+            active_draft.extend_from_slice(proposed);
+        }
 
         batch.clear();
+        if saves_states && unread == 0 && !active_draft.is_empty() {
+            copy_state(ctx, WRITING, BEFORE_DRAFT)?;
+            saved_at = held.len();
+        }
+        for (offset, &token) in held[held.len() - unread..].iter().enumerate() {
+            batch
+                .add(token, (saved_at + offset) as i32, &[0], false)
+                .map_err(|err| format!("failed to queue a token again: {err}"))?;
+        }
         batch
             .add(lead_token, n_cur, &[0], true)
             .map_err(|err| format!("failed to queue generated token: {err}"))?;
         held.push(lead_token);
         n_cur += 1;
-        logit_start = 0;
+        logit_start = unread as i32;
+        unread = 0;
 
         for (i, &dtok) in active_draft.iter().enumerate() {
             batch
@@ -558,7 +662,9 @@ fn run_completion(
         ctx.decode(batch)
             .map_err(|err| format!("token decode failed: {err}"))?;
     }
-    *cached = held;
+    if !saves_states {
+        *cached = held;
+    }
 
     if !pending_utf8.is_empty() {
         let tail = String::from_utf8_lossy(&pending_utf8).into_owned();

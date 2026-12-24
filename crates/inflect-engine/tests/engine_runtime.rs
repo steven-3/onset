@@ -1165,6 +1165,7 @@ struct FakeLlmBehavior {
     build_count: Arc<AtomicUsize>,
     built: Arc<Mutex<Vec<ProviderConfig>>>,
     ready_now: Arc<AtomicBool>,
+    made_for_dictation: Arc<AtomicBool>,
     seen_user_prompts: Arc<Mutex<Vec<String>>>,
     seen_system_prompts: Arc<Mutex<Vec<String>>>,
     primed_with: Arc<Mutex<Vec<LlmRequest>>>,
@@ -1188,6 +1189,7 @@ impl FakeLlmBehavior {
             build_count: Arc::new(AtomicUsize::new(0)),
             built: Arc::default(),
             ready_now: Arc::new(AtomicBool::new(true)),
+            made_for_dictation: Arc::default(),
             seen_user_prompts: Arc::new(Mutex::new(Vec::new())),
             seen_system_prompts: Arc::new(Mutex::new(Vec::new())),
             primed_with: Arc::new(Mutex::new(Vec::new())),
@@ -1238,6 +1240,10 @@ impl LlmProvider for FakeLlmProvider {
 
     fn is_ready_now(&self) -> bool {
         self.behavior.ready_now.load(Ordering::SeqCst)
+    }
+
+    fn is_made_for_dictation(&self) -> bool {
+        self.behavior.made_for_dictation.load(Ordering::SeqCst)
     }
 
     fn cancel_in_flight(&self) {
@@ -5985,6 +5991,66 @@ fn clean_says_nothing_about_a_model_that_left_the_text_alone() {
         );
         assert_eq!(newest_rewrite(&rig), None, "{label}");
     }
+}
+
+/// A model made for dictation reads every piece, in the request it was made for, and only what it
+/// can explain is used.
+#[test]
+fn a_model_made_for_dictation_is_asked_in_clean_and_professional_alone() {
+    let said = "We need a one on one talk by Friday.";
+    for mode in [ModeId::clean(), ModeId::professional()] {
+        let rig = rig_with_a_model("made-for-dictation", said, mode.clone());
+        rig.llm.made_for_dictation.store(true, Ordering::SeqCst);
+        *rig.llm.edit.lock().unwrap() = Some(|text| text.replace("one on one", "one-on-one"));
+        hold_and_release(&rig);
+        assert_eq!(asked(&rig), [said], "{mode}");
+        let request = rig.llm.seen_system_prompts.lock().unwrap()[0].clone();
+        assert!(
+            request.starts_with("Clean up this dictated transcript."),
+            "{request}"
+        );
+        let primed = rig.llm.primed_with.lock().unwrap()[0].system_prompt.clone();
+        assert_eq!(primed, request, "{mode}");
+        let pasted = rig.injector.pasted.lock().unwrap().clone();
+        assert_eq!(pasted, ["We need a one-on-one talk by Friday."], "{mode}");
+
+        *rig.llm.edit.lock().unwrap() = Some(|_| "We need a one-on-one talk.".to_owned());
+        let again = rig.engine.polish_text(said, Some(&mode), None).unwrap();
+        assert_eq!(again.final_text, said, "{mode}");
+        rig.engine.shutdown().unwrap();
+    }
+    for mode in [ModeId::casual(), ModeId::raw(), ModeId::prompt()] {
+        let rig = rig_with_a_model("not-made-for-this", said, mode.clone());
+        rig.llm.made_for_dictation.store(true, Ordering::SeqCst);
+        hold_and_release(&rig);
+        assert_eq!(asked(&rig), Vec::<String>::new(), "{mode}");
+        rig.engine.shutdown().unwrap();
+    }
+}
+
+/// On a slow computer a dictation waits for it once, and the next one goes out at once.
+#[test]
+fn nobody_waits_twice_for_a_model_that_is_too_slow() {
+    let said = "We need a one on one talk by Friday.";
+    let rig = rig_with_a_model("slow-computer", said, ModeId::clean());
+    rig.llm.made_for_dictation.store(true, Ordering::SeqCst);
+    *rig.llm.delay.lock().unwrap() = Duration::from_secs(2);
+    hold_and_release(&rig);
+    assert_eq!(asked(&rig).len(), 1);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 2, |e| matches!(
+        e,
+        ObservedEvent::Status(EngineStatus::Recording { .. })
+    )));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 2, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+    assert_eq!(asked(&rig).len(), 1);
+    let pasted = rig.injector.pasted.lock().unwrap().clone();
+    assert_eq!(pasted, [said, said]);
 }
 
 /// Even when the settings give the local model's id to a service.
