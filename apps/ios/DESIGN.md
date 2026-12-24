@@ -102,7 +102,7 @@ Left to right, inside one glass capsule:
 Full while there is text to suggest from (`04-full-rest`):
 
 - Mode name and chevrons stay, then a 1 x 20 `separator`.
-- Three suggestions share the middle, 17 regular in `suggestion`, centred, separators between them. The word that space will put in is in `label` on a capsule, `suggestion_next`. The typed word in quotes comes first when autocorrect would change it. If a suggestion would get less than 68 pt (long mode names), show two.
+- Three suggestions share the middle, 17 regular in `suggestion`, centred, separators between them. The word that space will put in is in `label` on a capsule, `suggestion_next`. The typed word in quotes comes first when autocorrect would change it. With Auto-correction off the same words stand there and none has a capsule. If a suggestion would get less than 68 pt (long mode names), show two.
 - Dictate narrows to 56 x 34 with only the microphone.
 - Suggestions go when the field is empty or after 5 s without a key; the full Dictate button returns.
 
@@ -254,7 +254,7 @@ Toolbar: plus. The search field is always under the title. Rows: the word, "Hear
 ### 9.6 Settings
 Opened from History, as the app has no place for a fifth tab. No symbols in front of the rows. A switch has its help line under its label, in the same row.
 - **Dictation**
-  - **Keyboard** (On or Off): Onset keyboard (goes to setup), Size when it opens (Last used, Compact, Full). Then Words appear while you talk, Auto-capitalization, Key clicks, Haptics, Swipe to type.
+  - **Keyboard** (On or Off): Onset keyboard (goes to setup), Size when it opens (Last used, Compact, Full). Then Words appear while you talk, Auto-correction, Auto-capitalization, Key clicks, Haptics, Swipe to type.
   - **Microphone**: Stay ready after a dictation (Off, 5 minutes, 15 minutes, 1 hour; default 5 minutes). Help: "While it is ready, iOS shows the orange dot. Nothing is recorded until you tap Dictate." Another choice counts at once. The app listens through the iPhone's own microphone, also with a Bluetooth headset, so music keeps its quality.
   - **Speech**: language, its download, "Rewrite with Apple Intelligence" where available, for Professional and Prompt.
   - Smart formatting.
@@ -348,16 +348,16 @@ Space, return and an apostrophe after a mark or a digit go back to the letters. 
 
 | | Strength | Sharpness | Apple's file |
 |---|---|---|---|
-| Every key but space | 0.3 | 0.25 | letter 0.51 and 0.31, delete 0.45 and 0.313, held delete 0.35 to 0.4 and 0.313, the rest 0.49 and 0.229 |
-| Space, and the cursor on it | 0.23 | 0.25 | 0.43 and 0.64 |
+| Every key but space | 0.36 | 0.25 | letter 0.51 and 0.31, delete 0.45 and 0.313, held delete 0.35 to 0.4 and 0.313, the rest 0.49 and 0.229 |
+| Space, and the cursor on it | 0.27 | 0.25 | 0.43 and 0.64 |
 
-Apple's own numbers felt too strong on an iPhone 18 Pro when an app plays them, so ours are lower.
+Apple's own numbers felt too strong on an iPhone 18 Pro when an app plays them, and 0.3 a little too weak.
 
 Apple's keyboard plays one Core Haptics tap a key, varied by 5 percent, from files in `/Library/Audio/Tunings/Generic/Haptics/Patterns` of an iPhone. Its numbers were read there and published by the projects iikb (iOS 27.0 and 27.2.1) and hackios-redmi-k90-annibale (iOS 26.6.2, letters only). Facts, no file and no code of either is in here. Ours are made with Core Haptics too (`KeyTaps`), without its sound, so the microphone is left alone. The first haptic wakes the Taptic Engine ahead of the next, and 2 s after the last key it rests.
 
-**Clicks.** Apple's three: 1104 for letters, 1155 for delete, 1156 for space, return, shift and the rest. All are played the same way, as system sounds (`KeyClicks`): silent when the phone is, as loud as its ringer allows, never through the audio of a dictation. They follow the iPhone's switch for keyboard sounds, which the keyboard reads the way `playInputClick()` does. iOS plays its own sounds at the level it means for them. A copy of the same file played as a sound of ours came out many times louder on an iPhone and did not follow the ringer, so there is none. Without Full Access all keys have the plain click.
+**Clicks.** Apple's three: 1104 for letters, 1155 for delete, 1156 for space, return, shift and the rest. All are played as system sounds (`KeyClicks`), so they never touch the audio of a dictation, and follow the iPhone's switch for keyboard sounds, which the keyboard reads the way `playInputClick()` does. iOS plays its own click for others a little quieter than Apple's keyboard does, and a system sound has no volume. So the keyboard plays a copy, made on the iPhone from the file iOS has there, at a quarter of it (`KeyFeel.clickLevel`). Apple's keyboard, with its haptics on, plays the same files at 0.18 with the ringer at its lowest and 0.45 at its highest. A copy at 1.6 was far too loud. Without Full Access all keys have the plain click.
 
-**Compare with Apple's keyboard** (Settings > About Onset). For testing. It reads Apple's numbers from the iPhone's own files, has a slider for the strength of the taps, which Onset keeps, and measures both keyboards on a table with the microphone and the motion sensor: loudness of the click, strength and length of the tap, strength of the shake. All of it are numbers to copy. Nothing is stored or sent. While somebody dictates it does not measure.
+**Compare with Apple's keyboard** (Settings > About Onset). For testing. It reads Apple's numbers from the iPhone's own files, has a slider for the strength of the taps and one for the volume of the clicks, which Onset keeps, and measures both keyboards on a table with the microphone and the motion sensor: loudness of the click, strength and length of the tap, strength of the shake. All of it are numbers to copy. Nothing is stored or sent. While somebody dictates it does not measure.
 
 **Correction.** Space and marks that end a word settle it. A word in our list changes only when the touches nearly hit another one, a word nobody knows when another is likelier than a name or a foreign word would be (`LetterModel`). A thumb that hit a letter for space, or space for a letter, or landed below the space bar, is undone too, and the word before may change once the next one is known (`PhraseReader`). The bar shows what space will do, except to the word before: half a word would keep changing it. Delete brings back what was typed, and it stays. Words of the vocabulary and names are never taken apart, joined or changed.
 

@@ -125,6 +125,7 @@ final class KeyboardController: UIInputViewController {
         let preferences = Preferences()
         swipes = preferences.swipeToType
         keys.allowsSwiping = swipes
+        typing.corrects = preferences.autoCorrection
         typing.capitalizes = preferences.autoCapitalization
         (view as? KeyboardView)?.enableInputClicksWhenVisible = preferences.keyClicks
         feel.playsClicks = preferences.keyClicks

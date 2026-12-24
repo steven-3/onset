@@ -137,6 +137,25 @@ extension HostTextField: TypingField {
         #expect(field.searches == [searched])
     }
 
+    @Test func withoutAutoCorrectionWordsStayAsTyped() async {
+        let field = SearchField("Well ")
+        let typing = typing(in: field)
+        field.onReport = { typing.fieldChanged() }
+
+        // The keyboard opens.
+        typing.corrects = false
+        typing.readRules()
+        typing.fieldChanged()
+        await type("teh dont i, ", with: typing)
+        #expect(field.text == "Well teh dont i, ")
+
+        // Turned on again, and the keyboard opens once more.
+        typing.corrects = true
+        typing.readRules()
+        await type("teh ", with: typing)
+        #expect(field.text == "Well teh dont i, the ")
+    }
+
     @Test(arguments: [FieldRules.Capitals.sentences, .words, .all])
     func withoutAutoCapitalizationOnlyTheUserTurnsShiftOn(asked: FieldRules.Capitals) async {
         let field = SearchField()

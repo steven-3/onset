@@ -20,6 +20,8 @@ final class KeyTyping {
     private var cursor: (path: CursorPath, time: TimeInterval)?
     private var lastSpace = -TimeInterval.infinity
     private var isSwiping = false
+    /// Off in the setting "Auto-correction": every word stays as typed.
+    var corrects = true
     /// Off in the setting "Auto-capitalization": a capital only when the user asks for one.
     var capitalizes = true
     /// The keys follow what the engine expects next.
@@ -81,6 +83,7 @@ final class KeyTyping {
     /// Another field, or one that asks for something else now.
     func readRules() {
         guard var rules = field.rules else { return }
+        if !corrects { rules.correctsByItself = false }
         if !capitalizes { rules.capitals = .none }
         if rules != engine.rules { engine.rules = rules }
     }

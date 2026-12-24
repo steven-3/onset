@@ -96,6 +96,19 @@ import Testing
         #expect(typist.text == "the ta le ")
     }
 
+    /// Tapped in the bar, a correction takes in the word before, as space would have done.
+    @Test func withoutAutoCorrectionNothingChangesAcrossTheSpaceUntilItIsChosen() {
+        let typist = Typist()
+        typist.desk.engine.rules = FieldRules(capitals: .none, correctsByItself: false)
+        type("the table ", on: typist, misses: [6: CGPoint(x: 0, y: 40)])
+        #expect(typist.text == "the ta le ")
+        typist.clear()
+        type("the table", on: typist, misses: [6: CGPoint(x: 0, y: 40)])
+        #expect(!typist.desk.engine.suggestions.contains { $0.isNext })
+        typist.desk.choose("table")
+        #expect(typist.text == "the table ")
+    }
+
     @Test func wordsOfTheVocabularyAreNeverTakenApartOrJoined() {
         let typist = Typist(vocabulary: ["Overcast", "Vanta"])
         type("we use vanta and overcast ", on: typist)

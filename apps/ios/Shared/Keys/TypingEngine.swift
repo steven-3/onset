@@ -215,7 +215,7 @@ final class TypingEngine: Typing {
     /// Ends the word being written, corrected if it needs to be.
     private func finish(with tail: String, before: String, after: String) -> TextEdit {
         // A swiped word is a word already.
-        let change = isAfterSwipe(before) ? nil : change(in: TypingContext(before: before, after: after))
+        let change = isAfterSwipe(before) || !rules.correctsByItself ? nil : change(in: TypingContext(before: before, after: after))
         earlier = nil
         guard let change else {
             last = .nothing
@@ -322,7 +322,10 @@ final class TypingEngine: Typing {
             edit = TextEdit(delete: written.count, insert: new)
         } else {
             let context = TypingContext(before: before)
-            let typed = suggestion.isNext || suggestion.isVerbatim ? change(in: context, looksBack: false)?.typed ?? context.word : context.word
+            // A correction can take in the word before, also one that is only suggested.
+            let change = change(in: context, looksBack: false)
+            let isAboutChange = suggestion.isNext || suggestion.isVerbatim || suggestion.text == change?.written
+            let typed = isAboutChange ? change?.typed ?? context.word : context.word
             if suggestion.isVerbatim { keep(typed) }
             let new = suggestion.text + " "
             last = .choice
@@ -381,7 +384,7 @@ final class TypingEngine: Typing {
         }
         var result: [Suggestion] = []
         if let change = change(in: context, looksBack: false) {
-            result = [Suggestion(text: change.typed, isVerbatim: true), Suggestion(text: change.written, isNext: true)]
+            result = [Suggestion(text: change.typed, isVerbatim: true), Suggestion(text: change.written, isNext: rules.correctsByItself)]
         } else if isKnown(context.word) || kept.contains(context.word.lowercased()) {
             result = [Suggestion(text: context.word, isVerbatim: true)]
         }
@@ -397,7 +400,8 @@ final class TypingEngine: Typing {
 
     // MARK: Correcting
 
-    /// `typed` stands before the cursor, and space would write `written` in its place.
+    /// `typed` stands before the cursor, and `written` is what it should be. Space puts it in, unless
+    /// the user turned that off.
     private struct Change: Equatable { var typed: String, written: String }
 
     /// `looksBack` is false for the bar: a word that is half written would keep changing the one before.
