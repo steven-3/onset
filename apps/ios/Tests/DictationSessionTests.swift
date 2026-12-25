@@ -11,12 +11,12 @@ struct DictationSessionTests {
 
     final class Box { var results: [DictationResult] = [] }
 
-    init() {
+    init(tail: Duration = .milliseconds(250)) {
         let (microphone, recognizer) = (microphone, recognizer)
         session = DictationSession(.init(
             source: { microphone }, recognizer: { recognizer },
             clean: { heard, mode in "\(mode):\(heard)" },
-            finishBudget: .milliseconds(80), silenceBudget: 0.5, longest: 60, tail: .milliseconds(250)))
+            finishBudget: .milliseconds(80), silenceBudget: 0.5, longest: 60, tail: tail))
         let box = box
         session.onFinish = { box.results.append($0) }
     }
@@ -63,9 +63,12 @@ struct DictationSessionTests {
         #expect(session.levels.last ?? 1 < 0.2)
     }
 
-    /// Whoever lets go in the middle of the last word is heard to its end.
+    /// Whoever lets go in the middle of the last word is heard to its end. The wait for that end is
+    /// far longer here than a test runs, so a microphone that closes did not wait it out.
     @Test func aWordThatIsStillSpokenAtStopIsHeard() async {
-        await listening("see you")
+        let test = Self(tail: .seconds(60))
+        let (microphone, recognizer, session) = (test.microphone, test.recognizer, test.session)
+        await test.listening("see you")
         try? await Task.sleep(for: .milliseconds(30))
         let fed = recognizer.fed
         session.stop()
@@ -75,21 +78,18 @@ struct DictationSessionTests {
         microphone.say(count: 800)
         // Two pieces without a voice, and it is over.
         for _ in 0..<2 { microphone.say(0.0001, count: 800) }
-        let quiet = ContinuousClock.now
         await until("closed") { !microphone.isOpen }
-        #expect(ContinuousClock.now - quiet < .milliseconds(150))
-        await until("done") { !box.results.isEmpty }
+        await until("done") { !test.box.results.isEmpty }
         #expect(recognizer.fed == fed + 3200)
     }
 
     @Test func aStopAfterTheLastWordClosesTheMicrophoneAtOnce() async {
-        await listening("see you")
-        for _ in 0..<2 { microphone.say(0.0001, count: 800) }
+        let test = Self(tail: .seconds(60))
+        await test.listening("see you")
+        for _ in 0..<2 { test.microphone.say(0.0001, count: 800) }
         try? await Task.sleep(for: .milliseconds(30))
-        let stopped = ContinuousClock.now
-        session.stop()
-        await until("closed") { !microphone.isOpen }
-        #expect(ContinuousClock.now - stopped < .milliseconds(100))
+        test.session.stop()
+        await until("closed") { !test.microphone.isOpen }
     }
 
     /// Somebody else in the room keeps talking.
