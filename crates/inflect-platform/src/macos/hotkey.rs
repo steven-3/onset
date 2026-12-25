@@ -1,5 +1,6 @@
 use crate::hotkey::state::{
     CompiledBinding, HotkeyConfig, HotkeyStateMachine, KeyEventKind, KeyInput, ModifierState,
+    PhysicalKey,
 };
 use crate::hotkey::tap_select::{TapSignals, select_tap};
 use crate::macos::clock::{
@@ -676,7 +677,7 @@ unsafe extern "C-unwind" fn tap_callback(
             return event_ptr;
         };
 
-        let decision = ctx.state_machine.handle(input);
+        let decision = ctx.state_machine.handle_checked(input, is_letter_key_held);
         ctx.signals
             .set_shortcut_active(ctx.state_machine.is_active());
         if let Some(hotkey_event) = decision.event {
@@ -691,6 +692,12 @@ unsafe extern "C-unwind" fn tap_callback(
     }));
 
     result.unwrap_or(event_ptr)
+}
+
+/// While an app keeps typing private, the listener hears modifiers but no letters, so a letter it
+/// counts as held may be long gone and must not block the shortcut.
+fn is_letter_key_held(key: PhysicalKey) -> bool {
+    !crate::macos::ax::is_secure_event_input_enabled() && is_physical_key_down(key)
 }
 
 fn decode_cg_event(

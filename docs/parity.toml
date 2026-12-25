@@ -60,7 +60,7 @@ title = "Only on the iPhone"
 id = "hold-to-talk"
 group = "dictation"
 title = "Hold the key, speak, release, text arrives"
-mac = { status = "done", note = "", checked = "Live dictation check (`apps/macos/Checks/Dictation.swift`), with a WAV file and no key press. Real use: unchecked" }
+mac = { status = "done", note = "a letter whose release Onset did not hear, as while an app keeps typing private, does not block a shortcut that is one modifier key", checked = "Tests of the missed release (`hotkey_state.rs`). Live dictation check (`apps/macos/Checks/Dictation.swift`), with a WAV file and no key press. Real use: unchecked" }
 windows = { status = "partial", note = "works under Wine with a simulated key and audio from a file", checked = "Wine step 6c: simulated Right Ctrl, WAV audio, exact transcript in a test text box" }
 ios = { status = "partial", note = "a tap or a hold on Dictate in the keyboard, and a tap in the app", checked = "Tests on the Mac: `BarModelTests.swift`, `DictationSessionTests.swift`, with a fake microphone and recognizer" }
 
