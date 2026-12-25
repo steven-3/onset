@@ -52,10 +52,38 @@ jobs:
           rustup show active-toolchain
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 
+      # Most changes to the app leave the Rust text engine as it is, so it is kept, named after
+      # everything it is built from.
+      - name: Look for the text engine
+        id: engine
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            apps/ios/OnsetText/Artifacts
+            apps/ios/OnsetText/Sources/OnsetText/OnsetText.swift
+          key: ios-text-engine-${{ hashFiles('crates/inflect-core/**', 'crates/inflect-text/**', 'crates/inflect-mobile/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/build-ios-core.sh', 'scripts/hide-build-paths.sh', '.github/workflows/ios.yml') }}
+
+      - name: Build the text engine
+        if: steps.engine.outputs.cache-hit != 'true'
+        env:
+          CARGO_TERM_COLOR: always
+        run: make ios-core
+
+      # Now, and not at the end, so that a failed test does not lose it.
+      - name: Keep the text engine
+        if: steps.engine.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            apps/ios/OnsetText/Artifacts
+            apps/ios/OnsetText/Sources/OnsetText/OnsetText.swift
+          key: ${{ steps.engine.outputs.cache-primary-key }}
+
       - name: Install XcodeGen
         run: brew install xcodegen
 
       - name: Test the shared code and compile the app and its keyboard
         env:
           CARGO_TERM_COLOR: always
+          IOS_CORE_IS_BUILT: 1
         run: make check-ios
