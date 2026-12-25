@@ -2,6 +2,7 @@
 
 use super::canvas::{Canvas, Color, Measure, Picture, Rect, Type};
 use super::icons::{Icon, STROKE, Step};
+use super::kept_texts::{KeptTexts, TextKey};
 use std::collections::HashMap;
 use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, HWND};
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -36,22 +37,6 @@ const TEXT_FONTS: [&str; 4] = ["Segoe UI Variable Text", "Segoe UI", "Tahoma", "
 /// `…`
 const ELLIPSIS: u16 = 0x2026;
 
-/// How many set texts are kept before all are forgotten.
-const MOST_TEXTS: usize = 2000;
-
-#[derive(PartialEq, Eq, Hash)]
-struct TextKey {
-    words: String,
-    role: Type,
-    width: u32,
-    lines: Option<u32>,
-}
-
-struct SetText {
-    layout: IDWriteTextLayout,
-    size: (f32, f32),
-}
-
 /// What lives as long as the connection to the screen does.
 struct Target {
     target: ID2D1HwndRenderTarget,
@@ -67,11 +52,14 @@ pub struct Direct2d {
     round: ID2D1StrokeStyle,
     icons: HashMap<Icon, (ID2D1PathGeometry, f32, bool)>,
     formats: HashMap<Type, (IDWriteTextFormat, IDWriteInlineObject)>,
-    texts: HashMap<TextKey, SetText>,
+    texts: KeptTexts<IDWriteTextLayout>,
     target: Option<Target>,
     size: (u32, u32),
     scale: f32,
     text_scale: f32,
+    /// How many texts were set in their font.
+    #[cfg(test)]
+    set: usize,
 }
 
 impl Direct2d {
@@ -100,11 +88,13 @@ impl Direct2d {
                 round,
                 icons: HashMap::new(),
                 formats: HashMap::new(),
-                texts: HashMap::new(),
+                texts: KeptTexts::new(),
                 target: None,
                 size,
                 scale,
                 text_scale,
+                #[cfg(test)]
+                set: 0,
             })
         }
     }
@@ -174,6 +164,7 @@ impl Direct2d {
             draw(self);
             target.EndDraw(None, None)
         };
+        self.texts.end_frame();
         match ended {
             Ok(()) => Ok(true),
             Err(err) if err.code() == D2DERR_RECREATE_TARGET => {
@@ -273,36 +264,55 @@ impl Direct2d {
         Ok(made)
     }
 
-    fn set(&mut self, words: &str, role: Type, width: f32, lines: Option<u32>) -> Result<&SetText> {
-        let key = TextKey {
-            words: words.to_owned(),
-            role,
-            width: width.to_bits(),
-            lines,
-        };
-        if !self.texts.contains_key(&key) {
-            if self.texts.len() >= MOST_TEXTS {
-                self.texts.clear();
-            }
-            let text = self.set_anew(words, role, width, lines)?;
-            self.texts.insert(key, text);
-            return Ok(&self.texts[&TextKey {
-                words: words.to_owned(),
-                role,
-                width: width.to_bits(),
-                lines,
-            }]);
-        }
-        Ok(&self.texts[&key])
+    /// The page was laid out. What it did not need can go.
+    pub fn end_layout(&mut self) {
+        self.texts.end_layout();
     }
 
-    fn set_anew(
+    fn size(
         &mut self,
         words: &str,
         role: Type,
         width: f32,
         lines: Option<u32>,
-    ) -> Result<SetText> {
+    ) -> Result<(f32, f32)> {
+        let key = TextKey::new(words, role, width, lines);
+        if let Some(size) = self.texts.size(&key) {
+            return Ok(size);
+        }
+        let (text, size) = self.set(words, role, width, lines)?;
+        self.texts.measured(key, size, text);
+        Ok(size)
+    }
+
+    fn text(
+        &mut self,
+        words: &str,
+        role: Type,
+        width: f32,
+        lines: Option<u32>,
+    ) -> Result<IDWriteTextLayout> {
+        let key = TextKey::new(words, role, width, lines);
+        if let Some(text) = self.texts.text(&key) {
+            return Ok(text);
+        }
+        let (text, _) = self.set(words, role, width, lines)?;
+        self.texts.drawn(key, text.clone());
+        Ok(text)
+    }
+
+    /// Sets words in their font, and says how much room they take.
+    fn set(
+        &mut self,
+        words: &str,
+        role: Type,
+        width: f32,
+        lines: Option<u32>,
+    ) -> Result<(IDWriteTextLayout, (f32, f32))> {
+        #[cfg(test)]
+        {
+            self.set += 1;
+        }
         let (format, dots) = self.format(role)?;
         let text_scale = self.text_scale;
         let set = |words: &[u16]| -> Result<IDWriteTextLayout> {
@@ -363,7 +373,7 @@ impl Direct2d {
             (metrics.widthIncludingTrailingWhitespace.ceil()).min(width),
             metrics.lineCount.max(1) as f32 * role.line() * text_scale,
         );
-        Ok(SetText { layout, size })
+        Ok((layout, size))
     }
 
     fn geometry(&mut self, icon: Icon) -> Result<(ID2D1PathGeometry, f32, bool)> {
@@ -452,8 +462,8 @@ fn rounded(rect: Rect, radius: f32) -> D2D1_ROUNDED_RECT {
 
 impl Measure for Direct2d {
     fn words(&mut self, words: &str, role: Type, width: f32, lines: Option<u32>) -> (f32, f32) {
-        self.set(words, role, width, lines)
-            .map_or((0.0, role.line()), |text| text.size)
+        self.size(words, role, width, lines)
+            .unwrap_or((0.0, role.line()))
     }
 }
 
@@ -484,10 +494,9 @@ impl Canvas for Direct2d {
     }
 
     fn write(&mut self, rect: Rect, words: &str, role: Type, lines: Option<u32>, color: Color) {
-        let Ok(text) = self.set(words, role, rect.w, lines) else {
+        let Ok(layout) = self.text(words, role, rect.w, lines) else {
             return;
         };
-        let layout = text.layout.clone();
         let at = Vector2 {
             X: rect.x,
             Y: rect.y,
@@ -598,5 +607,52 @@ impl Canvas for Direct2d {
     /// Windows' text field is over this, except under a sheet.
     fn field(&mut self, rect: Rect, words: &str, lines: Option<u32>, color: Color) {
         self.write(rect, words, Type::Help, lines, color);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::kept_texts::tests::{show, vocabulary};
+    use super::super::node::Layout;
+    use super::*;
+
+    // Failure modes covered:
+    // 1. A long page sets its texts again at each notch of the wheel, though they are kept.
+    // 2. A kept text has another size than one that is set anew.
+
+    /// Without a window. It sets every text and draws nothing.
+    fn windowless() -> Direct2d {
+        Direct2d::new(HWND::default(), (1040, 668), 1.0, 1.0).unwrap()
+    }
+
+    fn places(page: &Layout) -> Vec<Rect> {
+        page.items.iter().map(|item| item.rect).collect()
+    }
+
+    #[test]
+    fn a_long_page_scrolls_without_setting_its_texts_again() {
+        let model = vocabulary(1000);
+        let mut draw = windowless();
+        let mut pass = || {
+            draw.set = 0;
+            for at in (0..=3).chain((0..=3).rev()) {
+                let scrolled = at as f32 * 120.0;
+                let page = show(&model, 1040.0, scrolled, &mut draw, Direct2d::end_layout);
+                draw.texts.end_frame();
+                if at == 3 {
+                    let anew = show(
+                        &model,
+                        1040.0,
+                        scrolled,
+                        &mut windowless(),
+                        Direct2d::end_layout,
+                    );
+                    assert_eq!(places(&page), places(&anew));
+                }
+            }
+            draw.set
+        };
+        assert!(pass() > 3000, "the page is too short for this test");
+        assert_eq!(pass(), 0);
     }
 }
