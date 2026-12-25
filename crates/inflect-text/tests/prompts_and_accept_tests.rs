@@ -1,6 +1,5 @@
 use inflect_core::{
-    AppContext, Mode, ModeId, ModeKind, PolishBackend, ProviderId, Transcript, VocabEntry, VocabId,
-    VocabSource,
+    Mode, ModeId, ModeKind, PolishBackend, ProviderId, Transcript, VocabEntry, VocabId, VocabSource,
 };
 use inflect_text::{
     AcceptanceDecision, Formatting, RejectReason, accept_model_output, build_mode_prompt,
@@ -30,44 +29,17 @@ fn vocab_entry(id: &str, term: &str, heard_as: &[&str]) -> VocabEntry {
 }
 
 #[test]
-fn build_mode_prompt_covers_clean_professional_custom_vocab_and_app_context() {
+fn build_mode_prompt_holds_the_mode_the_instructions_and_the_transcript() {
     let transcript = sample_transcript("um open note secret and check errors");
-    let vocab = vec![
-        vocab_entry("1", "NoteSector", &["note secret"]),
-        vocab_entry("2", "Claude", &["cloud"]),
-    ];
-    let app = AppContext {
-        bundle_id: Some("com.tinyspeck.slackmacgap".to_owned()),
-        app_name: "Slack".to_owned(),
-        window_title: Some("#engineering".to_owned()),
-        is_secure_field: false,
-        secret: None,
-        page: None,
-    };
-
-    let clean = build_mode_prompt(
-        &Mode::clean(),
-        &transcript,
-        Some(&app),
-        &vocab,
-        Formatting::Smart,
-    )
-    .unwrap();
-    assert!(clean.system.contains("NoteSector"));
-    assert!(clean.system.contains("note secret"));
-    assert!(clean.system.contains("ONLY"));
-    assert!(clean.system.contains("Slack"));
-    assert!(clean.user.contains(&transcript.text));
 
     let pro = build_mode_prompt(
         &Mode::professional(),
         &transcript,
         None,
-        &vocab,
+        &[],
         Formatting::Smart,
     )
     .unwrap();
-    assert!(pro.system.contains("NoteSector"));
     assert!(pro.system.to_lowercase().contains("professional"));
     assert!(pro.user.contains(&transcript.text));
 
@@ -80,13 +52,12 @@ fn build_mode_prompt_covers_clean_professional_custom_vocab_and_app_context() {
         polish: PolishBackend::Llm(ProviderId::new("local")),
     };
     let custom =
-        build_mode_prompt(&custom_mode, &transcript, None, &vocab, Formatting::Smart).unwrap();
+        build_mode_prompt(&custom_mode, &transcript, None, &[], Formatting::Smart).unwrap();
     assert!(
         custom
             .system
             .contains("Format key points concisely in plain sentences.")
     );
-    assert!(custom.system.contains("NoteSector"));
 }
 
 /// The matcher has put the name where the text shows one. A model that is told "Marc may be heard

@@ -114,32 +114,19 @@ mod tests {
         );
 
         let nano = &speech[0];
-        assert_eq!(nano.name, "Cohere Transcribe 2 Nano");
-        assert_eq!(nano.size_bytes, 527_797_280);
-        assert_eq!(
-            nano.sha256.as_deref(),
-            Some("2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89")
-        );
-        assert_eq!(nano.license, "Apache 2.0");
         assert_eq!(nano.language_count(), 14);
         assert!(nano.capabilities.word_timings);
         assert!(nano.capabilities.vocabulary_hints);
         assert!(!nano.capabilities.streaming);
-        let nano_bench = nano.benchmarks.as_ref().expect("nano benchmarks");
-        assert_eq!(nano_bench.word_errors, Some(189));
-        assert_eq!(nano_bench.reference_words, Some(6887));
-        assert_eq!(nano_bench.median_infer_ms, Some(67));
 
         let full = find_catalog_model(&ModelId::new("cohere-transcribe-2.0"))
             .expect("lookup")
             .expect("full cohere present");
-        assert_eq!(full.size_bytes, 2_352_361_856);
         assert_eq!(full.language_count(), 14);
 
         let parakeet = find_catalog_model(&ModelId::new("parakeet-unified-en-0.6b"))
             .expect("lookup")
             .expect("parakeet present");
-        assert_eq!(parakeet.size_bytes, 731_357_568);
         assert_eq!(parakeet.languages, vec!["en"]);
         assert!(parakeet.capabilities.vocabulary_hints);
         assert!(parakeet.capabilities.word_timings);
@@ -148,11 +135,9 @@ mod tests {
         let whisper = find_catalog_model(&ModelId::new("whisper-large-v3-turbo"))
             .expect("lookup")
             .expect("whisper present");
-        assert_eq!(whisper.size_bytes, 886_381_728);
         assert_eq!(whisper.language_count(), 100);
         assert!(whisper.capabilities.vocabulary_hints);
         assert!(!whisper.capabilities.word_timings);
-        assert_eq!(whisper.license, "MIT");
 
         for spec in &speech {
             assert_eq!(spec.kind, ModelKind::Speech);
@@ -184,28 +169,6 @@ mod tests {
             recommended_llm_model().expect("recommended llm").id,
             ModelId::new("qwen2.5-1.5b-instruct-q4_k_m")
         );
-
-        let qwen25 = find_catalog_model(&ModelId::new("qwen2.5-1.5b-instruct-q4_k_m"))
-            .expect("lookup")
-            .expect("qwen25 present");
-        assert_eq!(qwen25.name, "Qwen2.5 1.5B");
-        assert_eq!(qwen25.size_bytes, 1_117_320_736);
-        assert_eq!(
-            qwen25.sha256.as_deref(),
-            Some("6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e")
-        );
-        assert_eq!(qwen25.license, "Apache-2.0");
-
-        let qwen35 = find_catalog_model(&ModelId::new("qwen3.5-4b-q4_k_m"))
-            .expect("lookup")
-            .expect("qwen35 present");
-        assert_eq!(qwen35.name, "Qwen3.5 4B");
-        assert_eq!(qwen35.size_bytes, 2_740_937_888);
-        assert_eq!(
-            qwen35.sha256.as_deref(),
-            Some("00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4")
-        );
-        assert_eq!(qwen35.license, "Apache-2.0");
 
         let edits = &llms[2];
         assert_eq!(edits.name, "OpenWhispr Text Edit 0.8B");

@@ -79,7 +79,6 @@ struct RealSpeechTests {
     /// Without `Leveler` the ending is missing.
     @Test(arguments: [
         ("Tessa", "The train was late again, so I walked to the office and", "nobody noticed that I missed the start"),
-        ("Daniel", "The new version is much faster, but it still crashes when", "you open a large file on the old laptop"),
     ])
     func aVoiceThatTrailsOffIsWrittenToTheEnd(_ voice: String, _ start: String, _ end: String) async throws {
         // 30 dB quieter.

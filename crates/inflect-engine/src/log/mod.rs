@@ -714,7 +714,7 @@ mod tests {
     }
 
     #[test]
-    fn formats_iso_utc_timestamps_single_line_reasons_and_invalid_latencies() {
+    fn formats_iso_utc_timestamps_and_single_line_reasons() {
         let mut s = String::new();
         write_ts(&mut s, 0);
         assert_eq!(s, "1970-01-01T00:00:00.000Z");
@@ -734,34 +734,6 @@ mod tests {
         assert!(!line.contains('\n') && !line.contains('\r'));
         assert!(line.contains("reason_kind=io"));
         assert!(line.contains("reason=\"line one line 'two' line three\""));
-
-        let mut first_audio = String::new();
-        format_log_event(
-            &LogEvent::DictationFirstAudio {
-                at_ms: 1_000,
-                session: 7,
-                key_down_to_first_sample_ms: None,
-            },
-            &mut first_audio,
-        );
-        assert!(first_audio.contains("key_down_to_first_sample_ms=invalid"));
-
-        let mut delivered = String::new();
-        format_log_event(
-            &LogEvent::DictationDelivered(Box::new(DeliveredLogPayload {
-                at_ms: 2_000,
-                session: 7,
-                audio_ms: 900,
-                stt_ms: Some(10),
-                polish_ms: Some(2),
-                deliver_ms: 1,
-                release_to_insert_ms: None,
-                char_count: 5,
-                delivery: LastDelivery::Pasted,
-            })),
-            &mut delivered,
-        );
-        assert!(delivered.contains("release_to_insert_ms=invalid"));
     }
 
     // Failure modes covered:

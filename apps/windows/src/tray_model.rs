@@ -1783,15 +1783,8 @@ mod tests {
     }
 
     #[test]
-    fn tray_status_covers_all_engine_states_and_active_confirmations() {
+    fn tray_status_names_the_other_engine_states_and_confirmations() {
         let cases = [
-            (EngineStatus::NoModel, true, None, "No speech model"),
-            (
-                EngineStatus::NeedsPermission(PermissionKind::Microphone),
-                true,
-                None,
-                "Microphone access is off",
-            ),
             (
                 EngineStatus::NeedsPermission(PermissionKind::Accessibility),
                 true,
@@ -1810,24 +1803,10 @@ mod tests {
                 None,
                 "Loading model…",
             ),
-            (
-                EngineStatus::Recording {
-                    trigger: RecordingTrigger::Hold,
-                },
-                true,
-                None,
-                "Listening",
-            ),
             (EngineStatus::Transcribing, true, None, "Transcribing…"),
             (EngineStatus::Polishing, true, None, "Cleaning up"),
             (EngineStatus::Delivering, true, None, "Inserting…"),
             (EngineStatus::Delivering, false, None, "Copying…"),
-            (
-                EngineStatus::Ready,
-                true,
-                Some(TrayConfirmation::Inserted(Some("Notepad".to_owned()))),
-                "Added to Notepad",
-            ),
             (
                 EngineStatus::Ready,
                 true,

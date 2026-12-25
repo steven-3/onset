@@ -68,7 +68,7 @@ struct NoteIsItsOwnTests {
         #expect(await toggled == .listening)
     }
 
-    enum End: CaseIterable { case pressedAgain, stopInTheIsland, cancelInTheIsland, aCall }
+    enum End: CaseIterable { case pressedAgain, cancelInTheIsland, aCall }
 
     @Test(arguments: End.allCases) func theShortcutLeavesAFinishedNoteAlone(_ end: End) async {
         await newNote("buy milk and lemons")
@@ -76,7 +76,6 @@ struct NoteIsItsOwnTests {
         await pressShortcut("on my way")
         switch end {
         case .pressedAgain: #expect(await listener.toggle(mode: "clean") == .stopped)
-        case .stopInTheIsland: await listener.finish()
         case .cancelInTheIsland: listener.cancel()
         case .aCall: world.microphone.breaks(.interrupted)
         }

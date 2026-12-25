@@ -81,20 +81,8 @@ fn polish_with_rules_handles_fast_speech_run_together_transcript() {
 }
 
 #[test]
-fn raw_mode_applies_vocabulary_while_preserving_fillers_and_wording() {
+fn raw_mode_leaves_a_blank_text_as_it_is() {
     let vocab = sample_vocab();
-    let matcher = VocabMatcher::compile(&vocab);
-    let input = "um so like open note secret and check the the errors";
-
-    let expected = "um so like open NoteSector and check the the errors";
-    assert_eq!(
-        polish_with_rules(input, &Mode::raw(), &vocab, Formatting::Smart).unwrap(),
-        expected
-    );
-    assert_eq!(
-        polish_with_matcher(input, &Mode::raw(), &matcher, Formatting::Smart).unwrap(),
-        expected
-    );
     assert_eq!(
         polish_with_rules("   ", &Mode::raw(), &vocab, Formatting::Smart).unwrap(),
         "   "

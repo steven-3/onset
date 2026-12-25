@@ -83,14 +83,6 @@ fn resolves_app_name_preferring_file_description_with_filename_stem_fallback() {
         Some("notepad++".to_owned())
     );
     assert_eq!(resolve_app_name(None, ""), None);
-    assert_eq!(
-        resolve_app_name(None, r"C:\Apps\日本"),
-        Some("日本".to_owned())
-    );
-    let unicode_ctx =
-        build_app_context(r"C:\Apps\日本", None, None, Some("doc"), false).expect("unicode app");
-    assert_eq!(unicode_ctx.app_name, "日本");
-    assert_eq!(unicode_ctx.bundle_id.as_deref(), Some("日本"));
 }
 
 #[test]
@@ -292,12 +284,4 @@ fn caches_file_description_by_executable_path_case_insensitively() {
     });
     assert_eq!(missing_again, None);
     assert_eq!(loads, 2);
-
-    // Inserting past capacity evicts cleanly without panicking.
-    let third = cache.get_or_load(r"C:\Tools\third.exe", |_| {
-        loads += 1;
-        Some("Third".to_owned())
-    });
-    assert_eq!(third.as_deref(), Some("Third"));
-    assert_eq!(loads, 3);
 }

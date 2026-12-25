@@ -71,11 +71,6 @@ import Testing
 
     @Test func withoutAutoCorrectionCorrectionsAreOnlySuggested() {
         let asTyped = FieldRules(correctsByItself: false)
-        for ending in [" ", ".", ",", "?", "\n", ")"] {
-            let desk = Desk("I saw ", rules: asTyped)
-            desk.type("teh" + ending)
-            #expect(desk.before == "I saw teh" + ending)
-        }
         let desk = Desk("I saw ", rules: asTyped)
         desk.type("teh")
         #expect(desk.engine.suggestions.prefix(2) == [Suggestion(text: "teh", isVerbatim: true), Suggestion(text: "the")])

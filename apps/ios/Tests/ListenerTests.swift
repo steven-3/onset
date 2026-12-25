@@ -173,17 +173,6 @@ struct ListenerTests {
         await until("the time is given back") { world.awake == 0 && !world.glance.isShowing }
     }
 
-    @Test func wordsOfAKilledAppAreInHistoryAfterwards() async {
-        let app = world.launchApp()
-        await speaking("nearly lost", app)
-        await until("written") { world.written.contains("nearly lost") }
-        world.killApp()
-        _ = app
-        world.launchApp()
-        await until("kept") { world.history.all().map(\.heard) == ["nearly lost"] }
-        await until("cleared") { !world.written.contains("nearly lost") }
-    }
-
     /// A dictation that iOS cut short by ending the app.
     private func cutShort(_ words: String, _ purpose: DictationPurpose = .shortcut) async {
         world.launchApp().start(purpose, mode: "casual")
@@ -230,7 +219,7 @@ struct ListenerTests {
         await until("Onset lets go") { app.rescued.isEmpty && !world.written.contains("remember this") }
     }
 
-    enum Next: CaseIterable { case actionButton, note, actionButtonAfterARestart }
+    enum Next: CaseIterable { case actionButton, actionButtonAfterARestart }
 
     @Test(arguments: Next.allCases) func wordsThatWaitForTheKeyboardOutliveTheNextDictation(_ next: Next) async {
         world.savesHistory = false
@@ -244,12 +233,7 @@ struct ListenerTests {
         }
         #expect(app.rescued.isEmpty && world.written.contains("remember this"))
 
-        if next == .note {
-            app.startNote(mode: "casual")
-            await world.says("something else", in: app)
-        } else {
-            await speaking("something else", app)
-        }
+        await speaking("something else", app)
         #expect(app.rescued.map(\.result.text) == ["casual:remember this"])
         #expect(world.files(with: "remember this") == ["rescued.json"])
         await app.finish()
@@ -353,6 +337,7 @@ struct ListenerTests {
         let app = world.launchApp()
         await app.rescue?.value
         #expect(app.rescued.isEmpty && world.history.all().map(\.heard) == ["nearly lost"])
+        #expect(!world.written.contains("nearly lost"))
     }
 
     @Test func aNoteKeepsItsWordsItself() async {

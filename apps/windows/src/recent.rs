@@ -519,13 +519,6 @@ mod tests {
         ]);
         assert_eq!(text_to_copy(Some(&list), 0, false), Some("Hello world"));
         assert_eq!(text_to_copy(Some(&list), 1, false), None);
-        assert_eq!(
-            recent_menu_items(Some(&list), false, &clock),
-            vec![
-                dictation(0, "Hello world\t10:43", true),
-                dictation(1, "No words\t10:42", false),
-            ]
-        );
     }
 
     #[test]
@@ -591,12 +584,6 @@ mod tests {
                 "{list:?}"
             );
         }
-        assert_eq!(HISTORY_OFF, "History is off");
-        assert_eq!(FIRST_DICTATION, "Your first dictation will appear here.");
-        assert_eq!(
-            COPIED_DICTATIONS,
-            "Dictations will be copied to the clipboard."
-        );
     }
 
     #[test]

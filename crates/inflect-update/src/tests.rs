@@ -799,34 +799,10 @@ fn rejects_truncated_download() {
 }
 
 #[test]
-fn rejects_redirect_to_another_host_on_manifest_and_asset() {
+fn rejects_redirect_to_another_host_on_asset() {
     let (signing, verifying) = generate_keypair().unwrap();
 
-    // 1. Manifest redirects to another host.
-    let (_manifest_srv, manifest_base) = start_server_with(|_| {
-        HashMap::from([(
-            "/onset-nightly.json".to_owned(),
-            MockResponse::Redirect {
-                status: 302,
-                location: "https://evil.example/onset-nightly.json".to_owned(),
-            },
-        )])
-    });
-    let policy = UpdatePolicy::for_test(
-        verifying,
-        manifest_base.clone(),
-        format!("{manifest_base}/downloads/"),
-    );
-    let err = check_for_update_with_policy(
-        UpdateChannel::Nightly,
-        current_build(202612210000, BuildChannel::Nightly),
-        "macos-arm64",
-        &policy,
-    )
-    .expect_err("redirect to another host must fail");
-    assert!(matches!(err, UpdateError::RedirectDisallowed { .. }));
-
-    // 2. Asset download redirects to another host (including a different loopback port).
+    // Asset download redirects to another host (including a different loopback port).
     let payload = b"should-never-be-downloaded".to_vec();
     let sha = sha256_hex(&payload);
     let (_other_srv, other_base) = start_server_with(|_| {

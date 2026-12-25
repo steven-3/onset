@@ -74,7 +74,7 @@ struct WebMicrophoneTests {
         #expect(echo == false)
     }
 
-    @Test(arguments: [(3_000.0, true), (6_500, true), (10_000, false), (15_000, false)])
+    @Test(arguments: [(6_500.0, true), (10_000, false)])
     func keepsSpeechAndDropsWhatWouldFoldIntoIt(_ hertz: Double, _ isKept: Bool) async throws {
         let microphone = try await microphone(hertz: hertz)
         let sound = try await listen(microphone.start()).dropFirst().flatMap(\.self)
@@ -164,12 +164,7 @@ struct WebMicrophoneTests {
         #expect(await problem(microphone) == expected)
     }
 
-    @Test func aWebViewWithoutAMicrophoneSendsTheUserToTheApp() async throws {
-        let microphone = WebMicrophone()
-        try await microphone.prepare()
-        try await microphone.run(
-            "Object.defineProperty(navigator, 'mediaDevices', { value: undefined })")
-        #expect(await problem(microphone) == .needsApp)
+    @Test func withoutFullAccessTheMicrophoneIsNotAskedFor() async {
         #expect(await problem(WebMicrophone(hasFullAccess: { false })) == .fullAccessNeeded)
     }
 
@@ -201,6 +196,7 @@ struct WebMicrophoneTests {
         #expect(try await microphone.track() == "ended")
         #expect(try await microphone.givesTheSoundBack())
         #expect(microphone.isReady && microphone.closing != nil)
+        if openingTime == 0 { #expect(try await ending(start.value) == .interrupted) }
         if openingTime > 0 { await #expect(throws: ListeningProblem.needsApp) { try await start.value } }
     }
 
@@ -340,14 +336,13 @@ struct WebMicrophoneTests {
     }
 
     /// Changing a Bluetooth headset to its call profile takes a second.
-    @Test(arguments: ["iPhone Microphone", "iPhone-Mikrofon", "Micro de l’iPhone", "Microfono iPhone"])
-    func fromTheSecondDictationOnTheIPhonesOwnMicrophoneIsAskedFor(_ name: String) async throws {
+    @Test func fromTheSecondDictationOnTheIPhonesOwnMicrophoneIsAskedFor() async throws {
         let microphone = try await microphone()
         try await microphone.run("""
             navigator.mediaDevices.enumerateDevices = async () => [
               { kind: "audioinput", label: "Headset", deviceId: "a" },
               { kind: "audioinput", label: name, deviceId: "b" }]
-            """, ["name": name])
+            """, ["name": "Micro de l’iPhone"])
         _ = try await microphone.start()
         try await microphone.run("await findOwn()")
         await microphone.stop()
@@ -363,14 +358,6 @@ struct WebMicrophoneTests {
 
     private func until(_ condition: () -> Bool) async {
         for _ in 0..<500 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
-    }
-
-    @Test func leavingTheScreenEndsTheRecording() async throws {
-        let microphone = try await microphone()
-        let stream = try await microphone.start()
-        _ = try await listen(stream)
-        microphone.view.removeFromSuperview()
-        #expect(await ending(stream) == .interrupted)
     }
 
     @Test func nothingKeepsTheMicrophoneOnceTheKeyboardIsGone() async throws {

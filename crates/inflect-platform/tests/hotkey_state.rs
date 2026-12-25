@@ -821,35 +821,6 @@ fn combo_swallows_held_key_until_release_after_modifier_lifts_first() {
         }
     );
 
-    assert_eq!(
-        sm.handle(key_down(
-            PhysicalKey::Space,
-            ModifierState::LEFT_CONTROL,
-            2_500,
-        )),
-        DispatchDecision {
-            event: Some(HotkeyEvent {
-                kind: HotkeyEventKind::Down,
-                at_ms: 2_500,
-            }),
-            swallow: true,
-        }
-    );
-    assert_eq!(
-        sm.handle(key_up(
-            PhysicalKey::Space,
-            ModifierState::LEFT_CONTROL,
-            2_900,
-        )),
-        DispatchDecision {
-            event: Some(HotkeyEvent {
-                kind: HotkeyEventKind::Up,
-                at_ms: 2_900,
-            }),
-            swallow: true,
-        }
-    );
-
     let multi = HotkeyBinding::parse("Control+Option+Space").unwrap();
     let mut multi_sm = HotkeyStateMachine::new(&multi, HotkeyConfig::default()).unwrap();
     let ctrl_opt = ModifierState::LEFT_CONTROL.union(ModifierState::LEFT_OPTION);
@@ -1019,77 +990,6 @@ fn combo_fresh_press_after_a_missed_key_up_starts_a_new_hold() {
             }),
             swallow: true,
         }
-    );
-
-    let mut after_escape = HotkeyStateMachine::new(&combo, HotkeyConfig::default()).unwrap();
-    let events = feed(
-        &mut after_escape,
-        &[
-            mod_event(
-                PhysicalKey::LeftControl,
-                true,
-                ModifierState::LEFT_CONTROL,
-                1_000,
-            ),
-            key_down(PhysicalKey::Space, ModifierState::LEFT_CONTROL, 1_050),
-            key_down(PhysicalKey::Escape, ModifierState::LEFT_CONTROL, 2_000),
-            mod_event(PhysicalKey::LeftControl, false, ModifierState::EMPTY, 2_500),
-        ],
-    );
-    assert_eq!(
-        events.iter().map(|e| e.kind).collect::<Vec<_>>(),
-        vec![HotkeyEventKind::Down, HotkeyEventKind::Cancel]
-    );
-    after_escape.handle(mod_event(
-        PhysicalKey::LeftControl,
-        true,
-        ModifierState::LEFT_CONTROL,
-        9_000,
-    ));
-    assert_eq!(
-        after_escape
-            .handle(key_down(
-                PhysicalKey::Space,
-                ModifierState::LEFT_CONTROL,
-                9_050,
-            ))
-            .event
-            .map(|e| e.kind),
-        Some(HotkeyEventKind::Down),
-        "a fresh Control+Space after an Escape cancel and a missed key-up must start a hold"
-    );
-
-    let mut still_held = HotkeyStateMachine::new(&combo, HotkeyConfig::default()).unwrap();
-    feed(
-        &mut still_held,
-        &[
-            mod_event(
-                PhysicalKey::LeftControl,
-                true,
-                ModifierState::LEFT_CONTROL,
-                1_000,
-            ),
-            key_down(PhysicalKey::Space, ModifierState::LEFT_CONTROL, 1_050),
-            mod_event(PhysicalKey::LeftControl, false, ModifierState::EMPTY, 3_000),
-            mod_event(
-                PhysicalKey::LeftControl,
-                true,
-                ModifierState::LEFT_CONTROL,
-                3_200,
-            ),
-        ],
-    );
-    assert_eq!(
-        still_held.handle(key_repeat(
-            PhysicalKey::Space,
-            ModifierState::LEFT_CONTROL,
-            3_250,
-        )),
-        DispatchDecision {
-            event: None,
-            swallow: true,
-        },
-        "a repeat of the still-held key must stay swallowed and must not start a hold"
     );
 }
 

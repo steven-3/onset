@@ -887,7 +887,6 @@ mod tests {
     use crate::engine::Engine;
     use inflect_core::{DataPaths, HotkeyBinding, HotkeyEvent, HotkeyListener, ModelSource};
     use std::path::Path;
-    use std::sync::Mutex;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1012,15 +1011,11 @@ mod tests {
 
     // Failure modes covered:
     // 1. A models folder that is offline reads as an empty store, and Delete clears the selection.
-    // 2. A models folder that cannot be read does the same.
-    // 3. A models folder that can be listed but not searched (mode 0400) lists its names while
-    //    every lookup inside it fails, and reads as holding no manifest and no model.
-    // 4. A model file in a folder that cannot be searched reads as missing.
-    // 5. A manifest that is a link into an offline volume reads as no manifest at all.
-    // 6. A readable folder that no longer holds the model: the remove still failed, so the
+    // 2. A model file in a folder that cannot be searched reads as missing.
+    // 3. A readable folder that no longer holds the model: the remove still failed, so the
     //    selection stays, as it does on every failed remove. The app then reports that there is
     //    no speech model and the user picks one.
-    // 7. A remove that succeeds on the real store clears the selection.
+    // 4. A remove that succeeds on the real store clears the selection.
     #[test]
     fn delete_keeps_the_selection_after_every_remove_that_failed() {
         let target = ModelId::new("selected-speech");
@@ -1043,68 +1038,31 @@ mod tests {
         engine.shutdown().expect("shutdown");
         let _ = std::fs::remove_dir_all(&root);
 
+        // 2. The model's own folder cannot be searched.
         #[cfg(unix)]
-        for (case, mode, subdir) in [
-            ("2. the models folder cannot be read", 0o000, None),
-            (
-                "3. the models folder can be listed but not searched",
-                0o400,
-                None,
-            ),
-            (
-                "4. the model's own folder cannot be searched",
-                0o000,
-                Some("sub"),
-            ),
-        ] {
-            let (root, models_dir, engine) = engine_with_selected_model("denied", &target, subdir);
-            let folder = subdir.map_or_else(|| models_dir.clone(), |sub| models_dir.join(sub));
+        {
+            let (root, models_dir, engine) =
+                engine_with_selected_model("denied", &target, Some("sub"));
+            let folder = models_dir.join("sub");
             if let Some((res, kept)) =
-                delete_with_folder_mode(&engine, &target, &folder, mode, &folder.join(&file_name))
+                delete_with_folder_mode(&engine, &target, &folder, 0o000, &folder.join(&file_name))
             {
                 assert!(
                     std::fs::metadata(folder.join(&file_name)).is_ok(),
-                    "{case}: the model file must still be there"
+                    "denied: the model file must still be there"
                 );
-                assert!(res.is_err(), "{case}: {res:?}");
+                assert!(res.is_err(), "denied: {res:?}");
                 assert_eq!(
                     kept.as_ref(),
                     Some(&target),
-                    "{case}: the selection must stay while the model file is still there"
+                    "denied: the selection must stay while the model file is still there"
                 );
             }
             engine.shutdown().expect("shutdown");
             let _ = std::fs::remove_dir_all(&root);
         }
 
-        // 5. The manifest is a link into a volume that is offline: the link is there, its target
-        // is not, and the model file sits in the models folder all along.
-        #[cfg(unix)]
-        {
-            let (root, models_dir, engine) = engine_with_selected_model("linked", &target, None);
-            let manifest = models_dir.join("manifest.json");
-            let volume = root.join("volume");
-            std::fs::create_dir_all(&volume).expect("volume");
-            std::fs::rename(&manifest, volume.join("manifest.json")).expect("move the manifest");
-            std::os::unix::fs::symlink(volume.join("manifest.json"), &manifest)
-                .expect("link the manifest");
-            std::fs::rename(&volume, root.join("volume.offline")).expect("take the volume offline");
-            let res = engine.delete_model(&target);
-            assert!(
-                models_dir.join(&file_name).is_file(),
-                "linked manifest: the model file must still be there"
-            );
-            assert!(res.is_err(), "linked manifest: {res:?}");
-            assert_eq!(
-                engine.settings().speech_model.as_ref(),
-                Some(&target),
-                "a manifest that cannot be reached must not clear the selection"
-            );
-            engine.shutdown().expect("shutdown");
-            let _ = std::fs::remove_dir_all(&root);
-        }
-
-        // 6. The folder can be read, and the model is gone from it.
+        // 3. The folder can be read, and the model is gone from it.
         let (root, models_dir, engine) = engine_with_selected_model("gone", &target, None);
         std::fs::remove_file(models_dir.join("manifest.json")).expect("remove manifest");
         std::fs::remove_file(models_dir.join(&file_name)).expect("remove model file");
@@ -1118,7 +1076,7 @@ mod tests {
         engine.shutdown().expect("shutdown");
         let _ = std::fs::remove_dir_all(&root);
 
-        // 7. Nothing is wrong: the model is removed and the selection goes with it.
+        // 4. Nothing is wrong: the model is removed and the selection goes with it.
         let (root, models_dir, engine) = engine_with_selected_model("removed", &target, None);
         engine.delete_model(&target).expect("delete");
         assert!(

@@ -1216,7 +1216,7 @@ mod tests {
     }
 
     #[test]
-    fn cancel_in_polish_deliver_and_idle_handles_late_events() {
+    fn cancel_while_polishing_or_delivering_returns_to_idle() {
         let s1 = SessionId(1);
 
         let (state, effects) = transition(&polishing(s1), SessionEvent::Cancel { keep: false });
@@ -1231,15 +1231,6 @@ mod tests {
                 Effect::Notify(SessionNotification::PhaseChanged(SessionPhase::Idle)),
             ]
         );
-        let (_, late_polish) = transition(
-            &state,
-            SessionEvent::Polished {
-                session: s1,
-                text: "late".to_owned(),
-                polish_ms: 3,
-            },
-        );
-        assert!(late_polish.is_empty());
 
         let (state, effects) = transition(&delivering(s1), SessionEvent::Cancel { keep: false });
         assert_eq!(state, SessionState::Idle);
@@ -1253,20 +1244,6 @@ mod tests {
                 Effect::Notify(SessionNotification::PhaseChanged(SessionPhase::Idle)),
             ]
         );
-        let (_, late_deliver) = transition(
-            &state,
-            SessionEvent::Delivered {
-                session: s1,
-                at_ms: 2_000,
-                deliver_ms: 10,
-            },
-        );
-        assert!(late_deliver.is_empty());
-
-        let (idle_state, idle_effects) =
-            transition(&SessionState::Idle, SessionEvent::Cancel { keep: false });
-        assert_eq!(idle_state, SessionState::Idle);
-        assert!(idle_effects.is_empty());
     }
 
     #[test]

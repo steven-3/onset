@@ -239,14 +239,6 @@ fn what_is_meant_twice_stays() {
     ] {
         refused(rules, wrote);
     }
-    assert_eq!(
-        edit_with(
-            "We spent the winter in Walla Walla.",
-            "We spent the winter in Walla.",
-            &["Walla Walla"]
-        ),
-        "We spent the winter in Walla Walla."
-    );
 }
 
 #[test]

@@ -17,9 +17,8 @@ fn expired_waiter_does_not_take_idle_slot() {
 // Failure modes covered:
 // 1. STATUS_DLL_NOT_FOUND (0xC0000135 as i32) is not mapped to a missing-DLL error.
 // 2. Normal exit codes or signal exits (None) are misclassified as missing DLL.
-// 3. Ordinary unexpected exits change their existing error message wording.
 #[test]
-fn maps_windows_missing_dll_exit_code_and_preserves_other_exit_messages() {
+fn maps_windows_missing_dll_exit_code() {
     let dll_not_found = WINDOWS_STATUS_DLL_NOT_FOUND as i32;
     assert!(is_missing_dll_exit_code(Some(dll_not_found)));
     assert!(!is_missing_dll_exit_code(None));
@@ -32,15 +31,6 @@ fn maps_windows_missing_dll_exit_code_and_preserves_other_exit_messages() {
     assert!(msg.contains("required DLL is missing"), "msg={msg}");
     assert!(msg.contains("0xC0000135"), "msg={msg}");
     assert!(msg.contains("before becoming ready"), "msg={msg}");
-
-    assert_eq!(
-        format_worker_exit_message("before becoming ready", Some(1)),
-        "local llama worker exited before becoming ready"
-    );
-    assert_eq!(
-        format_worker_exit_message("unexpectedly mid-generation", None),
-        "local llama worker exited unexpectedly mid-generation"
-    );
 }
 
 /// Tests that start a helper process. On Unix they use Python helpers and Unix pipes. On

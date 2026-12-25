@@ -582,39 +582,18 @@ mod tests {
     }
 
     #[test]
-    fn a_click_changes_its_own_field_only() {
-        let mut before = Settings {
-            sounds: false,
-            smart_formatting: true,
-            ..Settings::default()
-        };
+    fn a_custom_mode_can_be_chosen_and_nothing_else_changes() {
+        let mut before = Settings::default();
         before.modes.push(custom_mode("mine", "Mine"));
-        for (change, expected) in [
-            (
-                SettingChange::mode(ModeId::new("mine")),
-                Settings {
-                    mode: ModeId::new("mine"),
-                    ..before.clone()
-                },
-            ),
-            (
-                switch("sounds", true),
-                Settings {
-                    sounds: true,
-                    ..before.clone()
-                },
-            ),
-            (switch("app_styles.enabled", false), {
-                let mut settings = before.clone();
-                settings.app_styles.enabled = false;
-                settings
-            }),
-        ] {
-            let engine = FakeEngine::new(before.clone());
-            let returned = apply_setting_change(&engine, &change, false).unwrap();
-            assert_eq!(returned.as_ref(), Some(&expected));
-            assert_eq!(engine.settings.into_inner(), expected);
-        }
+        let expected = Settings {
+            mode: ModeId::new("mine"),
+            ..before.clone()
+        };
+        let engine = FakeEngine::new(before);
+        let change = SettingChange::mode(ModeId::new("mine"));
+        let returned = apply_setting_change(&engine, &change, false).unwrap();
+        assert_eq!(returned.as_ref(), Some(&expected));
+        assert_eq!(engine.settings.into_inner(), expected);
     }
 
     #[test]

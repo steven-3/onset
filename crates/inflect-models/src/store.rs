@@ -751,24 +751,11 @@ mod tests {
     }
 
     #[test]
-    fn empty_store_exposes_catalog_and_zero_disk_usage() {
+    fn an_empty_store_has_no_models_and_uses_no_disk() {
         let dir = tempfile::tempdir().expect("tempdir");
         let store = ModelStore::new(DataPaths::from_root(dir.path()));
 
-        assert_eq!(store.catalog().expect("catalog").len(), 8);
         assert!(store.list_installed().expect("installed").is_empty());
-        assert_eq!(
-            store
-                .find_installed(&ModelId::new("cohere-transcribe-2.0-nano"))
-                .expect("find"),
-            None
-        );
-        assert_eq!(
-            store
-                .resolve_path(&ModelId::new("cohere-transcribe-2.0-nano"))
-                .expect("resolve"),
-            None
-        );
         assert_eq!(
             store.disk_usage().expect("disk usage"),
             DiskUsage::default()

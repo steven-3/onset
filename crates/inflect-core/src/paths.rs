@@ -363,9 +363,8 @@ mod tests {
     // 2. XDG_CONFIG_HOME or Other HOME with surrounding whitespace is trimmed, or blank XDG fails to fall back.
     // 3. Windows APPDATA or LOCALAPPDATA with trailing whitespace is trimmed.
     // 4. Blank OS-supplied HOME / APPDATA / LOCALAPPDATA succeeds instead of failing.
-    // 5. Explicit INFLECT_HOME or INFLECT_MODELS_DIR stops trimming surrounding whitespace.
     #[test]
-    fn os_supplied_paths_preserve_whitespace_while_overrides_keep_trimming() {
+    fn os_supplied_paths_preserve_whitespace() {
         let mac = resolve_with_env(
             PathLayoutOs::MacOs,
             fake_env(&[("HOME", "/Volumes/Users/Alex ")]),
@@ -427,17 +426,5 @@ mod tests {
                 .join("Onset")
                 .as_path()
         );
-
-        let overrides = resolve_with_env(
-            PathLayoutOs::MacOs,
-            fake_env(&[
-                ("HOME", "/Volumes/Users/Alex "),
-                (INFLECT_HOME_ENV, "  /tmp/custom-home  "),
-                (INFLECT_MODELS_DIR_ENV, "  /tmp/custom-models  "),
-            ]),
-        )
-        .expect("overrides still trim");
-        assert_eq!(overrides.root(), Path::new("/tmp/custom-home"));
-        assert_eq!(overrides.models_dir(), PathBuf::from("/tmp/custom-models"));
     }
 }

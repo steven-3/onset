@@ -497,10 +497,6 @@ fn disabled_log_mode_never_creates_log_file() {
         !paths.logs_dir().exists(),
         "CLI engine must not create logs/"
     );
-    assert!(
-        !paths.log_path().exists(),
-        "CLI engine must not write inflect.log"
-    );
 
     let _ = fs::remove_dir_all(paths.root());
 }

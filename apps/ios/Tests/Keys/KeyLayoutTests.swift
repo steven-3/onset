@@ -155,12 +155,13 @@ import Testing
                     let height = keys.keys.map(\.touchArea.maxY).max()!
                     let area = keys.keys.reduce(0) { $0 + $1.touchArea.width * $1.touchArea.height }
                     #expect(abs(area - width * (height - keys.top)) < 1, "\(layer) at \(width)")
+                    var wrong = 0
                     for y in stride(from: keys.top + 0.5, to: height, by: 7) {
                         for x in stride(from: 0.5, to: width, by: 9) {
-                            let hits = keys.keys.count { $0.touchArea.contains(CGPoint(x: x, y: y)) }
-                            #expect(hits == 1)
+                            if keys.keys.count(where: { $0.touchArea.contains(CGPoint(x: x, y: y)) }) != 1 { wrong += 1 }
                         }
                     }
+                    #expect(wrong == 0, "\(layer) at \(width), globe \(globe)")
                     #expect(keys.keys.allSatisfy { $0.touchArea.contains($0.frame) })
                 }
             }
