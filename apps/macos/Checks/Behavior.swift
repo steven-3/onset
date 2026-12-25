@@ -673,6 +673,63 @@ struct Behavior {
         print("PASS pointer release during growth, popup size and first press with popup open or closed")
     }
 
+    /// The bar around the notch: beside it while nobody speaks, below it for words and messages.
+    private static func checkNotch() async throws {
+        let notch = CGSize(width: 220, height: 38)
+        let hold = PillState.listening(.hold, "Clean")
+        func face(_ state: PillState, _ words: String = "", after: PillView.Face? = nil) -> PillView.Face {
+            PillView.Face(state: state, words: words, notch: notch, previous: after)
+        }
+        let quiet = face(hold), words = face(hold, sentence)
+        precondition(quiet.width == 336 && quiet.height == 38 && words.width == 336 && words.height == 94)
+        precondition(words.visibleLines.count == 2 && words.visibleLines.allSatisfy { PillView.measure($0, PillView.wordsFont) <= 298 })
+        precondition(face(hold, "Could").height == 72 && face(hold, "Could", after: words).height == 94, "a correction closed a line")
+        precondition(face(hold, "Could", after: face(.error("No"))).height == 72)
+        for state in [PillState.inserted(.app("Notes")), .noModel, .permission(.microphone), .notPasted(.deliveryFailed),
+                      .notPasted(.secureField, blockedBy: "1Password"), .hint("Right Command", "Clean"),
+                      .error("Microphone disconnected. Choose another input in Settings.")] {
+            let shown = face(state)
+            let bar = CGRect(x: 0, y: 0, width: shown.width, height: shown.height)
+            let controls = shown.controls(in: bar)
+            let room = (controls.first?.frame.minX ?? bar.maxX) - 19
+            precondition((1...2).contains(shown.message.count) && shown.message.allSatisfy { PillView.measure($0) <= room })
+            precondition(shown.width <= 544 && controls.allSatisfy { bar.contains($0.frame) && $0.frame.maxY <= bar.maxY - 38 })
+        }
+
+        ScreenLayout.pretendNotch = notch
+        defer { ScreenLayout.pretendNotch = nil }
+        let engine = MockEngineClient()
+        let pill = RecordingPill(engine: engine, chooseModel: {})
+        engine.observer = { pill.receive($0) }
+        try engine.beginDictation(.hold)
+        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView is PillView }), let screen = window.screen,
+              let view = window.contentView as? PillView else { throw EngineFailure(message: "Missing bar") }
+        let top = CGRect(x: screen.frame.midX - 176, y: screen.frame.maxY - 94, width: 352, height: 94)
+        precondition(window.frame == top && window.level > .statusBar && !window.hasShadow && !window.canBecomeKey,
+                     "the bar is not around the notch: \(window.frame), level \(window.level.rawValue)")
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            precondition(view.displayed.width == 220 && view.displayed.height == 38, "the bar did not come out of the notch")
+        }
+        pill.receive(.partialText(sentence))
+        try await Task.sleep(for: .milliseconds(240))
+        precondition(window.frame == top && view.displayed.height == 94 && view.displayed.width == 336)
+        // An open popup takes the room below the notch: the bar goes beside it and comes back.
+        let menu = ScreenLayout(screen).usable.insetBy(dx: 430, dy: 0)
+        pill.menuFrame = menu
+        precondition(view.notch == nil && !window.frame.intersects(menu) && window.hasShadow && window.level == .floating)
+        pill.menuFrame = nil
+        precondition(window.frame == top && view.accessibilityValue() as? String == sentence)
+        try press("Stop")
+        precondition(engine.status == .transcribing, "Stop did nothing while the shortcut was held")
+        try await Task.sleep(for: .milliseconds(900))
+        precondition(pill.state == .inserted(.app("Notes")) && window.frame == top)
+        pill.receive(.error("Microphone disconnected. Choose another input in Settings."))
+        try press("Dismiss")
+        try await Task.sleep(for: .milliseconds(200))
+        precondition(!window.isVisible)
+        print("PASS the bar around the notch: size, words, messages, Stop, popup and closing")
+    }
+
     /// The bar tells what was learned after the confirmation, and never in the place of a dictation.
     private static func checkLearned() async throws {
         let engine = MockEngineClient()
@@ -1664,6 +1721,13 @@ struct Behavior {
             try await Task.sleep(for: .seconds(5))
             return
         }
+        if CommandLine.arguments.contains("--bar") {
+            checkTranscript()
+            try await checkBarChanges()
+            try await checkNotch()
+            try await checkLearned()
+            return
+        }
         try await checkScrollBars()
         if CommandLine.arguments.contains("--scroll-bars") { return }
         try checkRecordingSounds()
@@ -1687,6 +1751,7 @@ struct Behavior {
         try await checkMenuRows(store)
         try checkModeBar()
         try await checkBarChanges()
+        try await checkNotch()
         try await checkLearned()
         let pill = RecordingPill(engine: engine, chooseModel: {})
         let receive = engine.observer

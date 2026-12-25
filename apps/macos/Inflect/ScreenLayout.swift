@@ -9,7 +9,21 @@ struct ScreenLayout {
         self.notch = notch
     }
 
+    #if BEHAVIOR
+    /// Lets the checks see the bar around a notch on a Mac without one.
+    static var pretendNotch: CGSize?
+    #endif
+
     init(_ screen: NSScreen) {
+        #if BEHAVIOR
+        if let size = Self.pretendNotch {
+            let bottom = screen.frame.maxY - size.height
+            notch = CGRect(x: screen.frame.midX - size.width / 2, y: bottom, width: size.width, height: size.height)
+            usable = CGRect(x: screen.frame.minX, y: screen.visibleFrame.minY, width: screen.frame.width,
+                            height: min(screen.visibleFrame.maxY, bottom) - screen.visibleFrame.minY)
+            return
+        }
+        #endif
         var area = screen.visibleFrame
         let top = screen.safeAreaInsets.top
         if top > 0, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
@@ -32,6 +46,25 @@ struct ScreenLayout {
                        max(item.midX - usable.minX, usable.maxX - item.midX) - LayoutSize.popover / 2)
         let reserve = side < StripLayout.compact.width + 2 * Space.menu ? LayoutSize.strip.height + 2 * Space.small : 0
         return CGRect(x: item.minX, y: min(item.minY, usable.maxY - reserve), width: item.width, height: 1)
+    }
+
+    /// The notch the bar wraps around. None while an open popup needs the room below it.
+    func hold(avoiding menu: CGRect?) -> CGSize? {
+        guard let notch else { return nil }
+        if let menu, menu.intersects(around(notch, width: LayoutSize.strip.width)) { return nil }
+        return notch.size
+    }
+
+    /// Where the panel of the bar goes: around the notch, or below the menu bar.
+    func barFrame(avoiding menu: CGRect?, width: CGFloat = 0) -> CGRect {
+        guard let notch, let size = hold(avoiding: menu) else { return recordingFrame(avoiding: menu) }
+        return around(notch, width: max(width, NotchLayout.width(size)))
+    }
+
+    private func around(_ notch: CGRect, width: CGFloat) -> CGRect {
+        let whole = width + 2 * NotchLayout.flare
+        let height = notch.height + NotchLayout.drop(2)
+        return CGRect(x: round(notch.midX - whole / 2), y: notch.maxY - height, width: whole, height: height)
     }
 
     func recordingFrame(avoiding menu: CGRect?) -> CGRect {

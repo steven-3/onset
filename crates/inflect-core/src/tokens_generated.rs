@@ -45,6 +45,7 @@ pub mod colors {
     pub const BAR_CONTROL_HOVER: ColorPair = ColorPair::new(0x43464D, 0x43464D);
     pub const BAR_RECORDING: ColorPair = ColorPair::new(0xFF5A52, 0xFF5A52);
     pub const BAR_SUCCESS: ColorPair = ColorPair::new(0x6CC892, 0x6CC892);
+    pub const BAR_NOTCH: ColorPair = ColorPair::new(0x000000, 0x000000);
     pub const BAR_SHADOW: ColorPair = ColorPair::new(0x000000, 0x000000);
     pub const BAR_WARNING: ColorPair = ColorPair::new(0xF0B95A, 0xF0B95A);
     pub const CLOSE: ColorPair = ColorPair::new(0xFF5F57, 0xFF5F57);
@@ -168,6 +169,18 @@ pub mod bar {
     pub const DOT: f32 = 8.0;
     pub const SYMBOL: f32 = 16.0;
     pub const SYMBOL_STROKE: f32 = 1.75;
+    pub const NOTCH_EAR: f32 = 58.0;
+    pub const NOTCH_FLARE: f32 = 8.0;
+    pub const NOTCH_RADIUS: f32 = 12.0;
+    pub const NOTCH_RADIUS_OPEN: f32 = 22.0;
+    pub const NOTCH_INSET: f32 = 19.0;
+    pub const NOTCH_LINE: f32 = 34.0;
+    pub const NOTCH_LINES: f32 = 56.0;
+    pub const NOTCH_BUTTON: f32 = 26.0;
+    pub const NOTCH_STOP: f32 = 22.0;
+    pub const NOTCH_STOP_GLYPH: f32 = 8.0;
+    pub const NOTCH_WAVE: f32 = 20.0;
+    pub const NOTCH_WIDE: f32 = 420.0;
     pub const SHADOW_DROP: f32 = 6.0;
     pub const SHADOW_BLUR: f32 = 18.0;
     pub const SHADOW_ALPHA: f32 = 0.32;

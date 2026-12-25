@@ -20,6 +20,14 @@ struct BarPicture: NSViewRepresentable {
     }
     init(frame: PillView.Frame) { self.frame = frame }
 
+    /// The same moment around a notch.
+    func around(_ notch: CGSize) -> BarPicture {
+        guard let face = frame.layers.last?.face else { return self }
+        var picture = BarPicture(frame: .settled(.init(state: face.state, words: face.words, notch: notch)))
+        picture.levels = levels
+        return picture
+    }
+
     func makeNSView(context: Context) -> PillView {
         PillView(frame.layers.last?.face.state ?? .noModel, levels: levels, initial: frame)
     }
@@ -45,7 +53,11 @@ private struct ScreenTop: View {
             Onset.canvas.padding(.top, notch.height)
             Color.black.frame(width: notch.width, height: notch.height)
                 .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: Radius.card, bottomTrailingRadius: Radius.card))
-            bar.floating.offset(x: place.midX - screen.usable.midX, y: notch.maxY - place.maxY)
+            if bar.frame.layers.last?.face.notch != nil {
+                bar.fixedSize()
+            } else {
+                bar.floating.offset(x: place.midX - screen.usable.midX, y: notch.maxY - place.maxY)
+            }
         }.frame(width: 624, height: 136)
     }
 }
@@ -87,7 +99,7 @@ extension SnapshotRenderer {
                 ForEach(states.indices, id: \.self) { index in
                     HStack(spacing: 0) {
                         Text(states[index].0).frame(width: 128)
-                        ScreenTop(bar: states[index].1)
+                        ScreenTop(bar: states[index].1.around(book.notch!.size))
                         ScreenTop(bar: states[index].1, screen: display).environment(\.colorScheme, .dark)
                     }
                 }
@@ -121,6 +133,23 @@ extension SnapshotRenderer {
                                    ("settling-words", full, .settled(.init(state: .working(CoreCopy.statusRewriting), words: sentence))),
                                    ("settling", listen, working), ("done", working, done), ("learned", .opening(learned), .settled(learned)), ("closing", done, done.closed())] {
             try write(to: directory, name: "motion-" + name, size: CGSize(width: 720, height: 816), scheme: .light) {
+                VStack(spacing: 0) {
+                    ForEach([0, 30, 60, 100, 145, 190], id: \.self) { ms in
+                        HStack(spacing: 0) {
+                            Text("\(ms) ms").monospacedDigit().frame(width: 96)
+                            ScreenTop(bar: .init(frame: start.toward(end, fraction: CGFloat(ms) / (1000 * PillView.morph))))
+                        }
+                    }
+                }.font(Type.label).foregroundStyle(Onset.text).background(Onset.canvas)
+            }
+        }
+        func around(_ state: PillState, _ words: String = "") -> PillView.Face { .init(state: state, words: words, notch: book.notch!.size) }
+        for (name, start, end) in [("opening", Frame.opening(around(listening)), Frame.settled(around(listening))),
+                                   ("words", .settled(around(listening)), .settled(around(listening, "Could you send"))),
+                                   ("fill", .settled(around(listening, "Could you send")), .settled(around(listening, sentence))),
+                                   ("done", .settled(around(.working(CoreCopy.statusRewriting), sentence)), .settled(around(.inserted(.app("Notes"))))),
+                                   ("closing", .settled(around(.inserted(.app("Notes")))), Frame.settled(around(.inserted(.app("Notes")))).closed())] {
+            try write(to: directory, name: "motion-notch-" + name, size: CGSize(width: 720, height: 816), scheme: .light) {
                 VStack(spacing: 0) {
                     ForEach([0, 30, 60, 100, 145, 190], id: \.self) { ms in
                         HStack(spacing: 0) {

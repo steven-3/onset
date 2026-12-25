@@ -10,7 +10,7 @@ final class FloatingPanel: NSPanel {
             // A popup can open or close between takes. Pay for the resize now,
             // while the panel is hidden, before the next shortcut.
             if !isVisible, let display = Self.focusedScreen() {
-                setContentSize(ScreenLayout(display).recordingFrame(avoiding: menuFrame).size)
+                setContentSize(ScreenLayout(display).barFrame(avoiding: menuFrame).size)
             }
         }
     }
@@ -27,9 +27,11 @@ final class FloatingPanel: NSPanel {
         animationBehavior = .none
     }
 
-    func show(_ view: NSView, size: NSSize) {
-        let display = isVisible ? screen : Self.focusedScreen()
-        guard let display else { return }
+    /// The screen it is on, or the one it would open on.
+    func currentScreen() -> NSScreen? { isVisible ? screen : Self.focusedScreen() }
+
+    func show(_ view: NSView, size: NSSize, on chosen: NSScreen? = nil) {
+        guard let display = chosen ?? currentScreen() else { return }
         let frame = display.visibleFrame
         // The resident recording bar is already attached and drawn before the first shortcut.
         if contentView !== view {
@@ -38,8 +40,11 @@ final class FloatingPanel: NSPanel {
             contentView = view
         }
         let target: CGRect
-        if view is PillView {
-            target = ScreenLayout(display).recordingFrame(avoiding: menuFrame)
+        if let bar = view as? PillView {
+            target = ScreenLayout(display).barFrame(avoiding: menuFrame, width: bar.notch == nil ? 0 : size.width - 2 * NotchLayout.flare)
+            // Around the notch it is a part of the edge of the screen: over the menu bar, without a shadow.
+            level = bar.notch == nil ? .floating : NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+            hasShadow = bar.notch == nil
         } else {
             target = NSRect(x: round(frame.midX - size.width / 2), y: frame.minY + Space.large,
                             width: size.width, height: size.height)

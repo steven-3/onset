@@ -52,6 +52,7 @@ nonisolated enum Tokens {
         static let barControlHover = ColorPair(light: 0x43464D, dark: 0x43464D)
         static let barRecording = ColorPair(light: 0xFF5A52, dark: 0xFF5A52)
         static let barSuccess = ColorPair(light: 0x6CC892, dark: 0x6CC892)
+        static let barNotch = ColorPair(light: 0x000000, dark: 0x000000)
         static let barShadow = ColorPair(light: 0x000000, dark: 0x000000)
         static let barWarning = ColorPair(light: 0xF0B95A, dark: 0xF0B95A)
         static let key = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.95, darkAlpha: 0.164)

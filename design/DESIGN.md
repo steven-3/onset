@@ -82,7 +82,17 @@ A dark capsule, 48 high, the same in light and dark, wherever it shows.
 - **Not pasted (Mac):** a lock for a field that must stay private, a tray otherwise, one line that says why and where the words are ("1Password is blocking typing. Your words are in History."), and Copy as the button. It stays for 8 s, and "Copied to clipboard" takes its place after a click.
 - **Hands-free:** Cancel at the left end and Stop at the right end, round and 32 wide. Stop is the white one. On the Mac the five bars stand between them. While the shortcut is held, Cancel shows when the pointer comes to the right end.
 - **Live words (Mac):** the badge grows into a bar as the first words come, and its five bars glide to the right end. The words are 14/20 regular. One line in a bar of 352, then up to two lines in one of 544, 64 high. When the microphone closes the words turn `bar_muted` and the bars lie still.
-- On Mac it hangs 8 below the menu bar, under the notch when there is one.
+- On a Mac without a notch it hangs 8 below the menu bar.
+
+### Around the notch (Mac)
+
+On a screen with a notch the bar is the notch, made wider and longer. It is `bar_notch`, as black as the notch, with no edge and no shadow, and round where it meets the edge of the screen. It covers 58 of the menu bar on each side while it shows.
+
+- **Listening:** the five bars at the left of the notch, up to 20 high, and Stop at the right, 22 wide, held or hands-free. Escape cancels, so there is no Cancel.
+- **Words:** it opens downward and gets no wider: 34 for one line, 56 for two. The newest two lines stay. When the microphone closes the words turn `bar_muted`, the bars lie still and Stop goes.
+- **Messages:** the symbol at the left of the notch, the words below it on one line or two, with the button beside them. Only a message that does not fit makes it wider.
+- **Coming and going:** it grows out of the notch and goes back into it. The black stays, what stands on it fades.
+- While the menu bar popover is open where it would be, it is the capsule beside the popover instead.
 
 ## Motion
 

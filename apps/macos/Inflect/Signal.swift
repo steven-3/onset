@@ -26,8 +26,9 @@ struct Waveform {
     }
 
     /// `at` is the middle of the left end. At `voice` 0 every bar is as short as in silence.
-    static func draw(_ levels: [Float], count: Int, voice: CGFloat, at start: CGPoint, color: NSColor, in context: CGContext) {
-        let (least, most) = (DesignTokens.Bar.waveformMin, DesignTokens.Bar.waveformMax)
+    static func draw(_ levels: [Float], count: Int, voice: CGFloat, at start: CGPoint, color: NSColor,
+                     most: CGFloat = DesignTokens.Bar.waveformMax, in context: CGContext) {
+        let least = DesignTokens.Bar.waveformMin
         let stroke = DesignTokens.Bar.waveformStrokeMac
         let newest = Array(levels.suffix(count))
         let path = CGMutablePath()
