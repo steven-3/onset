@@ -136,8 +136,7 @@ def main():
     starter = os.getppid()
     kind = lane(kind, args)
     _held = take_slot(kind, starter)
-    # Cargo's incremental files are several GB per worktree, too much for a nearly full disk.
-    env = os.environ | {"HEAVY_HELD": kind} | ({"CARGO_INCREMENTAL": "0"} if disk_gb() < 12 else {})
+    env = os.environ | {"HEAVY_HELD": kind}
     # Cargo starts one compiler per core, and with two builds at once that is twice what there is.
     env.setdefault("CARGO_BUILD_JOBS", str(max(2, os.cpu_count() // SLOTS["build"])))
     child = subprocess.Popen(["nice", "-n", "19" if kind == "bench" else "10", *args], start_new_session=True, env=env)
