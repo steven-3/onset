@@ -21,6 +21,7 @@ Model inference runs outside the app. Two helper processes, `inflect-stt-worker`
 | `crates/inflect-engine` | Orchestrator that runs reducer effects, wires adapters, and persists settings, history, and vocabulary | `inflect-core` and all six adapters |
 | `crates/inflect-ffi` | UniFFI `staticlib` and `cdylib` bindings for Swift and Kotlin shells | `inflect-core`, `inflect-engine`, `inflect-update`, `uniffi` |
 | `crates/inflect-mobile` | UniFFI `staticlib` for the iPhone app and its keyboard: text rules, modes, setting labels and shared words. No engine, file, thread or socket | `inflect-core`, `inflect-text`, `uniffi` |
+| `crates/inflect-bindgen` | The program that writes the Swift bindings of the two libraries above. Apart from them, so an engine change does not compile the engine again to run it | `uniffi` |
 | `crates/inflect-cli` | Headless `inflect` binary for transcription, model commands, and end-to-end benchmarks | `inflect-core`, `inflect-engine`, `clap` |
 
 ## Dependency rule
