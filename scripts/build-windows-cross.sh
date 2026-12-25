@@ -21,6 +21,10 @@ cd "$repo_root"
 gnu="x86_64-pc-windows-gnu"
 target_dir="${CARGO_TARGET_DIR:-$repo_root/target}"
 release_dir="$target_dir/$gnu/release"
+# The speech helper needs a linker flag that the rewrite helper cannot have. In one folder, cargo
+# would build the crates they share again for each of them, on every run.
+stt_target_dir="$target_dir/windows-cross-stt"
+stt_release_dir="$stt_target_dir/$gnu/release"
 bundle_dir="$target_dir/windows-cross/Onset"
 
 require_tool() {
@@ -77,7 +81,7 @@ cmake_cache_matches() {
 # without these flags would silently keep plain SSE2 or unprefixed ggml*.a archives. Clear only
 # build directories whose cache disagrees with our settings so repeat runs stay incremental.
 clear_mismatched_cmake_builds() {
-    local crate_prefix="$1"
+    local crate_prefix="$1" release_dir="$2"
     local dir cache
     shopt -s nullglob
     for dir in "$release_dir/build/${crate_prefix}"-*; do
@@ -94,7 +98,7 @@ clear_mismatched_cmake_builds() {
 }
 
 verify_cmake_caches() {
-    local crate_prefix="$1"
+    local crate_prefix="$1" release_dir="$2"
     local found=0
     local dir cache
     shopt -s nullglob
@@ -115,8 +119,8 @@ verify_cmake_caches() {
     fi
 }
 
-clear_mismatched_cmake_builds "transcribe-cpp-sys"
-clear_mismatched_cmake_builds "llama-cpp-sys-2"
+clear_mismatched_cmake_builds "transcribe-cpp-sys" "$stt_release_dir"
+clear_mismatched_cmake_builds "llama-cpp-sys-2" "$release_dir"
 
 # Clear RUSTFLAGS / CARGO_ENCODED_RUSTFLAGS so host-side flags cannot override target settings.
 echo "==> Building Onset.exe for $gnu (release)"
@@ -137,7 +141,8 @@ env -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS \
 echo "==> Building inflect-stt-worker.exe for $gnu (release, CPU AVX2+FMA+F16C)"
 env -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS \
     CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="$hide_paths_rust -l static:-bundle=stdc++" \
-    cargo build --release --target "$gnu" -p inflect-stt --features native --bin inflect-stt-worker
+    cargo build --release --target "$gnu" --target-dir "$stt_target_dir" \
+    -p inflect-stt --features native --bin inflect-stt-worker
 
 # llama-cpp-sys-2 only emits advapi32 on MSVC, even though ggml-cpu calls RegOpenKeyExA/
 # RegQueryValueExA/RegCloseKey on all Windows targets.
@@ -147,8 +152,8 @@ env -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS \
     -p inflect-llm --features local-llama-worker --bin inflect-llm-worker -- \
     -C link-arg=-ladvapi32
 
-verify_cmake_caches "transcribe-cpp-sys"
-verify_cmake_caches "llama-cpp-sys-2"
+verify_cmake_caches "transcribe-cpp-sys" "$stt_release_dir"
+verify_cmake_caches "llama-cpp-sys-2" "$release_dir"
 
 echo "==> Staging Windows bundle into $bundle_dir"
 rm -rf "$bundle_dir"
@@ -157,7 +162,7 @@ mkdir -p "$bundle_dir"
 binaries=(
     "$release_dir/Onset.exe"
     "$release_dir/inflect.exe"
-    "$release_dir/inflect-stt-worker.exe"
+    "$stt_release_dir/inflect-stt-worker.exe"
     "$release_dir/inflect-llm-worker.exe"
     "$release_dir/examples/hotkey-watch.exe"
     "$release_dir/examples/paste-check.exe"
