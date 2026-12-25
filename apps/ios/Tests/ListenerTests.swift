@@ -379,6 +379,23 @@ struct ListenerTests {
         await until("at once") { world.glance.stages.last == .finishing }
     }
 
+    /// A background recording that loses its Live Activity is ended by iOS.
+    @Test func aDictationThatBeginsAsTheLastOneLeavesStaysOnTheIsland() async {
+        let feed = GlanceFeed(world.glance)
+        try? feed.begin(Glance(stage: .listening, since: .now))
+        // iOS is busy with the last update, so taking it away has to wait.
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        world.glance.whileUpdating = { for await _ in gate {} }
+        feed.update(Glance(stage: .copied, since: .now))
+        let end = feed.end(after: .zero)
+        await until("the last one is over") { !feed.isShowing }
+        try? feed.begin(Glance(stage: .starting, since: .now))
+        open.finish()
+        await end.value
+        await until("the Island shows the new one") { world.glance.stages.last == .starting }
+        #expect(world.glance.isShowing)
+    }
+
     @Test func aLongTextShowsItsEndAndStartsAtAWord() {
         let words = (0..<200).map { "word\($0)" }
         let text = words.joined(separator: " ")

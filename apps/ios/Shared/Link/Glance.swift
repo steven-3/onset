@@ -69,7 +69,8 @@ final class GlanceFeed {
     var isShowing: Bool { shown != nil }
 
     func begin(_ glance: Glance) throws {
-        if shown != nil, display.isShowing {
+        // Also the last one's when it is over but not taken away yet.
+        if display.isShowing {
             enqueue { [display] in await display.update(glance, announces: false) }
         } else {
             try display.show(glance)
@@ -95,7 +96,10 @@ final class GlanceFeed {
             try? await Task.sleep(for: time)
             guard let last, shown == last else { return }
             shown = nil
-            enqueue { [display] in await display.remove() }
+            enqueue { [self] in
+                // A new dictation took it over in the meantime.
+                if shown == nil { await display.remove() }
+            }
             await queue?.value
         }
     }
