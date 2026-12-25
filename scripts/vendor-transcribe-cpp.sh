@@ -17,7 +17,9 @@ curl -fsSL "https://static.crates.io/crates/transcribe-cpp-sys/transcribe-cpp-sy
 new="$work/transcribe-cpp-sys-$version"
 
 # What cargo adds to a package, and the graphics and accelerator code no build of Onset turns on.
-rm -f "$new"/.cargo* "$new/Cargo.lock" "$new/Cargo.toml.orig" "$new/CMakePresets.json"
+# CMakePresets.json stays: the build script watches it, and cargo builds the library again each time
+# when a watched file is missing.
+rm -f "$new"/.cargo* "$new/Cargo.lock" "$new/Cargo.toml.orig"
 for backend in cann et hexagon musa opencl openvino rpc sycl virtgpu webgpu zdnn zendnn; do
     rm -rf "$new/ggml/src/ggml-$backend"
 done
