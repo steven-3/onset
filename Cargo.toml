@@ -54,3 +54,8 @@ strip = "symbols"
 # Looking for a voice in minutes of sound takes a debug build too long for the tests.
 [profile.dev.package.inflect-core]
 opt-level = 2
+
+# The text rules are most of the processor time of the whole test suite. Without this, tests with a
+# deadline miss it on a busy machine.
+[profile.dev.package.inflect-text]
+opt-level = 2
