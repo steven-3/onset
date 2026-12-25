@@ -16,6 +16,8 @@ let package = Package(
                 .defaultIsolation(MainActor.self),
                 .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
                 .enableUpcomingFeature("InferIsolatedConformances"),
+                // The typing tests play thousands of taps and swipes. Without this they take minutes.
+                .unsafeFlags(["-O"], .when(configuration: .debug)),
             ]
         ),
         .testTarget(name: "OnsetTests", dependencies: ["Onset"], path: "Tests",
