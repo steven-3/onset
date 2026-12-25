@@ -789,9 +789,12 @@ impl EngineActor {
                 let _ = reply.send(self.secrets.get(&key_ref).map(|v| v.is_some()));
             }
             EngineMsg::CheckPermission { kind, reply } => {
-                let state = self.permissions.check(kind);
-                self.maybe_log_readiness_change();
-                let _ = reply.send(state);
+                let (states, _) = self.maybe_log_readiness_change();
+                let _ = reply.send(states.get(kind));
+            }
+            EngineMsg::Access { reply } => {
+                let (states, _) = self.maybe_log_readiness_change();
+                let _ = reply.send((states, self.status_given(|| states.microphone)));
             }
             EngineMsg::RequestPermission { kind, reply } => {
                 let res = self.permissions.request(kind);
@@ -1048,6 +1051,11 @@ impl EngineActor {
     }
 
     fn compute_status(&self) -> EngineStatus {
+        self.status_given(|| self.permissions.check(PermissionKind::Microphone))
+    }
+
+    /// The status, asking `microphone` for that permission only when the answer matters.
+    fn status_given(&self, microphone: impl FnOnce() -> PermissionState) -> EngineStatus {
         match &self.session {
             SessionState::Recording { trigger, .. } => {
                 EngineStatus::Recording { trigger: *trigger }
@@ -1060,7 +1068,7 @@ impl EngineActor {
                     return EngineStatus::LoadingModel(loading.clone());
                 }
                 if self.audio_requires_mic_permission {
-                    let mic = self.permissions.check(PermissionKind::Microphone);
+                    let mic = microphone();
                     if mic == PermissionState::Denied {
                         return EngineStatus::NeedsPermission(PermissionKind::Microphone);
                     }
