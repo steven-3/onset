@@ -11,9 +11,6 @@ use inflect_platform::windows::front_app_logic::{build_app_context, command_exe_
 /// The style a rule chose, and the rule's id.
 type Chosen = Option<(Style, String)>;
 
-/// An exe path, its file description, its AppUserModelID, and the style expected.
-type AppCase<'a> = (&'a str, Option<&'a str>, Option<&'a str>, Chosen);
-
 fn style_for(
     exe_path: &str,
     description: Option<&str>,
