@@ -1,0 +1,19 @@
+[package]
+name = "inflect-bindgen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# Off by default, so a build of the whole workspace does not compile the generator.
+[features]
+cli = ["dep:uniffi", "uniffi/cli"]
+
+[[bin]]
+name = "uniffi-bindgen-swift"
+path = "src/main.rs"
+required-features = ["cli"]
+test = false
+
+[dependencies]
+uniffi = { workspace = true, optional = true }
