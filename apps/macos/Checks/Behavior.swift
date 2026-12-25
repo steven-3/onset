@@ -1664,6 +1664,7 @@ struct Behavior {
             try await Task.sleep(for: .seconds(5))
             return
         }
+        if CommandLine.arguments.contains("--access") { return try await AccessCheck.run() }
         try await checkScrollBars()
         if CommandLine.arguments.contains("--scroll-bars") { return }
         try checkRecordingSounds()

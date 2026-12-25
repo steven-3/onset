@@ -12,7 +12,8 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
     private let setup: Bool
     private var item: NSStatusItem?
     private var panels: Process?
-    private var writer: PipeWriter?
+    /// Not private, so that the check can answer in place of a window process.
+    var writer: PipeWriter?
     /// What arrived for the window process while it starts over.
     private var held: [PanelMessage]?
     private var windowOpen = false
@@ -28,6 +29,8 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
     private var armingInFlightCount = 0
     private var armingInFlight: Bool { armingInFlightCount > 0 }
     private var lastStatus: EngineStatus = .noModel
+    private lazy var access = AccessReader(read: { [engine] in try await engine.readAccess() },
+                                           done: { [weak self] in self?.received($1, number: $0) })
     private var hotkeyArmTask: Task<Void, Never>?
     private var wakeObservers: [NSObjectProtocol] = []
     private var lastArmState: HotkeyArmState?
@@ -89,12 +92,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         openOnLaunch()
         installWakeObservers()
         update(lastStatus)
-        Task { [weak self] in
-            guard let self else { return }
-            let latest = await self.engine.fetchStatus()
-            self.lastStatus = latest
-            self.update(latest)
-        }
+        access.refresh()
         listen()
         #if WALKTHROUGH
         if arguments.contains("--apply-update-once") {
@@ -148,7 +146,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
     }
 
     private var shouldArmHotkey: Bool {
-        !engine.isDemo && !paused && !shortcutSuspended && !installing && !arguments.contains("--verify-live")
+        !engine.isDemo && !paused && !shortcutSuspended && !installing && !quitting && !arguments.contains("--verify-live")
             && !isUpdateCheckInvocation
     }
 
@@ -317,6 +315,25 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         attemptArmHotkey()
     }
 
+    /// The window process shows this. The shortcut follows what this process knows now, not what
+    /// was so when the read began: it stays off while a sheet records one, on pause and on quit.
+    private func received(_ access: Access, number: Int) {
+        guard !quitting else { return }
+        lastStatus = access.status
+        update(access.status)
+        send(.event(.accessRead(number, access)))
+        guard access.hearsKeys, shouldArmHotkey, !hotkeyArmed, !armingInFlight else { return }
+        Task {
+            do { try await armHotkeyNow() }
+            catch {
+                var failed = access
+                failed.status = lastStatus
+                failed.problem = error.userMessage
+                send(.event(.accessRead(number, failed)))
+            }
+        }
+    }
+
     private func update(_ status: EngineStatus) {
         let label: String
         if case .inserted(let destination, let style) = pill.state {
@@ -337,6 +354,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         sounds.receive(event)
         switch event {
         case let .statusChanged(status):
+            access.statusChanged(status)
             lastStatus = status
             update(status)
         case let .downloadProgress(value):
@@ -451,7 +469,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func respond(to request: PanelRequest, writer: PipeWriter) {
+    func respond(to request: PanelRequest, writer: PipeWriter) {
         Task {
             do {
                 let response: Data
@@ -463,7 +481,12 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
                     windowOpen = open
                     return
                 case .session:
-                    response = try JSONEncoder().encode(PanelSession(paused: paused, progress: Array(progress.values)))
+                    response = try JSONEncoder().encode(PanelSession(
+                        paused: paused, progress: Array(progress.values), permissions: access.permissions,
+                        status: access.permissions == nil ? nil : lastStatus))
+                case .refreshAccess(let number):
+                    access.refresh(number)
+                    return
                 case .restarting:
                     // The answer is the last thing the old process reads.
                     response = try JSONEncoder().encode(true)

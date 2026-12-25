@@ -28,11 +28,12 @@ import ServiceManagement
     private(set) var catalog: [ModelSpec] = []
     private(set) var diskBytes: UInt64 = 0
     private(set) var microphones: [AudioDevice] = []
-    private var recordingShortcut = false
     @ObservationIgnored private var recorderWatch: [NSObjectProtocol] = []
     private(set) var status: EngineStatus
     private(set) var paused = false
     private(set) var permissions: [PermissionKind: PermissionState] = [:]
+    /// The number of the newest refresh. The answer to an older one comes too late to count.
+    @ObservationIgnored private var refresh = 0
     private(set) var progress: [ModelId: DownloadProgress] = [:]
     private(set) var lastEntry: HistoryEntry?
     let buildInfo: BuildInfo
@@ -53,17 +54,22 @@ import ServiceManagement
     @ObservationIgnored private var dismissal: Task<Void, Never>?
     @ObservationIgnored private var undoCorrection: (() -> Void)?
 
-    init(_ engine: any EngineClient, paused: Bool = false) {
-        self.paused = paused
+    /// With a `session` nothing here waits for macOS to tell a permission: the first frame shows what
+    /// the resident process knew, and the caller refreshes after it. Should it not know yet, no
+    /// warning shows until there is one.
+    init(_ engine: any EngineClient, session: PanelSession? = nil) {
+        paused = session?.paused ?? false
         self.engine = engine
         settings = engine.settings
-        status = engine.status
+        status = session.map { $0.status ?? .ready } ?? engine.status
+        permissions = session?.permissions ?? [:]
         buildInfo = engine.buildInfo
         updateState = engine.updateState
         languageModelOfferDismissed = usesOwnAccount && UserDefaults.standard.bool(forKey: Self.offerDismissedKey)
         engine.observer = { [weak self] event in self?.receive(event) }
-        refreshPermissions()
-        reload()
+        do { microphones = try engine.microphones } catch { self.error = error.userMessage }
+        if session == nil { refreshPermissions() }
+        load()
     }
 
     var activeModel: ModelSpec? { installed.first { $0.spec.id == settings.speechModel }?.spec }
@@ -122,18 +128,17 @@ import ServiceManagement
         if settings.paste.pasteAtCursor || permissions[.accessibility] == .granted { return [.microphone, .accessibility] }
         return [.microphone, .inputMonitoring]
     }
+    /// Asks macOS again and returns at once. What is shown stays until the answer comes.
     func refreshPermissions() {
-        if usesOwnAccount { settings.launchAtLogin = SMAppService.mainApp.status == .enabled }
-        for kind in PermissionKind.allCases { permissions[kind] = engine.check(kind) }
-        do {
-            microphones = try engine.microphones
-            if !engine.isDemo && !paused && !recordingShortcut && !CommandLine.arguments.contains("--verify-live") &&
-                (permissions[.accessibility] == .granted || permissions[.inputMonitoring] == .granted) {
-                try engine.setShortcutSuspended(false)
-            }
-            status = engine.status
-        } catch { self.error = error.userMessage }
+        refresh += 1
+        engine.refreshAccess(refresh)
+        guard usesOwnAccount else { return }
+        Task { [refresh] in
+            let opens = await Self.opensAtLogin()
+            if refresh == self.refresh { settings.launchAtLogin = opens }
+        }
     }
+    @concurrent private nonisolated static func opensAtLogin() async -> Bool { SMAppService.mainApp.status == .enabled }
     func permissionAction(_ kind: PermissionKind, includeName: Bool = false) -> String {
         if kind == .microphone && permissions[kind] != .denied { return "Allow microphone" }
         return includeName ? "Open \(kind.rawValue) in System Settings" : "Open System Settings"
@@ -168,7 +173,6 @@ import ServiceManagement
         suspendShortcut(value)
     }
     private func suspendShortcut(_ value: Bool) {
-        recordingShortcut = value
         if value {
             do { try engine.setShortcutSuspended(true) } catch { self.error = error.userMessage }
         } else {
@@ -179,6 +183,9 @@ import ServiceManagement
     func reload() {
         settings = engine.settings
         if usesOwnAccount { settings.launchAtLogin = SMAppService.mainApp.status == .enabled }
+        load()
+    }
+    private func load() {
         do {
             vocabulary = try engine.vocabulary
             try loadHistory()
@@ -283,6 +290,7 @@ import ServiceManagement
             if enabled { try service.register() } else { try await service.unregister() }
             if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
             update { $0.launchAtLogin = service.status == .enabled }
+            refreshPermissions()
         } catch { self.error = error.userMessage }
     }
     func togglePause() {
@@ -360,6 +368,12 @@ import ServiceManagement
                 level = 0
                 dismiss()
             }
+        case let .accessRead(number, access):
+            guard number == refresh else { return }
+            permissions = access.permissions
+            status = access.status
+            if let microphones = access.microphones { self.microphones = microphones }
+            if let problem = access.problem { error = problem }
         case let .audioLevel(sample):
             if case .recording = status { level = sample.rms }
         case .partialText: break

@@ -81,12 +81,18 @@ final class LiveEngineClient: EngineClient {
         try handle.shutdown()
     }
     var status: EngineStatus {
-        let status = EngineStatus(handle.status())
-        // Rust checks the microphone and speech model. The Mac also needs
-        // permission to listen for the shortcut and, optionally, paste.
-        guard status == .ready, check(.accessibility) != .granted else { return status }
-        if handle.settings().paste.pasteAtCursor { return .needsPermission(.accessibility) }
-        return check(.inputMonitoring) == .granted ? .ready : .needsPermission(.inputMonitoring)
+        Self.status(handle.status(), pasteAtCursor: handle.settings().paste.pasteAtCursor,
+                    accessibility: check(.accessibility) == .granted, inputMonitoring: check(.inputMonitoring) == .granted)
+    }
+    /// Rust checks the microphone and speech model. The Mac also needs
+    /// permission to listen for the shortcut and, optionally, paste.
+    private static func status(_ record: FfiEngineStatus, pasteAtCursor: @autoclosure () -> Bool,
+                               accessibility: @autoclosure () -> Bool,
+                               inputMonitoring: @autoclosure () -> Bool) -> EngineStatus {
+        let status = EngineStatus(record)
+        guard status == .ready, !accessibility() else { return status }
+        if pasteAtCursor() { return .needsPermission(.accessibility) }
+        return inputMonitoring() ? .ready : .needsPermission(.inputMonitoring)
     }
     var settings: Settings { Settings(handle.settings()) }
     func updateSettings(_ settings: Settings) throws {
@@ -207,13 +213,23 @@ final class LiveEngineClient: EngineClient {
     func ensureHotkeyActive() async throws { try await run { try $0.ensureHotkeyActive() } }
     func appInFront(_ bundleId: String?, name: String) { handle.appInFront(bundleId: bundleId, name: name) }
     func fetchStatus() async -> EngineStatus {
-        guard let (rawStatus, pasteAtCursor) = try? await run({ ($0.status(), $0.settings().paste.pasteAtCursor) }) else {
+        guard let (record, pasteAtCursor) = try? await run({ ($0.status(), $0.settings().paste.pasteAtCursor) }) else {
             return .noModel
         }
-        let mapped = EngineStatus(rawStatus)
-        guard mapped == .ready, !AXIsProcessTrusted() else { return mapped }
-        if pasteAtCursor { return .needsPermission(.accessibility) }
-        return CGPreflightListenEventAccess() ? .ready : .needsPermission(.inputMonitoring)
+        return Self.status(record, pasteAtCursor: pasteAtCursor, accessibility: AXIsProcessTrusted(),
+                           inputMonitoring: CGPreflightListenEventAccess())
+    }
+    func readAccess() async throws -> Access {
+        let (read, pasteAtCursor, microphones) = try await run { handle in
+            (handle.access(), handle.settings().paste.pasteAtCursor, Result { try handle.listMicrophones() })
+        }
+        guard let read else { throw EngineFailure(message: "The engine has stopped.") }
+        var access = Access(
+            permissions: [.microphone: read.microphone, .accessibility: read.accessibility, .inputMonitoring: read.inputMonitoring],
+            status: Self.status(read.status, pasteAtCursor: pasteAtCursor, accessibility: read.accessibility == .granted,
+                                inputMonitoring: read.inputMonitoring == .granted))
+        do { access.microphones = try microphones.get() } catch { access.problem = error.userMessage }
+        return access
     }
     func beginDictation(_ trigger: RecordingTrigger) throws { try handle.beginDictation(trigger: trigger) }
     func endDictation() throws { try handle.endDictation() }

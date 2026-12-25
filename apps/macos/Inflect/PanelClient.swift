@@ -42,6 +42,7 @@ nonisolated enum EngineOperation: Codable {
     case check(PermissionKind)
     case request(PermissionKind)
     case openSettings(PermissionKind)
+    case refreshAccess(Int)
     case microphones
     case setPaused(Bool)
     case setShortcutSuspended(Bool)
@@ -56,7 +57,7 @@ nonisolated enum EngineOperation: Codable {
     @MainActor func execute(on engine: any EngineClient) async throws -> Data {
         let encoder = JSONEncoder()
         switch self {
-        case .showMenu, .quit, .showHint, .menuFrame, .session, .windowOpen, .restarting, .ready: break
+        case .showMenu, .quit, .showHint, .menuFrame, .session, .windowOpen, .restarting, .ready, .refreshAccess: break
         case .status: return try encoder.encode(engine.status)
         case .settings: return try encoder.encode(engine.settings)
         case let .updateSettings(settings): try engine.updateSettings(settings)
@@ -156,6 +157,7 @@ final class PanelClient: EngineClient {
     func check(_ permission: PermissionKind) -> PermissionState { (try? connection.call(.check(permission))) ?? .denied }
     func request(_ permission: PermissionKind) async throws -> PermissionState { try await connection.run(.request(permission)) }
     func openSettings(_ kind: PermissionKind) throws { try connection.perform(.openSettings(kind)) }
+    func refreshAccess(_ number: Int) { connection.post(.refreshAccess(number)) }
     var microphones: [AudioDevice] { get throws { try connection.call(.microphones) } }
     func setShortcutSuspended(_ value: Bool) throws { try connection.perform(.setShortcutSuspended(value)) }
     func setPaused(_ paused: Bool) throws { try connection.perform(.setPaused(paused)) }
