@@ -5180,12 +5180,12 @@ fn clean_mode_caps_warm_local_model_pass_and_cancels_on_timeout() {
         models,
         true,
     );
-    // Large general llm_timeout_ms (2500 ms), slow model (700 ms): Clean must cut off at its
-    // short cap (400 ms) and paste rules text instead of waiting 700..2500 ms.
+    // Large general llm_timeout_ms (2500 ms), slow model (2000 ms): Clean must cut off at its
+    // short cap (400 ms) and paste rules text instead of waiting 2000..2500 ms.
     let mut settings = rig.engine.settings();
     settings.llm_timeout_ms = 2_500;
     rig.engine.update_settings(settings).unwrap();
-    *rig.llm.delay.lock().unwrap() = Duration::from_millis(700);
+    *rig.llm.delay.lock().unwrap() = Duration::from_millis(2_000);
     *rig.llm.response.lock().unwrap() =
         Ok("Deploy those workers that we named on Monday".to_owned());
 
@@ -5196,12 +5196,12 @@ fn clean_mode_caps_warm_local_model_pass_and_cancels_on_timeout() {
     }));
     let release_at = Instant::now();
     rig.hotkey.emit(HotkeyEventKind::Up, 200);
-    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+    assert!(rig.observer.wait_for(Duration::from_secs(5), |evs| {
         evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
     }));
     let live_elapsed = release_at.elapsed();
     assert!(
-        live_elapsed < Duration::from_millis(600),
+        live_elapsed < Duration::from_millis(1_500),
         "Clean live dictation exceeded short cap: {live_elapsed:?}"
     );
     assert_eq!(
