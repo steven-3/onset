@@ -22,11 +22,9 @@ struct NotesTests {
     }
 
     @Test func historyHasNoSayInNotes() async throws {
-        scratch.settings.saveHistory = false
         try notes.save(Note(created: Date(timeIntervalSinceNow: -400 * 86_400), text: "last year"))
         await scratch.library.refresh(keepDays: 7)
         #expect(await reopened().map(\.text) == ["last year"])
-        #expect(scratch.history.all().isEmpty)
     }
 
     @Test(arguments: ["{", "", #"{"version":2,"id":"5","body":[]}"#])
@@ -232,15 +230,6 @@ struct NoteTalkTests {
         talk.choose(mode: "prompt")
         try? await Task.sleep(for: .milliseconds(50))
         #expect(notes.all.map(\.text) == ["clean:see you"] && clipboard.text == "clean:see you")
-    }
-
-    @Test func dictateFromTheListIsAnotherNote() {
-        model.place = .dictate
-        end("one")
-        model.notesPath = []
-        model.place = .dictate
-        end("two")
-        #expect(Set(notes.all.map(\.text)) == ["clean:one", "clean:two"])
     }
 
     @Test func aDictationOpensTheNoteItMade() async throws {

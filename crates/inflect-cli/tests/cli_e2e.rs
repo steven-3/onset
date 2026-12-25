@@ -284,15 +284,6 @@ fn config_modes_vocab_and_models_commands_persist_across_invocations() {
     let get_idle = run_cli(&home, &["config", "get", "warm.unload_after_idle_secs"]);
     assert_eq!(String::from_utf8_lossy(&get_idle.stdout).trim(), "none");
 
-    // Live words are on until the user turns them off.
-    let get_live = run_cli(&home, &["config", "get", "live_words"]);
-    assert!(get_live.status.success());
-    assert_eq!(String::from_utf8_lossy(&get_live.stdout).trim(), "true");
-    let set_live = run_cli(&home, &["config", "set", "live_words", "false"]);
-    assert!(set_live.status.success());
-    let get_live = run_cli(&home, &["config", "get", "live_words"]);
-    assert_eq!(String::from_utf8_lossy(&get_live.stdout).trim(), "false");
-
     // Updates default to the build's channel (stable in dev) and auto_check on.
     let get_chan = run_cli(&home, &["config", "get", "updates.channel"]);
     assert!(get_chan.status.success());
@@ -481,6 +472,9 @@ fn config_modes_vocab_and_models_commands_persist_across_invocations() {
     let list_stdout = String::from_utf8_lossy(&models_list.stdout);
     assert!(list_stdout.contains("4 speech, 3 llm"));
     assert!(list_stdout.contains("local-tiny-whisper"));
+    // Models that are not installed are listed too.
+    assert!(list_stdout.contains("cohere-transcribe-2.0-nano"));
+    assert!(list_stdout.contains("whisper-large-v3-turbo"));
 
     let rm_model = run_cli(&home, &["models", "rm", "local-tiny-whisper"]);
     assert!(

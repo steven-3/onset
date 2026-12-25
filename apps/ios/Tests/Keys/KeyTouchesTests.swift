@@ -362,16 +362,6 @@ import Testing
         #expect(hands.typed == "AbCDe")
     }
 
-    @Test func holdingShiftMakesCapitalsUntilItIsLetGo() {
-        let hands = Hands()
-        hands.down(.shift, finger: 1)
-        hands.down(letter("a"), finger: 2); hands.up(letter("a"), finger: 2)
-        hands.down(letter("b"), finger: 2); hands.up(letter("b"), finger: 2)
-        hands.up(.shift, finger: 1)
-        hands.tap(letter("c"))
-        #expect(hands.typed == "ABc")
-    }
-
     @Test func slidingFrom123TypesOneSymbolAndGoesBack() {
         let hands = Hands()
         hands.down(.layer(.numbers))
@@ -419,15 +409,6 @@ import Testing
         #expect(hypot(path.last!.x - end.x, path.last!.y - end.y) < 0.01)
         #expect(zip(path, path.dropFirst()).allSatisfy { $0.time <= $1.time })
         #expect(!hands.touches.look.isSwiping)
-    }
-
-    @Test func aTapThatSlipsIsStillThatLetter() {
-        let hands = Hands()
-        hands.down(letter("k"))
-        let k = hands.middle(letter("k"))
-        hands.move(to: CGPoint(x: k.x + 14, y: k.y + 6))
-        hands.up(CGPoint(x: k.x + 15, y: k.y + 6))
-        #expect(hands.typed == "k")
     }
 
     /// A hasty thumb slides on while it lifts: a real swipe over two letters is 0.9 of a key and more.

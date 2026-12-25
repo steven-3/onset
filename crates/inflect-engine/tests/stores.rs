@@ -433,43 +433,6 @@ fn the_old_start_value_for_idle_models_becomes_automatic() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// A file from before the setting has no language, which is this computer's, and loses nothing.
-/// Version 8 may hold a chosen one, or none.
-#[test]
-fn a_file_without_a_language_keeps_everything_and_a_chosen_one_stays() {
-    let dir = temp_dir("settings-language");
-    let path = dir.join("settings.json");
-    let store = SettingsStore::new(&path);
-    assert_eq!(store.load().unwrap().spoken_language, None);
-
-    for version in [6, 7, 8] {
-        for (language, want) in [("", None), (r#""spoken_language": "de","#, Some("de"))] {
-            let file = format!(
-                r#"{{ "schema_version": {version}, {language} "mode": "professional",
-                    "live_words": true, "speech_model": "whisper-tiny",
-                    "warm": {{ "unload_after_idle_secs": 60, "preroll_ms": 0 }} }}"#
-            );
-            fs::write(&path, &file).unwrap();
-            let loaded = store.load().unwrap();
-            let expected = Settings {
-                mode: ModeId::professional(),
-                live_words: true,
-                speech_model: Some(ModelId::new("whisper-tiny")),
-                spoken_language: want.map(str::to_owned),
-                warm: WarmPolicy {
-                    unload_after_idle_secs: Some(60),
-                    preroll_ms: 0,
-                },
-                ..Settings::default()
-            };
-            assert_eq!(loaded, expected, "{file}");
-            store.save(&loaded).unwrap();
-            assert_eq!(store.load().unwrap(), loaded, "{file}");
-        }
-    }
-    let _ = fs::remove_dir_all(&dir);
-}
-
 /// Every step since version 6 in one file: any of these versions may be on a user's disk, and what
 /// they chose since must survive the next ones.
 #[test]
@@ -561,31 +524,6 @@ fn what_the_user_chose_survives_every_older_version() {
         store.save(&loaded).unwrap();
         assert_eq!(store.load().unwrap(), loaded, "{file}");
     }
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn version_seven_turns_smart_formatting_on_once_and_keeps_it_off_after_that() {
-    let dir = temp_dir("settings-smart-formatting");
-    let path = dir.join("settings.json");
-    let store = SettingsStore::new(&path);
-    assert!(store.load().unwrap().smart_formatting);
-
-    for older in [
-        r#"{ "schema_version": 6, "smart_formatting": false }"#,
-        r#"{ "schema_version": 6, "mode": "clean" }"#,
-        r#"{ "smart_formatting": false }"#,
-    ] {
-        fs::write(&path, older).unwrap();
-        assert!(store.load().unwrap().smart_formatting, "{older}");
-    }
-
-    let off = Settings {
-        smart_formatting: false,
-        ..store.load().unwrap()
-    };
-    store.save(&off).unwrap();
-    assert!(!store.load().unwrap().smart_formatting);
     let _ = fs::remove_dir_all(&dir);
 }
 

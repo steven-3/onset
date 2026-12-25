@@ -931,6 +931,8 @@ mod tests {
         let said = [silence(300), talk(1_100, db(-50.0)), silence(900)].concat();
         let sound = over(&room(2_300, db(-68.0)), &said);
         let whole = speech_range(&sound).expect("speech");
+        let mut at_once = VoiceTracker::new();
+        at_once.push(&sound);
         for push in [1, 159, 240, 4_096] {
             let mut voice = VoiceTracker::new();
             let mut start = None;
@@ -941,8 +943,6 @@ mod tests {
             }
             assert_eq!((start, voice.end()), (Some(whole.start), Some(whole.end)));
             assert_eq!(voice.quiet(), Some(voice.heard() - whole.end));
-            let mut at_once = VoiceTracker::new();
-            at_once.push(&sound);
             assert_eq!(voice.words_end(), at_once.words_end());
             assert_eq!(voice.since_talk(), at_once.since_talk());
         }

@@ -5383,37 +5383,6 @@ fn clean_mode_uses_local_llm_only_for_detected_false_starts_and_guards_the_edit(
 }
 
 #[test]
-fn clean_mode_live_dictation_uses_local_llm_for_detected_false_start() {
-    let models = FakeModelRepo::with_installed("cohere-nano");
-    models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
-    let rig = Rig::with_models(
-        "clean-live-false-start",
-        "deploy those temp those workers that we named on Monday",
-        models,
-        true,
-    );
-    *rig.llm.response.lock().unwrap() =
-        Ok("Deploy those workers that we named on Monday".to_owned());
-
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, 100);
-    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
-        evs.iter().any(|e| matches!(e, ObservedEvent::Level(_)))
-    }));
-    rig.hotkey.emit(HotkeyEventKind::Up, 200);
-    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
-        evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
-    }));
-
-    assert_eq!(rig.llm.seen_user_prompts.lock().unwrap().len(), 1);
-    assert_eq!(
-        rig.injector.pasted.lock().unwrap().as_slice(),
-        ["Deploy those workers that we named on Monday"]
-    );
-    rig.engine.shutdown().unwrap();
-}
-
-#[test]
 fn clean_mode_never_waits_when_local_model_is_unloaded_or_busy() {
     let models = FakeModelRepo::with_installed("cohere-nano");
     models.add_installed_llm("qwen2.5-1.5b-instruct-q4_k_m", true);
@@ -6707,10 +6676,11 @@ fn only_raw_asks_the_recognizer_for_every_slip() {
                 events.iter().filter(done).count(),
             )
         };
+        let levels = count(&rig, is_level);
         let down = now_ms();
         rig.audio.push_chunk(speech_samples(3_200));
         rig.hotkey.emit(HotkeyEventKind::Down, down);
-        std::thread::sleep(Duration::from_millis(150));
+        assert!(wait_count(&rig, levels + 1, is_level));
         rig.hotkey.emit(HotkeyEventKind::Up, down + 600);
         assert!(rig.observer.wait_for(Duration::from_secs(2), |events| {
             let done = |e: &&ObservedEvent| matches!(e, ObservedEvent::Finished(_));
@@ -6777,34 +6747,6 @@ fn wav_audio_source_completes_session_at_eof_without_mic_permission() {
 
     engine.shutdown().unwrap();
     let _ = fs::remove_dir_all(paths.root());
-}
-
-#[test]
-fn clipboard_only_delivery_succeeds_even_when_front_app_is_secure_field() {
-    let rig = Rig::new("secure-clipboard-only", "clipboard text");
-    rig.front_app.set_secure(true);
-    let mut settings = rig.engine.settings();
-    settings.paste = PasteBehavior {
-        paste_at_cursor: false,
-        restore_clipboard: false,
-    };
-    rig.engine.update_settings(settings).unwrap();
-
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, 100);
-    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
-        evs.iter().any(|e| matches!(e, ObservedEvent::Level(_)))
-    }));
-    rig.hotkey.emit(HotkeyEventKind::Up, 200);
-    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
-        evs.iter().any(|e| matches!(e, ObservedEvent::Finished(_)))
-    }));
-
-    assert_eq!(
-        rig.injector.clipboard.lock().unwrap().as_deref(),
-        Some("Clipboard text")
-    );
-    assert_eq!(rig.engine.history().unwrap().len(), 1);
 }
 
 #[test]

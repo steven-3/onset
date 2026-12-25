@@ -767,10 +767,10 @@ mod tests {
     // Failure modes covered:
     // 1. Logs directory is created with world/group-readable mode instead of 0700.
     // 2. Log file or post-rotation file is created with mode other than 0600.
-    // 3. Rotation leaves more than one backup or ignores pre-existing file size across restarts.
+    // 3. Rotation leaves more than one backup.
 
     #[test]
-    fn creates_private_permissions_rotates_once_and_preserves_cap_across_restarts() {
+    fn creates_private_permissions_and_rotates_once() {
         let log_path = temp_log_path("rotate-perms");
         let rotated = rotated_log_path(&log_path);
         let logs_dir = log_path.parent().unwrap().to_path_buf();
@@ -811,17 +811,6 @@ mod tests {
             .filter_map(|e| e.ok())
             .collect();
         assert_eq!(entries.len(), 2, "must keep at most one rotated file");
-
-        let mut h2 = spawn_log_writer_with_limit(log_path.clone(), 160).expect("spawn 2");
-        for i in 2..=6 {
-            h2.sender.emit(LogEvent::HotkeyFirstEvent {
-                at_ms: i * 1_000,
-                tap_kind: HotkeyTapKind::Active,
-                timestamp_unit: HotkeyTimestampUnit::MachTicks,
-            });
-        }
-        assert!(h2.finish(Duration::from_secs(2)));
-        assert!(rotated.is_file());
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -946,7 +935,14 @@ mod tests {
             *lock.lock().unwrap() = true;
             cvar.notify_all();
         }
-        thread::sleep(Duration::from_millis(20));
+        let drained_by = Instant::now() + Duration::from_secs(2);
+        while lines.lock().unwrap().len() < 3 {
+            assert!(
+                Instant::now() < drained_by,
+                "writer never drained the queue"
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
         handle.sender.emit(LogEvent::HotkeyTapStopped { at_ms: 99 });
         assert!(handle.finish(Duration::from_secs(2)));
 

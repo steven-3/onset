@@ -1,5 +1,5 @@
 use inflect_core::{VocabEntry, VocabId, VocabSource};
-use inflect_text::{FuzzyStrictness, VocabMatcher, apply_vocabulary, vocabulary_hints};
+use inflect_text::{FuzzyStrictness, VocabMatcher, vocabulary_hints};
 
 fn entry(id: &str, term: &str, heard_as: &[&str]) -> VocabEntry {
     VocabEntry {
@@ -387,13 +387,6 @@ fn vocabulary_hints_filters_deduplicates_and_orders_by_hits() {
     let matcher = VocabMatcher::compile(&entries);
     assert_eq!(matcher.hints(), &["Claude", "NoteSector"]);
     assert!(!matcher.is_empty());
-}
-
-#[test]
-fn apply_vocabulary_convenience_function_matches_compiled_matcher() {
-    let vocab = notesector_vocab();
-    let out = apply_vocabulary("Open note secret and check note sektor.", &vocab).unwrap();
-    assert_eq!(out, "Open NoteSector and check NoteSector.");
 }
 
 /// The recommended speech model takes no hints and writes what it knows. Invented names, and what

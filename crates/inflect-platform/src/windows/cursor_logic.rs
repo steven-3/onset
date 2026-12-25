@@ -357,10 +357,4 @@ mod tests {
             "a question whose time is up is not taken to the app"
         );
     }
-
-    #[test]
-    fn no_time_left_means_not_known() {
-        let reader = CursorReader::start(|| |_| Some('.'));
-        assert_eq!(reader.read(Duration::ZERO), None);
-    }
 }

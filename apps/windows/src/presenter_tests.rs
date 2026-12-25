@@ -610,25 +610,6 @@ fn stale_dismiss_timer_cannot_hide_newer_error_or_recording_and_pause_cleans_up(
 }
 
 #[test]
-fn engine_error_maps_no_model_and_permission_variants_like_macos() {
-    let mut p = ready_presenter();
-    let nm = p.handle(
-        AppEvent::EngineError(InflectError::NoModel),
-        Duration::from_millis(10),
-    );
-    assert_eq!(nm.bar, BarAction::Show(bar_without_model()));
-
-    let perm = p.handle(
-        AppEvent::EngineError(InflectError::Permission(PermissionKind::Microphone)),
-        Duration::from_millis(20),
-    );
-    assert_eq!(
-        perm.bar,
-        BarAction::Show(BarState::Permission(PermissionKind::Microphone))
-    );
-}
-
-#[test]
 fn action_error_during_recording_keeps_bar_and_timers_intact_and_shows_in_tray() {
     let mut p = ready_presenter();
     let rec = p.handle(

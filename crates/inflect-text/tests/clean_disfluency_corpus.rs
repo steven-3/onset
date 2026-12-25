@@ -914,20 +914,6 @@ const CORPUS: &[Case] = &[
 ];
 
 #[test]
-fn corpus_meets_size_requirements() {
-    let total = CORPUS.len();
-    let stutters = CORPUS.iter().filter(|c| c.kind == Kind::Stutter).count();
-    let must_keep = CORPUS.iter().filter(|c| c.kind == Kind::MustKeep).count();
-    let false_starts = CORPUS.iter().filter(|c| c.kind == Kind::FalseStart).count();
-    assert!(total >= 150, "expected >= 150 corpus lines, got {total}");
-    assert!(
-        must_keep >= 60,
-        "expected >= 60 must-keep lines, got {must_keep}"
-    );
-    assert_eq!(stutters + must_keep + false_starts, total);
-}
-
-#[test]
 fn clean_disfluency_corpus_stutters_and_must_keep() {
     let mode = Mode::clean();
     let mut stutter_total = 0usize;

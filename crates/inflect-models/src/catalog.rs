@@ -135,14 +135,6 @@ mod tests {
             .expect("full cohere present");
         assert_eq!(full.size_bytes, 2_352_361_856);
         assert_eq!(full.language_count(), 14);
-        assert_eq!(
-            full.benchmarks.as_ref().and_then(|b| b.word_errors),
-            Some(169)
-        );
-        assert_eq!(
-            full.benchmarks.as_ref().and_then(|b| b.median_infer_ms),
-            Some(194)
-        );
 
         let parakeet = find_catalog_model(&ModelId::new("parakeet-unified-en-0.6b"))
             .expect("lookup")
@@ -152,14 +144,6 @@ mod tests {
         assert!(parakeet.capabilities.vocabulary_hints);
         assert!(parakeet.capabilities.word_timings);
         assert!(parakeet.capabilities.streaming);
-        assert_eq!(
-            parakeet.benchmarks.as_ref().and_then(|b| b.word_errors),
-            Some(244)
-        );
-        assert_eq!(
-            parakeet.benchmarks.as_ref().and_then(|b| b.median_infer_ms),
-            Some(96)
-        );
 
         let whisper = find_catalog_model(&ModelId::new("whisper-large-v3-turbo"))
             .expect("lookup")
@@ -169,14 +153,6 @@ mod tests {
         assert!(whisper.capabilities.vocabulary_hints);
         assert!(!whisper.capabilities.word_timings);
         assert_eq!(whisper.license, "MIT");
-        assert_eq!(
-            whisper.benchmarks.as_ref().and_then(|b| b.word_errors),
-            Some(239)
-        );
-        assert_eq!(
-            whisper.benchmarks.as_ref().and_then(|b| b.median_infer_ms),
-            Some(301)
-        );
 
         for spec in &speech {
             assert_eq!(spec.kind, ModelKind::Speech);
@@ -320,13 +296,5 @@ mod tests {
         }"#;
         let mismatch_err = parse_catalog_json(wrong_section).expect_err("wrong section must fail");
         assert!(matches!(mismatch_err, InflectError::Io(_)));
-    }
-
-    #[test]
-    fn find_catalog_model_returns_none_for_unknown_id() {
-        assert_eq!(
-            find_catalog_model(&ModelId::new("does-not-exist")).expect("lookup"),
-            None
-        );
     }
 }

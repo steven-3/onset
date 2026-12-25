@@ -50,6 +50,4 @@ pub use pipeline::{
 pub use prompts::{PromptPair, build_dictation_prompt, build_mode_prompt, build_piece_prompt};
 pub use request::{PromptDraft, PromptRewrite, prompt_instructions};
 pub use smart::Formatting;
-pub use vocab::{
-    FuzzyStrictness, VocabMatchResult, VocabMatcher, apply_vocabulary, vocabulary_hints,
-};
+pub use vocab::{FuzzyStrictness, VocabMatchResult, VocabMatcher, vocabulary_hints};

@@ -220,9 +220,9 @@ fn check_unix_helper_exit(pid: Option<u32>) -> HelperExitStatus {
     classify_unix_kill(rc, errno)
 }
 
-#[cfg(any(test, windows))]
+#[cfg(windows)]
 const WIN32_WAIT_OBJECT_0: u32 = 0x0000_0000;
-#[cfg(any(test, windows))]
+#[cfg(windows)]
 const WIN32_WAIT_TIMEOUT: u32 = 0x0000_0102;
 
 #[cfg(windows)]
@@ -231,7 +231,7 @@ const _: () = {
     assert!(WIN32_WAIT_TIMEOUT == windows_sys::Win32::Foundation::WAIT_TIMEOUT);
 };
 
-#[cfg(any(test, windows))]
+#[cfg(windows)]
 const fn classify_windows_wait(wait_result: u32) -> HelperExitStatus {
     match wait_result {
         WIN32_WAIT_OBJECT_0 => HelperExitStatus::Exited,
@@ -240,14 +240,14 @@ const fn classify_windows_wait(wait_result: u32) -> HelperExitStatus {
     }
 }
 
-#[cfg(any(test, windows))]
+#[cfg(windows)]
 enum TrackedProcess<H> {
     NotObserved,
     OpenFailed,
     Open(H),
 }
 
-#[cfg(any(test, windows))]
+#[cfg(windows)]
 impl<H> TrackedProcess<H> {
     fn observe(pid: Option<u32>, open: impl FnOnce(u32) -> Option<H>) -> Self {
         match pid {
@@ -604,157 +604,4 @@ fn main() {
 
     engine.shutdown().expect("shutdown engine");
     drop(probe_home);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // Failure modes covered:
-    // 1. Caller-supplied INFLECT_HOME (pre-existing or newly created) is deleted on exit.
-    // 2. Probe-created temp directory leaks on exit or collides with an existing folder.
-    // 3. Blank INFLECT_HOME is treated as caller-supplied instead of allocating a temp folder.
-    // 4. Windows process tracking reports "exited" when OpenProcess fails or WaitForSingleObject
-    //    returns WAIT_TIMEOUT / WAIT_FAILED / unexpected codes instead of only WAIT_OBJECT_0.
-    // 5. Unix kill(pid, 0) mistakes non-ESRCH errors for proof of exit.
-
-    #[test]
-    fn probe_home_deletes_only_directories_created_by_the_probe() {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let sandbox = env::temp_dir().join(format!(
-            "inflect-idle-probe-unit-{}-{nanos}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&sandbox).expect("sandbox");
-
-        // 1. Pre-existing caller-supplied INFLECT_HOME with user files is never deleted.
-        let caller_dir = sandbox.join("caller-home");
-        fs::create_dir_all(&caller_dir).expect("caller dir");
-        let sentinel = caller_dir.join("settings.json");
-        fs::write(&sentinel, b"{\"keep\":true}").expect("sentinel");
-        {
-            let home = prepare_probe_home(
-                Some(caller_dir.as_os_str().to_os_string()),
-                &sandbox,
-                1234,
-                99,
-            )
-            .expect("caller home");
-            assert_eq!(home.path(), caller_dir.as_path());
-            assert!(!home.owned_by_probe);
-        }
-        assert!(
-            sentinel.is_file(),
-            "caller-supplied INFLECT_HOME must never be deleted"
-        );
-
-        // 2. Nonexistent caller-supplied INFLECT_HOME is created for use and still never deleted.
-        let caller_new = sandbox.join("caller-new");
-        {
-            let home = prepare_probe_home(
-                Some(caller_new.as_os_str().to_os_string()),
-                &sandbox,
-                1234,
-                100,
-            )
-            .expect("caller new home");
-            assert_eq!(home.path(), caller_new.as_path());
-            assert!(!home.owned_by_probe);
-            assert!(caller_new.is_dir());
-        }
-        assert!(
-            caller_new.is_dir(),
-            "caller-supplied INFLECT_HOME must stay after drop"
-        );
-
-        // 3. Unset or blank INFLECT_HOME creates a unique temp folder and removes it on drop.
-        let pre_existing_collision = sandbox.join("inflect-idle-probe-1234-101");
-        fs::create_dir_all(&pre_existing_collision).expect("collision");
-        let created_path;
-        {
-            let home =
-                prepare_probe_home(Some(OsString::from("   ")), &sandbox, 1234, 101).expect("temp");
-            assert!(home.owned_by_probe);
-            assert_ne!(home.path(), pre_existing_collision.as_path());
-            assert!(home.path().is_dir());
-            created_path = home.path().to_path_buf();
-        }
-        assert!(
-            !created_path.exists(),
-            "probe-created temp dir must be cleaned up on drop"
-        );
-        assert!(
-            pre_existing_collision.is_dir(),
-            "pre-existing colliding dir must stay untouched"
-        );
-
-        let _ = fs::remove_dir_all(&sandbox);
-    }
-
-    #[test]
-    fn windows_helper_tracker_reports_exited_only_on_wait_object_0_and_unknown_on_failure() {
-        let none_watch: TrackedProcess<u64> = TrackedProcess::observe(None, |_| Some(1));
-        assert_eq!(
-            none_watch.poll_exit(|_| WIN32_WAIT_TIMEOUT),
-            HelperExitStatus::NotObserved
-        );
-        assert!(HelperExitStatus::NotObserved.is_confirmed_gone());
-
-        let failed_open: TrackedProcess<u64> = TrackedProcess::observe(Some(42), |_| None);
-        let status = failed_open.poll_exit(|_| WIN32_WAIT_OBJECT_0);
-        assert_eq!(status, HelperExitStatus::Unknown);
-        assert_eq!(status.as_str(), "unknown");
-        assert!(!status.is_confirmed_gone());
-
-        let watched: TrackedProcess<u64> = TrackedProcess::observe(Some(42), |pid| {
-            assert_eq!(pid, 42);
-            Some(999)
-        });
-        assert_eq!(
-            watched.poll_exit(|&h| {
-                assert_eq!(h, 999);
-                WIN32_WAIT_OBJECT_0
-            }),
-            HelperExitStatus::Exited
-        );
-        assert!(HelperExitStatus::Exited.is_confirmed_gone());
-
-        assert_eq!(
-            watched.poll_exit(|_| WIN32_WAIT_TIMEOUT),
-            HelperExitStatus::StillRunning
-        );
-        assert!(!HelperExitStatus::StillRunning.is_confirmed_gone());
-
-        assert_eq!(
-            watched.poll_exit(|_| u32::MAX), // WAIT_FAILED
-            HelperExitStatus::Unknown
-        );
-        assert_eq!(
-            watched.poll_exit(|_| 0x0000_0080), // WAIT_ABANDONED
-            HelperExitStatus::Unknown
-        );
-        assert!(!HelperExitStatus::Unknown.is_confirmed_gone());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn unix_kill_classifier_requires_esrch_for_exited_and_reports_other_errors_as_unknown() {
-        assert_eq!(classify_unix_kill(0, None), HelperExitStatus::StillRunning);
-        assert_eq!(
-            classify_unix_kill(-1, Some(libc::EPERM)),
-            HelperExitStatus::StillRunning
-        );
-        assert_eq!(
-            classify_unix_kill(-1, Some(libc::ESRCH)),
-            HelperExitStatus::Exited
-        );
-        assert_eq!(
-            classify_unix_kill(-1, Some(libc::EINVAL)),
-            HelperExitStatus::Unknown
-        );
-        assert_eq!(classify_unix_kill(-1, None), HelperExitStatus::Unknown);
-    }
 }

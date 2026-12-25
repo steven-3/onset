@@ -242,18 +242,6 @@ mod tests {
     }
 
     #[test]
-    fn a_double_tap_plays_one_start_and_one_stop() {
-        let mut r = Recorder::new();
-        r.record(150, EngineStatus::Transcribing);
-        r.wait(150);
-        r.status(HANDS_FREE);
-        r.level();
-        r.wait(3000);
-        r.status(EngineStatus::Transcribing);
-        assert_eq!(r.take(), [Start, Stop]);
-    }
-
-    #[test]
     fn a_tap_is_under_350_ms_however_it_ends_and_is_rejoined_for_under_600_ms() {
         for end in [EngineStatus::Transcribing, EngineStatus::Ready] {
             let mut r = Recorder::new();

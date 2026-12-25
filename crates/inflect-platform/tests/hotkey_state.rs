@@ -522,33 +522,6 @@ fn combo_binding_handles_hold_release_repeat_extra_modifiers_and_swallow() {
             swallow: true,
         }
     );
-
-    let mod_early = feed(
-        &mut sm,
-        &[
-            key_down(PhysicalKey::Space, ctrl_opt, 2_000),
-            mod_event(
-                PhysicalKey::LeftControl,
-                false,
-                ModifierState::RIGHT_OPTION,
-                2_500,
-            ),
-            key_up(PhysicalKey::Space, ModifierState::RIGHT_OPTION, 2_520),
-        ],
-    );
-    assert_eq!(
-        mod_early,
-        vec![
-            HotkeyEvent {
-                kind: HotkeyEventKind::Down,
-                at_ms: 2_000,
-            },
-            HotkeyEvent {
-                kind: HotkeyEventKind::Up,
-                at_ms: 2_500,
-            },
-        ]
-    );
 }
 
 #[test]

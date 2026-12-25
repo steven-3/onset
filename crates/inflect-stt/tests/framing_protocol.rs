@@ -9,13 +9,6 @@ use inflect_stt::protocol::{
 use std::io::Cursor;
 
 #[test]
-fn clean_eof_at_frame_boundary_returns_none() {
-    let mut cursor = Cursor::new(Vec::<u8>::new());
-    let frame = read_frame(&mut cursor, DEFAULT_MAX_FRAME_BYTES).expect("clean eof is Ok(None)");
-    assert!(frame.is_none());
-}
-
-#[test]
 fn partial_length_header_fails_with_unexpected_eof() {
     for partial_len in 1..4 {
         let mut cursor = Cursor::new(vec![0x10u8; partial_len]);

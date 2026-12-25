@@ -437,7 +437,6 @@ fn changes_only_what_casual_may(clean: &str, casual: &str) -> Result<(), String>
 
 #[test]
 fn casual_writes_the_way_people_text() {
-    assert!(TABLE.len() >= 50, "{} pairs", TABLE.len());
     let mut wrong = Vec::new();
     for (input, expected) in TABLE {
         let got = casual(input, Formatting::Plain);

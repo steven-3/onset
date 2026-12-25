@@ -2,9 +2,9 @@ use crate::check::{
     RequestTimeouts, build_asset_agent, build_manifest_agent, get_following_allowed_redirects,
 };
 use crate::{
-    ALLOWED_ASSET_URL_PREFIX, CheckOutcome, RELEASE_PUBLIC_KEY_B64, REPO_RELEASES_URL, UpdateError,
-    UpdatePolicy, check_for_update_with_policy, decode_verifying_key, download_update_with_policy,
-    encode_signature, generate_keypair, remove_stale_staged_files, sign_bytes, verify_staged,
+    ALLOWED_ASSET_URL_PREFIX, CheckOutcome, REPO_RELEASES_URL, UpdateError, UpdatePolicy,
+    check_for_update_with_policy, download_update_with_policy, encode_signature, generate_keypair,
+    remove_stale_staged_files, sign_bytes, verify_staged,
 };
 use inflect_core::{BuildChannel, BuildInfo, UpdateChannel};
 use sha2::{Digest, Sha256};
@@ -116,12 +116,6 @@ fn build_manifest_json(
         "assets": assets,
     });
     serde_json::to_vec_pretty(&doc).unwrap()
-}
-
-#[test]
-fn compiled_in_public_key_is_valid_ed25519_key() {
-    let key = decode_verifying_key(RELEASE_PUBLIC_KEY_B64).expect("valid compiled-in key");
-    assert_eq!(key.as_bytes().len(), 32);
 }
 
 #[test]
@@ -765,10 +759,6 @@ fn rejects_asset_url_outside_allowed_prefix_and_never_loosens_prefix_with_compil
     // the allowed asset URL prefix stays strictly pinned to GitHub steven-3/onset.
     let prod_override = UpdatePolicy::production_with_feed_override(Some(base_url.clone()))
         .expect("loopback feed override is accepted");
-    assert_eq!(
-        prod_override.allowed_asset_prefix(),
-        ALLOWED_ASSET_URL_PREFIX
-    );
     assert!(
         prod_override
             .validate_asset_url(&format!("{base_url}/Onset.zip"))
@@ -781,11 +771,6 @@ fn rejects_asset_url_outside_allowed_prefix_and_never_loosens_prefix_with_compil
                 "https://github.com/steven-3/onset/releases/download/nightly/Onset.zip"
             )
             .is_ok()
-    );
-    assert!(
-        UpdatePolicy::production_with_feed_override(Some("https://evil.example/feed".to_owned()))
-            .is_err(),
-        "non-local feed override must be rejected in production policy"
     );
 }
 

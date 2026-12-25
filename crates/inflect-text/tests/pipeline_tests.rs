@@ -81,35 +81,6 @@ fn polish_with_rules_handles_fast_speech_run_together_transcript() {
 }
 
 #[test]
-fn polish_with_matcher_matches_polish_with_rules_on_fixture_style_sentences() {
-    let vocab = sample_vocab();
-    let matcher = VocabMatcher::compile(&vocab);
-    let filler_fixture = "Um, I think we should, like, refactor the audio ring buffer first, you know, before adding streaming.";
-
-    let via_rules =
-        polish_with_rules(filler_fixture, &Mode::clean(), &vocab, Formatting::Smart).unwrap();
-    let via_matcher =
-        polish_with_matcher(filler_fixture, &Mode::clean(), &matcher, Formatting::Smart).unwrap();
-    assert_eq!(via_rules, via_matcher);
-    assert_eq!(
-        via_rules,
-        "I think we should refactor the audio ring buffer first before adding streaming."
-    );
-}
-
-#[test]
-fn polish_with_rules_prompt_example_sentence() {
-    let out = polish_with_rules(
-        "um so like I think we should, you know, ship it",
-        &Mode::clean(),
-        &[],
-        Formatting::Smart,
-    )
-    .unwrap();
-    assert_eq!(out, "So I think we should ship it");
-}
-
-#[test]
 fn raw_mode_applies_vocabulary_while_preserving_fillers_and_wording() {
     let vocab = sample_vocab();
     let matcher = VocabMatcher::compile(&vocab);

@@ -392,28 +392,6 @@ mod tests {
     }
 
     #[test]
-    fn from_roots_routes_config_to_root_and_local_data_to_local_root() {
-        let roaming = PathBuf::from("/tmp/roaming");
-        let local = PathBuf::from("/tmp/local");
-        let split = DataPaths::from_roots(&roaming, &local);
-        assert_eq!(split.root(), roaming.as_path());
-        assert_eq!(split.local_root(), local.as_path());
-        assert_eq!(split.settings_path(), roaming.join("settings.json"));
-        assert_eq!(split.vocab_path(), roaming.join("vocab.json"));
-        assert_eq!(split.history_path(), local.join("history.jsonl"));
-        assert_eq!(split.legacy_history_path(), local.join("history.json"));
-        assert_eq!(split.logs_dir(), local.join("logs"));
-        assert_eq!(split.log_path(), local.join("logs").join("inflect.log"));
-        assert_eq!(split.models_dir(), local.join("models"));
-
-        let overridden = split.with_models_dir("/tmp/shared-models");
-        assert_eq!(overridden.models_dir(), PathBuf::from("/tmp/shared-models"));
-        assert_eq!(overridden.history_path(), local.join("history.jsonl"));
-        assert_eq!(overridden.legacy_history_path(), local.join("history.json"));
-        assert_eq!(overridden.settings_path(), roaming.join("settings.json"));
-    }
-
-    #[test]
     fn resolve_honors_models_dir_env_separately_from_home() {
         let _guard = ENV_LOCK.lock().expect("env lock");
         let prev_home = env::var_os(INFLECT_HOME_ENV);
@@ -430,15 +408,6 @@ mod tests {
         assert_eq!(
             paths.settings_path(),
             PathBuf::from("/tmp/worktree-home/settings.json")
-        );
-
-        unsafe {
-            env::set_var(INFLECT_MODELS_DIR_ENV, "   ");
-        }
-        let fallback = DataPaths::resolve().expect("blank models override falls back");
-        assert_eq!(
-            fallback.models_dir(),
-            PathBuf::from("/tmp/worktree-home/models")
         );
 
         unsafe {

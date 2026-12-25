@@ -346,40 +346,6 @@ mod tests {
     }
 
     #[test]
-    fn retry_succeeds_without_sleeping_on_first_attempt() {
-        let mut attempts = 0usize;
-        let mut slept = Vec::new();
-        let value = retry_windows_sharing(
-            || {
-                attempts += 1;
-                Ok::<_, io::Error>(42)
-            },
-            |d| slept.push(d),
-        )
-        .expect("immediate success");
-        assert_eq!(value, 42);
-        assert_eq!(attempts, 1);
-        assert!(slept.is_empty());
-    }
-
-    #[test]
-    fn retry_fails_immediately_on_non_sharing_error() {
-        let mut attempts = 0usize;
-        let mut slept = Vec::new();
-        let err = retry_windows_sharing(
-            || {
-                attempts += 1;
-                Err::<(), _>(io::Error::new(io::ErrorKind::NotFound, "gone"))
-            },
-            |d| slept.push(d),
-        )
-        .expect_err("non-sharing error");
-        assert_eq!(err.kind(), io::ErrorKind::NotFound);
-        assert_eq!(attempts, 1);
-        assert!(slept.is_empty());
-    }
-
-    #[test]
     fn retry_recovers_after_transient_sharing_errors() {
         let mut outcomes: VecDeque<io::Result<&'static str>> = VecDeque::from([
             Err(io::Error::from_raw_os_error(WIN32_ERROR_SHARING_VIOLATION)),

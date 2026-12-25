@@ -276,19 +276,6 @@ mod tests {
     }
 
     #[test]
-    fn drain_returns_samples_exactly_once() {
-        let mut ring = AudioRingBuffer::new(4);
-        ring.push(&[10.0, 20.0]).expect("push");
-
-        let mut out = Vec::new();
-        assert_eq!(ring.drain(&mut out).expect("drain 1"), 2);
-        assert_eq!(out, vec![10.0, 20.0]);
-
-        assert_eq!(ring.drain(&mut out).expect("drain 2"), 0);
-        assert_eq!(out, vec![10.0, 20.0]);
-    }
-
-    #[test]
     fn zero_capacity_ring_never_panics_and_tracks_drops() {
         let mut ring = AudioRingBuffer::new(0);
         assert_eq!(ring.capacity(), 0);

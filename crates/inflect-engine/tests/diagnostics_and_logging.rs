@@ -463,10 +463,6 @@ fn failure_reasons_redact_signed_download_urls_home_paths_and_provider_bodies() 
         "expected sanitized provider error keeping status without body in log:\n{log_text}"
     );
 
-    println!("=== ITEM 1 PROOF: inflect.log ===\n{log_text}");
-    println!("=== ITEM 1 PROOF: missing-model snapshot.json ===\n{snap_missing_json}");
-    println!("=== ITEM 1 PROOF: provider-error snapshot.json ===\n{snap_provider_json}");
-
     let _ = fs::remove_dir_all(paths.root());
 }
 

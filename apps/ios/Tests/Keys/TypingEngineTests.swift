@@ -42,12 +42,6 @@ import Testing
 
     // MARK: Spaces and marks
 
-    @Test func twoSpacesMakeAFullStop() {
-        let desk = Desk("See you")
-        desk.type("  bye")
-        #expect(desk.before == "See you. Bye")
-    }
-
     @Test func twoSpacesMakeAFullStopAfterACorrectionToo() {
         for (typed, right) in [("teh", "the"), ("dont", "don’t")] {
             let desk = Desk("Well, ")

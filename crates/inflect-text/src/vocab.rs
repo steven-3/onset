@@ -10,7 +10,7 @@ use crate::vocab_support::{
     ContextGuard, MatchSuffix, PossessiveKind, TokenSpan, can_bridge, detect_guard, guard_allows,
     is_leading_punct, is_trailing_punct, span_is_continuous, strip_plural_stem, tokenize_for_vocab,
 };
-use inflect_core::{Result, VocabEntry, VocabId, VocabSource};
+use inflect_core::{VocabEntry, VocabId, VocabSource};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum FuzzyStrictness {
@@ -1224,11 +1224,6 @@ pub fn vocabulary_hints(entries: &[VocabEntry]) -> Vec<String> {
     }
 
     hints
-}
-
-pub fn apply_vocabulary(text: &str, entries: &[VocabEntry]) -> Result<String> {
-    let matcher = VocabMatcher::compile_for_apply(entries);
-    Ok(matcher.apply(text))
 }
 
 /// The matched words spell a word in `kept`, and the term would write other letters.

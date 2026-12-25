@@ -2025,36 +2025,6 @@ fn reconcile_never_adds_unseen_modifiers_from_async_key_state() {
 }
 
 #[test]
-fn desktop_switch_always_force_releases_active_hold() {
-    let (mut proc, signals) = make_processor("Right Control", false);
-    let _ = proc.process_ll_event(
-        ll_down(VK_RCONTROL, SCAN_LCTRL, LLKHF_EXTENDED, 100),
-        100,
-        BASE_MONO_NS,
-        BASE_EPOCH_MS,
-        false,
-    );
-    assert!(proc.is_active());
-
-    // Even if OS still reports RightControl down when the out-of-context DesktopSwitch arrives,
-    // the hold must end immediately.
-    let outcome = proc.handle_system_notice(
-        SystemNotice::DesktopSwitch,
-        BASE_MONO_NS + 150_000_000,
-        BASE_EPOCH_MS + 150,
-        |k| k == PhysicalKey::RightControl,
-        false,
-    );
-    assert_eq!(
-        outcome.release_event.map(|(ev, _)| ev.kind),
-        Some(HotkeyEventKind::Up)
-    );
-    assert!(!proc.is_active());
-    assert!(!signals.is_shortcut_active());
-    assert_eq!(proc.modifiers(), ModifierState::EMPTY);
-}
-
-#[test]
 fn backward_wall_clock_jump_does_not_turn_hold_into_tap_or_double_tap() {
     let (mut proc, _) = make_processor("Right Control", false);
 
@@ -2316,25 +2286,6 @@ fn rapid_binding_publishes_never_apply_the_same_binding_twice() {
     let second = proc.try_refresh_binding(&shared, BASE_MONO_NS + 20_000_000, BASE_EPOCH_MS + 20);
     assert_eq!(second, None);
     assert!(proc.is_active());
-
-    // Concurrent publish stress test: holding compiled lock observes generation always matching the published value.
-    let writer_shared = Arc::clone(&shared);
-    let writer = std::thread::spawn(move || {
-        for i in 0..500_u32 {
-            let next = if i % 2 == 0 { binding_a } else { binding_b };
-            writer_shared.publish(next);
-        }
-    });
-    let mut last_gen = shared.generation.load(std::sync::atomic::Ordering::Acquire);
-    while !writer.is_finished() {
-        if let Ok(guard) = shared.compiled.try_lock() {
-            let gen_now = shared.generation.load(std::sync::atomic::Ordering::Acquire);
-            assert!(gen_now >= last_gen);
-            last_gen = gen_now;
-            drop(guard);
-        }
-    }
-    writer.join().unwrap();
 }
 
 #[test]

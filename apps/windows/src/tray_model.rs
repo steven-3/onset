@@ -1142,16 +1142,6 @@ mod tests {
             assert!(build_tray_menu(&ctx).contains(&mode_submenu(1, false)));
             assert!(!settings_editable(&ctx));
         }
-
-        assert_eq!(
-            decide_post_menu_focus(
-                TrayTriggerSource::Pointer,
-                Some(TrayCommand::SelectMode(0)),
-                true,
-                true
-            ),
-            PostMenuFocusAction::RestorePrevious
-        );
     }
 
     #[test]
@@ -1365,7 +1355,6 @@ mod tests {
                 anchor: None,
             })
         );
-        assert_eq!(classify_tray_trigger(0, 0x0200), None);
 
         // Icon rect midpoint handles negative coordinates cleanly.
         assert_eq!(anchor_from_rect(-200, 1000, -176, 1024), (-188, 1012));

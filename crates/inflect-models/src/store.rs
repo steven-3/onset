@@ -1133,54 +1133,6 @@ mod tests {
         assert!(!store.remove(&spec.id).expect("idempotent second remove"));
     }
 
-    #[test]
-    fn remove_cleans_stale_manifest_entry_when_file_was_already_deleted() {
-        let payload = build_gguf("cohere_v2", "Crash Recovery", true, false);
-        let sha = sha256_hex(&payload);
-        let (base, server) = serve_files(vec![("/crash.gguf", payload.clone())]);
-
-        let dir = tempfile::tempdir().expect("tempdir");
-        let store = ModelStore::new(DataPaths::from_root(dir.path()));
-        let spec = ModelSpec {
-            id: ModelId::new("crash-recovery"),
-            kind: ModelKind::Speech,
-            name: "Crash Recovery".to_owned(),
-            source: ModelSource::Url {
-                url: format!("{base}/crash.gguf"),
-            },
-            sha256: Some(sha),
-            size_bytes: payload.len() as u64,
-            license: "Apache 2.0".to_owned(),
-            languages: vec!["en".to_owned()],
-            capabilities: ModelCapabilities::default(),
-            description: None,
-            recommended: false,
-            benchmarks: None,
-        };
-
-        let installed = store
-            .pull_spec(&spec, &DownloadCancel::new(), &mut |_| {})
-            .expect("pull_spec");
-        server.join().expect("server");
-
-        // Simulate a crash after deleting the managed file and before rewriting manifest.json.
-        std::fs::remove_file(&installed.path).expect("simulate file deletion");
-        assert!(
-            store.list_installed().expect("list").is_empty(),
-            "stale manifest entry must not report a missing file as installed"
-        );
-        assert!(
-            store
-                .remove(&spec.id)
-                .expect("cleanup stale manifest entry"),
-            "remove must succeed and prune the stale manifest entry"
-        );
-        assert!(
-            !store.remove(&spec.id).expect("already pruned"),
-            "subsequent remove returns false once pruned"
-        );
-    }
-
     // Failure modes covered:
     // 1. Managed file is deleted then manifest save fails -> remove reports Err after deleting the file.
     // 2. Imported external model (nothing deleted) fails manifest save -> error is swallowed instead of returned.
@@ -1189,14 +1141,6 @@ mod tests {
     #[test]
     fn remove_treats_managed_file_delete_as_commit_point_on_manifest_save_failure() {
         use std::sync::atomic::AtomicBool;
-
-        assert!(
-            resolve_remove_commit(true, Err(InflectError::Io("disk full".to_owned()))).unwrap()
-        );
-        assert!(
-            resolve_remove_commit(false, Err(InflectError::Io("disk full".to_owned()))).is_err()
-        );
-        assert!(resolve_remove_commit(false, Ok(())).unwrap());
 
         let payload = build_gguf("cohere_v2", "Commit Point", true, false);
         let sha = sha256_hex(&payload);

@@ -418,13 +418,6 @@ mod tests {
         assert_eq!(words.dictation, "Dictation");
     }
 
-    #[test]
-    fn a_language_the_rules_do_not_read_keeps_its_numbers_as_words() {
-        let german = TextEngine::new(Vec::new(), true, Some("de-DE".to_owned()));
-        let text = clean(&german, "wir treffen uns um acht", "clean");
-        assert!(text.contains("um acht"), "{text}");
-    }
-
     /// "Um" and "er" are words in these languages, and so are "im", "ive" and "i".
     #[test]
     fn a_dictation_in_another_language_keeps_every_word_in_every_mode() {

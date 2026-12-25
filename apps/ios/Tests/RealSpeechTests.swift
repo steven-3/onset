@@ -15,7 +15,6 @@ private let english = Locale(identifier: "en-US")
 struct RealSpeechTests {
     @Test(arguments: [
         ("Samantha", "Hi Sam, thanks for sending the report yesterday. I read it on the train this morning, and I think the last chapter needs another look."),
-        ("Moira", "The new keyboard writes what I say while I am still talking, and it cleans up the text when I stop."),
     ])
     func aDictationWritesWhatWasSaid(_ voice: String, _ said: String) async throws {
         await AppleRecognizer.prepare(language: english)

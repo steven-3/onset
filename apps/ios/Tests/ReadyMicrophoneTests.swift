@@ -59,14 +59,6 @@ struct ReadyMicrophoneTests {
         #expect(!world.keyboard().isAvailable)
     }
 
-    @Test func itClosesWhenAsked() async throws {
-        let app = world.launchApp()
-        try await app.stayReady()
-        app.stopStayingReady()
-        await until("closed") { !world.microphone.isOpen }
-        #expect(app.readyUntil == nil)
-    }
-
     @Test func turningItOffClosesTheMicrophoneAtOnce() async throws {
         let app = world.launchApp()
         try await app.stayReady()

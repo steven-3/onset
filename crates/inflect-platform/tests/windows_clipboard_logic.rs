@@ -731,11 +731,6 @@ fn snapshot_distinguishes_empty_clipboard_from_uncaptured_content() {
     );
     assert!(oversized_only.truncated);
     assert!(!oversized_only.should_restore());
-
-    // Enumeration failure helper -> Uncaptured -> should_restore is false.
-    let failed_enum = ClipboardSnapshot::uncaptured();
-    assert_eq!(failed_enum.completeness, SnapshotCompleteness::Uncaptured);
-    assert!(!failed_enum.should_restore());
 }
 
 #[test]

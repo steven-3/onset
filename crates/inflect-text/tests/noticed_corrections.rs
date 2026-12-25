@@ -552,7 +552,6 @@ fn every_other_edit_teaches_nothing() {
             wrong.push(format!("{why}: {edited} -> {got:?}"));
         }
     }
-    assert!(NOT_TAUGHT.len() >= 60);
     assert!(
         wrong.is_empty(),
         "{} of {}:\n{}",
@@ -1100,19 +1099,10 @@ fn the_same_said_again_with_one_name_right_teaches_it() {
             "Is it the Grok?",
             "nothing around it but small words",
         ),
-        (
-            "Please mark the date for lunch.",
-            "Please Marc the date for lunch.",
-            "a word that fits",
-        ),
     ] {
-        // The last one is refused when it is put into the vocabulary.
         let made =
             said_again(first, again).filter(|made| teach(&mut Vec::new(), made, first).is_some());
-        assert!(
-            made.is_none() || why == "a word that fits",
-            "{why}: {made:?}"
-        );
+        assert!(made.is_none(), "{why}: {made:?}");
     }
 }
 

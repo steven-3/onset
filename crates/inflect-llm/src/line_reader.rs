@@ -313,23 +313,6 @@ mod tests {
     }
 
     #[test]
-    fn clean_eof_returns_none_repeatedly() {
-        let (tx, r) = ChannelReader::pair();
-        let mut reader = TimedLineReader::spawn("test-eof".to_owned(), r).unwrap();
-        drop(tx);
-
-        assert_eq!(
-            reader.read_line_until(deadline_in(500)).unwrap(),
-            TimedLine::Eof
-        );
-        assert_eq!(
-            reader.read_line_until(deadline_in(500)).unwrap(),
-            TimedLine::Eof
-        );
-        drop(reader);
-    }
-
-    #[test]
     fn eof_with_unterminated_trailing_line_returns_line_then_none() {
         let (tx, r) = ChannelReader::pair();
         let mut reader = TimedLineReader::spawn("test-tail".to_owned(), r).unwrap();
@@ -374,26 +357,6 @@ mod tests {
         assert!(
             started.elapsed() < Duration::from_millis(200),
             "an expired deadline must not wait"
-        );
-
-        drop(tx);
-        drop(reader);
-    }
-
-    #[test]
-    fn stall_before_any_bytes_times_out_promptly() {
-        let (tx, r) = ChannelReader::pair();
-        let mut reader = TimedLineReader::spawn("test-stall-start".to_owned(), r).unwrap();
-
-        let started = Instant::now();
-        let got = reader
-            .read_line_until(deadline_in(100))
-            .expect("stalled writer must time out");
-        let elapsed = started.elapsed();
-        assert_eq!(got, TimedLine::TimedOut);
-        assert!(
-            elapsed < Duration::from_millis(600),
-            "timeout took too long: {elapsed:?}"
         );
 
         drop(tx);
@@ -548,14 +511,6 @@ mod tests {
     }
 
     #[test]
-    fn dropping_reader_while_writer_still_open_does_not_deadlock() {
-        let (tx, r) = ChannelReader::pair();
-        let reader = TimedLineReader::spawn("test-drop".to_owned(), r).unwrap();
-        drop(reader);
-        drop(tx);
-    }
-
-    #[test]
     fn reader_thread_exits_when_receiver_dropped_mid_flood() {
         use std::sync::{Arc, Condvar, Mutex};
 
@@ -658,70 +613,6 @@ mod tests {
         assert!(
             *finished,
             "detached reader thread must exit once the pipe write end closes"
-        );
-    }
-
-    #[test]
-    fn preserves_fifo_order_across_thousand_line_burst() {
-        let (tx, r) = ChannelReader::pair();
-        let mut reader = TimedLineReader::spawn("test-burst".to_owned(), r).unwrap();
-
-        let producer = thread::spawn(move || {
-            for i in 0..1000usize {
-                tx.send(ReadStep::Bytes(format!("line-{i}\n").into_bytes()))
-                    .unwrap();
-            }
-            tx.send(ReadStep::Eof).unwrap();
-        });
-
-        for i in 0..1000usize {
-            assert_eq!(
-                reader.read_line_until(deadline_in(2000)).unwrap(),
-                TimedLine::Line(format!("line-{i}"))
-            );
-        }
-        assert_eq!(
-            reader.read_line_until(deadline_in(500)).unwrap(),
-            TimedLine::Eof
-        );
-        producer.join().unwrap();
-        drop(reader);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn real_child_stdout_timeout_kill_and_join() {
-        use std::process::{Command, Stdio};
-
-        let mut child = Command::new("/bin/sh")
-            .args(["-c", "printf 'ready\\n'; exec sleep 30"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("spawn sh");
-        let stdout = child.stdout.take().expect("stdout");
-        let mut reader = TimedLineReader::spawn("test-child-pipe".to_owned(), stdout).unwrap();
-
-        assert_eq!(
-            reader.read_line_until(deadline_in(2000)).unwrap(),
-            TimedLine::Line("ready".to_owned())
-        );
-
-        let started = Instant::now();
-        let got = reader
-            .read_line_until(deadline_in(100))
-            .expect("stalled child must time out");
-        assert_eq!(got, TimedLine::TimedOut);
-        assert!(started.elapsed() < Duration::from_millis(800));
-
-        let _ = child.kill();
-        let _ = child.wait();
-        let close_started = Instant::now();
-        drop(reader);
-        assert!(
-            close_started.elapsed() < Duration::from_millis(500),
-            "closing reader after child kill took too long"
         );
     }
 

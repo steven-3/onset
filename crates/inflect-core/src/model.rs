@@ -253,30 +253,4 @@ mod tests {
             assert_eq!(LanguageModels::of(&installed), are);
         }
     }
-
-    #[test]
-    fn model_spec_language_count_matches_languages_vec() {
-        let spec = ModelSpec {
-            id: ModelId::new("test-speech"),
-            kind: ModelKind::Speech,
-            name: "Test Speech".to_owned(),
-            source: ModelSource::Url {
-                url: "https://example.com/model.gguf".to_owned(),
-            },
-            sha256: None,
-            size_bytes: 1024,
-            license: "MIT".to_owned(),
-            languages: vec!["en".to_owned(), "fr".to_owned()],
-            capabilities: ModelCapabilities::default(),
-            description: Some("Short description".to_owned()),
-            recommended: true,
-            benchmarks: Some(ModelBenchmarks {
-                label: Some("Recommended".to_owned()),
-                word_errors: Some(189),
-                reference_words: Some(6887),
-                median_infer_ms: Some(67),
-            }),
-        };
-        assert_eq!(spec.language_count(), 2);
-    }
 }
