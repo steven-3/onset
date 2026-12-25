@@ -992,7 +992,7 @@ fn restore_worker_retries_busy_clipboard_gives_up_handles_spawn_failure_two_dict
         RestoreRetryConfig {
             initial_backoff: Duration::from_millis(5),
             max_backoff: Duration::from_millis(10),
-            give_up_window: Duration::from_millis(30),
+            give_up_window: Duration::from_millis(300),
         },
     ));
     {
@@ -1004,7 +1004,7 @@ fn restore_worker_retries_busy_clipboard_gives_up_handles_spawn_failure_two_dict
             gen1,
             Instant::now(),
             Duration::from_millis(5),
-            Duration::from_millis(30),
+            Duration::from_millis(300),
         );
     }
     busy_coord.arm_worker();

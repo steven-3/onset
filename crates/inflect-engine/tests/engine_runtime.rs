@@ -4104,7 +4104,8 @@ fn names_on_the_screen_are_spelled_as_they_are_there_and_kept_nowhere() {
             let path = entry.path();
             if path.is_dir() {
                 folders.push(path);
-            } else {
+            // Windows lets nobody read a lock file while it is locked, and there is no text in it.
+            } else if path.extension().is_none_or(|it| it != "lock") {
                 files += 1;
                 let bytes = fs::read(&path).unwrap();
                 let text = String::from_utf8_lossy(&bytes).to_lowercase();

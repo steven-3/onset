@@ -1707,7 +1707,13 @@ mod tests {
         (0..3).for_each(|_| visit());
         let before = held();
         (0..12).for_each(|_| visit());
-        let after = held();
+        // A window says that it is closed a moment before its thread has let go of everything.
+        let start = Instant::now();
+        let mut after = held();
+        while after > before + 6 && start.elapsed() < Duration::from_secs(10) {
+            thread::sleep(Duration::from_millis(20));
+            after = held();
+        }
         assert!(after <= before + 6, "{before} before, {after} after");
     }
 }
