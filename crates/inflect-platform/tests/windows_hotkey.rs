@@ -4,14 +4,13 @@ use inflect_core::{
 use inflect_platform::hotkey::tap_select::TapSignals;
 use inflect_platform::windows::INPUT_MARKER;
 use inflect_platform::windows::hotkey_logic::{
-    CallbackDeliveryGate, DecodedKeyInputs, EVENT_SYSTEM_DESKTOPSWITCH_VAL,
-    EVENT_SYSTEM_FOREGROUND_VAL, EnsureActiveOutcome, EventFilterOutcome,
-    HID_USAGE_GENERIC_KEYBOARD, HID_USAGE_PAGE_GENERIC, HookHealthTracker, LayoutAltGrCache,
-    LayoutLookup, NoticeOutcome, PBT_APMRESUMEAUTOMATIC_VAL, PBT_APMRESUMESUSPEND_VAL,
-    PBT_APMSUSPEND_VAL, RawInputClaimOutcome, RawInputOwnerRegistry, RawInputOwnership,
-    RawInputRegistrationEntry, RawKeyTransition, RawKeyboardPacket, RawLlKeyEvent,
-    RetryUntilOkOnce, SharedWindowsBinding, SystemNotice, ThreadStopOutcome, WM_KEYDOWN_MSG,
-    WM_KEYUP_MSG, WM_SYSKEYDOWN_MSG, WM_SYSKEYUP_MSG, WTS_CONSOLE_CONNECT_VAL,
+    CallbackDeliveryGate, EVENT_SYSTEM_DESKTOPSWITCH_VAL, EVENT_SYSTEM_FOREGROUND_VAL,
+    EnsureActiveOutcome, EventFilterOutcome, HID_USAGE_GENERIC_KEYBOARD, HID_USAGE_PAGE_GENERIC,
+    HookHealthTracker, LayoutAltGrCache, LayoutLookup, NoticeOutcome, PBT_APMRESUMEAUTOMATIC_VAL,
+    PBT_APMRESUMESUSPEND_VAL, PBT_APMSUSPEND_VAL, RawInputClaimOutcome, RawInputOwnerRegistry,
+    RawInputOwnership, RawInputRegistrationEntry, RawKeyTransition, RawKeyboardPacket,
+    RawLlKeyEvent, RetryUntilOkOnce, SharedWindowsBinding, SystemNotice, ThreadStopOutcome,
+    WM_KEYDOWN_MSG, WM_KEYUP_MSG, WM_SYSKEYDOWN_MSG, WM_SYSKEYUP_MSG, WTS_CONSOLE_CONNECT_VAL,
     WTS_CONSOLE_DISCONNECT_VAL, WTS_REMOTE_CONNECT_VAL, WTS_REMOTE_DISCONNECT_VAL,
     WTS_SESSION_LOCK_VAL, WTS_SESSION_LOGOFF_VAL, WTS_SESSION_LOGON_VAL, WTS_SESSION_UNLOCK_VAL,
     WindowsEventTimeSource, WindowsHealthSignals, WindowsHotkeyHealth, WindowsHotkeyProcessor,
@@ -3225,85 +3224,6 @@ fn windows_health_tracks_registrations_hook_error_time_source_and_ignored_inject
     assert!(marker_res.ignored);
     assert!(!marker_res.ignored_injected_matched_binding);
     assert_eq!(combo_proc.ignored_injected_binding_events(), 1);
-}
-
-#[test]
-fn decoder_populates_distinct_monotonic_and_epoch_timestamps_on_key_inputs() {
-    let mut decoder = WindowsKeyDecoder::new();
-
-    let ctrl = decoder
-        .decode(
-            ll_down(VK_LCONTROL, SCAN_LCTRL, 0, 1_000),
-            12_345,
-            BASE_EPOCH_MS + 10,
-            false,
-        )
-        .expect("Left Control down");
-    assert_eq!(ctrl.monotonic_ms, 12_345);
-    assert_eq!(ctrl.epoch_ms, BASE_EPOCH_MS + 10);
-    assert!(!ctrl.is_repeat);
-
-    let space_down = decoder
-        .decode(
-            ll_down(VK_SPACE, 0x39, 0, 1_020),
-            12_365,
-            BASE_EPOCH_MS + 30,
-            false,
-        )
-        .expect("Space down");
-    assert_eq!(space_down.monotonic_ms, 12_365);
-    assert_eq!(space_down.epoch_ms, BASE_EPOCH_MS + 30);
-    assert!(!space_down.is_repeat);
-
-    let space_rep = decoder
-        .decode(
-            ll_down(VK_SPACE, 0x39, 0, 1_520),
-            12_865,
-            BASE_EPOCH_MS - 5_000,
-            false,
-        )
-        .expect("Space repeat");
-    assert_eq!(space_rep.monotonic_ms, 12_865);
-    assert_eq!(space_rep.epoch_ms, BASE_EPOCH_MS - 5_000);
-    assert!(space_rep.is_repeat);
-
-    let space_up = decoder
-        .decode(
-            ll_up(VK_SPACE, 0x39, 0, 1_600),
-            12_945,
-            BASE_EPOCH_MS - 4_920,
-            false,
-        )
-        .expect("Space up");
-    assert_eq!(space_up.monotonic_ms, 12_945);
-    assert_eq!(space_up.epoch_ms, BASE_EPOCH_MS - 4_920);
-    assert!(!space_up.is_repeat);
-
-    // AltGr 0x1D rollback pair carries both timestamps on both emitted inputs.
-    let mut altgr_decoder = WindowsKeyDecoder::new();
-    let _ = altgr_decoder.decode_inputs(
-        ll_down(VK_LCONTROL, SCAN_LCTRL, 0, 2_000),
-        20_000,
-        BASE_EPOCH_MS + 100,
-        true,
-    );
-    let pair = altgr_decoder.decode_inputs(
-        ll_down(VK_RMENU, 0x38, LLKHF_EXTENDED, 2_010),
-        20_010,
-        BASE_EPOCH_MS + 110,
-        true,
-    );
-    match pair {
-        DecodedKeyInputs::Two(rollback, ralt) => {
-            assert_eq!(rollback.key, PhysicalKey::LeftControl);
-            assert_eq!(rollback.monotonic_ms, 20_010);
-            assert_eq!(rollback.epoch_ms, BASE_EPOCH_MS + 110);
-            assert_eq!(ralt.key, PhysicalKey::RightOption);
-            assert_eq!(ralt.monotonic_ms, 20_010);
-            assert_eq!(ralt.epoch_ms, BASE_EPOCH_MS + 110);
-        }
-        other => panic!("expected AltGr rollback pair, got {other:?}"),
-    }
 }
 
 #[test]

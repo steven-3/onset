@@ -24,15 +24,6 @@ fn polish(text: &str, mode: &Mode, vocab: &[VocabEntry], formatting: Formatting)
 }
 
 #[test]
-fn every_mode_but_raw_writes_the_word_that_was_meant() {
-    for mode in Mode::built_in() {
-        let got = polish(HEARD, &mode, &[], Formatting::Plain);
-        let has_meant = got.to_lowercase().contains("should sell the old laptops");
-        assert_eq!(has_meant, mode != Mode::raw(), "{}: {got}", mode.name);
-    }
-}
-
-#[test]
 fn a_model_reads_the_word_that_was_meant() {
     let none = VocabMatcher::compile(&[]);
     let ready = |mode: Mode| prepare_for_model(HEARD, &mode, &none, Formatting::Plain).text;

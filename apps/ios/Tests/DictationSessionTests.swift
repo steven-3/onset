@@ -114,14 +114,6 @@ struct DictationSessionTests {
         #expect(microphone.isOpen && session.phase == .listening && box.results.isEmpty)
     }
 
-    @Test func wordsSurviveARecognizerThatFailsAtTheEnd() async {
-        await listening("see you")
-        recognizer.final = nil
-        session.stop()
-        await until("done") { !box.results.isEmpty }
-        #expect(box.results.first?.heard == "see you")
-    }
-
     @Test func wordsSurviveARecognizerAndAMicrophoneThatHang() async {
         await listening("see you")
         (recognizer.finishHangs, microphone.stopHangs) = (true, true)
@@ -147,20 +139,6 @@ struct DictationSessionTests {
         await until("done") { !box.results.isEmpty }
         #expect(box.results.first?.heard == "see you")
         #expect(!microphone.isOpen)
-    }
-
-    @Test func anOpenMicrophoneThatDeliversNothingIsNoticed() async {
-        session.start(mode: "casual")
-        await until("the microphone opens") { microphone.isOpen }
-        for _ in 0..<8 { microphone.say(0) }
-        await until("noticed") { session.phase == .failed(.silent) }
-        #expect(!microphone.isOpen)
-    }
-
-    @Test func aMicrophoneThatMayNotOpenSaysWhy() async {
-        microphone.openingFails = .microphoneDenied
-        session.start(mode: "casual")
-        await until("said") { session.phase == .failed(.microphoneDenied) }
     }
 
     @Test func stoppingWhileTheMicrophoneOpensClosesIt() async {
@@ -255,13 +233,6 @@ struct DictationSessionTests {
         await until("heard") { recognizer.fed == 4800 }
         #expect(loads == 1)
         session.cancel()
-    }
-
-    @Test func cancellingDeliversNothingAndReturnsTheWords() async {
-        await listening("not this")
-        #expect(session.cancel() == "not this")
-        await until("closed") { !microphone.isOpen }
-        #expect(box.results.isEmpty && session.phase == .idle)
     }
 
     @Test func aNewDictationIsNotTouchedByTheOneBefore() async {

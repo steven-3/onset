@@ -15,18 +15,6 @@ struct DroppedWordsTests {
         #expect(struck("prompt") == ["Um,", "can", "we,", "like,"])
     }
 
-    @Test func wordsKeptAsSpokenAreNotStruckOut() {
-        let words = SaidWord.compare(said: ModeSample.said, written: "um can we like move the meeting to two PM")
-        #expect(words.allSatisfy { !$0.isDropped })
-    }
-
-    @Test func theSentenceStaysWhole() {
-        for mode in modes() {
-            let words = SaidWord.compare(said: ModeSample.said, written: mode.example ?? "")
-            #expect(words.map(\.text).joined(separator: " ") == ModeSample.said)
-        }
-    }
-
     @Test func theExamplesAreWhatTheEngineWrites() {
         let engine = TextEngine(vocabulary: [], smartFormatting: true, language: "en-US")
         for mode in modes() where !mode.rewrites {

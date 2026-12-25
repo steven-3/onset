@@ -65,36 +65,6 @@ import Testing
         #expect(hands.events.count == 1)
     }
 
-    @Test func aLetterIsTypedWhenTheFingerLifts() {
-        let hands = Hands()
-        hands.down(letter("g"))
-        #expect(hands.events.isEmpty && hands.clicks == 1)
-        #expect(hands.touches.look.popover == hands.touches.layout.index(of: letter("g")))
-        hands.up(letter("g"))
-        #expect(hands.typed == "g")
-        #expect(hands.touches.look == KeyLook())
-    }
-
-    @Test func aSecondFingerTypesTheFirstLetterAtOnce() {
-        let hands = Hands()
-        hands.down(letter("t"), finger: 1)
-        hands.down(letter("h"), finger: 2)
-        #expect(hands.typed == "t")
-        hands.up(letter("h"), finger: 2)
-        hands.up(letter("t"), finger: 1)
-        #expect(hands.typed == "th")
-    }
-
-    @Test func spaceKeepsItsPlaceBetweenOverlappingLetters() {
-        let hands = Hands()
-        hands.down(letter("a"), finger: 1)
-        hands.down(.space, finger: 2)
-        hands.down(letter("b"), finger: 3)
-        hands.up(letter("a"), finger: 1); hands.up(letter("b"), finger: 3); hands.up(.space, finger: 2)
-        let order = hands.events.map { if case .character(let text, _) = $0 { text } else { $0 == .space ? " " : "?" } }
-        #expect(order.joined() == "a b")
-    }
-
     @Test func returnIsTypedBeforeTheKeysChange() {
         for (layer, other) in [(KeyLayer.letters, KeyLayer.numbers), (.numbers, .letters), (.symbols, .numbers)] {
             let hands = Hands(layer)

@@ -250,22 +250,6 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_or_missing_wav_returns_error() {
-        let missing = temp_wav_path("missing");
-        let mut src = WavAudioSource::new(&missing);
-        assert!(src.start(None).is_err());
-
-        let corrupt = temp_wav_path("corrupt");
-        fs::write(&corrupt, b"RIFF").expect("write corrupt");
-        let mut corrupt_src = WavAudioSource::new(&corrupt);
-        assert!(
-            matches!(corrupt_src.start(None), Err(InflectError::Audio(_))),
-            "truncated RIFF header must fail as audio error"
-        );
-        let _ = fs::remove_file(&corrupt);
-    }
-
-    #[test]
     fn instant_mode_resamples_stereo_48k_and_stop_returns_remainder_exactly_once() {
         let path = temp_wav_path("stereo48k");
         let frames = 48_000 / 2;

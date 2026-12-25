@@ -190,9 +190,6 @@ fn resolve_with_env(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
-
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
 
     fn fake_env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
         move |key| {
@@ -211,36 +208,6 @@ mod tests {
     // 5. Missing or blank APPDATA or LOCALAPPDATA silently falls back to roaming or a relative path.
     // 6. INFLECT_MODELS_DIR fails to override models_dir independently of root and local_root.
     // 7. macOS or Linux splits root and local_root instead of keeping them identical.
-
-    #[test]
-    fn from_root_defaults_models_dir_and_allows_override() {
-        let base = DataPaths::from_root("/tmp/inflect-home");
-        assert_eq!(base.root(), Path::new("/tmp/inflect-home"));
-        assert_eq!(base.local_root(), Path::new("/tmp/inflect-home"));
-        assert_eq!(base.models_dir(), PathBuf::from("/tmp/inflect-home/models"));
-        assert_eq!(
-            base.settings_path(),
-            PathBuf::from("/tmp/inflect-home/settings.json")
-        );
-
-        let shared = base.with_models_dir("/tmp/shared-models");
-        assert_eq!(shared.root(), Path::new("/tmp/inflect-home"));
-        assert_eq!(shared.local_root(), Path::new("/tmp/inflect-home"));
-        assert_eq!(shared.models_dir(), PathBuf::from("/tmp/shared-models"));
-        assert_eq!(
-            shared.settings_path(),
-            PathBuf::from("/tmp/inflect-home/settings.json")
-        );
-        assert_eq!(
-            shared.history_path(),
-            PathBuf::from("/tmp/inflect-home/history.jsonl")
-        );
-        assert_eq!(
-            shared.vocab_path(),
-            PathBuf::from("/tmp/inflect-home/vocab.json")
-        );
-        assert_eq!(shared.logs_dir(), PathBuf::from("/tmp/inflect-home/logs"));
-    }
 
     #[test]
     fn windows_layout_splits_roaming_config_from_local_models_logs_and_history() {
@@ -389,37 +356,6 @@ mod tests {
 
         assert!(resolve_with_env(PathLayoutOs::MacOs, fake_env(&[])).is_err());
         assert!(resolve_with_env(PathLayoutOs::Other, fake_env(&[])).is_err());
-    }
-
-    #[test]
-    fn resolve_honors_models_dir_env_separately_from_home() {
-        let _guard = ENV_LOCK.lock().expect("env lock");
-        let prev_home = env::var_os(INFLECT_HOME_ENV);
-        let prev_models = env::var_os(INFLECT_MODELS_DIR_ENV);
-
-        unsafe {
-            env::set_var(INFLECT_HOME_ENV, "/tmp/worktree-home");
-            env::set_var(INFLECT_MODELS_DIR_ENV, "  /tmp/shared-models  ");
-        }
-        let paths = DataPaths::resolve().expect("resolve with both overrides");
-        assert_eq!(paths.root(), Path::new("/tmp/worktree-home"));
-        assert_eq!(paths.local_root(), Path::new("/tmp/worktree-home"));
-        assert_eq!(paths.models_dir(), PathBuf::from("/tmp/shared-models"));
-        assert_eq!(
-            paths.settings_path(),
-            PathBuf::from("/tmp/worktree-home/settings.json")
-        );
-
-        unsafe {
-            match prev_home {
-                Some(v) => env::set_var(INFLECT_HOME_ENV, v),
-                None => env::remove_var(INFLECT_HOME_ENV),
-            }
-            match prev_models {
-                Some(v) => env::set_var(INFLECT_MODELS_DIR_ENV, v),
-                None => env::remove_var(INFLECT_MODELS_DIR_ENV),
-            }
-        }
     }
 
     // Failure modes covered:

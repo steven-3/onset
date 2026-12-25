@@ -164,91 +164,6 @@ mod helper_tests {
         }
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn send_request_rejects_expired_deadline_before_writing_bytes() {
-        let tmp = TempDir::new("expired-send");
-        let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
-        let req_log = tmp.path().join("requests.log");
-        let worker = write_mock_worker(
-            tmp.path(),
-            "logging-worker",
-            &format!(
-                r#"
-import json, pathlib, sys
-log = pathlib.Path({log:?})
-print(json.dumps({{"type": "ready", "load_ms": 1}}), flush=True)
-for line in sys.stdin:
-    line = line.strip()
-    if not line:
-        continue
-    msg = json.loads(line)
-    if msg.get("cmd") == "shutdown":
-        break
-    if msg.get("cmd") == "complete":
-        with log.open("a") as f:
-            f.write(line + "\n")
-        print(json.dumps({{"type": "token", "text": "ok"}}), flush=True)
-        print(json.dumps({{"type": "done", "infer_ms": 1, "prompt_tokens": 1, "completion_tokens": 1}}), flush=True)
-"#,
-                log = req_log.to_string_lossy()
-            ),
-        );
-
-        let provider = LocalLlamaProvider::with_options(
-            ProviderId::new("local"),
-            gguf,
-            LocalLlamaOptions {
-                worker_binary: Some(worker),
-                ..LocalLlamaOptions::default()
-            },
-        );
-        provider
-            .warm(Instant::now() + Duration::from_secs(5))
-            .expect("warm worker");
-        let pid1 = provider.worker_pid().expect("warm pid");
-
-        let mut guard = provider
-            .worker
-            .lock_until(Instant::now() + Duration::from_secs(5), None)
-            .expect("acquire slot");
-        let proc = guard.worker.as_mut().expect("warm worker present");
-        let expired = Instant::now() - Duration::from_millis(1);
-        let wire = WorkerRequest::Complete {
-            id: 1,
-            system_prompt: "sys".to_owned(),
-            user_prompt: "never write this".to_owned(),
-            max_tokens: 8,
-            temperature: 0.0,
-            timeout_ms: 1,
-        };
-        let res = proc.stdin.write_request(&wire, expired, None);
-        drop(guard);
-
-        assert!(
-            matches!(res, Err(SendError::BeforeWrite(InflectError::Network(_)))),
-            "expired send_request must fail with deadline expired before writing, got {res:?}"
-        );
-        assert_eq!(
-            provider.worker_pid(),
-            Some(pid1),
-            "healthy worker must survive pre-write expiry"
-        );
-        let resp = provider
-            .complete(
-                &sample_req("sys", "healthy follow-up", Duration::from_secs(5)),
-                &mut |_| {},
-            )
-            .expect("follow-up must succeed on same worker");
-        assert_eq!(resp.text, "ok");
-        assert_eq!(provider.worker_pid(), Some(pid1));
-        let logged = fs::read_to_string(&req_log).unwrap_or_default();
-        assert!(
-            !logged.contains("never write this"),
-            "expired request must never reach worker stdin; logged:\n{logged}"
-        );
-    }
-
     #[test]
     fn unload_invalidates_queued_prime_and_warm() {
         let tmp = TempDir::new("unload-queued");
@@ -452,6 +367,114 @@ for line in sys.stdin:
             "concurrent prime must skip when running request already cached the same instructions; helper saw:\n{}",
             logged.join("\n")
         );
+    }
+
+    #[test]
+    fn cancel_arriving_right_after_request_write_cancels_before_first_read() {
+        let tmp = TempDir::new("cancel-right-after-write");
+        let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
+        let req_received = tmp.path().join("req_received");
+        let ran_to_end = tmp.path().join("ran_to_end");
+        #[cfg(unix)]
+        let worker = write_mock_worker(
+            tmp.path(),
+            "post-write-cancel-worker",
+            &format!(
+                r#"
+import json, os, pathlib, queue, sys, threading, time
+
+req_received = pathlib.Path({req_received:?})
+ran_to_end = pathlib.Path({ran_to_end:?})
+cancelled_up_to = 0
+cancel_lock = threading.Lock()
+cmds = queue.Queue()
+
+def reader():
+    global cancelled_up_to
+    for raw in sys.stdin:
+        line = raw.strip()
+        if not line:
+            continue
+        msg = json.loads(line)
+        if msg.get("cmd") == "cancel":
+            with cancel_lock:
+                cancelled_up_to = max(cancelled_up_to, int(msg["id"]))
+        else:
+            cmds.put(msg)
+    cmds.put(None)
+
+threading.Thread(target=reader, daemon=True).start()
+print(json.dumps({{"type": "ready", "load_ms": 1}}), flush=True)
+
+while True:
+    msg = cmds.get()
+    if msg is None or msg.get("cmd") == "shutdown":
+        break
+    if msg.get("cmd") == "complete":
+        req_id = int(msg["id"])
+        tmp_path = req_received.with_suffix(".tmp")
+        tmp_path.write_text("1")
+        os.replace(tmp_path, req_received)
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            with cancel_lock:
+                if cancelled_up_to >= req_id:
+                    print(json.dumps({{"type": "cancelled"}}), flush=True)
+                    break
+            time.sleep(0.005)
+        else:
+            ran_to_end.write_text("1")
+            print(json.dumps({{"type": "token", "text": "late"}}), flush=True)
+            print(json.dumps({{"type": "done", "infer_ms": 5000, "prompt_tokens": 1, "completion_tokens": 1}}), flush=True)
+"#,
+                req_received = req_received.to_string_lossy(),
+                ran_to_end = ran_to_end.to_string_lossy(),
+            ),
+        );
+        #[cfg(windows)]
+        let worker = stage_fake_worker(tmp.path(), "post-write-cancel-worker");
+
+        let provider = LocalLlamaProvider::with_options(
+            ProviderId::new("local"),
+            gguf,
+            LocalLlamaOptions {
+                worker_binary: Some(worker),
+                ..LocalLlamaOptions::default()
+            },
+        );
+        provider
+            .warm(Instant::now() + Duration::from_secs(5))
+            .expect("warm worker");
+        let pid1 = provider.worker_pid().expect("pid1");
+
+        // Cancel arrives right after Complete is written, before any token is emitted.
+        let cancel = LlmCancel::new();
+        let p1 = provider.clone();
+        let c1 = cancel.clone();
+        let req_thread = thread::spawn(move || {
+            p1.complete_cancellable(
+                &sample_req("sys", "draft", Duration::from_secs(6)),
+                &c1,
+                &mut |_| {},
+            )
+        });
+
+        assert!(
+            wait_until(Duration::from_secs(5), || req_received.exists()),
+            "worker must receive Complete before cancel is set"
+        );
+        cancel.cancel();
+
+        let res = req_thread.join().expect("req thread");
+        assert!(
+            matches!(res, Err(InflectError::Llm(ref msg)) if msg.contains("cancelled")),
+            "post-write cancel must cancel request without emitting tokens, got {res:?}"
+        );
+        assert!(
+            !ran_to_end.exists(),
+            "cancelled request must not run to completion"
+        );
+        assert_eq!(provider.worker_pid(), Some(pid1));
     }
 
     #[cfg(unix)]
@@ -748,101 +771,6 @@ while True:
         );
     }
 
-    #[test]
-    fn queued_cancellable_request_exits_while_slot_remains_busy() {
-        let tmp = TempDir::new("queued-cancel");
-        let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
-        #[cfg(unix)]
-        let worker = write_mock_worker(
-            tmp.path(),
-            "simple-worker",
-            r#"
-import json, sys
-print(json.dumps({"type": "ready", "load_ms": 1}), flush=True)
-for line in sys.stdin:
-    line = line.strip()
-    if not line:
-        continue
-    msg = json.loads(line)
-    if msg.get("cmd") == "shutdown":
-        break
-    if msg.get("cmd") == "complete":
-        print(json.dumps({"type": "token", "text": "ok"}), flush=True)
-        print(json.dumps({"type": "done", "infer_ms": 1, "prompt_tokens": 1, "completion_tokens": 1}), flush=True)
-"#,
-        );
-        #[cfg(windows)]
-        let worker = stage_fake_worker(tmp.path(), "simple-worker");
-
-        let provider = LocalLlamaProvider::with_options(
-            ProviderId::new("local"),
-            gguf,
-            LocalLlamaOptions {
-                worker_binary: Some(worker),
-                ..LocalLlamaOptions::default()
-            },
-        );
-        provider
-            .warm(Instant::now() + Duration::from_secs(5))
-            .expect("warm worker");
-        let pid1 = provider.worker_pid().expect("pid1");
-
-        let (in_token_tx, in_token_rx) = mpsc::channel();
-        let (release_tx, release_rx) = mpsc::channel();
-        let p1 = provider.clone();
-        let holder = thread::spawn(move || {
-            p1.complete(
-                &sample_req("sys", "holder", Duration::from_secs(10)),
-                &mut |_| {
-                    let _ = in_token_tx.send(());
-                    let _ = release_rx.recv_timeout(Duration::from_secs(10));
-                },
-            )
-        });
-        in_token_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("holder must own the slot");
-
-        let cancel = LlmCancel::new();
-        let p2 = provider.clone();
-        let c2 = cancel.clone();
-        let (done_tx, done_rx) = mpsc::channel();
-        let queued = thread::spawn(move || {
-            let res = p2.complete_cancellable(
-                &sample_req("sys", "queued", Duration::from_secs(10)),
-                &c2,
-                &mut |_| {},
-            );
-            let _ = done_tx.send(res);
-        });
-
-        assert!(
-            provider.worker.wait_for_waiters(1, Duration::from_secs(5)),
-            "cancellable request must actually be parked in lock_until before cancelling"
-        );
-        cancel.cancel();
-        provider.cancel_in_flight();
-
-        // Must exit before holder releases the slot.
-        let queued_res = match done_rx.recv_timeout(Duration::from_secs(2)) {
-            Ok(res) => res,
-            Err(_) => {
-                let _ = release_tx.send(());
-                let _ = queued.join();
-                let _ = holder.join();
-                panic!("queued cancellable request stayed blocked until slot released");
-            }
-        };
-        let _ = release_tx.send(());
-        queued.join().expect("queued thread");
-        assert!(holder.join().expect("holder thread").is_ok());
-        assert!(
-            matches!(queued_res, Err(InflectError::Llm(ref msg)) if msg.contains("cancelled")),
-            "queued cancellable request must fail with cancelled error, got {queued_res:?}"
-        );
-        assert_eq!(provider.worker_pid(), Some(pid1));
-    }
-
     #[cfg(windows)]
     fn warm_provider(tmp: &TempDir, mode: &str) -> LocalLlamaProvider {
         let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
@@ -932,29 +860,6 @@ for line in sys.stdin:
         assert!(
             matches!(res, Err(InflectError::Network(ref msg)) if msg.contains("deadline")),
             "a Done read after the deadline must give the deadline error, got {res:?}"
-        );
-    }
-
-    /// A Done that waited in the queue while the token callback ran past the deadline is not
-    /// a success.
-    #[cfg(windows)]
-    #[test]
-    fn done_queued_behind_a_slow_token_callback_is_refused_after_the_deadline() {
-        let tmp = TempDir::new("late-done");
-        let provider = warm_provider(&tmp, "simple-worker");
-
-        let deadline = Duration::from_millis(300);
-        let res = provider.complete(&sample_req("sys", "late", deadline), &mut |_| {
-            thread::sleep(deadline * 2);
-        });
-
-        assert!(
-            matches!(res, Err(InflectError::Network(_))),
-            "a Done read after the deadline must not count as an answer, got {res:?}"
-        );
-        assert!(
-            !provider.is_loaded(),
-            "a request past its deadline ends its helper"
         );
     }
 

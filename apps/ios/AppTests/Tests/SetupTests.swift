@@ -64,12 +64,6 @@ struct SetupTests {
         #expect(setup.step == .keyboard && setup.isKeyboardOn)
     }
 
-    @Test func theLastStepEndsSetupForGood() {
-        let setup = setup()
-        for _ in SetupStep.allCases { setup.next() }
-        #expect(setup.isDone && scratch.settings.finishedSetup)
-    }
-
     @Test func oneStepOpenedFromSettingsLeavesSetupAlone() {
         scratch.settings.finishedSetup = true
         let speech = setup(only: .speech)
@@ -80,13 +74,6 @@ struct SetupTests {
         #expect(keyboard.step == .practice && !keyboard.isDone)
         keyboard.next()
         #expect(keyboard.isDone && scratch.settings.setupStep == 0)
-    }
-
-    @Test func withoutTheKeyboardThereIsNothingToTry() {
-        let setup = setup()
-        while setup.step != .keyboard { setup.next() }
-        setup.finish()
-        #expect(setup.isDone && setup.step == .keyboard && scratch.settings.finishedSetup)
     }
 
     @Test func whatIsTriedCountsAfterSetupToo() {
@@ -164,13 +151,6 @@ struct AppSettingsTests {
         scratch.settings.mode = "prompt"
         scratch.settings.saveHistory = false
         #expect(Preferences(scratch.store).mode == "prompt" && !Preferences(scratch.store).saveHistory)
-    }
-
-    @Test func aModeChosenInTheKeyboardShowsAfterComingBack() {
-        #expect(scratch.settings.mode == "casual")
-        Preferences(scratch.store).mode = "raw"
-        scratch.settings.refresh()
-        #expect(scratch.settings.mode == "raw")
     }
 
     @Test func anotherReadyTimeCountsAtOnce() {

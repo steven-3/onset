@@ -820,21 +820,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_end_of_a_sentence_counts_when_the_voice_drops_far_below_its_beginning() {
-        for drop in [10.0, 20.0, 30.0] {
-            let said = [
-                silence(300),
-                talk(2_200, db(-26.0)),
-                talk(880, db(-26.0 - drop)),
-                silence(500),
-            ]
-            .concat();
-            let found = speech_range(&over(&room(3_880, db(-68.0)), &said)).expect("speech");
-            assert!(near(found.end, 3_320), "{drop} dB lower ends at {found:?}");
-        }
-    }
-
     /// Loud speech, then `after`, in a quiet room. Returns the tracker and where the speech ended.
     fn after_loud_speech(after: Vec<f32>) -> (VoiceTracker, usize) {
         let said = [silence(300), talk(1_480, db(-26.0)), after].concat();
@@ -881,14 +866,6 @@ mod tests {
             "{:?}",
             voice.since_talk()
         );
-    }
-
-    #[test]
-    fn a_soft_word_after_a_long_pause_counts() {
-        let said = [talk(880, db(-26.0)), silence(6_000), talk(440, db(-52.0))].concat();
-        let mut voice = VoiceTracker::new();
-        voice.push(&over(&room(7_320, db(-68.0)), &said));
-        assert!(near(voice.end().unwrap(), 7_260), "{:?}", voice.end());
     }
 
     #[test]

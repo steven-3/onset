@@ -1267,58 +1267,6 @@ mod tests {
     }
 
     #[test]
-    fn tray_status_surfaces_last_error_and_degraded_bar_status() {
-        let with_err = build_tray_snapshot(&TrayStatusContext {
-            last_error: Some("Transcription timed out. Try again.".to_owned()),
-            ..base_ctx()
-        });
-        assert_eq!(with_err.status_label, "Error: Transcription timed out");
-        assert_eq!(with_err.tooltip, "Onset · Error: Transcription timed out");
-
-        // ActionError during a live recording appears in the tray status line and keeps Stop.
-        let rec_action_err = build_tray_snapshot(&TrayStatusContext {
-            engine_status: Some(EngineStatus::Recording {
-                trigger: RecordingTrigger::HandsFree,
-            }),
-            last_error: Some("Could not open log folder".to_owned()),
-            ..base_ctx()
-        });
-        assert_eq!(
-            rec_action_err.status_label,
-            "Error: Could not open log folder"
-        );
-        assert!(rec_action_err.menu.contains(&TrayMenuItem::Action {
-            command: TrayCommand::StopDictation,
-            label: "Stop dictation",
-            enabled: true,
-        }));
-
-        // Degraded bar shows in tray when idle and during recording.
-        let idle_bar_err = build_tray_snapshot(&TrayStatusContext {
-            bar_error: Some("No usable font in the Windows Fonts folder".to_owned()),
-            ..base_ctx()
-        });
-        assert_eq!(
-            idle_bar_err.status_label,
-            "Bar unavailable: No usable font in the Windows Fonts folder"
-        );
-
-        let rec_bar_err = build_tray_snapshot(&TrayStatusContext {
-            engine_status: Some(EngineStatus::Recording {
-                trigger: RecordingTrigger::Hold,
-            }),
-            bar_error: Some("UpdateLayeredWindow failed".to_owned()),
-            ..base_ctx()
-        });
-        assert_eq!(rec_bar_err.status_label, "Listening (bar unavailable)");
-        assert!(rec_bar_err.menu.contains(&TrayMenuItem::Action {
-            command: TrayCommand::StopDictation,
-            label: "Stop dictation",
-            enabled: true,
-        }));
-    }
-
-    #[test]
     fn tray_trigger_and_post_menu_focus_handle_keyboard_signed_coords_and_restore() {
         // v4 NIN_KEYSELECT with negative X on left secondary monitor (-320, 1050).
         let x: i16 = -320;

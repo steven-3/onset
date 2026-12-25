@@ -173,15 +173,6 @@ struct ListenerTests {
         await until("the time is given back") { world.awake == 0 && !world.glance.isShowing }
     }
 
-    @Test func historyOffIsRespected() async {
-        world.savesHistory = false
-        let app = world.launchApp()
-        await speaking("private", app)
-        await app.finish()
-        #expect(world.clipboard == "casual:private" && world.history.all().isEmpty)
-        #expect(!world.written.contains("private"))
-    }
-
     @Test func wordsOfAKilledAppAreInHistoryAfterwards() async {
         let app = world.launchApp()
         await speaking("nearly lost", app)

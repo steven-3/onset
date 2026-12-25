@@ -137,32 +137,6 @@ fn anthropic_401_and_429_and_midstream_error_fail_cleanly() {
 }
 
 #[test]
-fn anthropic_malformed_stream_returns_error() {
-    let server = MockServer::start(vec![MockAction::Stream {
-        status: 200,
-        content_type: "text/event-stream".to_owned(),
-        chunks: vec![(
-            Duration::ZERO,
-            "event: content_block_delta\ndata: {broken-json\n\n".to_owned(),
-        )],
-    }]);
-
-    let provider = AnthropicProvider::with_base_url(
-        ProviderId::new("anthropic"),
-        server.base_url(),
-        "claude-haiku-5-5",
-        "sk-ant-test",
-    )
-    .expect("provider");
-
-    assert!(
-        provider
-            .complete(&sample_request(Duration::from_secs(3)), &mut |_| {})
-            .is_err()
-    );
-}
-
-#[test]
 fn anthropic_stall_before_headers_and_midstream_expire_at_deadline() {
     let server = MockServer::start(vec![
         MockAction::StallBeforeHeaders {

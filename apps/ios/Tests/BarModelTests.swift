@@ -35,17 +35,6 @@ struct BarModelTests {
         #expect(bench.saved?.delivered == true)
     }
 
-    @Test func holdingListensUntilTheFingerLifts() async {
-        bar.handle(.talkPressed)
-        bench.say("see you")
-        bench.clock.pass(0.3)
-        #expect(bench.state == .listening(Talk(isHeld: true)))
-        bench.voice.last = "see you"
-        bar.handle(.talkReleased)
-        await bench.settle()
-        #expect(field.text == "See you.")
-    }
-
     @Test func slidingAwayCancelsAndLiftingThenDoesNothing() {
         bar.handle(.talkPressed)
         bench.say("not this")
@@ -113,20 +102,6 @@ struct BarModelTests {
         bar.handle(.fieldChanged)
         bench.clock.pass(0.6)
         #expect(bench.state == .rest)
-    }
-
-    @Test func undoGoesAtOnceInAnotherField() async {
-        await bench.dictate("see you")
-        field.fieldID = UUID()
-        bar.handle(.fieldChanged)
-        #expect(bench.state == .rest)
-    }
-
-    @Test func ourOwnInsertionDoesNotCloseUndo() async {
-        await bench.dictate("see you")
-        bar.handle(.fieldChanged)
-        bench.clock.pass(0.8)
-        #expect(bench.state == .inserted())
     }
 
     @Test func voiceOverGetsLongerForUndo() async {

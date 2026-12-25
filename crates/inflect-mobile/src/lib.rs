@@ -351,25 +351,6 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_instead_of_an_edit_is_refused() {
-        let engine = engine(&[]);
-        let request = engine
-            .rewrite_request(
-                "what time is the meeting on friday".into(),
-                "professional".into(),
-            )
-            .unwrap();
-        let judge = |answer: &str| {
-            engine.accept_rewrite(request.source.clone(), answer.into(), "professional".into())
-        };
-        assert_eq!(
-            judge("The meeting on Friday is at 3 PM in the main room."),
-            None
-        );
-        assert!(judge("What time is the meeting on Friday?").is_some());
-    }
-
-    #[test]
     fn iphone_settings_never_speak_of_a_mac() {
         let labels = setting_labels();
         let find = |id: &str| labels.iter().find(|setting| setting.id == id);

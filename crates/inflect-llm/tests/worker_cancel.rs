@@ -197,6 +197,30 @@ fn complete_req(id: u64, transcript: &str, max_tokens: u32) -> WorkerRequest {
 }
 
 #[test]
+fn worker_preserves_cancel_delivered_before_complete_request() {
+    let _serial = REAL_WORKER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(model) =
+        require_local_llm_model("worker_preserves_cancel_delivered_before_complete_request")
+    else {
+        return;
+    };
+
+    let mut worker = SpawnedWorker::spawn(&model);
+    worker.send(&WorkerRequest::Cancel { id: 1 });
+    worker.send(&complete_req(1, "send the report on friday", 32));
+
+    let first_event = worker
+        .read_event(PATIENCE)
+        .expect("worker exited before responding");
+    worker.shutdown();
+
+    assert!(
+        matches!(first_event, WorkerEvent::Cancelled),
+        "Cancel delivered just before Complete must cancel request 1, got {first_event:?}"
+    );
+}
+
+#[test]
 fn worker_late_cancel_for_finished_request_does_not_affect_next_request() {
     let _serial = REAL_WORKER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let Some(model) = require_local_llm_model(

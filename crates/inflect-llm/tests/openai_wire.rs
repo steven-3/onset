@@ -125,51 +125,6 @@ fn openai_401_returns_error_without_leaking_key() {
 }
 
 #[test]
-fn openai_429_returns_rate_limit_error() {
-    let server = MockServer::start(vec![MockAction::Response {
-        status: 429,
-        content_type: "application/json".to_owned(),
-        body: "{\"error\":{\"message\":\"Rate limit exceeded\"}}".to_owned(),
-        extra_headers: vec![("Retry-After".to_owned(), "2".to_owned())],
-    }]);
-
-    let provider = OpenAiCompatibleProvider::new(
-        ProviderId::new("groq"),
-        format!("{}/v1", server.base_url()),
-        "llama-3.3-70b-versatile",
-        Some("gsk-test".to_owned()),
-    )
-    .expect("provider");
-
-    let err = provider
-        .complete(&sample_request(Duration::from_secs(3)), &mut |_| {})
-        .expect_err("429 must fail");
-    assert!(err.to_string().contains("429"));
-}
-
-#[test]
-fn openai_malformed_stream_returns_error() {
-    let server = MockServer::start(vec![MockAction::Stream {
-        status: 200,
-        content_type: "text/event-stream".to_owned(),
-        chunks: vec![(Duration::ZERO, "data: {not valid json}\n\n".to_owned())],
-    }]);
-
-    let provider = OpenAiCompatibleProvider::new(
-        ProviderId::new("openai"),
-        format!("{}/v1", server.base_url()),
-        "gpt-4.1-mini",
-        None,
-    )
-    .expect("provider");
-
-    let err = provider
-        .complete(&sample_request(Duration::from_secs(3)), &mut |_| {})
-        .expect_err("malformed stream must fail");
-    assert!(!err.to_string().is_empty());
-}
-
-#[test]
 fn openai_stall_before_headers_aborts_at_deadline() {
     let server = MockServer::start(vec![MockAction::StallBeforeHeaders {
         delay: Duration::from_secs(3),

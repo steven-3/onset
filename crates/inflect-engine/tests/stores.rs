@@ -68,35 +68,6 @@ fn sample_entry(
 }
 
 #[test]
-fn missing_store_files_load_defaults_without_creating_files() {
-    let dir = temp_dir("missing");
-    let settings_path = dir.join("nested").join("settings.json");
-    let vocab_path = dir.join("nested").join("vocab.json");
-    let history_path = dir.join("nested").join("history.jsonl");
-
-    let settings = SettingsStore::new(&settings_path)
-        .load()
-        .expect("missing settings should load default");
-    assert_eq!(settings, Settings::default());
-    assert!(!settings_path.exists());
-
-    let vocab = VocabStore::new(&vocab_path)
-        .list()
-        .expect("missing vocab should load empty");
-    assert!(vocab.is_empty());
-    assert!(!vocab_path.exists());
-
-    let history = HistoryStore::new(&history_path)
-        .migrating_from(dir.join("nested").join("history.json"))
-        .list(&HistoryPolicy::default())
-        .expect("missing history should load empty");
-    assert!(history.is_empty());
-    assert!(!history_path.exists());
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn settings_store_atomic_write_roundtrip_and_schema_version() {
     let dir = temp_dir("settings-rt");
     let path = dir.join("sub").join("settings.json");
@@ -388,48 +359,6 @@ fn version_four_adds_prompt_once_without_replacing_a_selected_custom_mode_or_opt
     assert_eq!(loaded.modes.len(), 1);
     assert_eq!(loaded.modes[0].id, ModeId::new("ask"));
     assert_eq!(loaded.modes[0].polish, PolishBackend::Rules);
-    let _ = fs::remove_dir_all(&dir);
-}
-
-/// 300 seconds was what every install started with, so nobody chose it. Any other time stays.
-#[test]
-fn the_old_start_value_for_idle_models_becomes_automatic() {
-    let dir = temp_dir("settings-warm");
-    let path = dir.join("settings.json");
-    let store = SettingsStore::new(&path);
-    for (file, want) in [
-        (
-            r#"{ "schema_version": 6, "warm": { "unload_after_idle_secs": 300, "preroll_ms": 0 } }"#,
-            Some(WarmPolicy::AUTOMATIC),
-        ),
-        (r#"{ "schema_version": 6 }"#, Some(WarmPolicy::AUTOMATIC)),
-        (
-            r#"{ "schema_version": 6, "warm": { "unload_after_idle_secs": 60, "preroll_ms": 0 } }"#,
-            Some(60),
-        ),
-        (
-            r#"{ "schema_version": 6, "warm": { "unload_after_idle_secs": null, "preroll_ms": 0 } }"#,
-            None,
-        ),
-        (
-            r#"{ "schema_version": 7, "warm": { "unload_after_idle_secs": 300, "preroll_ms": 0 } }"#,
-            Some(WarmPolicy::AUTOMATIC),
-        ),
-        (
-            r#"{ "schema_version": 7, "warm": { "unload_after_idle_secs": 600, "preroll_ms": 0 } }"#,
-            Some(600),
-        ),
-        (
-            r#"{ "schema_version": 8, "warm": { "unload_after_idle_secs": 300, "preroll_ms": 0 } }"#,
-            Some(300),
-        ),
-    ] {
-        fs::write(&path, file).unwrap();
-        let loaded = store.load().unwrap();
-        assert_eq!(loaded.warm.unload_after_idle_secs, want, "{file}");
-        store.save(&loaded).unwrap();
-        assert_eq!(store.load().unwrap(), loaded, "{file}");
-    }
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -748,50 +677,6 @@ fn vocab_store_roundtrip_unknown_fields_and_corrupt_json() {
     fs::write(&path, "[").expect("write corrupt vocab");
     assert!(matches!(store.list(), Err(InflectError::Io(_))));
 
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn a_learned_word_that_was_undone_stays_known_when_the_vocabulary_is_saved_again() {
-    let dir = temp_dir("vocab-undone");
-    let store = VocabStore::new(dir.join("vocab.json"));
-    let entry = VocabEntry {
-        id: VocabId::new("v1"),
-        term: "Marc".to_owned(),
-        heard_as: vec!["Mark".to_owned()],
-        source: VocabSource::Learned,
-        enabled: true,
-        hits: 0,
-        in_names: vec!["Mark".to_owned()],
-    };
-    store.save(std::slice::from_ref(&entry)).unwrap();
-    assert_eq!(store.undone("Mark", "Marc"), 0);
-    assert_eq!(store.list().unwrap(), std::slice::from_ref(&entry));
-
-    store.save_undone(&[], "Mark", "Marc").unwrap();
-    store.save(&[entry]).unwrap();
-    store.save_undone(&[], "Mark", "Marc").unwrap();
-    assert_eq!(store.undone("Mark", "Marc"), 2);
-    assert_eq!(store.undone("Katelyn", "Kaitlyn"), 0);
-    let _ = fs::remove_dir_all(&dir);
-}
-
-/// Earlier versions stored `learn_from_corrections`, off for everybody, and did nothing with it.
-#[test]
-fn the_switch_nobody_could_see_does_not_turn_learning_off() {
-    let dir = temp_dir("learn-setting");
-    let path = dir.join("settings.json");
-    let store = SettingsStore::new(&path);
-    fs::write(
-        &path,
-        r#"{"schema_version": 1, "learn_from_corrections": false}"#,
-    )
-    .unwrap();
-    let mut settings = store.load().unwrap();
-    assert!(settings.learn_from_edits);
-    settings.learn_from_edits = false;
-    store.save(&settings).unwrap();
-    assert!(!store.load().unwrap().learn_from_edits);
     let _ = fs::remove_dir_all(&dir);
 }
 

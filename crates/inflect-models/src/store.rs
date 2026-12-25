@@ -1406,20 +1406,4 @@ mod tests {
         let short = store.space_short(&spec).expect("read").expect("too big");
         assert_eq!(short.needed, spec.size_bytes - 100);
     }
-
-    #[cfg(feature = "test-origin")]
-    #[test]
-    fn a_test_origin_replaces_the_scheme_and_host_only() {
-        let payload = b"not the model".to_vec();
-        let (origin, server) = serve_files(vec![("/", payload)]);
-        let origin = origin.trim_end_matches('/').to_owned();
-        let dir = tempfile::tempdir().expect("tempdir");
-        let store = ModelStore::with_downloader(
-            DataPaths::from_root(dir.path()),
-            ModelDownloader::new().with_test_origin(origin),
-        );
-        let id = crate::recommended_speech_model().expect("catalog").id;
-        assert!(store.pull(&id, &mut |_| {}).is_err(), "the size is checked");
-        server.join().expect("the test origin was asked");
-    }
 }

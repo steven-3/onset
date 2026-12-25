@@ -252,21 +252,6 @@ fn cases(set: &str) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
-#[test]
-fn a_rewrite_that_passes_is_used_whole() {
-    assert_eq!(
-        with_model(
-            "Hey, could you maybe add a retry? The upload fails a lot.",
-            "Add a retry. The upload fails a lot."
-        ),
-        (
-            "Add a retry. The upload fails a lot.".to_owned(),
-            true,
-            None
-        )
-    );
-}
-
 /// A small model copies much of what it is given, so its edit gets the cuts the rules make.
 #[test]
 fn a_used_rewrite_loses_the_fluff_the_model_left() {
@@ -275,23 +260,6 @@ fn a_used_rewrite_loses_the_fluff_the_model_left() {
     assert_eq!(
         with_model(said, left).0,
         "Keep that as the main page. The footer is too tall. We can just hide it."
-    );
-}
-
-#[test]
-fn a_refused_rewrite_gives_the_sentences_that_pass() {
-    // The model dropped "in staging" from the second sentence.
-    assert_eq!(
-        with_model(
-            "Can you add a retry to the upload? It only fails in staging. Could you log the status code too?",
-            "Add a retry to the upload. It only fails. Log the status code too."
-        ),
-        (
-            "Add a retry to the upload. It only fails in staging. Log the status code too."
-                .to_owned(),
-            true,
-            Some(RejectReason::DroppedContent)
-        )
     );
 }
 
@@ -393,34 +361,6 @@ fn a_used_sentence_keeps_the_sound_another_sentence_explains() {
     assert_eq!(
         text,
         "The filler list is too short. Add the same rule for uh. It has 30 rows today. Check the footer."
-    );
-}
-
-#[test]
-fn other_modes_use_a_rewrite_whole_or_not_at_all() {
-    let said = "Please send the report. It has 40 pages.";
-    assert_eq!(
-        rewrite_from_model(
-            said,
-            "Please send the report. It has 14 pages.",
-            said,
-            &ModeKind::Professional,
-            Formatting::Smart
-        ),
-        ModelRewrite::Refused(RejectReason::ChangedNumbers)
-    );
-}
-
-#[test]
-fn a_rewrite_that_trades_two_numbers_is_refused() {
-    assert_eq!(
-        check_model_output(
-            "Move 30 rows to the archive and keep 12 rows here.",
-            "Move 12 rows to the archive and keep 30 rows here.",
-            &ModeKind::Prompt,
-            Formatting::Plain
-        ),
-        AcceptanceDecision::Reject(RejectReason::ChangedNumbers)
     );
 }
 

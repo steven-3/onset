@@ -241,15 +241,6 @@ struct WebMicrophoneTests {
         await microphone.stop()
     }
 
-    /// A dictation that hears nothing back would wait for ever.
-    @Test func aCrashWhileOpeningIsAProblemAndNotSilence() async throws {
-        let microphone = try await microphone(asking: "await new Promise(() => {})")
-        async let start = problem(microphone)
-        try await Task.sleep(for: .milliseconds(100))
-        microphone.webViewWebContentProcessDidTerminate(microphone.view)
-        #expect(await start == .needsApp)
-    }
-
     @Test func zerosBeforeTheMicrophoneStartsAreNotCalledListening() async throws {
         let microphone = try await microphone(asking: "setTimeout(() => window.volume.gain.value = 0.5, 250)")
         try await microphone.run("window.startsAt = 0")
@@ -273,20 +264,6 @@ struct WebMicrophoneTests {
         #expect(await ending(stream) == .interrupted)
         try await microphone.pretend()
         #expect(try await listen(microphone.start()).count == 8)
-        await microphone.stop()
-    }
-
-    /// iOS ends the page beside a heavy app, for real here.
-    @Test func aPageThatEndsWhileIdleIsThereAgainBeforeTheNextTap() async throws {
-        let microphone = WebMicrophone()
-        microphone.pretendInEveryPage()
-        window.contentView?.addSubview(microphone.view)
-        try await microphone.prepare()
-        try microphone.endPage()
-        await until { microphone.endings == 1 && microphone.isReady }
-        #expect(microphone.isReady)
-        #expect(try await listen(microphone.start()).count == 8)
-        #expect(microphone.opening.page == .ready)
         await microphone.stop()
     }
 

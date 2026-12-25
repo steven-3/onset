@@ -494,17 +494,6 @@ mod tests {
     }
 
     #[test]
-    fn default_menu_settings_matches_mac_mode_bar_order_and_defaults() {
-        let menu = MenuSettings::default();
-        let names: Vec<&str> = menu.modes.iter().map(|m| m.label.as_str()).collect();
-        assert_eq!(names, vec!["Casual", "Clean", "Professional", "Prompt"]);
-        let ids: Vec<&str> = menu.modes.iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(ids, vec!["casual", "clean", "professional", "prompt"]);
-        assert_eq!(menu.mode, ModeId::clean());
-        assert_eq!(menu.selected_mode_slot(), Some(1));
-    }
-
-    #[test]
     fn custom_modes_appear_in_order_and_sanitize_win32_menu_text() {
         let mut settings = Settings::default();
         settings

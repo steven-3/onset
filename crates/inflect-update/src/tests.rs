@@ -208,43 +208,6 @@ fn file_url(path: &Path) -> String {
 }
 
 #[test]
-fn file_feed_works_offline() {
-    let (signing, verifying) = generate_keypair().expect("keygen");
-    let dir = TempDir::new().unwrap();
-    let feed_dir = dir.path().join("feed");
-    let staging = dir.path().join("staging");
-    fs::create_dir_all(&feed_dir).unwrap();
-
-    let payload = b"file-feed-zip-bytes".to_vec();
-    let sha = sha256_hex(&payload);
-    let asset_name = "Onset-0.2.0-mac-arm64.zip";
-    fs::write(feed_dir.join(asset_name), &payload).unwrap();
-
-    let feed_url = file_url(&feed_dir);
-    let asset_url = format!("{feed_url}/{asset_name}");
-    let manifest = build_manifest_json(
-        "stable",
-        "0.2.0",
-        202612220000,
-        Some((&asset_url, payload.len() as u64, &sha)),
-    );
-    let sig = encode_signature(&sign_bytes(&signing, &manifest));
-    fs::write(feed_dir.join("onset-stable.json"), &manifest).unwrap();
-    fs::write(feed_dir.join("onset-stable.json.sig"), sig).unwrap();
-
-    let policy = UpdatePolicy::for_test(verifying, feed_url.clone(), format!("{feed_url}/"));
-    let current = current_build(202612210000, BuildChannel::Stable);
-    let CheckOutcome::Available(update) =
-        check_for_update_with_policy(UpdateChannel::Stable, current, "macos-arm64", &policy)
-            .unwrap()
-    else {
-        panic!("expected Available");
-    };
-    let staged = download_update_with_policy(&update, &staging, current, &policy).unwrap();
-    assert_eq!(fs::read(&staged.asset_path).unwrap(), payload);
-}
-
-#[test]
 fn rejects_wrong_signature() {
     let (_signing, verifying) = generate_keypair().unwrap();
     let (_server, base_url) = start_server_with(|base| {

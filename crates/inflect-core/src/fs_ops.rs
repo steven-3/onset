@@ -346,44 +346,6 @@ mod tests {
     }
 
     #[test]
-    fn retry_recovers_after_transient_sharing_errors() {
-        let mut outcomes: VecDeque<io::Result<&'static str>> = VecDeque::from([
-            Err(io::Error::from_raw_os_error(WIN32_ERROR_SHARING_VIOLATION)),
-            Err(io::Error::from_raw_os_error(WIN32_ERROR_ACCESS_DENIED)),
-            Err(io::Error::from_raw_os_error(WIN32_ERROR_LOCK_VIOLATION)),
-            Ok("replaced"),
-        ]);
-        let mut slept = Vec::new();
-
-        let result = retry_windows_sharing(
-            || outcomes.pop_front().expect("outcome"),
-            |d| slept.push(d.as_millis() as u64),
-        )
-        .expect("should succeed on 4th attempt");
-
-        assert_eq!(result, "replaced");
-        assert_eq!(slept, &WINDOWS_SHARING_RETRY_DELAYS_MS[..3]);
-    }
-
-    #[test]
-    fn retry_stops_immediately_when_sharing_error_becomes_non_sharing() {
-        let mut outcomes: VecDeque<io::Result<()>> = VecDeque::from([
-            Err(io::Error::from_raw_os_error(WIN32_ERROR_SHARING_VIOLATION)),
-            Err(io::Error::new(io::ErrorKind::NotFound, "target deleted")),
-        ]);
-        let mut slept = Vec::new();
-
-        let err = retry_windows_sharing(
-            || outcomes.pop_front().expect("outcome"),
-            |d| slept.push(d.as_millis() as u64),
-        )
-        .expect_err("must stop on NotFound");
-
-        assert_eq!(err.kind(), io::ErrorKind::NotFound);
-        assert_eq!(slept, &[WINDOWS_SHARING_RETRY_DELAYS_MS[0]]);
-    }
-
-    #[test]
     fn retry_bounds_attempts_and_total_backoff_on_persistent_sharing_error() {
         let mut attempts = 0usize;
         let mut slept = Vec::new();

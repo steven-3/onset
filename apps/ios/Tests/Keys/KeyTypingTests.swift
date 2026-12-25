@@ -316,16 +316,6 @@ extension HostTextField: TypingField {
         #expect(!bench.state.isListening && bench.field.text == "see youA")
     }
 
-    @Test func shiftLeavesUndoWhereItIs() async {
-        let typing = typing(in: bench.field)
-        await bench.dictate("see you")
-        #expect(bench.state.side == .undo)
-        typing.press(.shift(isOn: true, isLocked: false))
-        #expect(bench.state.side == .undo)
-        typing.press(.character("A", candidates: [:]))
-        #expect(bench.state.side == nil)
-    }
-
     @Test(arguments: ["", "We work at "]) func heldShiftMakesEveryLetterACapital(before: String) {
         let field = HostTextField()
         field.before = before

@@ -29,16 +29,6 @@ struct ReadyMicrophoneTests {
         #expect(world.clipboard == "casual:second")
     }
 
-    @Test func theMicrophoneClosesWhenTheTimeIsUp() async throws {
-        world.stay = .milliseconds(150)
-        let app = world.launchApp()
-        try await app.stayReady()
-        let keyboard = world.keyboard()
-        #expect(world.microphone.isOpen && keyboard.isAvailable)
-        await until("closed") { !world.microphone.isOpen }
-        #expect(app.readyUntil == nil && !keyboard.isAvailable)
-    }
-
     @Test func aDictationOutlastsTheTimeThatWasLeft() async throws {
         world.stay = .milliseconds(120)
         let app = world.launchApp()

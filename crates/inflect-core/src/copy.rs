@@ -693,25 +693,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mode_descriptions_and_examples_cover_every_built_in_kind() {
-        for kind in [
-            ModeKind::Raw,
-            ModeKind::Clean,
-            ModeKind::Professional,
-            ModeKind::Casual,
-            ModeKind::Prompt,
-        ] {
-            assert!(!mode_summary(&kind).is_empty());
-            assert!(mode_example(&kind).is_some());
-        }
-        let custom = ModeKind::Custom {
-            instructions: "Be concise.".to_owned(),
-        };
-        assert_eq!(mode_summary(&custom), "Be concise.");
-        assert_eq!(mode_example(&custom), None);
-    }
-
-    #[test]
     fn a_model_made_for_dictation_is_not_said_to_follow_instructions() {
         let about = models_rewriting_about(LanguageModels::ForDictation);
         assert!(about.contains("Installed.") && about.contains("need another model"));

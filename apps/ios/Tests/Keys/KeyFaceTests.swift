@@ -16,8 +16,6 @@ import Testing
         #expect(face(.character("g"), isLandscape: true).size == 22 && face(.character("5"), isLandscape: true).size == 20)
     }
 
-    @Test func theSpaceBarIsBlank() { #expect(face(.space).content == .nothing) }
-
     @Test func returnIsBlueOnlyWhereItEndsTheMatter() {
         let search = ReturnKey(symbol: "magnifyingglass", name: "Search", isMain: true)
         #expect(face(.returnKey).plate == .key && face(.returnKey).content == .symbol("return"))

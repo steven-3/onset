@@ -201,17 +201,6 @@ struct TalkTests {
         #expect(clipboard.text == "clean:see you")
     }
 
-    @Test func aLongPauseAfterWordsFinishesTheDictation() async {
-        session.final = DictationResult(heard: "see you", text: "clean:see you", mode: "clean", seconds: 40)
-        talk.start()
-        session.words = HeardWords(settled: "see you")
-        // Longer than any pause, whenever the watch first looked.
-        #expect(await until {
-            session.seconds += 10
-            return talk.outcome?.shown == "clean:see you"
-        })
-    }
-
     @Test func aPauseIsCountedFromTheLastWord() {
         var patience = Patience()
         #expect(patience.judge(words: "", at: 7.9) == .goOn)

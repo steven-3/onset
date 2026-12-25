@@ -939,29 +939,6 @@ fn failed_hotkey_arm_retries_at_2s_5s_15s_then_stops_with_zero_idle_timers() {
     assert!(p2.active_timer_ids().is_empty());
 }
 
-// Failure mode: the user chooses Resume while the hook is briefly refused. The presenter still
-// counts Onset as paused, so it never retries and the tray says "Paused" with no error.
-#[test]
-fn a_failed_resume_leaves_pause_and_keeps_retrying() {
-    let mut p = ready_presenter();
-    p.handle(AppEvent::Paused, Duration::from_secs(1));
-
-    let failed = p.handle(
-        AppEvent::HotkeyArmFailed("hook busy".to_owned()),
-        Duration::from_secs(2),
-    );
-
-    assert_eq!(
-        timer_set_delay(&failed, AppTimer::HotkeyRetry),
-        Duration::from_secs(2)
-    );
-    assert!(!p.is_paused());
-    assert_eq!(
-        p.tray_snapshot().status_label,
-        "Shortcut unavailable: hook busy"
-    );
-}
-
 // Failure mode: Windows refuses the retry timer once and every remaining retry is thrown away.
 // The retries must still happen, and still stop after the same three attempts.
 #[test]

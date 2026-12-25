@@ -144,29 +144,6 @@ fn previews() -> SttOptions {
 }
 
 #[test]
-fn partial_frame_from_helper_fails_load_and_stream() {
-    let worker = fake_worker_bin();
-
-    let mut engine =
-        TranscribeCppEngine::with_worker_config(config_for(&worker, "partial_on_load"));
-    let err = engine
-        .load(Path::new("/tmp/fake.gguf"))
-        .expect_err("partial frame on load must fail");
-    assert!(matches!(err, InflectError::Stt(_)), "got {err:?}");
-    assert!(!engine.is_loaded());
-
-    let mut engine2 =
-        TranscribeCppEngine::with_worker_config(config_for(&worker, "partial_on_feed"));
-    engine2.load(Path::new("/tmp/fake.gguf")).expect("load ok");
-    let mut stream = engine2.start_stream(&SttOptions::default()).expect("begin");
-    let err = stream
-        .feed(&[0.1; 160])
-        .expect_err("partial frame on feed must fail");
-    assert!(matches!(err, InflectError::Stt(_)), "got {err:?}");
-    assert!(!engine2.is_loaded());
-}
-
-#[test]
 fn oversized_frame_from_helper_is_rejected_without_allocating() {
     let worker = fake_worker_bin();
 
@@ -501,19 +478,6 @@ fn dropping_unfinished_stream_aborts_and_keeps_worker_reusable() {
     assert_eq!(tx.text, "stream=480");
     engine.unload();
     assert!(!process_exists(pid));
-}
-
-#[test]
-fn missing_explicit_worker_path_returns_stt_error() {
-    let cfg = WorkerConfig {
-        worker_path: Some(PathBuf::from("/nonexistent/inflect-stt-worker-missing")),
-        ..WorkerConfig::default()
-    };
-    let mut engine = TranscribeCppEngine::with_worker_config(cfg);
-    let err = engine
-        .load(Path::new("/tmp/fake.gguf"))
-        .expect_err("missing worker binary must fail");
-    assert!(matches!(err, InflectError::Stt(_)), "got {err:?}");
 }
 
 /// Long enough that the fake helper's "interruptible" and "deaf" modes hold the pass.

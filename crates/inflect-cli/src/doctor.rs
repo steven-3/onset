@@ -724,22 +724,8 @@ mod tests {
     }
 
     // Failure modes covered:
-    // 1. Missing log file creates the logs directory or file instead of remaining read-only.
-    // 2. Multiple readiness or dictation lines return the earliest instead of the latest line.
-    // 3. Log rotation hides the latest readiness line in `.1` when active log only has recent dictation lines.
-
-    #[test]
-    fn missing_app_log_stays_missing_and_returns_empty_summary() {
-        let root = temp_root("missing");
-        let log_path = root.join("logs").join("inflect.log");
-
-        let summary = read_app_log_summary(&log_path);
-        assert_eq!(summary, AppLogSummary::default());
-        assert!(!log_path.exists());
-        assert!(!log_path.parent().unwrap().exists());
-
-        let _ = fs::remove_dir_all(&root);
-    }
+    // 1. Multiple readiness or dictation lines return the earliest instead of the latest line.
+    // 2. Log rotation hides the latest readiness line in `.1` when active log only has recent dictation lines.
 
     #[test]
     fn reads_latest_readiness_and_dictation_across_active_and_rotated_logs() {

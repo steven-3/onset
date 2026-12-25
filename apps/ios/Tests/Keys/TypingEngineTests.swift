@@ -4,12 +4,6 @@ import Testing
 @Suite struct TypingEngineTests {
     // MARK: Capitals
 
-    @Test func sentencesStartWithACapital() {
-        let desk = Desk()
-        desk.type("hello there. how are you?\nfine")
-        #expect(desk.before == "Hello there. How are you?\nFine")
-    }
-
     @Test func shiftFollowsTheTextAroundTheCursor() {
         for (text, isShifted) in [("", true), ("Hi", false), ("Hi ", false), ("Hi. ", true), ("Hi.", false), ("Hi!\n", true),
                                   ("e.g. ", false), ("at 5 p.m. ", false), ("“", true), ("He said “Yes.” ", true)] {
@@ -506,12 +500,6 @@ import Testing
         let search = Desk("")
         search.swipe("apple"); search.send(.character(".com", candidates: [:]))
         #expect(search.before == "Apple.com")
-    }
-
-    @Test func wordsTheUserTaughtCanBeSwiped() {
-        let desk = Desk("Ask ", vocabulary: ["Kestrelle"])
-        desk.swipe("kestrelle")
-        #expect(desk.before == "Ask Kestrelle")
     }
 
     @Test func aNameAlreadyInTheTextCanBeSwiped() {

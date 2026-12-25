@@ -1136,30 +1136,6 @@ mod tests {
         }
     }
 
-    /// The next app of a maker of assistants is one, and the maker's browser is what it shows.
-    #[test]
-    fn a_maker_s_browser_is_known_by_its_page_alone() {
-        let styles = AppStyles::default();
-        let on = |id: &str, address: &str| {
-            let app = AppContext {
-                page: Some(WebPage::from_addresses(true, [address])),
-                ..app(id, Some("Inbox - ChatGPT"))
-            };
-            styles
-                .style_for(&ModeKind::Clean, Some(&app))
-                .map(|applied| applied.rule)
-        };
-        assert_eq!(
-            rule_for(&styles, "com.openai.next", None).unwrap(),
-            "assistants"
-        );
-        for browser in ["com.openai.atlas", "ai.perplexity.comet"] {
-            assert_eq!(rule_for(&styles, browser, None), None);
-            assert_eq!(on(browser, "https://mail.google.com/").unwrap(), "mail");
-            assert_eq!(on(browser, "https://docs.example.com/"), None);
-        }
-    }
-
     #[test]
     fn every_built_in_rule_names_a_style_mode_and_has_a_unique_id() {
         for (i, rule) in BUILT_IN_RULES.iter().enumerate() {

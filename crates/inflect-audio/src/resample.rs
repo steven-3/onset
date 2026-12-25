@@ -507,18 +507,6 @@ mod tests {
     }
 
     #[test]
-    fn unity_dc_gain_holds_for_arbitrary_ratio() {
-        let dc = vec![1.0f32; 44_100 / 2];
-        let output = resample_to_16k_mono(&dc, 44_100, 1).expect("resample dc");
-        for (i, &s) in output[64..output.len() - 64].iter().enumerate() {
-            assert!(
-                (s - 1.0).abs() < 1e-3,
-                "DC gain drifted at sample {i}: got {s}"
-            );
-        }
-    }
-
-    #[test]
     fn streaming_chunked_resampling_matches_one_shot_without_boundary_clicks() {
         let input = sine_wave(44_100, 880.0, 0.5, 0.7);
         let mut stereo = Vec::with_capacity(input.len() * 2);

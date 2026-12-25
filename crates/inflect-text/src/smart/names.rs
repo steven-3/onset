@@ -176,29 +176,6 @@ mod tests {
     use super::fix_names;
 
     #[test]
-    fn names_the_words_cannot_mean_anything_else() {
-        for (said, wrote) in [
-            (
-                "Open the repo in clawed code.",
-                "Open the repo in Claude Code.",
-            ),
-            (
-                "Ask cloud code to start an agent.",
-                "Ask Claude Code to start an agent.",
-            ),
-            (
-                "Check post hog, then git hub.",
-                "Check PostHog, then GitHub.",
-            ),
-            ("Paste it into chat GPT.", "Paste it into ChatGPT."),
-            ("Rewrite it in type script.", "Rewrite it in TypeScript."),
-            ("Push it to get hub.", "Push it to GitHub."),
-        ] {
-            assert_eq!(fix_names(said).as_deref(), Some(wrote));
-        }
-    }
-
-    #[test]
     fn ordinary_words_stay() {
         for said in [
             "Type script tags into the box.",

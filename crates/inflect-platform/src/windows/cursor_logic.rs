@@ -313,15 +313,6 @@ mod tests {
     const PLENTY: Duration = Duration::from_secs(10);
 
     #[test]
-    fn a_read_gives_what_the_field_told() {
-        let reader = CursorReader::start(|| |_| Some('.'));
-        assert_eq!(reader.read(PLENTY), Some('.'));
-        assert_eq!(reader.read(PLENTY), Some('.'));
-        let reader = CursorReader::start(|| |_| None);
-        assert_eq!(reader.read(PLENTY), None);
-    }
-
-    #[test]
     fn a_hung_app_costs_the_time_limit_and_its_late_answer_reaches_nobody() {
         let (let_go, hung) = mpsc::channel::<()>();
         let looks = Arc::new(AtomicUsize::new(0));

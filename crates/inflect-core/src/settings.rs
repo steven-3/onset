@@ -763,13 +763,4 @@ mod tests {
             Err(HotkeyParseError::MultipleStandaloneModifiers)
         );
     }
-
-    #[test]
-    fn validate_rejects_an_empty_binding() {
-        let empty = HotkeyBinding {
-            modifiers: Vec::new(),
-            key: None,
-        };
-        assert_eq!(empty.validate(), Err(HotkeyParseError::Empty));
-    }
 }

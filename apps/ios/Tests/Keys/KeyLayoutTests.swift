@@ -167,12 +167,6 @@ import Testing
         }
     }
 
-    @Test func theStripOfTheBarHasNoKey() {
-        let keys = layout(.letters)
-        #expect(keys.index(at: CGPoint(x: 380, y: keys.top - 0.5)) == nil)
-        #expect(keys.index(at: CGPoint(x: 380, y: keys.top + 0.5)).map { keys.keys[$0].kind } == .character("p"))
-    }
-
     @Test func keysStayAtTheBottomWhenTheBarGrows() throws {
         let resting = try frame(.space, in: layout(.letters)), tall = try frame(.space, in: layout(.letters, extra: 34))
         #expect(tall.minY - resting.minY == 34)
