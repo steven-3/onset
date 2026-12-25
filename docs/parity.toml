@@ -238,7 +238,7 @@ ios = { status = "partial", note = "Keep as spoken, in the bar while a rewrite r
 id = "cloud-rewrite"
 group = "dictation"
 title = "Rewrite with a cloud provider and an API key"
-mac = { status = "done", note = "Models lists the connected services with the modes that use them. Choose service opens a sheet for the key, the model and a server of your own, with a test and Disconnect. A mode picks its service in its editor", checked = "Wire tests (`inflect-llm/tests/*_wire.rs`)" }
+mac = { status = "done", note = "Models lists the connected services with the modes that use them. Choose service opens a sheet for the key, the model and a server of your own, with a test and Disconnect. A mode picks its service in its editor", checked = "Wire tests (`inflect-llm/tests/*_wire.rs`) and connection tests (`kept_connection.rs`) with a local server" }
 windows = { status = "partial", note = "the Models page connects a service, tests it, changes it and disconnects it. Its key goes to Windows Credential Manager and is never shown again. A mode is sent there only when it is picked in the editor of that mode", checked = "Unit tests, page tests, tests of each change against the engine (`ui/edit.rs`). The real Credential Manager from the window, and a real service: unchecked" }
 ios = { status = "not-started", note = ". Not planned for the first version", checked = "" }
 

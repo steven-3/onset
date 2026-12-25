@@ -1,7 +1,7 @@
 use crate::http::{
     ConnectionVerdict, ERROR_BODY_LIMIT, JSON_BODY_LIMIT, RemoteModel, ValidatedBaseUrl,
     build_agent, classify_http_verdict, elapsed_ms_u32, map_http_status_error, map_transport_error,
-    read_bounded_string, read_sse_events, remaining_or_expired,
+    post_for_stream, read_bounded_string, read_sse_events, remaining_or_expired,
 };
 use inflect_core::{InflectError, LlmProvider, LlmRequest, LlmResponse, ProviderId, Result};
 use serde::{Deserialize, Serialize};
@@ -176,7 +176,6 @@ impl LlmProvider for AnthropicProvider {
 
     fn complete(&self, req: &LlmRequest, on_token: &mut dyn FnMut(&str)) -> Result<LlmResponse> {
         let started = Instant::now();
-        let remaining = remaining_or_expired(req.deadline)?;
         let url = self.base_url.endpoint("v1/messages");
 
         let payload = MessagesRequest {
@@ -192,18 +191,16 @@ impl LlmProvider for AnthropicProvider {
         let body = serde_json::to_string(&payload)
             .map_err(|err| InflectError::Llm(format!("failed to serialize request: {err}")))?;
 
-        let mut resp = self
-            .agent
-            .post(&url)
-            .config()
-            .timeout_global(Some(remaining))
-            .build()
-            .header("content-type", "application/json")
-            .header("accept", "text/event-stream")
-            .header("x-api-key", &self.api_key)
-            .header("anthropic-version", ANTHROPIC_VERSION)
-            .send(&body)
-            .map_err(|err| map_transport_error(err, req.deadline))?;
+        let mut resp = post_for_stream(
+            &self.agent,
+            &url,
+            &[
+                ("x-api-key", &self.api_key),
+                ("anthropic-version", ANTHROPIC_VERSION),
+            ],
+            &body,
+            req.deadline,
+        )?;
 
         let status = resp.status().as_u16();
         if !(200..300).contains(&status) {
