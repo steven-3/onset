@@ -779,6 +779,101 @@ while True:
         provider
     }
 
+    #[test]
+    fn queued_cancellable_request_exits_while_slot_remains_busy() {
+        let tmp = TempDir::new("queued-cancel");
+        let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
+        #[cfg(unix)]
+        let worker = write_mock_worker(
+            tmp.path(),
+            "simple-worker",
+            r#"
+import json, sys
+print(json.dumps({"type": "ready", "load_ms": 1}), flush=True)
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    if msg.get("cmd") == "shutdown":
+        break
+    if msg.get("cmd") == "complete":
+        print(json.dumps({"type": "token", "text": "ok"}), flush=True)
+        print(json.dumps({"type": "done", "infer_ms": 1, "prompt_tokens": 1, "completion_tokens": 1}), flush=True)
+"#,
+        );
+        #[cfg(windows)]
+        let worker = stage_fake_worker(tmp.path(), "simple-worker");
+
+        let provider = LocalLlamaProvider::with_options(
+            ProviderId::new("local"),
+            gguf,
+            LocalLlamaOptions {
+                worker_binary: Some(worker),
+                ..LocalLlamaOptions::default()
+            },
+        );
+        provider
+            .warm(Instant::now() + Duration::from_secs(5))
+            .expect("warm worker");
+        let pid1 = provider.worker_pid().expect("pid1");
+
+        let (in_token_tx, in_token_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let p1 = provider.clone();
+        let holder = thread::spawn(move || {
+            p1.complete(
+                &sample_req("sys", "holder", Duration::from_secs(10)),
+                &mut |_| {
+                    let _ = in_token_tx.send(());
+                    let _ = release_rx.recv_timeout(Duration::from_secs(10));
+                },
+            )
+        });
+        in_token_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("holder must own the slot");
+
+        let cancel = LlmCancel::new();
+        let p2 = provider.clone();
+        let c2 = cancel.clone();
+        let (done_tx, done_rx) = mpsc::channel();
+        let queued = thread::spawn(move || {
+            let res = p2.complete_cancellable(
+                &sample_req("sys", "queued", Duration::from_secs(10)),
+                &c2,
+                &mut |_| {},
+            );
+            let _ = done_tx.send(res);
+        });
+
+        assert!(
+            provider.worker.wait_for_waiters(1, Duration::from_secs(5)),
+            "cancellable request must actually be parked in lock_until before cancelling"
+        );
+        cancel.cancel();
+        provider.cancel_in_flight();
+
+        // Must exit before holder releases the slot.
+        let queued_res = match done_rx.recv_timeout(Duration::from_secs(2)) {
+            Ok(res) => res,
+            Err(_) => {
+                let _ = release_tx.send(());
+                let _ = queued.join();
+                let _ = holder.join();
+                panic!("queued cancellable request stayed blocked until slot released");
+            }
+        };
+        let _ = release_tx.send(());
+        queued.join().expect("queued thread");
+        assert!(holder.join().expect("holder thread").is_ok());
+        assert!(
+            matches!(queued_res, Err(InflectError::Llm(ref msg)) if msg.contains("cancelled")),
+            "queued cancellable request must fail with cancelled error, got {queued_res:?}"
+        );
+        assert_eq!(provider.worker_pid(), Some(pid1));
+    }
+
     /// A request whose deadline passes while it waits for the pipe is refused before any byte
     /// is written, and the warm helper is kept. The deadline check at the top of
     /// `write_request` runs before the pipe lock, so the Windows write must check it again.

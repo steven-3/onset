@@ -68,6 +68,35 @@ fn sample_entry(
 }
 
 #[test]
+fn missing_store_files_load_defaults_without_creating_files() {
+    let dir = temp_dir("missing");
+    let settings_path = dir.join("nested").join("settings.json");
+    let vocab_path = dir.join("nested").join("vocab.json");
+    let history_path = dir.join("nested").join("history.jsonl");
+
+    let settings = SettingsStore::new(&settings_path)
+        .load()
+        .expect("missing settings should load default");
+    assert_eq!(settings, Settings::default());
+    assert!(!settings_path.exists());
+
+    let vocab = VocabStore::new(&vocab_path)
+        .list()
+        .expect("missing vocab should load empty");
+    assert!(vocab.is_empty());
+    assert!(!vocab_path.exists());
+
+    let history = HistoryStore::new(&history_path)
+        .migrating_from(dir.join("nested").join("history.json"))
+        .list(&HistoryPolicy::default())
+        .expect("missing history should load empty");
+    assert!(history.is_empty());
+    assert!(!history_path.exists());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn settings_store_atomic_write_roundtrip_and_schema_version() {
     let dir = temp_dir("settings-rt");
     let path = dir.join("sub").join("settings.json");
@@ -626,6 +655,31 @@ fn unlimited() -> HistoryPolicy {
 
 fn ids(entries: &[HistoryEntry]) -> Vec<&str> {
     entries.iter().map(|e| e.id.as_str()).collect()
+}
+
+#[test]
+fn a_learned_word_that_was_undone_stays_known_when_the_vocabulary_is_saved_again() {
+    let dir = temp_dir("vocab-undone");
+    let store = VocabStore::new(dir.join("vocab.json"));
+    let entry = VocabEntry {
+        id: VocabId::new("v1"),
+        term: "Marc".to_owned(),
+        heard_as: vec!["Mark".to_owned()],
+        source: VocabSource::Learned,
+        enabled: true,
+        hits: 0,
+        in_names: vec!["Mark".to_owned()],
+    };
+    store.save(std::slice::from_ref(&entry)).unwrap();
+    assert_eq!(store.undone("Mark", "Marc"), 0);
+    assert_eq!(store.list().unwrap(), std::slice::from_ref(&entry));
+
+    store.save_undone(&[], "Mark", "Marc").unwrap();
+    store.save(&[entry]).unwrap();
+    store.save_undone(&[], "Mark", "Marc").unwrap();
+    assert_eq!(store.undone("Mark", "Marc"), 2);
+    assert_eq!(store.undone("Katelyn", "Kaitlyn"), 0);
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

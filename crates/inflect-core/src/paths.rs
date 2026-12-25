@@ -190,6 +190,9 @@ fn resolve_with_env(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
 
     fn fake_env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
         move |key| {
@@ -208,6 +211,36 @@ mod tests {
     // 5. Missing or blank APPDATA or LOCALAPPDATA silently falls back to roaming or a relative path.
     // 6. INFLECT_MODELS_DIR fails to override models_dir independently of root and local_root.
     // 7. macOS or Linux splits root and local_root instead of keeping them identical.
+
+    #[test]
+    fn from_root_defaults_models_dir_and_allows_override() {
+        let base = DataPaths::from_root("/tmp/inflect-home");
+        assert_eq!(base.root(), Path::new("/tmp/inflect-home"));
+        assert_eq!(base.local_root(), Path::new("/tmp/inflect-home"));
+        assert_eq!(base.models_dir(), PathBuf::from("/tmp/inflect-home/models"));
+        assert_eq!(
+            base.settings_path(),
+            PathBuf::from("/tmp/inflect-home/settings.json")
+        );
+
+        let shared = base.with_models_dir("/tmp/shared-models");
+        assert_eq!(shared.root(), Path::new("/tmp/inflect-home"));
+        assert_eq!(shared.local_root(), Path::new("/tmp/inflect-home"));
+        assert_eq!(shared.models_dir(), PathBuf::from("/tmp/shared-models"));
+        assert_eq!(
+            shared.settings_path(),
+            PathBuf::from("/tmp/inflect-home/settings.json")
+        );
+        assert_eq!(
+            shared.history_path(),
+            PathBuf::from("/tmp/inflect-home/history.jsonl")
+        );
+        assert_eq!(
+            shared.vocab_path(),
+            PathBuf::from("/tmp/inflect-home/vocab.json")
+        );
+        assert_eq!(shared.logs_dir(), PathBuf::from("/tmp/inflect-home/logs"));
+    }
 
     #[test]
     fn windows_layout_splits_roaming_config_from_local_models_logs_and_history() {
@@ -358,13 +391,76 @@ mod tests {
         assert!(resolve_with_env(PathLayoutOs::Other, fake_env(&[])).is_err());
     }
 
+    #[test]
+    fn from_roots_routes_config_to_root_and_local_data_to_local_root() {
+        let roaming = PathBuf::from("/tmp/roaming");
+        let local = PathBuf::from("/tmp/local");
+        let split = DataPaths::from_roots(&roaming, &local);
+        assert_eq!(split.root(), roaming.as_path());
+        assert_eq!(split.local_root(), local.as_path());
+        assert_eq!(split.settings_path(), roaming.join("settings.json"));
+        assert_eq!(split.vocab_path(), roaming.join("vocab.json"));
+        assert_eq!(split.history_path(), local.join("history.jsonl"));
+        assert_eq!(split.legacy_history_path(), local.join("history.json"));
+        assert_eq!(split.logs_dir(), local.join("logs"));
+        assert_eq!(split.log_path(), local.join("logs").join("inflect.log"));
+        assert_eq!(split.models_dir(), local.join("models"));
+
+        let overridden = split.with_models_dir("/tmp/shared-models");
+        assert_eq!(overridden.models_dir(), PathBuf::from("/tmp/shared-models"));
+        assert_eq!(overridden.history_path(), local.join("history.jsonl"));
+        assert_eq!(overridden.legacy_history_path(), local.join("history.json"));
+        assert_eq!(overridden.settings_path(), roaming.join("settings.json"));
+    }
+
+    #[test]
+    fn resolve_honors_models_dir_env_separately_from_home() {
+        let _guard = ENV_LOCK.lock().expect("env lock");
+        let prev_home = env::var_os(INFLECT_HOME_ENV);
+        let prev_models = env::var_os(INFLECT_MODELS_DIR_ENV);
+
+        unsafe {
+            env::set_var(INFLECT_HOME_ENV, "/tmp/worktree-home");
+            env::set_var(INFLECT_MODELS_DIR_ENV, "  /tmp/shared-models  ");
+        }
+        let paths = DataPaths::resolve().expect("resolve with both overrides");
+        assert_eq!(paths.root(), Path::new("/tmp/worktree-home"));
+        assert_eq!(paths.local_root(), Path::new("/tmp/worktree-home"));
+        assert_eq!(paths.models_dir(), PathBuf::from("/tmp/shared-models"));
+        assert_eq!(
+            paths.settings_path(),
+            PathBuf::from("/tmp/worktree-home/settings.json")
+        );
+
+        unsafe {
+            env::set_var(INFLECT_MODELS_DIR_ENV, "   ");
+        }
+        let fallback = DataPaths::resolve().expect("blank models override falls back");
+        assert_eq!(
+            fallback.models_dir(),
+            PathBuf::from("/tmp/worktree-home/models")
+        );
+
+        unsafe {
+            match prev_home {
+                Some(v) => env::set_var(INFLECT_HOME_ENV, v),
+                None => env::remove_var(INFLECT_HOME_ENV),
+            }
+            match prev_models {
+                Some(v) => env::set_var(INFLECT_MODELS_DIR_ENV, v),
+                None => env::remove_var(INFLECT_MODELS_DIR_ENV),
+            }
+        }
+    }
+
     // Failure modes covered:
     // 1. macOS HOME ending or starting in whitespace is trimmed to a sibling directory.
     // 2. XDG_CONFIG_HOME or Other HOME with surrounding whitespace is trimmed, or blank XDG fails to fall back.
     // 3. Windows APPDATA or LOCALAPPDATA with trailing whitespace is trimmed.
     // 4. Blank OS-supplied HOME / APPDATA / LOCALAPPDATA succeeds instead of failing.
+    // 5. Explicit INFLECT_HOME or INFLECT_MODELS_DIR stops trimming surrounding whitespace.
     #[test]
-    fn os_supplied_paths_preserve_whitespace() {
+    fn os_supplied_paths_preserve_whitespace_while_overrides_keep_trimming() {
         let mac = resolve_with_env(
             PathLayoutOs::MacOs,
             fake_env(&[("HOME", "/Volumes/Users/Alex ")]),
@@ -426,5 +522,17 @@ mod tests {
                 .join("Onset")
                 .as_path()
         );
+
+        let overrides = resolve_with_env(
+            PathLayoutOs::MacOs,
+            fake_env(&[
+                ("HOME", "/Volumes/Users/Alex "),
+                (INFLECT_HOME_ENV, "  /tmp/custom-home  "),
+                (INFLECT_MODELS_DIR_ENV, "  /tmp/custom-models  "),
+            ]),
+        )
+        .expect("overrides still trim");
+        assert_eq!(overrides.root(), Path::new("/tmp/custom-home"));
+        assert_eq!(overrides.models_dir(), PathBuf::from("/tmp/custom-models"));
     }
 }

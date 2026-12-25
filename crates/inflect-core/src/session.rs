@@ -1049,6 +1049,36 @@ mod tests {
     }
 
     #[test]
+    fn release_before_any_audio_discards_capture_without_transcribing() {
+        let s1 = SessionId(1);
+        let (recording, _) = transition(
+            &SessionState::Idle,
+            SessionEvent::HotkeyDown {
+                session: s1,
+                at_ms: 100,
+                activation: Activation::Hold,
+            },
+        );
+
+        let (next, effects) = transition(&recording, SessionEvent::HotkeyUp { at_ms: 130 });
+        assert_eq!(next, SessionState::Idle);
+        assert_eq!(
+            effects,
+            vec![
+                Effect::StopCapture {
+                    session: s1,
+                    discard: true,
+                },
+                Effect::Notify(SessionNotification::Cancelled {
+                    session: s1,
+                    reason: CancelReason::NoAudio,
+                }),
+                Effect::Notify(SessionNotification::PhaseChanged(SessionPhase::Idle)),
+            ]
+        );
+    }
+
+    #[test]
     fn cancel_mid_transcribe_returns_to_idle_and_ignores_stale_transcript() {
         let s1 = SessionId(1);
         let s2 = SessionId(2);
@@ -1216,7 +1246,7 @@ mod tests {
     }
 
     #[test]
-    fn cancel_while_polishing_or_delivering_returns_to_idle() {
+    fn cancel_in_polish_deliver_and_idle_handles_late_events() {
         let s1 = SessionId(1);
 
         let (state, effects) = transition(&polishing(s1), SessionEvent::Cancel { keep: false });
@@ -1231,6 +1261,15 @@ mod tests {
                 Effect::Notify(SessionNotification::PhaseChanged(SessionPhase::Idle)),
             ]
         );
+        let (_, late_polish) = transition(
+            &state,
+            SessionEvent::Polished {
+                session: s1,
+                text: "late".to_owned(),
+                polish_ms: 3,
+            },
+        );
+        assert!(late_polish.is_empty());
 
         let (state, effects) = transition(&delivering(s1), SessionEvent::Cancel { keep: false });
         assert_eq!(state, SessionState::Idle);
@@ -1244,6 +1283,20 @@ mod tests {
                 Effect::Notify(SessionNotification::PhaseChanged(SessionPhase::Idle)),
             ]
         );
+        let (_, late_deliver) = transition(
+            &state,
+            SessionEvent::Delivered {
+                session: s1,
+                at_ms: 2_000,
+                deliver_ms: 10,
+            },
+        );
+        assert!(late_deliver.is_empty());
+
+        let (idle_state, idle_effects) =
+            transition(&SessionState::Idle, SessionEvent::Cancel { keep: false });
+        assert_eq!(idle_state, SessionState::Idle);
+        assert!(idle_effects.is_empty());
     }
 
     #[test]
@@ -1270,6 +1323,92 @@ mod tests {
             assert_eq!(next, busy);
             assert!(effects.is_empty());
         }
+    }
+
+    #[test]
+    fn double_tap_then_hold_stops_hands_free_and_ignores_trailing_key_up() {
+        let s1 = SessionId(1);
+        let s2 = SessionId(2);
+
+        let (state, effects) = transition(
+            &SessionState::Idle,
+            SessionEvent::HotkeyDoubleTap {
+                session: s1,
+                at_ms: 100,
+                activation: Activation::HoldAndDoubleTap,
+            },
+        );
+        assert_eq!(
+            state,
+            SessionState::Recording {
+                session: s1,
+                trigger: RecordingTrigger::HandsFree,
+                started_at_ms: 100,
+                first_sample_at_ms: None,
+            }
+        );
+        assert_eq!(
+            effects,
+            vec![
+                Effect::WarmModel,
+                Effect::StartCapture { session: s1 },
+                Effect::Notify(SessionNotification::PhaseChanged(SessionPhase::Recording {
+                    trigger: RecordingTrigger::HandsFree,
+                })),
+            ]
+        );
+
+        let (state, effects) = transition(&state, SessionEvent::HotkeyUp { at_ms: 140 });
+        assert_eq!(
+            state.phase(),
+            SessionPhase::Recording {
+                trigger: RecordingTrigger::HandsFree
+            }
+        );
+        assert!(effects.is_empty());
+
+        let (state, _) = transition(
+            &state,
+            SessionEvent::FirstAudioSample {
+                session: s1,
+                at_ms: 180,
+            },
+        );
+
+        let (state, effects) = transition(
+            &state,
+            SessionEvent::HotkeyDown {
+                session: s2,
+                at_ms: 1_500,
+                activation: Activation::HoldAndDoubleTap,
+            },
+        );
+        assert_eq!(
+            state,
+            SessionState::Transcribing {
+                session: s1,
+                started_at_ms: 100,
+                first_sample_at_ms: Some(180),
+                released_at_ms: 1_500,
+            }
+        );
+        assert_eq!(
+            effects,
+            vec![
+                Effect::StopCapture {
+                    session: s1,
+                    discard: false,
+                },
+                Effect::Transcribe { session: s1 },
+                Effect::Notify(SessionNotification::PhaseChanged(
+                    SessionPhase::Transcribing
+                )),
+            ]
+        );
+
+        let (state, effects) = transition(&state, SessionEvent::HotkeyUp { at_ms: 2_100 });
+        assert_eq!(state.phase(), SessionPhase::Transcribing);
+        assert!(effects.is_empty());
     }
 
     #[test]
