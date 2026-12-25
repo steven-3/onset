@@ -61,7 +61,7 @@ jobs:
           path: |
             apps/ios/OnsetText/Artifacts
             apps/ios/OnsetText/Sources/OnsetText/OnsetText.swift
-          key: ios-text-engine-${{ hashFiles('crates/inflect-core/**', 'crates/inflect-text/**', 'crates/inflect-mobile/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/build-ios-core.sh', 'scripts/hide-build-paths.sh', '.github/workflows/ios.yml') }}
+          key: ios-text-engine-${{ hashFiles('crates/inflect-core/**', 'crates/inflect-text/**', 'crates/inflect-mobile/**', 'crates/inflect-bindgen/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/build-ios-core.sh', 'scripts/hide-build-paths.sh', '.github/workflows/ios.yml') }}
 
       - name: Build the text engine
         if: steps.engine.outputs.cache-hit != 'true'
