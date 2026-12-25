@@ -128,3 +128,4 @@ if [[ ${#skipped[@]} -gt 0 ]]; then
     exit 0
 fi
 echo "gate: passed"
+# Temporary line of a CI proof.
