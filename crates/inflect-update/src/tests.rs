@@ -1096,7 +1096,7 @@ fn asset_download_completes_when_dripped_slower_than_per_read_timeout() {
     let chunks: Vec<Vec<u8>> = (0..6).map(|i| vec![b'a' + i; 4096]).collect();
     let full: Vec<u8> = chunks.iter().flatten().copied().collect();
     let sha = sha256_hex(&full);
-    let drip_delay = Duration::from_millis(65);
+    let drip_delay = Duration::from_millis(250);
 
     let (_server, base_url) = start_server_with(|base| {
         let asset_url = format!("{base}/downloads/slow.zip");
@@ -1132,14 +1132,14 @@ fn asset_download_completes_when_dripped_slower_than_per_read_timeout() {
         ])
     });
 
-    // Total transfer time (~390 ms) exceeds the per-read timeout (200 ms), proving no total body
-    // cap cuts off a steady slow download.
+    // Total transfer time (~1.5 s) exceeds the per-read timeout (1 s), proving no total body cap cuts
+    // off a steady slow download. A busy machine may hold up one chunk by 750 ms.
     let policy = UpdatePolicy::for_test(
         verifying,
         base_url.clone(),
         format!("{base_url}/downloads/"),
     )
-    .with_asset_per_read_timeout(Duration::from_millis(200));
+    .with_asset_per_read_timeout(Duration::from_secs(1));
 
     let current = current_build(202612210000, BuildChannel::Nightly);
     let CheckOutcome::Available(update) =
@@ -1155,7 +1155,7 @@ fn asset_download_completes_when_dripped_slower_than_per_read_timeout() {
         download_update_with_policy(&update, &tmp.path().join("staging"), current, &policy)
             .expect("steady slow drip must complete under per-read timeout");
     assert!(
-        start.elapsed() >= Duration::from_millis(250),
+        start.elapsed() >= Duration::from_secs(1),
         "test must span longer than the per-read timeout"
     );
     assert_eq!(fs::read(&staged.asset_path).unwrap(), full);

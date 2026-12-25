@@ -2228,7 +2228,8 @@ fn count(rig: &Rig, pred: impl Fn(&ObservedEvent) -> bool) -> usize {
 
 /// Waits until `n` observed events match `pred`.
 fn wait_count(rig: &Rig, n: usize, pred: impl Fn(&ObservedEvent) -> bool) -> bool {
-    rig.observer.wait_for(Duration::from_secs(3), |evs| {
+    // Only a failing test waits this long. A busy machine needs more than 3 seconds now and then.
+    rig.observer.wait_for(Duration::from_secs(30), |evs| {
         evs.iter().filter(|e| pred(e)).count() >= n
     })
 }
