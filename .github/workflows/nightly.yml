@@ -18,18 +18,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  nightly:
-    name: Build and publish Nightly
-    runs-on: macos-15
-    permissions:
-      contents: write
+  # On Linux, so that a night with nothing to build does not wait for a Mac.
+  check:
+    name: Is there something to publish
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+      notary: ${{ steps.gate.outputs.notary }}
     steps:
       - name: Checkout main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
-          fetch-depth: 0
-          # Build scripts run in this checkout. Do not leave the write token in its git config.
           persist-credentials: false
 
       - name: Check signing secrets and whether main moved
@@ -60,15 +60,29 @@ jobs:
           echo "run=true" >> "$GITHUB_OUTPUT"
           echo "notary=$HAS_NOTARY" >> "$GITHUB_OUTPUT"
 
+  nightly:
+    name: Build and publish Nightly
+    needs: check
+    if: needs.check.outputs.run == 'true'
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          # Build scripts run in this checkout. Do not leave the write token in its git config.
+          persist-credentials: false
+
       - name: Install build tools
-        if: steps.gate.outputs.run == 'true'
         run: |
           rustup show active-toolchain
           brew install xcodegen cmake mingw-w64 makensis
 
       - name: Import macOS signing certificate
         id: codesign
-        if: steps.gate.outputs.run == 'true'
         env:
           MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -93,11 +107,10 @@ jobs:
           echo "keychain=$keychain" >> "$GITHUB_OUTPUT"
 
       - name: Build and package Nightly assets
-        if: steps.gate.outputs.run == 'true'
         env:
           CODESIGN_IDENTITY: ${{ steps.codesign.outputs.identity }}
           CODESIGN_KEYCHAIN: ${{ steps.codesign.outputs.keychain }}
-          CODESIGN_TIMESTAMP: ${{ steps.gate.outputs.notary }}
+          CODESIGN_TIMESTAMP: ${{ needs.check.outputs.notary }}
         run: ./scripts/release.sh nightly --stage build "$RUNNER_TEMP/release-out"
 
       - name: Remove temporary signing keychain
@@ -105,7 +118,6 @@ jobs:
         run: security delete-keychain "${{ steps.codesign.outputs.keychain }}" || true
 
       - name: Notarize and staple macOS app
-        if: success() && steps.gate.outputs.run == 'true'
         env:
           NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
           NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
@@ -113,13 +125,11 @@ jobs:
         run: ./scripts/release.sh nightly --stage notarize "$RUNNER_TEMP/release-out"
 
       - name: Sign Nightly manifest
-        if: success() && steps.gate.outputs.run == 'true'
         env:
           ONSET_RELEASE_SIGNING_KEY: ${{ secrets.ONSET_RELEASE_SIGNING_KEY }}
         run: ./scripts/release.sh nightly --stage sign "$RUNNER_TEMP/release-out"
 
       - name: Publish Nightly release
-        if: success() && steps.gate.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./scripts/release.sh nightly --stage publish "$RUNNER_TEMP/release-out"

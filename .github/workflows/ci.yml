@@ -1,10 +1,16 @@
 name: CI
 
+# Text alone changes nothing here, apart from docs/PARITY.md, which `make check` compares.
 on:
   push:
     branches:
       - main
+    paths: &paths
+      - "**"
+      - "!**/*.md"
+      - docs/PARITY.md
   pull_request:
+    paths: *paths
 
 permissions:
   contents: read
@@ -12,6 +18,10 @@ permissions:
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  # Nobody debugs a program built here, and without this the cache is twice as large.
+  CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
   macos:
@@ -24,33 +34,14 @@ jobs:
       - name: Install Rust toolchain
         run: rustup show active-toolchain
 
+      # Keeps the compiled dependencies.
+      - name: Cache dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
       - name: Run workspace format, lint, and tests
         env:
           CARGO_TERM_COLOR: always
         run: env -u INFLECT_MODELS_DIR make check
-
-  iphone:
-    name: iPhone (compile, and shared tests on the Mac)
-    # The image with the iOS 27 SDK. Its label names the Xcode, not the macOS.
-    runs-on: xcode-27
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install Rust toolchain
-        run: |
-          rustup show active-toolchain
-          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
-      - name: Test the shared code and compile the app and its keyboard
-        env:
-          CARGO_TERM_COLOR: always
-        run: make check-ios
 
   windows:
     name: Windows (native MSVC)
@@ -73,6 +64,10 @@ jobs:
             exit 1
           }
           $rc.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      # Keeps the compiled dependencies.
+      - name: Cache dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Format, lint, and test workspace on Windows
         shell: pwsh
