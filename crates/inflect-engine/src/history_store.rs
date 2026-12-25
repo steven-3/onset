@@ -19,6 +19,7 @@
 //! move cut short leaves the old file, and the next one finishes it without doubling any entry.
 //! An old file that cannot be parsed is renamed aside for the user, and Clear removes it.
 
+use crate::history_search::LineSearch;
 use crate::storage::{ensure_parent_dir, private_file_options};
 use inflect_core::{
     HistoryEntry, HistoryId, HistoryPolicy, InflectError, ModeId, Result, remove_file_retrying,
@@ -204,6 +205,7 @@ impl HistoryStore {
                 .chars()
                 .any(|c| c == '"' || c == '\\' || c.is_control())
         });
+        let in_place = line_needle.and_then(LineSearch::new);
         let _lock = self.lock_to_read()?;
         let mut visible = Visible::new(policy, now_epoch_ms());
         let counts_every_entry = visible.cutoff.is_some() || visible.cap.is_some();
@@ -224,9 +226,14 @@ impl HistoryStore {
                 return true;
             }
             let cannot_match = line_needle.is_some_and(|needle| {
-                !String::from_utf8_lossy(line)
-                    .to_lowercase()
-                    .contains(needle)
+                !in_place
+                    .as_ref()
+                    .and_then(|search| search.holds(line))
+                    .unwrap_or_else(|| {
+                        String::from_utf8_lossy(line)
+                            .to_lowercase()
+                            .contains(needle)
+                    })
             });
             if cannot_match && !counts_every_entry {
                 return true;
