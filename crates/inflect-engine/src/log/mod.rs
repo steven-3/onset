@@ -493,6 +493,10 @@ fn spawn_log_writer_with_sink<S: LineSink + 'static>(
                     Ok(LogCmd::Shutdown) | Err(mpsc::TryRecvError::Disconnected) => break,
                     Err(mpsc::TryRecvError::Empty) => {
                         if shutdown_for_thread.load(Ordering::Acquire) {
+                            // Lines sent before the shutdown may have come after the look above.
+                            while let Ok(LogCmd::Event(event)) = rx.try_recv() {
+                                write_event(event);
+                            }
                             break;
                         }
                         match rx.recv() {
