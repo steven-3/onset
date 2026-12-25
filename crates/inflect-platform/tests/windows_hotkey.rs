@@ -718,6 +718,32 @@ fn altgr_fallback_handles_0x1d_paired_lctrl_without_breaking_real_ctrl_alt() {
         )),
         "real Left Control press after 0x1D AltGr must activate with its original timestamp"
     );
+
+    // Reconcile on an AltGr layout while AltGr is held must not spuriously inject LEFT_CONTROL.
+    let (mut altgr_reconcile, _) = make_processor("Right Option", false);
+    let _ = altgr_reconcile.process_ll_event(
+        ll_down(VK_LCONTROL, SCAN_ALTGR_LCTRL, 0, 6_000),
+        6_000,
+        BASE_MONO_NS,
+        BASE_EPOCH_MS,
+        true,
+    );
+    let _ = altgr_reconcile.process_ll_event(
+        ll_down(VK_RMENU, 0x38, LLKHF_EXTENDED, 6_000),
+        6_000,
+        BASE_MONO_NS,
+        BASE_EPOCH_MS,
+        true,
+    );
+    let _ = altgr_reconcile.reconcile(
+        BASE_MONO_NS + 100_000_000,
+        BASE_EPOCH_MS + 100,
+        |k| matches!(k, PhysicalKey::RightOption | PhysicalKey::LeftControl),
+        true,
+        false,
+    );
+    assert_eq!(altgr_reconcile.modifiers(), ModifierState::RIGHT_OPTION);
+    assert!(altgr_reconcile.is_active());
 }
 
 #[test]

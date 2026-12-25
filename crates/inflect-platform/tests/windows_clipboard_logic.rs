@@ -13,15 +13,15 @@ use inflect_platform::windows::clipboard_logic::{
     CF_DIB, CF_DIBV5, CF_DSPBITMAP, CF_DSPTEXT, CF_ENHMETAFILE, CF_GDIOBJFIRST, CF_HDROP,
     CF_LOCALE, CF_METAFILEPICT, CF_OEMTEXT, CF_OWNERDISPLAY, CF_PALETTE, CF_PRIVATEFIRST, CF_TEXT,
     CF_UNICODETEXT, CaptureBudget, CapturedFormat, ClipboardOpenOutcome, ClipboardRetryPolicy,
-    ClipboardSnapshot, EXCLUDE_FROM_MONITOR_FORMAT, EnumeratedFormat, FormatRead,
-    PASTE_GENERATION_FORMAT, PasteboardTarget, RestoreCoordinator, RestoreRetryConfig,
-    RestoreStateMachine, RestoreWorkerOps, SnapshotAction, SnapshotCompleteness, WorkerStep,
-    WriteOptions, capture_snapshot_with, capture_snapshot_with_elapsed, decode_paste_generation,
-    decode_utf16_clipboard, encode_paste_generation, encode_utf16_clipboard,
-    is_hglobal_clipboard_format, outcome_for_behavior, plan_snapshot_formats,
-    private_pasteboard_path, read_private_pasteboard, resolve_cached_format_id,
-    resolve_pasteboard_target, trim_captured_format_bytes, write_options_for_delivery,
-    write_private_pasteboard,
+    ClipboardSnapshot, EXCLUDE_FROM_MONITOR_FORMAT, EnumeratedFormat, FormatRead, MAX_FORMAT_BYTES,
+    MAX_SNAPSHOT_BYTES, PASTE_GENERATION_FORMAT, PasteboardTarget, RestoreCoordinator,
+    RestoreDecision, RestoreRetryConfig, RestoreStateMachine, RestoreWorkerOps, SnapshotAction,
+    SnapshotCompleteness, WorkerStep, WriteOptions, capture_snapshot_with,
+    capture_snapshot_with_elapsed, decode_paste_generation, decode_utf16_clipboard,
+    encode_paste_generation, encode_utf16_clipboard, is_hglobal_clipboard_format,
+    outcome_for_behavior, plan_snapshot_formats, private_pasteboard_path, read_private_pasteboard,
+    resolve_cached_format_id, resolve_pasteboard_target, trim_captured_format_bytes,
+    write_options_for_delivery, write_private_pasteboard,
 };
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -410,6 +410,12 @@ fn restore_state_machine_protects_user_copies_and_reuses_snapshot_across_rapid_d
     assert_eq!(sm.decide_snapshot(None, true), SnapshotAction::CaptureFresh);
     let gen1 = sm.record_write(Some(orig.clone()), u32::MAX, true, t0, delay);
 
+    // Not due yet.
+    assert_eq!(
+        sm.take_due_restore(t0 + Duration::from_millis(100), Some(gen1)),
+        None
+    );
+
     // Rapid second dictation while clipboard STILL carries gen1 marker must REUSE original snapshot!
     assert_eq!(
         sm.decide_snapshot(Some(gen1), true),
@@ -418,21 +424,71 @@ fn restore_state_machine_protects_user_copies_and_reuses_snapshot_across_rapid_d
     let gen2 = sm.record_write(None, 0, true, t0 + Duration::from_millis(50), delay);
     assert_ne!(gen1, gen2);
 
-    // Stale generation-1 failure must NOT cancel generation-2.
+    // Stale generation-1 failure must NOT cancel or restore generation-2.
     assert!(!sm.cancel_if_generation(gen1));
+    assert_eq!(
+        sm.take_restore_if_generation(gen1, Some(gen2)),
+        RestoreDecision::NothingPending
+    );
+
+    // When gen2 is due and clipboard carries gen2, restores ORIGINAL snapshot.
+    assert_eq!(
+        sm.take_due_restore(t0 + Duration::from_millis(310), Some(gen2)),
+        Some(RestoreDecision::Restore(orig.clone()))
+    );
+    assert_eq!(
+        sm.take_due_restore(t0 + Duration::from_millis(400), Some(gen2)),
+        None
+    );
+
+    // User copies something in between -> generation format absent -> restore MUST be skipped!
+    assert_eq!(sm.decide_snapshot(None, true), SnapshotAction::CaptureFresh);
+    let _gen3 = sm.record_write(Some(orig.clone()), 11, true, t0, delay);
+    assert_eq!(
+        sm.take_due_restore(t0 + delay, None),
+        Some(RestoreDecision::SkipUserChanged)
+    );
+    assert!(sm.preserved_snapshot.is_none());
 
     // User copied between rapid dictation #1 and #2 -> must capture FRESH, not reuse stale snapshot!
-    let gen3 = sm.record_write(Some(orig), 20, true, t0, delay);
+    let _gen4 = sm.record_write(Some(orig.clone()), 20, true, t0, delay);
     assert_eq!(sm.decide_snapshot(None, true), SnapshotAction::CaptureFresh);
 
     // Clipboard-only or restore=false delivery drops pending restore.
     assert_eq!(
-        sm.decide_snapshot(Some(gen3), false),
+        sm.decide_snapshot(Some(_gen4), false),
         SnapshotAction::DropPreserved
     );
-    let _gen4 = sm.record_write(None, 22, false, t0, delay);
+    let _gen5 = sm.record_write(None, 22, false, t0, delay);
     assert!(sm.pending.is_none());
     assert!(sm.preserved_snapshot.is_none());
+
+    // Immediate restore on SendInput failure honors generation guard.
+    let gen6 = sm.record_write(Some(orig.clone()), 30, true, t0, delay);
+    assert_eq!(
+        sm.take_restore_if_generation(gen6, None),
+        RestoreDecision::SkipUserChanged
+    );
+
+    let gen7 = sm.record_write(Some(orig.clone()), 40, true, t0, delay);
+    assert_eq!(
+        sm.take_restore_if_generation(gen7, Some(gen7)),
+        RestoreDecision::Restore(orig)
+    );
+
+    // Uncaptured non-empty clipboard skips restore rather than wiping dictated text.
+    let gen8 = sm.record_write(Some(ClipboardSnapshot::uncaptured()), 50, true, t0, delay);
+    assert_eq!(
+        sm.take_due_restore(t0 + delay, Some(gen8)),
+        Some(RestoreDecision::SkipUncaptured)
+    );
+
+    // Truly empty clipboard still restores to empty.
+    let gen9 = sm.record_write(Some(ClipboardSnapshot::empty()), 60, true, t0, delay);
+    assert_eq!(
+        sm.take_due_restore(t0 + delay, Some(gen9)),
+        Some(RestoreDecision::Restore(ClipboardSnapshot::empty()))
+    );
 }
 
 #[test]
@@ -579,7 +635,11 @@ fn paste_generation_marker_round_trips_ignores_padding_and_isolates_pids() {
 }
 
 #[test]
-fn snapshot_captures_other_registered_formats_and_preserves_original_order() {
+fn snapshot_caps_allow_4k_screenshot_captures_other_registered_formats_and_preserves_original_order()
+ {
+    assert_eq!(MAX_FORMAT_BYTES, 64 * 1024 * 1024);
+    assert_eq!(MAX_SNAPSHOT_BYTES, 64 * 1024 * 1024);
+
     // Source app wrote HTML first, then third-party Excel Biff12, then plain Unicode text.
     let enumerated = vec![
         EnumeratedFormat {
@@ -607,6 +667,13 @@ fn snapshot_captures_other_registered_formats_and_preserves_original_order() {
             name: Some("Ole Private Data".to_owned()),
         },
     ];
+
+    // Capture order prioritizes text before HTML before other registered formats.
+    let planned_ids: Vec<u32> = plan_snapshot_formats(&enumerated)
+        .into_iter()
+        .map(|f| f.id)
+        .collect();
+    assert_eq!(planned_ids, vec![CF_UNICODETEXT, 0xC300, 0xC301, 0xC302]);
 
     // Captured snapshot restores formats in the source app's original write order.
     let snap = capture_snapshot_with(&enumerated, CaptureBudget::default(), |fmt| {
@@ -664,6 +731,11 @@ fn snapshot_distinguishes_empty_clipboard_from_uncaptured_content() {
     );
     assert!(oversized_only.truncated);
     assert!(!oversized_only.should_restore());
+
+    // Enumeration failure helper -> Uncaptured -> should_restore is false.
+    let failed_enum = ClipboardSnapshot::uncaptured();
+    assert_eq!(failed_enum.completeness, SnapshotCompleteness::Uncaptured);
+    assert!(!failed_enum.should_restore());
 }
 
 #[test]

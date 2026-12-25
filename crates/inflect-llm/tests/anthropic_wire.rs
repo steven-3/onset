@@ -137,8 +137,37 @@ fn anthropic_401_and_429_and_midstream_error_fail_cleanly() {
 }
 
 #[test]
-fn anthropic_midstream_stall_expires_at_deadline() {
+fn anthropic_malformed_stream_returns_error() {
+    let server = MockServer::start(vec![MockAction::Stream {
+        status: 200,
+        content_type: "text/event-stream".to_owned(),
+        chunks: vec![(
+            Duration::ZERO,
+            "event: content_block_delta\ndata: {broken-json\n\n".to_owned(),
+        )],
+    }]);
+
+    let provider = AnthropicProvider::with_base_url(
+        ProviderId::new("anthropic"),
+        server.base_url(),
+        "claude-haiku-5-5",
+        "sk-ant-test",
+    )
+    .expect("provider");
+
+    assert!(
+        provider
+            .complete(&sample_request(Duration::from_secs(3)), &mut |_| {})
+            .is_err()
+    );
+}
+
+#[test]
+fn anthropic_stall_before_headers_and_midstream_expire_at_deadline() {
     let server = MockServer::start(vec![
+        MockAction::StallBeforeHeaders {
+            delay: Duration::from_secs(3),
+        },
         MockAction::Stream {
             status: 200,
             content_type: "text/event-stream".to_owned(),
@@ -163,6 +192,15 @@ fn anthropic_midstream_stall_expires_at_deadline() {
     )
     .expect("provider");
 
+    let t0 = Instant::now();
+    assert!(
+        provider
+            .complete(&sample_request(Duration::from_millis(200)), &mut |_| {})
+            .is_err()
+    );
+    // The server would hang for 3 s. Less than that is the deadline, also on a busy machine.
+    assert!(t0.elapsed() < Duration::from_millis(2_500));
+
     let mut seen = Vec::new();
     let t1 = Instant::now();
     assert!(
@@ -173,7 +211,6 @@ fn anthropic_midstream_stall_expires_at_deadline() {
             .is_err()
     );
     assert_eq!(seen, vec!["Part "]);
-    // The server would hang for 3 s. Less than that is the deadline, also on a busy machine.
     assert!(t1.elapsed() < Duration::from_millis(2_500));
 }
 
@@ -194,6 +231,12 @@ fn anthropic_connection_test_and_list_models_and_https_guard() {
             status: 200,
             content_type: "application/json".to_owned(),
             body: "{\"id\":\"msg_1\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}".to_owned(),
+            extra_headers: vec![],
+        },
+        MockAction::Response {
+            status: 401,
+            content_type: "application/json".to_owned(),
+            body: "{\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"bad key\"}}".to_owned(),
             extra_headers: vec![],
         },
         MockAction::Response {
@@ -222,6 +265,10 @@ fn anthropic_connection_test_and_list_models_and_https_guard() {
         provider.test_connection(Duration::from_secs(2)),
         ConnectionVerdict::Works
     );
+    assert!(matches!(
+        provider.test_connection(Duration::from_secs(2)),
+        ConnectionVerdict::BadKey { .. }
+    ));
     assert!(matches!(
         provider.test_connection(Duration::from_secs(2)),
         ConnectionVerdict::WrongModel { .. }

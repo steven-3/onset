@@ -68,7 +68,7 @@ fn gemini_normal_streamed_reply_delivers_tokens_and_usage() {
 }
 
 #[test]
-fn gemini_401_fails_without_leaking_key() {
+fn gemini_401_and_429_and_malformed_stream_fail_cleanly() {
     let secret = "AIza-never-leak-secret";
     let server = MockServer::start(vec![
         MockAction::Response {
@@ -76,6 +76,17 @@ fn gemini_401_fails_without_leaking_key() {
             content_type: "application/json".to_owned(),
             body: "{\"error\":{\"code\":401,\"message\":\"API key not valid\",\"status\":\"UNAUTHENTICATED\"}}".to_owned(),
             extra_headers: vec![],
+        },
+        MockAction::Response {
+            status: 429,
+            content_type: "application/json".to_owned(),
+            body: "{\"error\":{\"code\":429,\"message\":\"Resource has been exhausted\",\"status\":\"RESOURCE_EXHAUSTED\"}}".to_owned(),
+            extra_headers: vec![],
+        },
+        MockAction::Stream {
+            status: 200,
+            content_type: "text/event-stream".to_owned(),
+            chunks: vec![(Duration::ZERO, "data: {not json\n\n".to_owned())],
         },
     ]);
 
@@ -94,11 +105,25 @@ fn gemini_401_fails_without_leaking_key() {
         .expect_err("401");
     assert!(err401.to_string().contains("401"));
     assert!(!err401.to_string().contains(secret));
+
+    let err429 = provider
+        .complete(&sample_request(Duration::from_secs(3)), &mut |_| {})
+        .expect_err("429");
+    assert!(err429.to_string().contains("429"));
+
+    assert!(
+        provider
+            .complete(&sample_request(Duration::from_secs(3)), &mut |_| {})
+            .is_err()
+    );
 }
 
 #[test]
-fn gemini_midstream_stall_expires_at_deadline() {
+fn gemini_stall_before_headers_and_midstream_expire_at_deadline() {
     let server = MockServer::start(vec![
+        MockAction::StallBeforeHeaders {
+            delay: Duration::from_secs(3),
+        },
         MockAction::Stream {
             status: 200,
             content_type: "text/event-stream".to_owned(),
@@ -122,6 +147,14 @@ fn gemini_midstream_stall_expires_at_deadline() {
         "AIza-test",
     )
     .expect("provider");
+
+    let t0 = Instant::now();
+    assert!(
+        provider
+            .complete(&sample_request(Duration::from_millis(200)), &mut |_| {})
+            .is_err()
+    );
+    assert!(t0.elapsed() < Duration::from_millis(2_500));
 
     let mut seen = Vec::new();
     let t1 = Instant::now();
