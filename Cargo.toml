@@ -51,6 +51,16 @@ lto = "thin"
 codegen-units = 1
 strip = "symbols"
 
+# Names and line numbers for backtraces, and nothing for a debugger. Set `debug = true` here to step
+# through the code. Everything else makes each worktree's target folder larger and its builds slower.
+[profile.dev]
+debug = "line-tables-only"
+
+# With debug info, a crate that build scripts share with the program is built twice, and the C code
+# of aws-lc and transcribe.cpp with it.
+[profile.dev.build-override]
+debug = false
+
 # Looking for a voice in minutes of sound takes a debug build too long for the tests.
 [profile.dev.package.inflect-core]
 opt-level = 2

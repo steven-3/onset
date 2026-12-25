@@ -28,6 +28,8 @@ build_json="$(mktemp "$out_dir/cargo-build.XXXXXX.jsonl")"
 worker_json="$(mktemp "$out_dir/cargo-worker.XXXXXX.jsonl")"
 trap 'rm -f "$build_json" "$worker_json"' EXIT
 
+# Each of the 65 test programs carries its own debug info, over 10 GB in all. Nobody debugs them here.
+export CARGO_PROFILE_DEV_DEBUG=0
 cargo test --workspace --no-run --target "$gnu" --message-format=json-render-diagnostics > "$build_json"
 
 # worker_cancel.rs starts the real rewrite helper, so it needs llama.cpp. It is built in release,
