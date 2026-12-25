@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""heavy <build|test|bench|sim> [--max-gb N] <command...>
+
+Runs one heavy command when this Mac has room for it, so that many agents can work at once without
+filling its memory. Others wait their turn. The command ends when its memory goes over the limit, or
+when whoever started it is gone, and what it left running ends with it.
+
+  build  compilers (two at a time, each with half of the processor's cores)
+  test   test suites (two at a time)
+  bench  benchmarks, scripts that run a model, and training (two at a time, after everything else)
+  sim    anything that needs a booted simulator (one at a time)
+
+`test` with a command that is not a known test suite counts as `bench`. Never start it with `&` in a
+shell that then ends: it stops when its starter is gone.
+"""
+import ctypes, fcntl, os, signal, subprocess, sys, time
+
+SLOTS = {"build": 2, "test": 2, "bench": 2, "sim": 1}
+# Two tests at once only fit when neither takes much. --max-gb raises the limit for one that needs it.
+MAX_GB = {"build": 6.0, "test": 4.0, "bench": 4.0, "sim": 6.0}
+AT_ONCE = 4
+LOCKS = os.path.expanduser("~/.cache/heavy")
+
+
+def free_memory():
+    out = subprocess.run(["memory_pressure", "-Q"], capture_output=True, text=True).stdout
+    return next((int(l.split(":")[1].strip(" %")) for l in out.splitlines() if "free percentage" in l), 100)
+
+
+def disk_gb():
+    d = os.statvfs(os.path.expanduser("~"))
+    return d.f_bavail * d.f_frsize / 1e9
+
+
+def no_room():
+    """Why nothing more may start now, or None."""
+    # A full disk breaks every job at once, half way through.
+    if disk_gb() < 4:
+        return "less than 4 GB of disk is free"
+    # Memory is what brings this Mac down. A busy processor only makes things slower, and these jobs
+    # run at a low priority, so with memory to spare they may start beside other work.
+    free = free_memory()
+    if free < 25 or (free < 40 and os.getloadavg()[0] >= 60):
+        return f"only {free} % of memory is free"
+
+
+def free_slot(name, count):
+    for slot in range(count):
+        lock = open(f"{LOCKS}/{name}-{slot}", "w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return lock
+        except BlockingIOError:
+            lock.close()
+
+
+def take_slot(kind, starter):
+    os.makedirs(LOCKS, exist_ok=True)
+    held, told, began = None, None, time.time()
+    while True:
+        if os.getppid() != starter:
+            sys.exit("heavy: whoever started this is gone, so it does not wait any longer")
+        held = held or free_slot(kind, SLOTS[kind])
+        # A machine that is already short of memory gets nothing more to do for now, and the lanes
+        # together get no more than it can move along at a normal speed. Benchmarks do not count:
+        # they only get what the others leave.
+        reason = no_room() if held else f"every {kind} place is taken"
+        if not reason:
+            whole = kind == "bench" or free_slot("all", AT_ONCE)
+            if whole:
+                if told:
+                    print(f"heavy: started after {time.time() - began:.0f} s", file=sys.stderr, flush=True)
+                return [held, whole]
+            reason = f"{AT_ONCE} jobs are running"
+        if not told:
+            print(f"heavy: waiting for room ({kind}): {reason}", file=sys.stderr, flush=True)
+            told = reason
+        time.sleep(3)
+
+
+LIBPROC = ctypes.CDLL("/usr/lib/libproc.dylib")
+
+
+def footprint(pid):
+    """What Activity Monitor calls memory. `rss` leaves out what macOS compressed or moved to disk, and
+    a model server that leaked 8 GB looked like 1.7 GB with it."""
+    info = (ctypes.c_uint64 * 64)()
+    # rusage_info_v2: 16 bytes of uuid, then ri_phys_footprint as the eighth number.
+    return info[2 + 7] if LIBPROC.proc_pid_rusage(pid, 2, ctypes.byref(info)) == 0 else 0
+
+
+def group_gb(group):
+    out = subprocess.run(["ps", "-Ao", "pgid=,pid="], capture_output=True, text=True).stdout
+    return sum(footprint(int(p)) for g, p in (l.split() for l in out.splitlines()) if int(g) == group) / 1024**3
+
+
+def end(group):
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(group, sig)
+            for _ in range(50 if sig == signal.SIGTERM else 0):
+                time.sleep(0.1)
+                os.killpg(group, 0)
+        except (ProcessLookupError, PermissionError):
+            return  # Gone. macOS says EPERM for a group whose last process only waits to be reaped.
+
+
+def first():
+    """Folders or names whose scripts do not wait behind the benchmarks, one per line in `first`."""
+    try:
+        return [l.strip() for l in open(f"{LOCKS}/first") if l.strip()]
+    except FileNotFoundError:
+        return []
+
+
+def lane(kind, command):
+    # Measuring scripts run for many minutes, and short test suites would wait behind them.
+    is_suite = os.path.basename(command[0]) in ("swift", "cargo", "make", "xcodebuild") or any(
+        "Checks/" in part or "tests_split" in part or "onset-render" in part
+        for part in command[:3]
+    ) or any(f in part for part in command for f in first())
+    return "bench" if kind == "test" and not is_suite else kind
+
+
+def main():
+    args = sys.argv[1:]
+    if len(args) < 2 or args[0] not in SLOTS:
+        sys.exit(__doc__)
+    kind, args, limit = args[0], args[1:], MAX_GB[args[0]]
+    if args[0] == "--max-gb":
+        limit, args = float(args[1]), args[2:]
+    # A script that calls `heavy` for its parts may itself run under it. A second place for the same
+    # work could make two such scripts wait for each other for ever.
+    if "HEAVY_HELD" in os.environ:
+        os.execvp(args[0], args)
+    starter = os.getppid()
+    kind = lane(kind, args)
+    _held = take_slot(kind, starter)
+    # Cargo's incremental files are several GB per worktree, too much for a nearly full disk.
+    env = os.environ | {"HEAVY_HELD": kind} | ({"CARGO_INCREMENTAL": "0"} if disk_gb() < 12 else {})
+    # Cargo starts one compiler per core, and with two builds at once that is twice what there is.
+    env.setdefault("CARGO_BUILD_JOBS", str(max(2, os.cpu_count() // SLOTS["build"])))
+    child = subprocess.Popen(["nice", "-n", "19" if kind == "bench" else "10", *args], start_new_session=True, env=env)
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, lambda *_: (end(child.pid), os._exit(143)))
+    while True:
+        try:
+            code = child.wait(timeout=2)
+            break
+        except subprocess.TimeoutExpired:
+            if os.getppid() != starter:
+                end(child.pid)
+                sys.exit("heavy: whoever started this is gone, so it was ended")
+            if group_gb(child.pid) > limit:
+                end(child.pid)
+                sys.exit(f"heavy: over {limit:g} GB of memory, so it was ended")
+    end(child.pid)  # What the command started and left running.
+    sys.exit(code if code >= 0 else 128 - code)
+
+
+main()
