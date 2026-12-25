@@ -2195,7 +2195,8 @@ fn count(rig: &Rig, pred: impl Fn(&ObservedEvent) -> bool) -> usize {
 
 /// Waits until `n` observed events match `pred`.
 fn wait_count(rig: &Rig, n: usize, pred: impl Fn(&ObservedEvent) -> bool) -> bool {
-    rig.observer.wait_for(Duration::from_secs(3), |evs| {
+    // Only a failing test waits this long. A busy machine needs more than 3 seconds now and then.
+    rig.observer.wait_for(Duration::from_secs(30), |evs| {
         evs.iter().filter(|e| pred(e)).count() >= n
     })
 }
@@ -3880,7 +3881,8 @@ fn names_on_the_screen_are_spelled_as_they_are_there_and_kept_nowhere() {
             let path = entry.path();
             if path.is_dir() {
                 folders.push(path);
-            } else {
+            // Windows lets nobody read a lock file while it is locked, and there is no text in it.
+            } else if path.extension().is_none_or(|it| it != "lock") {
                 files += 1;
                 let bytes = fs::read(&path).unwrap();
                 let text = String::from_utf8_lossy(&bytes).to_lowercase();

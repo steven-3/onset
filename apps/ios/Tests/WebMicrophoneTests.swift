@@ -183,10 +183,12 @@ struct WebMicrophoneTests {
 
     /// The app underneath gets its sound back when the page closes the microphone, and may not when the
     /// page is loaded anew instead.
-    @Test(arguments: [0, 300])
+    @Test(arguments: [0, 600])
     func leavingTheScreenGivesTheSoundBackAndKeepsThePage(_ openingTime: Int) async throws {
         let microphone = try await microphone(
-            asking: "await new Promise(done => setTimeout(done, \(openingTime)))")
+            asking: "await new Promise(done => setTimeout(done, \(openingTime)))",
+            // It has to see that the page is gone before the microphone opens, also on a busy Mac.
+            heartbeat: .milliseconds(50))
         let start = Task { try await microphone.start() }
         if openingTime == 0 { _ = try await listen(start.value) }
         try await Task.sleep(for: .milliseconds(100))
