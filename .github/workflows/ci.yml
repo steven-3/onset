@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Nobody debugs a program built here, and without this the cache is twice as large.
+  # Nobody debugs a program built here, and building without debug info is faster.
   CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
@@ -33,12 +33,6 @@ jobs:
 
       - name: Install Rust toolchain
         run: rustup show active-toolchain
-
-      # Keeps the compiled dependencies. Pull requests read the cache of main and write none.
-      - name: Cache dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Run workspace format, lint, and tests
         env:
@@ -66,12 +60,6 @@ jobs:
             exit 1
           }
           $rc.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-
-      # Keeps the compiled dependencies. Pull requests read the cache of main and write none.
-      - name: Cache dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Format, lint, and test workspace on Windows
         shell: pwsh
