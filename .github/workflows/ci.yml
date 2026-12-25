@@ -63,8 +63,13 @@ jobs:
         run: env -u INFLECT_MODELS_DIR make check-tests
 
   windows:
-    name: Windows (native MSVC)
+    # Side by side, because lint and tests share next to no compiled code.
+    name: Windows ${{ matrix.part }} (native MSVC)
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [lint, tests]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -84,13 +89,22 @@ jobs:
           }
           $rc.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      - name: Format, lint, and test workspace on Windows
+      - name: Format and lint workspace on Windows
+        if: matrix.part == 'lint'
+        # Not pwsh, which goes on after a command that failed.
+        shell: bash
+        env:
+          CARGO_TERM_COLOR: always
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test workspace on Windows
+        if: matrix.part == 'tests'
         shell: pwsh
         env:
           CARGO_TERM_COLOR: always
           INFLECT_HOME: ${{ runner.temp }}\inflect-home
         run: |
           Remove-Item Env:INFLECT_MODELS_DIR -ErrorAction SilentlyContinue
-          cargo fmt --all -- --check
-          cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace
