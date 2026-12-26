@@ -22,7 +22,12 @@ extension BarModel {
         guard let take else { return }
         writing = nil
         alarms.clear(.write)
-        if goal == .live, !take.canWriteLive(in: parts.field) { return moveWordsToBar() }
+        let allowed = take.mayGo(into: parts.field)
+        if goal == .live, !allowed || !take.canWriteLive(in: parts.field) { return moveWordsToBar() }
+        guard allowed else {
+            unplaced = take
+            return endStepBack()
+        }
         take.look(at: parts.field)
         if goal == .final {
             take.refresh(in: parts.field)
@@ -201,7 +206,7 @@ extension BarModel {
 
     /// For VoiceOver, while the text can still be taken back.
     func readText() {
-        if let text = take?.text { parts.announce(text) }
+        if let take, take.mayGo(into: parts.field), let text = take.text { parts.announce(text) }
     }
 
     // MARK: The field

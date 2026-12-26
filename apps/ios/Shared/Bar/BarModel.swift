@@ -72,13 +72,22 @@ final class BarModel {
             }
         }
     }
-    var isChoosingMode = false
+    var isChoosingMode = false {
+        didSet {
+            if !isChoosingMode, privateOffer != nil {
+                lastText = nil
+                privateOffer = nil
+            }
+        }
+    }
     var mode: String
     /// How far “Slide to cancel” follows the finger.
     var slide: CGFloat = 0
     var secondsSpoken = 0
     /// What Insert last would insert.
     var lastText: String?
+    /// The field can change while the mode panel is open, even before we hear about it.
+    @ObservationIgnored private var privateOffer: Take?
     var isTyping = false
     var hasFullAccess = true
     var suggestions: [Suggestion] = []
@@ -138,7 +147,9 @@ final class BarModel {
             isChoosingMode = false
         case .insertLastTapped: insertLast()
         case .typed: type()
-        case .fieldChanged: lookAtField()
+        case .fieldChanged:
+            if privateOffer?.mayGo(into: parts.field) == false { isChoosingMode = false }
+            lookAtField()
         }
     }
 
@@ -199,7 +210,7 @@ final class BarModel {
         guard isChoosingMode else { return }
         isTyping = false
         left = isBusy ? nil : newestLeft
-        lastText = state.talk == nil ? left?.text ?? textToOffer : nil
+        lastText = state.talk == nil ? left?.text ?? textToOffer() : nil
     }
 
     /// With History off. With History on they are in there.
@@ -209,10 +220,11 @@ final class BarModel {
             .max { $0.at < $1.at }
     }
 
-    private var textToOffer: String? {
+    private func textToOffer() -> String? {
         guard let unplaced, unplaced.isPrivate else { return newestText ?? unplaced?.text }
-        // Kept nowhere else, and offered nowhere else.
-        return unplaced.mayGo(into: parts.field) ? unplaced.text : newestText
+        guard unplaced.mayGo(into: parts.field) else { return newestText }
+        privateOffer = unplaced
+        return unplaced.text
     }
 
     private var newestText: String? {
@@ -221,6 +233,10 @@ final class BarModel {
     }
 
     private func insertLast() {
+        if privateOffer?.mayGo(into: parts.field) == false {
+            isChoosingMode = false
+            return
+        }
         guard state.talk == nil, !state.isFinishing, let lastText else { return }
         isChoosingMode = false
         endStepBack()
