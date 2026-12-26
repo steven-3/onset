@@ -6,7 +6,7 @@ import Testing
 
     @Test func shiftFollowsTheTextAroundTheCursor() {
         for (text, isShifted) in [("", true), ("Hi", false), ("Hi ", false), ("Hi. ", true), ("Hi.", false), ("Hi!\n", true),
-                                  ("e.g. ", false), ("at 5 p.m. ", false), ("“", true), ("He said “Yes.” ", true)] {
+                                  ("e.g. ", false), ("at 5 p.m. ", false), ("“", true), ("Fruit (e.g. ", false), ("Fruit [i.e. ", false), ("He said “Yes.” ", true)] {
             #expect(Desk(text).engine.isShifted == isShifted, "after '\(text)'")
         }
     }
@@ -32,6 +32,17 @@ import Testing
         desk.send(.shift(isOn: true, isLocked: true))
         desk.type("so big")
         #expect(desk.before == "It is SO BIG" && desk.engine.isCapsLocked)
+    }
+
+    /// A touch between many keys, as often as it may come, leads to more beginnings of words than the reader keeps.
+    @Test func aTapThatCouldBeAnyLetterIsRead() {
+        let reader = TapReader(words: Desk.data.words)
+        var tap = Tap(letter: 0)
+        tap.cost = Array(repeating: 0.5, count: 26)
+        for count in 1...8 {
+            let found = reader.readings(of: Array(repeating: tap, count: count), after: .unknown, own: OwnWords(), goingOn: true, limit: 5)
+            #expect(!found.isEmpty)
+        }
     }
 
     // MARK: Spaces and marks
