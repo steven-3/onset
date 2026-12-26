@@ -12,11 +12,11 @@ use inflect_platform::windows::clipboard_logic::{
     BusyRestoreAction, CAN_INCLUDE_IN_HISTORY_FORMAT, CAN_UPLOAD_TO_CLOUD_FORMAT, CF_BITMAP,
     CF_DIB, CF_DIBV5, CF_DSPBITMAP, CF_DSPTEXT, CF_ENHMETAFILE, CF_GDIOBJFIRST, CF_HDROP,
     CF_LOCALE, CF_METAFILEPICT, CF_OEMTEXT, CF_OWNERDISPLAY, CF_PALETTE, CF_PRIVATEFIRST, CF_TEXT,
-    CF_UNICODETEXT, CaptureBudget, CapturedFormat, ClipboardOpenOutcome, ClipboardRetryPolicy,
-    ClipboardSnapshot, EXCLUDE_FROM_MONITOR_FORMAT, EnumeratedFormat, FormatRead, MAX_FORMAT_BYTES,
-    MAX_SNAPSHOT_BYTES, PASTE_GENERATION_FORMAT, PasteboardTarget, RestoreCoordinator,
-    RestoreDecision, RestoreRetryConfig, RestoreStateMachine, RestoreWorkerOps, SnapshotAction,
-    SnapshotCompleteness, WorkerStep, WriteOptions, capture_snapshot_with,
+    CF_UNICODETEXT, CaptureBudget, CapturedFormat, ClipboardContent, ClipboardOpenOutcome,
+    ClipboardRetryPolicy, ClipboardSnapshot, EXCLUDE_FROM_MONITOR_FORMAT, EnumeratedFormat,
+    FormatRead, MAX_FORMAT_BYTES, MAX_SNAPSHOT_BYTES, PASTE_GENERATION_FORMAT, PasteboardTarget,
+    RestoreCoordinator, RestoreDecision, RestoreRetryConfig, RestoreStateMachine, RestoreWorkerOps,
+    SnapshotAction, SnapshotCompleteness, WorkerStep, WriteOptions, capture_snapshot_with,
     capture_snapshot_with_elapsed, decode_paste_generation, decode_utf16_clipboard,
     encode_paste_generation, encode_utf16_clipboard, is_hglobal_clipboard_format,
     outcome_for_behavior, plan_snapshot_formats, private_pasteboard_path, read_private_pasteboard,
@@ -407,18 +407,24 @@ fn restore_state_machine_protects_user_copies_and_reuses_snapshot_across_rapid_d
     };
 
     // First dictation: capture fresh, record write at seq u32::MAX (even if Windows later bumps seq).
-    assert_eq!(sm.decide_snapshot(None, true), SnapshotAction::CaptureFresh);
+    assert_eq!(
+        sm.decide_snapshot(ClipboardContent::Other, true),
+        SnapshotAction::CaptureFresh
+    );
     let gen1 = sm.record_write(Some(orig.clone()), u32::MAX, true, t0, delay);
 
     // Not due yet.
     assert_eq!(
-        sm.take_due_restore(t0 + Duration::from_millis(100), Some(gen1)),
+        sm.take_due_restore(
+            t0 + Duration::from_millis(100),
+            ClipboardContent::Paste(gen1)
+        ),
         None
     );
 
     // Rapid second dictation while clipboard STILL carries gen1 marker must REUSE original snapshot!
     assert_eq!(
-        sm.decide_snapshot(Some(gen1), true),
+        sm.decide_snapshot(ClipboardContent::Paste(gen1), true),
         SnapshotAction::ReusePreserved
     );
     let gen2 = sm.record_write(None, 0, true, t0 + Duration::from_millis(50), delay);
@@ -427,36 +433,48 @@ fn restore_state_machine_protects_user_copies_and_reuses_snapshot_across_rapid_d
     // Stale generation-1 failure must NOT cancel or restore generation-2.
     assert!(!sm.cancel_if_generation(gen1));
     assert_eq!(
-        sm.take_restore_if_generation(gen1, Some(gen2)),
+        sm.take_restore_if_generation(gen1, ClipboardContent::Paste(gen2)),
         RestoreDecision::NothingPending
     );
 
     // When gen2 is due and clipboard carries gen2, restores ORIGINAL snapshot.
     assert_eq!(
-        sm.take_due_restore(t0 + Duration::from_millis(310), Some(gen2)),
+        sm.take_due_restore(
+            t0 + Duration::from_millis(310),
+            ClipboardContent::Paste(gen2)
+        ),
         Some(RestoreDecision::Restore(orig.clone()))
     );
     assert_eq!(
-        sm.take_due_restore(t0 + Duration::from_millis(400), Some(gen2)),
+        sm.take_due_restore(
+            t0 + Duration::from_millis(400),
+            ClipboardContent::Paste(gen2)
+        ),
         None
     );
 
     // User copies something in between -> generation format absent -> restore MUST be skipped!
-    assert_eq!(sm.decide_snapshot(None, true), SnapshotAction::CaptureFresh);
+    assert_eq!(
+        sm.decide_snapshot(ClipboardContent::Other, true),
+        SnapshotAction::CaptureFresh
+    );
     let _gen3 = sm.record_write(Some(orig.clone()), 11, true, t0, delay);
     assert_eq!(
-        sm.take_due_restore(t0 + delay, None),
+        sm.take_due_restore(t0 + delay, ClipboardContent::Other),
         Some(RestoreDecision::SkipUserChanged)
     );
     assert!(sm.preserved_snapshot.is_none());
 
     // User copied between rapid dictation #1 and #2 -> must capture FRESH, not reuse stale snapshot!
     let _gen4 = sm.record_write(Some(orig.clone()), 20, true, t0, delay);
-    assert_eq!(sm.decide_snapshot(None, true), SnapshotAction::CaptureFresh);
+    assert_eq!(
+        sm.decide_snapshot(ClipboardContent::Other, true),
+        SnapshotAction::CaptureFresh
+    );
 
     // Clipboard-only or restore=false delivery drops pending restore.
     assert_eq!(
-        sm.decide_snapshot(Some(_gen4), false),
+        sm.decide_snapshot(ClipboardContent::Paste(_gen4), false),
         SnapshotAction::DropPreserved
     );
     let _gen5 = sm.record_write(None, 22, false, t0, delay);
@@ -466,27 +484,27 @@ fn restore_state_machine_protects_user_copies_and_reuses_snapshot_across_rapid_d
     // Immediate restore on SendInput failure honors generation guard.
     let gen6 = sm.record_write(Some(orig.clone()), 30, true, t0, delay);
     assert_eq!(
-        sm.take_restore_if_generation(gen6, None),
+        sm.take_restore_if_generation(gen6, ClipboardContent::Other),
         RestoreDecision::SkipUserChanged
     );
 
     let gen7 = sm.record_write(Some(orig.clone()), 40, true, t0, delay);
     assert_eq!(
-        sm.take_restore_if_generation(gen7, Some(gen7)),
+        sm.take_restore_if_generation(gen7, ClipboardContent::Paste(gen7)),
         RestoreDecision::Restore(orig)
     );
 
     // Uncaptured non-empty clipboard skips restore rather than wiping dictated text.
     let gen8 = sm.record_write(Some(ClipboardSnapshot::uncaptured()), 50, true, t0, delay);
     assert_eq!(
-        sm.take_due_restore(t0 + delay, Some(gen8)),
+        sm.take_due_restore(t0 + delay, ClipboardContent::Paste(gen8)),
         Some(RestoreDecision::SkipUncaptured)
     );
 
     // Truly empty clipboard still restores to empty.
     let gen9 = sm.record_write(Some(ClipboardSnapshot::empty()), 60, true, t0, delay);
     assert_eq!(
-        sm.take_due_restore(t0 + delay, Some(gen9)),
+        sm.take_due_restore(t0 + delay, ClipboardContent::Paste(gen9)),
         Some(RestoreDecision::Restore(ClipboardSnapshot::empty()))
     );
 }
@@ -879,7 +897,18 @@ struct FakeWorkerClipboard {
     fail_restore_attempts: AtomicUsize,
     open_attempts: AtomicUsize,
     clipboard_generation: Mutex<Option<u64>>,
+    emptied: AtomicBool,
     restored: Mutex<Vec<ClipboardSnapshot>>,
+}
+
+impl FakeWorkerClipboard {
+    fn content(&self) -> ClipboardContent {
+        match *self.clipboard_generation.lock().unwrap() {
+            Some(generation) => ClipboardContent::Paste(generation),
+            None if self.emptied.load(Ordering::Acquire) => ClipboardContent::Empty,
+            None => ClipboardContent::Other,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -888,7 +917,7 @@ struct FakeWorkerOps(Arc<FakeWorkerClipboard>);
 impl RestoreWorkerOps for FakeWorkerOps {
     fn try_with_clipboard(
         &self,
-        f: impl FnOnce(Option<u64>, &mut dyn FnMut(&ClipboardSnapshot) -> inflect_core::Result<()>),
+        f: impl FnOnce(ClipboardContent, &mut dyn FnMut(&ClipboardSnapshot) -> inflect_core::Result<()>),
     ) -> ClipboardOpenOutcome {
         self.0.open_attempts.fetch_add(1, Ordering::AcqRel);
         if self.0.always_busy.load(Ordering::Acquire) {
@@ -904,7 +933,7 @@ impl RestoreWorkerOps for FakeWorkerOps {
         {
             return ClipboardOpenOutcome::Busy;
         }
-        let clipboard_gen = *self.0.clipboard_generation.lock().unwrap();
+        let content = self.0.content();
         let mut apply = |snap: &ClipboardSnapshot| {
             let rem = self.0.fail_restore_attempts.load(Ordering::Acquire);
             if rem > 0
@@ -914,6 +943,9 @@ impl RestoreWorkerOps for FakeWorkerOps {
                     .compare_exchange(rem, rem - 1, Ordering::AcqRel, Ordering::Acquire)
                     .is_ok()
             {
+                // As Windows does: emptied, and then nothing could be put on it.
+                *self.0.clipboard_generation.lock().unwrap() = None;
+                self.0.emptied.store(true, Ordering::Release);
                 return Err(InflectError::Deliver(
                     "simulated restore failure".to_owned(),
                 ));
@@ -922,7 +954,7 @@ impl RestoreWorkerOps for FakeWorkerOps {
             self.0.restored.lock().unwrap().push(snap.clone());
             Ok(())
         };
-        f(clipboard_gen, &mut apply);
+        f(content, &mut apply);
         ClipboardOpenOutcome::Opened
     }
 
@@ -1059,16 +1091,16 @@ fn restore_worker_retries_busy_clipboard_gives_up_handles_spawn_failure_two_dict
         st.schedule_restore(
             gen1,
             Instant::now(),
-            Duration::from_millis(40),
+            // Not due before the second one takes its place, however slow this machine is.
+            Duration::from_secs(60),
             fast_retry.give_up_window,
         );
     }
     rapid_coord.arm_worker();
     {
         let mut st = rapid_coord.state.lock().unwrap();
-        let current_gen = *rapid.clipboard_generation.lock().unwrap();
         assert_eq!(
-            st.decide_snapshot(current_gen, true),
+            st.decide_snapshot(rapid.content(), true),
             SnapshotAction::ReusePreserved
         );
         let gen2 = st.next_generation();
@@ -1103,9 +1135,9 @@ fn restore_worker_retries_busy_clipboard_gives_up_handles_spawn_failure_two_dict
             fast_retry.give_up_window,
         );
     }
-    user_coord.arm_worker();
-    // Simulate user copying new content during the delay (clears Onset's generation format).
+    // The copy is made before the worker starts, so that it cannot come too late.
     *user_copy.clipboard_generation.lock().unwrap() = None;
+    user_coord.arm_worker();
     user_coord.wait_idle();
     assert!(user_copy.restored.lock().unwrap().is_empty());
 
@@ -1134,6 +1166,22 @@ fn restore_worker_retries_busy_clipboard_gives_up_handles_spawn_failure_two_dict
     rw_coord.arm_worker();
     rw_coord.wait_idle();
     assert_eq!(*retry_write.restored.lock().unwrap(), vec![rw_orig]);
+
+    // 7. A restore that failed does not go over what the user copied since.
+    let mut st = RestoreStateMachine::default();
+    let now = Instant::now();
+    let gen1 = st.next_generation();
+    st.record_in_flight(gen1, Some(sample_snapshot("old")), 10, true);
+    st.schedule_restore(gen1, now, Duration::ZERO, fast_retry.give_up_window);
+    let (pending, old) = st
+        .take_due_for_worker(gen1, now, ClipboardContent::Paste(gen1))
+        .unwrap();
+    st.requeue_failed_restore(pending, old, now, fast_retry);
+    let later = now + Duration::from_secs(1);
+    assert_eq!(
+        st.take_due_for_worker(gen1, later, ClipboardContent::Other),
+        None
+    );
 }
 
 #[test]

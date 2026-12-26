@@ -12,8 +12,9 @@
 use inflect_core::{DeliveryOutcome, InflectError, PasteBehavior, Result};
 use inflect_platform::windows::INPUT_MARKER;
 use inflect_platform::windows::clipboard_logic::{
-    CF_UNICODETEXT, CapturedFormat, ClipboardSnapshot, RestoreDecision, RestoreSchedule,
-    RestoreStateMachine, SnapshotCompleteness, WriteOptions, encode_utf16_clipboard,
+    CF_UNICODETEXT, CapturedFormat, ClipboardContent, ClipboardSnapshot, RestoreDecision,
+    RestoreSchedule, RestoreStateMachine, SnapshotCompleteness, WriteOptions,
+    encode_utf16_clipboard,
 };
 use inflect_platform::windows::input_logic::{
     ClipboardLock, ClipboardWriteError, DeliveryBackend, DeliveryConfig, ELEVATED_TARGET_ERROR,
@@ -27,6 +28,7 @@ use inflect_platform::windows::input_logic::{
     wait_for_modifier_release_for_chord,
 };
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -609,7 +611,12 @@ struct FakeBackend {
     change_hwnd_on_reread: Option<usize>,
     lock_attempts: Cell<usize>,
     busy_lock_attempts: Cell<usize>,
-    user_copy_after_write: Option<String>,
+    /// What the user copies right after each write, one each.
+    user_copies_after_write: RefCell<VecDeque<String>>,
+    /// The keys held once the clipboard has the words.
+    modifiers_after_write: Option<ModifierSnapshot>,
+    /// The clipboard is busy when it is looked at again.
+    busy_after_write: Cell<bool>,
     events: RefCell<Vec<&'static str>>,
     now: Cell<Instant>,
 }
@@ -647,7 +654,9 @@ impl FakeBackend {
             change_hwnd_on_reread: None,
             lock_attempts: Cell::new(0),
             busy_lock_attempts: Cell::new(0),
-            user_copy_after_write: None,
+            user_copies_after_write: RefCell::default(),
+            modifiers_after_write: None,
+            busy_after_write: Cell::new(false),
             events: RefCell::new(Vec::new()),
             now: Cell::new(Instant::now()),
         }
@@ -664,8 +673,12 @@ impl ClipboardLock for FakeBackend {
         *self.seq.borrow()
     }
 
-    fn read_paste_generation(&self) -> Option<u64> {
-        *self.paste_generation.borrow()
+    fn content(&self) -> ClipboardContent {
+        match *self.paste_generation.borrow() {
+            Some(generation) => ClipboardContent::Paste(generation),
+            None if self.system_text.borrow().is_none() => ClipboardContent::Empty,
+            None => ClipboardContent::Other,
+        }
     }
 
     fn capture_snapshot(&self) -> ClipboardSnapshot {
@@ -794,8 +807,14 @@ impl DeliveryBackend for FakeBackend {
             if let Some(new_hwnd) = self.change_hwnd_after_write {
                 self.current_hwnd.set(new_hwnd);
             }
-            if let Some(user_text) = &self.user_copy_after_write {
-                *self.system_text.borrow_mut() = Some(user_text.clone());
+            if self.busy_after_write.take() {
+                self.busy_lock_attempts.set(1);
+            }
+            if let Some(held) = self.modifiers_after_write {
+                *self.modifiers.borrow_mut() = held;
+            }
+            if let Some(user_text) = self.user_copies_after_write.borrow_mut().pop_front() {
+                *self.system_text.borrow_mut() = Some(user_text);
                 *self.paste_generation.borrow_mut() = None;
                 let mut seq = self.seq.borrow_mut();
                 *seq = seq.wrapping_add(1);
@@ -912,10 +931,10 @@ fn deliver_with_backend_handles_validation_normal_paste_send_failure_and_private
     assert_eq!(normal.sent_keys.borrow().len(), 1);
     assert_eq!(*normal.worker_armed.borrow(), 1);
     normal.simulate_target_read();
-    let due = normal_state.lock().unwrap().take_due_restore(
-        normal.now() + Duration::from_millis(250),
-        normal.read_paste_generation(),
-    );
+    let due = normal_state
+        .lock()
+        .unwrap()
+        .take_due_restore(normal.now() + Duration::from_millis(250), normal.content());
     assert!(matches!(due, Some(RestoreDecision::Restore(_))));
 
     // Uncapturable non-empty clipboard skips restore and leaves dictated text on clipboard.
@@ -1072,28 +1091,98 @@ fn paste_step_order_waits_for_modifiers_first_rechecks_target_and_clipboard_and_
         fg_changed.system_text.borrow().as_deref(),
         Some("do not paste into wrong app")
     );
+}
 
-    // User copied something else before SendInput -> send NO keys, cancel restore, preserve user copy.
-    let mut clip_changed = FakeBackend::new("orig");
-    clip_changed.user_copy_after_write = Some("user-password".to_owned());
-    let clip_state = Mutex::new(RestoreStateMachine::default());
-    assert!(
+// Failure modes: the user copies something while Onset pastes, and the copy is lost, or the words
+// are neither pasted nor copied.
+#[test]
+fn a_copy_made_just_before_the_paste_comes_back_after_it() {
+    let cfg = DeliveryConfig {
+        restore_delay: Duration::from_millis(250),
+        modifier_timeout: Duration::from_millis(20),
+        modifier_poll_interval: Duration::from_millis(5),
+        pasteboard_base_dir: Path::new("/tmp/onset-copy-test"),
+        pasteboard_env: None,
+    };
+    let paste = |backend: &FakeBackend, state: &Mutex<RestoreStateMachine>| {
+        deliver_with_backend(backend, state, "dictation", &PasteBehavior::default(), &cfg)
+    };
+    let comes_back = |backend: &FakeBackend, state: &Mutex<RestoreStateMachine>| {
+        let due = state.lock().unwrap().take_due_restore(
+            backend.now() + Duration::from_millis(250),
+            backend.content(),
+        );
+        let Some(RestoreDecision::Restore(snapshot)) = due else {
+            panic!("nothing comes back: {due:?}");
+        };
+        backend.restore_snapshot(&snapshot).unwrap();
+        backend.system_text.borrow().clone().unwrap()
+    };
+
+    let copied = FakeBackend::new("before");
+    copied
+        .user_copies_after_write
+        .borrow_mut()
+        .push_back("copied meanwhile".to_owned());
+    let state = Mutex::default();
+    assert_eq!(paste(&copied, &state), Ok(DeliveryOutcome::Pasted));
+    assert_eq!(copied.sent_keys.borrow().len(), 1);
+    assert_eq!(copied.system_text.borrow().as_deref(), Some("dictation"));
+    assert_eq!(comes_back(&copied, &state), "copied meanwhile");
+
+    // Nobody copied: the clipboard was only busy at the second look. The words of the first
+    // attempt are not what comes back.
+    let mut busy = FakeBackend::new("before");
+    busy.seq_bump_on_close = 1;
+    busy.busy_after_write.set(true);
+    let state = Mutex::default();
+    assert_eq!(paste(&busy, &state), Ok(DeliveryOutcome::Pasted));
+    assert_eq!(comes_back(&busy, &state), "before");
+
+    // A program that rewrites every copy does not hold the paste up for ever.
+    let rewritten = FakeBackend::new("before");
+    rewritten
+        .user_copies_after_write
+        .borrow_mut()
+        .extend((0..9).map(|n| format!("rewritten {n}")));
+    let state = Mutex::default();
+    assert!(paste(&rewritten, &state).is_err());
+    assert!(rewritten.sent_keys.borrow().is_empty());
+    assert!(state.lock().unwrap().pending.is_none());
+}
+
+// Failure mode: Ctrl was held when the paste began and is up when V goes down, which types a v.
+#[test]
+fn the_keys_fit_what_is_held_after_the_work_on_the_clipboard() {
+    let cfg = DeliveryConfig {
+        restore_delay: Duration::from_millis(250),
+        modifier_timeout: Duration::from_millis(20),
+        modifier_poll_interval: Duration::from_millis(5),
+        pasteboard_base_dir: Path::new("/tmp/onset-held-test"),
+        pasteboard_env: None,
+    };
+    let ctrl = ModifierSnapshot {
+        rctrl: true,
+        ..ModifierSnapshot::default()
+    };
+    let none = ModifierSnapshot::default();
+    for (before, after) in [(ctrl, none), (none, ctrl)] {
+        let mut backend = FakeBackend::new("before");
+        *backend.modifiers.borrow_mut() = before;
+        backend.modifiers_after_write = Some(after);
         deliver_with_backend(
-            &clip_changed,
-            &clip_state,
+            &backend,
+            &Mutex::default(),
             "dictation",
             &PasteBehavior::default(),
             &cfg,
         )
-        .is_err()
-    );
-    assert!(clip_changed.sent_keys.borrow().is_empty());
-    assert_eq!(*clip_changed.worker_armed.borrow(), 0);
-    assert!(clip_state.lock().unwrap().pending.is_none());
-    assert_eq!(
-        clip_changed.system_text.borrow().as_deref(),
-        Some("user-password")
-    );
+        .unwrap();
+        assert_eq!(
+            backend.sent_keys.borrow()[0],
+            build_paste_key_sequence(after)
+        );
+    }
 }
 
 #[test]

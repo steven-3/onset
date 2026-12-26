@@ -940,8 +940,8 @@ mod windows_impl {
     };
     use inflect_platform::windows::clipboard_logic::{
         CAN_INCLUDE_IN_HISTORY_FORMAT, CAN_UPLOAD_TO_CLOUD_FORMAT, CF_UNICODETEXT,
-        ClipboardSnapshot, EXCLUDE_FROM_MONITOR_FORMAT, PASTEBOARD_ENV, encode_utf16_clipboard,
-        private_pasteboard_path, read_private_pasteboard,
+        ClipboardContent, ClipboardSnapshot, EXCLUDE_FROM_MONITOR_FORMAT, PASTEBOARD_ENV,
+        encode_utf16_clipboard, private_pasteboard_path, read_private_pasteboard,
     };
     use inflect_platform::windows::cursor;
     use inflect_platform::windows::cursor_logic::CURSOR_BUDGET;
@@ -1131,7 +1131,7 @@ mod windows_impl {
                 && guard
                     .read_format_bytes(owner_fmt)
                     .is_some_and(|b| b.get(..4) == Some(expected_pid.as_slice()));
-            let has_onset_gen = guard.read_paste_generation().is_some();
+            let has_onset_gen = matches!(guard.content(), ClipboardContent::Paste(_));
 
             if seq_matches || has_probe_owner || has_onset_gen {
                 let _ = inflect_platform::windows::input_logic::ClipboardLock::restore_snapshot(

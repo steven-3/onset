@@ -334,7 +334,7 @@ group = "delivery"
 title = "Put the old clipboard back"
 settings = ["paste.restore_clipboard"]
 mac = { status = "done", note = "", checked = "Clipboard check (`apps/macos/Checks/Clipboard.swift`)" }
-windows = { status = "done", note = "under Wine. A switch for it in Settings", checked = "Unit tests and Wine step 6a" }
+windows = { status = "done", note = "under Wine. A switch for it in Settings. What the user copies in the moment before the paste comes back too. When Windows refuses to take the old content, it is tried again for 2 s", checked = "Unit tests with a fake clipboard, and Wine step 6a. The copy in that moment and the second try: unit tests only" }
 ios = { status = "not-applicable", note = "the keyboard inserts text without the clipboard", checked = "" }
 
 [[features]]
