@@ -63,7 +63,9 @@ final class LiveEngineClient: EngineClient {
         handle = try InflectHandle(dataDir: nil)
         handle.setObserver(observer: LiveObserver { [weak self] event in
             guard let self else { return }
-            if case .statusChanged(.ready) = event {
+            // The engine has just checked its part. This one is known here at once, while asking for
+            // everything again holds up the bar as it confirms a paste.
+            if case .statusChanged(.ready) = event, !AXIsProcessTrusted() {
                 observer?(.statusChanged(status))
             } else {
                 observer?(event)
