@@ -26,6 +26,8 @@
 Unicode true
 ManifestDPIAware true
 SetCompressor /SOLID lzma
+; The programs repeat each other's code, further apart than the usual 8 MB. More than 16 saves nothing.
+SetCompressorDictSize 16
 RequestExecutionLevel user
 
 !ifndef VERSION & VI_VERSION & BUNDLE_DIR & OUT_FILE
