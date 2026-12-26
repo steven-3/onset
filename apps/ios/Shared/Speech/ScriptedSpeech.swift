@@ -52,6 +52,8 @@ final class ScriptedMicrophone: AudioSource {
         (voice, sound) = (nil, nil)
     }
 
+    func mark() -> Bool { sound?.mark() == true }
+
     private static func piece(_ index: Int) -> Samples {
         (0..<800).map { offset in
             let time = Float(index * 800 + offset) / 16_000

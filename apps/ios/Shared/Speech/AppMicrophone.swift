@@ -37,6 +37,8 @@ final class AppMicrophone: AudioSource {
         close()
     }
 
+    func mark() -> Bool { outlet.mark() }
+
     private func open() async throws {
         guard engine?.isRunning != true else { return }
         if opening == nil {
@@ -195,6 +197,9 @@ private nonisolated final class Outlet: Sendable {
         }
         last?.finish(throwing: problem)
     }
+
+    /// Between two calls of `send`, so what the audio thread brings later stands behind it.
+    func mark() -> Bool { sound.withLock { $0?.mark() == true } }
 
     /// iOS hands over a tenth of a second at a time. Half of that keeps the waveform moving.
     func send(_ samples: Samples) {
