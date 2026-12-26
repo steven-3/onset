@@ -674,15 +674,14 @@ pub fn format_hotkey_binding(binding: FfiHotkeyBinding) -> String {
 
 #[uniffi::export]
 pub fn format_hotkey_symbols(binding: FfiHotkeyBinding) -> String {
-    let mut binding = HotkeyBinding::from(binding);
+    let binding = HotkeyBinding::from(binding);
     #[cfg(target_os = "macos")]
-    if let Some(label) = binding
-        .key
-        .as_deref()
-        .and_then(inflect_platform::macos::layout::label)
-    {
-        binding.key = Some(label);
-    }
+    let binding = HotkeyBinding {
+        key: binding
+            .key
+            .map(|key| inflect_platform::macos::layout::label(&key).unwrap_or(key)),
+        ..binding
+    };
     binding.display_symbols()
 }
 
