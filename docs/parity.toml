@@ -587,7 +587,7 @@ ios = { status = "not-started", note = "not measured", checked = "" }
 id = "cost-while-idle"
 group = "running"
 title = "Cost while idle"
-mac = { status = "partial", note = "unchecked: the draft said 2 ms of CPU in 31 s, 12 MiB", checked = "Idle check (`apps/macos/Checks/idle.sh`)" }
+mac = { status = "partial", note = "unchecked: the draft said 2 ms of CPU in 31 s, 12 MiB. Five minutes after a dictation a loaded speech helper wakes less than once a second. A loaded rewrite helper still wakes about 140 times a second", checked = "Idle check (`apps/macos/Checks/idle.sh`), and `scripts/prove-idle.sh` with a recording for the loaded helpers" }
 windows = { status = "not-started", note = "not measured", checked = "" }
 ios = { status = "not-started", note = "not measured. iOS also ends a keyboard that uses too much memory, and Onset's use is not measured", checked = "" }
 

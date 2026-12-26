@@ -52,3 +52,47 @@ echo "=== child helper processes at end of idle window ==="
 pgrep -P "${PID}" -l || echo "(none)"
 
 wait "${PID}"
+
+# With Automatic the helpers stay loaded for good, so they have to be quiet too. ggml keeps the
+# model's memory in place for some minutes after a pass. A second here, so that this ends soon.
+if [[ -n "${WAV_PATH}" && "$(uname)" == "Darwin" ]]; then
+    echo "=== loaded helpers at rest ==="
+    GGML_METAL_RESIDENCY_KEEP_ALIVE_S=1 INFLECT_HOME="${TMP_HOME}" INFLECT_MODELS_DIR="${MODELS_DIR}" \
+        INFLECT_STT_WORKER="${REPO_ROOT}/target/release/inflect-stt-worker" \
+        INFLECT_LLM_WORKER="${REPO_ROOT}/target/release/inflect-llm-worker" \
+        "${BIN}" --idle-secs 0 --unload-secs 15 --mode "${MODE}" --wav "${WAV_PATH}" >"${TMP_HOME}/loaded.log" &
+    PID=$!
+    until grep -q post_dictation "${TMP_HOME}/loaded.log"; do
+        kill -0 "${PID}" 2>/dev/null || { cat "${TMP_HOME}/loaded.log"; exit 1; }
+        sleep 0.2
+    done
+    sleep 4
+    python3 - "${PID}" <<'PY'
+import ctypes, subprocess, sys, time
+
+libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
+
+def wakeups(pid):
+    info = (ctypes.c_uint64 * 64)()
+    # rusage_info_v2: 16 bytes of uuid, two times, then the wakeups from idle and by interrupts.
+    if libproc.proc_pid_rusage(pid, 2, ctypes.byref(info)):
+        sys.exit(f"prove-idle: helper {pid} is gone")
+    return info[4] + info[5]
+
+rows = subprocess.run(["pgrep", "-lP", sys.argv[1]], capture_output=True, text=True).stdout.splitlines()
+# macOS cuts the names off after 15 letters.
+speech = "inflect-stt-wor"
+helpers = {name: int(pid) for pid, name in (r.split(None, 1) for r in rows)}
+if speech not in helpers:
+    sys.exit(f"prove-idle: no speech helper is loaded: {rows}")
+before = {name: wakeups(pid) for name, pid in helpers.items()}
+time.sleep(5)
+rates = {name: (wakeups(pid) - before[name]) / 5 for name, pid in helpers.items()}
+for name, rate in rates.items():
+    print(f"{'speech' if name == speech else 'rewrite'} helper: {rate:.1f} wakeups a second")
+# The rewrite helper still wakes: vendor/README.md says why.
+if rates[speech] > 10:
+    sys.exit("prove-idle: the loaded speech helper does not come to rest")
+PY
+    wait "${PID}"
+fi
