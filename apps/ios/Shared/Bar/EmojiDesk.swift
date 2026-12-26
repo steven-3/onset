@@ -70,8 +70,9 @@ final class EmojiDesk {
 
     /// The first group of the panel.
     var recent: [Emoji] {
-        memory.recent.compactMap { text in
-            list.plain(text).map { $0.text == text ? $0 : Emoji(text: text, tones: .none, name: $0.name, words: $0.words) }
+        let plain = list.plain(memory.recent)
+        return memory.recent.compactMap { text in
+            plain[text].map { $0.text == text ? $0 : Emoji(text: text, tones: .none, name: $0.name, words: $0.words) }
         }
     }
 
