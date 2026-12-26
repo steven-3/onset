@@ -29,6 +29,16 @@
   and send the plain-text output to the other platform's maintainers.
 - Keep commits isolated from live user state: pass a temporary `INFLECT_HOME` and a unique `INFLECT_PASTEBOARD` when running checks or CLI commands.
 
+## Model runs
+
+One graphics chip does all speech and language model work, and one run can keep it busy. A second run beside it makes both slower.
+
+- Run one model job at a time per agent.
+- Try a change on a small part first, such as `score.py run --every 8`. Run everything only when that part shows a difference, and once before the change is merged.
+- When only the clean-up changed, pass `--heard <earlier run>` so that `score.py` does not transcribe again.
+- A script that calls a model writes each answer as it comes and skips the finished ones when it starts again. Split work that takes longer than 20 minutes: agents lose background jobs at a time limit.
+- Start long work in the background and end the turn. Its end wakes you. Do not wait for your own job in a `sleep` loop.
+
 ## Design
 
 - `design/DESIGN.md` says how every screen looks on all three platforms. Read it before you touch a view. A new colour, size or duration goes into `design/tokens.toml` first, a new part into `design/DESIGN.md`.
