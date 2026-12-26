@@ -91,6 +91,14 @@ fn is_ordinary(core: &str) -> bool {
     word || number || is_dotted(core)
 }
 
+/// A word whose full stop is its own: the "etc" of "etc.", the "a.m" of "a.m.".
+pub(crate) fn is_abbreviation(core: &str) -> bool {
+    KEEP_STOP_AFTER
+        .iter()
+        .any(|known| core.eq_ignore_ascii_case(known))
+        || is_dotted(core)
+}
+
 /// "e.g", "U.S", "p.m", "Ph.D": letters in groups of one or two between dots.
 fn is_dotted(core: &str) -> bool {
     core.contains('.')

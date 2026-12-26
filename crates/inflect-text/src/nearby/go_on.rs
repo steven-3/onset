@@ -1,6 +1,7 @@
 //! A dictation into the middle of a sentence is a part of that sentence: no capital at its start,
 //! no full stop where the text goes on behind it, and a space on both sides.
 
+use crate::casual::is_abbreviation;
 use crate::learn::{is_calendar_word, is_function_word, is_ordinary, plain_letters};
 use inflect_core::needs_space_before;
 use std::borrow::Cow;
@@ -24,7 +25,14 @@ pub fn go_on<'a>(text: &'a str, before: &str, after: &str) -> Cow<'a, str> {
     }
     let next = after.chars().find(|c| !c.is_whitespace());
     let goes_on = next.is_some_and(|c| c.is_lowercase() || ",;.!?)".contains(c));
-    if goes_on && out.ends_with('.') && !out.ends_with("..") {
+    // "Etc." keeps its own full stop, unless one stands there already.
+    let of_the_word = next != Some('.')
+        && out
+            .split_whitespace()
+            .next_back()
+            .and_then(|word| word.strip_suffix('.'))
+            .is_some_and(is_abbreviation);
+    if goes_on && out.ends_with('.') && !out.ends_with("..") && !of_the_word {
         out.to_mut().pop();
     }
     if !out.is_empty() && !out.ends_with(char::is_whitespace) {
