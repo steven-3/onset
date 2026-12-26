@@ -1360,6 +1360,12 @@ struct FakeModelRepo {
     pull_gate: Arc<Mutex<Option<Gate>>>,
     pull_started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
     offline: Arc<AtomicBool>,
+    /// What comes is not the file that was asked for.
+    damaged: Arc<AtomicBool>,
+    /// Downloads that were begun.
+    pulls: Arc<AtomicUsize>,
+    /// Between the tries of a download that lost its network.
+    retry_delays: Vec<Duration>,
 }
 
 impl FakeModelRepo {
@@ -1378,6 +1384,9 @@ impl FakeModelRepo {
             pull_gate: Arc::new(Mutex::new(None)),
             pull_started: Arc::new(Mutex::new(None)),
             offline: Arc::default(),
+            damaged: Arc::default(),
+            pulls: Arc::default(),
+            retry_delays: vec![Duration::from_millis(20); 3],
         }
     }
 
@@ -1388,6 +1397,9 @@ impl FakeModelRepo {
             pull_gate: Arc::new(Mutex::new(None)),
             pull_started: Arc::new(Mutex::new(None)),
             offline: Arc::default(),
+            damaged: Arc::default(),
+            pulls: Arc::default(),
+            retry_delays: vec![Duration::from_millis(20); 3],
         }
     }
 
@@ -1462,6 +1474,7 @@ impl ModelRepository for FakeModelRepo {
         cancel: &DownloadCancel,
         on_progress: &mut dyn FnMut(DownloadProgress),
     ) -> Result<InstalledModel> {
+        self.pulls.fetch_add(1, Ordering::SeqCst);
         on_progress(DownloadProgress {
             model_id: spec.id.clone(),
             downloaded_bytes: 0,
@@ -1480,6 +1493,15 @@ impl ModelRepository for FakeModelRepo {
         if self.offline.load(Ordering::SeqCst) {
             return Err(InflectError::Network("no network".into()));
         }
+        if self.damaged.load(Ordering::SeqCst) {
+            on_progress(DownloadProgress {
+                model_id: spec.id.clone(),
+                downloaded_bytes: spec.size_bytes,
+                total_bytes: Some(spec.size_bytes),
+                phase: DownloadPhase::Verifying,
+            });
+            return Err(InflectError::Network("SHA-256 mismatch".into()));
+        }
         on_progress(DownloadProgress {
             model_id: spec.id.clone(),
             downloaded_bytes: spec.size_bytes,
@@ -1497,6 +1519,10 @@ impl ModelRepository for FakeModelRepo {
         installed.retain(|m| m.spec.id != spec.id);
         installed.push(item.clone());
         Ok(item)
+    }
+
+    fn retry_delays(&self) -> &[Duration] {
+        &self.retry_delays
     }
 
     fn import_local(&self, path: &Path, kind: Option<ModelKind>) -> Result<InstalledModel> {
@@ -6428,6 +6454,91 @@ fn recommended_speech_model_is_used_when_none_selected() {
         rig.engine.begin_dictation(RecordingTrigger::Hold),
         Err(InflectError::NoModel)
     ));
+}
+
+fn download_failures(rig: &Rig) -> usize {
+    count(
+        rig,
+        |e| matches!(e, ObservedEvent::Download(p) if matches!(p.phase, DownloadPhase::Failed { .. })),
+    )
+}
+
+fn is_error(event: &ObservedEvent) -> bool {
+    matches!(event, ObservedEvent::Error(_))
+}
+
+/// A rig that has no speech model, and the download of one just begun.
+fn downloading(label: &str, models: &FakeModelRepo) -> Rig {
+    let rig = Rig::with_models(label, "hello", models.clone(), false);
+    rig.engine
+        .start_model_download(&ModelId::new("cohere-nano"))
+        .unwrap();
+    rig
+}
+
+#[test]
+fn a_download_that_lost_its_network_goes_on_by_itself_and_complains_once() {
+    let models = FakeModelRepo::empty();
+    models.offline.store(true, Ordering::SeqCst);
+    let rig = downloading("download-goes-on", &models);
+    wait_until("it was not tried again", || download_failures(&rig) == 2);
+    models.offline.store(false, Ordering::SeqCst);
+    assert!(wait_count(&rig, 1, |e| {
+        matches!(e, ObservedEvent::Download(p) if p.phase == DownloadPhase::Completed)
+    }));
+    assert_eq!(count(&rig, is_error), 1);
+}
+
+#[test]
+fn a_download_that_gets_nowhere_is_given_up_until_the_next_click() {
+    let models = FakeModelRepo::empty();
+    models.offline.store(true, Ordering::SeqCst);
+    let rig = downloading("download-given-up", &models);
+    wait_until("three more tries", || download_failures(&rig) == 4);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(models.pulls.load(Ordering::SeqCst), 4);
+
+    rig.engine
+        .start_model_download(&ModelId::new("cohere-nano"))
+        .unwrap();
+    wait_until("a click starts over", || download_failures(&rig) == 8);
+    assert_eq!(count(&rig, is_error), 2, "once for each click");
+}
+
+/// It would be the same file, and hundreds of megabytes, each time.
+#[test]
+fn a_download_that_came_damaged_is_not_fetched_again() {
+    let models = FakeModelRepo::empty();
+    models.damaged.store(true, Ordering::SeqCst);
+    let rig = downloading("download-damaged", &models);
+    wait_until("it did not fail", || download_failures(&rig) == 1);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(models.pulls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_download_that_waits_for_its_network_can_be_cancelled_and_started_at_once() {
+    let mut models = FakeModelRepo::empty();
+    models.retry_delays = vec![Duration::from_millis(300)];
+    models.offline.store(true, Ordering::SeqCst);
+    let id = ModelId::new("cohere-nano");
+    let rig = downloading("download-cancelled", &models);
+    wait_until("it did not fail", || download_failures(&rig) == 1);
+    assert!(rig.engine.cancel_model_download(&id).unwrap());
+    assert!(!rig.engine.cancel_model_download(&id).unwrap());
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(models.pulls.load(Ordering::SeqCst), 1);
+
+    // A click does not wait for the next try.
+    rig.engine.start_model_download(&id).unwrap();
+    wait_until("it did not fail", || download_failures(&rig) == 3);
+    models.offline.store(false, Ordering::SeqCst);
+    rig.engine.start_model_download(&id).unwrap();
+    wait_until("it was not begun", || {
+        models.pulls.load(Ordering::SeqCst) == 3
+    });
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(models.pulls.load(Ordering::SeqCst), 3, "begun twice");
 }
 
 #[test]
