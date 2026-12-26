@@ -1679,7 +1679,7 @@ struct Behavior {
     private static func checkRecordingShortcut() {
         let engine = MockEngineClient(isDemo: false)
         let store = Store(engine)
-        func on() -> Bool { engine.diagnostics().hotkey != .notStarted }
+        func on() -> Bool { !engine.paused }
         func post(_ name: Notification.Name) { NotificationCenter.default.post(name: name, object: NSApp) }
         store.setRecordingShortcut(true)
         precondition(!on(), "The shortcut worked while the sheet listened for keys")
