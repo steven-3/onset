@@ -24,6 +24,32 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
+  changes:
+    name: Can this change break the Rust code
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.files.outputs.rust }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      # A pull request is checked out merged, and its first parent is the branch it goes into.
+      # Everything else, and every folder not named here, runs all tests. apps/macos/Resources is
+      # not named, because the Windows app takes its sounds from there.
+      - name: Look at the changed files
+        id: files
+        run: |
+          cannot='^(scripts|apps/ios|apps/macos/(AppleModel|Checks|Inflect|InflectCore))/|\.md$'
+          rust=true
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            files="$(git diff --name-only --no-renames HEAD^1 HEAD)"
+            echo "$files"
+            if [[ -n "$files" ]] && ! grep -qvE "$cannot" <<<"$files"; then rust=false; fi
+          fi
+          echo "rust=$rust" | tee -a "$GITHUB_OUTPUT"
+
   # GitHub is short of Macs, and lint needs none.
   macos-lint:
     name: Format, and lint for the Mac (on Linux)
@@ -49,6 +75,8 @@ jobs:
 
   macos:
     name: macOS (Apple silicon)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: macos-15
     steps:
       - name: Checkout
@@ -65,6 +93,8 @@ jobs:
   windows:
     # Side by side, because lint and tests share next to no compiled code.
     name: Windows ${{ matrix.part }} (native MSVC)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: windows-latest
     strategy:
       fail-fast: false
