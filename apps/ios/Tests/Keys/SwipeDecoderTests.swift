@@ -77,6 +77,17 @@ import Testing
         #expect(guesses(wild).count <= 3)
     }
 
+    @Test func everyHalfNumberKeepsItsValue() {
+        // Those with the highest exponent are infinite or no number at all. A model has none.
+        let halves = (0...UInt16.max).filter { $0 >> 10 & 31 != 31 }
+        let floats = WeightFile.floats(halves.withUnsafeBytes { Data($0) }, count: halves.count)
+        for (half, float) in zip(halves, floats) {
+            let exponent = Int(half >> 10 & 31), fraction = Float(half & 1023) / 1024
+            let size = exponent == 0 ? fraction * exp2(-14) : (1 + fraction) * exp2(Float(exponent - 15))
+            #expect(float.bitPattern == (half & 0x8000 == 0 ? size : -size).bitPattern)
+        }
+    }
+
     @Test func aFileThatIsSomethingElseIsRefused() throws {
         let file = FileManager.default.temporaryDirectory.appending(path: "onset-\(UUID().uuidString).bin")
         defer { try? FileManager.default.removeItem(at: file) }

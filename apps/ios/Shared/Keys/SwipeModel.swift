@@ -168,8 +168,8 @@ nonisolated final class SwipeModel {
 }
 
 /// Little-endian half-precision numbers behind a few whole ones.
-nonisolated private struct WeightFile {
-    let data: Data
+nonisolated struct WeightFile {
+    private let data: Data
     private var at = 0
     init(data: Data) { self.data = data }
 
@@ -184,17 +184,21 @@ nonisolated private struct WeightFile {
 
     mutating func floats(_ count: Int) -> [Float] {
         defer { at += count * 2 }
-        return data.withUnsafeBytes { bytes in
-            (0..<count).map { Self.float(bytes.loadUnaligned(fromByteOffset: at + $0 * 2, as: UInt16.self)) }
-        }
+        return Self.floats(data[(data.startIndex + at)...], count: count)
     }
 
     /// `Float16` does not exist on Intel Macs, where the tests may run.
-    private static func float(_ half: UInt16) -> Float {
-        let sign: Float = half & 0x8000 == 0 ? 1 : -1
-        let exponent = Int(half >> 10 & 31), fraction = Float(half & 1023) / 1024
-        return exponent == 0
-            ? sign * fraction * exp2(-14)
-            : sign * (1 + fraction) * exp2(Float(exponent - 15))
+    static func floats(_ halves: Data, count: Int) -> [Float] {
+        precondition(halves.count >= count * 2)
+        return [Float](unsafeUninitializedCapacity: count) { room, filled in
+            halves.withUnsafeBytes { bytes in
+                let width = vImagePixelCount(count)
+                var from = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: bytes.baseAddress), height: 1,
+                                         width: width, rowBytes: count * 2)
+                var to = vImage_Buffer(data: room.baseAddress, height: 1, width: width, rowBytes: count * 4)
+                vImageConvert_Planar16FtoPlanarF(&from, &to, vImage_Flags(kvImageNoFlags))
+            }
+            filled = count
+        }
     }
 }
