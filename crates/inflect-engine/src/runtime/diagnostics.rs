@@ -82,7 +82,7 @@ impl EngineActor {
         (states, readiness)
     }
 
-    pub(super) fn compute_diagnostics(&mut self) -> DiagnosticsSnapshot {
+    pub(crate) fn compute_diagnostics(&mut self) -> DiagnosticsSnapshot {
         let (_, readiness) = self.maybe_log_readiness_change();
         let stats = self.hotkey.tap_stats();
         let hotkey = if self.hotkey_started {

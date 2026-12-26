@@ -6,10 +6,11 @@ use crate::log::ModelLoadKind;
 use crate::vocab_store::VocabStore;
 use inflect_audio::{MicAudioSource, WavAudioSource};
 use inflect_core::{
-    DownloadPhase, DownloadProgress, HotkeyState, HotkeyTapKind, InflectError, InstalledModel,
-    LlmProvider, Mode, ModeId, ModelCapabilities, ModelId, ModelKind, ModelSpec, PolishBackend,
-    ProviderConfig, ProviderId, ProviderKind, Result, SPEAKER_MODEL, SessionState, Settings,
-    VocabEntry, VocabId, is_made_for_dictation, language_model,
+    AudioDevice, DownloadPhase, DownloadProgress, EngineStatus, HotkeyState, HotkeyTapKind,
+    InflectError, InstalledModel, LlmProvider, Mode, ModeId, ModelCapabilities, ModelId, ModelKind,
+    ModelSpec, PermissionKind, PermissionState, PermissionStates, PolishBackend, ProviderConfig,
+    ProviderId, ProviderKind, Result, SPEAKER_MODEL, SessionState, Settings, VocabEntry, VocabId,
+    is_made_for_dictation, language_model,
 };
 use inflect_llm::ConnectionVerdict;
 use inflect_models::{
@@ -22,6 +23,54 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 impl EngineActor {
+    pub(super) fn start(&mut self, reply: Reply<Result<()>>) {
+        let started = self.start_hotkey();
+        self.emit_status_if_changed();
+        let _ = reply.send(started);
+        self.load_ahead();
+        self.go_on_with_own_voice();
+    }
+
+    pub(super) fn access(&mut self) -> (PermissionStates, EngineStatus) {
+        let (states, _) = self.maybe_log_readiness_change();
+        self.microphone_granted
+            .set(states.microphone == PermissionState::Granted);
+        (states, self.status_with(|| states.microphone))
+    }
+
+    pub(super) fn request_permission(&mut self, kind: PermissionKind) -> Result<PermissionState> {
+        let state = self.permissions.request(kind);
+        self.maybe_log_readiness_change();
+        self.emit_status_if_changed();
+        state
+    }
+
+    pub(super) fn list_microphones(&mut self) -> Result<Vec<AudioDevice>> {
+        // The audio is away while a dictation records.
+        let Some(audio) = &self.audio else {
+            return Ok(self.cached_devices.clone().unwrap_or_default());
+        };
+        let devices = audio.list_devices()?;
+        self.cached_devices = Some(devices.clone());
+        Ok(devices)
+    }
+
+    pub(super) fn list_vocab(&mut self) -> Result<Vec<VocabEntry>> {
+        let entries = self.vocab_store.list()?;
+        self.set_vocab_cache(entries.clone());
+        Ok(entries)
+    }
+
+    pub(super) fn import_local_model(
+        &mut self,
+        path: &Path,
+        kind: Option<ModelKind>,
+    ) -> Result<InstalledModel> {
+        let installed = self.models.import_local(path, kind)?;
+        self.emit_status_if_changed();
+        Ok(installed)
+    }
+
     pub(super) fn unload_cached_llm(&mut self, reason: &'static str) {
         if let Some((cfg, provider)) = self.cached_local_llm.take() {
             provider.unload();
