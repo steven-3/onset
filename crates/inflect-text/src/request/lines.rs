@@ -1002,20 +1002,23 @@ fn without_repeat(text: &str) -> String {
     let words = words_of(text);
     for (at, three) in words.windows(3).enumerate() {
         let (one, two) = (&three[0], &three[1]);
-        // "Baden Baden is nice" and "check if Bora Bora is far" name one place.
-        let is_over = is_order(&text[..one.end])
-            && !words[..at].iter().any(|word| {
-                matches!(
-                    word.lower.as_str(),
-                    "if" | "whether" | "that" | "why" | "how" | "when"
-                )
-            });
+        // "Baden Baden is nice" and "check if Bora Bora is far" name one place. This reads the text
+        // up to here, so it is asked last.
+        let is_over = || {
+            is_order(&text[..one.end])
+                && !words[..at].iter().any(|word| {
+                    matches!(
+                        word.lower.as_str(),
+                        "if" | "whether" | "that" | "why" | "how" | "when"
+                    )
+                })
+        };
         if at > 0
-            && is_over
             && one.text == two.text
             && one.text.starts_with(char::is_uppercase)
             && is_a_finite_verb(&three[2].lower)
             && text[one.end..two.start].trim().is_empty()
+            && is_over()
         {
             return format!("{}, {}", &text[..one.end], &text[two.start..]);
         }
