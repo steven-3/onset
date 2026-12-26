@@ -275,34 +275,42 @@ impl<W: UpdateWork> Worker<W> {
         answered
     }
 
-    /// Ends a check that has nothing to download. An update that is here already stays on offer,
-    /// also when an older copy of the release information answers.
-    fn answered(inner: &mut Inner, state: UpdateState) {
-        inner.asked = false;
-        if inner.staged.is_none() {
-            inner.state = state;
-        }
-    }
-
     fn act_on(&self, outcome: Result<CheckOutcome, UpdateError>, generation: u64) {
         let mut inner = self.shared.lock();
         if !Self::is_current(&inner, generation) {
             return;
         }
-        let update = match outcome {
-            Ok(CheckOutcome::Available(update)) => update,
-            Ok(CheckOutcome::UpToDate | CheckOutcome::NoAssetForPlatform { .. }) => {
-                return Self::answered(&mut inner, UpdateState::UpToDate);
-            }
-            Ok(CheckOutcome::UnsupportedSchema { .. }) => {
-                return Self::answered(&mut inner, UpdateState::NewerFormat);
-            }
+        // Losing the network tells us nothing about an installer we already have.
+        let answer = match outcome {
+            Ok(answer) => answer,
             Err(err) => return self.failed(inner, None, "check", &err),
         };
-        let have = |staged: &StagedUpdate| staged.build == update.build;
-        if inner.staged.as_ref().is_some_and(have) {
-            return Self::answered(&mut inner, UpdateState::UpToDate);
+        if let (Some(staged), CheckOutcome::Available(update)) = (&inner.staged, &answer)
+            && staged.channel == update.channel
+            && staged.build == update.build
+            && staged.size == update.asset.size
+            && staged.sha256.eq_ignore_ascii_case(&update.asset.sha256)
+        {
+            inner.asked = false;
+            return;
         }
+        // A new, verified answer can withdraw or replace a download, even at the same build number.
+        if inner.staged.take().is_some() {
+            inner.state = UpdateState::Idle;
+        }
+        let update = match answer {
+            CheckOutcome::Available(update) => update,
+            CheckOutcome::UpToDate | CheckOutcome::NoAssetForPlatform { .. } => {
+                inner.asked = false;
+                inner.state = UpdateState::UpToDate;
+                return;
+            }
+            CheckOutcome::UnsupportedSchema { .. } => {
+                inner.asked = false;
+                inner.state = UpdateState::NewerFormat;
+                return;
+            }
+        };
         drop(inner);
 
         let can_install = self.work.can_install();
@@ -646,27 +654,65 @@ mod tests {
         assert_eq!(work.log()[4..], ["install 0.2.0", "install ended"]);
     }
 
-    // Failure modes: a later check takes the downloaded update off the menu, and the check the
-    // user then asks for runs again and again.
     #[test]
-    fn a_downloaded_update_stays_on_offer_whatever_the_next_check_says() {
+    fn a_recheck_keeps_only_an_update_still_offered_by_the_feed() {
         let newer = CheckOutcome::UnsupportedSchema {
             schema: 99,
             releases_url: String::new(),
         };
-        for answer in [CheckOutcome::UpToDate, newer, update("0.2.0", 2)] {
+        let removed = CheckOutcome::NoAssetForPlatform {
+            version: "0.2.0".into(),
+            build: 2,
+            notes_url: String::new(),
+        };
+        for (answer, expected) in [
+            (CheckOutcome::UpToDate, UpdateState::UpToDate),
+            (removed, UpdateState::UpToDate),
+            (newer, UpdateState::NewerFormat),
+            (update("0.2.0", 2), ready("0.2.0", None)),
+        ] {
             let work = Fake::new();
             work.on_check(Ok(update("0.2.0", 2)));
+            work.on_check(Err(UpdateError::Network("offline".into())));
             work.on_check(Ok(answer));
             let worker = worker(work);
-            for _ in 0..2 {
-                worker.shared.lock().asked = true;
-                worker.check(UpdateChannel::Stable, 0);
-                let inner = worker.shared.lock();
-                assert_eq!(inner.state, ready("0.2.0", None));
-                assert!(!inner.asked, "it would check again at once");
-            }
+            assert!(worker.check(UpdateChannel::Stable, 0));
+            assert!(!worker.check(UpdateChannel::Stable, 0));
+            assert_eq!(worker.shared.lock().state, ready("0.2.0", None));
+
+            worker.shared.lock().asked = true;
+            assert!(worker.check(UpdateChannel::Stable, 0));
+            let inner = worker.shared.lock();
+            assert_eq!(inner.state, expected);
+            assert_eq!(
+                inner.staged.is_some(),
+                matches!(expected, UpdateState::Ready { .. })
+            );
+            assert!(!inner.asked, "it would check again at once");
         }
+    }
+
+    #[test]
+    fn a_replaced_installer_cannot_be_started_if_its_replacement_failed() {
+        let work = Fake::new();
+        let mut changed = update("0.2.0", 2);
+        if let CheckOutcome::Available(update) = &mut changed {
+            update.asset.sha256 = "1".repeat(64);
+        }
+        work.on_check(Ok(update("0.2.0", 2)));
+        work.on_check(Ok(changed));
+        let worker = worker(work.clone());
+        worker.check(UpdateChannel::Stable, 0);
+        work.calls
+            .0
+            .lock()
+            .unwrap()
+            .downloads
+            .push_back(Err(UpdateError::Network("offline".into())));
+        worker.check(UpdateChannel::Stable, 0);
+        let inner = worker.shared.lock();
+        assert_eq!(inner.state, UpdateState::Idle);
+        assert!(inner.staged.is_none());
     }
 
     #[test]
