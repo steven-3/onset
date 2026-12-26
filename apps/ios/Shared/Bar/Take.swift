@@ -108,6 +108,8 @@ final class Take {
         return !live.isCut && letters(wordsInField) == letters(heard ?? words)
     }
 
+    func mayGo(into field: any HostField) -> Bool { !isPrivate || field.fieldID == fieldID }
+
     func look(at field: any HostField) {
         if isShown(in: field) { wasSeen = true }
     }

@@ -222,6 +222,7 @@ extension BarModel {
             } else if writing == nil, !take.live.typed.isEmpty, !take.isShown(in: parts.field) {
                 if alarms[.moved] == nil { alarms[.moved] = now + 0.5 }
             }
+        case .notice(.wordsSafe, _): if !take.mayGo(into: parts.field) { endStepBack() }
         case .rest, .notice, .fullAccessSteps: break
         }
     }
@@ -243,6 +244,11 @@ extension BarModel {
     // MARK: Notices
 
     func show(_ notice: Notice) {
+        // No button puts them into another field than the one they were spoken for.
+        if case .wordsSafe = notice, let take, !take.mayGo(into: parts.field) {
+            unplaced = take
+            return endStepBack()
+        }
         alarms.clear(.confirmation, .stepBack, .rewriting, .emptied, .moved)
         isChoosingMode = false
         state = .notice(notice)
@@ -272,7 +278,7 @@ extension BarModel {
     }
 
     private func insertSafeWords() {
-        guard let take else { return }
+        guard let take, take.mayGo(into: parts.field) else { return endStepBack() }
         alarms.clear(.notice)
         take.fieldID = parts.field.fieldID
         take.ending = .stopped
