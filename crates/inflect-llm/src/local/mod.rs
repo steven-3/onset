@@ -10,10 +10,10 @@ use crate::http::ConnectionVerdict;
 use crate::http::{elapsed_ms_u32, remaining_or_expired};
 #[cfg(all(not(unix), feature = "local-llama"))]
 use crate::line_reader::TimedLineReader;
-#[cfg(all(windows, feature = "local-llama"))]
-use crate::windows_helper;
 #[cfg(feature = "local-llama")]
 use crate::worker_protocol::{WorkerEvent, WorkerRequest};
+#[cfg(all(windows, feature = "local-llama"))]
+use inflect_core::windows_helper;
 use inflect_core::{
     InflectError, LlmCancel, LlmProvider, LlmRequest, LlmResponse, ProviderId, Result,
 };
@@ -703,7 +703,7 @@ impl WorkerProcess {
         #[cfg(windows)]
         {
             windows_helper::ensure_parent_error_mode();
-            windows_helper::configure_command(&mut cmd);
+            windows_helper::hide_console(&mut cmd);
         }
 
         let mut child = cmd.spawn().map_err(|err| {
@@ -714,7 +714,7 @@ impl WorkerProcess {
         })?;
 
         #[cfg(windows)]
-        windows_helper::assign_to_kill_on_close_job(&child);
+        windows_helper::assign_to_kill_on_close_job("llm", &child);
 
         let Some(stdin) = child.stdin.take() else {
             let _ = child.kill();
