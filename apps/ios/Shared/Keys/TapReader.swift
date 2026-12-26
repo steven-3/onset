@@ -213,27 +213,37 @@ nonisolated final class TapReader {
     static func cost(of letters: [Int], taps: [Tap], goingOn: Bool) -> Float? {
         let spare = letters.count - taps.count
         guard spare >= -2, goingOn || spare <= 2 else { return nil }
-        // rows[i][j]: the first i taps for the first j letters.
         let columns = letters.count + 1
-        var rows = [[Float]](repeating: [Float](repeating: costLimit, count: columns), count: taps.count + 1)
-        rows[0][0] = 0
-        for j in 1..<columns { rows[0][j] = rows[0][j - 1] + missedLetter }
-        for i in 1...taps.count {
-            let tap = taps[i - 1]
-            rows[i][0] = rows[i - 1][0] + extraTap
-            for j in 1..<columns {
-                let letter = letters[j - 1]
-                let isDouble = j > 1 && letters[j - 2] == letter
-                var cost = rows[i - 1][j - 1] + tap.cost[letter]
-                cost = min(cost, rows[i][j - 1] + (isDouble ? doubled : missedLetter))
-                cost = min(cost, rows[i - 1][j] + (tap.letter == letter ? doubled : extraTap))
-                if i > 1, j > 1 {
-                    cost = min(cost, rows[i - 2][j - 2] + swapped + taps[i - 2].cost[letter] + tap.cost[letters[j - 2]])
+        // This runs for every name in Contacts at every key, so it takes no memory from the heap.
+        // A row holds what i taps cost for the first j letters. Only the last two are needed.
+        let end = withUnsafeTemporaryAllocation(of: Float.self, capacity: 3 * columns) { rows in
+            var (row, last, beforeLast) = (0, columns, 2 * columns)
+            var lastIsNear = true
+            rows[0] = 0
+            for j in 1..<columns { rows[j] = rows[j - 1] + missedLetter }
+            for i in 1...taps.count {
+                (row, last, beforeLast) = (beforeLast, row, last)
+                let tap = taps[i - 1]
+                rows[row] = rows[last] + extraTap
+                var isNear = rows[row] < costLimit
+                for j in 1..<columns {
+                    let letter = letters[j - 1]
+                    let isDouble = j > 1 && letters[j - 2] == letter
+                    var cost = rows[last + j - 1] + tap.cost[letter]
+                    cost = min(cost, rows[row + j - 1] + (isDouble ? doubled : missedLetter))
+                    cost = min(cost, rows[last + j] + (tap.letter == letter ? doubled : extraTap))
+                    if i > 1, j > 1 {
+                        cost = min(cost, rows[beforeLast + j - 2] + swapped + taps[i - 2].cost[letter] + tap.cost[letters[j - 2]])
+                    }
+                    rows[row + j] = cost
+                    if cost < costLimit { isNear = true }
                 }
-                rows[i][j] = cost
+                // Costs only grow, and a swap reaches back two rows.
+                guard isNear || lastIsNear else { return costLimit }
+                lastIsNear = isNear
             }
+            return goingOn && spare > 0 ? rows[(row + taps.count)..<(row + columns)].min()! : rows[row + letters.count]
         }
-        let end = goingOn && spare > 0 ? rows[taps.count][taps.count...].min()! : rows[taps.count][letters.count]
         return end < costLimit ? end : nil
     }
 }

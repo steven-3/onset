@@ -307,6 +307,15 @@ import Testing
         #expect(desk.before == "Ask Okonkwo skedaddled On my way! ")
     }
 
+    @Test(arguments: ["oknokwo", "okonwo", "okonkkwo", "okonkeo", "okonkw"])
+    func aNameIsOfferedForASlip(_ typed: String) {
+        let phone = PhoneWords()
+        phone.names = ["Siobhan Okonkwo", "Bartholomew Quillfeather"]
+        let desk = Desk("Ask ", spelling: phone)
+        desk.type(typed)
+        #expect(desk.offered.contains("Okonkwo"))
+    }
+
     @Test func thePhoneHelpsWithWordsWeDoNotHave() {
         let phone = PhoneWords()
         phone.guesses = ["flibbertigibet": ["elephants", "flibbertigibbet"]]
