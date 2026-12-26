@@ -1,5 +1,6 @@
 pub mod adapters;
 pub mod engine;
+mod history_search;
 pub mod history_store;
 pub mod log;
 pub mod runtime;
