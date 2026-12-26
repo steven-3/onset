@@ -2,9 +2,9 @@ use crate::check::{
     RequestTimeouts, build_asset_agent, build_manifest_agent, get_following_allowed_redirects,
 };
 use crate::{
-    ALLOWED_ASSET_URL_PREFIX, CheckOutcome, REPO_RELEASES_URL, UpdateError, UpdatePolicy,
-    check_for_update_with_policy, download_update_with_policy, encode_signature, generate_keypair,
-    remove_stale_staged_files, sign_bytes, verify_staged,
+    ALLOWED_ASSET_URL_PREFIX, AvailableUpdate, CheckOutcome, REPO_RELEASES_URL, StagedUpdate,
+    UpdateError, UpdatePolicy, check_for_update_with_policy, download_update_with_policy,
+    encode_signature, generate_keypair, remove_stale_staged_files, sign_bytes, verify_staged,
 };
 use inflect_core::{BuildChannel, BuildInfo, UpdateChannel};
 use sha2::{Digest, Sha256};
@@ -22,10 +22,7 @@ use url::Url;
 
 #[derive(Clone)]
 enum MockResponse {
-    Ok {
-        body: Vec<u8>,
-        content_length: Option<u64>,
-    },
+    Ok(Vec<u8>),
     Truncated {
         body: Vec<u8>,
         declared_length: u64,
@@ -118,80 +115,154 @@ fn build_manifest_json(
     serde_json::to_vec_pretty(&doc).unwrap()
 }
 
+const BUILD: u64 = 202612212230;
+
+/// A manifest for build `BUILD` with the app at `asset`: its URL, size and SHA-256.
+fn manifest(channel: UpdateChannel, asset: Option<(&str, u64, &str)>) -> Vec<u8> {
+    match channel {
+        UpdateChannel::Stable => build_manifest_json("stable", "0.2.0", BUILD, asset),
+        UpdateChannel::Nightly => {
+            build_manifest_json("nightly", "0.2.0-nightly.20261221", BUILD, asset)
+        }
+    }
+}
+
+/// A server with a signed feed, and a policy that trusts it.
+struct Feed {
+    server: MockServer,
+    channel: UpdateChannel,
+    policy: UpdatePolicy,
+}
+
+impl Feed {
+    /// Serves what `manifest` makes of the URL of the app, and `app` there.
+    fn new(
+        channel: UpdateChannel,
+        manifest: impl FnOnce(&str) -> Vec<u8>,
+        app: MockResponse,
+    ) -> Self {
+        Self::signed(channel, manifest, app, |_, signature| signature)
+    }
+
+    /// The same, after `tamper` had the manifest and its signature.
+    fn signed(
+        channel: UpdateChannel,
+        manifest: impl FnOnce(&str) -> Vec<u8>,
+        app: MockResponse,
+        tamper: impl FnOnce(&mut Vec<u8>, String) -> String,
+    ) -> Self {
+        let (signing, verifying) = generate_keypair().unwrap();
+        let (server, base_url) = start_server_with(|base| {
+            let mut manifest = manifest(&format!("{base}/downloads/app.zip"));
+            let signature = encode_signature(&sign_bytes(&signing, &manifest));
+            let signature = tamper(&mut manifest, signature);
+            let feed = format!("/onset-{}.json", channel.as_str());
+            HashMap::from([
+                (format!("{feed}.sig"), MockResponse::Ok(signature.into())),
+                (feed, MockResponse::Ok(manifest)),
+                ("/downloads/app.zip".to_owned(), app),
+            ])
+        });
+        Self {
+            server,
+            channel,
+            policy: UpdatePolicy::for_test(
+                verifying,
+                base_url.clone(),
+                format!("{base_url}/downloads/"),
+            ),
+        }
+    }
+
+    /// A nightly feed whose app is `payload`, and `app` for whoever downloads it.
+    fn with_app(payload: &[u8], app: MockResponse) -> Self {
+        let (size, sha) = (payload.len() as u64, sha256_hex(payload));
+        Self::new(
+            UpdateChannel::Nightly,
+            |url| manifest(UpdateChannel::Nightly, Some((url, size, &sha))),
+            app,
+        )
+    }
+
+    fn running(&self, build: u64) -> BuildInfo {
+        current_build(
+            build,
+            match self.channel {
+                UpdateChannel::Stable => BuildChannel::Stable,
+                UpdateChannel::Nightly => BuildChannel::Nightly,
+            },
+        )
+    }
+
+    /// What build `build` hears of this feed.
+    fn check(&self, build: u64) -> Result<CheckOutcome, UpdateError> {
+        check_for_update_with_policy(
+            self.channel,
+            self.running(build),
+            "macos-arm64",
+            &self.policy,
+        )
+    }
+
+    fn update(&self) -> AvailableUpdate {
+        match self.check(BUILD - 1) {
+            Ok(CheckOutcome::Available(update)) => update,
+            other => panic!("expected Available, got {other:?}"),
+        }
+    }
+
+    fn download(&self, staging: &Path) -> Result<StagedUpdate, UpdateError> {
+        download_update_with_policy(
+            &self.update(),
+            staging,
+            self.running(BUILD - 1),
+            &self.policy,
+        )
+    }
+
+    /// Why the app could not be downloaded. Nothing of it may stay.
+    fn refused_download(&self) -> UpdateError {
+        let tmp = TempDir::new().unwrap();
+        let staging = tmp.path().join("staging");
+        let err = self.download(&staging).expect_err("the download must fail");
+        assert!(
+            !staging.exists() || fs::read_dir(&staging).unwrap().next().is_none(),
+            "a failed download must leave nothing"
+        );
+        err
+    }
+}
+
+/// An app of 10 bytes that nobody downloads.
+fn unread_app(channel: UpdateChannel) -> impl FnOnce(&str) -> Vec<u8> {
+    move |url| manifest(channel, Some((url, 10, &"a".repeat(64))))
+}
+
 #[test]
 fn good_manifest_verifies_downloads_and_sends_minimal_user_agent() {
-    let (signing, verifying) = generate_keypair().expect("keygen");
-    let payload = b"fake-macos-zip-payload-v2".to_vec();
-    let payload_sha = sha256_hex(&payload);
-    let tmp = TempDir::new().unwrap();
-    let staging = tmp.path().join("staging");
+    let payload = b"fake-macos-zip-payload-v2";
+    let feed = Feed::with_app(payload, MockResponse::Ok(payload.to_vec()));
+    let update = feed.update();
+    assert_eq!(update.version, "0.2.0-nightly.20261221");
+    assert_eq!(update.build, BUILD);
 
-    let (server, base_url) = start_server_with(|base| {
-        let asset_url = format!("{base}/downloads/Onset-0.2.0-nightly.20261221-mac-arm64.zip");
-        let manifest = build_manifest_json(
-            "nightly",
-            "0.2.0-nightly.20261221",
-            202612212230,
-            Some((&asset_url, payload.len() as u64, &payload_sha)),
-        );
-        let sig = encode_signature(&sign_bytes(&signing, &manifest));
-        HashMap::from([
-            (
-                "/onset-nightly.json".to_owned(),
-                MockResponse::Ok {
-                    body: manifest,
-                    content_length: None,
-                },
-            ),
-            (
-                "/onset-nightly.json.sig".to_owned(),
-                MockResponse::Ok {
-                    body: sig.into_bytes(),
-                    content_length: None,
-                },
-            ),
-            (
-                "/downloads/Onset-0.2.0-nightly.20261221-mac-arm64.zip".to_owned(),
-                MockResponse::Ok {
-                    body: payload.clone(),
-                    content_length: None,
-                },
-            ),
-        ])
-    });
-
-    let policy = UpdatePolicy::for_test(
-        verifying,
-        base_url.clone(),
-        format!("{base_url}/downloads/"),
-    );
-    let current = current_build(202612211000, BuildChannel::Nightly);
-    let outcome =
-        check_for_update_with_policy(UpdateChannel::Nightly, current, "macos-arm64", &policy)
-            .expect("check should succeed");
-
-    let available = match outcome {
-        CheckOutcome::Available(u) => u,
-        other => panic!("expected Available, got {other:?}"),
-    };
-    assert_eq!(available.version, "0.2.0-nightly.20261221");
-    assert_eq!(available.build, 202612212230);
-
-    let staged = download_update_with_policy(&available, &staging, current, &policy)
-        .expect("download should succeed");
+    let staging = TempDir::new().unwrap();
+    let staged = feed.download(staging.path()).unwrap();
     assert_eq!(staged.size, payload.len() as u64);
-    assert_eq!(staged.sha256, payload_sha);
+    assert_eq!(staged.sha256, sha256_hex(payload));
     assert_eq!(fs::read(&staged.asset_path).unwrap(), payload);
 
-    // Idempotent second download reuses the verified staged artifact.
-    let staged_again = download_update_with_policy(&available, &staging, current, &policy)
-        .expect("idempotent download");
-    assert_eq!(staged_again.asset_path, staged.asset_path);
+    // A second download reuses the verified file.
+    let downloads = || {
+        let requests = feed.server.requests.lock().unwrap();
+        requests.iter().filter(|(p, _)| p.ends_with(".zip")).count()
+    };
+    let again = feed.download(staging.path()).unwrap();
+    assert_eq!(again.asset_path, staged.asset_path);
+    assert_eq!(downloads(), 1);
 
-    // Check minimal User-Agent: Onset/<version> and nothing identifying.
-    let seen = server.requests.lock().unwrap();
-    assert!(!seen.is_empty());
-    for (_, headers) in seen.iter() {
+    // The requests say Onset/<version> and nothing that names the user.
+    for (_, headers) in feed.server.requests.lock().unwrap().iter() {
         assert_eq!(
             headers.get("user-agent").map(String::as_str),
             Some("Onset/0.1.0")
@@ -208,516 +279,119 @@ fn file_url(path: &Path) -> String {
 }
 
 #[test]
-fn rejects_wrong_signature() {
-    let (_signing, verifying) = generate_keypair().unwrap();
-    let (_server, base_url) = start_server_with(|base| {
-        let asset_url = format!("{base}/downloads/app.zip");
-        let manifest = build_manifest_json(
-            "nightly",
-            "0.2.0-nightly.20261221",
-            202612212230,
-            Some((&asset_url, 10, &"a".repeat(64))),
-        );
-        HashMap::from([
-            (
-                "/onset-nightly.json".to_owned(),
-                MockResponse::Ok {
-                    body: manifest,
-                    content_length: None,
-                },
-            ),
-            (
-                "/onset-nightly.json.sig".to_owned(),
-                MockResponse::Ok {
-                    body: b"not-valid-base64!!!".to_vec(),
-                    content_length: None,
-                },
-            ),
-        ])
-    });
-
-    let policy = UpdatePolicy::for_test(
-        verifying,
-        base_url.clone(),
-        format!("{base_url}/downloads/"),
-    );
-    let err = check_for_update_with_policy(
-        UpdateChannel::Nightly,
-        current_build(202612210000, BuildChannel::Nightly),
-        "macos-arm64",
-        &policy,
-    )
-    .expect_err("wrong signature must fail");
-    assert!(matches!(err, UpdateError::InvalidSignature));
-}
-
-#[test]
-fn rejects_signature_from_another_key() {
-    let (other_signing, _) = generate_keypair().unwrap();
-    let (_, expected_verifying) = generate_keypair().unwrap();
-    let (_server, base_url) = start_server_with(|base| {
-        let asset_url = format!("{base}/downloads/app.zip");
-        let manifest = build_manifest_json(
-            "nightly",
-            "0.2.0-nightly.20261221",
-            202612212230,
-            Some((&asset_url, 10, &"a".repeat(64))),
-        );
-        let sig = encode_signature(&sign_bytes(&other_signing, &manifest));
-        HashMap::from([
-            (
-                "/onset-nightly.json".to_owned(),
-                MockResponse::Ok {
-                    body: manifest,
-                    content_length: None,
-                },
-            ),
-            (
-                "/onset-nightly.json.sig".to_owned(),
-                MockResponse::Ok {
-                    body: sig.into_bytes(),
-                    content_length: None,
-                },
-            ),
-        ])
-    });
-
-    let policy = UpdatePolicy::for_test(
-        expected_verifying,
-        base_url.clone(),
-        format!("{base_url}/downloads/"),
-    );
-    let err = check_for_update_with_policy(
-        UpdateChannel::Nightly,
-        current_build(202612210000, BuildChannel::Nightly),
-        "macos-arm64",
-        &policy,
-    )
-    .expect_err("other key signature must fail");
-    assert!(matches!(err, UpdateError::InvalidSignature));
-}
-
-#[test]
-fn rejects_manifest_with_single_changed_byte() {
-    let (signing, verifying) = generate_keypair().unwrap();
-    let (_server, base_url) = start_server_with(|base| {
-        let asset_url = format!("{base}/downloads/app.zip");
-        let manifest = build_manifest_json(
-            "nightly",
-            "0.2.0-nightly.20261221",
-            202612212230,
-            Some((&asset_url, 10, &"a".repeat(64))),
-        );
-        let sig = encode_signature(&sign_bytes(&signing, &manifest));
-        let mut tampered = manifest;
-        let idx = tampered
-            .iter()
-            .position(|&b| b == b'2')
-            .expect("contains digit 2");
-        tampered[idx] = b'3';
-        HashMap::from([
-            (
-                "/onset-nightly.json".to_owned(),
-                MockResponse::Ok {
-                    body: tampered,
-                    content_length: None,
-                },
-            ),
-            (
-                "/onset-nightly.json.sig".to_owned(),
-                MockResponse::Ok {
-                    body: sig.into_bytes(),
-                    content_length: None,
-                },
-            ),
-        ])
-    });
-
-    let policy = UpdatePolicy::for_test(
-        verifying,
-        base_url.clone(),
-        format!("{base_url}/downloads/"),
-    );
-    let err = check_for_update_with_policy(
-        UpdateChannel::Nightly,
-        current_build(202612210000, BuildChannel::Nightly),
-        "macos-arm64",
-        &policy,
-    )
-    .expect_err("changed byte must fail signature check");
-    assert!(matches!(err, UpdateError::InvalidSignature));
+fn rejects_a_manifest_that_its_signature_does_not_fit() {
+    type Tamper = fn(&mut Vec<u8>, String) -> String;
+    let another_key: Tamper = |manifest, _| {
+        let (other, _) = generate_keypair().unwrap();
+        encode_signature(&sign_bytes(&other, manifest))
+    };
+    let changed_byte: Tamper = |manifest, signature| {
+        let digit = manifest.iter().position(|&b| b == b'2').unwrap();
+        manifest[digit] = b'3';
+        signature
+    };
+    let no_signature: Tamper = |_, _| "not-valid-base64!!!".to_owned();
+    for tamper in [another_key, changed_byte, no_signature] {
+        let nightly = UpdateChannel::Nightly;
+        let feed = Feed::signed(nightly, unread_app(nightly), MockResponse::NotFound, tamper);
+        assert_eq!(feed.check(BUILD - 1), Err(UpdateError::InvalidSignature));
+    }
 }
 
 #[test]
 fn older_and_equal_builds_return_up_to_date() {
-    let (signing, verifying) = generate_keypair().unwrap();
-    let (_server, base_url) = start_server_with(|base| {
-        let asset_url = format!("{base}/downloads/app.zip");
-        let manifest = build_manifest_json(
-            "stable",
-            "0.2.0",
-            202612212230,
-            Some((&asset_url, 10, &"a".repeat(64))),
-        );
-        let sig = encode_signature(&sign_bytes(&signing, &manifest));
-        HashMap::from([
-            (
-                "/onset-stable.json".to_owned(),
-                MockResponse::Ok {
-                    body: manifest,
-                    content_length: None,
-                },
-            ),
-            (
-                "/onset-stable.json.sig".to_owned(),
-                MockResponse::Ok {
-                    body: sig.into_bytes(),
-                    content_length: None,
-                },
-            ),
-        ])
-    });
-
-    let policy = UpdatePolicy::for_test(
-        verifying,
-        base_url.clone(),
-        format!("{base_url}/downloads/"),
-    );
-
-    // Equal build -> up to date
-    let equal = check_for_update_with_policy(
-        UpdateChannel::Stable,
-        current_build(202612212230, BuildChannel::Stable),
-        "macos-arm64",
-        &policy,
-    )
-    .unwrap();
-    assert_eq!(equal, CheckOutcome::UpToDate);
-
-    // Older build in manifest (running build is newer) -> up to date
-    let older = check_for_update_with_policy(
-        UpdateChannel::Stable,
-        current_build(202612212300, BuildChannel::Stable),
-        "macos-arm64",
-        &policy,
-    )
-    .unwrap();
-    assert_eq!(older, CheckOutcome::UpToDate);
+    let stable = UpdateChannel::Stable;
+    let feed = Feed::new(stable, unread_app(stable), MockResponse::NotFound);
+    assert_eq!(feed.check(BUILD), Ok(CheckOutcome::UpToDate));
+    assert_eq!(feed.check(BUILD + 70), Ok(CheckOutcome::UpToDate));
 }
 
 #[test]
 fn missing_platform_in_assets_is_not_an_error() {
-    let (signing, verifying) = generate_keypair().unwrap();
-    let (_server, base_url) = start_server_with(|_| {
-        let manifest = build_manifest_json("nightly", "0.2.0-nightly.20261221", 202612212230, None);
-        let sig = encode_signature(&sign_bytes(&signing, &manifest));
-        HashMap::from([
-            (
-                "/onset-nightly.json".to_owned(),
-                MockResponse::Ok {
-                    body: manifest,
-                    content_length: None,
-                },
-            ),
-            (
-                "/onset-nightly.json.sig".to_owned(),
-                MockResponse::Ok {
-                    body: sig.into_bytes(),
-                    content_length: None,
-                },
-            ),
-        ])
-    });
-
-    let policy = UpdatePolicy::for_test(verifying, base_url, ALLOWED_ASSET_URL_PREFIX.to_owned());
-    let outcome = check_for_update_with_policy(
-        UpdateChannel::Nightly,
-        current_build(202612210000, BuildChannel::Nightly),
-        "macos-arm64",
-        &policy,
-    )
-    .expect("missing platform must not error");
+    let nightly = UpdateChannel::Nightly;
+    let feed = Feed::new(nightly, |_| manifest(nightly, None), MockResponse::NotFound);
     assert!(matches!(
-        outcome,
-        CheckOutcome::NoAssetForPlatform {
-            build: 202612212230,
-            ..
-        }
+        feed.check(BUILD - 1),
+        Ok(CheckOutcome::NoAssetForPlatform { build: BUILD, .. })
     ));
 }
 
 #[test]
 fn unknown_future_schema_returns_unsupported_schema_without_crashing() {
-    let (signing, verifying) = generate_keypair().unwrap();
-    let (_server, base_url) = start_server_with(|_| {
-        // Schema 2 intentionally omits v1 fields and invents new ones.
-        let manifest = serde_json::to_vec(&serde_json::json!({
-            "schema": 2,
-            "future_payload": [1, 2, 3]
-        }))
-        .unwrap();
-        let sig = encode_signature(&sign_bytes(&signing, &manifest));
-        HashMap::from([
-            (
-                "/onset-stable.json".to_owned(),
-                MockResponse::Ok {
-                    body: manifest,
-                    content_length: None,
-                },
-            ),
-            (
-                "/onset-stable.json.sig".to_owned(),
-                MockResponse::Ok {
-                    body: sig.into_bytes(),
-                    content_length: None,
-                },
-            ),
-        ])
-    });
-
-    let policy = UpdatePolicy::for_test(verifying, base_url, ALLOWED_ASSET_URL_PREFIX.to_owned());
-    let outcome = check_for_update_with_policy(
+    // Schema 2 leaves out the fields of version 1 and has new ones.
+    let future = serde_json::json!({ "schema": 2, "future_payload": [1, 2, 3] });
+    let feed = Feed::new(
         UpdateChannel::Stable,
-        current_build(202612210000, BuildChannel::Stable),
-        "macos-arm64",
-        &policy,
-    )
-    .expect("unknown schema must return UnsupportedSchema, not error");
+        |_| future.to_string().into_bytes(),
+        MockResponse::NotFound,
+    );
     assert_eq!(
-        outcome,
-        CheckOutcome::UnsupportedSchema {
+        feed.check(BUILD - 1),
+        Ok(CheckOutcome::UnsupportedSchema {
             schema: 2,
             releases_url: REPO_RELEASES_URL.to_owned(),
-        }
+        })
     );
 }
 
 #[test]
 fn rejects_channel_mismatch_even_with_valid_signature() {
-    let (signing, verifying) = generate_keypair().unwrap();
-    let (_server, base_url) = start_server_with(|base| {
-        let asset_url = format!("{base}/downloads/app.zip");
-        // Signed manifest says nightly, served at stable feed path.
-        let manifest = build_manifest_json(
-            "nightly",
-            "0.2.0-nightly.20261221",
-            202612212230,
-            Some((&asset_url, 10, &"a".repeat(64))),
-        );
-        let sig = encode_signature(&sign_bytes(&signing, &manifest));
-        HashMap::from([
-            (
-                "/onset-stable.json".to_owned(),
-                MockResponse::Ok {
-                    body: manifest,
-                    content_length: None,
-                },
-            ),
-            (
-                "/onset-stable.json.sig".to_owned(),
-                MockResponse::Ok {
-                    body: sig.into_bytes(),
-                    content_length: None,
-                },
-            ),
-        ])
-    });
-
-    let policy = UpdatePolicy::for_test(
-        verifying,
-        base_url.clone(),
-        format!("{base_url}/downloads/"),
-    );
-    let err = check_for_update_with_policy(
+    let feed = Feed::new(
         UpdateChannel::Stable,
-        current_build(202612210000, BuildChannel::Stable),
-        "macos-arm64",
-        &policy,
-    )
-    .expect_err("channel mismatch must fail");
-    assert!(matches!(
-        err,
-        UpdateError::ChannelMismatch {
+        unread_app(UpdateChannel::Nightly),
+        MockResponse::NotFound,
+    );
+    assert_eq!(
+        feed.check(BUILD - 1),
+        Err(UpdateError::ChannelMismatch {
             expected: UpdateChannel::Stable,
             found: UpdateChannel::Nightly,
-        }
-    ));
+        })
+    );
 }
 
 #[test]
 fn rejects_wrong_size_and_leaves_no_staged_file() {
-    let (signing, verifying) = generate_keypair().unwrap();
-    let payload = b"actual-bytes-length-21".to_vec();
-    let sha = sha256_hex(&payload);
-    let (_server, base_url) = start_server_with(|base| {
-        let asset_url = format!("{base}/downloads/app.zip");
-        // Manifest claims 999 bytes, server sends 22 bytes with Content-Length: 22.
-        let manifest = build_manifest_json(
-            "nightly",
-            "0.2.0-nightly.20261221",
-            202612212230,
-            Some((&asset_url, 999, &sha)),
-        );
-        let sig = encode_signature(&sign_bytes(&signing, &manifest));
-        HashMap::from([
-            (
-                "/onset-nightly.json".to_owned(),
-                MockResponse::Ok {
-                    body: manifest,
-                    content_length: None,
-                },
-            ),
-            (
-                "/onset-nightly.json.sig".to_owned(),
-                MockResponse::Ok {
-                    body: sig.into_bytes(),
-                    content_length: None,
-                },
-            ),
-            (
-                "/downloads/app.zip".to_owned(),
-                MockResponse::Ok {
-                    body: payload.clone(),
-                    content_length: None,
-                },
-            ),
-        ])
-    });
-
-    let policy = UpdatePolicy::for_test(
-        verifying,
-        base_url.clone(),
-        format!("{base_url}/downloads/"),
+    let payload = b"actual-bytes-length-21";
+    let nightly = UpdateChannel::Nightly;
+    let feed = Feed::new(
+        nightly,
+        |url| manifest(nightly, Some((url, 999, &sha256_hex(payload)))),
+        MockResponse::Ok(payload.to_vec()),
     );
-    let current = current_build(202612210000, BuildChannel::Nightly);
-    let CheckOutcome::Available(update) =
-        check_for_update_with_policy(UpdateChannel::Nightly, current, "macos-arm64", &policy)
-            .unwrap()
-    else {
-        panic!("expected Available");
-    };
-
-    let tmp = TempDir::new().unwrap();
-    let staging = tmp.path().join("staging");
-    let err = download_update_with_policy(&update, &staging, current, &policy)
-        .expect_err("wrong size must fail");
     assert!(matches!(
-        err,
+        feed.refused_download(),
         UpdateError::SizeMismatch { expected: 999, .. }
     ));
-    assert!(
-        !staging.exists() || fs::read_dir(&staging).unwrap().next().is_none(),
-        "failed download must leave no staged files"
-    );
 }
 
 #[test]
 fn rejects_wrong_sha256_and_leaves_no_staged_file() {
-    let (signing, verifying) = generate_keypair().unwrap();
-    let payload = b"good-size-wrong-hash".to_vec();
-    let wrong_sha = "0".repeat(64);
-    let (_server, base_url) = start_server_with(|base| {
-        let asset_url = format!("{base}/downloads/app.zip");
-        let manifest = build_manifest_json(
-            "nightly",
-            "0.2.0-nightly.20261221",
-            202612212230,
-            Some((&asset_url, payload.len() as u64, &wrong_sha)),
-        );
-        let sig = encode_signature(&sign_bytes(&signing, &manifest));
-        HashMap::from([
-            (
-                "/onset-nightly.json".to_owned(),
-                MockResponse::Ok {
-                    body: manifest,
-                    content_length: None,
-                },
-            ),
-            (
-                "/onset-nightly.json.sig".to_owned(),
-                MockResponse::Ok {
-                    body: sig.into_bytes(),
-                    content_length: None,
-                },
-            ),
-            (
-                "/downloads/app.zip".to_owned(),
-                MockResponse::Ok {
-                    body: payload.clone(),
-                    content_length: None,
-                },
-            ),
-        ])
-    });
-
-    let policy = UpdatePolicy::for_test(
-        verifying,
-        base_url.clone(),
-        format!("{base_url}/downloads/"),
+    let feed = Feed::with_app(
+        b"good-size-right-hash",
+        MockResponse::Ok(b"good-size-wrong-hash".to_vec()),
     );
-    let current = current_build(202612210000, BuildChannel::Nightly);
-    let CheckOutcome::Available(update) =
-        check_for_update_with_policy(UpdateChannel::Nightly, current, "macos-arm64", &policy)
-            .unwrap()
-    else {
-        panic!("expected Available");
-    };
-
-    let tmp = TempDir::new().unwrap();
-    let staging = tmp.path().join("staging");
-    let err = download_update_with_policy(&update, &staging, current, &policy)
-        .expect_err("wrong sha256 must fail");
-    assert!(matches!(err, UpdateError::Sha256Mismatch { .. }));
-    assert!(
-        !staging.exists() || fs::read_dir(&staging).unwrap().next().is_none(),
-        "failed sha256 download must leave no staged files"
-    );
+    assert!(matches!(
+        feed.refused_download(),
+        UpdateError::Sha256Mismatch { .. }
+    ));
 }
 
 #[test]
 fn rejects_asset_url_outside_allowed_prefix_and_never_loosens_prefix_with_compiled_in_key() {
-    let (signing, verifying) = generate_keypair().unwrap();
-    let (_server, base_url) = start_server_with(|_| {
-        let evil_url = "https://github.com/other-user/onset/releases/download/v1/Onset.zip";
-        let manifest = build_manifest_json(
-            "stable",
-            "0.2.0",
-            202612212230,
-            Some((evil_url, 100, &"a".repeat(64))),
-        );
-        let sig = encode_signature(&sign_bytes(&signing, &manifest));
-        HashMap::from([
-            (
-                "/onset-stable.json".to_owned(),
-                MockResponse::Ok {
-                    body: manifest,
-                    content_length: None,
-                },
-            ),
-            (
-                "/onset-stable.json.sig".to_owned(),
-                MockResponse::Ok {
-                    body: sig.into_bytes(),
-                    content_length: None,
-                },
-            ),
-        ])
-    });
-
-    let policy = UpdatePolicy::for_test(
-        verifying,
-        base_url.clone(),
-        ALLOWED_ASSET_URL_PREFIX.to_owned(),
+    let evil_url = "https://github.com/other-user/onset/releases/download/v1/Onset.zip";
+    let stable = UpdateChannel::Stable;
+    let feed = Feed::new(
+        stable,
+        |_| manifest(stable, Some((evil_url, 100, &"a".repeat(64)))),
+        MockResponse::NotFound,
     );
-    let err = check_for_update_with_policy(
-        UpdateChannel::Stable,
-        current_build(202612210000, BuildChannel::Stable),
-        "macos-arm64",
-        &policy,
-    )
-    .expect_err("disallowed asset URL must fail");
-    assert!(matches!(err, UpdateError::DisallowedAssetUrl(_)));
+    assert!(matches!(
+        feed.check(BUILD - 1),
+        Err(UpdateError::DisallowedAssetUrl(_))
+    ));
 
+    let base_url = "http://127.0.0.1:8080".to_owned();
     // Even when a local feed override is passed to the production policy (compiled-in key),
     // the allowed asset URL prefix stays strictly pinned to GitHub steven-3/onset.
     let prod_override = UpdatePolicy::production_with_feed_override(Some(base_url.clone()))
@@ -739,131 +413,32 @@ fn rejects_asset_url_outside_allowed_prefix_and_never_loosens_prefix_with_compil
 
 #[test]
 fn rejects_truncated_download() {
-    let (signing, verifying) = generate_keypair().unwrap();
-    let full = b"0123456789abcdef0123456789abcdef".to_vec();
-    let sha = sha256_hex(&full);
-    let partial = full[..10].to_vec();
-
-    let (_server, base_url) = start_server_with(|base| {
-        let asset_url = format!("{base}/downloads/app.zip");
-        let manifest = build_manifest_json(
-            "nightly",
-            "0.2.0-nightly.20261221",
-            202612212230,
-            Some((&asset_url, full.len() as u64, &sha)),
-        );
-        let sig = encode_signature(&sign_bytes(&signing, &manifest));
-        HashMap::from([
-            (
-                "/onset-nightly.json".to_owned(),
-                MockResponse::Ok {
-                    body: manifest,
-                    content_length: None,
-                },
-            ),
-            (
-                "/onset-nightly.json.sig".to_owned(),
-                MockResponse::Ok {
-                    body: sig.into_bytes(),
-                    content_length: None,
-                },
-            ),
-            (
-                "/downloads/app.zip".to_owned(),
-                MockResponse::Truncated {
-                    body: partial.clone(),
-                    declared_length: full.len() as u64,
-                },
-            ),
-        ])
-    });
-
-    let policy = UpdatePolicy::for_test(
-        verifying,
-        base_url.clone(),
-        format!("{base_url}/downloads/"),
-    );
-    let current = current_build(202612210000, BuildChannel::Nightly);
-    let CheckOutcome::Available(update) =
-        check_for_update_with_policy(UpdateChannel::Nightly, current, "macos-arm64", &policy)
-            .unwrap()
-    else {
-        panic!("expected Available");
+    let full = b"0123456789abcdef0123456789abcdef";
+    let cut = MockResponse::Truncated {
+        body: full[..10].to_vec(),
+        declared_length: full.len() as u64,
     };
-
-    let tmp = TempDir::new().unwrap();
-    let staging = tmp.path().join("staging");
-    let err = download_update_with_policy(&update, &staging, current, &policy)
-        .expect_err("truncated download must fail");
-    assert!(matches!(err, UpdateError::TruncatedDownload { .. }));
+    assert!(matches!(
+        Feed::with_app(full, cut).refused_download(),
+        UpdateError::TruncatedDownload { .. }
+    ));
 }
 
 #[test]
 fn rejects_redirect_to_another_host_on_asset() {
-    let (signing, verifying) = generate_keypair().unwrap();
-
-    // Asset download redirects to another host (including a different loopback port).
-    let payload = b"should-never-be-downloaded".to_vec();
-    let sha = sha256_hex(&payload);
-    let (_other_srv, other_base) = start_server_with(|_| {
-        HashMap::from([(
-            "/steal.zip".to_owned(),
-            MockResponse::Ok {
-                body: payload.clone(),
-                content_length: None,
-            },
-        )])
+    // Another port of this computer counts as another host.
+    let payload = b"should-never-be-downloaded";
+    let (_other, other_base) = start_server_with(|_| {
+        HashMap::from([("/steal.zip".to_owned(), MockResponse::Ok(payload.to_vec()))])
     });
-    let (_asset_srv, asset_base) = start_server_with(|base| {
-        let asset_url = format!("{base}/downloads/app.zip");
-        let manifest = build_manifest_json(
-            "nightly",
-            "0.2.0-nightly.20261221",
-            202612212230,
-            Some((&asset_url, payload.len() as u64, &sha)),
-        );
-        let sig = encode_signature(&sign_bytes(&signing, &manifest));
-        HashMap::from([
-            (
-                "/onset-nightly.json".to_owned(),
-                MockResponse::Ok {
-                    body: manifest,
-                    content_length: None,
-                },
-            ),
-            (
-                "/onset-nightly.json.sig".to_owned(),
-                MockResponse::Ok {
-                    body: sig.into_bytes(),
-                    content_length: None,
-                },
-            ),
-            (
-                "/downloads/app.zip".to_owned(),
-                MockResponse::Redirect {
-                    status: 302,
-                    location: format!("{other_base}/steal.zip"),
-                },
-            ),
-        ])
-    });
-
-    let policy = UpdatePolicy::for_test(
-        verifying,
-        asset_base.clone(),
-        format!("{asset_base}/downloads/"),
-    );
-    let current = current_build(202612210000, BuildChannel::Nightly);
-    let CheckOutcome::Available(update) =
-        check_for_update_with_policy(UpdateChannel::Nightly, current, "macos-arm64", &policy)
-            .unwrap()
-    else {
-        panic!("expected Available");
+    let away = MockResponse::Redirect {
+        status: 302,
+        location: format!("{other_base}/steal.zip"),
     };
-    let tmp = TempDir::new().unwrap();
-    let err = download_update_with_policy(&update, &tmp.path().join("staging"), current, &policy)
-        .expect_err("asset redirect to another host/port must fail");
-    assert!(matches!(err, UpdateError::RedirectDisallowed { .. }));
+    assert!(matches!(
+        Feed::with_app(payload, away).refused_download(),
+        UpdateError::RedirectDisallowed { .. }
+    ));
 }
 
 #[test]
@@ -1016,68 +591,19 @@ fn rejects_path_traversal_userinfo_and_ports_in_asset_urls_and_redirects() {
 
 #[test]
 fn asset_download_completes_when_dripped_slower_than_per_read_timeout() {
-    let (signing, verifying) = generate_keypair().unwrap();
     let chunks: Vec<Vec<u8>> = (0..6).map(|i| vec![b'a' + i; 4096]).collect();
-    let full: Vec<u8> = chunks.iter().flatten().copied().collect();
-    let sha = sha256_hex(&full);
-    let drip_delay = Duration::from_millis(250);
-
-    let (_server, base_url) = start_server_with(|base| {
-        let asset_url = format!("{base}/downloads/slow.zip");
-        let manifest = build_manifest_json(
-            "nightly",
-            "0.2.0-nightly.20261221",
-            202612212230,
-            Some((&asset_url, full.len() as u64, &sha)),
-        );
-        let sig = encode_signature(&sign_bytes(&signing, &manifest));
-        HashMap::from([
-            (
-                "/onset-nightly.json".to_owned(),
-                MockResponse::Ok {
-                    body: manifest,
-                    content_length: None,
-                },
-            ),
-            (
-                "/onset-nightly.json.sig".to_owned(),
-                MockResponse::Ok {
-                    body: sig.into_bytes(),
-                    content_length: None,
-                },
-            ),
-            (
-                "/downloads/slow.zip".to_owned(),
-                MockResponse::SlowDrip {
-                    chunks: chunks.clone(),
-                    delay: drip_delay,
-                },
-            ),
-        ])
-    });
-
+    let full = chunks.concat();
+    let delay = Duration::from_millis(250);
+    let mut feed = Feed::with_app(&full, MockResponse::SlowDrip { chunks, delay });
     // Total transfer time (~1.5 s) exceeds the per-read timeout (1 s), so that one does not count
     // for the whole. A busy machine may hold up one chunk by 750 ms.
-    let policy = UpdatePolicy::for_test(
-        verifying,
-        base_url.clone(),
-        format!("{base_url}/downloads/"),
-    )
-    .with_asset_per_read_timeout(Duration::from_secs(1));
+    feed.policy = feed
+        .policy
+        .with_asset_per_read_timeout(Duration::from_secs(1));
 
-    let current = current_build(202612210000, BuildChannel::Nightly);
-    let CheckOutcome::Available(update) =
-        check_for_update_with_policy(UpdateChannel::Nightly, current, "macos-arm64", &policy)
-            .unwrap()
-    else {
-        panic!("expected Available");
-    };
-
-    let tmp = TempDir::new().unwrap();
+    let staging = TempDir::new().unwrap();
     let start = Instant::now();
-    let staged =
-        download_update_with_policy(&update, &tmp.path().join("staging"), current, &policy)
-            .expect("steady slow drip must complete under per-read timeout");
+    let staged = feed.download(staging.path()).unwrap();
     assert!(
         start.elapsed() >= Duration::from_secs(1),
         "test must span longer than the per-read timeout"
@@ -1097,65 +623,19 @@ fn the_app_has_no_limit_on_the_whole_download() {
 
 #[test]
 fn asset_download_cuts_off_stalled_server() {
-    let (signing, verifying) = generate_keypair().unwrap();
-    let full = b"0123456789abcdef0123456789abcdef".to_vec();
-    let sha = sha256_hex(&full);
-
-    let (_server, base_url) = start_server_with(|base| {
-        let asset_url = format!("{base}/downloads/stalled.zip");
-        let manifest = build_manifest_json(
-            "nightly",
-            "0.2.0-nightly.20261221",
-            202612212230,
-            Some((&asset_url, full.len() as u64, &sha)),
-        );
-        let sig = encode_signature(&sign_bytes(&signing, &manifest));
-        HashMap::from([
-            (
-                "/onset-nightly.json".to_owned(),
-                MockResponse::Ok {
-                    body: manifest,
-                    content_length: None,
-                },
-            ),
-            (
-                "/onset-nightly.json.sig".to_owned(),
-                MockResponse::Ok {
-                    body: sig.into_bytes(),
-                    content_length: None,
-                },
-            ),
-            (
-                "/downloads/stalled.zip".to_owned(),
-                MockResponse::Stalled {
-                    initial: full[..4].to_vec(),
-                    declared_length: full.len() as u64,
-                    stall_for: Duration::from_secs(3),
-                },
-            ),
-        ])
-    });
-
-    let policy = UpdatePolicy::for_test(
-        verifying,
-        base_url.clone(),
-        format!("{base_url}/downloads/"),
-    )
-    .with_asset_per_read_timeout(Duration::from_millis(150));
-
-    let current = current_build(202612210000, BuildChannel::Nightly);
-    let CheckOutcome::Available(update) =
-        check_for_update_with_policy(UpdateChannel::Nightly, current, "macos-arm64", &policy)
-            .unwrap()
-    else {
-        panic!("expected Available");
+    let full = b"0123456789abcdef0123456789abcdef";
+    let stalled = MockResponse::Stalled {
+        initial: full[..4].to_vec(),
+        declared_length: full.len() as u64,
+        stall_for: Duration::from_secs(3),
     };
+    let mut feed = Feed::with_app(full, stalled);
+    feed.policy = feed
+        .policy
+        .with_asset_per_read_timeout(Duration::from_millis(150));
 
-    let tmp = TempDir::new().unwrap();
-    let staging = tmp.path().join("staging");
     let start = Instant::now();
-    let err = download_update_with_policy(&update, &staging, current, &policy)
-        .expect_err("stalled download must time out");
+    let err = feed.refused_download();
     let elapsed = start.elapsed();
     assert!(
         matches!(err, UpdateError::Network(ref msg) if msg.contains("stalled")),
@@ -1164,10 +644,6 @@ fn asset_download_cuts_off_stalled_server() {
     assert!(
         elapsed < Duration::from_millis(1500),
         "stalled download took too long to abort: {elapsed:?}"
-    );
-    assert!(
-        !staging.exists() || fs::read_dir(&staging).unwrap().next().is_none(),
-        "stalled download must leave no staged or .part files"
     );
 }
 
@@ -1272,11 +748,8 @@ fn start_server_with(
 
                     let response = routes.get(&path).cloned().unwrap_or(MockResponse::NotFound);
                     match response {
-                        MockResponse::Ok {
-                            body,
-                            content_length,
-                        } => {
-                            let len = content_length.unwrap_or(body.len() as u64);
+                        MockResponse::Ok(body) => {
+                            let len = body.len();
                             let head = format!(
                                 "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n"
                             );
