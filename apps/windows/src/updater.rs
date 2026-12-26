@@ -275,6 +275,15 @@ impl<W: UpdateWork> Worker<W> {
         answered
     }
 
+    /// Ends a check that has nothing to download. An update that is here already stays on offer,
+    /// also when an older copy of the release information answers.
+    fn answered(inner: &mut Inner, state: UpdateState) {
+        inner.asked = false;
+        if inner.staged.is_none() {
+            inner.state = state;
+        }
+    }
+
     fn act_on(&self, outcome: Result<CheckOutcome, UpdateError>, generation: u64) {
         let mut inner = self.shared.lock();
         if !Self::is_current(&inner, generation) {
@@ -283,20 +292,16 @@ impl<W: UpdateWork> Worker<W> {
         let update = match outcome {
             Ok(CheckOutcome::Available(update)) => update,
             Ok(CheckOutcome::UpToDate | CheckOutcome::NoAssetForPlatform { .. }) => {
-                inner.asked = false;
-                inner.state = UpdateState::UpToDate;
-                return;
+                return Self::answered(&mut inner, UpdateState::UpToDate);
             }
             Ok(CheckOutcome::UnsupportedSchema { .. }) => {
-                inner.asked = false;
-                inner.state = UpdateState::NewerFormat;
-                return;
+                return Self::answered(&mut inner, UpdateState::NewerFormat);
             }
             Err(err) => return self.failed(inner, None, "check", &err),
         };
         let have = |staged: &StagedUpdate| staged.build == update.build;
         if inner.staged.as_ref().is_some_and(have) {
-            return;
+            return Self::answered(&mut inner, UpdateState::UpToDate);
         }
         drop(inner);
 
@@ -576,6 +581,25 @@ mod tests {
         .unwrap()
     }
 
+    fn worker(work: Fake) -> Worker<Fake> {
+        Worker {
+            shared: Arc::new(Shared {
+                inner: Mutex::new(Inner {
+                    state: UpdateState::Idle,
+                    staged: None,
+                    settings: settings(UpdateChannel::Stable),
+                    asked: false,
+                    install: false,
+                    generation: 0,
+                    quit: false,
+                }),
+                changed: Condvar::new(),
+            }),
+            work,
+            dev_build: false,
+        }
+    }
+
     fn wait_for_state(updater: &Updater, expected: &UpdateState) {
         let deadline = Instant::now() + PATIENCE;
         while updater.state() != *expected {
@@ -620,6 +644,29 @@ mod tests {
         work.wait_for("install ended", 1);
         assert_eq!(updater.state(), ready("0.2.0", Some(SETUP_FAILED)));
         assert_eq!(work.log()[4..], ["install 0.2.0", "install ended"]);
+    }
+
+    // Failure modes: a later check takes the downloaded update off the menu, and the check the
+    // user then asks for runs again and again.
+    #[test]
+    fn a_downloaded_update_stays_on_offer_whatever_the_next_check_says() {
+        let newer = CheckOutcome::UnsupportedSchema {
+            schema: 99,
+            releases_url: String::new(),
+        };
+        for answer in [CheckOutcome::UpToDate, newer, update("0.2.0", 2)] {
+            let work = Fake::new();
+            work.on_check(Ok(update("0.2.0", 2)));
+            work.on_check(Ok(answer));
+            let worker = worker(work);
+            for _ in 0..2 {
+                worker.shared.lock().asked = true;
+                worker.check(UpdateChannel::Stable, 0);
+                let inner = worker.shared.lock();
+                assert_eq!(inner.state, ready("0.2.0", None));
+                assert!(!inner.asked, "it would check again at once");
+            }
+        }
     }
 
     #[test]
@@ -852,22 +899,7 @@ mod tests {
         let work = Fake::new();
         let offline = Err(UpdateError::Network("down".to_owned()));
         work.on_check(offline);
-        let worker = Worker {
-            shared: Arc::new(Shared {
-                inner: Mutex::new(Inner {
-                    state: UpdateState::Idle,
-                    staged: None,
-                    settings: settings(UpdateChannel::Stable),
-                    asked: false,
-                    install: false,
-                    generation: 0,
-                    quit: false,
-                }),
-                changed: Condvar::new(),
-            }),
-            work,
-            dev_build: false,
-        };
+        let worker = worker(work);
         assert!(!worker.check(UpdateChannel::Stable, 0));
         assert!(worker.check(UpdateChannel::Stable, 0));
     }
