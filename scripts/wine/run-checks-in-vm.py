@@ -20,6 +20,7 @@ import threading
 import sys
 import time
 import tomllib
+import traceback
 import wave
 import zlib
 from pathlib import Path
@@ -174,6 +175,38 @@ def list_dir_entries(path: Path) -> list[str]:
 
 def norm_win_path(raw: str) -> str:
     return raw.strip().replace("/", "\\").rstrip("\\").lower()
+
+
+def verdict_of(failures: list[str], wine_limits: list[str] = []) -> str:
+    """What Wine cannot do excuses a step that did nothing wrong. It hides no failure."""
+    if failures:
+        return "FAIL"
+    return "WINE-LIMIT" if wine_limits else "PASS"
+
+
+def same_words(said: str, wanted: str) -> bool:
+    """The same words, whatever their case and punctuation, which models write in their own way."""
+    return re.findall(r"[\w']+", said.lower()) == re.findall(r"[\w']+", wanted.lower())
+
+
+def attempt(step_id: str, report_dir: Path, step: Any, *args: Any) -> dict[str, Any]:
+    """The result of `step`. One that raises is a failed step, and the others still run."""
+    t0 = time.monotonic()
+    try:
+        return step(*args)
+    except Exception as exc:
+        log_file = f"{step_id}-exception.log"
+        (report_dir / log_file).write_text(traceback.format_exc(), encoding="utf-8")
+        msg = f"the runner stopped with {type(exc).__name__}: {exc}"
+        return {
+            "id": step_id,
+            "name": step_id,
+            "verdict": "FAIL",
+            "summary": msg,
+            "details": [msg],
+            "log_file": log_file,
+            "duration_secs": round(time.monotonic() - t0, 3),
+        }
 
 
 def append_log(log_lines: list[str], header: str, body: str = "") -> None:
@@ -1058,12 +1091,11 @@ def step_5_helpers(
             }
         failures.append(f"transcribe failed (rc={rc_tr}, out={transcript!r})")
     else:
-        expected_txt = wav_normal.with_suffix(".txt")
-        match_note = ""
-        if expected_txt.is_file():
-            ref = expected_txt.read_text(encoding="utf-8").strip()
-            match_note = " (exact match with fixture .txt)" if transcript == ref else f" (ref={ref!r})"
-        notes.append(f"STT transcribe ({speech_model}, {d_tr:.2f}s): {transcript!r}{match_note}")
+        wanted = wav_normal.with_suffix(".txt").read_text(encoding="utf-8").strip()
+        if same_words(transcript, wanted):
+            notes.append(f"STT transcribe ({speech_model}, {d_tr:.2f}s): {transcript!r}")
+        else:
+            failures.append(f"transcript is wrong ({speech_model}): got={transcript!r} expected={wanted!r}")
 
     # 5b: Exercise inflect-llm-worker.exe via polish --mode professional if an LLM model is installed.
     # It takes 10 to 16 s in this VM, and more than 25 s when the Mac is busy with other work.
@@ -2900,7 +2932,7 @@ def step_6c_onset_dictation(
             f"expected_sentinel={sentinel!r} actual={restored_clip_text!r} raw={kv_clip_restored} sound_cues={result['sound_cues']}",
         )
         if restored_clip_text != sentinel:
-            notes.append(
+            failures.append(
                 f"{label}: clipboard after restore was {restored_clip_text!r} (expected sentinel {sentinel!r})"
             )
 
@@ -3220,11 +3252,11 @@ def step_6c_onset_dictation(
                         target_win_pid=target_win_pid,
                     )
 
-                # Dump complete inflect.log and history.json from raw run before closing.
+                # Dump complete inflect.log and history.jsonl from raw run before closing.
                 append_log(logs, "Raw run full inflect.log", read_log_text(raw_log_path))
-                raw_history = raw_home / "history.json"
+                raw_history = raw_home / "history.jsonl"
                 if raw_history.is_file():
-                    append_log(logs, "Raw run history.json", raw_history.read_text(encoding="utf-8", errors="replace"))
+                    append_log(logs, "Raw run history.jsonl", raw_history.read_text(encoding="utf-8", errors="replace"))
 
                 # 6a. Clean quit via WM_CLOSE and relaunch verification (raw mode: STT helper).
                 clean_quit_and_relaunch(
@@ -3290,9 +3322,9 @@ def step_6c_onset_dictation(
                     else:
                         notes.append(f"Bonus professional rewrite pasted: {pasted_rw!r}")
                 append_log(logs, "Bonus rewrite full inflect.log", read_log_text(rw_log_path))
-                rw_history = rw_home / "history.json"
+                rw_history = rw_home / "history.jsonl"
                 if rw_history.is_file():
-                    append_log(logs, "Bonus rewrite history.json", rw_history.read_text(encoding="utf-8", errors="replace"))
+                    append_log(logs, "Bonus rewrite history.jsonl", rw_history.read_text(encoding="utf-8", errors="replace"))
 
                 # Clean quit MUST stop Onset.exe AND BOTH inflect-stt-worker.exe and inflect-llm-worker.exe.
                 clean_quit_and_relaunch(
@@ -3356,20 +3388,12 @@ def step_6c_onset_dictation(
     )
     append_log(logs, "Wine caveats", caveat_line)
 
-    if wine_limits and not failures:
-        verdict = "WINE-LIMIT"
-        summary = "; ".join(wine_limits)
-        details = [*wine_limits, *notes, caveat_line]
-    elif wine_limits and failures:
-        verdict = "WINE-LIMIT"
-        summary = "; ".join(wine_limits)
-        details = [*wine_limits, *failures, *notes, caveat_line]
-    elif failures:
-        verdict = "FAIL"
-        summary = "; ".join(failures[:4]) + (" ..." if len(failures) > 4 else "")
-        details = [*failures, *notes, caveat_line]
+    verdict = verdict_of(failures, wine_limits)
+    if verdict != "PASS":
+        problems = [*failures, *wine_limits]
+        summary = "; ".join(problems[:4]) + (" ..." if len(problems) > 4 else "")
+        details = [*problems, *notes, caveat_line]
     else:
-        verdict = "PASS"
         t_arm = timings.get("launch_to_armed_ms")
         t_bar1 = timings.get("dictation1_cold_key_down_to_bar_ms")
         t_bar2 = timings.get("dictation2_warm_key_down_to_bar_ms")
@@ -5057,16 +5081,22 @@ def main() -> int:
     (report_dir / "00-env-cpuid.log").write_text("\n\n".join(env_logs) + "\n", encoding="utf-8")
 
     steps: list[dict[str, Any]] = []
-    if "step1" in selected_steps:
-        steps.append(step_1_version_and_doctor(exes, prefix, roaming_win, local_win, roaming_unix, local_unix, report_dir))
-    if "step2" in selected_steps:
-        steps.append(step_2_config_and_vocab(exes, prefix, roaming_win, roaming_unix, local_unix, report_dir))
-    if "step3" in selected_steps:
-        steps.append(step_3_file_locking(exes, helpers_dir / "file-lock-holder.exe", prefix, roaming_win, roaming_unix, report_dir))
-    if "step4" in selected_steps:
-        steps.append(step_4_permissions(exes, prefix, report_dir))
-    if "step5" in selected_steps:
-        steps.append(step_5_helpers(exes, cpuid_flags, fixtures_dir, models_dir, prefix, report_dir))
+
+    def run_step(step_id: str, step: Any, *step_args: Any) -> None:
+        if step_id in selected_steps:
+            steps.append(attempt(step_id, report_dir, step, *step_args))
+
+    installer = Path(args.installer).resolve() if args.installer else None
+    fresh_installer = Path(args.fresh_installer) if args.fresh_installer else None
+    repo_root = Path(args.repo_root).resolve() if args.repo_root else None
+    tests_tsv = Path(args.tests_tsv).resolve() if args.tests_tsv else None
+    lock_holder = helpers_dir / "file-lock-holder.exe"
+
+    run_step("step1", step_1_version_and_doctor, exes, prefix, roaming_win, local_win, roaming_unix, local_unix, report_dir)
+    run_step("step2", step_2_config_and_vocab, exes, prefix, roaming_win, roaming_unix, local_unix, report_dir)
+    run_step("step3", step_3_file_locking, exes, lock_holder, prefix, roaming_win, roaming_unix, report_dir)
+    run_step("step4", step_4_permissions, exes, prefix, report_dir)
+    run_step("step5", step_5_helpers, exes, cpuid_flags, fixtures_dir, models_dir, prefix, report_dir)
 
     if selected_steps & {"step6a", "step6b", "step6c", "step6d", "step6e"}:
         # Restart wineserver before switching from headless to virtual X11 display so winex11.drv loads cleanly.
@@ -5077,71 +5107,26 @@ def main() -> int:
         with vd as display:
             try:
                 keep_wineserver_alive(prefix, display=display)
-                if "step6a" in selected_steps:
-                    steps.append(step_6a_paste_check(exes, prefix, display, report_dir))
-                if "step6b" in selected_steps:
-                    steps.append(step_6b_hotkey_watch(exes, helpers_dir / "send-key.exe", prefix, display, report_dir))
-                if "step6c" in selected_steps:
-                    steps.append(
-                        step_6c_onset_dictation(
-                            exes,
-                            helpers_dir,
-                            cpuid_flags,
-                            fixtures_dir,
-                            models_dir,
-                            prefix,
-                            display,
-                            vd.fb_file,
-                            report_dir,
-                        )
-                    )
-                if "step6d" in selected_steps:
-                    steps.append(
-                        step_6d_installer(
-                            Path(args.installer).resolve() if args.installer else None,
-                            exes,
-                            helpers_dir,
-                            Path(args.repo_root).resolve() if args.repo_root else None,
-                            prefix,
-                            roaming_win,
-                            local_win,
-                            roaming_unix,
-                            local_unix,
-                            display,
-                            vd.fb_file,
-                            report_dir,
-                        )
-                    )
-                if "step6e" in selected_steps:
-                    steps.append(
-                        step_6e_fresh_pc(
-                            sys.modules[__name__],
-                            Path(args.fresh_installer) if args.fresh_installer else None,
-                            Path(args.installer).resolve() if args.installer and args.real_download == "1" else None,
-                            helpers_dir,
-                            fixtures_dir,
-                            models_dir,
-                            prefix,
-                            roaming_unix,
-                            local_unix,
-                            display,
-                            vd.fb_file,
-                            report_dir,
-                        )
-                    )
+                run_step("step6a", step_6a_paste_check, exes, prefix, display, report_dir)
+                run_step("step6b", step_6b_hotkey_watch, exes, helpers_dir / "send-key.exe", prefix, display, report_dir)
+                run_step(
+                    "step6c", step_6c_onset_dictation,
+                    exes, helpers_dir, cpuid_flags, fixtures_dir, models_dir, prefix, display, vd.fb_file, report_dir,
+                )
+                run_step(
+                    "step6d", step_6d_installer,
+                    installer, exes, helpers_dir, repo_root, prefix,
+                    roaming_win, local_win, roaming_unix, local_unix, display, vd.fb_file, report_dir,
+                )
+                run_step(
+                    "step6e", step_6e_fresh_pc,
+                    sys.modules[__name__], fresh_installer, installer if args.real_download == "1" else None,
+                    helpers_dir, fixtures_dir, models_dir, prefix, roaming_unix, local_unix, display, vd.fb_file, report_dir,
+                )
             finally:
                 run_cmd(["wineserver", "-k"], env=base_wine_env(prefix, display=display), timeout=15.0)
 
-    if "step7" in selected_steps:
-        steps.append(
-            step_7_test_executables(
-                Path(args.tests_tsv).resolve() if args.tests_tsv else None,
-                Path(args.repo_root).resolve() if args.repo_root else None,
-                models_dir,
-                prefix,
-                report_dir,
-            )
-        )
+    run_step("step7", step_7_test_executables, tests_tsv, repo_root, models_dir, prefix, report_dir)
 
     total_duration = time.monotonic() - t_all
     write_reports(report_dir, wine_version_raw, bin_dir, exes, cpuid_flags, steps, total_duration)

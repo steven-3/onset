@@ -68,7 +68,8 @@ or of the clean-up (it was heard and did not come out).
 draws; anything else may be chance.
 
 By default the language model may take its time, so that a busy computer does not change the texts,
-and the page says how many rewrites took longer than the app waits (Clean 400 ms, others 2,500 ms).
+and the page says how many rewrites took longer than the app waits (Clean and
+Prompt 400 ms, others 2,500 ms).
 `--limits` holds it to those.
 
 ## Speech

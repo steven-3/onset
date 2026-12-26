@@ -58,6 +58,12 @@ pub fn config_get(settings: &Settings, key: Option<&str>) -> Result<String> {
 }
 
 pub fn config_set(settings: &mut Settings, key: &str, value: &str) -> Result<String> {
+    // The app registers itself with the system and reads the setting back from there.
+    if key == "launch_at_login" {
+        return Err(InflectError::Io(
+            "launch_at_login can only be changed in the Settings of the Onset app".to_owned(),
+        ));
+    }
     if let Some(desc) = setting_descriptor(key) {
         let typed = parse_for_kind(key, &desc.kind, value)?;
         set_setting(settings, key, typed)?;

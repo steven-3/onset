@@ -17,8 +17,8 @@ fn main() -> std::process::ExitCode {
 mod macos_impl {
     use block2::RcBlock;
     use inflect_core::{
-        DeliveryOutcome, FrontApp, InflectError, PasteBehavior, PermissionKind, PermissionState,
-        Permissions, TextInjector,
+        DeliveryOutcome, FrontApp, PasteBehavior, PermissionKind, PermissionState, Permissions,
+        TextInjector,
     };
     use inflect_platform::macos::inject::{
         PasteboardSnapshot, read_pasteboard_text, write_pasteboard_text,
@@ -619,7 +619,7 @@ mod macos_impl {
         });
 
         let delivery = injector.deliver("secret attempt", &PasteBehavior::default());
-        let refused = matches!(delivery, Err(InflectError::Deliver(_)));
+        let refused = delivery == Ok(DeliveryOutcome::RefusedSecureInput);
         let board_untouched = autoreleasepool(|_| {
             let board = NSPasteboard::generalPasteboard();
             read_pasteboard_text(&board).as_deref() == Some(sentinel)

@@ -90,6 +90,10 @@ impl EngineActor {
     }
 
     pub(super) fn update_settings(&mut self, settings: Settings) -> Result<()> {
+        self.apply_settings(settings, true)
+    }
+
+    pub(super) fn apply_settings(&mut self, settings: Settings, save: bool) -> Result<()> {
         let hotkey_changed = settings.hotkey != self.settings.hotkey;
         let model_changed = settings.speech_model != self.settings.speech_model;
         let history_policy_changed = settings.history != self.settings.history;
@@ -109,7 +113,7 @@ impl EngineActor {
                 self.hotkey.validate_binding(&settings.hotkey)?;
             }
         }
-        if let Err(err) = self.settings_store.save(&settings) {
+        if save && let Err(err) = self.settings_store.save(&settings) {
             if hotkey_changed && self.hotkey_started {
                 let _ = self.hotkey.update_binding(&self.settings.hotkey);
             }

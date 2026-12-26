@@ -11,7 +11,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 BIN=${BIN:-$here/../../target/release}
-models_dir=${INFLECT_MODELS_DIR:-"$HOME/Library/Application Support/Inflect/models"}
+models_dir=$("$here/../../scripts/models-dir.sh")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 model_id() {

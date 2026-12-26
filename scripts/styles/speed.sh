@@ -12,6 +12,7 @@ set -euo pipefail
 FIXTURES="$1"; OUT="$2"; ROUNDS="$3"; shift 3
 SIDES=("$@")
 HELPERS="${HELPERS:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/target/release}"
+MODELS="$("$(dirname "${BASH_SOURCE[0]}")/../models-dir.sh")"
 mkdir -p "$OUT"
 for ((round = 0; round < ROUNDS; round++)); do
   n=${#SIDES[@]}
@@ -28,10 +29,10 @@ for ((round = 0; round < ROUNDS; round++)); do
     fi
     INFLECT_HOME="$home" \
     INFLECT_PASTEBOARD="app.onset.styles.$(uuidgen)" \
-    INFLECT_MODELS_DIR="$HOME/Library/Application Support/Inflect/models" \
+    INFLECT_MODELS_DIR="$MODELS" \
     INFLECT_STT_WORKER="$HELPERS/inflect-stt-worker" \
     INFLECT_LLM_WORKER="$HELPERS/inflect-llm-worker" \
-      "$bin" "${app_args[@]}" bench --session "$FIXTURES" --report "$OUT/$name-r$round" \
+      "$bin" ${app_args[@]+"${app_args[@]}"} bench --session "$FIXTURES" --report "$OUT/$name-r$round" \
       --mode "$mode" --warm-repeats 1 --cold-repeats 0 --warmup 1 >/dev/null 2>"$OUT/$name-r$round.log" \
       || echo "round $round side $name failed" >&2
     modes="$(grep -o '"mode":"[a-z_]*"' "$home/history.jsonl" 2>/dev/null | cut -d'"' -f4 \

@@ -9,6 +9,7 @@
 #   build    Needs only CODESIGN_IDENTITY (and optional CODESIGN_KEYCHAIN, CODESIGN_TIMESTAMP=1).
 #   notarize Needs only NOTARY_PROFILE or NOTARY_APPLE_ID + NOTARY_PASSWORD + NOTARY_TEAM_ID.
 #   sign     Needs only ONSET_RELEASE_SIGNING_KEY (or ONSET_RELEASE_SIGNING_KEY_FILE).
+#            sign and publish take ONSET_RELEASE_OLD_PUBLIC_KEY while the key is being rotated.
 #   publish  Needs only GH_TOKEN (for gh release); refuses ad-hoc signed Mac builds.
 set -euo pipefail
 
@@ -159,18 +160,19 @@ resolve_commit_metadata() {
     base_version="$(awk '/^\[workspace\.package\]/ {s=1; next} /^\[/ {s=0} s && /^version *=/ {gsub(/^[^"]*"|".*$/, ""); print; exit}' Cargo.toml)"
 
     if [[ "$channel" == "stable" ]]; then
-        local head_tag tag_version
-        head_tag="$(git describe --tags --exact-match HEAD 2>/dev/null || true)"
-        tag_version=""
-        if [[ "$head_tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+.*)$ ]]; then
-            tag_version="${BASH_REMATCH[1]}"
-        fi
-        version_arg="${version_arg#v}"
-        if [[ -n "$version_arg" && -n "$tag_version" && "$version_arg" != "$tag_version" ]]; then
-            echo "release.sh: version argument '$version_arg' does not match HEAD tag '$head_tag'" >&2
+        # The commit can carry other tags, such as nightly.
+        local head_versions
+        head_versions="$(git tag --points-at HEAD --list 'v[0-9]*.[0-9]*.[0-9]*' | sed 's/^v//')"
+        version="${version_arg#v}"
+        if [[ -z "$version" && "$head_versions" == *$'\n'* ]]; then
+            echo "release.sh: HEAD has more than one version tag, pass the version:" $head_versions >&2
             exit 1
         fi
-        version="${version_arg:-$tag_version}"
+        version="${version:-$head_versions}"
+        if [[ -n "$head_versions" ]] && ! grep -qxF -- "$version" <<<"$head_versions"; then
+            echo "release.sh: version argument '$version' does not match the version tag on HEAD:" $head_versions >&2
+            exit 1
+        fi
         if [[ -z "$version" ]]; then
             echo "release.sh: stable release requires a version argument or a v<version> tag on HEAD" >&2
             exit 1
@@ -413,6 +415,12 @@ with open(manifest_path, "w", encoding="utf-8") as fh:
 PY
 }
 
+# With the key the installed apps trust. That is the one in this checkout, except in the bridge
+# release of a key rotation (docs/RELEASING.md), which names the old one.
+verify_manifest() {
+    "$SIGN_BIN" verify "$1" ${ONSET_RELEASE_OLD_PUBLIC_KEY:+--pub-key "$ONSET_RELEASE_OLD_PUBLIC_KEY"}
+}
+
 stage_sign() {
     local out_dir="$1"
     local manifest_path="$out_dir/onset-${channel}.json"
@@ -433,7 +441,7 @@ stage_sign() {
 
     echo "==> Signing onset-${channel}.json"
     "$SIGN_BIN" sign "$manifest_path" ${key_args[@]+"${key_args[@]}"}
-    "$SIGN_BIN" verify "$manifest_path"
+    verify_manifest "$manifest_path"
 }
 
 stage_publish() {
@@ -453,7 +461,7 @@ stage_publish() {
         cargo build --quiet --release -p inflect-update --bin onset-release-sign
     fi
 
-    "$SIGN_BIN" verify "$manifest_path"
+    verify_manifest "$manifest_path"
 
     local meta
     meta="$(python3 - "$manifest_path" "$channel" <<'PY'
