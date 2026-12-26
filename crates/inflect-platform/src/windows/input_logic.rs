@@ -1,7 +1,8 @@
 use crate::windows::INPUT_MARKER;
 use crate::windows::clipboard_logic::{
-    ClipboardSnapshot, PasteboardTarget, RESTORE_RETRY_GIVE_UP, RestoreStateMachine,
-    SnapshotAction, WriteOptions, resolve_pasteboard_target, write_options_for_delivery,
+    ClipboardContent, ClipboardSnapshot, PasteboardTarget, RESTORE_RETRY_GIVE_UP, RestoreSchedule,
+    RestoreStateMachine, SnapshotAction, WriteOptions, resolve_pasteboard_target,
+    write_options_for_delivery,
 };
 use crate::windows::front_app_logic::executable_filename;
 use inflect_core::{DeliveryOutcome, InflectError, PasteBehavior, Result};
@@ -524,7 +525,7 @@ impl ClipboardWriteError {
 
 pub trait ClipboardLock {
     fn sequence_number(&self) -> u32;
-    fn read_paste_generation(&self) -> Option<u64>;
+    fn content(&self) -> ClipboardContent;
     fn capture_snapshot(&self) -> ClipboardSnapshot;
     fn write_text(
         &self,
@@ -606,6 +607,108 @@ fn write_clipboard_only(
     }
 }
 
+/// How often the words are put on the clipboard when something else takes their place before the
+/// paste. One round is a copy the user made just then. More is a program that rewrites every copy.
+const PUT_TEXT_ATTEMPTS: u32 = 3;
+
+/// Puts `text` on the clipboard for the paste, and returns its generation and whether the content
+/// from before comes back after it. A copy the user makes meanwhile becomes the content that comes
+/// back, and the words go on the clipboard again.
+fn put_text_for_paste(
+    backend: &impl DeliveryBackend,
+    restore_state: &Mutex<RestoreStateMachine>,
+    text: &str,
+    behavior: &PasteBehavior,
+    want_restore: bool,
+) -> Result<(u64, bool)> {
+    for _ in 0..PUT_TEXT_ATTEMPTS {
+        let (generation, written_seq, effective_restore) =
+            write_text_for_paste(backend, restore_state, text, behavior, want_restore)
+                .inspect_err(|_| cancel_unsent(restore_state))?;
+        let is_ours = backend.clipboard_sequence_number() == written_seq
+            || backend
+                .with_clipboard_lock(|lock| {
+                    Ok(lock.content() == ClipboardContent::Paste(generation))
+                })
+                .unwrap_or(false);
+        if is_ours {
+            return Ok((generation, effective_restore));
+        }
+    }
+    cancel_unsent(restore_state);
+    Err(InflectError::Deliver(
+        "clipboard changed before paste".to_owned(),
+    ))
+}
+
+/// Forgets the restore of words that were written and not pasted. One that waits for its time
+/// after an earlier paste stays.
+fn cancel_unsent(restore_state: &Mutex<RestoreStateMachine>) {
+    let mut guard = restore_state.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(pending) = &guard.pending
+        && pending.schedule == RestoreSchedule::InFlight
+    {
+        let generation = pending.generation;
+        guard.cancel_if_generation(generation);
+    }
+}
+
+fn cancel_restore(restore_state: &Mutex<RestoreStateMachine>, generation: u64) {
+    let mut guard = restore_state.lock().unwrap_or_else(|e| e.into_inner());
+    guard.cancel_if_generation(generation);
+}
+
+/// One attempt of `put_text_for_paste`. Also returns the clipboard's number after the write.
+fn write_text_for_paste(
+    backend: &impl DeliveryBackend,
+    restore_state: &Mutex<RestoreStateMachine>,
+    text: &str,
+    behavior: &PasteBehavior,
+    want_restore: bool,
+) -> Result<(u64, u32, bool)> {
+    backend.with_clipboard_lock(|lock| {
+        let content = lock.content();
+        let (action, generation) = {
+            let mut guard = restore_state.lock().unwrap_or_else(|e| e.into_inner());
+            let action = guard.decide_snapshot(content, want_restore);
+            let generation = guard.next_generation();
+            (action, generation)
+        };
+        let captured = match action {
+            SnapshotAction::CaptureFresh => Some(lock.capture_snapshot()),
+            SnapshotAction::ReusePreserved | SnapshotAction::DropPreserved => None,
+        };
+        let effective_restore = match action {
+            SnapshotAction::CaptureFresh => captured
+                .as_ref()
+                .is_some_and(ClipboardSnapshot::should_restore),
+            SnapshotAction::ReusePreserved => true,
+            SnapshotAction::DropPreserved => false,
+        };
+        let write_opts = write_options_for_delivery(behavior).with_generation(generation);
+        match lock.write_text(text, write_opts) {
+            Ok(written_seq) => {
+                let mut guard = restore_state.lock().unwrap_or_else(|e| e.into_inner());
+                guard.record_in_flight(generation, captured, written_seq, effective_restore);
+                Ok((generation, written_seq, effective_restore))
+            }
+            Err(ClipboardWriteError::BeforeEmpty(err)) => Err(err),
+            Err(ClipboardWriteError::AfterEmpty(err)) => {
+                let rollback = {
+                    let mut guard = restore_state.lock().unwrap_or_else(|e| e.into_inner());
+                    let preserved = guard.preserved_snapshot.take();
+                    guard.pending = None;
+                    captured.or(preserved)
+                };
+                if let Some(snap) = rollback.as_ref().filter(|s| s.should_restore()) {
+                    let _ = lock.restore_snapshot(snap);
+                }
+                Err(err)
+            }
+        }
+    })
+}
+
 pub fn deliver_with_backend(
     backend: &impl DeliveryBackend,
     restore_state: &Mutex<RestoreStateMachine>,
@@ -654,7 +757,7 @@ pub fn deliver_with_backend(
         && profile.restore_policy == RestorePolicy::RestoreAfterDelay
         && target.uipi != UipiAccess::Unknown;
 
-    let held = wait_for_modifier_release_for_chord(
+    wait_for_modifier_release_for_chord(
         profile.chord,
         config.modifier_timeout,
         config.modifier_poll_interval,
@@ -662,63 +765,12 @@ pub fn deliver_with_backend(
         |d| backend.sleep(d),
     );
 
-    let (generation, written_seq, effective_restore) = backend.with_clipboard_lock(|lock| {
-        let paste_gen = lock.read_paste_generation();
-        let (action, generation) = {
-            let mut guard = restore_state.lock().unwrap_or_else(|e| e.into_inner());
-            let action = guard.decide_snapshot(paste_gen, want_restore);
-            let generation = guard.next_generation();
-            (action, generation)
-        };
-        let captured = match action {
-            SnapshotAction::CaptureFresh => Some(lock.capture_snapshot()),
-            SnapshotAction::ReusePreserved | SnapshotAction::DropPreserved => None,
-        };
-        let effective_restore = match action {
-            SnapshotAction::CaptureFresh => captured
-                .as_ref()
-                .is_some_and(ClipboardSnapshot::should_restore),
-            SnapshotAction::ReusePreserved => true,
-            SnapshotAction::DropPreserved => false,
-        };
-        let write_opts = write_options_for_delivery(behavior).with_generation(generation);
-        match lock.write_text(text, write_opts) {
-            Ok(written_seq) => {
-                let mut guard = restore_state.lock().unwrap_or_else(|e| e.into_inner());
-                guard.record_in_flight(generation, captured, written_seq, effective_restore);
-                Ok((generation, written_seq, effective_restore))
-            }
-            Err(ClipboardWriteError::BeforeEmpty(err)) => Err(err),
-            Err(ClipboardWriteError::AfterEmpty(err)) => {
-                let rollback = {
-                    let mut guard = restore_state.lock().unwrap_or_else(|e| e.into_inner());
-                    let preserved = guard.preserved_snapshot.take();
-                    guard.pending = None;
-                    captured.or(preserved)
-                };
-                if let Some(snap) = rollback.as_ref().filter(|s| s.should_restore()) {
-                    let _ = lock.restore_snapshot(snap);
-                }
-                Err(err)
-            }
-        }
-    })?;
+    let (generation, effective_restore) =
+        put_text_for_paste(backend, restore_state, text, behavior, want_restore)?;
 
-    let clipboard_still_ours = if backend.clipboard_sequence_number() == written_seq {
-        true
-    } else {
-        backend
-            .with_clipboard_lock(|lock| Ok(lock.read_paste_generation() == Some(generation)))
-            .unwrap_or(false)
-    };
-    if !clipboard_still_ours {
-        let mut guard = restore_state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.cancel_if_generation(generation);
-        return Err(InflectError::Deliver(
-            "clipboard changed before paste".to_owned(),
-        ));
-    }
-
+    // Read again, because the work on the clipboard takes time. A Ctrl let go meanwhile would
+    // leave a bare V, which types the letter.
+    let held = backend.read_modifiers();
     let layout_has_altgr = held.ralt && backend.active_layout_has_altgr();
     let actions = build_paste_key_sequence_for(held, profile.chord, layout_has_altgr);
 
@@ -727,8 +779,7 @@ pub fn deliver_with_backend(
     // window, so this narrows the race and cannot close it.
     let current_hwnd = backend.current_foreground_hwnd();
     if target.hwnd == 0 || current_hwnd != target.hwnd {
-        let mut guard = restore_state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.cancel_if_generation(generation);
+        cancel_restore(restore_state, generation);
         // The text is on the clipboard and was just confirmed to be ours, and no restore will
         // remove it. Report the copy. An error would make the caller write it a second time.
         return Ok(DeliveryOutcome::CopiedToClipboard);
@@ -737,10 +788,10 @@ pub fn deliver_with_backend(
     if let Err(err) = backend.send_key_sequence(&actions) {
         if effective_restore {
             let rollback = backend.with_clipboard_lock(|lock| {
-                let paste_gen = lock.read_paste_generation();
+                let content = lock.content();
                 let taken = {
                     let mut guard = restore_state.lock().unwrap_or_else(|e| e.into_inner());
-                    guard.take_restore_entry_if_generation(generation, paste_gen)
+                    guard.take_restore_entry_if_generation(generation, content)
                 };
                 if let Some((pending, snapshot)) = taken
                     && let Err(restore_err) = lock.restore_snapshot(&snapshot)
@@ -766,8 +817,7 @@ pub fn deliver_with_backend(
                 backend.arm_restore_worker();
             }
         } else {
-            let mut guard = restore_state.lock().unwrap_or_else(|e| e.into_inner());
-            guard.cancel_if_generation(generation);
+            cancel_restore(restore_state, generation);
         }
         return Err(err);
     }
@@ -826,8 +876,8 @@ mod tests {
         fn sequence_number(&self) -> u32 {
             1
         }
-        fn read_paste_generation(&self) -> Option<u64> {
-            None
+        fn content(&self) -> ClipboardContent {
+            ClipboardContent::Other
         }
         fn capture_snapshot(&self) -> ClipboardSnapshot {
             ClipboardSnapshot {

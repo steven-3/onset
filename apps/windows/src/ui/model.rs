@@ -18,7 +18,7 @@ use inflect_core::copy::{
 use inflect_core::tokens::duration_ms;
 use inflect_core::{
     AppContext, HistoryEntry, HistoryId, InstalledModel, LanguageModels, Mode, ModeId, ModelKind,
-    ModelSpec, ProviderId, VocabEntry,
+    ModelSpec, ProviderId, VocabEntry, fix_word,
 };
 use inflect_models::builtin_catalog;
 use std::collections::HashMap;
@@ -605,11 +605,9 @@ impl Model {
         if !fix.is_complete() {
             return Vec::new();
         }
-        let (heard, meant) = (fix.heard.trim(), fix.meant.trim());
         let edited = self
             .entry(&fix.id)
-            .filter(|entry| entry.final_text.contains(heard))
-            .map(|entry| entry.final_text.replacen(heard, meant, 1));
+            .and_then(|entry| fix_word(&entry.final_text, &fix.heard, &fix.meant));
         let id = fix.id.clone();
         match edited {
             Some(edited) => {

@@ -1,6 +1,8 @@
 use super::*;
 use crate::tray_model::{TrayCommand, TrayMenuItem};
-use inflect_core::{AppContext, HistoryId, HistoryStatus, ModeId, ModelId, Settings, Timings};
+use inflect_core::{
+    AppContext, HistoryId, HistoryStatus, ModeId, ModelId, NotPastedReason, Settings, Timings,
+};
 
 fn sample_entry(app: Option<AppContext>) -> HistoryEntry {
     HistoryEntry {
@@ -707,6 +709,82 @@ fn dictation_error_persists_in_tray_after_bar_dismiss_until_next_recording_or_co
     );
     assert!(rec.tray_changed);
     assert_eq!(p.tray_snapshot().status_label, "Listening");
+}
+
+/// A presenter whose dictation is being delivered.
+fn delivering() -> AppPresenter {
+    let mut p = ready_presenter();
+    let trigger = RecordingTrigger::Hold;
+    for status in [
+        EngineStatus::Recording { trigger },
+        EngineStatus::Delivering,
+    ] {
+        p.handle(AppEvent::StatusChanged(status), Duration::from_millis(10));
+    }
+    p
+}
+
+// Failure mode: "Added to Notepad" gives way at once to an error about History.
+#[test]
+fn a_history_that_cannot_be_written_leaves_the_confirmation_on_the_bar() {
+    let mut p = delivering();
+    let at = Duration::from_millis(220);
+    p.handle(
+        AppEvent::DictationFinished(Box::new(sample_entry(None))),
+        at,
+    );
+    let failed = InflectError::Io("history rename denied".to_owned());
+    let effects = p.handle(AppEvent::EngineError(failed), at);
+    assert_eq!(effects.bar, BarAction::Unchanged);
+    assert_eq!(p.visible_bar(), Some(&BarState::Inserted(None)));
+    let dismiss = p.active_timer_ids()[0];
+    p.handle(AppEvent::TimerFired(dismiss), Duration::from_secs(2));
+    assert_eq!(
+        p.tray_snapshot().status_label,
+        "Error: history rename denied"
+    );
+}
+
+// Failure modes: words that were not pasted, with History off, are gone without a word; or they
+// stay in memory once the bar no longer offers them.
+#[test]
+fn words_that_nothing_else_holds_are_offered_on_the_bar() {
+    let entry = |reason| {
+        Box::new(HistoryEntry {
+            status: HistoryStatus::NotPasted(reason),
+            ..sample_entry(None)
+        })
+    };
+    let at = Duration::from_millis(220);
+    for (reason, line) in [
+        (NotPastedReason::DeliveryFailed, "Not pasted"),
+        (NotPastedReason::SecureField, "Password field"),
+    ] {
+        let mut p = delivering();
+        let failed = InflectError::Deliver("clipboard is busy".to_owned());
+        p.handle(AppEvent::EngineError(failed), at);
+        p.handle(AppEvent::StatusChanged(EngineStatus::Ready), at);
+        let shown = p.handle(AppEvent::DictationUnsaved(entry(reason)), at);
+        let bar = BarState::NotPasted(line.to_owned());
+        assert_eq!(bar.button(), Some(crate::BarButton::CopyWords));
+        assert_eq!(shown.bar, BarAction::Show(bar));
+        assert_eq!(
+            timer_set_delay(&shown, AppTimer::Dismiss),
+            NOT_PASTED_DURATION
+        );
+        assert_eq!(p.unsaved().unwrap().final_text, "Hello.");
+        let copied = p.handle(AppEvent::UnsavedCopied, at);
+        assert_eq!(copied.bar, BarAction::Show(BarState::Copied));
+        assert_eq!(p.unsaved(), None);
+    }
+
+    // The next dictation has started: its bar stays.
+    let mut p = delivering();
+    let late = p.handle(
+        AppEvent::DictationUnsaved(entry(NotPastedReason::DeliveryFailed)),
+        at,
+    );
+    assert_eq!(late.bar, BarAction::Unchanged);
 }
 
 #[test]

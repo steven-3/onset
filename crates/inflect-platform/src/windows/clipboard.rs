@@ -1,10 +1,10 @@
 use crate::windows::clipboard_logic::{
     CAN_INCLUDE_IN_HISTORY_FORMAT, CAN_UPLOAD_TO_CLOUD_FORMAT, CF_UNICODETEXT, CaptureBudget,
-    ClipboardRetryPolicy, ClipboardSnapshot, EXCLUDE_FROM_MONITOR_FORMAT, EnumeratedFormat,
-    FormatRead, PASTE_GENERATION_FORMAT, REGISTERED_FORMAT_MAX, REGISTERED_FORMAT_MIN,
-    WriteOptions, capture_snapshot_with_elapsed, decode_paste_generation, decode_utf16_clipboard,
-    encode_paste_generation, encode_utf16_clipboard, is_hglobal_clipboard_format,
-    resolve_cached_format_id, trim_captured_format_bytes,
+    ClipboardContent, ClipboardRetryPolicy, ClipboardSnapshot, EXCLUDE_FROM_MONITOR_FORMAT,
+    EnumeratedFormat, FormatRead, PASTE_GENERATION_FORMAT, REGISTERED_FORMAT_MAX,
+    REGISTERED_FORMAT_MIN, WriteOptions, capture_snapshot_with_elapsed, decode_paste_generation,
+    decode_utf16_clipboard, encode_paste_generation, encode_utf16_clipboard,
+    is_hglobal_clipboard_format, resolve_cached_format_id, trim_captured_format_bytes,
 };
 use crate::windows::input_logic::{ClipboardLock, ClipboardWriteError};
 use inflect_core::{InflectError, Result};
@@ -334,13 +334,16 @@ impl ClipboardGuard {
             .is_ok_and(|formats| formats.iter().any(|f| f.id == format_id))
     }
 
-    pub fn read_paste_generation(&self) -> Option<u64> {
-        let fmt_id = paste_generation_format_id();
-        if fmt_id == 0 {
-            return None;
+    pub fn content(&self) -> ClipboardContent {
+        // No program registers format 0, so a mark that could not be registered is never found.
+        let mark = self.read_format_bytes(paste_generation_format_id());
+        match mark.and_then(|bytes| decode_paste_generation(&bytes, std::process::id())) {
+            Some(generation) => ClipboardContent::Paste(generation),
+            None if self.enumerate_formats().is_ok_and(|all| all.is_empty()) => {
+                ClipboardContent::Empty
+            }
+            None => ClipboardContent::Other,
         }
-        let bytes = self.read_format_bytes(fmt_id)?;
-        decode_paste_generation(&bytes, std::process::id())
     }
 
     fn place_global_mem(&self, format_id: u32, mut mem: OwnedGlobalMem) -> Result<()> {
@@ -412,8 +415,8 @@ impl ClipboardLock for ClipboardGuard {
         clipboard_sequence_number()
     }
 
-    fn read_paste_generation(&self) -> Option<u64> {
-        ClipboardGuard::read_paste_generation(self)
+    fn content(&self) -> ClipboardContent {
+        ClipboardGuard::content(self)
     }
 
     fn capture_snapshot(&self) -> ClipboardSnapshot {

@@ -22,7 +22,8 @@ pub const LAUNCH_AT_LOGIN_ID: &str = "launch_at_login";
 /// Upper bound on mode items assigned Win32 menu command IDs (4 built-in + up to 60 custom).
 pub const MAX_MENU_MODES: usize = 64;
 
-/// The most microphones or models one menu lists. A chosen one past it is still listed.
+/// The most microphones or models one menu lists. A chosen one past it is still listed. Onset's
+/// own lists, the languages and the modes, are shown whole.
 pub const MAX_LIST_CHOICES: usize = 64;
 
 /// The most characters a microphone's or a model's name shows. Windows puts the port first and
@@ -335,12 +336,16 @@ fn list_choices(
             })
     });
     let value = |id: &str| SettingValue::ListItem(Some(id.to_owned()));
+    let most = match source {
+        SettingListSource::Microphones | SettingListSource::SpeechModels => MAX_LIST_CHOICES,
+        SettingListSource::Languages | SettingListSource::Modes => usize::MAX,
+    };
     let mut list = Vec::new();
     if nullable {
         list.push((DEFAULT_CHOICE.to_owned(), SettingValue::ListItem(None)));
     }
     for (at, choice) in found.iter().enumerate() {
-        if at >= MAX_LIST_CHOICES && chosen != Some(at) {
+        if at >= most && chosen != Some(at) {
             continue;
         }
         let name = match one_line(&choice.name, LIST_NAME_MAX_CHARS) {
@@ -887,5 +892,20 @@ mod tests {
         assert!(shown[3].0.ends_with('…'));
         assert_eq!(shown.len(), 1 + MAX_LIST_CHOICES + 1);
         assert_eq!(marked(&shown), ["mic-199"]);
+    }
+    // Failure mode: the menu stops in the middle of the alphabet.
+    #[test]
+    fn every_language_can_be_chosen() {
+        let shown = values(
+            &Settings::default(),
+            &MenuLists::default(),
+            "spoken_language",
+        );
+        let all = language_menu(None, None, &[]).choices;
+        assert!(all.len() > MAX_LIST_CHOICES);
+        for (id, _) in all {
+            let value = SettingValue::ListItem(Some(id.to_owned()));
+            assert!(shown.iter().any(|(_, _, it)| *it == value), "no {id}");
+        }
     }
 }

@@ -216,11 +216,34 @@ pub enum RestoreSchedule {
     },
 }
 
+/// Whose content the clipboard holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipboardContent {
+    /// The words of this paste.
+    Paste(u64),
+    Empty,
+    Other,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingRestore {
     pub generation: u64,
     pub written_seq: u32,
     pub schedule: RestoreSchedule,
+    /// A restore failed. It may have emptied the clipboard first, which also took the mark of
+    /// the paste away.
+    pub failed_before: bool,
+}
+
+impl PendingRestore {
+    /// Whether putting the old content back takes nothing of the user's away.
+    fn may_replace(&self, content: ClipboardContent) -> bool {
+        match content {
+            ClipboardContent::Paste(generation) => generation == self.generation,
+            ClipboardContent::Empty => self.failed_before,
+            ClipboardContent::Other => false,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -269,7 +292,7 @@ impl RestoreStateMachine {
 
     pub fn decide_snapshot(
         &self,
-        clipboard_generation: Option<u64>,
+        content: ClipboardContent,
         restore_clipboard: bool,
     ) -> SnapshotAction {
         if !restore_clipboard {
@@ -282,7 +305,7 @@ impl RestoreStateMachine {
             && self
                 .pending
                 .as_ref()
-                .is_some_and(|pending| clipboard_generation == Some(pending.generation));
+                .is_some_and(|pending| pending.may_replace(content));
         if can_reuse {
             SnapshotAction::ReusePreserved
         } else {
@@ -305,6 +328,7 @@ impl RestoreStateMachine {
                 generation,
                 written_seq,
                 schedule: RestoreSchedule::InFlight,
+                failed_before: false,
             });
         } else {
             self.preserved_snapshot = None;
@@ -454,6 +478,7 @@ impl RestoreStateMachine {
             give_up_at,
             retry_attempts: next_attempt,
         };
+        pending.failed_before = true;
         self.pending = Some(pending);
         self.preserved_snapshot = Some(snapshot);
         BusyRestoreAction::RetryAfter(wait)
@@ -462,7 +487,7 @@ impl RestoreStateMachine {
     pub fn take_restore_if_generation(
         &mut self,
         generation: u64,
-        clipboard_generation: Option<u64>,
+        content: ClipboardContent,
     ) -> RestoreDecision {
         if !self
             .pending
@@ -476,7 +501,7 @@ impl RestoreStateMachine {
             .preserved_snapshot
             .take()
             .unwrap_or_else(ClipboardSnapshot::empty);
-        if clipboard_generation != Some(pending.generation) {
+        if !pending.may_replace(content) {
             return RestoreDecision::SkipUserChanged;
         }
         if !snapshot.should_restore() {
@@ -488,7 +513,7 @@ impl RestoreStateMachine {
     pub fn take_restore_entry_if_generation(
         &mut self,
         generation: u64,
-        clipboard_generation: Option<u64>,
+        content: ClipboardContent,
     ) -> Option<(PendingRestore, ClipboardSnapshot)> {
         if !self
             .pending
@@ -502,7 +527,7 @@ impl RestoreStateMachine {
             .preserved_snapshot
             .take()
             .unwrap_or_else(ClipboardSnapshot::empty);
-        if clipboard_generation != Some(pending.generation) || !snapshot.should_restore() {
+        if !pending.may_replace(content) || !snapshot.should_restore() {
             return None;
         }
         Some((pending, snapshot))
@@ -511,7 +536,7 @@ impl RestoreStateMachine {
     pub fn take_due_restore(
         &mut self,
         now: Instant,
-        clipboard_generation: Option<u64>,
+        content: ClipboardContent,
     ) -> Option<RestoreDecision> {
         let generation = match self.pending.as_ref()?.schedule {
             RestoreSchedule::Scheduled { due_at, .. } if now >= due_at => {
@@ -519,14 +544,14 @@ impl RestoreStateMachine {
             }
             _ => return None,
         };
-        Some(self.take_restore_if_generation(generation, clipboard_generation))
+        Some(self.take_restore_if_generation(generation, content))
     }
 
     pub fn take_due_for_worker(
         &mut self,
         generation: u64,
         now: Instant,
-        clipboard_generation: Option<u64>,
+        content: ClipboardContent,
     ) -> Option<(PendingRestore, ClipboardSnapshot)> {
         let is_due = self.pending.as_ref().is_some_and(|pending| {
             pending.generation == generation
@@ -543,7 +568,7 @@ impl RestoreStateMachine {
             .preserved_snapshot
             .take()
             .unwrap_or_else(ClipboardSnapshot::empty);
-        if clipboard_generation != Some(pending.generation) || !snapshot.should_restore() {
+        if !pending.may_replace(content) || !snapshot.should_restore() {
             return None;
         }
         Some((pending, snapshot))
@@ -559,7 +584,7 @@ pub enum ClipboardOpenOutcome {
 pub trait RestoreWorkerOps: Send + Sync + 'static {
     fn try_with_clipboard(
         &self,
-        f: impl FnOnce(Option<u64>, &mut dyn FnMut(&ClipboardSnapshot) -> Result<()>),
+        f: impl FnOnce(ClipboardContent, &mut dyn FnMut(&ClipboardSnapshot) -> Result<()>),
     ) -> ClipboardOpenOutcome;
 
     fn spawn_worker(&self, task: Box<dyn FnOnce() + Send>) -> std::io::Result<()> {
@@ -665,11 +690,11 @@ impl<Ops: RestoreWorkerOps> RestoreCoordinator<Ops> {
             };
 
             let mut failed_restore: Option<(PendingRestore, ClipboardSnapshot)> = None;
-            let open_res = self.ops.try_with_clipboard(|clipboard_gen, apply_restore| {
+            let open_res = self.ops.try_with_clipboard(|content, apply_restore| {
                 let now = self.ops.now();
                 let taken = {
                     let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                    guard.take_due_for_worker(generation, now, clipboard_gen)
+                    guard.take_due_for_worker(generation, now, content)
                 };
                 if let Some((pending, snapshot)) = taken
                     && apply_restore(&snapshot).is_err()
