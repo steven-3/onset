@@ -9,6 +9,7 @@ use super::{
     INTENSIFIERS, SUBJECTS, Token, is_function_stutter_word, is_ly_adverb, is_plain_verb,
     is_quality, is_sentence_start, opens_with_a_verb, starts_a_noun_phrase, subject_root,
 };
+use crate::learn::is_ordinary;
 
 /// Runs on compacted tokens.
 pub(super) fn mend_marks(tokens: &mut [Token<'_>], arena: &str) {
@@ -29,7 +30,9 @@ pub(super) fn mend_marks(tokens: &mut [Token<'_>], arena: &str) {
                 // The capital came with the full stop, unless a name of two words follows.
                 let one_word = tokens.get(i + 2).is_none_or(|tok| !tok.starts_uppercase());
                 let after_article = is_article(word(tokens, i, arena));
-                lower(tokens, i + 1, arena, asks || after_article && one_word);
+                let is_a_thing =
+                    after_article && one_word && is_ordinary(word(tokens, i + 1, arena));
+                lower(tokens, i + 1, arena, asks || is_a_thing);
             }
         } else if tokens[i].trailing.is_empty() && is_a_stray_capital(tokens, i + 1, arena) {
             tokens[i + 1].lower_first = true;
