@@ -24,8 +24,7 @@ mod macos_impl {
         PasteboardSnapshot, read_pasteboard_text, write_pasteboard_text,
     };
     use inflect_platform::{
-        InsertionStrategy, PlatformFrontApp, PlatformPermissions, PlatformTextInjector,
-        monotonic_now_ns,
+        PlatformFrontApp, PlatformPermissions, PlatformTextInjector, monotonic_now_ns,
     };
     use objc2::rc::autoreleasepool;
     use objc2::runtime::AnyObject;
@@ -48,12 +47,6 @@ mod macos_impl {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    #[derive(Clone, Copy)]
-    enum Mode {
-        Single(InsertionStrategy),
-        Compare,
-    }
-
     pub fn main() -> ExitCode {
         let args: Vec<String> = env::args().skip(1).collect();
         if args.first().map(String::as_str) == Some("--receiver") {
@@ -64,7 +57,6 @@ mod macos_impl {
         }
 
         let mut runs: usize = 20;
-        let mut mode = Mode::Single(InsertionStrategy::PasteShortcut);
         let mut restore_delay_ms: u64 = 180;
 
         let mut iter = args.iter();
@@ -84,31 +76,8 @@ mod macos_impl {
                     };
                     restore_delay_ms = val;
                 }
-                "--strategy" => {
-                    let Some(raw) = iter.next().map(String::as_str) else {
-                        eprintln!("missing value for --strategy");
-                        return ExitCode::FAILURE;
-                    };
-                    mode = match raw {
-                        "paste" => Mode::Single(InsertionStrategy::PasteShortcut),
-                        "ax" => Mode::Single(InsertionStrategy::AccessibilitySelectedTextOnly),
-                        "ax-fallback" => {
-                            Mode::Single(InsertionStrategy::AccessibilitySelectedTextWithFallback)
-                        }
-                        "menu" => Mode::Single(InsertionStrategy::AccessibilityPasteMenu),
-                        "compare" => Mode::Compare,
-                        other => {
-                            eprintln!(
-                                "unknown strategy '{other}' (expected paste|ax|ax-fallback|menu|compare)"
-                            );
-                            return ExitCode::FAILURE;
-                        }
-                    };
-                }
                 "--help" | "-h" => {
-                    println!(
-                        "usage: paste-check [--runs 20] [--strategy paste|ax|ax-fallback|menu|compare] [--restore-delay-ms 180]"
-                    );
+                    println!("usage: paste-check [--runs 20] [--restore-delay-ms 180]");
                     return ExitCode::SUCCESS;
                 }
                 other => {
@@ -180,10 +149,7 @@ mod macos_impl {
             PasteboardSnapshot::capture(&board)
         });
 
-        let exit = match mode {
-            Mode::Single(strategy) => run_single_strategy(strategy, runs, restore_delay),
-            Mode::Compare => run_compare(runs, restore_delay),
-        };
+        let exit = run_paste_check(runs, restore_delay);
 
         autoreleasepool(|_| {
             let board = NSPasteboard::generalPasteboard();
@@ -302,7 +268,7 @@ mod macos_impl {
         }
     }
 
-    struct StrategyStats {
+    struct PasteStats {
         name: &'static str,
         runs: usize,
         errors: usize,
@@ -311,7 +277,7 @@ mod macos_impl {
         arrive_ms: Vec<f64>,
     }
 
-    impl StrategyStats {
+    impl PasteStats {
         fn new(name: &'static str, capacity: usize) -> Self {
             Self {
                 name,
@@ -348,7 +314,7 @@ mod macos_impl {
         receiver: &mut ReceiverHandle,
         injector: &PlatformTextInjector,
         run_idx: usize,
-        stats: &mut StrategyStats,
+        stats: &mut PasteStats,
         check_restore: bool,
     ) {
         stats.runs += 1;
@@ -431,11 +397,7 @@ mod macos_impl {
         }
     }
 
-    fn run_single_strategy(
-        strategy: InsertionStrategy,
-        runs: usize,
-        restore_delay: Duration,
-    ) -> ExitCode {
+    fn run_paste_check(runs: usize, restore_delay: Duration) -> ExitCode {
         let mut receiver = match ReceiverHandle::spawn(false) {
             Ok(r) => r,
             Err(err) => {
@@ -469,16 +431,13 @@ mod macos_impl {
             }
         }
 
-        let injector = PlatformTextInjector::new()
-            .with_strategy(strategy)
-            .with_restore_delay(restore_delay);
-        let label = strategy_label(strategy);
+        let injector = PlatformTextInjector::new().with_restore_delay(restore_delay);
 
         // 1 unmeasured warmup run.
-        let mut warmup = StrategyStats::new("warmup", 1);
+        let mut warmup = PasteStats::new("warmup", 1);
         run_one_iteration(&mut receiver, &injector, 0, &mut warmup, true);
 
-        let mut stats = StrategyStats::new(label, runs);
+        let mut stats = PasteStats::new("paste-shortcut", runs);
         for i in 1..=runs {
             run_one_iteration(&mut receiver, &injector, i, &mut stats, true);
         }
@@ -521,8 +480,7 @@ mod macos_impl {
         });
         let no_restore_ok = no_restore == Ok(DeliveryOutcome::Pasted)
             && arrived_no_restore.is_ok_and(|l| l.ends_with(no_restore_text))
-            && (strategy == InsertionStrategy::AccessibilitySelectedTextOnly
-                || board_after_no_restore.as_deref() == Some(no_restore_text));
+            && board_after_no_restore.as_deref() == Some(no_restore_text);
         println!(
             "paste-without-restore check:   {}",
             if no_restore_ok { "PASS" } else { "FAIL" }
@@ -543,61 +501,6 @@ mod macos_impl {
             ExitCode::SUCCESS
         } else {
             println!("\nFAIL");
-            ExitCode::FAILURE
-        }
-    }
-
-    fn run_compare(runs_per_side: usize, restore_delay: Duration) -> ExitCode {
-        let mut receiver = match ReceiverHandle::spawn(false) {
-            Ok(r) => r,
-            Err(err) => {
-                eprintln!("FAIL: {err}");
-                return ExitCode::FAILURE;
-            }
-        };
-        thread::sleep(Duration::from_millis(120));
-
-        let strategies = [
-            InsertionStrategy::PasteShortcut,
-            InsertionStrategy::AccessibilitySelectedTextOnly,
-            InsertionStrategy::AccessibilityPasteMenu,
-        ];
-        let injectors: Vec<PlatformTextInjector> = strategies
-            .iter()
-            .map(|&s| {
-                PlatformTextInjector::new()
-                    .with_strategy(s)
-                    .with_restore_delay(restore_delay)
-            })
-            .collect();
-        let mut stats: Vec<StrategyStats> = strategies
-            .iter()
-            .map(|&s| StrategyStats::new(strategy_label(s), runs_per_side))
-            .collect();
-
-        // Warmup each side once.
-        for (idx, inj) in injectors.iter().enumerate() {
-            let mut w = StrategyStats::new(strategy_label(strategies[idx]), 1);
-            run_one_iteration(&mut receiver, inj, 0, &mut w, true);
-        }
-
-        // Interleave A, B, C, A, B, C to eliminate drift/load bias.
-        for run in 1..=runs_per_side {
-            for idx in 0..injectors.len() {
-                run_one_iteration(&mut receiver, &injectors[idx], run, &mut stats[idx], true);
-            }
-        }
-
-        let mut all_ok = true;
-        for s in &stats {
-            s.print();
-            if s.errors > 0 || s.restore_failures > 0 {
-                all_ok = false;
-            }
-        }
-        if all_ok {
-            ExitCode::SUCCESS
-        } else {
             ExitCode::FAILURE
         }
     }
@@ -626,15 +529,6 @@ mod macos_impl {
         });
 
         detected_secure && refused && board_untouched
-    }
-
-    fn strategy_label(strategy: InsertionStrategy) -> &'static str {
-        match strategy {
-            InsertionStrategy::PasteShortcut => "paste-shortcut",
-            InsertionStrategy::AccessibilitySelectedTextWithFallback => "ax-with-fallback",
-            InsertionStrategy::AccessibilitySelectedTextOnly => "ax-selected-text",
-            InsertionStrategy::AccessibilityPasteMenu => "ax-paste-menu",
-        }
     }
 
     fn measure_private_pasteboard_hot_path(runs: usize) {
