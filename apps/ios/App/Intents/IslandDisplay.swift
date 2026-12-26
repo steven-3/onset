@@ -23,7 +23,10 @@ final class IslandDisplay: GlanceDisplay {
     }
 
     func show(_ glance: Glance) throws {
-        id = try Activity.request(attributes: DictationActivity(), content: Self.content(glance)).id
+        let words = DictationActivity.Said(
+            listening: said.listening, rewriting: said.rewriting, copiedToClipboard: said.copiedToClipboard,
+            copied: said.copied, copy: said.copy)
+        id = try Activity.request(attributes: DictationActivity(said: words), content: Self.content(glance)).id
     }
 
     func update(_ glance: Glance, announces: Bool) async {

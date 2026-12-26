@@ -100,14 +100,20 @@ targets:
     platform: iOS
     sources:
       - Widgets
-      - Shared
+      # Without what needs the text engine: it takes 4 MB, and a widget only shows what the app
+      # tells it.
+      - path: Shared
+        excludes:
+          - Bar
+          - Text
+          - Keys/KeyTyping.swift
+          - Keys/TypingEngine.swift
+          - Storage/Vocabulary.swift
       # What the app and its widgets both name. The intents run in the app.
       - App/Intents/DictateIntents.swift
       - App/Intents/DictateControlKind.swift
       - App/Intents/DictationActivity.swift
       - App/Intents/OutsideWords.swift
-    dependencies:
-      - package: OnsetText
     info:
       path: .build/Generated/Widgets-Info.plist
       properties:
