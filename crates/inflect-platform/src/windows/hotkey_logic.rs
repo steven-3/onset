@@ -1034,10 +1034,6 @@ impl HookHealthTracker {
         self.unmatched_raw_events
     }
 
-    pub fn is_awaiting_recovery_proof(&self) -> bool {
-        matches!(self.recovery, RecoveryPhase::AwaitingProof { .. })
-    }
-
     fn prune_expired(&mut self, now_ms: u64) {
         while let Some(front) = self.recent_ll.front() {
             if now_ms.saturating_sub(front.at_mono_ms) > WITNESS_MATCH_WINDOW_MS {

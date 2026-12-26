@@ -100,10 +100,6 @@ impl MenuSettings {
     pub fn mode_id_at(&self, slot: usize) -> Option<&ModeId> {
         self.modes.get(slot).map(|mode| &mode.id)
     }
-
-    pub fn selected_mode_slot(&self) -> Option<usize> {
-        self.modes.iter().position(|mode| mode.id == self.mode)
-    }
 }
 
 fn shown_name(mode: &Mode) -> String {
@@ -520,7 +516,7 @@ mod tests {
                 "blank-name",
             ]
         );
-        assert_eq!(menu.selected_mode_slot(), Some(4));
+        assert_eq!(menu.mode, ModeId::new("qa-notes"));
         assert_eq!(menu.mode_name, "Q&A Notes draft");
         assert_eq!(menu.mode_id_at(4), Some(&ModeId::new("qa-notes")));
         assert_eq!(menu.mode_id_at(6), None);
@@ -533,7 +529,7 @@ mod tests {
             ..Settings::default()
         };
         let menu = MenuSettings::from_settings(&settings);
-        assert_eq!(menu.selected_mode_slot(), None);
+        assert!(!menu.modes.iter().any(|mode| mode.id == menu.mode));
         assert_eq!(menu.modes.len(), 4);
         assert_eq!(menu.mode_name, "Raw", "the bar still names it");
     }

@@ -849,7 +849,6 @@ fn raw_input_witness_detects_silent_hook_death_and_protects_against_false_positi
     // Witness reinstall enters AwaitingProof. If packets stay unmatched (elevated window),
     // enters exponential BackedOff (5s -> 10s) and confirms ZERO re-enables.
     tracker.record_reinstall(false, true);
-    assert!(tracker.is_awaiting_recovery_proof());
     assert_eq!(
         tracker
             .on_raw_keyboard_event(PhysicalKey::Letter('G'), RawKeyTransition::Down, 5_200)

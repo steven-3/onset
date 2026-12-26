@@ -380,23 +380,6 @@ impl AppPresenter {
         )
     }
 
-    pub fn is_paused(&self) -> bool {
-        self.paused
-    }
-
-    pub fn is_hotkey_armed(&self) -> bool {
-        self.hotkey_armed
-    }
-
-    pub fn is_engine_available(&self) -> bool {
-        self.engine_available
-    }
-
-    #[cfg(test)]
-    pub(crate) fn tray_rebuild_count(&self) -> usize {
-        self.tray_rebuilds
-    }
-
     /// Active Win32 timer IDs currently armed (empty whenever idle).
     pub fn active_timer_ids(&self) -> Vec<TimerId> {
         [

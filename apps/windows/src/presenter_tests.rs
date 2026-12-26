@@ -69,7 +69,7 @@ pub(super) fn ready_presenter() -> AppPresenter {
 
     let arm = p.handle(AppEvent::HotkeyArmSucceeded, Duration::from_millis(1));
     assert_eq!(arm.bar, BarAction::Unchanged);
-    assert!(p.is_hotkey_armed());
+    assert!(p.hotkey_armed);
     // Still "Starting…" until the initial status from engine.start() arrives.
     assert_eq!(p.tray_snapshot().status_label, "Starting…");
 
@@ -373,7 +373,7 @@ fn hold_to_handsfree_preserves_levels_and_clock_and_skips_tray_rebuilds_on_level
         Duration::ZERO,
     );
     let tick_id = timer_set_id(&rec, AppTimer::RecordingTick);
-    let rebuilds_before_levels = p.tray_rebuild_count();
+    let rebuilds_before_levels = p.tray_rebuilds;
 
     let mut shows = 0usize;
     let mut tray_updates = 0usize;
@@ -398,8 +398,7 @@ fn hold_to_handsfree_preserves_levels_and_clock_and_skips_tray_rebuilds_on_level
         "live level ticks must never trigger tray tooltip updates"
     );
     assert_eq!(
-        p.tray_rebuild_count(),
-        rebuilds_before_levels,
+        p.tray_rebuilds, rebuilds_before_levels,
         "AudioLevel must not rebuild the tray snapshot"
     );
 
@@ -414,8 +413,7 @@ fn hold_to_handsfree_preserves_levels_and_clock_and_skips_tray_rebuilds_on_level
     ));
     assert!(!tick.tray_changed);
     assert_eq!(
-        p.tray_rebuild_count(),
-        rebuilds_before_levels,
+        p.tray_rebuilds, rebuilds_before_levels,
         "live RecordingTick must not rebuild the tray snapshot"
     );
 
@@ -540,7 +538,7 @@ fn startup_problems_show_in_bar_temporarily_and_persist_in_tray_tooltip() {
         Duration::ZERO,
     );
     assert!(matches!(err.bar, BarAction::Show(BarState::Error(_))));
-    assert!(!fatal.is_engine_available());
+    assert!(!fatal.engine_available);
     assert_eq!(
         fatal.tray_snapshot().tooltip,
         "Onset · Error: APPDATA environment variable is not set"
@@ -594,7 +592,7 @@ fn stale_dismiss_timer_cannot_hide_newer_error_or_recording_and_pause_cleans_up(
     assert_eq!(paused.bar, BarAction::Hide);
     assert!(paused.timers.contains(&TimerAction::Cancel(tick_id)));
     assert!(p.active_timer_ids().is_empty());
-    assert!(p.is_paused());
+    assert!(p.paused);
     assert!(!p.is_listening());
     assert_eq!(p.tray_snapshot().status_label, "Paused");
 
@@ -606,8 +604,8 @@ fn stale_dismiss_timer_cannot_hide_newer_error_or_recording_and_pause_cleans_up(
         Duration::from_millis(6000),
     );
     assert_eq!(resumed.bar, BarAction::Unchanged);
-    assert!(!p.is_paused());
-    assert!(p.is_hotkey_armed());
+    assert!(!p.paused);
+    assert!(p.hotkey_armed);
     assert_eq!(p.tray_snapshot().status_label, "Ready");
 }
 
@@ -1183,18 +1181,14 @@ fn resuming_by_hand_leaves_a_newer_notice_alone() {
 #[test]
 fn a_saved_or_delivered_dictation_asks_for_a_fresh_recent_list() {
     let mut p = ready_presenter();
-    let rebuilds = p.tray_rebuild_count();
+    let rebuilds = p.tray_rebuilds;
 
     let saved = p.handle(AppEvent::DictationSaved, Duration::from_millis(10));
     assert!(saved.refresh_recent);
     assert_eq!(saved.bar, BarAction::Unchanged);
     assert!(saved.timers.is_empty());
     assert!(!saved.tray_changed);
-    assert_eq!(
-        p.tray_rebuild_count(),
-        rebuilds,
-        "a save leaves the tray alone"
-    );
+    assert_eq!(p.tray_rebuilds, rebuilds, "a save leaves the tray alone");
 
     let delivered = p.handle(
         AppEvent::DictationFinished(Box::new(sample_entry(None))),
@@ -1298,7 +1292,7 @@ fn installing_an_update_leaves_the_shortcut_alone_until_it_ends() {
     p.handle(AppEvent::UpdateInstalling, at);
     let ended = p.handle(AppEvent::UpdateNotInstalled { shortcut_off: true }, at);
     assert!(!ended.retry_hotkey_arm);
-    assert!(p.is_paused());
+    assert!(p.paused);
 
     let failed = p.handle(AppEvent::HotkeyArmFailed("hook busy".to_owned()), at);
     let retry = timer_set_id(&failed, AppTimer::HotkeyRetry);

@@ -255,33 +255,17 @@ fn detects_classic_win32_password_edit_without_false_positives_on_other_controls
 #[test]
 fn caches_file_description_by_executable_path_case_insensitively() {
     let mut cache = FileDescriptionCache::with_capacity(2);
-    let mut loads = 0usize;
-
-    let first = cache.get_or_load(r"C:\Program Files\VS Code\Code.exe", |_| {
-        loads += 1;
-        Some("Visual Studio Code".to_owned())
-    });
-    assert_eq!(first.as_deref(), Some("Visual Studio Code"));
-    assert_eq!(loads, 1);
+    let code = r"C:\Program Files\VS Code\Code.exe";
+    assert_eq!(cache.get(code), None);
+    cache.insert(code, Some("Visual Studio Code".to_owned()));
 
     // Different casing of the same Windows path hits cache without re-reading version info.
-    let second = cache.get_or_load(r"c:\program files\vs code\code.exe", |_| {
-        loads += 1;
-        Some("Should Not Reload".to_owned())
-    });
-    assert_eq!(second.as_deref(), Some("Visual Studio Code"));
-    assert_eq!(loads, 1);
+    assert_eq!(
+        cache.get(r"c:\program files\vs code\code.exe"),
+        Some(Some("Visual Studio Code".to_owned()))
+    );
 
     // Negative results (`None`) are also cached so extensionless/unsigned exes aren't re-parsed.
-    let missing = cache.get_or_load(r"C:\Tools\raw.exe", |_| {
-        loads += 1;
-        None
-    });
-    assert_eq!(missing, None);
-    let missing_again = cache.get_or_load(r"C:\Tools\RAW.EXE", |_| {
-        loads += 1;
-        Some("unexpected".to_owned())
-    });
-    assert_eq!(missing_again, None);
-    assert_eq!(loads, 2);
+    cache.insert(r"C:\Tools\raw.exe", None);
+    assert_eq!(cache.get(r"C:\Tools\RAW.EXE"), Some(None));
 }
