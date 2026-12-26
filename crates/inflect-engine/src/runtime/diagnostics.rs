@@ -5,7 +5,7 @@ use crate::log::{
     ReasonLogPayload, TapCreatedLogPayload, UpdateLogPayload, UpdateStep,
 };
 use inflect_core::{
-    CancelReason, DiagnosticsSnapshot, DictationOutcome, FailureReason, HotkeyArmState,
+    Activation, CancelReason, DiagnosticsSnapshot, DictationOutcome, FailureReason, HotkeyArmState,
     HotkeyBinding, HotkeyEvent, HotkeyEventKind, HotkeyState, HotkeyTapCheck, HotkeyTapHooks,
     HotkeyTapKind, InflectError, LastDelivery, LastDictation, PermissionKind, PermissionState,
     PermissionStates, ReadinessSnapshot, RecordingTrigger, Result, SessionEvent, SessionId,
@@ -13,6 +13,9 @@ use inflect_core::{
 };
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+
+/// A dictation this short when a double tap ends is the first of the two taps.
+const DOUBLE_TAP_MS: u64 = 1_000;
 
 pub(super) struct FailedStageContext {
     pub stage: &'static str,
@@ -290,6 +293,7 @@ impl EngineActor {
                     at_ms: epoch_ms(),
                     action: HotkeyLogAction::DoubleTap,
                 });
+                self.give_up_first_tap(event.at_ms);
                 if self.session == SessionState::Idle {
                     match self.preflight_for_dictation() {
                         Ok(model_id) => {
@@ -331,6 +335,19 @@ impl EngineActor {
                     self.end_cancelled_dictation();
                 }
             }
+        }
+    }
+
+    /// The first tap of a double tap is a short dictation of its own, over in no time. While the
+    /// speech model loads it would hold the key, so the hands-free dictation takes its place.
+    fn give_up_first_tap(&mut self, at_ms: u64) {
+        if let SessionState::Transcribing { started_at_ms, .. } = self.session
+            && self.pending_transcribe.is_some()
+            && self.settings.activation == Activation::HoldAndDoubleTap
+            && at_ms.saturating_sub(started_at_ms) < DOUBLE_TAP_MS
+            && self.cancel_active_session_internal()
+        {
+            self.end_cancelled_dictation();
         }
     }
 
