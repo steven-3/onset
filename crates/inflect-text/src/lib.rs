@@ -31,7 +31,6 @@ pub use false_starts::{
     detect_false_start_candidates, has_false_start_candidate,
 };
 pub use fillers::{remove_fillers, without_what_was_taken_back};
-pub use format::apply_formatting;
 pub use known_names::names_to_know;
 pub use learn::{
     CorrectionCandidate, Look, MergeOutcome, Noticed, Watched, extract_correction, forget,
@@ -50,4 +49,4 @@ pub use pipeline::{
 pub use prompts::{PromptPair, build_dictation_prompt, build_mode_prompt, build_piece_prompt};
 pub use request::{PromptDraft, PromptRewrite, prompt_instructions};
 pub use smart::Formatting;
-pub use vocab::{FuzzyStrictness, VocabMatchResult, VocabMatcher, vocabulary_hints};
+pub use vocab::{VocabMatchResult, VocabMatcher, vocabulary_hints};

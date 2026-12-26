@@ -1,5 +1,5 @@
 use inflect_core::{VocabEntry, VocabId, VocabSource};
-use inflect_text::{FuzzyStrictness, VocabMatcher, vocabulary_hints};
+use inflect_text::{VocabMatcher, vocabulary_hints};
 
 fn entry(id: &str, term: &str, heard_as: &[&str]) -> VocabEntry {
     VocabEntry {
@@ -129,139 +129,60 @@ fn layer2_term_split_merged_hyphenated_and_case_variants() {
 #[test]
 fn layer3_near_miss_positive_and_negative_threshold_table() {
     let vocab = notesector_vocab();
-    let balanced = VocabMatcher::compile_with_strictness(&vocab, FuzzyStrictness::Balanced);
-    let strict = VocabMatcher::compile_with_strictness(&vocab, FuzzyStrictness::Strict);
-    let off = VocabMatcher::compile_with_strictness(&vocab, FuzzyStrictness::Off);
+    let matcher = VocabMatcher::compile(&vocab);
 
-    let cases: &[(&str, &str, &str, &str)] = &[
-        (
-            "Open note sektor now.",
-            "Open NoteSector now.",
-            "Open NoteSector now.",
-            "Open note sektor now.",
-        ),
-        (
-            "Open notes sector now.",
-            "Open NoteSector now.",
-            "Open NoteSector now.",
-            "Open notes sector now.",
-        ),
-        (
-            "Open note secter now.",
-            "Open NoteSector now.",
-            "Open NoteSector now.",
-            "Open note secter now.",
-        ),
-        (
-            "Open knote sector now.",
-            "Open NoteSector now.",
-            "Open NoteSector now.",
-            "Open knote sector now.",
-        ),
-        (
-            "Open noet sector now.",
-            "Open NoteSector now.",
-            "Open NoteSector now.",
-            "Open noet sector now.",
-        ),
-        (
-            "Open node sector now.",
-            "Open NoteSector now.",
-            "Open node sector now.",
-            "Open node sector now.",
-        ),
-        (
-            "Open notesektor now.",
-            "Open NoteSector now.",
-            "Open NoteSector now.",
-            "Open notesektor now.",
-        ),
+    for (input, expected) in [
+        ("Open note sektor now.", "Open NoteSector now."),
+        ("Open notes sector now.", "Open NoteSector now."),
+        ("Open note secter now.", "Open NoteSector now."),
+        ("Open knote sector now.", "Open NoteSector now."),
+        ("Open noet sector now.", "Open NoteSector now."),
+        ("Open node sector now.", "Open NoteSector now."),
+        ("Open notesektor now.", "Open NoteSector now."),
         (
             "Check note sektor's crawl report.",
             "Check NoteSector's crawl report.",
-            "Check NoteSector's crawl report.",
-            "Check note sektor's crawl report.",
         ),
         (
             "Deploy to kuberneties today.",
             "Deploy to Kubernetes today.",
-            "Deploy to Kubernetes today.",
-            "Deploy to kuberneties today.",
         ),
         (
             "Deploy to coobernetes today.",
             "Deploy to Kubernetes today.",
-            "Deploy to coobernetes today.",
-            "Deploy to coobernetes today.",
         ),
+        ("Call antropic API.", "Call Anthropic API."),
+        ("Query postgress directly.", "Query Postgres directly."),
         (
-            "Call antropic API.",
-            "Call Anthropic API.",
-            "Call Anthropic API.",
-            "Call antropic API.",
-        ),
-        (
-            "Query postgress directly.",
-            "Query Postgres directly.",
-            "Query Postgres directly.",
-            "Query postgress directly.",
-        ),
-        (
-            "The note speaker gave a keynote.",
-            "The note speaker gave a keynote.",
             "The note speaker gave a keynote.",
             "The note speaker gave a keynote.",
         ),
         (
             "Build a note map for indexing.",
             "Build a note map for indexing.",
-            "Build a note map for indexing.",
-            "Build a note map for indexing.",
         ),
         (
-            "Restart the note server immediately.",
-            "Restart the note server immediately.",
             "Restart the note server immediately.",
             "Restart the note server immediately.",
         ),
         (
             "A boat sector appeared on radar.",
             "A boat sector appeared on radar.",
-            "A boat sector appeared on radar.",
-            "A boat sector appeared on radar.",
         ),
         (
-            "Do not infect or inflict harm on the system.",
-            "Do not infect or inflict harm on the system.",
             "Do not infect or inflict harm on the system.",
             "Do not infect or inflict harm on the system.",
         ),
         (
             "Let us reflect on the tail end of the sprint.",
             "Let us reflect on the tail end of the sprint.",
-            "Let us reflect on the tail end of the sprint.",
-            "Let us reflect on the tail end of the sprint.",
         ),
         (
             "Build a fast app with real clout.",
             "Build a fast app with real clout.",
-            "Build a fast app with real clout.",
-            "Build a fast app with real clout.",
         ),
-    ];
-
-    for (input, exp_bal, exp_str, exp_off) in cases {
-        assert_eq!(
-            balanced.apply(input),
-            *exp_bal,
-            "balanced mismatch for: {input}"
-        );
-        assert_eq!(
-            strict.apply(input),
-            *exp_str,
-            "strict mismatch for: {input}"
-        );
-        assert_eq!(off.apply(input), *exp_off, "off mismatch for: {input}");
+    ] {
+        assert_eq!(matcher.apply(input), expected, "input: {input}");
     }
 }
 

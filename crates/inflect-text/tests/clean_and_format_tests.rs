@@ -1,5 +1,5 @@
-use inflect_core::ModeKind;
-use inflect_text::{apply_formatting, remove_fillers};
+use inflect_core::Mode;
+use inflect_text::{Formatting, polish_with_rules, remove_fillers};
 
 #[test]
 fn remove_fillers_cleans_hesitations_phrases_stutters_and_false_starts() {
@@ -110,7 +110,7 @@ fn remove_fillers_preserves_meaningful_words_quotes_and_legitimate_doubles() {
 }
 
 #[test]
-fn apply_formatting_professional_rules_positive_and_negative() {
+fn professional_rules_positive_and_negative() {
     let cases: &[(&str, &str)] = &[
         ("ship the release build", "Ship the release build."),
         (
@@ -181,7 +181,7 @@ fn apply_formatting_professional_rules_positive_and_negative() {
 
     for (input, expected) in cases {
         assert_eq!(
-            apply_formatting(input, &ModeKind::Professional).unwrap(),
+            polish_with_rules(input, &Mode::professional(), &[], Formatting::Plain).unwrap(),
             *expected,
             "input: {input}"
         );
@@ -200,31 +200,11 @@ fn professional_puts_the_end_mark_in_place_of_a_last_comma() {
     ];
     for (input, expected) in cases {
         assert_eq!(
-            apply_formatting(input, &ModeKind::Professional).unwrap(),
+            polish_with_rules(input, &Mode::professional(), &[], Formatting::Plain).unwrap(),
             *expected,
             "input: {input}"
         );
     }
-}
-
-#[test]
-fn apply_formatting_raw_and_clean_modes() {
-    assert_eq!(
-        apply_formatting("  um raw   text  ", &ModeKind::Raw).unwrap(),
-        "  um raw   text  "
-    );
-    assert_eq!(
-        apply_formatting("i think  we should ship it", &ModeKind::Clean).unwrap(),
-        "I think we should ship it"
-    );
-    assert_eq!(
-        apply_formatting("hello , world . next sentence", &ModeKind::Clean).unwrap(),
-        "Hello, world. Next sentence"
-    );
-    assert_eq!(
-        apply_formatting("   ", &ModeKind::Professional).unwrap(),
-        ""
-    );
 }
 
 #[test]
