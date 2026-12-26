@@ -29,7 +29,7 @@ check:
 	python3 scripts/parity.py --check
 	$(CARGO) fmt --all -- --check
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
-	$(CARGO) test --workspace
+	CARGO="$(CARGO)" python3 scripts/run-tests.py
 
 # Every check for all apps, one line each. See scripts/gate.sh. The iPhone check is skipped, and
 # says so, without Xcode or the Rust targets for iPhone, and the Wine check without the
