@@ -97,10 +97,12 @@ jobs:
         if: success()
         env:
           ONSET_RELEASE_SIGNING_KEY: ${{ secrets.ONSET_RELEASE_SIGNING_KEY }}
+          ONSET_RELEASE_OLD_PUBLIC_KEY: ${{ vars.ONSET_RELEASE_OLD_PUBLIC_KEY }}
         run: ./scripts/release.sh stable --stage sign "$RUNNER_TEMP/release-out"
 
       - name: Publish Stable release
         if: success()
         env:
           GH_TOKEN: ${{ github.token }}
+          ONSET_RELEASE_OLD_PUBLIC_KEY: ${{ vars.ONSET_RELEASE_OLD_PUBLIC_KEY }}
         run: ./scripts/release.sh stable --stage publish "$RUNNER_TEMP/release-out"
