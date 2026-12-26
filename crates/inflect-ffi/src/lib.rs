@@ -852,6 +852,11 @@ pub fn learned_word(term: String) -> String {
 }
 
 #[uniffi::export]
+pub fn fix_word(text: String, heard: String, meant: String) -> Option<String> {
+    inflect_core::fix_word(&text, &heard, &meant)
+}
+
+#[uniffi::export]
 pub fn shortcut_hint(shortcut: String) -> String {
     copy::shortcut_hint(&shortcut)
 }

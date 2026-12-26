@@ -117,10 +117,9 @@ final class LiveEngineClient: EngineClient {
 
     func learnCorrection(_ id: HistoryId, heard: String, replacement: String) throws -> VocabEntry {
         guard let entry = try handle.historyEntry(id: id.value).map(HistoryEntry.init),
-              let range = entry.finalText.range(of: heard) else {
+              let edited = fixWord(text: entry.finalText, heard: heard, meant: replacement) else {
             throw EngineFailure(message: "The original phrase was not found in this dictation.")
         }
-        let edited = entry.finalText.replacingCharacters(in: range, with: replacement)
         guard let word = try handle.learnFromCorrection(historyId: id.value, editedText: edited) else {
             throw EngineFailure(message: "Choose a shorter correction or add the word in Vocabulary.")
         }

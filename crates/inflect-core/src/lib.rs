@@ -5,6 +5,7 @@ pub mod diagnostics;
 pub mod end_process;
 pub mod error;
 pub mod failure;
+mod fix_word;
 pub mod fs_ops;
 pub mod history;
 pub mod ids;
@@ -41,6 +42,7 @@ pub use error::{InflectError, PermissionKind, Result};
 pub use failure::{
     FailureKind, FailureReason, MAX_FAILURE_DETAIL_CHARS, WebFault, web_request_failure,
 };
+pub use fix_word::fix_word;
 pub use fs_ops::{
     FsRetryOutcome, FsRetryReport, FsRetryStats, WINDOWS_SHARING_RETRY_DELAYS_MS,
     WINDOWS_SHARING_SHORT_RETRY_DELAYS_MS, format_fs_retry_report, fs_retry_stats,
