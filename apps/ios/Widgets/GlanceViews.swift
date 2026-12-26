@@ -29,7 +29,7 @@ struct GlanceMark: View {
 
 struct GlanceTitle: View {
     let glance: Glance
-    let said: DictationActivity.Said?
+    let said: DictationActivity.Said
     let isStale: Bool
 
     var body: some View {
@@ -44,9 +44,9 @@ struct GlanceTitle: View {
         if isStale { return OutsideWords.stopped }
         return switch glance.stage {
         case .starting: OutsideWords.starting
-        case .listening: said?.listening ?? ""
-        case .finishing: said?.rewriting ?? ""
-        case .copied: said?.copiedToClipboard ?? ""
+        case .listening: said.listening
+        case .finishing: said.rewriting
+        case .copied: said.copiedToClipboard
         case .copyFailed: OutsideWords.tapToCopy
         case .nothingHeard: OutsideWords.nothingHeard
         case .failed: OutsideWords.couldNotListen
@@ -89,7 +89,7 @@ private struct GlanceTime: View {
 /// The right end of the closed Island.
 struct GlanceStatus: View {
     let glance: Glance
-    let said: DictationActivity.Said?
+    let said: DictationActivity.Said
     let isStale: Bool
 
     var body: some View {
@@ -103,9 +103,9 @@ struct GlanceStatus: View {
             case .listening:
                 GlanceTime(since: glance.since)
             case .copied:
-                Text(said?.copied ?? "").font(.button).foregroundStyle(Palette.barText)
+                Text(said.copied).font(.button).foregroundStyle(Palette.barText)
             case .copyFailed:
-                Text(said?.copy ?? "").font(.button).foregroundStyle(Palette.barText)
+                Text(said.copy).font(.button).foregroundStyle(Palette.barText)
             case .nothingHeard, .failed:
                 Image(systemName: "mic.slash").font(.button).foregroundStyle(Palette.barWarning)
             }
@@ -200,7 +200,7 @@ struct GlanceButtons: View {
 /// The card on the Lock Screen. iOS cuts it at 160 points.
 struct LockScreenGlance: View {
     let glance: Glance
-    let said: DictationActivity.Said?
+    let said: DictationActivity.Said
     let isStale: Bool
 
     var body: some View {
