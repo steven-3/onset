@@ -8,6 +8,19 @@ protocol AudioSource: AnyObject {
     /// Opens the microphone. The stream ends after `stop`, once the last samples are delivered.
     func start() async throws -> AsyncThrowingStream<Samples, any Error>
     func stop() async
+    /// Puts an empty piece into the stream, behind all sound recorded so far, however much of it
+    /// nobody has read yet. False when there is no stream to put it into.
+    func mark() -> Bool
+}
+
+extension AudioSource {
+    func mark() -> Bool { false }
+}
+
+nonisolated extension AsyncThrowingStream<Samples, any Error>.Continuation {
+    func mark() -> Bool {
+        if case .enqueued = yield([]) { true } else { false }
+    }
 }
 
 /// Words so far. `settled` no longer changes; `open` still may.

@@ -18,6 +18,7 @@ final class FakeMicrophone: AudioSource {
         return stream
     }
     func say(_ level: Float = 0.2, count: Int = 1600) { sound?.yield(Samples(repeating: level, count: count)) }
+    func mark() -> Bool { sound?.mark() == true }
     func breaks(_ problem: ListeningProblem?) { sound?.finish(throwing: problem) }
     func stop() async {
         try? await Task.sleep(for: closing)

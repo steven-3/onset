@@ -2,7 +2,11 @@ import Foundation
 
 /// The app's microphone, which can stay open between dictations. iOS does not let an app in the
 /// background open one, so a microphone that is open already is what makes the app useful to the
-/// keyboard. Sound that arrives between dictations is dropped here and reaches nobody.
+/// keyboard. Sound recorded between dictations is dropped here and reaches nobody.
+///
+/// A busy phone reads sound later than it was recorded, so who may hear a piece is settled by its
+/// place in the stream: a dictation puts a mark behind all sound recorded before it, and hears only
+/// what comes after the mark.
 final class ReadyMicrophone {
     /// The samples in one piece of sound, which is half of what iOS hands over at a time.
     nonisolated static let piece = 800
@@ -20,19 +24,48 @@ final class ReadyMicrophone {
     private var closing: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
     private weak var turn: Turn?
+    /// The last one made: opening, open or closed.
+    private weak var latest: Open?
 
     private final class Open {
         let source: any AudioSource
         var pump: Task<Void, Never>?
+        /// Who hears the sound that is read now.
+        weak var hearing: Turn?
+        /// What to do at each mark still in the stream, the first one first.
+        private var marks: [() -> Void] = []
+
         init(_ source: any AudioSource) { self.source = source }
+
+        /// Runs `reached` once all sound recorded until now has been read. At once if there is none.
+        func mark(_ reached: @escaping () -> Void) {
+            if source.mark() { marks.append(reached) } else { reached() }
+        }
+
+        func read(_ samples: Samples) {
+            if !samples.isEmpty { hearing?.hear(samples) } else if !marks.isEmpty { marks.removeFirst()() }
+        }
     }
 
     init(tail: Duration, _ make: @escaping () -> any AudioSource) { (self.tail, self.make) = (tail, make) }
 
     var isReady: Bool { readyUntil != nil }
 
-    /// The microphone for one dictation.
-    func forOneDictation() -> any AudioSource { Turn(self) }
+    /// The microphone for one dictation, which hears what is recorded from this moment on.
+    func forOneDictation() -> any AudioSource {
+        let next = Turn(self)
+        hand(to: next)
+        return next
+    }
+
+    private func hand(to next: Turn) {
+        guard let latest, next.asked !== latest else { return }
+        next.asked = latest
+        latest.mark { [weak latest, weak next] in
+            latest?.hearing?.hearsNoMore()
+            latest?.hearing = next
+        }
+    }
 
     /// Opens the microphone, or keeps it open, for `time` from now. Only works in the foreground.
     func stayReady(for time: Duration) async throws {
@@ -70,6 +103,8 @@ final class ReadyMicrophone {
         let task = Task { [closing] in
             await closing?.value
             let opened = Open(make())
+            latest = opened
+            opened.hearing = turn
             let sound = try await opened.source.start()
             opened.pump = pump(sound, from: opened)
             open = opened
@@ -85,7 +120,7 @@ final class ReadyMicrophone {
     ) -> Task<Void, Never> {
         Task { [weak self] in
             do {
-                for try await samples in sound { self?.turn?.hear(samples) }
+                for try await samples in sound { opened.read(samples) }
                 self?.ended(opened, nil)
             } catch {
                 self?.ended(opened, error)
@@ -123,11 +158,22 @@ final class ReadyMicrophone {
     /// One dictation's share of the microphone. Ending it ends nothing but itself.
     private final class Turn: AudioSource {
         private var microphone: ReadyMicrophone?
-        private var sound: AsyncThrowingStream<Samples, any Error>.Continuation?
+        /// Holds what is heard before `start`.
+        private let stream: AsyncThrowingStream<Samples, any Error>
+        private let sound: AsyncThrowingStream<Samples, any Error>.Continuation
         private var heardSound = false
         private var tail: AsyncStream<Int>.Continuation?
+        /// All sound from before Stop has been read, and the last words begin.
+        private var isTail = false
+        private var isOver = false
+        private var isStopped = false
+        /// The microphone this one has its mark in.
+        weak var asked: Open?
 
-        init(_ microphone: ReadyMicrophone) { self.microphone = microphone }
+        init(_ microphone: ReadyMicrophone) {
+            self.microphone = microphone
+            (stream, sound) = AsyncThrowingStream<Samples, any Error>.makeStream()
+        }
 
         func start() async throws -> AsyncThrowingStream<Samples, any Error> {
             guard let microphone else { throw ListeningProblem.interrupted }
@@ -136,30 +182,43 @@ final class ReadyMicrophone {
                 microphone.readyUntil = nil
                 microphone.onChange?()
             }
-            let (stream, sound) = AsyncThrowingStream<Samples, any Error>.makeStream()
-            self.sound = sound
             microphone.turn = self
+            microphone.hand(to: self)
             _ = try await microphone.opened()
             return stream
         }
 
         func hear(_ samples: Samples) {
             if !heardSound { heardSound = samples.contains { $0 != 0 } }
-            sound?.yield(samples)
-            tail?.yield(samples.count)
+            sound.yield(samples)
+            if isTail { tail?.yield(samples.count) }
+        }
+
+        /// The sound from here on is for another dictation.
+        func hearsNoMore() {
+            isOver = true
+            tail?.finish()
+            if isStopped { sound.finish() }
         }
 
         func end(_ error: (any Error)?) {
-            sound?.finish(throwing: error)
+            sound.finish(throwing: error)
             tail?.finish()
         }
 
         func stop() async {
+            guard let microphone else { return }
+            // Another dictation has the microphone already. What this one said is read up to there.
+            guard microphone.turn === self else {
+                isStopped = true
+                if isOver { sound.finish() }
+                return
+            }
             // Still opening. Whoever started it stops it again once it is open.
-            guard let microphone, microphone.turn === self, microphone.open != nil else { return }
+            guard microphone.open != nil else { return }
             self.microphone = nil
-            if heardSound { await lastWords(microphone.tail) }
-            defer { sound?.finish() }
+            await lastWords(microphone)
+            defer { sound.finish() }
             // Another dictation did not wait for this one to end, and has the microphone.
             guard microphone.turn === self else { return }
             // A microphone that only ever gave zeros is not worth keeping.
@@ -173,9 +232,15 @@ final class ReadyMicrophone {
         }
 
         /// What was said just before Stop is still on its way, in both halves of what iOS brings next.
-        private func lastWords(_ time: Duration) async {
+        private func lastWords(_ microphone: ReadyMicrophone) async {
+            guard !isOver else { return }
             let (next, tail) = AsyncStream<Int>.makeStream()
             self.tail = tail
+            // Only here is it known whether the microphone gave anything but zeros.
+            microphone.open?.mark { [weak self] in
+                if self?.heardSound == true { self?.isTail = true } else { tail.finish() }
+            }
+            let time = microphone.tail
             let limit = Task {
                 try? await Task.sleep(for: time)
                 tail.finish()

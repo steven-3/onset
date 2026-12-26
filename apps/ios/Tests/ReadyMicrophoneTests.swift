@@ -29,6 +29,68 @@ struct ReadyMicrophoneTests {
         #expect(world.clipboard == "casual:second")
     }
 
+    /// In the three tests below nothing is awaited after the sound was made, so all of it is still on
+    /// its way when the next step comes, as on a phone too busy to keep up. Each loudness is one
+    /// piece of made-up sound.
+    @Test func soundStillOnItsWayFromBetweenReachesNobody() async throws {
+        let ready = ReadyMicrophone(tail: .milliseconds(50)) { [world] in world.microphone }
+        try await ready.stayReady(for: .seconds(30))
+        for _ in 0..<20 { world.microphone.say(0.9) }
+        let next = ready.forOneDictation()
+        world.microphone.say(0.1)
+        world.microphone.say(0.2)
+        let sound = try await next.start()
+        world.microphone.say(0.3)
+        #expect(await heard(sound, until: 0.3) == [0.1, 0.2, 0.3])
+    }
+
+    @Test func aDictationThatStartsRightAfterAnotherHearsNothingOfIt() async throws {
+        let ready = ReadyMicrophone(tail: .milliseconds(50)) { [world] in world.microphone }
+        ready.stay = { .seconds(30) }
+        let first = ready.forOneDictation()
+        let ofTheFirst = try await first.start()
+        for _ in 0..<20 { world.microphone.say(0.9) }
+        let second = ready.forOneDictation()
+        world.microphone.say(0.1)
+        let stopping = Task { await first.stop() }
+        let ofTheSecond = try await second.start()
+        world.microphone.say(0.2)
+        #expect(await heard(ofTheSecond, until: 0.2) == [0.1, 0.2])
+        await stopping.value
+        #expect(await heard(ofTheFirst) == Array(repeating: 0.9, count: 20))
+        #expect(world.microphone.isOpen)
+    }
+
+    @Test func soundStillOnItsWayIsNotTakenForTheLastWords() async throws {
+        let ready = ReadyMicrophone(tail: .seconds(5)) { [world] in world.microphone }
+        ready.stay = { .seconds(30) }
+        let dictation = ready.forOneDictation()
+        let sound = try await dictation.start()
+        world.microphone.say(0.1)
+        await until("some sound") { world.microphone.isOpen }
+        for _ in 0..<20 { world.microphone.say(0.2) }
+        let stopping = Task { await dictation.stop() }
+        try await Task.sleep(for: .milliseconds(50))
+        world.microphone.say(0.3)
+        await stopping.value
+        world.microphone.say(0.9)
+        #expect(await heard(sound) == [0.1] + Array(repeating: 0.2, count: 20) + [0.3])
+    }
+
+    /// The loudness of each piece, up to the one named or the end. Gives up on sound that never comes.
+    private func heard(_ sound: AsyncThrowingStream<Samples, any Error>, until last: Float? = nil) async -> [Float] {
+        var pieces: [Float] = []
+        await DictationSession.within(.seconds(5)) {
+            do {
+                for try await samples in sound {
+                    pieces.append(samples[0])
+                    if samples[0] == last { break }
+                }
+            } catch {}
+        }
+        return pieces
+    }
+
     @Test func aDictationOutlastsTheTimeThatWasLeft() async throws {
         world.stay = .milliseconds(120)
         let app = world.launchApp()
