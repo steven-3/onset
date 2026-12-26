@@ -11,9 +11,8 @@ use inflect_core::{
     WarmPolicy, copy,
 };
 use inflect_engine::{
-    ClassificationKind, ConnectionVerdict, DiskUsage, GgufInspection, HistoryQuery,
-    HuggingFaceCandidate, HuggingFaceRepo, HuggingFaceSearchResult, ModelList, PolishRun,
-    UpdateStep,
+    ConnectionVerdict, DiskUsage, HistoryQuery, HuggingFaceCandidate, HuggingFaceRepo,
+    HuggingFaceSearchResult, ModelList, PolishRun, UpdateStep,
 };
 use inflect_update::{
     Asset as UpdateAsset, AvailableUpdate, CheckOutcome, StagedUpdate, UpdateError,
@@ -1295,36 +1294,6 @@ mirror! { sent HuggingFaceSearchResult:
         pub pipeline_tag: Option<String>,
         pub license: Option<String>,
         pub gated: bool,
-    }
-}
-
-mirror! { sent ClassificationKind:
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-    pub enum FfiClassificationKind {
-        Speech,
-        Llm,
-        Unknown,
-    }
-}
-
-mirror! { sent GgufInspection:
-    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-    pub struct FfiGgufInspection {
-        pub version: u32,
-        pub tensor_count: u64,
-        pub kv_count: u64,
-        pub kv_read: u64,
-        pub truncated: bool,
-        pub architecture: Option<String>,
-        pub name: Option<String>,
-        pub general_type: Option<String>,
-        pub file_type: Option<u32>,
-        pub license: Option<String>,
-        pub languages: Vec<String>,
-        pub streaming: Option<bool>,
-        pub word_timestamps: Option<bool>,
-        pub kind: FfiClassificationKind,
-        pub reason: String,
     }
 }
 

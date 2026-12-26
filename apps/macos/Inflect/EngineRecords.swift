@@ -186,63 +186,6 @@ extension EngineStatus {
     }
 }
 
-extension HotkeyState {
-    init(_ value: FfiHotkeyState) {
-        self = switch value {
-        case .notStarted: .notStarted
-        case let .active(tapKind): .active(tapKind)
-        case let .failed(reason): .failed(reason)
-        }
-    }
-}
-
-extension LastDelivery {
-    init(_ value: FfiLastDelivery) {
-        self = switch value {
-        case .pasted: .pasted
-        case let .clipboard(reason): .clipboard(reason: reason)
-        case let .failed(reason): .failed(reason: reason)
-        case .none: .none
-        }
-    }
-}
-
-extension LastDictation {
-    init(_ value: FfiLastDictation) {
-        self.init(
-            atMs: value.atMs,
-            outcome: value.outcome,
-            audioMs: value.audioMs,
-            sttMs: value.sttMs,
-            polishMs: value.polishMs,
-            deliverMs: value.deliverMs,
-            releaseToInsertMs: value.releaseToInsertMs,
-            charCount: value.charCount,
-            delivery: LastDelivery(value.delivery),
-            errorReason: value.errorReason
-        )
-    }
-}
-
-extension DiagnosticsSnapshot {
-    init(_ value: FfiDiagnosticsSnapshot) {
-        self.init(
-            process: value.process,
-            microphone: value.microphone,
-            accessibilityTrusted: value.accessibilityTrusted,
-            listenEventAccess: value.listenEventAccess,
-            postEventAccess: value.postEventAccess,
-            secureKeyboardInput: value.secureKeyboardInput,
-            hotkey: HotkeyState(value.hotkey),
-            tapReceivedEvent: value.tapReceivedEvent,
-            tapReenableCount: value.tapReenableCount,
-            speechModel: value.speechModel.map { ModelId($0) },
-            speechModelLoaded: value.speechModelLoaded,
-            lastDictation: value.lastDictation.map(LastDictation.init)
-        )
-    }
-}
-
 struct EngineFailure: LocalizedError {
     let message: String
     nonisolated var errorDescription: String? { message }

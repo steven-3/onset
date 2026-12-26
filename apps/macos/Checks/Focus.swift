@@ -231,8 +231,7 @@ final class FocusProbe: NSObject, NSApplicationDelegate {
         print("PASS Onset is in the Dock once after repeated crashes")
     }
 
-    /// The resident process and the window process, once both are up.
-    /// The two processes. Unless `starting`, also waits until macOS has settled who owns the menu bar.
+    /// The resident process and the window process, once both are up. Unless `starting`, also waits until macOS has settled who owns the menu bar.
     private func processes(of process: Process, starting: Bool = false) async throws -> (NSRunningApplication, pid_t) {
         for _ in 0..<1000 {
             if let owner = NSRunningApplication(processIdentifier: process.processIdentifier) {

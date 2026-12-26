@@ -342,16 +342,6 @@ impl InflectHandle {
             .collect())
     }
 
-    pub fn inspect_huggingface_candidate(
-        &self,
-        candidate: FfiHuggingFaceCandidate,
-    ) -> Result<FfiGgufInspection, FfiError> {
-        Ok(self
-            .engine
-            .inspect_huggingface_candidate(candidate.into())?
-            .into())
-    }
-
     /// The model as it would be installed. `kind` counts when the file does not say what it is.
     pub fn describe_huggingface_candidate(
         &self,
