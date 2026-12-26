@@ -264,7 +264,7 @@ nonisolated enum MacBundleApplier {
         do {
             try verifyStagedUpdate(staged: staged.ffiRecord)
         } catch {
-            throw rejectAndCleanup(MacUpdateError.stagedVerificationFailed(error.localizedDescription))
+            throw rejectAndCleanup(MacUpdateError.stagedVerificationFailed(error.userMessage))
         }
 
         try? fm.removeItem(at: unpackedDir)

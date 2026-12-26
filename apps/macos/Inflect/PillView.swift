@@ -141,7 +141,7 @@ final class PillView: NSView {
 
         private static func shown(_ state: PillState) -> [Part] {
             switch state {
-            case .hint(let key, _): hint(key)
+            case let .hint(key, _, activation): hint(key, activation)
             case .listening: []
             case .working(let stage): [.wave(Waveform.wordsCount), .text(stage)]
             case .inserted, .learned: [.symbol("checkmark"), .text(state.message)]
@@ -161,7 +161,7 @@ final class PillView: NSView {
         }
 
         private static func sentence(_ state: PillState, _ shown: [Part]) -> String {
-            if case .hint(let key, _) = state { return shortcutHint(shortcut: key) }
+            if case let .hint(key, _, activation) = state { return shortcutHint(shortcut: key, activation: activation) }
             return shown.lazy.compactMap { if case .text(let words) = $0 { words } else { nil } }.first ?? ""
         }
 
@@ -182,8 +182,8 @@ final class PillView: NSView {
             return ([text], widths.last ?? 0)
         }
 
-        private static func hint(_ key: String) -> [Part] {
-            let words = shortcutHint(shortcut: key).components(separatedBy: key).map { $0.trimmingCharacters(in: .whitespaces) }
+        private static func hint(_ key: String, _ activation: Activation) -> [Part] {
+            let words = shortcutHint(shortcut: key, activation: activation).components(separatedBy: key).map { $0.trimmingCharacters(in: .whitespaces) }
             return [.text(words.first ?? ""), .key(key), .text(words.last ?? "")]
         }
 

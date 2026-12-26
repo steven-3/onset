@@ -46,14 +46,14 @@ final class SetupProgress {
         (self.settings, self.access, isSingle) = (settings, access, only != nil)
         step = only ?? SetupStep(rawValue: settings.setupStep) ?? .welcome
         microphone = access.access()
-        wasKeyboardOn = settings.keyboardSeen != nil
+        wasKeyboardOn = settings.isKeyboardOn
     }
 
     var canGoBack: Bool { isSingle || step != .welcome }
-    var isKeyboardOn: Bool { settings.keyboardSeen != nil }
+    var isKeyboardOn: Bool { settings.isKeyboardOn }
 
     func next() {
-        guard !isSingle || step == .keyboard, let next = SetupStep(rawValue: step.rawValue + 1) else {
+        guard !isSingle, let next = SetupStep(rawValue: step.rawValue + 1) else {
             return finish()
         }
         go(to: next, forward: true)
@@ -79,7 +79,7 @@ final class SetupProgress {
         settings.refresh()
         wasKeyboardOn = isKeyboardOn
         if step == .microphone, hadMicrophone == .refused, microphone == .allowed { next() }
-        if step == .keyboard, !hadKeyboard, isKeyboardOn { next() }
+        if step == .keyboard, !hadKeyboard, isKeyboardOn { go(to: .practice, forward: true) }
     }
 
     private func go(to next: SetupStep, forward: Bool) {

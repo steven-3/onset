@@ -3,12 +3,12 @@
 
 use crate::recent::{escape_mnemonics, one_line_preview};
 use crate::tray_model::{TrayCommand, TrayMenuItem};
+use inflect_core::UpdateSettings;
 pub use inflect_core::copy::UPDATE_DICTATION_UNSAVED as DICTATION_WAITS;
 use inflect_core::copy::{
     UPDATE_CHECK, UPDATE_CHECKING, UPDATE_NEWER_FORMAT, UPDATE_OPEN_RELEASES, UPDATE_RESTART,
     UPDATE_UP_TO_DATE, update_check_failed, update_downloading, update_installing, update_ready,
 };
-use inflect_core::{UpdateSettings, WebFault};
 use inflect_update::{UpdateError, retry_delay};
 use std::path::Path;
 use std::time::Duration;
@@ -116,28 +116,8 @@ fn update_available(version: &str) -> String {
     format!("Onset {version} is available.")
 }
 
-/// Why a check or a download failed, in a few words for the menu. The log has the rest.
-pub fn failure_words(error: &UpdateError) -> &'static str {
-    match error {
-        UpdateError::InvalidSignature => "the update is not signed by Onset",
-        UpdateError::InvalidManifest(_)
-        | UpdateError::ChannelMismatch { .. }
-        | UpdateError::DisallowedAssetUrl(_)
-        | UpdateError::RedirectDisallowed { .. } => "the release information is not valid",
-        UpdateError::SizeMismatch { .. }
-        | UpdateError::TruncatedDownload { .. }
-        | UpdateError::Sha256Mismatch { .. } => "the download is damaged",
-        UpdateError::Network(text) => match WebFault::of(text) {
-            WebFault::NotTrusted => "a security program or a wrong clock may be in the way",
-            WebFault::Refused => "GitHub answered with a fault",
-            WebFault::NoAnswer => "no answer from GitHub",
-        },
-        UpdateError::Io(_) => "the update could not be read or saved",
-    }
-}
-
 pub fn check_failed(error: &UpdateError) -> UpdateState {
-    UpdateState::Failed(update_check_failed(failure_words(error)))
+    UpdateState::Failed(update_check_failed(error.reason()))
 }
 
 /// What the updater goes by when it wakes. Times count from Onset's start.

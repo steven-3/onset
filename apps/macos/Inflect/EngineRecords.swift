@@ -155,7 +155,7 @@ extension InstalledModel {
 }
 
 extension PermissionKind {
-    init(_ kind: FfiPermissionKind) {
+    nonisolated init(_ kind: FfiPermissionKind) {
         self = switch kind {
         case .microphone: .microphone
         case .accessibility: .accessibility
@@ -249,7 +249,7 @@ struct EngineFailure: LocalizedError {
 }
 
 extension Error {
-    var userMessage: String {
+    nonisolated var userMessage: String {
         guard let error = self as? FfiError else { return localizedDescription }
         switch error {
         case .NoModel: return "Choose an installed model. Files copied into the models folder are managed in Finder."

@@ -25,7 +25,7 @@ struct SettingsScreen: View {
         @Bindable var settings = model.settings
         CardList {
             Section {
-                link("Keyboard", settings.keyboardSeen == nil ? "Off" : "On", .keyboard)
+                link("Keyboard", settings.isKeyboardOn ? "On" : "Off", .keyboard)
                 link("Microphone", MicrophoneSettings.summary(settings.readyMinutes), .microphone)
                 link("Speech", SpeechLanguage.name(settings.language, withRegion: false), .speech)
                 SettingSwitch("smart_formatting", isOn: $settings.smartFormatting)

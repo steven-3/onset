@@ -86,7 +86,7 @@ extension SnapshotRenderer {
             ("Not pasted", .init(.notPasted(.deliveryFailed))),
             ("Password field", .init(.notPasted(.secureField))),
             ("Typing blocked", .init(.notPasted(.secureField, blockedBy: "1Password"))),
-            ("Hint", .init(.hint("Right ⌘", "Prompt"))),
+            ("Hint", .init(.hint("Right ⌘", "Prompt", .hold))),
             ("Words", .init(listening, words: "Could you send")),
             ("Two lines", .init(listening, words: sentence)),
             ("Overflow", .init(listening, words: long)),

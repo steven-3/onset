@@ -46,6 +46,8 @@ struct RecordingSounds {
                 if time - since < Self.tap { tapEnded = time }
                 else if enabled { play(.stop) }
             }
+            // An attempt that heard nothing ends the tap before it.
+            if case .waitingForAudio = phase { tapEnded = nil }
             phase = .idle
         default: break
         }

@@ -212,7 +212,7 @@ final class BarModel {
     private var textToOffer: String? {
         guard let unplaced, unplaced.isPrivate else { return newestText ?? unplaced?.text }
         // Kept nowhere else, and offered nowhere else.
-        return unplaced.fieldID == parts.field.fieldID ? unplaced.text : newestText
+        return unplaced.mayGo(into: parts.field) ? unplaced.text : newestText
     }
 
     private var newestText: String? {

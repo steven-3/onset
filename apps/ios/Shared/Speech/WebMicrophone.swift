@@ -164,8 +164,7 @@ final class WebMicrophone: NSObject, AudioSource {
         guard answer.problem.isEmpty else {
             self.run = nil
             run.watch?.cancel()
-            // A page that was refused once can stay refused.
-            reload()
+            if answer.problem == "Timeout", isReady { replaceOnceClosed(run) } else { reload() }
             throw Self.problem(answer.problem)
         }
         (run.isOpen, run.lastSound) = (true, .now)
@@ -283,6 +282,17 @@ final class WebMicrophone: NSObject, AudioSource {
     private func reload() {
         forgetPage()
         Task { try? await prepare() }
+    }
+
+    /// A page that was refused once can stay refused. This one may still get the microphone, so it
+    /// closes that first. The next dictation may need the page before then, and keeps it.
+    private func replaceOnceClosed(_ run: Run) {
+        let page = loading
+        Task {
+            _ = await close(run)
+            _ = await DictationSession.within(.seconds(5)) { await run.closing?.value }
+            if self.run == nil, loading == page { reload() }
+        }
     }
 
     private func forgetPage() {

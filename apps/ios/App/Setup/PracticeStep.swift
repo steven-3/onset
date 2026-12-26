@@ -57,8 +57,6 @@ struct PracticeStep: View {
             settings.forgetPractice()
             isWriting = true
         }
-        // Nobody types four letters at once.
-        .onChange(of: text) { old, new in if setup.isKeyboardOn, new.count - old.count >= 4 { hasSpoken = true } }
         .onChange(of: settings.practiced) { if settings.practiced.contains(.dictate) { hasSpoken = true } }
         .task { await setup.watch() }
     }

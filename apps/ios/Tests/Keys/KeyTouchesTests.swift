@@ -134,7 +134,7 @@ import Testing
     @Test func aTouchNamesTheLettersAroundIt() throws {
         let hands = Hands()
         hands.tap(letter("g"))
-        guard case .character(_, let candidates) = try #require(hands.events.first) else { return }
+        guard case .character(_, let candidates) = try #require(hands.events.first) else { Issue.record("no letter"); return }
         #expect(candidates["g"] == 1)
         #expect(try #require(candidates["f"]) < 0.05 && candidates["p"] == nil)
     }
@@ -429,7 +429,7 @@ import Testing
         let inR = CGPoint(x: (r.x + t.x) / 2 - 4, y: r.y - 13)
         hands.touches.began(1, at: inR, time: 0)
         hands.move(to: CGPoint(x: inR.x, y: inR.y + 24)); hands.up(CGPoint(x: inR.x, y: inR.y + 24))
-        guard case .character(let text, let candidates) = try #require(hands.events.last) else { return }
+        guard case .character(let text, let candidates) = try #require(hands.events.last) else { Issue.record("no letter"); return }
         #expect(text == "t" && candidates["t"] != nil)
     }
 
@@ -481,7 +481,7 @@ import Testing
         guard case .character(" ", let letters) = try #require(hands.events.last) else { Issue.record("no space"); return }
         #expect(try #require(letters["v"]) > 0.5)
         hands.tap(.space)
-        guard case .character(" ", let far) = try #require(hands.events.last) else { return }
+        guard case .character(" ", let far) = try #require(hands.events.last) else { Issue.record("no space"); return }
         #expect(far.values.allSatisfy { $0 < 0.02 })
     }
 

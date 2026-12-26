@@ -125,6 +125,8 @@ final class FocusProbe: NSObject, NSApplicationDelegate {
             throw Failure(detail: "Command-W did not return focus and the caret to the editor")
         }
         print("PASS Command-W returned focus and the caret to the editor")
+        dock.cancel()
+        guard await dock.value else { throw Failure(detail: "The Dock icon moved or went while the workspace opened and closed") }
         monitoring = true
         // The first image of the window process has the check's own flag, a later one has not.
         guard arguments(pid).contains("--check-focus") else { throw Failure(detail: "Cannot read the window process") }
@@ -139,7 +141,6 @@ final class FocusProbe: NSObject, NSApplicationDelegate {
             throw Failure(detail: "The window process did not start over when idle, or reopened without a request")
         }
         monitoring = false
-        dock.cancel()
         guard let after = NSRunningApplication(processIdentifier: pid), after.activationPolicy == .regular,
               owner.activationPolicy == .accessory else { throw Failure(detail: "The Dock icon did not survive the fresh start") }
         print("PASS the window process started over without reopening, taking focus or losing the Dock icon")

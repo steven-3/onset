@@ -10,6 +10,7 @@ struct Setup: View {
     @State var selected: ModelId?
     @State var downloading = false
     @State var text = ""
+    @State var hasTried = false
     @FocusState private var trialFocused: Bool
     @State private var monitor: Any?
     @State private var pressed: UInt16?
@@ -121,7 +122,7 @@ struct Setup: View {
             pressed = nil
             return nil
         }
-        guard Shortcut.parse(key: event.charactersIgnoringModifiers ?? "", flags: event.modifierFlags) == store.settings.hotkey else {
+        guard Shortcut.parse(event.keyCode, flags: event.modifierFlags) == store.settings.hotkey else {
             return event
         }
         if event.isARepeat { return nil }
@@ -251,10 +252,12 @@ struct Setup: View {
     }
 
     @ViewBuilder private var test: some View {
-        let heard = !text.isEmpty && text == store.lastEntry?.finalText
+        let arrived = store.lastEntry.map { !$0.finalText.isEmpty && text.contains($0.finalText) } ?? false
+        let heard = arrived || hasTried
         heading(heard ? "You’re ready to dictate" : "Try your shortcut",
                 heard ? "Use the shortcut in any app." : "Hold the shortcut, say a sentence, then let go.")
         TextEditor(text: $text).editorNavigation().focused($trialFocused).onAppear { trialFocused = true }
+            .onChange(of: arrived) { if arrived { hasTried = true } }
             .accessibilityLabel("Test dictation").fieldArea().frame(height: LayoutSize.textArea)
             .overlay(alignment: .bottomTrailing) {
                 if !text.isEmpty {

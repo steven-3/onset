@@ -686,7 +686,7 @@ struct Behavior {
         precondition(face(hold, "Could").height == 72 && face(hold, "Could", after: words).height == 94, "a correction closed a line")
         precondition(face(hold, "Could", after: face(.error("No"))).height == 72)
         for state in [PillState.inserted(.app("Notes")), .noModel, .permission(.microphone), .notPasted(.deliveryFailed),
-                      .notPasted(.secureField, blockedBy: "1Password"), .hint("Right Command", "Clean"),
+                      .notPasted(.secureField, blockedBy: "1Password"), .hint("Right Command", "Clean", .hold),
                       .error("Microphone disconnected. Choose another input in Settings.")] {
             let shown = face(state)
             let bar = CGRect(x: 0, y: 0, width: shown.width, height: shown.height)
@@ -899,10 +899,17 @@ struct Behavior {
         sounds.receive(level)
         precondition(requests.isEmpty)
 
+        // A tap, then an attempt without sound, then a dictation: that one has its start sound.
+        sounds.receive(.statusChanged(.recording(.hold)))
+        sounds.receive(level)
+        sounds.receive(.statusChanged(.ready))
+        sounds.receive(.statusChanged(.recording(.hold)))
+        sounds.receive(.statusChanged(.ready))
+        requests.removeAll()
         sounds.receive(.statusChanged(.recording(.handsFree)))
         precondition(requests.isEmpty)
         sounds.receive(level)
-        precondition(requests == [.start])
+        guard requests == [.start] else { throw EngineFailure(message: "No start sound after a tap and an attempt without audio") }
         clock += .seconds(2)
         sounds.receive(.statusChanged(.ready))
         precondition(requests == [.start, .stop])
@@ -1641,6 +1648,34 @@ struct Behavior {
     }
 
     /// The shortcut is off while the sheet that records one listens, and only then.
+    /// What Settings, Models and History say when the engine sees it another way.
+    private static func checkWhatSettingsSay() throws {
+        func expect(_ value: Bool, _ message: String) throws { guard value else { throw EngineFailure(message: message) } }
+        let engine = MockEngineClient()
+        engine.settings.speechModel = nil
+        engine.settings.micDevice = "unplugged"
+        let store = Store(engine)
+        try expect(store.activeModel?.recommended == true, "No model is in use while the engine takes the recommended one")
+        try expect(store.currentMic == CoreCopy.micNotConnected, "Settings names \(store.currentMic) for a microphone that is gone")
+        engine.failsToDelete = true
+        let entry = store.history[0]
+        store.deleteHistory(entry.id)
+        try expect(store.history.contains { $0.id == entry.id } && store.error != nil, "A dictation that is still there left History")
+        engine.failsToDelete = false
+        store.deleteHistory(entry.id)
+        try expect(!store.history.contains { $0.id == entry.id }, "A deleted dictation stayed in History")
+        try expect(shortcutHint(shortcut: "F5", activation: .toggle) == "Press F5 to talk", "Hold, for a key that is pressed")
+        try expect(Settings().smartFormatting == Settings(try coreDefaults()).smartFormatting, "Other defaults than the engine's")
+        print("PASS Settings, Models and History say what the engine does")
+    }
+    private static func coreDefaults() throws -> FfiSettings {
+        let home = FileManager.default.temporaryDirectory.appending(path: "onset-defaults-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let handle = try InflectHandle(dataDir: home.path)
+        defer { try? handle.shutdown() }
+        return handle.settings()
+    }
+
     private static func checkRecordingShortcut() {
         let engine = MockEngineClient(isDemo: false)
         let store = Store(engine)
@@ -1820,10 +1855,18 @@ struct Behavior {
         try await checkModes()
         try await checkPickCounts()
         checkTranscript()
-        precondition(Shortcut.parse(key: "a", flags: []) == nil)
-        precondition(Shortcut.parse(key: "\u{1b}", flags: .option) == nil)
-        precondition(Shortcut.parse(key: " ", flags: [.option, .capsLock]) == HotkeyBinding(modifiers: [.option], key: "Space"))
-        precondition(Shortcut.parse(key: "r", flags: [.control, .shift]) == HotkeyBinding(modifiers: [.control, .shift], key: "R"))
+        for (code, flags, wanted) in [
+            (0, [], nil), (53, .option, nil),
+            (49, [.option, .capsLock], HotkeyBinding(modifiers: [.option], key: "Space")),
+            (15, [.control, .shift], HotkeyBinding(modifiers: [.control, .shift], key: "R")),
+            (96, .function, HotkeyBinding(modifiers: [], key: "F5")),
+            (123, [.control, .function], HotkeyBinding(modifiers: [.control], key: "Left")),
+            (18, [.control, .shift], HotkeyBinding(modifiers: [.control, .shift], key: "1"))
+        ] as [(UInt16, NSEvent.ModifierFlags, HotkeyBinding?)] {
+            let found = Shortcut.parse(code, flags: flags)
+            guard found == wanted else { throw EngineFailure(message: "Key \(code) was recorded as \(String(describing: found))") }
+        }
+        try checkWhatSettingsSay()
 
         let engine = MockEngineClient()
         let store = Store(engine)

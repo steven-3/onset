@@ -157,7 +157,7 @@ nonisolated struct Settings: Codable {
     var sounds = true
     var launchAtLogin = false
     var learnFromEdits = true
-    var smartFormatting = false
+    var smartFormatting = true
     var readScreen = true
     /// The bar's words keep up while the user talks, instead of arriving at pauses.
     var liveWords = true

@@ -62,8 +62,8 @@ struct TypingContext {
         if end.isNewline { return true }
         let closed = line.drop { "”’\"')]".contains($0) }
         guard let mark = closed.first, ".!?".contains(mark) else { return false }
-        let lastWord = String(closed.prefix { !$0.isWhitespace }.reversed()).lowercased()
-        return !["e.g.", "i.e.", "vs.", "a.m.", "p.m.", "approx."].contains(lastWord)
+        let lastWord = closed.prefix { !$0.isWhitespace }.reversed().drop { "“‘\"'([".contains($0) }
+        return !["e.g.", "i.e.", "vs.", "a.m.", "p.m.", "approx."].contains(String(lastWord).lowercased())
     }
 
     /// Whether the next letter should be a capital in this field.
