@@ -96,9 +96,10 @@ else
     skip ios "$ios_missing"
 fi
 run windows-lint make check-windows
-run windows-helpers make check-windows-helpers
 run windows-tests make check-windows-tests
 run windows-cross make windows-cross
+# After the cross build, whose C++ runtimes it uses.
+run windows-helpers make check-windows-helpers
 # The setup program is built from the cross build. Wine step 6d installs it, and fails without it.
 run windows-installer make windows-installer
 
