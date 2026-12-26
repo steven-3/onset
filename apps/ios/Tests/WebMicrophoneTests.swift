@@ -181,6 +181,17 @@ struct WebMicrophoneTests {
         #expect(try await microphone.givesTheSoundBack())
     }
 
+    @Test func aMicrophoneThatIsTooSlowIsClosedBeforeItsPageGoes() async throws {
+        let microphone = try await microphone(
+            asking: "await new Promise(done => setTimeout(done, 1500))", openingBudget: .milliseconds(700))
+        #expect(await problem(microphone) == .needsApp)
+        await until { microphone.closing != nil }
+        // It waited for the microphone to come. Without the page there would be nothing to wait for.
+        #expect(try #require(microphone.closing) > .milliseconds(300))
+        await until { microphone.isReady }
+        #expect(microphone.isReady)
+    }
+
     /// The app underneath gets its sound back when the page closes the microphone, and may not when the
     /// page is loaded anew instead.
     @Test(arguments: [0, 600])
