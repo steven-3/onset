@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "../../tests/common/stage_worker.rs"]
+mod stage_worker;
+
 #[test]
 fn expired_waiter_does_not_take_idle_slot() {
     let slot = WorkerSlot::new();
@@ -80,28 +83,6 @@ mod helper_tests {
         bytes.extend_from_slice(&[3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         fs::write(&path, bytes).expect("write fake gguf");
         path
-    }
-
-    /// Stages the `fake_llm_worker` example as `dir/name`. Its file name picks its behavior;
-    /// see `examples/fake_llm_worker.rs`.
-    fn stage_fake_worker(dir: &Path, name: &str) -> PathBuf {
-        let bin_name = format!("fake_llm_worker{}", std::env::consts::EXE_SUFFIX);
-        let exe = std::env::current_exe().expect("current exe");
-        let deps = exe.parent().expect("test exe folder");
-        let src = [
-            deps.join(&bin_name),
-            deps.join("../examples").join(&bin_name),
-        ]
-        .into_iter()
-        .find(|p| p.is_file())
-        .unwrap_or_else(|| {
-            panic!("{bin_name} not built; run `cargo test -p inflect-llm` to build examples")
-        });
-        let dst = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-        if fs::hard_link(&src, &dst).is_err() {
-            fs::copy(&src, &dst).expect("copy fake_llm_worker");
-        }
-        dst
     }
 
     fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
@@ -567,7 +548,7 @@ mod helper_tests {
             ProviderId::new("local"),
             write_fake_gguf(tmp.path(), "tiny.gguf"),
             LocalLlamaOptions {
-                worker_binary: Some(stage_fake_worker(tmp.path(), mode)),
+                worker_binary: Some(stage_worker::stage(tmp.path(), mode)),
                 ..LocalLlamaOptions::default()
             },
         )
