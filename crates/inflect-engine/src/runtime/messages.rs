@@ -97,6 +97,8 @@ pub(crate) enum EngineMsg {
     },
     UpdateSettings {
         settings: Settings,
+        /// False keeps them to this process.
+        save: bool,
         reply: Reply<Result<()>>,
     },
     ListModes {

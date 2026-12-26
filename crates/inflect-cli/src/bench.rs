@@ -378,8 +378,8 @@ fn build_methodology_for_platform(
                 "WER: case- and punctuation-normalized Levenshtein word edit distance against each fixture reference text.".to_owned(),
             ],
             excludes: vec![
-                "Synthetic Cmd+V keystroke posting and target-app paste arrival (Accessibility permission is not granted on this headless host; delivery stops when text is on the clipboard).".to_owned(),
-                "Live microphone CoreAudio capture and CGEventTap global hotkey capture (no microphone or Input Monitoring permission on this host).".to_owned(),
+                "Synthetic Cmd+V keystroke posting and target-app paste arrival (delivery stops when text is on the clipboard under --no-paste).".to_owned(),
+                "Live microphone CoreAudio capture and CGEventTap global hotkey capture.".to_owned(),
                 "First-ever Metal shader compilation (warmed by OS shader cache; warmup sessions are excluded from warm statistics).".to_owned(),
                 "Clean and Professional modes intentionally remove fillers or rephrase prose, so their WER against verbatim transcripts reflects stylistic edits in addition to STT errors.".to_owned(),
             ],
@@ -414,8 +414,7 @@ fn run_session_matrix(
     warmup: u32,
     exact_per_clip: bool,
 ) -> Result<Vec<FixtureBenchResult>> {
-    let original_settings = engine.settings();
-    let mut bench_settings = original_settings.clone();
+    let mut bench_settings = engine.settings();
     bench_settings.warm.unload_after_idle_secs = None;
     bench_settings.paste = PasteBehavior {
         paste_at_cursor: false,
@@ -424,7 +423,7 @@ fn run_session_matrix(
     if let Some(m) = model {
         bench_settings.speech_model = Some(m.clone());
     }
-    engine.update_settings(bench_settings)?;
+    engine.use_settings(bench_settings)?;
 
     let mut results = Vec::new();
 
@@ -433,7 +432,7 @@ fn run_session_matrix(
             engine.unload_models()?;
             let mut s = engine.settings();
             s.mode = mode_id.clone();
-            engine.update_settings(s)?;
+            engine.use_settings(s)?;
 
             if let Some(first_wav) = rows
                 .iter()
@@ -488,7 +487,7 @@ fn run_session_matrix(
         for mode_id in modes {
             let mut s = engine.settings();
             s.mode = mode_id.clone();
-            engine.update_settings(s)?;
+            engine.use_settings(s)?;
 
             for row in rows {
                 let passes = passes_for_row(row.clips.len(), cold_repeats, exact_per_clip);
@@ -529,8 +528,6 @@ fn run_session_matrix(
         }
     }
 
-    let _ = engine.unload_models();
-    let _ = engine.update_settings(original_settings);
     Ok(results)
 }
 

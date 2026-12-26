@@ -1,9 +1,11 @@
 use serde_json::Value;
 use std::fs;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -280,6 +282,141 @@ fn transcribe_and_dictate_work_end_to_end_with_fake_worker_and_fail_cleanly_with
     );
 
     let _ = fs::remove_dir_all(&root);
+}
+
+/// A home with a speech model, whose helper hears `heard` in every recording.
+struct Setup {
+    root: PathBuf,
+    home: PathBuf,
+    models: PathBuf,
+    wav: PathBuf,
+    heard: &'static str,
+}
+
+impl Setup {
+    fn new(label: &str, wav_samples: usize, heard: &'static str) -> Self {
+        let root = unique_temp_dir(label);
+        let setup = Self {
+            home: root.join("home"),
+            models: root.join("models"),
+            wav: root.join("sample.wav"),
+            root,
+            heard,
+        };
+        write_minimal_wav(&setup.wav, wav_samples);
+        let gguf = setup.root.join("tiny-stt.gguf");
+        write_minimal_speech_gguf(&gguf);
+        setup_imported_speech_model(&setup.home, &setup.models, &fake_stt_worker_bin(), &gguf);
+        setup
+    }
+
+    fn start(&self, args: &[&str]) -> Child {
+        inflect_cmd()
+            .env("INFLECT_HOME", &self.home)
+            .env("INFLECT_MODELS_DIR", &self.models)
+            .env("INFLECT_STT_WORKER", fake_stt_worker_bin())
+            .env("FAKE_STT_TEXT", self.heard)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start inflect")
+    }
+
+    /// Speaks for half a second, then presses Enter. Stops a command that hangs.
+    fn listen(&self, args: &[&str]) -> Output {
+        let wav = self.wav.to_str().unwrap();
+        let mut child = self.start(&[&["--audio-wav", wav, "listen"], args].concat());
+        std::thread::sleep(Duration::from_millis(500));
+        // A command that refused its options has ended by now.
+        let _ = child.stdin.take().unwrap().write_all(b"\n");
+        for _ in 0..300 {
+            if child.try_wait().unwrap().is_some() {
+                return child.wait_with_output().unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        child.kill().unwrap();
+        let out = child.wait_with_output().unwrap();
+        panic!("listen hangs: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    fn settings(&self) -> String {
+        fs::read_to_string(self.home.join("settings.json")).expect("settings.json")
+    }
+}
+
+impl Drop for Setup {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn options_of_one_run_do_not_become_the_users_settings() {
+    let setup = Setup::new("one-run", 32_000, "um hello there");
+    let before = setup.settings();
+
+    let wav = setup.wav.to_str().unwrap();
+    let dictate = setup
+        .start(&["dictate", "--wav", wav, "--mode", "raw", "--no-paste"])
+        .wait_with_output()
+        .unwrap();
+    assert!(dictate.status.success(), "{dictate:?}");
+    assert!(String::from_utf8_lossy(&dictate.stdout).starts_with("um hello there\n"));
+    assert_eq!(setup.settings(), before, "after dictate");
+
+    let listen = setup.listen(&["--mode", "raw"]);
+    assert_eq!(String::from_utf8_lossy(&listen.stdout), "um hello there\n");
+    assert_eq!(setup.settings(), before, "after listen");
+
+    let unknown = setup.listen(&["--mode", "no-such-mode"]);
+    assert!(!unknown.status.success());
+}
+
+#[test]
+fn a_bench_that_is_stopped_leaves_the_users_settings() {
+    let setup = Setup::new("bench-stopped", 32_000, "hello there");
+    let before = setup.settings();
+    let clips = setup.root.join("clips");
+    fs::create_dir_all(&clips).unwrap();
+    fs::copy(&setup.wav, clips.join("sample.wav")).unwrap();
+
+    let report = setup.root.join("report");
+    let mut bench = setup.start(&[
+        "bench",
+        clips.to_str().unwrap(),
+        "--session",
+        "--mode",
+        "raw",
+        "--report",
+        report.to_str().unwrap(),
+    ]);
+    let mut progress = BufReader::new(bench.stderr.take().unwrap()).lines();
+    assert!(progress.any(|line| line.unwrap().starts_with("[bench warmup")));
+    std::thread::sleep(Duration::from_millis(200));
+    bench.kill().unwrap();
+    bench.wait().unwrap();
+    assert_eq!(setup.settings(), before);
+}
+
+#[test]
+fn listen_ends_with_an_error_when_nothing_was_said() {
+    let setup = Setup::new("listen-silence", 32_000, "");
+    let out = setup.listen(&[]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("no words were heard"), "{stderr}");
+}
+
+#[test]
+fn listen_writes_for_the_app_named_on_the_command_line() {
+    let setup = Setup::new("listen-app", 32_000, "hello there");
+    let out = setup.listen(&["--app", "com.example.notes"]);
+    assert!(out.status.success(), "{out:?}");
+    let history = fs::read_to_string(setup.home.join("history.jsonl")).unwrap();
+    assert!(history.contains("com.example.notes"), "{history}");
 }
 
 #[test]

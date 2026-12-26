@@ -646,8 +646,12 @@ impl EngineActor {
                 let _ = reply.send(self.settings.clone());
             }
             EngineMsg::AutoHere { reply } => self.auto_here(reply),
-            EngineMsg::UpdateSettings { settings, reply } => {
-                let res = self.update_settings(settings);
+            EngineMsg::UpdateSettings {
+                settings,
+                save,
+                reply,
+            } => {
+                let res = self.apply_settings(settings, save);
                 let _ = reply.send(res);
             }
             EngineMsg::ListModes { reply } => {

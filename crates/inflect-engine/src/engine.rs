@@ -289,7 +289,21 @@ impl Engine {
     }
 
     pub fn update_settings(&self, settings: Settings) -> Result<()> {
-        self.call_res(|reply| EngineMsg::UpdateSettings { settings, reply })
+        self.call_res(|reply| EngineMsg::UpdateSettings {
+            settings,
+            save: true,
+            reply,
+        })
+    }
+
+    /// Applies `settings` to this engine and leaves the user's file as it is, for a command whose
+    /// options hold for one run.
+    pub fn use_settings(&self, settings: Settings) -> Result<()> {
+        self.call_res(|reply| EngineMsg::UpdateSettings {
+            settings,
+            save: false,
+            reply,
+        })
     }
 
     /// The mode Auto uses, or would use, in the app in front. Reads that app, and in a browser its
