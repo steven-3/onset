@@ -7,7 +7,7 @@ Goes on from the last run in the folder, if there is one. The shipped network ha
 under five minutes on an M4. Each run writes network.bin and words.rs beside sound_alikes.rs; the
 layout and the arithmetic are in network.rs, and both must change together.
 """
-import functools, json, math, pathlib, sys, time
+import functools, json, math, pathlib, re, sys, time
 
 import mlx.core as mx
 import mlx.nn as nn
@@ -164,15 +164,21 @@ def export(net, count):
     first_step, second_step = np.abs(first).max(1) / 127, np.abs(second).max(1) / 127
     data = keys[order].astype("<u4").tobytes() + small(vectors[order] / step)
     data += small(first / first_step[:, None]) + floats(first_step * step) + floats(net.first.bias)
-    data += small(second / second_step[:, None]) + floats(second_step) + floats(net.second.bias)
+    # Onset asks only about the words of swaps.rs, against all that sound like them.
+    heard = {word for word, _ in re.findall(r'\("(.+?)", "(.+?)"\)', (OUT / "swaps.rs").read_text())}
+    shipped = [word for word in names if any(word in group[other] for other in heard)]
+    at = {word: k for k, word in enumerate(shipped)}
+    ours = np.array([row[word] for word in shipped])
+    data += small((second / second_step[:, None])[ours]) + floats(second_step[ours]) + floats(np.array(net.second.bias)[ours])
     (OUT / "network.bin").write_bytes(data)
     lines = "".join(
-        f'    ("{word}", {int(count[where[word]]):_}, &[{", ".join(str(row[w]) for w in sorted(group[word] - {word}))}]),\n' for word in names)
+        f'    ("{word}", {int(count[where[word]]):_}, &[{", ".join(str(at[w]) for w in sorted(group[word] - {word}) if w in at)}]),\n' for word in shipped)
     (OUT / "words.rs").write_text(
-        "//! The words that sound the same: how often each stands in the text the network learned from, and\n"
-        "//! where the others of its group stand in this list. Written by `scripts/sound-alikes/train.py`.\n\n"
+        "//! The words of `swaps.rs` and all that sound like them: how often each stands in the text the network\n"
+        "//! learned from, and where the others of its group stand in this list. Written by\n"
+        "//! `scripts/sound-alikes/train.py`.\n\n"
         f"pub(super) const WORDS: &[(&str, u32, &[u16])] = &[\n{lines}];\n")
-    print(f"network.bin: {len(data):,} bytes, {len(names)} words")
+    print(f"network.bin: {len(data):,} bytes, {len(shipped)} words")
 
 
 if __name__ == "__main__":

@@ -3,13 +3,9 @@ use crate::smart::Formatting;
 use crate::vocab::VocabMatcher;
 use inflect_core::{ModeKind, Result};
 
-pub fn apply_formatting(text: &str, kind: &ModeKind) -> Result<String> {
-    format_for(text, kind, Formatting::Plain, &VocabMatcher::default())
-}
-
-/// `apply_formatting`, except that with smart formatting a numbered list that ends the text
-/// keeps its last item without a full stop, like the items before it, and that Casual keeps the
-/// capital of a word of a term in `vocabulary` that starts a sentence.
+/// `text` as `kind` spaces, capitalises and ends it. With smart formatting a numbered list that
+/// ends the text keeps its last item without a full stop, like the items before it. Casual keeps
+/// the capital of a word of a term in `vocabulary` that starts a sentence.
 pub(crate) fn format_for(
     text: &str,
     kind: &ModeKind,
