@@ -1,0 +1,282 @@
+# What Clean makes of repeated and abandoned words. "heard|written", or one text that stays as it is.
+# A line in brackets says what the lines under it are.
+
+[stutter]
+# Owner's reported examples and real Cohere / Parakeet forms
+we can probably wash, wash that up|We can probably wash that up
+we can probably wash wash that up|We can probably wash that up
+We can probably wash, wash that up.|We can probably wash that up.
+And I, I counted those tiles|And I counted those tiles
+And I, I counted those tiles.|And I counted those tiles.
+Into, into T3 code rather|Into T3 Code rather
+into, into T3 code rather.|Into T3 Code rather.
+# Single-word function-word stutters with commas (sentence-start and mid-sentence)
+I, I think we should ship it.|I think we should ship it.
+The, the tests are failing.|The tests are failing.
+The, The build broke on CI.|The build broke on CI.
+We, we need to check the logs.|We need to check the logs.
+You, you can merge it now.|You can merge it now.
+He, he pushed the fix already.|He pushed the fix already.
+She, she reviewed the diff yesterday.|She reviewed the diff yesterday.
+They, they updated the schema.|They updated the schema.
+It, it works on macOS.|It works on macOS.
+Check the, the ring buffer.|Check the ring buffer.
+Open a, a new terminal tab.|Open a new terminal tab.
+We need an, an integration test.|We need an integration test.
+Send it to, to the staging server.|Send it to the staging server.
+Put it in, in the root folder.|Put it in the root folder.
+Run it on, on the release build.|Run it on the release build.
+Look at, at the error message.|Look at the error message.
+Most of, of the checks passed.|Most of the checks passed.
+Wait for, for the worker to exit.|Wait for the worker to exit.
+Read from, from the local cache.|Read from the local cache.
+Start with, with the failing test.|Start with the failing test.
+And, and then run the suite.|And then run the suite.
+But, but we still need tests.|But we still need tests.
+If, if it fails, revert it.|If it fails, revert it.
+When, when the timer fires, wake up.|When the timer fires, wake up.
+Because, because the lock was held.|Because the lock was held.
+We can, can ship this today.|We can ship this today.
+We should, should add a guard here.|We should add a guard here.
+This will, will save a round trip.|This will save a round trip.
+The server is, is down right now.|The server is down right now.
+The tests were, were flaky earlier.|The tests were flaky earlier.
+I have, have a few notes.|I have a few notes.
+We just, just need one more pass.|We just need one more pass.
+Use this, this branch instead.|Use this branch instead.
+Check my, my latest commit.|Check my latest commit.
+Update our, our deployment script.|Update our deployment script.
+# Contraction stutters with commas and spaces
+I'm, I'm going to push it now.|I'm going to push it now.
+It's, it's not working right now.|It's not working right now.
+We're, we're almost ready to release.|We're almost ready to release.
+That's, that's a good point.|That's a good point.
+I don't, don't think that's right.|I don't think that's right.
+We can't, can't merge it yet.|We can't merge it yet.
+I'll, I'll check the benchmark next.|I'll check the benchmark next.
+# Content-word mid-clause stutters (verbs/adverbs/nouns continuing the clause)
+Let's check, check the logs first.|Let's check the logs first.
+We need to update, update the config file.|We need to update the config file.
+Please review, review the pull request.|Please review the pull request.
+We should probably, probably wait until Monday.|We should probably wait until Monday.
+# Three-or-more copies and multiple stutters in one sentence
+I, I, I think we should wait.|I think we should wait.
+I I I think we should wait.|I think we should wait.
+The, the, the worker crashed again.|The worker crashed again.
+We we we need to fix this.|We need to fix this.
+We, we need to, to check the logs|We need to check the logs
+And I, I think we, we can wash, wash that up.|And I think we can wash that up.
+# Dash-joined and partial-word stutters
+I- I think we should wait.|I think we should wait.
+The- the server timed out.|The server timed out.
+I— I forgot to add the flag.|I forgot to add the flag.
+We — we should run the tests.|We should run the tests.
+Send it to - to the main channel.|Send it to the main channel.
+I -- I missed that edge case.|I missed that edge case.
+We should refa- refactor the parser.|We should refactor the parser.
+Th- the tests are passing now.|The tests are passing now.
+# Short-phrase stutters (2-word and 3-word, with space, comma, or dash)
+In the, in the config file.|In the config file.
+In the in the config file.|In the config file.
+to the, to the right folder.|To the right folder.
+I think, I think we should ship it.|I think we should ship it.
+We need to, we need to update the docs.|We need to update the docs.
+It was a, it was a quick fix.|It was a quick fix.
+In the — in the release notes.|In the release notes.
+# Stutters with intervening hesitations or surrounding punctuation
+I, um, I think we should wait.|I think we should wait.
+Yes, I, I agree with that.|Yes, I agree with that.
+We can clean, clean, and then ship it.|We can clean, and then ship it.
+She said that, that the meeting was cancelled.|She said that the meeting was cancelled.
+So so the plan is to launch in March.|So the plan is to launch in March.
+Let me let me check the logs.|Let me check the logs.
+We should, should probably restart it.|We should probably restart it.
+It just, just works.|It just works.
+They're going, going to ship tomorrow.|They're going to ship tomorrow.
+It's in the, in the config folder.|It's in the config folder.
+Can you, can you send that again?|Can you send that again?
+
+[stutter, left to the model]
+Open, open the settings panel.|Open the settings panel.
+The build, build failed on Linux.|The build failed on Linux.
+Maybe, maybe we can simplify this.|Maybe we can simplify this.
+
+[false start]
+# Mid-phrase restarts
+We should, uh, we need to ship it.|We need to ship it.
+I want to, um, I need to check the logs.|I need to check the logs.
+# Cue-based abandoned fragments / self-corrections
+Send it to Bob, wait, never mind, send it to Sarah.|Send it to Sarah.
+Make it blue, scratch that, make it green.|Make it green.
+Let's meet Tuesday, I mean Wednesday.|Let's meet Wednesday.
+Use the west bucket, no actually, the east bucket.|Use the east bucket.
+Call David, wait no, call Sarah tomorrow.|Call Sarah tomorrow.
+Push to main, oh wait, push to staging instead.|Push to staging instead.
+Delete the cache, never mind, keep the cache.|Keep the cache.
+Move the button left, actually, move it right.|Move the button right.
+Check the header, I meant the footer.|Check the footer.
+Ship on Monday, or rather Tuesday morning.|Ship on Tuesday morning.
+I'll email Tom, no sorry, I'll email Lisa.|I'll email Lisa.
+Run the linter first, wait never mind, run the tests first.|Run the tests first.
+Add a banner, scratch that, add a tooltip.|Add a tooltip.
+Set the timeout to 90, no wait, 19 seconds.|Set the timeout to 19 seconds.
+Change the color to blue, sorry, green.|Change the color to green.
+The rent is twelve hundred, or rather, thirteen hundred.|The rent is thirteen hundred.
+Book a table for Friday, scratch that, for Saturday.|Book a table for Saturday.
+Pay the gas bill, scratch that, the water bill.|Pay the water bill.
+
+[false start, left to the model]
+# Mid-phrase restarts
+deploy those temp those workers that we named on Monday|Deploy those workers that we named on Monday
+Deploy those temp, those workers that we named on Monday.|Deploy those workers that we named on Monday.
+Open the staging, the production config.|Open the production config.
+Check my local, my remote branch.|Check my remote branch.
+Update that old, that new endpoint.|Update that new endpoint.
+Put it in the first, in the second folder.|Put it in the second folder.
+We need to fix, we need to refactor the parser.|We need to refactor the parser.
+I was going, I am going to deploy it now.|I am going to deploy it now.
+# Cue-based abandoned fragments / self-corrections
+Open the staging, sorry, production dashboard.|Open the production dashboard.
+
+[keep]
+# Emphatic and idiomatic repeats
+It is very, very good.
+It is very very good.
+No, no, no, don't do that.
+No no no that's my cousin.
+Yes, yes, I hear you.
+Bye, bye, see you tomorrow.
+Bye bye for now.
+Ha ha, that was hilarious.
+Ha, ha, very funny.
+I'm so, so sorry about that.
+It was really, really slow.
+Wait, wait, don't merge it yet.
+Please, please don't squash those commits.
+I love, love, love this design.
+I love love love this.
+It was a long, long time ago.
+Far, far away from here.
+Many, many people asked about it.
+Blah, blah, blah, you get the idea.
+Go, go, go!
+Knock, knock, who is there?
+Much, much better now.
+Okay, okay, I get it.
+Well, well, look who is here.
+# Grammatical English doubles
+He had had enough.
+She had had a long week.
+I know that that is true.
+I think that that approach works.
+What it is is a caching bug.
+What it is, is a caching bug.
+The question is, is it worth the time?
+# Quoted, mentioned, code-word, contrastive, and filler-as-word
+Banana banana
+The code word is banana banana.
+Just say um if you get stuck.
+Just say, um, if you get stuck.
+Don't say um so much in presentations.
+He said uh before answering the question.
+The word um is a common hesitation.
+Stop saying um and uh during demos.
+Filter out um and uh from transcripts.
+Type hmm in the search box.
+He said "the, the" as an example.
+Put "clean, clean" in the test fixture.
+The test checks `the, the` and `I, I`.
+If I say stop, stop okay?
+We need it done, done before Friday.
+We need a win-win outcome and a fifty-fifty split.
+# Proper names and places
+New York, New York is a classic song.
+We flew to Bora Bora last summer.
+Walla Walla is in Washington.
+Book a table at Nobu, Nobu, for eight.
+We visited Pago Pago on the cruise.
+The band Duran Duran played last night.
+Sing Sing is an old prison in New York.
+# Numbers, letters, spelling, and lists
+The code is one, one, two.
+The code is 1, 1, 2.
+My PIN is 4, 4, 2, 9.
+The grades are A, A, B.
+Row labels are B, B, C, D.
+Type X, X, Y into the form.
+Bring apples, pears, bananas, and milk.
+The sequence goes up, up, down, down.
+# False-start lookalikes and non-empty filler-only inputs
+I'm sorry we missed the deadline.
+Never mind the warning, it's harmless.
+No, actually I think your version is right.
+Those rules and those tests both pass.
+Wait, never mind.
+Hmm.
+Um
+# Other languages
+Il a dit oui, oui, bien sûr.
+Er sagte ja, ja, das stimmt.
+Si, si, capisco perfettamente.
+Tudo bem, tudo bem, vamos continuar.
+Uno, dos, tres, cuatro.
+我们今天开会讨论一下项目进度。
+# Clause-boundary comma-joined homographs
+If you see a scratch, scratch that area lightly with the polish.
+When you find a match, match the colors.
+If you see a draft, draft a reply.
+Got a light, light the candle.
+Press the button, button up your coat.
+Train the model, model the data.
+# Emphatic repeats across sentence start, idiom, and full clause
+Row, row, row your boat.
+Work, work, work, that's all he does.
+Never, never give up.
+Water, water everywhere.
+It's going, going, gone.
+Help, help, someone help!
+Hello, hello, is this thing on?
+Again, again, the kids shouted.
+Sorry, sorry, I didn't see you there.
+I love you, I love you, I love you.
+# Meaning-reversing cue, reduced relative, parallel list, comma-splice & coordinated repeats
+I thought it was broken, no, actually it is fine.
+He kicked the ball, the ball hit the window.
+Check the logs, the logs will tell you.
+The dog chased the cat, the cat chased the mouse.
+She waited, and waited, and waited.
+# Fronted subordinate/relative clauses ending in the same word the main clause starts with
+If you're going to fail, fail fast.
+Whatever you decide to cook, cook it slowly.
+When they want to leave, leave them alone.
+Whoever wants to speak, speak now.
+Anything you can print, print on the second floor.
+Once they finish, finish the cleanup yourself.
+If you need to vent, vent to me.
+What we need to test, test first.
+Whatever you build, build it to last.
+Whatever they ask, ask them to email it.
+Whatever you write, write it clearly.
+The more you practice, practice the hard parts.
+If the paint is dry, dry the brushes next.
+If the oven is hot, hot water works better.
+If it's broken, broken parts go in the red bin.
+# Sentence-initial emphatic short phrases followed by a comma
+Come on, come on, we're late.
+Hold on, hold on, let me check.
+Go on, go on, tell me more.
+Hang on, hang on, I'm coming.
+
+[keep, and no sign of a false start]
+# Meaning-reversing cue, reduced relative, parallel list, comma-splice & coordinated repeats
+Delete the file the script created last night.
+For the team, for the company, for our customers.
+# Comma splices whose second noun phrase starts a new clause
+Fix the bug, the release can wait.
+Pack the tent, the car is outside.
+Charge the phone, the battery is at five percent.
+# Fronted noun phrases with zero-relative clauses ending in the main clause's verb
+The files you need to copy, copy them to the drive.
+Those reports we wanted to send, send them today.
+Every bug you can fix, fix it today.
+Things I should buy, buy them tonight.
