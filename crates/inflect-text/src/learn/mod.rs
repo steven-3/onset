@@ -83,7 +83,10 @@ pub fn extract_correction(inserted: &str, edited: &str) -> Result<Option<Correct
         return Ok(None);
     }
 
+    // "Ask Kwen" is a name after a word that only starts the sentence.
+    let opens_with_a_word = start == 1 && is_ordinary(&new[0].to_lowercase());
     if start > 0
+        && !opens_with_a_word
         && starts_uppercase(&new[start])
         && starts_uppercase(&new[start - 1])
         && !PROPER_PREFIX_EXCLUDED.contains(&new[start - 1].as_str())

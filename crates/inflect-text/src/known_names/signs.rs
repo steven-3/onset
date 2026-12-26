@@ -253,7 +253,7 @@ const SWITCHES: &[&str] = &["move", "moved", "switch", "switched", "switching"];
 const TALKS_TO: &[&str] = &["ask", "asked", "asking", "let", "tell", "telling", "told"];
 
 /// Verbs that lead to a place with "to": "switch to", "send it to".
-const LEADS_TO: &[&str] = &[
+pub(super) const LEADS_TO: &[&str] = &[
     "add",
     "added",
     "back",
