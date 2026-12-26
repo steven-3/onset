@@ -160,7 +160,7 @@ nonisolated final class KeyboardTaps: XCTestCase {
         _ = openField()
         emojiKey.tap()
         XCTAssert(app.buttons["emoji-search"].waitForExistence(timeout: 5), "a message stands where the search belongs")
-        let first = ["grinning face", "monkey face", "green apple", "soccer ball", "house", "muted speaker", "red heart", "chequered flag"]
+        let first = ["grinning face", "monkey face", "grapes", "jack-o-lantern", "globe showing europe-africa", "glasses", "atm sign", "chequered flag"]
         let groups = ["Smileys & People", "Animals & Nature", "Food & Drink", "Activity", "Travel & Places", "Objects", "Symbols", "Flags"]
         for (group, emoji) in zip(groups, first) {
             app.buttons[group].tap()
