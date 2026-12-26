@@ -37,6 +37,7 @@ enum Ink {
     static let barControlHover = color(DesignTokens.Colors.barControlHover)
     static let barSuccess = color(DesignTokens.Colors.barSuccess)
     static let barWarning = color(DesignTokens.Colors.barWarning)
+    static let barNotch = color(DesignTokens.Colors.barNotch)
     static let barShadow = color(DesignTokens.Colors.barShadow)
     static let close = color(DesignTokens.Colors.close)
     static let minimize = color(DesignTokens.Colors.minimize)
@@ -307,4 +308,25 @@ enum StripLayout {
     static let inset: CGFloat = DesignTokens.Bar.inset
     static let gap: CGFloat = DesignTokens.Bar.gap
     static let symbol: CGFloat = DesignTokens.Bar.symbol
+}
+
+/// The bar around the notch of a MacBook.
+enum NotchLayout {
+    static let ear: CGFloat = DesignTokens.Bar.notchEar
+    static let flare: CGFloat = DesignTokens.Bar.notchFlare
+    static let radius: CGFloat = DesignTokens.Bar.notchRadius
+    static let radiusOpen: CGFloat = DesignTokens.Bar.notchRadiusOpen
+    static let inset: CGFloat = DesignTokens.Bar.notchInset
+    static let button: CGFloat = DesignTokens.Bar.notchButton
+    static let stop: CGFloat = DesignTokens.Bar.notchStop
+    static let stopGlyph: CGFloat = DesignTokens.Bar.notchStopGlyph
+    static let wave: CGFloat = DesignTokens.Bar.notchWave
+    static let wide: CGFloat = DesignTokens.Bar.notchWide
+    static let row: CGFloat = DesignTokens.TypeSize.lineLabel
+
+    static func width(_ notch: CGSize) -> CGFloat { notch.width + 2 * ear }
+    /// How far it opens below the notch.
+    static func drop(_ lines: Int) -> CGFloat {
+        lines == 0 ? 0 : lines == 1 ? DesignTokens.Bar.notchLine : DesignTokens.Bar.notchLines
+    }
 }

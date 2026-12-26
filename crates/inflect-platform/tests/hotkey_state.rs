@@ -333,6 +333,30 @@ fn modifier_only_pressed_while_letter_is_held_is_ignored() {
 }
 
 #[test]
+fn a_letter_whose_release_was_never_heard_does_not_block_the_shortcut() {
+    let shortcut = mod_event(
+        PhysicalKey::RightOption,
+        true,
+        ModifierState::RIGHT_OPTION,
+        9_000,
+    );
+    // Command+V is pressed. While the listener is shut out, V may be let go.
+    for (v_is_down, expected) in [(false, Some(HotkeyEventKind::Down)), (true, None)] {
+        let mut sm =
+            HotkeyStateMachine::new(&HotkeyBinding::right_option(), HotkeyConfig::default())
+                .unwrap();
+        sm.handle(key_down(
+            PhysicalKey::Letter('V'),
+            ModifierState::LEFT_COMMAND,
+            1_000,
+        ));
+        let decision =
+            sm.handle_checked(shortcut, |key| key == PhysicalKey::Letter('V') && v_is_down);
+        assert_eq!(decision.event.map(|event| event.kind), expected);
+    }
+}
+
+#[test]
 fn double_tap_fires_within_window_and_does_not_chain_on_triple_tap() {
     let config = HotkeyConfig {
         max_tap_duration_ms: 300,

@@ -56,6 +56,7 @@ bar_control = { light = 0x323438, dark = 0x323438 }
 bar_control_hover = { light = 0x43464D, dark = 0x43464D }
 bar_recording = { light = 0xFF5A52, dark = 0xFF5A52 }
 bar_success = { light = 0x6CC892, dark = 0x6CC892 }
+bar_notch = { light = 0x000000, dark = 0x000000 }     # the bar around the notch, as black as the notch
 bar_shadow = { light = 0x000000, dark = 0x000000 }
 bar_warning = { light = 0xF0B95A, dark = 0xF0B95A } # the symbol of trouble
 
@@ -175,6 +176,19 @@ gap = 14.0                 # between two things it shows
 dot = 8.0
 symbol = 16.0
 symbol_stroke = 1.75
+# Around the notch of a MacBook
+notch_ear = 58.0           # beside the notch, on each side
+notch_flare = 8.0          # the round inner corner where it meets the edge of the screen
+notch_radius = 12.0        # its lower corners, and with two lines open
+notch_radius_open = 22.0
+notch_inset = 19.0         # from its side to the words
+notch_line = 34.0          # what one line of words adds below the notch, and two
+notch_lines = 56.0
+notch_button = 26.0
+notch_stop = 22.0
+notch_stop_glyph = 8.0
+notch_wave = 20.0          # the tallest bar of the waveform
+notch_wide = 420.0         # for a message that needs more room
 shadow_drop = 6.0
 shadow_blur = 18.0
 shadow_alpha = 0.32

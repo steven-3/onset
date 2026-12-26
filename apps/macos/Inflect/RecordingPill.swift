@@ -60,9 +60,7 @@ final class RecordingPill {
     var menuFrame: CGRect? {
         didSet {
             panel.menuFrame = menuFrame
-            if panel.isVisible, let view = panel.contentView, state != nil {
-                panel.show(view, size: view.intrinsicContentSize)
-            }
+            if panel.isVisible, state != nil { place(on: panel.currentScreen()) }
         }
     }
     private let view: PillView
@@ -224,9 +222,11 @@ final class RecordingPill {
         case .working: break
         default: words = ""; stage = nil
         }
+        let display = panel.currentScreen()
+        view.wrap(around: notch(on: display))
         view.show(value, words: words, levels: waveform.levels, appearing: !panel.isVisible)
         panel.ignoresMouseEvents = !view.hasActions
-        panel.show(view, size: view.intrinsicContentSize)
+        place(on: display)
         if wasComplete != value.completed { onCompletionChange?() }
         if let duration {
             dismissal = Task { [weak self] in
@@ -234,6 +234,15 @@ final class RecordingPill {
                 if !Task.isCancelled { self?.hide() }
             }
         }
+    }
+
+    private func notch(on display: NSScreen?) -> CGSize? {
+        display.flatMap { ScreenLayout($0).hold(avoiding: menuFrame) }
+    }
+
+    private func place(on display: NSScreen?) {
+        view.wrap(around: notch(on: display))
+        panel.show(view, size: view.intrinsicContentSize, on: display)
     }
 
     private func hide() {

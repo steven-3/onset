@@ -383,6 +383,14 @@ impl HeldKeys {
         }
     }
 
+    fn forget_released(&mut self, mut is_key_down: impl FnMut(PhysicalKey) -> bool) {
+        for slot in &mut self.slots {
+            if slot.is_some_and(|key| !is_key_down(key)) {
+                *slot = None;
+            }
+        }
+    }
+
     fn is_empty(&self) -> bool {
         self.slots.iter().all(Option::is_none)
     }
@@ -459,13 +467,7 @@ impl HotkeyStateMachine {
         at_ms: u64,
         mut is_key_down: impl FnMut(PhysicalKey) -> bool,
     ) -> Option<HotkeyEvent> {
-        for slot in &mut self.held_keys.slots {
-            if let Some(key) = *slot
-                && !is_key_down(key)
-            {
-                *slot = None;
-            }
-        }
+        self.held_keys.forget_released(&mut is_key_down);
 
         let shortcut_down = self.binding.is_physically_down(&mut is_key_down);
         let key_still_down = match self.binding {
@@ -491,6 +493,20 @@ impl HotkeyStateMachine {
             }
             _ => None,
         }
+    }
+
+    /// Like [`Self::handle`], for a listener that can miss a release. A key it
+    /// still counts as held blocks a modifier shortcut, so before the shortcut
+    /// is turned down for one, the keyboard is asked whether it is really down.
+    pub fn handle_checked(
+        &mut self,
+        input: KeyInput,
+        is_key_down: impl FnMut(PhysicalKey) -> bool,
+    ) -> DispatchDecision {
+        if matches!(input.kind, KeyEventKind::ModifierChanged { pressed: true }) {
+            self.held_keys.forget_released(is_key_down);
+        }
+        self.handle(input)
     }
 
     pub fn handle(&mut self, input: KeyInput) -> DispatchDecision {
