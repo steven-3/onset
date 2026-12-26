@@ -264,6 +264,57 @@ for line in sys.stdin:
         );
     }
 
+    /// The helper had read other instructions by the time it stopped.
+    #[cfg(unix)]
+    #[test]
+    fn instructions_are_read_again_after_a_request_that_was_cancelled() {
+        let tmp = TempDir::new("prime-after-cancel");
+        let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
+        let req_log = tmp.path().join("requests.log");
+        let worker = write_mock_worker(
+            tmp.path(),
+            "cancels-b-worker",
+            &format!(
+                r#"
+import json, pathlib, sys
+log = pathlib.Path({log:?})
+print(json.dumps({{"type": "ready", "load_ms": 1}}), flush=True)
+for line in sys.stdin:
+    msg = json.loads(line)
+    if msg.get("cmd") == "shutdown":
+        break
+    if msg.get("cmd") == "complete":
+        with log.open("a") as f:
+            f.write(msg["system_prompt"] + "\n")
+        if msg["system_prompt"] == "sys-b":
+            print(json.dumps({{"type": "cancelled"}}), flush=True)
+        else:
+            print(json.dumps({{"type": "done", "infer_ms": 1, "prompt_tokens": 5, "completion_tokens": 1}}), flush=True)
+"#,
+                log = req_log.to_string_lossy()
+            ),
+        );
+        let provider = LocalLlamaProvider::with_options(
+            ProviderId::new("local"),
+            gguf,
+            LocalLlamaOptions {
+                worker_binary: Some(worker),
+                ..LocalLlamaOptions::default()
+            },
+        );
+        let ask = |system: &str| sample_req(system, "", Duration::from_secs(10));
+        provider.prime(&ask("sys-a")).unwrap();
+        provider.prime(&ask("sys-a")).unwrap();
+        provider
+            .complete(&ask("sys-b"), &mut |_| {})
+            .expect_err("cancelled");
+        provider.prime(&ask("sys-a")).unwrap();
+        assert_eq!(
+            fs::read_to_string(&req_log).unwrap(),
+            "sys-a\nsys-b\nsys-a\n"
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn concurrent_prime_skips_when_running_request_caches_instructions() {

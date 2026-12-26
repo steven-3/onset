@@ -1,3 +1,4 @@
+use super::rewrite::By;
 use crate::adapters::ModelRepository;
 use crate::engine::{HelperPids, ModelList, PolishRun, TranscriptionRun};
 use crate::history_store::HistoryQuery;
@@ -425,7 +426,9 @@ pub(crate) enum EngineMsg {
     /// The computer's memory got short, or is not any more.
     MemoryPressure(MemoryPressure),
     /// The language model's helper has loaded its model.
-    WriterLoaded,
+    WriterLoaded {
+        by: By,
+    },
     /// The shell saw another app come to the front.
     AppInFront {
         app: Option<super::style::AppInFront>,

@@ -21,6 +21,17 @@ pub enum ProviderKind {
     },
 }
 
+impl ProviderKind {
+    /// Where its API key is kept.
+    pub fn key(&self) -> Option<&SecretRef> {
+        match self {
+            Self::LocalLlama { .. } => None,
+            Self::OpenAiCompatible { key, .. } => key.as_ref(),
+            Self::Anthropic { key, .. } | Self::Gemini { key, .. } => Some(key),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderConfig {
     pub id: ProviderId,

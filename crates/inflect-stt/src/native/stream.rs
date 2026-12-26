@@ -248,8 +248,8 @@ fn show_preview(shared: &Mutex<StreamSharedState>, text: &str) -> bool {
 /// preview, which hears little, did not hear it again. For a moment of breath the recognizer can
 /// also fall into another language. `None` leaves the bar as it is.
 fn steady(shown: &str, text: &str) -> Option<String> {
-    let before: Vec<&str> = shown.split_whitespace().collect();
-    let after: Vec<&str> = text.split_whitespace().collect();
+    let before = words_of(shown);
+    let after = words_of(text);
     let same = before
         .iter()
         .zip(&after)
@@ -261,8 +261,9 @@ fn steady(shown: &str, text: &str) -> Option<String> {
     }
     // What stood last was shown without the mark after it.
     let as_they_were = same.min(before.len().saturating_sub(1));
-    let words = before[..as_they_were].iter().chain(&after[as_they_were..]);
-    Some(words.copied().collect::<Vec<_>>().join(" "))
+    Some(join_words(
+        &[&before[..as_they_were], &after[as_they_were..]].concat(),
+    ))
 }
 
 pub(super) struct NativeSttStream {
@@ -660,26 +661,20 @@ impl ClauseDecoder<'_> {
 /// word the recognizer can only guess, so unless it was `whole`, its last word waits until a
 /// later preview, which heard more of it, ends with the same word. See also [`GUESSES`].
 fn finished_words<'a>(text: &'a str, whole: bool, last_word: &mut Option<String>) -> &'a str {
-    let word = text.split_whitespace().last().map(fold);
+    let word = words_of(text).last().map(|word| fold(word));
     let sure = whole || (word.is_some() && word == *last_word);
     *last_word = word;
-    let without_last = |text: &'a str| {
-        text.trim_end()
-            .rsplit_once(char::is_whitespace)
-            .map_or("", |(head, _)| head.trim_end())
-    };
     let mut text = if sure {
         text.trim_end()
     } else {
-        without_last(text)
+        without_last_word(text)
     };
     // "Thank you" is one guess.
-    while text
-        .split_whitespace()
+    while words_of(text)
         .last()
         .is_some_and(|word| is_guess(&fold(word)))
     {
-        text = without_last(text);
+        text = without_last_word(text);
     }
     text
 }
@@ -690,7 +685,9 @@ fn is_guess(word: &str) -> bool {
 
 /// Whether letters other than Latin ones are in `text`.
 fn is_foreign(text: &str) -> bool {
-    text.chars().any(|c| c.is_alphabetic() && c > '\u{24f}')
+    // Vietnamese letters are Latin ones with two marks.
+    let latin = |c| c <= '\u{24f}' || ('\u{1e00}'..='\u{1eff}').contains(&c);
+    text.chars().any(|c| c.is_alphabetic() && !latin(c))
 }
 
 /// The audio one preview decodes, as absolute sample indices.
@@ -760,12 +757,12 @@ impl PreviewSchedule {
         self.kept = text.trim_end().trim_end_matches('.').to_owned();
         self.seam_end = None;
         self.window_words.clear();
-        self.shown_words = self.kept.split_whitespace().count();
+        self.shown_words = words_of(&self.kept).len();
     }
 
     /// Whether the last preview ended with the last word of `text` too.
     fn heard_last(&self, text: &str) -> bool {
-        let word = text.split_whitespace().last().map(fold);
+        let word = words_of(text).last().map(|word| fold(word));
         word == self.last_word && word.is_some_and(|word| !is_guess(&word))
     }
 
@@ -833,9 +830,8 @@ impl PreviewSchedule {
         chunker: &PauseChunker,
     ) -> Option<String> {
         // A dash that stands alone is no word and has no time.
-        let tokens: Vec<&str> = clause
-            .text
-            .split_whitespace()
+        let tokens: Vec<&str> = words_of(&clause.text)
+            .into_iter()
             .filter(|token| token.contains(char::is_alphanumeric))
             .collect();
         let folded: Vec<String> = tokens.iter().map(|word| fold(word)).collect();
@@ -845,7 +841,7 @@ impl PreviewSchedule {
         let at = |ms: u32| window.start + clause.lead_samples + ms_to_samples(ms);
         // The window starts on the last kept word, or a moment before it. That word is among the
         // first ones, or the first one was heard as another word that ends where it did.
-        let seam = self.kept.split_whitespace().last().map(fold);
+        let seam = words_of(&self.kept).last().map(|word| fold(word));
         let is_old = |i: usize| {
             timed
                 && self.seam_end.zip(words.get(i)).is_some_and(|(end, word)| {
@@ -862,7 +858,7 @@ impl PreviewSchedule {
                 at(last.end_ms) + ms_to_samples(PREVIEW_WHOLE_MS) <= speech_end
             });
         let shown = (!window.catching_up).then(|| {
-            let heard = tokens[skip..].join(" ");
+            let heard = join_words(&tokens[skip..]);
             without_stray_stops(&join_chunk_text(
                 &self.kept,
                 finished_words(&heard, whole, &mut self.last_word),
@@ -905,7 +901,7 @@ impl PreviewSchedule {
                 let last = &words[skip + agreed - 1];
                 self.from = quietest_near(chunker, at(last.start_ms), keep_before);
                 self.seam_end = Some(at(last.end_ms));
-                self.kept = join_chunk_text(&self.kept, &tokens[skip..skip + agreed].join(" "));
+                self.kept = join_chunk_text(&self.kept, &join_words(&tokens[skip..skip + agreed]));
             } else if window.catching_up {
                 // The window heard quiet after the last kept word, and at most one word, which
                 // it ends inside. The next window starts at that word, or after this one.
@@ -920,7 +916,7 @@ impl PreviewSchedule {
             // Without timings the same window would hear the same again. The last word, which it
             // ends inside, takes about as long as a word is kept for.
             agreed = heard.len().saturating_sub(1);
-            self.kept = join_chunk_text(&self.kept, &tokens[skip..skip + agreed].join(" "));
+            self.kept = join_chunk_text(&self.kept, &join_words(&tokens[skip..skip + agreed]));
             let last = window.end.saturating_sub(ms_to_samples(PREVIEW_KEEP_MS));
             self.from = quietest_near(chunker, last, window.end).max(window.start + 1);
             self.seam_end = None;
@@ -928,12 +924,42 @@ impl PreviewSchedule {
         self.window_words = heard[agreed..].to_vec();
         // Catching up shows the kept words once they reach past what the bar shows.
         let shown = shown.or_else(|| {
-            (self.kept.split_whitespace().count() > self.shown_words)
-                .then(|| without_stray_stops(&self.kept))
+            (words_of(&self.kept).len() > self.shown_words).then(|| without_stray_stops(&self.kept))
         })?;
-        self.shown_words = shown.split_whitespace().count();
+        self.shown_words = words_of(&shown).len();
         Some(shown)
     }
+}
+
+/// The words of `text`, each with the marks around it. Chinese and Japanese put no spaces between
+/// theirs, so there every letter counts as one.
+fn words_of(text: &str) -> Vec<&str> {
+    let mut words = Vec::new();
+    for run in text.split_whitespace() {
+        let mut start = 0;
+        let mut letter = None;
+        for (at, c) in run.char_indices().filter(|(_, c)| c.is_alphanumeric()) {
+            if letter.is_some_and(|last| is_unspaced(last) || is_unspaced(c)) {
+                words.push(&run[start..at]);
+                start = at;
+            }
+            letter = Some(c);
+        }
+        words.push(&run[start..]);
+    }
+    words
+}
+
+fn without_last_word(text: &str) -> &str {
+    let last = words_of(text).last().map_or(0, |last| last.len());
+    let text = text.trim_end();
+    text[..text.len() - last].trim_end()
+}
+
+fn join_words(words: &[&str]) -> String {
+    words
+        .iter()
+        .fold(String::new(), |text, word| join_chunk_text(&text, word))
 }
 
 /// `text` without a full stop that the next word, in lower case, says ended no sentence. A
@@ -969,7 +995,7 @@ struct PauseText {
 impl PauseText {
     /// The quiet after which its last word is sure, in samples.
     fn sure_after(&self) -> usize {
-        let last = self.text.split_whitespace().last().map(fold);
+        let last = words_of(&self.text).last().map(|word| fold(word));
         ms_to_samples(if last.as_deref().is_some_and(is_guess) {
             GUESS_OVER_MS
         } else {
@@ -979,10 +1005,9 @@ impl PauseText {
 
     /// Without the last word, which began `at` this absolute sample index.
     fn without_last_word(&self, at: usize) -> Self {
-        let before = self.text.trim_end().rsplit_once(char::is_whitespace);
         Self {
             committed: self.committed.clone(),
-            text: before.map_or(String::new(), |(before, _)| before.to_owned()),
+            text: without_last_word(&self.text).to_owned(),
             end: at,
         }
     }
@@ -1397,6 +1422,28 @@ mod tests {
         }
         assert_eq!(steady("", "Send").as_deref(), Some("Send"));
         assert_eq!(steady("मैं घर", "मैं घर जा").as_deref(), Some("मैं घर जा"));
+        assert_eq!(
+            steady("Tôi đi", "Tôi đi làm việc").as_deref(),
+            Some("Tôi đi làm việc")
+        );
+    }
+
+    #[test]
+    fn a_language_without_spaces_shows_all_but_its_last_letter() {
+        let mut last = None;
+        assert_eq!(
+            finished_words("今天天气很好", false, &mut last),
+            "今天天气很"
+        );
+        assert_eq!(
+            finished_words("今天天气很好,我", false, &mut last),
+            "今天天气很好,"
+        );
+        assert_eq!(
+            steady("今天天气", "今天天气很好").as_deref(),
+            Some("今天天气很好")
+        );
+        assert_eq!(words_of("用 iPhone打。 ok"), ["用", "iPhone", "打。", "ok"]);
     }
 
     /// Two seconds of speech outgrew the window. Returns the schedule after a preview of the

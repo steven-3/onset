@@ -480,6 +480,21 @@ fn dropping_unfinished_stream_aborts_and_keeps_worker_reusable() {
     assert!(!process_exists(pid));
 }
 
+/// A slow computer may need longer for a long recording than any other answer takes.
+#[test]
+fn a_long_recording_gets_the_time_its_length_needs() {
+    let mut engine =
+        TranscribeCppEngine::with_worker_config(config_for(&fake_worker_bin(), "slow"));
+    engine.load(Path::new("/tmp/fake.gguf")).expect("load");
+    let mut stream_of = |samples: usize| {
+        let mut stream = engine.start_stream(&SttOptions::default()).expect("begin");
+        stream.feed(&vec![0.1; samples]).expect("feed");
+        stream.finish()
+    };
+    assert_eq!(stream_of(16_000).expect("a second").text, "stream=16000");
+    assert!(stream_of(160).is_err(), "a helper that hangs is given up");
+}
+
 /// Long enough that the fake helper's "interruptible" and "deaf" modes hold the pass.
 static LONG_PASS: [f32; 48_000] = [0.1; 48_000];
 
