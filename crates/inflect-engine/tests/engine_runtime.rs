@@ -211,6 +211,7 @@ struct FakeSttControl {
     finish_started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
     live: Arc<Mutex<LiveText>>,
     transcript_text: Arc<Mutex<String>>,
+    language: Arc<Mutex<String>>,
     fed_sample_counts: Arc<Mutex<Vec<usize>>>,
     live_fed_samples: Arc<AtomicUsize>,
     seen_opts: Arc<Mutex<Vec<SttOptions>>>,
@@ -353,6 +354,7 @@ impl FakeSttControl {
             finish_started: Arc::new(Mutex::new(None)),
             live: Arc::new(Mutex::new(LiveText::default())),
             transcript_text: Arc::new(Mutex::new(transcript.to_owned())),
+            language: Arc::new(Mutex::new("en".to_owned())),
             fed_sample_counts: Arc::new(Mutex::new(Vec::new())),
             live_fed_samples: Arc::new(AtomicUsize::new(0)),
             seen_opts: Arc::new(Mutex::new(Vec::new())),
@@ -518,7 +520,7 @@ impl SttStream for FakeSttStream {
         Ok(Transcript {
             text,
             segments: Vec::new(),
-            language: Some("en".to_owned()),
+            language: Some(self.ctrl.language.lock().unwrap().clone()),
             audio_ms: ((self.fed as u64 * 1_000) / 16_000) as u32,
             infer_ms: 25,
         })
@@ -597,7 +599,7 @@ impl SttEngine for FakeSttEngine {
         Ok(Transcript {
             text,
             segments: Vec::new(),
-            language: Some("en".to_owned()),
+            language: Some(self.ctrl.language.lock().unwrap().clone()),
             audio_ms: ((audio.len() as u64 * 1_000) / 16_000) as u32,
             infer_ms: 30,
         })
@@ -1631,7 +1633,7 @@ impl ModelRepository for FakeModelRepo {
             file_type: None,
             license: Some("MIT".to_owned()),
             languages: vec!["en".to_owned()],
-            word_timestamps: Some(false),
+            word_timestamps: Some(true),
             streaming: Some(false),
             kind: ClassificationKind::Speech,
             confidence: ClassificationConfidence::High,
@@ -3622,6 +3624,106 @@ fn missing_model_reports_no_model_and_notifies_error_on_hotkey() {
     assert_eq!(rig.engine.status(), EngineStatus::NoModel);
 }
 
+/// The helper died and the model file is gone, which the key press does not know.
+#[test]
+fn a_dictation_that_ends_before_it_records_opens_no_microphone() {
+    let rig = Rig::new("no-model-no-mic", "one two");
+    dictate(&rig, speech_samples(3_200), "One two");
+    rig.stt.loaded.store(false, Ordering::SeqCst);
+    rig.models.installed.lock().unwrap().clear();
+
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Error(InflectError::NoModel)
+    )));
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(rig.audio.start_count.load(Ordering::SeqCst), 1);
+    assert!(!rig.audio.is_capturing.load(Ordering::SeqCst));
+}
+
+#[test]
+fn a_double_tap_records_hands_free_while_the_model_still_loads() {
+    let rig = Rig::new("tap-tap-loading", "hands free dictation");
+    let load_gate = Gate::closed();
+    *rig.stt.load_gate.lock().unwrap() = Some(load_gate.clone());
+    rig.audio.push_chunk(silence_samples(1_600));
+    let at = now_ms();
+    rig.hotkey.emit(HotkeyEventKind::Down, at);
+    assert!(wait_count(&rig, 1, is_level));
+    rig.hotkey.emit(HotkeyEventKind::Up, at + 100);
+    rig.audio.push_chunk(speech_samples(4_000));
+    rig.hotkey.emit(HotkeyEventKind::DoubleTap, at + 250);
+    rig.hotkey.emit(HotkeyEventKind::Up, at + 350);
+    assert_eq!(
+        rig.engine.status(),
+        EngineStatus::Recording {
+            trigger: RecordingTrigger::HandsFree
+        }
+    );
+    assert!(wait_count(&rig, 2, is_level));
+    load_gate.open();
+    rig.hotkey.emit(HotkeyEventKind::Down, at + 3_000);
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+    assert_eq!(pasted(&rig), ["Hands free dictation"]);
+}
+
+#[test]
+fn the_late_end_of_another_model_s_load_leaves_a_dictation_alone() {
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_speech("whisper-small");
+    let rig = Rig::with_models("late-load", "the words", models, true);
+    let load_gate = Gate::closed();
+    *rig.stt.load_gate.lock().unwrap() = Some(load_gate.clone());
+    rig.stt.unload_models_for_test(&rig.engine);
+    cancel_while_loading(&rig, &[(0.0, 1_600)]);
+    // The first model does not load, and by then the user has picked another.
+    rig.stt.failing_loads.store(1, Ordering::SeqCst);
+    with_settings(&rig, |s| {
+        s.speech_model = Some(ModelId::new("whisper-small"));
+    });
+    let levels = count(&rig, is_level);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, levels + 1, is_level));
+    load_gate.open();
+    wait_until("the second model did not load", || {
+        rig.engine.is_model_loaded()
+    });
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+    assert_eq!(pasted(&rig), ["The words"]);
+    assert!(errors(&rig).is_empty());
+}
+
+#[test]
+fn deleting_a_model_does_not_wait_for_a_pass_that_hangs() {
+    let rig = Rig::new("delete-busy", "um still working");
+    rig.stt.turns.hold();
+    rig.stt.turns.state.lock().unwrap().deaf = true;
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, is_level));
+    rig.engine.cancel_dictation().unwrap();
+    assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
+
+    let engine = rig.engine.clone();
+    let (done_tx, done_rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = engine.delete_model(&ModelId::new("cohere-nano"));
+        let _ = done_tx.send(());
+    });
+    let done = done_rx.recv_timeout(Duration::from_secs(2));
+    rig.stt.turns.let_go();
+    done.expect("the engine waited for the pass");
+}
+
 #[test]
 fn model_still_loading_at_key_up_completes_once_loaded() {
     let rig = Rig::new("loading-at-keyup", "overlapped load works");
@@ -3937,7 +4039,7 @@ const A_WINDOW: &str = "From: Siobhan Quillfeather\nAssistant   Opus 5.6   High 
 
 #[test]
 fn names_on_the_screen_are_spelled_as_they_are_there_and_kept_nowhere() {
-    let rig = Rig::new("screen-names", "ask shivon to use opus 5.6 for it.");
+    let rig = Rig::logged("screen-names", "ask shivon to use opus 5.6 for it.");
     dictate_over(&rig, A_WINDOW, 1);
     assert_eq!(
         rig.injector.pasted.lock().unwrap().as_slice(),
@@ -3954,7 +4056,8 @@ fn names_on_the_screen_are_spelled_as_they_are_there_and_kept_nowhere() {
         "Ask shivon to use Opus 5.6 for it."
     );
 
-    // What was on the screen and not said is in no file.
+    // What was on the screen and not said is in no file, the log included.
+    assert!(rig.log().contains("dictation"));
     let mut folders = vec![rig.paths.root().to_path_buf()];
     let mut files = 0;
     while let Some(folder) = folders.pop() {
@@ -4911,8 +5014,14 @@ fn management_apis_modes_vocab_learn_providers_models_permissions_and_transcribe
         })
         .unwrap();
     assert_eq!(prov2.name, "OpenAI Prod");
+    let same_key = ProviderConfig {
+        id: ProviderId::new("openai-2"),
+        ..prov2.clone()
+    };
+    rig.engine.create_provider(same_key.clone()).unwrap();
     rig.engine.delete_provider(&prov2.id).unwrap();
-    rig.engine.delete_provider_api_key(&key_ref).unwrap();
+    assert!(rig.engine.has_provider_api_key(&key_ref).unwrap());
+    rig.engine.delete_provider(&same_key.id).unwrap();
     assert!(!rig.engine.has_provider_api_key(&key_ref).unwrap());
 
     // 5. Models: lookup/add HF link, download with progress + cancel, disk usage, delete.
@@ -4927,7 +5036,7 @@ fn management_apis_modes_vocab_learn_providers_models_permissions_and_transcribe
         .engine
         .add_huggingface_model(
             "https://huggingface.co/example/tiny-whisper-gguf/blob/main/tiny.gguf",
-            None,
+            Some(ModelKind::Speech),
         )
         .unwrap();
     let hf_spec = hf_installed.spec.clone();
@@ -6225,6 +6334,26 @@ fn a_download_that_waits_for_its_network_can_be_cancelled_and_started_at_once() 
     });
     std::thread::sleep(Duration::from_millis(400));
     assert_eq!(models.pulls.load(Ordering::SeqCst), 3, "begun twice");
+}
+
+#[test]
+fn a_download_started_again_right_after_a_cancel_runs_once_the_old_one_has_ended() {
+    let models = FakeModelRepo::empty();
+    let gate = Gate::closed();
+    *models.pull_gate.lock().unwrap() = Some(gate.clone());
+    let id = ModelId::new("cohere-nano");
+    let rig = downloading("download-again", &models);
+    wait_until("it was not begun", || {
+        models.pulls.load(Ordering::SeqCst) == 1
+    });
+    assert!(rig.engine.cancel_model_download(&id).unwrap());
+    rig.engine.start_model_download(&id).unwrap();
+    gate.open();
+    assert!(wait_count(&rig, 1, |e| {
+        matches!(e, ObservedEvent::Download(p) if p.phase == DownloadPhase::Completed)
+    }));
+    assert_eq!(models.pulls.load(Ordering::SeqCst), 2);
+    assert_eq!(download_failures(&rig), 0);
 }
 
 #[test]
@@ -7695,6 +7824,46 @@ fn short_memory_takes_the_language_model_first_and_nothing_during_a_dictation() 
     wait_until("the speech model stayed", || !rig.engine.is_model_loaded());
     rig.engine.shutdown().unwrap();
     assert!(rig.log().contains("reason=memory_short"), "{}", rig.log());
+}
+
+/// Apple's model answering says nothing about the installed one.
+#[test]
+fn an_installed_model_still_counts_as_loading_after_apple_s_has_answered() {
+    let rig = rig_with_a_model("apple-first", REQUEST, ModeId::prompt());
+    *rig.llm.apple.lock().unwrap() = Some(FakeLlmBehavior::immediate("Rewrite the report."));
+    hold_and_release(&rig);
+
+    select_mode(&rig, ModeId::professional());
+    with_settings(&rig, |s| s.llm_timeout_ms = 300);
+    let loading = Gate::closed();
+    *rig.llm.warm_gate.lock().unwrap() = Some(loading.clone());
+    *rig.llm.gate.lock().unwrap() = Some(loading.clone());
+    let levels = count(&rig, is_level);
+    rig.audio.push_chunk(speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, levels + 1, is_level));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 2, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+    loading.open();
+    assert_eq!(
+        newest_rewrite(&rig),
+        Some(Rewrite::here(RewriteOutcome::StillLoading))
+    );
+}
+
+/// The rules for other languages hold for what a model makes of them.
+#[test]
+fn a_model_may_not_drop_the_not_of_another_language() {
+    let said = "Ich komme morgen nicht ins Büro und arbeite von zu Hause aus.";
+    let rig = Rig::new("german-not", said);
+    *rig.stt.language.lock().unwrap() = "de".to_owned();
+    *rig.llm.response.lock().unwrap() =
+        Ok("Ich komme morgen ins Büro und arbeite von zu Hause aus.".to_owned());
+    use_remote_rewrite(&rig);
+    dictate(&rig, speech_samples(3_200), said);
 }
 
 /// "Keep loaded" and a number of minutes are the user's word, whatever the system says.
