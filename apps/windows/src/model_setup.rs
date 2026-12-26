@@ -432,14 +432,12 @@ impl Setup {
         for (role, now) in [(ModelRole::Speech, speech), (ModelRole::Rewrite, rewrite)] {
             let running = self.run.as_ref().is_some_and(|run| run.role == role);
             let state = self.states.state(role);
-            // A download that runs or waits, and why the last one ended, say more than "missing".
-            let keeps = matches!(
-                (now, state),
-                (
-                    ModelState::Missing(None),
-                    ModelState::Missing(_) | ModelState::Queued
-                ) | (ModelState::Missing(Some(_)), ModelState::Missing(Some(_)))
-            );
+            // A download that waits, and why the last one ended, say more than what is missing.
+            let keeps = match state {
+                ModelState::Queued => now != ModelState::Installed,
+                ModelState::Missing(Some(_)) => matches!(now, ModelState::Missing(_)),
+                _ => false,
+            };
             if !running && !keeps {
                 self.states.set(role, now);
             }

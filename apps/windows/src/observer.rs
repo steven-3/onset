@@ -251,6 +251,13 @@ impl EngineObserver for WindowObserver {
         });
     }
 
+    fn on_dictation_unsaved(&self, entry: HistoryEntry) {
+        self.mailbox.push(QueuedEvent {
+            event: AppEvent::DictationUnsaved(Box::new(entry)),
+            at: (self.now)(),
+        });
+    }
+
     fn on_download_progress(&self, _progress: DownloadProgress) {}
 
     fn on_error(&self, error: InflectError) {
@@ -389,7 +396,8 @@ mod tests {
     // 5. Nested modal loops lose the menu trigger or other flags
     //    when draining non-menu signals, or duplicate fired timer IDs.
     // 6. A dictation History saved without pasting it posts nothing, so the menu misses a
-    //    cancelled or unpasted dictation; or its words ride along to the window thread.
+    //    cancelled or unpasted dictation; or its words ride along to the window thread. One that
+    //    nothing holds loses its last copy.
     // 7. WindowObserver does not tell the sound rules about the first audio, a release or a
     //    cancel, or does not apply the sounds switch at once.
     // 8. Setting the sounds switch on the window thread waits for the observer thread.
@@ -507,15 +515,15 @@ mod tests {
     }
 
     #[test]
-    fn window_observer_posts_a_saved_dictation_without_its_words() {
+    fn window_observer_posts_the_words_of_a_dictation_only_when_nothing_else_has_them() {
         let mailbox = Arc::new(UiMailbox::with_waker(|_| true));
         let observer = silent_observer(&mailbox);
 
-        observer.on_dictation_saved(HistoryEntry {
+        let entry = HistoryEntry {
             id: HistoryId::new("h1"),
             created_at: 1_000,
-            raw_text: "words never posted".to_owned(),
-            final_text: "words never posted".to_owned(),
+            raw_text: "the words".to_owned(),
+            final_text: "the words".to_owned(),
             mode: ModeId::clean(),
             model: ModelId::new("cohere"),
             app: None,
@@ -527,12 +535,18 @@ mod tests {
             style: None,
             rewrite: None,
             made: None,
-        });
+        };
+        observer.on_dictation_saved(entry.clone());
+        observer.on_dictation_unsaved(entry);
 
         let mut buf = VecDeque::new();
         mailbox.drain_into(&mut buf);
-        assert_eq!(buf.len(), 1);
+        assert_eq!(buf.len(), 2);
         assert!(matches!(buf[0].event, AppEvent::DictationSaved));
+        assert!(matches!(
+            &buf[1].event,
+            AppEvent::DictationUnsaved(entry) if entry.final_text == "the words"
+        ));
     }
 
     #[test]

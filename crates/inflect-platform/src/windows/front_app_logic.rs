@@ -192,19 +192,6 @@ impl FileDescriptionCache {
         }
         self.entries.insert(key, description);
     }
-
-    pub fn get_or_load(
-        &mut self,
-        exe_path: &str,
-        load: impl FnOnce(&str) -> Option<String>,
-    ) -> Option<String> {
-        if let Some(cached) = self.get(exe_path) {
-            return cached;
-        }
-        let loaded = load(exe_path);
-        self.insert(exe_path, loaded.clone());
-        loaded
-    }
 }
 
 pub fn build_app_context(

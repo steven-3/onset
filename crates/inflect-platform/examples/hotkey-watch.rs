@@ -189,12 +189,6 @@ fn main() -> ExitCode {
         print_event(count, event, event_ts_ns, callback_ts_ns);
     }
 
-    #[cfg(target_os = "windows")]
-    {
-        let health = listener.windows_health();
-        println!("windows health before stop: {health:?}");
-    }
-
     let _ = listener.stop();
     // Drain any release emitted synchronously during `stop()` so it is visible in output.
     while let Ok((event, event_ts_ns, callback_ts_ns)) = rx.try_recv() {

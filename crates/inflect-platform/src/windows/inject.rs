@@ -1,8 +1,8 @@
 use crate::windows::active_layout_has_altgr;
 use crate::windows::clipboard::{ClipboardGuard, clipboard_sequence_number};
 use crate::windows::clipboard_logic::{
-    ClipboardOpenOutcome, ClipboardSnapshot, DEFAULT_RESTORE_DELAY, PASTEBOARD_ENV,
-    RestoreCoordinator, RestoreWorkerOps, write_private_pasteboard,
+    ClipboardContent, ClipboardOpenOutcome, ClipboardSnapshot, DEFAULT_RESTORE_DELAY,
+    PASTEBOARD_ENV, RestoreCoordinator, RestoreWorkerOps, write_private_pasteboard,
 };
 use crate::windows::front_app::query_full_process_image_name;
 use crate::windows::front_app_logic::executable_filename;
@@ -57,14 +57,13 @@ struct Win32RestoreOps;
 impl RestoreWorkerOps for Win32RestoreOps {
     fn try_with_clipboard(
         &self,
-        f: impl FnOnce(Option<u64>, &mut dyn FnMut(&ClipboardSnapshot) -> Result<()>),
+        f: impl FnOnce(ClipboardContent, &mut dyn FnMut(&ClipboardSnapshot) -> Result<()>),
     ) -> ClipboardOpenOutcome {
         let Ok(lock) = ClipboardGuard::open() else {
             return ClipboardOpenOutcome::Busy;
         };
-        let paste_gen = lock.read_paste_generation();
         let mut restore = |snapshot: &ClipboardSnapshot| lock.restore_snapshot(snapshot);
-        f(paste_gen, &mut restore);
+        f(lock.content(), &mut restore);
         ClipboardOpenOutcome::Opened
     }
 }

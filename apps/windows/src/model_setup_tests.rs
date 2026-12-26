@@ -486,6 +486,21 @@ fn a_yes_while_the_other_model_comes_waits_for_it() {
     assert_eq!(downloads(&s.handle(Msg::Ended(1, Ok(())), ZERO)), []);
 }
 
+// Failure mode: a look at the folder says that the speech model does not load, or that another
+// one is there, and the button offers the download that already waits.
+#[test]
+fn a_speech_model_that_waits_for_its_download_says_so_after_a_look() {
+    for look in [broken(), found(Some("gone"), &[("other", false)], false)] {
+        let mut s = setup(asked());
+        s.handle(look.clone(), ZERO);
+        s.handle(Msg::Get(ModelRole::Rewrite), ZERO);
+        s.handle(Msg::Get(ModelRole::Speech), ZERO);
+        assert_eq!(s.states.speech, ModelState::Queued);
+        s.handle(look, ZERO);
+        assert_eq!(s.states.speech, ModelState::Queued);
+    }
+}
+
 #[test]
 fn a_failure_names_its_reason() {
     let network = InflectError::Network("x".to_owned());

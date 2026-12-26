@@ -10,7 +10,6 @@ use std::time::{Duration, Instant};
 
 const AX_TIMEOUT_SECS: f32 = 0.12;
 const MIN_FOCUS_TIMEOUT_SECS: f32 = 0.02;
-const MENU_SEARCH_BUDGET: Duration = Duration::from_millis(180);
 
 static SECURE_INPUT_LOCK: Mutex<()> = Mutex::new(());
 
@@ -50,12 +49,6 @@ pub fn copy_string_attribute(element: &AXUIElement, attr: &str) -> Option<String
     let value = copy_attribute_value(element, attr)?;
     let cf_str = value.downcast::<CFString>().ok()?;
     Some(cf_str.to_string())
-}
-
-pub fn copy_bool_attribute(element: &AXUIElement, attr: &str) -> Option<bool> {
-    let value = copy_attribute_value(element, attr)?;
-    let cf_bool = value.downcast::<CFBoolean>().ok()?;
-    Some(cf_bool.value())
 }
 
 pub fn copy_i32_attribute(element: &AXUIElement, attr: &str) -> Option<i32> {
@@ -121,13 +114,6 @@ pub fn is_attribute_settable(element: &AXUIElement, attr: &str) -> bool {
     // SAFETY: `out` points to stack storage of `Boolean` (`u8`).
     let err = unsafe { element.is_attribute_settable(&key, out) };
     err == AXError::Success && settable != 0
-}
-
-pub fn set_selected_text(element: &AXUIElement, text: &str) -> AXError {
-    let key = CFString::from_str("AXSelectedText");
-    let value = CFString::from_str(text);
-    // SAFETY: Both `key` and `value` are valid `CFString`s.
-    unsafe { element.set_attribute_value(&key, value.as_ref()) }
 }
 
 pub fn set_messaging_timeout(element: &AXUIElement, timeout_secs: f32) {
@@ -338,55 +324,4 @@ pub fn focused_window(
     copy_element_attribute(&app, "AXFocusedWindow")
         .map(titled)
         .or(around)
-}
-
-pub fn find_paste_menu_item(pid: libc::pid_t) -> Option<CFRetained<AXUIElement>> {
-    if !is_accessibility_trusted() {
-        return None;
-    }
-    // SAFETY: Valid pid.
-    let app = unsafe { AXUIElement::new_application(pid) };
-    set_messaging_timeout(&app, 0.15);
-    let menu_bar = copy_element_attribute(&app, "AXMenuBar")?;
-    let deadline = Instant::now() + MENU_SEARCH_BUDGET;
-    let top_items = copy_children(&menu_bar);
-
-    // Standard macOS menu bar order puts Edit at index 3 (Apple, App, File, Edit).
-    let mut indices: Vec<usize> = (0..top_items.len()).collect();
-    indices.sort_by_key(|&idx| idx.abs_diff(3));
-
-    for idx in indices {
-        if Instant::now() >= deadline {
-            break;
-        }
-        let Some(submenu) = copy_children(&top_items[idx]).into_iter().next() else {
-            continue;
-        };
-        for item in copy_children(&submenu) {
-            if Instant::now() >= deadline {
-                return None;
-            }
-            let cmd_char =
-                copy_string_attribute(&item, "AXMenuItemCmdChar").map(|s| s.to_ascii_lowercase());
-            let matches_key = cmd_char.as_deref() == Some("v")
-                || (cmd_char.as_deref().is_none_or(str::is_empty)
-                    && copy_string_attribute(&item, "AXTitle").as_deref() == Some("Paste"));
-            if !matches_key {
-                continue;
-            }
-            let modifiers = copy_i32_attribute(&item, "AXMenuItemCmdModifiers").unwrap_or(0);
-            let enabled = copy_bool_attribute(&item, "AXEnabled").unwrap_or(true);
-            if modifiers == 0 && enabled {
-                return Some(item);
-            }
-        }
-    }
-    None
-}
-
-pub fn press_element(element: &AXUIElement) -> AXError {
-    set_messaging_timeout(element, 0.6);
-    let action = CFString::from_str("AXPress");
-    // SAFETY: `element` and `action` are valid CF objects.
-    unsafe { element.perform_action(&action) }
 }

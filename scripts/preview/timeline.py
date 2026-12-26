@@ -58,7 +58,7 @@ import wave
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 OUT = ROOT / ".audit" / "preview"
-MODELS = pathlib.Path.home() / "Library/Application Support/Inflect/models"
+MODELS = pathlib.Path(subprocess.check_output([ROOT / "scripts/models-dir.sh"], text=True).strip())
 COHERE = MODELS / "cohere-transcribe-2.0-nano-Q8_0.gguf"
 PAUSE_SPLIT_MS = 300
 
@@ -235,6 +235,19 @@ def metrics(run, words):
     }
 
 
+def heard(run):
+    """A dictation without words ends without text, and so without times."""
+    return "finished_ms" in run
+
+
+def measure(runs, words):
+    for run in runs:
+        if not heard(run):
+            print(f"no words heard: {run['wav']}", file=sys.stderr)
+    return [metrics(run, words[pathlib.Path(run["wav"]).stem.split(".gap")[0]])
+            for run in runs if heard(run)]
+
+
 def cut_tag(wav):
     m = re.search(r"\.cut(\d+)", str(wav))
     return f"@{m.group(1)}" if m else ""
@@ -312,20 +325,19 @@ def cmd_run(args):
         raw = subprocess.run(cmd + [str(c) for c in clips], env=env_for(bin_dir, home),
                              stdout=subprocess.PIPE, text=True)
         watch.close()
-    lines = []
-    for line in raw.stdout.splitlines():
-        run = json.loads(line)
-        run["foreign"] = watch.during(run["started_unix_ms"], run["finished_ms"])
-        lines.append(json.dumps(run))
-    raw_out = "".join(l + "\n" for l in lines)
     path = out_dir / f"{args.mode}.jsonl"
-    path.write_text(raw_out)
+    path.write_text(raw.stdout)
+    runs = [json.loads(line) for line in raw.stdout.splitlines()]
+    for run in runs:
+        if heard(run):
+            run["foreign"] = watch.during(run["started_unix_ms"], run["finished_ms"])
+    path.write_text("".join(json.dumps(run) + "\n" for run in runs))
     errors = raw.returncode != 0
-    rows = [metrics(json.loads(l), words[pathlib.Path(json.loads(l)["wav"]).stem.split(".gap")[0]])
-            for l in lines]
+    rows = measure(runs, words)
     print_rows(rows)
     summary = summarize(rows)
     print("RESULT", json.dumps({"label": args.label, "mode": args.mode, "runs": len(rows),
+                                "silent": len(runs) - len(rows),
                                 "foreign": sum(r["foreign"] for r in rows),
                                 "errors": int(errors), **summary}))
     leftover = subprocess.run(["pgrep", "-f", str(bin_dir / "inflect-stt-worker")],
@@ -337,11 +349,8 @@ def cmd_run(args):
 
 def cmd_report(args):
     words = load_words(args.words)
-    rows = []
-    for path in args.runs:
-        for line in pathlib.Path(path).read_text().splitlines():
-            run = json.loads(line)
-            rows.append(metrics(run, words[pathlib.Path(run["wav"]).stem.split(".gap")[0]]))
+    rows = measure([json.loads(line) for path in args.runs
+                    for line in pathlib.Path(path).read_text().splitlines()], words)
     print_rows(rows)
     print("RESULT", json.dumps(summarize(rows)))
 

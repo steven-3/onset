@@ -90,13 +90,11 @@ if [[ -f "$INSTALLER" && "$INSTALLER" != "$REPO_ROOT"/* ]]; then
 fi
 
 # Resolve optional read-only models directory for Step 5.
-MODELS_DIR=""
-if [[ -n "${INFLECT_MODELS_DIR:-}" && -d "$INFLECT_MODELS_DIR" ]]; then
-    MODELS_DIR="$(cd "$INFLECT_MODELS_DIR" && pwd)"
-elif [[ -d "$HOME/Library/Application Support/Onset/models" ]]; then
-    MODELS_DIR="$HOME/Library/Application Support/Onset/models"
-elif [[ -d "$HOME/Library/Application Support/Inflect/models" ]]; then
-    MODELS_DIR="$HOME/Library/Application Support/Inflect/models"
+MODELS_DIR="$(./scripts/models-dir.sh)"
+if [[ -d "$MODELS_DIR" ]]; then
+    MODELS_DIR="$(cd "$MODELS_DIR" && pwd)"
+else
+    MODELS_DIR=""
 fi
 
 # Compile small test-only Windows helpers into target/windows-wine/bin/.

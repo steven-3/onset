@@ -1,7 +1,8 @@
 use crate::metrics::{ProcessMemSnapshot, mem_for_pid, self_mem};
 use inflect_core::{
     AudioLevel, DownloadProgress, EngineObserver, EngineStatus, HistoryEntry, InflectError, ModeId,
-    ModelId, PasteBehavior, PermissionKind, PermissionState, RecordingTrigger, Result, Timings,
+    ModelId, PasteBehavior, PermissionKind, PermissionState, RecordingTrigger, Result, Settings,
+    Timings,
 };
 use inflect_engine::Engine;
 use serde::{Deserialize, Serialize};
@@ -9,6 +10,7 @@ use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+/// For a WAV file, from key down to the text.
 const SESSION_TIMEOUT: Duration = Duration::from_secs(180);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -27,6 +29,23 @@ pub struct DictationSessionOutcome {
     pub llm_helper_mem: Option<ProcessMemSnapshot>,
 }
 
+/// How a dictation ended. No entry and no error means that no words were heard.
+pub struct SessionEnd {
+    pub entry: Option<HistoryEntry>,
+    /// Why the text went to the clipboard instead of the cursor.
+    pub fallback: Option<String>,
+    error: Option<InflectError>,
+}
+
+impl SessionEnd {
+    pub fn into_entry(self) -> Result<HistoryEntry> {
+        self.entry.ok_or_else(|| {
+            self.error
+                .unwrap_or_else(|| InflectError::Stt("no words were heard".to_owned()))
+        })
+    }
+}
+
 #[derive(Default)]
 struct SessionWatchState {
     saw_active: bool,
@@ -37,23 +56,23 @@ struct SessionWatchState {
     done: bool,
 }
 
-struct SessionObserver {
+pub struct SessionObserver {
+    /// Whether the status and the live words go to stderr as they come.
+    prints_progress: bool,
     state: Mutex<SessionWatchState>,
     cvar: Condvar,
 }
 
 impl SessionObserver {
-    fn new() -> Arc<Self> {
+    pub fn new(prints_progress: bool) -> Arc<Self> {
         Arc::new(Self {
+            prints_progress,
             state: Mutex::new(SessionWatchState::default()),
             cvar: Condvar::new(),
         })
     }
 
-    fn wait_done(
-        &self,
-        timeout: Duration,
-    ) -> Result<(Option<HistoryEntry>, Option<String>, Option<InflectError>)> {
+    pub fn wait_done(&self, timeout: Duration) -> Result<SessionEnd> {
         let deadline = Instant::now() + timeout;
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         while !guard.done {
@@ -70,16 +89,19 @@ impl SessionObserver {
                 .unwrap_or_else(|e| e.into_inner());
             guard = next;
         }
-        Ok((
-            guard.finished.take(),
-            guard.delivery_fallback.take(),
-            guard.last_error.take(),
-        ))
+        Ok(SessionEnd {
+            entry: guard.finished.take(),
+            fallback: guard.delivery_fallback.take(),
+            error: guard.last_error.take(),
+        })
     }
 }
 
 impl EngineObserver for SessionObserver {
     fn on_status_changed(&self, status: EngineStatus) {
+        if self.prints_progress {
+            eprintln!("[status] {status:?}");
+        }
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         match status {
             EngineStatus::Recording { .. }
@@ -105,7 +127,15 @@ impl EngineObserver for SessionObserver {
 
     fn on_audio_level(&self, _level: AudioLevel) {}
 
-    fn on_partial_text(&self, _text: String) {}
+    fn on_partial_text(&self, text: String) {
+        if self.prints_progress {
+            eprintln!("[partial] {text}");
+        }
+    }
+
+    fn shows_live_text(&self) -> bool {
+        self.prints_progress
+    }
 
     fn on_dictation_finished(&self, entry: HistoryEntry) {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -123,6 +153,24 @@ impl EngineObserver for SessionObserver {
         }
         guard.last_error = Some(error);
     }
+}
+
+/// `settings` with the mode and the speech model asked for on the command line.
+pub fn with_choices(
+    mut settings: Settings,
+    mode: Option<&ModeId>,
+    model: Option<&ModelId>,
+) -> Result<Settings> {
+    if let Some(mode) = mode {
+        if settings.find_mode(mode).is_none() {
+            return Err(InflectError::Io(format!("unknown mode: {mode}")));
+        }
+        settings.mode = mode.clone();
+    }
+    if let Some(model) = model {
+        settings.speech_model = Some(model.clone());
+    }
+    Ok(settings)
 }
 
 pub fn run_wav_session(
@@ -156,38 +204,18 @@ pub fn run_wav_session(
     };
 
     let current = engine.settings();
-    let desired_paste = PasteBehavior {
+    let mut settings = with_choices(current.clone(), mode, model)?;
+    settings.paste = PasteBehavior {
         paste_at_cursor,
         restore_clipboard: paste_at_cursor,
     };
-    let mut updated = current.clone();
-    let mut changed = false;
-    if let Some(m) = mode
-        && &updated.mode != m
-    {
-        if updated.find_mode(m).is_none() {
-            return Err(InflectError::Io(format!("unknown mode: {m}")));
-        }
-        updated.mode = m.clone();
-        changed = true;
-    }
-    if let Some(m) = model
-        && updated.speech_model.as_ref() != Some(m)
-    {
-        updated.speech_model = Some(m.clone());
-        changed = true;
-    }
-    if updated.paste != desired_paste {
-        updated.paste = desired_paste;
-        changed = true;
-    }
-    if changed {
-        engine.update_settings(updated)?;
+    if settings != current {
+        engine.use_settings(settings)?;
     }
 
     engine.set_audio_wav(Some(wav_path))?;
 
-    let observer = SessionObserver::new();
+    let observer = SessionObserver::new(false);
     engine.set_observer(Some(observer.clone()));
     let begin_res = engine.begin_dictation(RecordingTrigger::Hold);
     if let Err(err) = begin_res {
@@ -198,14 +226,9 @@ pub fn run_wav_session(
     let waited = observer.wait_done(SESSION_TIMEOUT);
     engine.set_observer(None);
 
-    let (finished, delivery_fallback, last_error) = waited?;
-    let Some(entry) = finished else {
-        return Err(last_error.unwrap_or_else(|| {
-            InflectError::Stt(
-                "dictation ended without a transcript (no audio or empty transcript)".to_owned(),
-            )
-        }));
-    };
+    let mut end = waited?;
+    let delivery_fallback = end.fallback.take();
+    let entry = end.into_entry()?;
 
     let delivery = if let Some(detail) = pre_clipboard_reason {
         DeliveryReport {
@@ -275,4 +298,26 @@ pub fn print_dictation_outcome(outcome: &DictationSessionOutcome) {
 
 fn fmt_opt_u32(v: Option<u32>) -> String {
     v.map_or_else(|| "-".to_owned(), |n| n.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_that_were_copied_instead_of_pasted_are_not_an_error() {
+        let entry: HistoryEntry = serde_json::from_str(
+            r#"{"id":"1","created_at":0,"raw_text":"hi","final_text":"Hi","mode":"clean",
+                "model":"m","app":null,"audio_ms":1000,"timings":{}}"#,
+        )
+        .unwrap();
+        let observer = SessionObserver::new(false);
+        observer.on_status_changed(EngineStatus::Delivering);
+        observer.on_error(InflectError::Deliver("no permission to paste".to_owned()));
+        observer.on_dictation_finished(entry);
+
+        let end = observer.wait_done(Duration::ZERO).unwrap();
+        assert!(end.fallback.as_deref().unwrap().contains("no permission"));
+        assert_eq!(end.into_entry().unwrap().final_text, "Hi");
+    }
 }

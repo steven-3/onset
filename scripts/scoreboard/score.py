@@ -35,15 +35,17 @@ import judge  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 CASES = ROOT / "fixtures/scoreboard"
 OUT = Path(os.environ.get("SCOREBOARD_OUT", ROOT / ".audit/scoreboard"))
-MODELS = Path(os.environ.get("SCOREBOARD_MODELS", Path.home() / "Library/Application Support/Inflect/models"))
+MODELS = Path(os.environ.get("SCOREBOARD_MODELS") or subprocess.check_output([ROOT / "scripts/models-dir.sh"], text=True).strip())
 SPEECH = "cohere-transcribe-2.0-nano"
 SPEECH_FILES = {"cohere-transcribe-2.0-nano": "cohere-transcribe-2.0-nano-Q8_0.gguf",
                 "parakeet-unified-en-0.6b": "parakeet-unified-en-0.6b-Q8_0.gguf",
                 "whisper-large-v3-turbo": "whisper-large-v3-turbo-Q8_0.gguf",
                 "cohere-transcribe-2.0": "cohere-transcribe-2.0-Q8_0.gguf"}
 LLM = "qwen2.5-1.5b-instruct-q4_k_m"
-# The app gives the model this long after release: Clean 400 ms, every other style 2,500 ms.
-LIMITS = {"clean": 400}
+# The app gives the model this many ms after release. Rules write Clean and Prompt, and the model
+# only takes more out.
+LIMITS = {"clean": 400, "prompt": 400}
+OTHER_LIMIT = 2500
 VOICES = ["Samantha", "Daniel", "Karen", "Rishi", "Eddy (English (US))", "Moira", "Tessa", "Reed (English (US))"]
 RATES = [175, 195, 215, 235, 165, 205]
 
@@ -406,9 +408,9 @@ def report(result, worst=10):
         times = sorted(r[key] for r in rows if r.get(key) is not None)
         if times:
             page.append(f"  {name:<16} middle {statistics.median(times):5.0f} ms   nine of ten under {times[int(0.9 * (len(times) - 1))]:5.0f} ms   longest {times[-1]:5.0f} ms")
-    late = [r["id"] for r in rows if (r.get("polish_ms") or 0) > LIMITS.get(r.get("mode"), 2500)]
+    late = [r["id"] for r in rows if (r.get("polish_ms") or 0) > LIMITS.get(r.get("mode"), OTHER_LIMIT)]
     if late and not how["limits"]:
-        page.append(f"  {len(late)} rewrites took longer here than the app waits (Clean 400 ms, others 2,500 ms); there the rules' text goes out")
+        page.append(f"  {len(late)} rewrites took longer here than the app waits (Clean and Prompt 400 ms, others 2,500 ms); there the rules' text goes out")
     unused = [r for r in rows if r.get("why_not")]
     if unused:
         page.append(f"  the rewrite was refused in whole or part in {len(unused)} dictations")
@@ -513,12 +515,10 @@ def spread(changes, rounds=2000):
 
 
 def show(args):
-    result = load(args.label)
-    said = {c["id"]: c["said"] for c in cases()}
-    for r in result["rows"]:
+    for r in load(args.label)["rows"]:
         if r["id"] in args.ids:
             print(f"{r['id']} {r['place']} {r['half']}  {r['points']:.1f} points  mode {r.get('mode')}  model used: {r.get('used_llm')} {r.get('why_not') or ''}")
-            for name, text in (("said", said.get(r["id"], "")), ("heard", r["heard"]), ("wrote", r["final"]), ("want", r["want"])):
+            for name, text in (("said", r["said"]), ("heard", r["heard"]), ("wrote", r["final"]), ("want", r["want"])):
                 print(f"--- {name}\n{text}")
             for loss in r["losses"]:
                 print(f"  {loss['points']:5.1f}  {loss['kind']} [{loss['detail']}]")

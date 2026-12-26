@@ -201,7 +201,14 @@ impl Model {
             return vec![Effect::Focus(first)];
         }
         let number = self.next_number();
-        let Some(Sheet::Service(sheet)) = &mut self.sheet else {
+        // A test may end while "Disconnect?" is open over the service it tests.
+        let open = match &mut self.sheet {
+            Some(Sheet::Confirm(confirm)) if matches!(msg, ServiceMsg::Tested(..)) => {
+                confirm.back.as_deref_mut()
+            }
+            open => open.as_mut(),
+        };
+        let Some(Sheet::Service(sheet)) = open else {
             return Vec::new();
         };
         match msg {

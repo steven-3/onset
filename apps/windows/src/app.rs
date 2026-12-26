@@ -16,7 +16,9 @@ use crate::process::{
     disable_power_throttling, enable_per_monitor_dpi_v2, install_panic_hook,
     open_folder_in_explorer, open_page, read_tray_theme, suppress_error_dialogs, to_wide,
 };
-use crate::recent::{RecentList, menu_read_wait, recent_menu_items, text_to_copy};
+use crate::recent::{
+    RecentList, kept_from_password_field, menu_read_wait, recent_menu_items, text_to_copy,
+};
 use crate::recent_source::{EngineRecentSource, copy_to_clipboard};
 use crate::settings_menu::{LAUNCH_AT_LOGIN_ID, MenuSettings, SettingChange, apply_setting_change};
 use crate::shutdown::{NORMAL_QUIT_TIMEOUT, ShutdownBeginGuard, ShutdownController};
@@ -619,6 +621,22 @@ impl AppHost {
             BarButton::GetSpeechModel => {
                 self.dispatch_event(AppEvent::ModelChosen(ModelRole::Speech), now);
             }
+            BarButton::CopyWords => self.copy_unsaved(),
+        }
+    }
+
+    /// Copies the words the bar still has. When that fails the bar stays, to try again.
+    fn copy_unsaved(&mut self) {
+        let Some(entry) = self.presenter.unsaved() else {
+            return;
+        };
+        match copy_to_clipboard(&entry.final_text, kept_from_password_field(entry)) {
+            Ok(()) => self.dispatch_event(AppEvent::UnsavedCopied, self.origin.elapsed()),
+            Err(err) => append_shell_log(
+                self.logs_dir.as_deref(),
+                "bar",
+                &format!("{COPY_FAILED}: {err}"),
+            ),
         }
     }
 

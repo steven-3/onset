@@ -146,8 +146,6 @@ fn live_hold_and_release_emits_exact_down_and_up() {
         )
         .expect("listener start failed");
 
-    let health = listener.windows_health();
-    assert!(health.keyboard_hook_live);
     assert_eq!(listener.tap_stats().tap_kind, Some(HotkeyTapKind::Active));
 
     env.key_down(VK_RCONTROL, true);
@@ -276,7 +274,7 @@ fn live_fifty_start_stop_cycles_stay_clean_and_responsive() {
             )
             .unwrap_or_else(|err| panic!("start failed on cycle {cycle}: {err}"));
         assert!(
-            listener.windows_health().keyboard_hook_live,
+            listener.tap_stats().tap_kind.is_some(),
             "keyboard hook not live on cycle {cycle}"
         );
 

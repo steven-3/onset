@@ -103,7 +103,7 @@ Because existing installs trust the compiled-in public key in `crates/inflect-up
 		--out-seed /secure/path/new-signing-seed.b64 \
 		--out-pub /secure/path/new-public-key.b64
 	```
-2. Update `RELEASE_PUBLIC_KEY_B64` in `crates/inflect-update/src/lib.rs` to the new public key.
-3. Ship one bridge Stable release built with the new public key compiled in, but sign that release's manifest with the **old** signing key so existing installs accept and install the bridge build.
-4. Once installs have moved to the bridge release, replace `ONSET_RELEASE_SIGNING_KEY` in GitHub Secrets and `~/.local/share/onset-release/signing-seed.b64` with the new seed. All subsequent releases are signed with the new key.
+2. Note the old public key, then put the new one into `RELEASE_PUBLIC_KEY_B64` in `crates/inflect-update/src/lib.rs`.
+3. Set `ONSET_RELEASE_OLD_PUBLIC_KEY` to the old public key: as a repository variable in GitHub (**Settings > Secrets and variables > Actions > Variables**), or in the shell of a local release. Leave the signing key as it is. The next Stable and the next Nightly are the bridge: they carry the new key and are signed with the **old** one, so existing installs accept them. While the variable is set, `scripts/release.sh` checks the signature against the old key.
+4. Once installs have moved to the bridge release, replace `ONSET_RELEASE_SIGNING_KEY` in GitHub Secrets and `~/.local/share/onset-release/signing-seed.b64` with the new seed, and delete `ONSET_RELEASE_OLD_PUBLIC_KEY`. All later releases are signed with the new key. Until the first of them is out, an app on the bridge release says that it could not check for updates, because it trusts only the new key.
 5. If a signing key is compromised, replace `RELEASE_PUBLIC_KEY_B64` and `ONSET_RELEASE_SIGNING_KEY` immediately, publish a fresh signed release, and direct users to download it manually from `https://github.com/steven-3/onset/releases`.

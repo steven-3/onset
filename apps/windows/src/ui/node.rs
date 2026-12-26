@@ -601,6 +601,8 @@ pub struct Item {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scroll {
     pub id: String,
+    /// Its place in `Layout::items`.
+    at: usize,
     pub rect: Rect,
     /// How high its children are together.
     pub content: f32,
@@ -683,6 +685,7 @@ impl Layout {
                 .clamp(0.0, furthest);
             self.scrolls.push(Scroll {
                 id: node.id.clone(),
+                at,
                 rect,
                 content,
                 offset,
@@ -797,8 +800,12 @@ impl Layout {
             .map_or(&[], |item| &item.context)
     }
 
+    /// What the wheel scrolls at a point.
     pub fn scroll_at(&self, x: f32, y: f32) -> Option<&Scroll> {
-        self.scrolls.iter().rev().find(|area| area.rect.has(x, y))
+        let reach = self.reach();
+        self.scrolls
+            .iter()
+            .rfind(|area| reach.contains(&area.at) && area.rect.has(x, y))
     }
 
     /// The next part Tab goes to from `from`, or the one before it.

@@ -89,6 +89,12 @@ impl Engine {
         self.try_ask(move |engine| engine.update_settings(settings))
     }
 
+    /// Applies `settings` to this engine and leaves the user's file as it is, for a command whose
+    /// options hold for one run.
+    pub fn use_settings(&self, settings: Settings) -> Result<()> {
+        self.try_ask(move |engine| engine.apply_settings(settings, false))
+    }
+
     /// The mode Auto uses, or would use, in the app in front. Reads that app, and in a browser its
     /// page, which can take half a second. A dictation does not wait for it.
     pub fn auto_here(&self) -> Result<StyleChoice> {

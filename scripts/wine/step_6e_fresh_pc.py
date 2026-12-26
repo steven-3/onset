@@ -112,38 +112,18 @@ def step_6e_fresh_pc(
     fb_file: Path | None,
     report_dir: Path,
 ) -> dict[str, Any]:
-    log_file = "06e-fresh-pc.log"
-    logs: list[str] = []
+    name = "Virtual display: a fresh PC, from setup to the first dictation"
+    report = tools.StepReport("step6e", name, report_dir, "06e-fresh-pc.log")
+    logs = report.logs
     checks = tools.AssertionLog()
     screenshots: list[str] = []
-    t0 = time.monotonic()
 
-    def finish(skipped: str = "") -> dict[str, Any]:
-        lines = checks.lines()
-        tools.append_log(logs, "Assertions", "\n".join(lines))
-        (report_dir / log_file).write_text("\n\n".join(logs) + "\n", encoding="utf-8")
-        failed = checks.failed
-        verdict, summary = "PASS", f"all {len(checks.items)} assertions passed"
-        if skipped:
-            verdict, summary = "SKIPPED", skipped
-        elif failed:
-            verdict = "FAIL"
-            summary = f"{len(failed)} of {len(checks.items)} assertions failed: " + "; ".join(failed[:3])
-        return {
-            "id": "step6e",
-            "name": "Virtual display: a fresh PC, from setup to the first dictation",
-            "verdict": verdict,
-            "summary": summary,
-            "details": lines or [summary],
-            "assertions": [{"ok": ok, "what": what, "detail": detail} for ok, what, detail in checks.items],
-            "screenshots": screenshots,
-            "log_file": log_file,
-            "duration_secs": round(time.monotonic() - t0, 3),
-        }
+    def finish() -> dict[str, Any]:
+        return report.judge(checks, screenshots=screenshots)
 
     model = models_dir / MODEL_FILE if models_dir else None
     if model is None or not model.is_file():
-        return finish(f"no {MODEL_FILE} to serve (set INFLECT_MODELS_DIR)")
+        return report.done("SKIPPED", f"no {MODEL_FILE} to serve (set INFLECT_MODELS_DIR)")
     if installer is None or not installer.is_file():
         checks.check(False, "the fresh PC setup program was built", str(installer))
         return finish()

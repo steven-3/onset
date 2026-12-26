@@ -1,4 +1,4 @@
-use inflect_core::{InflectError, ModelKind, PermissionKind, PermissionState, Result};
+use inflect_core::{InstalledModel, ModelId, ModelKind, PermissionKind, PermissionState, Result};
 use inflect_engine::{Engine, rotated_log_path};
 use std::fs;
 use std::path::Path;
@@ -8,7 +8,6 @@ enum Verdict {
     Ok,
     Warn,
     Fail,
-    NotImplemented,
 }
 
 impl Verdict {
@@ -17,7 +16,6 @@ impl Verdict {
             Self::Ok => "OK",
             Self::Warn => "WARN",
             Self::Fail => "FAIL",
-            Self::NotImplemented => "NOT_IMPLEMENTED",
         }
     }
 }
@@ -102,11 +100,6 @@ pub fn run_doctor(engine: &Engine, json: bool) -> Result<()> {
             verdict: Verdict::Warn,
             detail: "no microphone input devices found".to_owned(),
         }),
-        Err(InflectError::NotImplemented(detail)) => checks.push(CheckLine {
-            name: "devices",
-            verdict: Verdict::NotImplemented,
-            detail,
-        }),
         Err(err) => checks.push(CheckLine {
             name: "devices",
             verdict: Verdict::Fail,
@@ -115,102 +108,30 @@ pub fn run_doctor(engine: &Engine, json: bool) -> Result<()> {
     }
 
     let settings = engine.settings();
-    let installed_check = engine.installed_models();
-    match (&settings.speech_model, installed_check) {
-        (_, Err(InflectError::NotImplemented(detail))) => checks.push(CheckLine {
-            name: "model",
-            verdict: Verdict::NotImplemented,
-            detail: format!(
-                "configured={} ({detail})",
-                settings
-                    .speech_model
-                    .as_ref()
-                    .map_or("none", |m| m.as_str())
-            ),
-        }),
-        (Some(active), Ok(installed)) => {
-            let speech_installed = installed
-                .iter()
-                .filter(|m| m.spec.kind == ModelKind::Speech)
-                .count();
-            let llm_installed = installed
-                .iter()
-                .filter(|m| m.spec.kind == ModelKind::Llm)
-                .count();
-            if let Some(found) = installed.iter().find(|m| &m.spec.id == active) {
-                checks.push(CheckLine {
-                    name: "model",
-                    verdict: Verdict::Ok,
-                    detail: format!(
-                        "active={} at {} ({} speech, {} llm installed)",
-                        active,
-                        found.path.display(),
-                        speech_installed,
-                        llm_installed
-                    ),
-                });
-            } else {
-                checks.push(CheckLine {
-                    name: "model",
-                    verdict: Verdict::Fail,
-                    detail: format!(
-                        "configured model '{active}' is not installed ({speech_installed} speech, {llm_installed} llm installed)"
-                    ),
-                });
-            }
-        }
-        (None, Ok(installed)) => {
-            let speech_installed = installed
-                .iter()
-                .filter(|m| m.spec.kind == ModelKind::Speech)
-                .count();
-            let llm_installed = installed
-                .iter()
-                .filter(|m| m.spec.kind == ModelKind::Llm)
-                .count();
-            if let Some(rec) = installed
-                .iter()
-                .find(|m| m.spec.kind == ModelKind::Speech && m.spec.recommended)
-            {
-                checks.push(CheckLine {
-                    name: "model",
-                    verdict: Verdict::Ok,
-                    detail: format!(
-                        "default={} (recommended) at {} ({} speech, {} llm installed)",
-                        rec.spec.id,
-                        rec.path.display(),
-                        speech_installed,
-                        llm_installed
-                    ),
-                });
-            } else {
-                checks.push(CheckLine {
-                    name: "model",
-                    verdict: Verdict::Warn,
-                    detail: format!(
-                        "no active speech model selected ({speech_installed} speech, {llm_installed} llm installed)"
-                    ),
-                });
-            }
-        }
-        (_, Err(err)) => checks.push(CheckLine {
+    checks.push(match engine.installed_models() {
+        Ok(installed) => check_model(settings.speech_model.as_ref(), &installed),
+        Err(err) => CheckLine {
             name: "model",
             verdict: Verdict::Fail,
             detail: err.to_string(),
-        }),
-    }
+        },
+    });
 
-    let vocab_count = engine.list_vocab().map(|v| v.len()).unwrap_or(0);
-    let history_count = engine.history().map(|h| h.len()).unwrap_or(0);
+    let vocab = engine.list_vocab().map(|entries| entries.len());
+    let history = engine.history().map(|entries| entries.len());
     checks.push(CheckLine {
         name: "stores",
-        verdict: Verdict::Ok,
+        verdict: if vocab.is_ok() && history.is_ok() {
+            Verdict::Ok
+        } else {
+            Verdict::Fail
+        },
         detail: format!(
             "modes={} providers={} vocab={} history={} active_mode={} hotkey={}",
             settings.modes.len(),
             settings.providers.len(),
-            vocab_count,
-            history_count,
+            format_store_count(vocab),
+            format_store_count(history),
             settings.mode,
             settings.hotkey
         ),
@@ -224,53 +145,24 @@ pub fn run_doctor(engine: &Engine, json: bool) -> Result<()> {
 
     let log_path = paths.log_path();
     let app_log = read_app_log_summary(&log_path);
-    checks.push(match app_log.latest_readiness {
-        Some(line) => CheckLine {
-            name: "app_log.readiness",
-            verdict: Verdict::Ok,
-            detail: format!("from app log ({}): {line}", log_path.display()),
-        },
-        None if app_log.log_exists => CheckLine {
-            name: "app_log.readiness",
-            verdict: Verdict::Warn,
-            detail: format!(
-                "from app log ({}): no readiness line recorded yet",
-                log_path.display()
+    for (name, what, latest) in [
+        ("app_log.readiness", "readiness", &app_log.latest_readiness),
+        ("app_log.dictation", "dictation", &app_log.latest_dictation),
+    ] {
+        let (verdict, found) = match latest {
+            Some(line) => (Verdict::Ok, line.clone()),
+            None if app_log.log_exists => (Verdict::Warn, format!("no {what} line recorded yet")),
+            None => (
+                Verdict::Warn,
+                "not found (written only by the Onset app)".to_owned(),
             ),
-        },
-        None => CheckLine {
-            name: "app_log.readiness",
-            verdict: Verdict::Warn,
-            detail: format!(
-                "from app log ({}): not found (written only by the Onset app)",
-                log_path.display()
-            ),
-        },
-    });
-
-    checks.push(match app_log.latest_dictation {
-        Some(line) => CheckLine {
-            name: "app_log.dictation",
-            verdict: Verdict::Ok,
-            detail: format!("from app log ({}): {line}", log_path.display()),
-        },
-        None if app_log.log_exists => CheckLine {
-            name: "app_log.dictation",
-            verdict: Verdict::Warn,
-            detail: format!(
-                "from app log ({}): no dictation line recorded yet",
-                log_path.display()
-            ),
-        },
-        None => CheckLine {
-            name: "app_log.dictation",
-            verdict: Verdict::Warn,
-            detail: format!(
-                "from app log ({}): not found (written only by the Onset app)",
-                log_path.display()
-            ),
-        },
-    });
+        };
+        checks.push(CheckLine {
+            name,
+            verdict,
+            detail: format!("from app log ({}): {found}", log_path.display()),
+        });
+    }
 
     for check in checks {
         println!(
@@ -282,6 +174,54 @@ pub fn run_doctor(engine: &Engine, json: bool) -> Result<()> {
     }
 
     Ok(())
+}
+
+fn check_model(active: Option<&ModelId>, installed: &[InstalledModel]) -> CheckLine {
+    let count = |kind| installed.iter().filter(|m| m.spec.kind == kind).count();
+    let counts = format!(
+        "({} speech, {} llm installed)",
+        count(ModelKind::Speech),
+        count(ModelKind::Llm)
+    );
+    let (verdict, detail) = if let Some(active) = active {
+        match installed.iter().find(|m| &m.spec.id == active) {
+            Some(found) => (
+                Verdict::Ok,
+                format!("active={active} at {} {counts}", found.path.display()),
+            ),
+            None => (
+                Verdict::Fail,
+                format!("configured model '{active}' is not installed {counts}"),
+            ),
+        }
+    } else {
+        match installed
+            .iter()
+            .find(|m| m.spec.kind == ModelKind::Speech && m.spec.recommended)
+        {
+            Some(rec) => (
+                Verdict::Ok,
+                format!(
+                    "default={} (recommended) at {} {counts}",
+                    rec.spec.id,
+                    rec.path.display()
+                ),
+            ),
+            None => (
+                Verdict::Warn,
+                format!("no active speech model selected {counts}"),
+            ),
+        }
+    };
+    CheckLine {
+        name: "model",
+        verdict,
+        detail,
+    }
+}
+
+fn format_store_count(count: Result<usize>) -> String {
+    count.map_or_else(|err| format!("unreadable ({err})"), |n| n.to_string())
 }
 
 fn read_app_log_summary(log_path: &Path) -> AppLogSummary {
@@ -458,49 +398,17 @@ fn format_windows_storage_check(
 }
 
 #[cfg(any(test, target_os = "windows"))]
-fn format_windows_gpu_check(vulkan_loaded: bool, adapters: &[String]) -> CheckLine {
-    let adapter_text = if adapters.is_empty() {
+fn format_windows_gpu_check(adapters: &[String]) -> CheckLine {
+    let names = if adapters.is_empty() {
         "none detected".to_owned()
     } else {
         adapters.join(", ")
     };
-    if vulkan_loaded {
-        CheckLine {
-            name: "windows.gpu",
-            verdict: Verdict::Ok,
-            detail: format!("vulkan-1.dll=present adapters=[{adapter_text}]"),
-        }
-    } else {
-        CheckLine {
-            name: "windows.gpu",
-            verdict: Verdict::Warn,
-            detail: format!("vulkan-1.dll=missing adapters=[{adapter_text}]"),
-        }
-    }
-}
-
-#[cfg(any(test, target_os = "windows"))]
-fn format_windows_vc_runtime_check(dll_results: &[(&str, bool)]) -> CheckLine {
-    let missing: Vec<&str> = dll_results
-        .iter()
-        .filter_map(|&(name, present)| (!present).then_some(name))
-        .collect();
-    if missing.is_empty() {
-        let names: Vec<&str> = dll_results.iter().map(|&(name, _)| name).collect();
-        CheckLine {
-            name: "windows.vc_runtime",
-            verdict: Verdict::Ok,
-            detail: format!("present ({})", names.join(", ")),
-        }
-    } else {
-        CheckLine {
-            name: "windows.vc_runtime",
-            verdict: Verdict::Warn,
-            detail: format!(
-                "missing {} (required by dynamically linked helpers)",
-                missing.join(", ")
-            ),
-        }
+    // Only for a report. Onset's models run on the processor, so no adapter is a fault.
+    CheckLine {
+        name: "windows.gpu",
+        verdict: Verdict::Ok,
+        detail: format!("adapters=[{names}]"),
     }
 }
 
@@ -538,30 +446,9 @@ fn append_windows_checks(checks: &mut Vec<CheckLine>, paths: &inflect_core::Data
         free_bytes,
     ));
 
-    let vulkan_present = windows_dll_loadable(
-        "vulkan-1.dll",
-        windows_sys::Win32::System::LibraryLoader::LOAD_LIBRARY_SEARCH_SYSTEM32,
-    );
-    let adapters = crate::metrics::windows_gpu_adapters();
-    checks.push(format_windows_gpu_check(vulkan_present, &adapters));
-
-    let vc_flags = windows_sys::Win32::System::LibraryLoader::LOAD_LIBRARY_SEARCH_APPLICATION_DIR
-        | windows_sys::Win32::System::LibraryLoader::LOAD_LIBRARY_SEARCH_SYSTEM32;
-    let vc_results = [
-        (
-            "vcruntime140.dll",
-            windows_dll_loadable("vcruntime140.dll", vc_flags),
-        ),
-        (
-            "vcruntime140_1.dll",
-            windows_dll_loadable("vcruntime140_1.dll", vc_flags),
-        ),
-        (
-            "msvcp140.dll",
-            windows_dll_loadable("msvcp140.dll", vc_flags),
-        ),
-    ];
-    checks.push(format_windows_vc_runtime_check(&vc_results));
+    checks.push(format_windows_gpu_check(
+        &crate::metrics::windows_gpu_adapters(),
+    ));
 }
 
 #[cfg(target_os = "windows")]
@@ -653,22 +540,6 @@ fn windows_available_disk_space(path: &Path) -> Option<u64> {
         )
     };
     (ok != 0).then_some(available)
-}
-
-#[cfg(target_os = "windows")]
-fn windows_dll_loadable(name: &str, flags: u32) -> bool {
-    use windows_sys::Win32::Foundation::FreeLibrary;
-    use windows_sys::Win32::System::LibraryLoader::LoadLibraryExW;
-
-    let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-    let module = unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), flags) };
-    if module.is_null() {
-        return false;
-    }
-    unsafe {
-        FreeLibrary(module);
-    }
-    true
 }
 
 fn format_data_paths_detail(paths: &inflect_core::DataPaths) -> String {
@@ -915,18 +786,9 @@ mod tests {
         assert_eq!(healthy_storage.verdict, Verdict::Ok);
         assert!(healthy_storage.detail.contains("20.0 GB free"));
 
-        let gpu_ok = format_windows_gpu_check(true, &["NVIDIA GeForce RTX 4070".to_owned()]);
-        assert_eq!(gpu_ok.verdict, Verdict::Ok);
-        assert!(gpu_ok.detail.contains("vulkan-1.dll=present"));
-
-        let gpu_missing = format_windows_gpu_check(false, &[]);
-        assert_eq!(gpu_missing.verdict, Verdict::Warn);
-        assert!(gpu_missing.detail.contains("vulkan-1.dll=missing"));
-        assert!(
-            !gpu_missing.detail.contains("CPU"),
-            "GPU row must not claim helpers fall back to CPU: {}",
-            gpu_missing.detail
-        );
+        let gpu = format_windows_gpu_check(&["NVIDIA GeForce RTX 4070".to_owned()]);
+        assert_eq!(gpu.detail, "adapters=[NVIDIA GeForce RTX 4070]");
+        assert_eq!(format_windows_gpu_check(&[]).verdict, Verdict::Ok);
 
         let unmeasured_storage =
             format_windows_storage_check(Path::new(r"Z:\missing\models"), false, None);
@@ -975,18 +837,6 @@ mod tests {
             decode_nul(&disk_space_query_wide(&encode(r"\\.\PhysicalDrive0"))),
             r"\\.\PhysicalDrive0"
         );
-
-        let vc_ok = format_windows_vc_runtime_check(&[
-            ("vcruntime140.dll", true),
-            ("vcruntime140_1.dll", true),
-            ("msvcp140.dll", true),
-        ]);
-        assert_eq!(vc_ok.verdict, Verdict::Ok);
-
-        let vc_missing =
-            format_windows_vc_runtime_check(&[("vcruntime140.dll", true), ("msvcp140.dll", false)]);
-        assert_eq!(vc_missing.verdict, Verdict::Warn);
-        assert!(vc_missing.detail.contains("msvcp140.dll"));
 
         let root = temp_root("ancestor");
         let nested = root.join("does").join("not").join("exist");

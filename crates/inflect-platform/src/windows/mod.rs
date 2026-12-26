@@ -41,7 +41,6 @@ pub use front_app::{
 };
 #[cfg(target_os = "windows")]
 pub use hotkey::{WindowsHotkeyListener, active_layout_has_altgr};
-pub use hotkey_logic::WindowsHotkeyHealth;
 #[cfg(target_os = "windows")]
 pub use inject::WindowsTextInjector;
 #[cfg(target_os = "windows")]

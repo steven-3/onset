@@ -5,6 +5,7 @@ pub mod diagnostics;
 pub mod end_process;
 pub mod error;
 pub mod failure;
+mod fix_word;
 pub mod fs_ops;
 pub mod history;
 pub mod ids;
@@ -44,6 +45,7 @@ pub use error::{InflectError, PermissionKind, Result};
 pub use failure::{
     FailureKind, FailureReason, MAX_FAILURE_DETAIL_CHARS, WebFault, web_request_failure,
 };
+pub use fix_word::fix_word;
 pub use fs_ops::{remove_file_retrying, rename_replacing};
 pub use history::{
     AppContext, HistoryEntry, HistoryStatus, MAX_VALID_LATENCY_MS, Made, NotPastedReason, Rewrite,

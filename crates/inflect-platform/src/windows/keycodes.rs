@@ -55,7 +55,6 @@ pub const LLKHF_UP: u32 = 0x80;
 
 pub const RI_KEY_BREAK: u16 = 0x0001;
 pub const RI_KEY_E0: u16 = 0x0002;
-pub const RI_KEY_E1: u16 = 0x0004;
 pub const KEYBOARD_OVERRUN_MAKE_CODE: u16 = 0x00FF;
 pub const VK_MENU_MASK: u16 = 0x00E8;
 

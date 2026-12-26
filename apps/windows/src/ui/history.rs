@@ -13,7 +13,6 @@ use super::model::{
 use super::node::{Act, Align, Field, Len, MenuLine, Node, Pad, Paper, Role, Says};
 use crate::presenter::destination_name;
 use crate::recent::kept_from_password_field;
-use inflect_core::HistoryEntry;
 use inflect_core::copy::{
     CANCEL, COPIED, COPY, DAY_TODAY, DAY_YESTERDAY, DELETE, HISTORY_EMPTY_COPY,
     HISTORY_EMPTY_PASTE, HISTORY_FIX, HISTORY_FIX_ABOUT, HISTORY_FIX_HEARD, HISTORY_FIX_MEANT,
@@ -21,6 +20,7 @@ use inflect_core::copy::{
     HISTORY_UNREADABLE, MORE, PAGE_HISTORY, REMEMBER, SEARCH, history_status_label, rewrite_label,
 };
 use inflect_core::tokens::{colors, layout, space};
+use inflect_core::{Activation, HistoryEntry};
 
 /// How many lines of a dictation show before it is opened.
 const CLOSED_LINES: u32 = 2;
@@ -89,7 +89,12 @@ fn empty(model: &Model) -> Option<Node> {
                 HISTORY_EMPTY_COPY
             };
             let how = match &model.host.hint {
-                Some(hint) => format!("{hint}, then let go."),
+                Some(hint) => match settings.activation {
+                    Activation::Hold | Activation::HoldAndDoubleTap => {
+                        format!("{hint}, then let go.")
+                    }
+                    Activation::Toggle => format!("{hint}, then press it again."),
+                },
                 None => model.host.status.clone(),
             };
             empty_page(Icon::History, what, &how, None)

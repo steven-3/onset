@@ -257,43 +257,33 @@ fn run(cli: Cli) -> Result<()> {
         paths = paths.with_models_dir(dir);
     }
 
-    if let Command::Listen { paste, model, mode } = cli.command {
-        return listen::run_listen(
-            paths,
-            paste,
-            model.map(ModelId::new),
-            mode.map(ModeId::new),
-            cli.audio_wav,
-        );
+    let terminal_only = matches!(cli.command, Command::Listen { paste: false, .. });
+    let mut adapters = EngineAdapters::default_for_paths(&paths);
+    if let Some(wav) = cli.audio_wav.as_ref() {
+        adapters = adapters.with_audio_wav(wav);
     }
-
-    let engine = if cli.audio_wav.is_some() || cli.app.is_some() {
-        let mut adapters = EngineAdapters::default_for_paths(&paths);
-        if let Some(wav) = cli.audio_wav.as_ref() {
-            adapters = adapters.with_audio_wav(wav);
-        }
-        if let Some(bundle_id) = cli.app.clone() {
-            let real = std::mem::replace(&mut adapters.front_app, Box::new(NoFrontApp));
-            adapters.front_app = Box::new(front_app::FixedFrontApp {
-                real,
-                plain_field: cli.app_plain_field,
-                app: AppContext {
-                    app_name: bundle_id.clone(),
-                    bundle_id: Some(bundle_id),
-                    window_title: cli.app_title.clone(),
-                    is_secure_field: false,
-                    secret: None,
-                    page: cli
-                        .app_address
-                        .as_ref()
-                        .map(|address| WebPage::from_addresses(true, [address])),
-                },
-            });
-        }
-        Engine::with_adapters(paths, adapters)?
-    } else {
-        Engine::new(paths)?
-    };
+    if terminal_only {
+        adapters.injector = Box::new(listen::TerminalOnlyInjector);
+    }
+    if let Some(bundle_id) = cli.app.clone() {
+        let real = std::mem::replace(&mut adapters.front_app, Box::new(NoFrontApp));
+        adapters.front_app = Box::new(front_app::FixedFrontApp {
+            real,
+            plain_field: cli.app_plain_field,
+            app: AppContext {
+                app_name: bundle_id.clone(),
+                bundle_id: Some(bundle_id),
+                window_title: cli.app_title.clone(),
+                is_secure_field: false,
+                secret: None,
+                page: cli
+                    .app_address
+                    .as_ref()
+                    .map(|address| WebPage::from_addresses(true, [address])),
+            },
+        });
+    }
+    let engine = Engine::with_adapters(paths, adapters)?;
 
     let res = match cli.command {
         Command::Transcribe { wav, model, mode } => {
@@ -375,7 +365,12 @@ fn run(cli: Cli) -> Result<()> {
         Command::Vocab { action } => handle_vocab(&engine, action),
         Command::Modes { action } => handle_modes(&engine, action),
         Command::Config { action } => handle_config(&engine, action),
-        Command::Listen { .. } => unreachable!("handled above"),
+        Command::Listen { paste, model, mode } => listen::run_listen(
+            &engine,
+            paste,
+            model.map(ModelId::new).as_ref(),
+            mode.map(ModeId::new).as_ref(),
+        ),
     };
 
     let _ = engine.shutdown();
@@ -446,6 +441,14 @@ fn handle_polish(
     Ok(())
 }
 
+fn model_kind_label(kind: ModelKind) -> &'static str {
+    match kind {
+        ModelKind::Speech => "speech",
+        ModelKind::Llm => "llm",
+        ModelKind::Speaker => "speaker",
+    }
+}
+
 fn handle_models(engine: &Engine, action: ModelsCommand) -> Result<()> {
     match action {
         ModelsCommand::List => {
@@ -474,11 +477,7 @@ fn handle_models(engine: &Engine, action: ModelsCommand) -> Result<()> {
                 let is_active = active.as_ref() == Some(&spec.id);
                 let installed_entry = list.installed.iter().find(|m| m.spec.id == spec.id);
                 let marker = if is_active { "*" } else { " " };
-                let kind_label = match spec.kind {
-                    ModelKind::Speech => "speech",
-                    ModelKind::Llm => "llm",
-                    ModelKind::Speaker => "speaker",
-                };
+                let kind_label = model_kind_label(spec.kind);
                 let state = if installed_entry.is_some() {
                     "installed"
                 } else {
@@ -503,11 +502,7 @@ fn handle_models(engine: &Engine, action: ModelsCommand) -> Result<()> {
                 }
                 let is_active = active.as_ref() == Some(&item.spec.id);
                 let marker = if is_active { "*" } else { " " };
-                let kind_label = match item.spec.kind {
-                    ModelKind::Speech => "speech",
-                    ModelKind::Llm => "llm",
-                    ModelKind::Speaker => "speaker",
-                };
+                let kind_label = model_kind_label(item.spec.kind);
                 println!(
                     "{marker} {:32} {:7} {:10} {} ({})",
                     item.spec.id.as_str(),

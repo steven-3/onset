@@ -176,9 +176,13 @@ fn main() {
     };
 
     let batch_size = args.context_size.min(512);
+    // llama.cpp keeps memory for the scores of every token it takes in one step, over 300 MB for
+    // 512. A pass while writing takes 88 at most, so 128 never splits one.
+    let step_size = batch_size.min(128);
     let mut ctx_params = LlamaContextParams::default()
         .with_n_ctx(NonZeroU32::new(args.context_size))
-        .with_n_batch(batch_size);
+        .with_n_batch(batch_size)
+        .with_n_ubatch(step_size);
     if cannot_step_back(&model) {
         ctx_params = ctx_params
             .with_n_seq_max(SEQUENCES_WITH_SAVED_STATES)

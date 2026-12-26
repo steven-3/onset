@@ -1,7 +1,7 @@
 # The independent review of e0d0167, frozen as regression cases: 42 casual dictations.
 # Columns: id, input, terms that must survive (' | ' between), fluff (none), asks the
-# style must keep (' | ' between): question, hedge, correction. Written by
-# scripts/styles/write_review_set.py from the review's requirement lists. Do not edit to
+# style must keep (' | ' between): question, hedge, correction. Written
+# from the review's requirement lists. Do not edit to
 # fit an output.
 id	input	keep	fluff	asks
 RCA01	you still coming over?	still | coming		question

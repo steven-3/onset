@@ -1,6 +1,8 @@
 use super::*;
 use crate::tray_model::{TrayCommand, TrayMenuItem};
-use inflect_core::{AppContext, HistoryId, HistoryStatus, ModeId, ModelId, Settings, Timings};
+use inflect_core::{
+    AppContext, HistoryId, HistoryStatus, ModeId, ModelId, NotPastedReason, Settings, Timings,
+};
 
 fn sample_entry(app: Option<AppContext>) -> HistoryEntry {
     HistoryEntry {
@@ -67,7 +69,7 @@ pub(super) fn ready_presenter() -> AppPresenter {
 
     let arm = p.handle(AppEvent::HotkeyArmSucceeded, Duration::from_millis(1));
     assert_eq!(arm.bar, BarAction::Unchanged);
-    assert!(p.is_hotkey_armed());
+    assert!(p.hotkey_armed);
     // Still "Starting…" until the initial status from engine.start() arrives.
     assert_eq!(p.tray_snapshot().status_label, "Starting…");
 
@@ -371,7 +373,7 @@ fn hold_to_handsfree_preserves_levels_and_clock_and_skips_tray_rebuilds_on_level
         Duration::ZERO,
     );
     let tick_id = timer_set_id(&rec, AppTimer::RecordingTick);
-    let rebuilds_before_levels = p.tray_rebuild_count();
+    let rebuilds_before_levels = p.tray_rebuilds;
 
     let mut shows = 0usize;
     let mut tray_updates = 0usize;
@@ -396,8 +398,7 @@ fn hold_to_handsfree_preserves_levels_and_clock_and_skips_tray_rebuilds_on_level
         "live level ticks must never trigger tray tooltip updates"
     );
     assert_eq!(
-        p.tray_rebuild_count(),
-        rebuilds_before_levels,
+        p.tray_rebuilds, rebuilds_before_levels,
         "AudioLevel must not rebuild the tray snapshot"
     );
 
@@ -412,8 +413,7 @@ fn hold_to_handsfree_preserves_levels_and_clock_and_skips_tray_rebuilds_on_level
     ));
     assert!(!tick.tray_changed);
     assert_eq!(
-        p.tray_rebuild_count(),
-        rebuilds_before_levels,
+        p.tray_rebuilds, rebuilds_before_levels,
         "live RecordingTick must not rebuild the tray snapshot"
     );
 
@@ -538,7 +538,7 @@ fn startup_problems_show_in_bar_temporarily_and_persist_in_tray_tooltip() {
         Duration::ZERO,
     );
     assert!(matches!(err.bar, BarAction::Show(BarState::Error(_))));
-    assert!(!fatal.is_engine_available());
+    assert!(!fatal.engine_available);
     assert_eq!(
         fatal.tray_snapshot().tooltip,
         "Onset · Error: APPDATA environment variable is not set"
@@ -592,7 +592,7 @@ fn stale_dismiss_timer_cannot_hide_newer_error_or_recording_and_pause_cleans_up(
     assert_eq!(paused.bar, BarAction::Hide);
     assert!(paused.timers.contains(&TimerAction::Cancel(tick_id)));
     assert!(p.active_timer_ids().is_empty());
-    assert!(p.is_paused());
+    assert!(p.paused);
     assert!(!p.is_listening());
     assert_eq!(p.tray_snapshot().status_label, "Paused");
 
@@ -604,8 +604,8 @@ fn stale_dismiss_timer_cannot_hide_newer_error_or_recording_and_pause_cleans_up(
         Duration::from_millis(6000),
     );
     assert_eq!(resumed.bar, BarAction::Unchanged);
-    assert!(!p.is_paused());
-    assert!(p.is_hotkey_armed());
+    assert!(!p.paused);
+    assert!(p.hotkey_armed);
     assert_eq!(p.tray_snapshot().status_label, "Ready");
 }
 
@@ -707,6 +707,82 @@ fn dictation_error_persists_in_tray_after_bar_dismiss_until_next_recording_or_co
     );
     assert!(rec.tray_changed);
     assert_eq!(p.tray_snapshot().status_label, "Listening");
+}
+
+/// A presenter whose dictation is being delivered.
+fn delivering() -> AppPresenter {
+    let mut p = ready_presenter();
+    let trigger = RecordingTrigger::Hold;
+    for status in [
+        EngineStatus::Recording { trigger },
+        EngineStatus::Delivering,
+    ] {
+        p.handle(AppEvent::StatusChanged(status), Duration::from_millis(10));
+    }
+    p
+}
+
+// Failure mode: "Added to Notepad" gives way at once to an error about History.
+#[test]
+fn a_history_that_cannot_be_written_leaves_the_confirmation_on_the_bar() {
+    let mut p = delivering();
+    let at = Duration::from_millis(220);
+    p.handle(
+        AppEvent::DictationFinished(Box::new(sample_entry(None))),
+        at,
+    );
+    let failed = InflectError::Io("history rename denied".to_owned());
+    let effects = p.handle(AppEvent::EngineError(failed), at);
+    assert_eq!(effects.bar, BarAction::Unchanged);
+    assert_eq!(p.visible_bar(), Some(&BarState::Inserted(None)));
+    let dismiss = p.active_timer_ids()[0];
+    p.handle(AppEvent::TimerFired(dismiss), Duration::from_secs(2));
+    assert_eq!(
+        p.tray_snapshot().status_label,
+        "Error: history rename denied"
+    );
+}
+
+// Failure modes: words that were not pasted, with History off, are gone without a word; or they
+// stay in memory once the bar no longer offers them.
+#[test]
+fn words_that_nothing_else_holds_are_offered_on_the_bar() {
+    let entry = |reason| {
+        Box::new(HistoryEntry {
+            status: HistoryStatus::NotPasted(reason),
+            ..sample_entry(None)
+        })
+    };
+    let at = Duration::from_millis(220);
+    for (reason, line) in [
+        (NotPastedReason::DeliveryFailed, "Not pasted"),
+        (NotPastedReason::SecureField, "Password field"),
+    ] {
+        let mut p = delivering();
+        let failed = InflectError::Deliver("clipboard is busy".to_owned());
+        p.handle(AppEvent::EngineError(failed), at);
+        p.handle(AppEvent::StatusChanged(EngineStatus::Ready), at);
+        let shown = p.handle(AppEvent::DictationUnsaved(entry(reason)), at);
+        let bar = BarState::NotPasted(line.to_owned());
+        assert_eq!(bar.button(), Some(crate::BarButton::CopyWords));
+        assert_eq!(shown.bar, BarAction::Show(bar));
+        assert_eq!(
+            timer_set_delay(&shown, AppTimer::Dismiss),
+            NOT_PASTED_DURATION
+        );
+        assert_eq!(p.unsaved().unwrap().final_text, "Hello.");
+        let copied = p.handle(AppEvent::UnsavedCopied, at);
+        assert_eq!(copied.bar, BarAction::Show(BarState::Copied));
+        assert_eq!(p.unsaved(), None);
+    }
+
+    // The next dictation has started: its bar stays.
+    let mut p = delivering();
+    let late = p.handle(
+        AppEvent::DictationUnsaved(entry(NotPastedReason::DeliveryFailed)),
+        at,
+    );
+    assert_eq!(late.bar, BarAction::Unchanged);
 }
 
 #[test]
@@ -1105,18 +1181,14 @@ fn resuming_by_hand_leaves_a_newer_notice_alone() {
 #[test]
 fn a_saved_or_delivered_dictation_asks_for_a_fresh_recent_list() {
     let mut p = ready_presenter();
-    let rebuilds = p.tray_rebuild_count();
+    let rebuilds = p.tray_rebuilds;
 
     let saved = p.handle(AppEvent::DictationSaved, Duration::from_millis(10));
     assert!(saved.refresh_recent);
     assert_eq!(saved.bar, BarAction::Unchanged);
     assert!(saved.timers.is_empty());
     assert!(!saved.tray_changed);
-    assert_eq!(
-        p.tray_rebuild_count(),
-        rebuilds,
-        "a save leaves the tray alone"
-    );
+    assert_eq!(p.tray_rebuilds, rebuilds, "a save leaves the tray alone");
 
     let delivered = p.handle(
         AppEvent::DictationFinished(Box::new(sample_entry(None))),
@@ -1220,7 +1292,7 @@ fn installing_an_update_leaves_the_shortcut_alone_until_it_ends() {
     p.handle(AppEvent::UpdateInstalling, at);
     let ended = p.handle(AppEvent::UpdateNotInstalled { shortcut_off: true }, at);
     assert!(!ended.retry_hotkey_arm);
-    assert!(p.is_paused());
+    assert!(p.paused);
 
     let failed = p.handle(AppEvent::HotkeyArmFailed("hook busy".to_owned()), at);
     let retry = timer_set_id(&failed, AppTimer::HotkeyRetry);

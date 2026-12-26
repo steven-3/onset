@@ -57,6 +57,8 @@ pub enum BarState {
     /// Something that goes on by itself, such as a download.
     Notice(String),
     Error(String),
+    /// Words that were not pasted and that nothing else holds, and why.
+    NotPasted(String),
 }
 
 /// What the button on the bar does.
@@ -65,6 +67,8 @@ pub enum BarButton {
     Stop,
     OpenMicrophoneSettings,
     GetSpeechModel,
+    /// Copies the words of `BarState::NotPasted`.
+    CopyWords,
 }
 
 /// Oldest sample first.

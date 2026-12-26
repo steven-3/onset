@@ -311,7 +311,8 @@ fn play(
     Ok(json!({
         "heard": entry.raw_text,
         "final": entry.final_text,
-        "used_llm": entry.rewrite.is_some(),
+        "used_llm": entry.rewrite.as_ref().is_some_and(|r| r.outcome.fell_back().is_none()),
+        "why_not": entry.rewrite.as_ref().and_then(|r| r.outcome.fell_back()),
         "audio_ms": entry.audio_ms,
         "stt_ms": entry.timings.stt_ms,
         "polish_ms": entry.timings.polish_ms,

@@ -255,7 +255,9 @@ def run(suite, label, passes, model=None):
     home = tempfile.mkdtemp(prefix="inflect-hillclimb-")
     env = dict(os.environ)
     env["INFLECT_HOME"] = home
-    env["INFLECT_MODELS_DIR"] = os.path.expanduser("~/Library/Application Support/Inflect/models")
+    env["INFLECT_MODELS_DIR"] = subprocess.check_output(
+        [str(ROOT / "scripts" / "models-dir.sh")], text=True
+    ).strip()
     # Deliveries go to a private pasteboard, so a run never touches what the person last copied.
     # ready_ms leaves delivery time out, so this does not move the numbers.
     env["INFLECT_PASTEBOARD"] = "app.inflect.bench"

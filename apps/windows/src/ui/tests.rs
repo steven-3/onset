@@ -21,10 +21,10 @@ use crate::update_model::UpdateState;
 use inflect_core::copy::{COPIED, HISTORY_FIX_NOT_FOUND, HISTORY_HIDDEN, HISTORY_RAW};
 use inflect_core::tokens::layout;
 use inflect_core::{
-    AppContext, AppStyles, EngineStatus, HistoryEntry, HistoryId, HistoryStatus, InstalledModel,
-    Mode, ModeId, ModeKind, ModelId, ModelKind, ModelSpec, PolishBackend, ProviderConfig,
-    ProviderId, ProviderKind, RecordingTrigger, SettingPlatform, SettingValue, Settings, Style,
-    StyleRule, Timings, VocabEntry, VocabId, VocabSource, find_provider_preset,
+    Activation, AppContext, AppStyles, EngineStatus, HistoryEntry, HistoryId, HistoryStatus,
+    InstalledModel, Mode, ModeId, ModeKind, ModelId, ModelKind, ModelSpec, PolishBackend,
+    ProviderConfig, ProviderId, ProviderKind, RecordingTrigger, SettingPlatform, SettingValue,
+    Settings, Style, StyleRule, Timings, VocabEntry, VocabId, VocabSource, find_provider_preset,
     setting_descriptors,
 };
 use std::collections::HashMap;
@@ -266,6 +266,13 @@ fn a_sheet_keeps_the_pointer_and_the_keyboard() {
     let page = shown_at(&model, 700.0, 0.0);
     let nav = page.item("page.Settings").unwrap().rect;
     assert!(page.hit(nav.x + 5.0, nav.y + 5.0).is_none());
+    // The wheel turns over the page behind it, and then over the sheet.
+    let behind = page.scrolls.iter().find(|it| it.id == PAGE_SCROLL).unwrap();
+    let (x, y) = (behind.rect.x + 5.0, behind.rect.y + 5.0);
+    assert_eq!(page.scroll_at(x, y), None);
+    let sheet = page.items.iter().find(|it| it.modal).unwrap().rect;
+    let over = page.scroll_at(sheet.x + 5.0, sheet.y + 5.0).unwrap();
+    assert_ne!(over.id, PAGE_SCROLL);
 
     // Remember is disabled until both words are there.
     let mut order = Vec::new();
@@ -484,6 +491,30 @@ fn a_correction_replaces_one_word_and_stays_open_until_it_worked() {
     press(&mut model, "remember");
     model.update(Msg::Learned(Ok(())));
     assert!(model.sheet.is_none());
+}
+
+// Failure mode: a person whose shortcut is pressed twice is told to let go of it.
+#[test]
+fn an_empty_history_says_how_this_shortcut_ends_a_dictation() {
+    for (activation, how) in [
+        (Activation::Hold, "Hold Right Ctrl to talk, then let go."),
+        (
+            Activation::HoldAndDoubleTap,
+            "Hold Right Ctrl to talk, then let go.",
+        ),
+        (
+            Activation::Toggle,
+            "Press Right Ctrl to talk, then press it again.",
+        ),
+    ] {
+        let settings = Settings {
+            activation,
+            ..Settings::default()
+        };
+        let mut model = with_history(Vec::new());
+        model.host = HostState::new(&ready(), "Right Ctrl", &settings, false, UpdateState::Idle);
+        assert!(all_words(&shown(&model)).contains(how));
+    }
 }
 
 #[test]
@@ -1010,6 +1041,18 @@ fn a_connected_service_is_tested_changed_and_disconnected() {
     assert!(!can_press(&model, "test"), "it would test what is saved");
     model.update(Msg::Service(ServiceMsg::Save));
     assert!(all_words(&shown(&model)).contains("valid base URL"));
+
+    // The answer comes while Onset asks whether to disconnect.
+    model.update(Msg::CloseSheet);
+    press(&mut model, "service.ollama");
+    let effects = press(&mut model, "test");
+    let [Effect::Test { number, .. }] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    press(&mut model, "disconnect");
+    model.update(tested(*number, "Too slow."));
+    press(&mut model, "cancel");
+    assert!(all_words(&shown(&model)).contains("Too slow."));
 
     press(&mut model, "disconnect");
     assert_eq!(

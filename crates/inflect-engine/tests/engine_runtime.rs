@@ -1132,8 +1132,9 @@ impl FrontApp for FakeFrontApp {
     }
 
     fn screen_text(&self, _budget: Duration) -> Option<ScreenText> {
+        let screen = self.screen.lock().unwrap().clone();
         self.screen_reads.fetch_add(1, Ordering::SeqCst);
-        let mut screen = self.screen.lock().unwrap().clone()?;
+        let mut screen = screen?;
         // The window is one of the app in front, unless the test says otherwise.
         if screen.app_name.is_empty() {
             let front = self.ctx.lock().unwrap();
@@ -3938,14 +3939,23 @@ fn a_name_on_the_screen_is_not_taken_for_one_onset_knows() {
     );
 }
 
-/// A dictation into a window that shows `text`, long enough for the window to be read.
-fn dictate_over(rig: &Rig, text: &str, count: usize) {
+fn press_over(rig: &Rig, text: &str) {
     *rig.front_app.screen.lock().unwrap() = Some(ScreenText {
         pieces: vec![text.to_owned()],
         ..ScreenText::default()
     });
     press(rig, speech_samples(3_200));
-    std::thread::sleep(Duration::from_millis(50));
+}
+
+fn dictate_over(rig: &Rig, text: &str, count: usize) {
+    let settings = rig.engine.settings();
+    let before = rig.front_app.screen_reads.load(Ordering::SeqCst);
+    press_over(rig, text);
+    if settings.read_screen && settings.paste.paste_at_cursor {
+        wait_until("the window was read while the key was held", || {
+            rig.front_app.screen_reads.load(Ordering::SeqCst) > before
+        });
+    }
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
     assert!(wait_count(rig, count, |e| matches!(
         e,
@@ -4122,7 +4132,11 @@ fn the_recognizer_listens_for_the_names_on_the_screen() {
 
     // A stream opens before the window was read, and is told once.
     let rig = Rig::new("names-stream", "ask Siobhan.");
-    dictate_over(&rig, A_WINDOW, 1);
+    press_over(&rig, A_WINDOW);
+    wait_until("the stream received the window names", || {
+        !rig.stt.told.lock().unwrap().is_empty()
+    });
+    release(&rig);
     let told = rig.stt.told.lock().unwrap().clone();
     assert!(told.len() == 1 && holds_them(&told[0]), "{told:?}");
     assert!(rig.stt.seen_opts.lock().unwrap()[0].names.is_empty());
