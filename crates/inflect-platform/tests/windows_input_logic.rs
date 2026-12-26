@@ -12,20 +12,17 @@
 use inflect_core::{DeliveryOutcome, InflectError, PasteBehavior, Result};
 use inflect_platform::windows::INPUT_MARKER;
 use inflect_platform::windows::clipboard_logic::{
-    CF_UNICODETEXT, CapturedFormat, ClipboardContent, ClipboardSnapshot, RestoreDecision,
-    RestoreSchedule, RestoreStateMachine, SnapshotCompleteness, WriteOptions,
-    encode_utf16_clipboard,
+    CF_UNICODETEXT, CapturedFormat, ClipboardContent, ClipboardSnapshot, RestoreSchedule,
+    RestoreStateMachine, SnapshotCompleteness, WriteOptions, encode_utf16_clipboard,
 };
 use inflect_platform::windows::input_logic::{
     ClipboardLock, ClipboardWriteError, DeliveryBackend, DeliveryConfig, ELEVATED_TARGET_ERROR,
-    ForegroundTarget, INTEGRITY_HIGH, INTEGRITY_LOW, INTEGRITY_MEDIUM, INTEGRITY_PROTECTED,
-    INTEGRITY_SYSTEM, KeyAction, MODIFIER_POLL_INTERVAL, MODIFIER_RELEASE_TIMEOUT,
+    ForegroundTarget, INTEGRITY_HIGH, KeyAction, MODIFIER_POLL_INTERVAL, MODIFIER_RELEASE_TIMEOUT,
     ModifierSnapshot, PasteChord, PasteProfile, RestorePolicy, SHELL_TARGET_ERROR, SelfPrivilege,
     TargetTokenProbe, UipiAccess, VK_INSERT, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
-    VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_V, build_paste_key_sequence,
-    build_paste_key_sequence_for, deliver_with_backend, evaluate_uipi_access,
-    paste_profile_for_exe, send_actions_with, unmatched_key_ups, wait_for_modifier_release,
-    wait_for_modifier_release_for_chord,
+    VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_V, build_paste_key_sequence_for,
+    deliver_with_backend, evaluate_uipi_access, paste_profile_for_exe, send_actions_with,
+    unmatched_key_ups, wait_for_modifier_release_for_chord,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -33,11 +30,38 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+const INTEGRITY_LOW: u32 = 0x1000;
+const INTEGRITY_MEDIUM: u32 = 0x2000;
+const INTEGRITY_SYSTEM: u32 = 0x4000;
+const INTEGRITY_PROTECTED: u32 = 0x5000;
+
+fn ctrl_v(held: ModifierSnapshot) -> Vec<KeyAction> {
+    build_paste_key_sequence_for(held, PasteChord::CtrlV, false)
+}
+
+fn config() -> DeliveryConfig<'static> {
+    DeliveryConfig {
+        restore_delay: Duration::from_millis(250),
+        modifier_timeout: Duration::from_millis(20),
+        modifier_poll_interval: Duration::from_millis(5),
+        pasteboard_base_dir: Path::new("/tmp/onset-deliver-test"),
+        pasteboard_env: None,
+    }
+}
+
+/// The keys of a sequence, each with whether it comes up and whether it is an extended key.
+fn keys(sequence: &[KeyAction]) -> Vec<(u16, bool, bool)> {
+    sequence
+        .iter()
+        .map(|action| (action.vk, action.key_up, action.extended))
+        .collect()
+}
+
 #[test]
 fn modifier_snapshot_checks_high_bit_only_and_ignores_low_bit() {
     let low_bit_only = ModifierSnapshot::from_async_states(|_| 0x0001);
     assert_eq!(low_bit_only, ModifierSnapshot::default());
-    assert!(!low_bit_only.has_interfering_modifiers());
+    assert!(!low_bit_only.has_interfering_modifiers_for(PasteChord::CtrlV));
 
     let ctrl_only = ModifierSnapshot::from_async_states(|vk| {
         if vk == VK_LCONTROL || vk == VK_RCONTROL {
@@ -47,7 +71,7 @@ fn modifier_snapshot_checks_high_bit_only_and_ignores_low_bit() {
         }
     });
     assert!(ctrl_only.lctrl && ctrl_only.rctrl);
-    assert!(!ctrl_only.has_interfering_modifiers());
+    assert!(!ctrl_only.has_interfering_modifiers_for(PasteChord::CtrlV));
     assert!(ctrl_only.has_interfering_modifiers_for(PasteChord::ShiftInsert));
 
     let shift_only = ModifierSnapshot {
@@ -61,7 +85,7 @@ fn modifier_snapshot_checks_high_bit_only_and_ignores_low_bit() {
         let snap =
             ModifierSnapshot::from_async_states(|vk| if vk == interfering_vk { -32767 } else { 0 });
         assert!(
-            snap.has_interfering_modifiers(),
+            snap.has_interfering_modifiers_for(PasteChord::CtrlV),
             "expected vk {interfering_vk:#x} to be interfering"
         );
     }
@@ -70,13 +94,14 @@ fn modifier_snapshot_checks_high_bit_only_and_ignores_low_bit() {
 #[test]
 fn wait_for_modifier_release_has_zero_wait_when_clean_and_bounds_polling_when_held() {
     let mut sleeps = Vec::new();
-    let res = wait_for_modifier_release(
+    let res = wait_for_modifier_release_for_chord(
+        PasteChord::CtrlV,
         MODIFIER_RELEASE_TIMEOUT,
         MODIFIER_POLL_INTERVAL,
         ModifierSnapshot::default,
         |d| sleeps.push(d),
     );
-    assert!(!res.has_interfering_modifiers());
+    assert!(!res.has_interfering_modifiers_for(PasteChord::CtrlV));
     assert!(sleeps.is_empty(), "must not sleep when no modifier is held");
 
     // Shift is non-interfering for Shift+Insert -> zero wait.
@@ -97,7 +122,8 @@ fn wait_for_modifier_release_has_zero_wait_when_clean_and_bounds_polling_when_he
     // Releases on 3rd read -> stops early after 2 sleeps.
     let mut reads = 0usize;
     let mut early_sleeps = Vec::new();
-    let res = wait_for_modifier_release(
+    let res = wait_for_modifier_release_for_chord(
+        PasteChord::CtrlV,
         Duration::from_millis(80),
         Duration::from_millis(5),
         || {
@@ -113,12 +139,13 @@ fn wait_for_modifier_release_has_zero_wait_when_clean_and_bounds_polling_when_he
         },
         |d| early_sleeps.push(d),
     );
-    assert!(!res.has_interfering_modifiers());
+    assert!(!res.has_interfering_modifiers_for(PasteChord::CtrlV));
     assert_eq!(early_sleeps.len(), 2);
 
     // Stuck key -> stops cleanly at bounded timeout and returns still-held state.
     let mut total_slept = Duration::ZERO;
-    let stuck = wait_for_modifier_release(
+    let stuck = wait_for_modifier_release_for_chord(
+        PasteChord::CtrlV,
         Duration::from_millis(23),
         Duration::from_millis(5),
         || ModifierSnapshot {
@@ -133,40 +160,20 @@ fn wait_for_modifier_release_has_zero_wait_when_clean_and_bounds_polling_when_he
 
 #[test]
 fn paste_key_sequence_tags_every_event_and_handles_held_modifiers_safely() {
-    let clean = build_paste_key_sequence(ModifierSnapshot::default());
+    let clean = ctrl_v(ModifierSnapshot::default());
     assert_eq!(
         clean,
         vec![
-            KeyAction {
-                vk: VK_LCONTROL,
-                key_up: false,
-                extended: false,
-                extra_info: INPUT_MARKER,
-            },
-            KeyAction {
-                vk: VK_V,
-                key_up: false,
-                extended: false,
-                extra_info: INPUT_MARKER,
-            },
-            KeyAction {
-                vk: VK_V,
-                key_up: true,
-                extended: false,
-                extra_info: INPUT_MARKER,
-            },
-            KeyAction {
-                vk: VK_LCONTROL,
-                key_up: true,
-                extended: false,
-                extra_info: INPUT_MARKER,
-            },
+            KeyAction::down(VK_LCONTROL, false),
+            KeyAction::down(VK_V, false),
+            KeyAction::up(VK_V, false),
+            KeyAction::up(VK_LCONTROL, false),
         ]
     );
 
     // Held LWin + RAlt on non-AltGr layout: LCtrl DOWN must precede Win/Alt KEYUP to suppress
     // Start Menu / menu bar, and both LWin/RAlt carry extended=true.
-    let win_alt = build_paste_key_sequence(ModifierSnapshot {
+    let win_alt = ctrl_v(ModifierSnapshot {
         lwin: true,
         ralt: true,
         ..ModifierSnapshot::default()
@@ -191,7 +198,7 @@ fn paste_key_sequence_tags_every_event_and_handles_held_modifiers_safely() {
     assert!(win_alt.last().unwrap().key_up);
 
     // Held Shift only: Shift KEYUP must precede LCtrl DOWN to avoid Ctrl+Shift layout switch.
-    let shift_only = build_paste_key_sequence(ModifierSnapshot {
+    let shift_only = ctrl_v(ModifierSnapshot {
         lshift: true,
         rshift: true,
         ..ModifierSnapshot::default()
@@ -212,7 +219,7 @@ fn paste_key_sequence_tags_every_event_and_handles_held_modifiers_safely() {
     assert!(lshift_up < ctrl_down && rshift_up < ctrl_down);
 
     // Held Alt + Shift: LCtrl DOWN precedes both releases to avoid Alt+Shift toggle and Alt menu.
-    let alt_shift = build_paste_key_sequence(ModifierSnapshot {
+    let alt_shift = ctrl_v(ModifierSnapshot {
         lalt: true,
         lshift: true,
         ..ModifierSnapshot::default()
@@ -286,9 +293,7 @@ fn held_ctrl_sends_v_only_and_altgr_releases_ralt_before_lctrl() {
         let seq = build_paste_key_sequence_for(altgr_state, PasteChord::CtrlV, true);
         assert!(seq.iter().all(|a| a.extra_info == INPUT_MARKER));
         assert_eq!(
-            seq.iter()
-                .map(|a| (a.vk, a.key_up, a.extended))
-                .collect::<Vec<_>>(),
+            keys(&seq),
             vec![
                 (VK_RMENU, true, true),
                 (VK_LCONTROL, false, false),
@@ -309,10 +314,7 @@ fn held_ctrl_sends_v_only_and_altgr_releases_ralt_before_lctrl() {
         false,
     );
     assert_eq!(
-        non_altgr
-            .iter()
-            .map(|a| (a.vk, a.key_up, a.extended))
-            .collect::<Vec<_>>(),
+        keys(&non_altgr),
         vec![
             (VK_LCONTROL, false, false),
             (VK_RMENU, true, true),
@@ -326,10 +328,7 @@ fn held_ctrl_sends_v_only_and_altgr_releases_ralt_before_lctrl() {
     let shift_ins =
         build_paste_key_sequence_for(ModifierSnapshot::default(), PasteChord::ShiftInsert, false);
     assert_eq!(
-        shift_ins
-            .iter()
-            .map(|a| (a.vk, a.key_up, a.extended))
-            .collect::<Vec<_>>(),
+        keys(&shift_ins),
         vec![
             (VK_LSHIFT, false, false),
             (VK_INSERT, false, true),
@@ -346,17 +345,14 @@ fn held_ctrl_sends_v_only_and_altgr_releases_ralt_before_lctrl() {
         false,
     );
     assert_eq!(
-        shift_held_ins
-            .iter()
-            .map(|a| (a.vk, a.key_up, a.extended))
-            .collect::<Vec<_>>(),
+        keys(&shift_held_ins),
         vec![(VK_INSERT, false, true), (VK_INSERT, true, true)]
     );
 }
 
 #[test]
 fn partial_send_input_releases_unmatched_downs_with_marker_and_ignores_last_error_on_short_count() {
-    let ctrl_v = build_paste_key_sequence(ModifierSnapshot::default());
+    let ctrl_v = ctrl_v(ModifierSnapshot::default());
     assert!(unmatched_key_ups(&ctrl_v, 0).is_empty());
     assert_eq!(
         unmatched_key_ups(&ctrl_v, 1),
@@ -669,10 +665,6 @@ impl FakeBackend {
 }
 
 impl ClipboardLock for FakeBackend {
-    fn sequence_number(&self) -> u32 {
-        *self.seq.borrow()
-    }
-
     fn content(&self) -> ClipboardContent {
         match *self.paste_generation.borrow() {
             Some(generation) => ClipboardContent::Paste(generation),
@@ -867,16 +859,19 @@ impl DeliveryBackend for FakeBackend {
     }
 }
 
+/// Puts back what is due after the paste, and returns the text on the clipboard then.
+fn comes_back(backend: &FakeBackend, state: &Mutex<RestoreStateMachine>) -> Option<String> {
+    let mut state = state.lock().unwrap();
+    let generation = state.pending.as_ref()?.generation;
+    let later = backend.now() + Duration::from_millis(250);
+    let (_, snapshot) = state.take_due_for_worker(generation, later, backend.content())?;
+    backend.restore_snapshot(&snapshot).unwrap();
+    backend.system_text.borrow().clone()
+}
+
 #[test]
 fn deliver_with_backend_handles_validation_normal_paste_send_failure_and_private_pasteboard() {
-    let base = Path::new("/tmp/onset-deliver-test");
-    let cfg = DeliveryConfig {
-        restore_delay: Duration::from_millis(250),
-        modifier_timeout: Duration::from_millis(20),
-        modifier_poll_interval: Duration::from_millis(5),
-        pasteboard_base_dir: base,
-        pasteboard_env: None,
-    };
+    let cfg = config();
 
     // Empty text and embedded NUL rejected before touching clipboard.
     let backend = FakeBackend::new("orig");
@@ -931,11 +926,7 @@ fn deliver_with_backend_handles_validation_normal_paste_send_failure_and_private
     assert_eq!(normal.sent_keys.borrow().len(), 1);
     assert_eq!(*normal.worker_armed.borrow(), 1);
     normal.simulate_target_read();
-    let due = normal_state
-        .lock()
-        .unwrap()
-        .take_due_restore(normal.now() + Duration::from_millis(250), normal.content());
-    assert!(matches!(due, Some(RestoreDecision::Restore(_))));
+    assert!(comes_back(&normal, &normal_state).is_some());
 
     // Uncapturable non-empty clipboard skips restore and leaves dictated text on clipboard.
     let mut uncapturable = FakeBackend::new("huge-image");
@@ -1033,13 +1024,10 @@ fn deliver_with_backend_handles_validation_normal_paste_send_failure_and_private
 #[test]
 fn paste_step_order_waits_for_modifiers_first_rechecks_target_and_clipboard_and_starts_timer_after_send()
  {
-    let base = Path::new("/tmp/onset-order-test");
     let cfg = DeliveryConfig {
-        restore_delay: Duration::from_millis(250),
         modifier_timeout: Duration::from_millis(50),
         modifier_poll_interval: Duration::from_millis(10),
-        pasteboard_base_dir: base,
-        pasteboard_env: None,
+        ..config()
     };
 
     // Modifier wait happens BEFORE write_text, and restore delay starts AFTER send_key_sequence.
@@ -1097,28 +1085,10 @@ fn paste_step_order_waits_for_modifiers_first_rechecks_target_and_clipboard_and_
 // are neither pasted nor copied.
 #[test]
 fn a_copy_made_just_before_the_paste_comes_back_after_it() {
-    let cfg = DeliveryConfig {
-        restore_delay: Duration::from_millis(250),
-        modifier_timeout: Duration::from_millis(20),
-        modifier_poll_interval: Duration::from_millis(5),
-        pasteboard_base_dir: Path::new("/tmp/onset-copy-test"),
-        pasteboard_env: None,
-    };
+    let cfg = config();
     let paste = |backend: &FakeBackend, state: &Mutex<RestoreStateMachine>| {
         deliver_with_backend(backend, state, "dictation", &PasteBehavior::default(), &cfg)
     };
-    let comes_back = |backend: &FakeBackend, state: &Mutex<RestoreStateMachine>| {
-        let due = state.lock().unwrap().take_due_restore(
-            backend.now() + Duration::from_millis(250),
-            backend.content(),
-        );
-        let Some(RestoreDecision::Restore(snapshot)) = due else {
-            panic!("nothing comes back: {due:?}");
-        };
-        backend.restore_snapshot(&snapshot).unwrap();
-        backend.system_text.borrow().clone().unwrap()
-    };
-
     let copied = FakeBackend::new("before");
     copied
         .user_copies_after_write
@@ -1128,7 +1098,10 @@ fn a_copy_made_just_before_the_paste_comes_back_after_it() {
     assert_eq!(paste(&copied, &state), Ok(DeliveryOutcome::Pasted));
     assert_eq!(copied.sent_keys.borrow().len(), 1);
     assert_eq!(copied.system_text.borrow().as_deref(), Some("dictation"));
-    assert_eq!(comes_back(&copied, &state), "copied meanwhile");
+    assert_eq!(
+        comes_back(&copied, &state).as_deref(),
+        Some("copied meanwhile")
+    );
 
     // Nobody copied: the clipboard was only busy at the second look. The words of the first
     // attempt are not what comes back.
@@ -1137,7 +1110,7 @@ fn a_copy_made_just_before_the_paste_comes_back_after_it() {
     busy.busy_after_write.set(true);
     let state = Mutex::default();
     assert_eq!(paste(&busy, &state), Ok(DeliveryOutcome::Pasted));
-    assert_eq!(comes_back(&busy, &state), "before");
+    assert_eq!(comes_back(&busy, &state).as_deref(), Some("before"));
 
     // A program that rewrites every copy does not hold the paste up for ever.
     let rewritten = FakeBackend::new("before");
@@ -1154,13 +1127,7 @@ fn a_copy_made_just_before_the_paste_comes_back_after_it() {
 // Failure mode: Ctrl was held when the paste began and is up when V goes down, which types a v.
 #[test]
 fn the_keys_fit_what_is_held_after_the_work_on_the_clipboard() {
-    let cfg = DeliveryConfig {
-        restore_delay: Duration::from_millis(250),
-        modifier_timeout: Duration::from_millis(20),
-        modifier_poll_interval: Duration::from_millis(5),
-        pasteboard_base_dir: Path::new("/tmp/onset-held-test"),
-        pasteboard_env: None,
-    };
+    let cfg = config();
     let ctrl = ModifierSnapshot {
         rctrl: true,
         ..ModifierSnapshot::default()
@@ -1178,24 +1145,14 @@ fn the_keys_fit_what_is_held_after_the_work_on_the_clipboard() {
             &cfg,
         )
         .unwrap();
-        assert_eq!(
-            backend.sent_keys.borrow()[0],
-            build_paste_key_sequence(after)
-        );
+        assert_eq!(backend.sent_keys.borrow()[0], ctrl_v(after));
     }
 }
 
 #[test]
 fn failed_write_after_empty_restores_snapshot_and_clears_pending_while_before_empty_preserves_state()
  {
-    let base = Path::new("/tmp/onset-rollback-test");
-    let cfg = DeliveryConfig {
-        restore_delay: Duration::from_millis(250),
-        modifier_timeout: Duration::from_millis(20),
-        modifier_poll_interval: Duration::from_millis(5),
-        pasteboard_base_dir: base,
-        pasteboard_env: None,
-    };
+    let cfg = config();
 
     // Failure BEFORE EmptyClipboard leaves clipboard and any prior pending restore untouched.
     let before_empty = FakeBackend::new("orig-intact");
@@ -1290,13 +1247,9 @@ fn failed_write_after_empty_restores_snapshot_and_clears_pending_while_before_em
 #[test]
 fn private_copy_preserves_pending_real_restore_unknown_uipi_skips_restore_elevated_writes_once_and_profiles_apply()
  {
-    let base = Path::new("/tmp/onset-deliver-test");
     let cfg = DeliveryConfig {
-        restore_delay: Duration::from_millis(250),
-        modifier_timeout: Duration::from_millis(20),
-        modifier_poll_interval: Duration::from_millis(5),
-        pasteboard_base_dir: base,
         pasteboard_env: Some("app.onset.check.isolated"),
+        ..config()
     };
 
     // Item 12 (A16): private-file copy must not touch a pending real clipboard restore.
@@ -1437,19 +1390,9 @@ fn private_copy_preserves_pending_real_restore_unknown_uipi_skips_restore_elevat
     assert!(rdp_state.lock().unwrap().pending.is_none());
 }
 
-fn delivery_config(base: &Path) -> DeliveryConfig<'_> {
-    DeliveryConfig {
-        restore_delay: Duration::from_millis(250),
-        modifier_timeout: Duration::from_millis(20),
-        modifier_poll_interval: Duration::from_millis(5),
-        pasteboard_base_dir: base,
-        pasteboard_env: None,
-    }
-}
-
 #[test]
 fn the_taskbar_in_the_foreground_is_refused_before_the_clipboard_is_touched() {
-    let cfg = delivery_config(Path::new("/tmp/onset-shell-target-test"));
+    let cfg = config();
     for class in [
         "Shell_TrayWnd",
         "Shell_SecondaryTrayWnd",
@@ -1488,7 +1431,7 @@ fn the_taskbar_in_the_foreground_is_refused_before_the_clipboard_is_touched() {
 
 #[test]
 fn a_focus_change_while_the_clipboard_is_rechecked_stops_the_paste() {
-    let cfg = delivery_config(Path::new("/tmp/onset-focus-recheck-test"));
+    let cfg = config();
     let mut backend = FakeBackend::new("orig");
     // Another program touches the clipboard as the lock closes, so delivery opens it again to
     // check that the text is still ours. The user's focus moves during that second open.
@@ -1520,7 +1463,7 @@ const COPY_ONLY: PasteBehavior = PasteBehavior {
 // clipboard a little longer than one open attempt waits, and the text is dropped.
 #[test]
 fn a_copy_outwaits_a_clipboard_that_is_busy_for_a_moment() {
-    let cfg = delivery_config(Path::new("/tmp/onset-busy-copy-test"));
+    let cfg = config();
     let backend = FakeBackend::new("orig");
     backend.busy_lock_attempts.set(3);
     let state = Mutex::new(RestoreStateMachine::default());
@@ -1533,7 +1476,7 @@ fn a_copy_outwaits_a_clipboard_that_is_busy_for_a_moment() {
 
 #[test]
 fn a_copy_gives_up_on_a_clipboard_that_never_frees() {
-    let cfg = delivery_config(Path::new("/tmp/onset-stuck-copy-test"));
+    let cfg = config();
     let backend = FakeBackend::new("orig");
     backend.busy_lock_attempts.set(usize::MAX);
     let state = Mutex::new(RestoreStateMachine::default());

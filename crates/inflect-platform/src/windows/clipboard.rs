@@ -411,10 +411,6 @@ impl ClipboardGuard {
 }
 
 impl ClipboardLock for ClipboardGuard {
-    fn sequence_number(&self) -> u32 {
-        clipboard_sequence_number()
-    }
-
     fn content(&self) -> ClipboardContent {
         ClipboardGuard::content(self)
     }

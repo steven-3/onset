@@ -16,8 +16,6 @@ pub use hotkey::{
     DispatchDecision, HotkeyConfig, HotkeyStateMachine, KeyEventKind, KeyInput, ModifierState,
     PhysicalKey, PlatformHotkeyListener,
 };
-#[cfg(target_os = "macos")]
-pub use inject::InsertionStrategy;
 pub use inject::PlatformTextInjector;
 pub use language::first_language;
 pub use memory::PlatformMemory;

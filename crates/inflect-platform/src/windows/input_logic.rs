@@ -46,13 +46,7 @@ pub const VK_LWIN: u16 = 0x5B;
 pub const VK_RWIN: u16 = 0x5C;
 pub const VK_V: u16 = 0x56;
 
-pub const INTEGRITY_UNTRUSTED: u32 = 0x0000;
-pub const INTEGRITY_LOW: u32 = 0x1000;
-pub const INTEGRITY_MEDIUM: u32 = 0x2000;
-pub const INTEGRITY_MEDIUM_PLUS: u32 = 0x2100;
 pub const INTEGRITY_HIGH: u32 = 0x3000;
-pub const INTEGRITY_SYSTEM: u32 = 0x4000;
-pub const INTEGRITY_PROTECTED: u32 = 0x5000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PasteChord {
@@ -164,10 +158,6 @@ impl ModifierSnapshot {
         }
     }
 
-    pub fn has_interfering_modifiers(&self) -> bool {
-        self.has_interfering_modifiers_for(PasteChord::CtrlV)
-    }
-
     pub fn has_interfering_modifiers_for(&self, chord: PasteChord) -> bool {
         match chord {
             PasteChord::CtrlV => {
@@ -208,25 +198,6 @@ impl KeyAction {
     }
 }
 
-pub fn wait_for_modifier_release<R, S>(
-    timeout: Duration,
-    poll_interval: Duration,
-    read_modifiers: R,
-    sleep: S,
-) -> ModifierSnapshot
-where
-    R: FnMut() -> ModifierSnapshot,
-    S: FnMut(Duration),
-{
-    wait_for_modifier_release_for_chord(
-        PasteChord::CtrlV,
-        timeout,
-        poll_interval,
-        read_modifiers,
-        sleep,
-    )
-}
-
 pub fn wait_for_modifier_release_for_chord<R, S>(
     chord: PasteChord,
     timeout: Duration,
@@ -260,10 +231,6 @@ where
         }
     }
     snapshot
-}
-
-pub fn build_paste_key_sequence(held: ModifierSnapshot) -> Vec<KeyAction> {
-    build_paste_key_sequence_for(held, PasteChord::CtrlV, false)
 }
 
 pub fn build_paste_key_sequence_for(
@@ -524,7 +491,6 @@ impl ClipboardWriteError {
 }
 
 pub trait ClipboardLock {
-    fn sequence_number(&self) -> u32;
     fn content(&self) -> ClipboardContent;
     fn capture_snapshot(&self) -> ClipboardSnapshot;
     fn write_text(
@@ -577,23 +543,16 @@ fn write_clipboard_only(
             let deadline = backend.now() + COPY_ONLY_MAX_WAIT;
             loop {
                 let attempt = backend.with_clipboard_lock(|lock| {
-                    let written_seq = lock
-                        .write_text(
-                            text,
-                            WriteOptions {
-                                exclude_from_history: false,
-                                paste_generation: None,
-                            },
-                        )
-                        .map_err(ClipboardWriteError::into_error)?;
+                    lock.write_text(
+                        text,
+                        WriteOptions {
+                            exclude_from_history: false,
+                            paste_generation: None,
+                        },
+                    )
+                    .map_err(ClipboardWriteError::into_error)?;
                     let mut guard = restore_state.lock().unwrap_or_else(|e| e.into_inner());
-                    guard.record_write(
-                        None,
-                        written_seq,
-                        false,
-                        backend.now(),
-                        config.restore_delay,
-                    );
+                    guard.forget();
                     Ok(())
                 });
                 match attempt {
@@ -689,7 +648,7 @@ fn write_text_for_paste(
         match lock.write_text(text, write_opts) {
             Ok(written_seq) => {
                 let mut guard = restore_state.lock().unwrap_or_else(|e| e.into_inner());
-                guard.record_in_flight(generation, captured, written_seq, effective_restore);
+                guard.record_in_flight(generation, captured, effective_restore);
                 Ok((generation, written_seq, effective_restore))
             }
             Err(ClipboardWriteError::BeforeEmpty(err)) => Err(err),
@@ -873,9 +832,6 @@ mod tests {
     }
 
     impl ClipboardLock for SelfTargetBackend {
-        fn sequence_number(&self) -> u32 {
-            1
-        }
         fn content(&self) -> ClipboardContent {
             ClipboardContent::Other
         }

@@ -24,8 +24,7 @@ mod macos_impl {
         PasteboardSnapshot, read_pasteboard_text, write_pasteboard_text,
     };
     use inflect_platform::{
-        InsertionStrategy, PlatformFrontApp, PlatformPermissions, PlatformTextInjector,
-        monotonic_now_ns,
+        PlatformFrontApp, PlatformPermissions, PlatformTextInjector, monotonic_now_ns,
     };
     use objc2::rc::autoreleasepool;
     use objc2::runtime::AnyObject;
@@ -48,12 +47,6 @@ mod macos_impl {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    #[derive(Clone, Copy)]
-    enum Mode {
-        Single(InsertionStrategy),
-        Compare,
-    }
-
     pub fn main() -> ExitCode {
         let args: Vec<String> = env::args().skip(1).collect();
         if args.first().map(String::as_str) == Some("--receiver") {
@@ -64,7 +57,6 @@ mod macos_impl {
         }
 
         let mut runs: usize = 20;
-        let mut mode = Mode::Single(InsertionStrategy::PasteShortcut);
         let mut restore_delay_ms: u64 = 180;
 
         let mut iter = args.iter();
@@ -84,31 +76,8 @@ mod macos_impl {
                     };
                     restore_delay_ms = val;
                 }
-                "--strategy" => {
-                    let Some(raw) = iter.next().map(String::as_str) else {
-                        eprintln!("missing value for --strategy");
-                        return ExitCode::FAILURE;
-                    };
-                    mode = match raw {
-                        "paste" => Mode::Single(InsertionStrategy::PasteShortcut),
-                        "ax" => Mode::Single(InsertionStrategy::AccessibilitySelectedTextOnly),
-                        "ax-fallback" => {
-                            Mode::Single(InsertionStrategy::AccessibilitySelectedTextWithFallback)
-                        }
-                        "menu" => Mode::Single(InsertionStrategy::AccessibilityPasteMenu),
-                        "compare" => Mode::Compare,
-                        other => {
-                            eprintln!(
-                                "unknown strategy '{other}' (expected paste|ax|ax-fallback|menu|compare)"
-                            );
-                            return ExitCode::FAILURE;
-                        }
-                    };
-                }
                 "--help" | "-h" => {
-                    println!(
-                        "usage: paste-check [--runs 20] [--strategy paste|ax|ax-fallback|menu|compare] [--restore-delay-ms 180]"
-                    );
+                    println!("usage: paste-check [--runs 20] [--restore-delay-ms 180]");
                     return ExitCode::SUCCESS;
                 }
                 other => {
@@ -180,10 +149,7 @@ mod macos_impl {
             PasteboardSnapshot::capture(&board)
         });
 
-        let exit = match mode {
-            Mode::Single(strategy) => run_single_strategy(strategy, runs, restore_delay),
-            Mode::Compare => run_compare(runs, restore_delay),
-        };
+        let exit = run_paste_check(runs, restore_delay);
 
         autoreleasepool(|_| {
             let board = NSPasteboard::generalPasteboard();
@@ -302,7 +268,7 @@ mod macos_impl {
         }
     }
 
-    struct StrategyStats {
+    struct PasteStats {
         name: &'static str,
         runs: usize,
         errors: usize,
@@ -311,7 +277,7 @@ mod macos_impl {
         arrive_ms: Vec<f64>,
     }
 
-    impl StrategyStats {
+    impl PasteStats {
         fn new(name: &'static str, capacity: usize) -> Self {
             Self {
                 name,
@@ -348,7 +314,7 @@ mod macos_impl {
         receiver: &mut ReceiverHandle,
         injector: &PlatformTextInjector,
         run_idx: usize,
-        stats: &mut StrategyStats,
+        stats: &mut PasteStats,
         check_restore: bool,
     ) {
         stats.runs += 1;
@@ -431,11 +397,7 @@ mod macos_impl {
         }
     }
 
-    fn run_single_strategy(
-        strategy: InsertionStrategy,
-        runs: usize,
-        restore_delay: Duration,
-    ) -> ExitCode {
+    fn run_paste_check(runs: usize, restore_delay: Duration) -> ExitCode {
         let mut receiver = match ReceiverHandle::spawn(false) {
             Ok(r) => r,
             Err(err) => {
@@ -469,16 +431,13 @@ mod macos_impl {
             }
         }
 
-        let injector = PlatformTextInjector::new()
-            .with_strategy(strategy)
-            .with_restore_delay(restore_delay);
-        let label = strategy_label(strategy);
+        let injector = PlatformTextInjector::new().with_restore_delay(restore_delay);
 
         // 1 unmeasured warmup run.
-        let mut warmup = StrategyStats::new("warmup", 1);
+        let mut warmup = PasteStats::new("warmup", 1);
         run_one_iteration(&mut receiver, &injector, 0, &mut warmup, true);
 
-        let mut stats = StrategyStats::new(label, runs);
+        let mut stats = PasteStats::new("paste-shortcut", runs);
         for i in 1..=runs {
             run_one_iteration(&mut receiver, &injector, i, &mut stats, true);
         }
@@ -521,8 +480,7 @@ mod macos_impl {
         });
         let no_restore_ok = no_restore == Ok(DeliveryOutcome::Pasted)
             && arrived_no_restore.is_ok_and(|l| l.ends_with(no_restore_text))
-            && (strategy == InsertionStrategy::AccessibilitySelectedTextOnly
-                || board_after_no_restore.as_deref() == Some(no_restore_text));
+            && board_after_no_restore.as_deref() == Some(no_restore_text);
         println!(
             "paste-without-restore check:   {}",
             if no_restore_ok { "PASS" } else { "FAIL" }
@@ -543,61 +501,6 @@ mod macos_impl {
             ExitCode::SUCCESS
         } else {
             println!("\nFAIL");
-            ExitCode::FAILURE
-        }
-    }
-
-    fn run_compare(runs_per_side: usize, restore_delay: Duration) -> ExitCode {
-        let mut receiver = match ReceiverHandle::spawn(false) {
-            Ok(r) => r,
-            Err(err) => {
-                eprintln!("FAIL: {err}");
-                return ExitCode::FAILURE;
-            }
-        };
-        thread::sleep(Duration::from_millis(120));
-
-        let strategies = [
-            InsertionStrategy::PasteShortcut,
-            InsertionStrategy::AccessibilitySelectedTextOnly,
-            InsertionStrategy::AccessibilityPasteMenu,
-        ];
-        let injectors: Vec<PlatformTextInjector> = strategies
-            .iter()
-            .map(|&s| {
-                PlatformTextInjector::new()
-                    .with_strategy(s)
-                    .with_restore_delay(restore_delay)
-            })
-            .collect();
-        let mut stats: Vec<StrategyStats> = strategies
-            .iter()
-            .map(|&s| StrategyStats::new(strategy_label(s), runs_per_side))
-            .collect();
-
-        // Warmup each side once.
-        for (idx, inj) in injectors.iter().enumerate() {
-            let mut w = StrategyStats::new(strategy_label(strategies[idx]), 1);
-            run_one_iteration(&mut receiver, inj, 0, &mut w, true);
-        }
-
-        // Interleave A, B, C, A, B, C to eliminate drift/load bias.
-        for run in 1..=runs_per_side {
-            for idx in 0..injectors.len() {
-                run_one_iteration(&mut receiver, &injectors[idx], run, &mut stats[idx], true);
-            }
-        }
-
-        let mut all_ok = true;
-        for s in &stats {
-            s.print();
-            if s.errors > 0 || s.restore_failures > 0 {
-                all_ok = false;
-            }
-        }
-        if all_ok {
-            ExitCode::SUCCESS
-        } else {
             ExitCode::FAILURE
         }
     }
@@ -626,15 +529,6 @@ mod macos_impl {
         });
 
         detected_secure && refused && board_untouched
-    }
-
-    fn strategy_label(strategy: InsertionStrategy) -> &'static str {
-        match strategy {
-            InsertionStrategy::PasteShortcut => "paste-shortcut",
-            InsertionStrategy::AccessibilitySelectedTextWithFallback => "ax-with-fallback",
-            InsertionStrategy::AccessibilitySelectedTextOnly => "ax-selected-text",
-            InsertionStrategy::AccessibilityPasteMenu => "ax-paste-menu",
-        }
     }
 
     fn measure_private_pasteboard_hot_path(runs: usize) {
@@ -942,6 +836,7 @@ mod windows_impl {
         CAN_INCLUDE_IN_HISTORY_FORMAT, CAN_UPLOAD_TO_CLOUD_FORMAT, CF_UNICODETEXT,
         ClipboardContent, ClipboardSnapshot, EXCLUDE_FROM_MONITOR_FORMAT, PASTEBOARD_ENV,
         encode_utf16_clipboard, private_pasteboard_path, read_private_pasteboard,
+        resolve_cached_format_id,
     };
     use inflect_platform::windows::cursor;
     use inflect_platform::windows::cursor_logic::CURSOR_BUDGET;
@@ -1031,15 +926,7 @@ mod windows_impl {
 
     fn probe_owner_format_id() -> u32 {
         static FMT: AtomicU32 = AtomicU32::new(0);
-        let cached = FMT.load(Ordering::Relaxed);
-        if cached != 0 {
-            return cached;
-        }
-        let id = register_format(PROBE_OWNER_FORMAT);
-        if id != 0 {
-            FMT.store(id, Ordering::Relaxed);
-        }
-        id
+        resolve_cached_format_id(&FMT, || register_format(PROBE_OWNER_FORMAT))
     }
 
     struct ProbeClipboardState {
@@ -1079,10 +966,6 @@ mod windows_impl {
         }
         state.note_written();
         Ok(())
-    }
-
-    fn note_known_seq(state: &ProbeClipboardState) {
-        state.note_written();
     }
 
     struct ClipboardRestoreGuard {
@@ -1304,40 +1187,19 @@ mod windows_impl {
             );
         }
 
-        let multiline_ok = match verify_multiline_paste(&mut receiver, &injector, &last_seq) {
-            Ok(()) => true,
-            Err(err) => {
-                eprintln!("multiline paste check error: {err}");
-                false
-            }
-        };
-        println!(
-            "multiline CRLF paste check:    {}",
-            if multiline_ok { "PASS" } else { "FAIL" }
+        let multiline_ok = passed(
+            "multiline CRLF paste check",
+            verify_multiline_paste(&mut receiver, &injector, &last_seq),
         );
 
-        let rapid_ok = match verify_rapid_back_to_back(&mut receiver, &injector, &last_seq) {
-            Ok(()) => true,
-            Err(err) => {
-                eprintln!("rapid back-to-back check error: {err}");
-                false
-            }
-        };
-        println!(
-            "rapid back-to-back restore:    {}",
-            if rapid_ok { "PASS" } else { "FAIL" }
+        let rapid_ok = passed(
+            "rapid back-to-back restore",
+            verify_rapid_back_to_back(&mut receiver, &injector, &last_seq),
         );
 
-        let user_copy_ok = match verify_user_copy_guard(&mut receiver, &injector, &last_seq) {
-            Ok(()) => true,
-            Err(err) => {
-                eprintln!("user-copy guard check error: {err}");
-                false
-            }
-        };
-        println!(
-            "user-copy sequence guard:      {}",
-            if user_copy_ok { "PASS" } else { "FAIL" }
+        let user_copy_ok = passed(
+            "user-copy sequence guard",
+            verify_user_copy_guard(&mut receiver, &injector, &last_seq),
         );
 
         let copy_ok = verify_clipboard_only(&injector, &last_seq);
@@ -1346,30 +1208,15 @@ mod windows_impl {
             if copy_ok { "PASS" } else { "FAIL" }
         );
 
-        let no_restore_ok = match verify_paste_without_restore(&mut receiver, &injector, &last_seq)
-        {
-            Ok(()) => true,
-            Err(err) => {
-                eprintln!("paste-without-restore check error: {err}");
-                false
-            }
-        };
-        println!(
-            "paste-without-restore check:   {}",
-            if no_restore_ok { "PASS" } else { "FAIL" }
+        let no_restore_ok = passed(
+            "paste-without-restore check",
+            verify_paste_without_restore(&mut receiver, &injector, &last_seq),
         );
 
         // Last: it writes into the field past the ARRIVED lines the checks above read.
-        let cursor_ok = match verify_char_before_cursor(&mut receiver, &front) {
-            Ok(()) => true,
-            Err(err) => {
-                eprintln!("character before the cursor check error: {err}");
-                false
-            }
-        };
-        println!(
-            "character before the cursor:   {}",
-            if cursor_ok { "PASS" } else { "FAIL" }
+        let cursor_ok = passed(
+            "character before the cursor",
+            verify_char_before_cursor(&mut receiver, &front),
         );
 
         if errors == 0
@@ -1386,6 +1233,22 @@ mod windows_impl {
         } else {
             println!("\nFAIL");
             ExitCode::FAILURE
+        }
+    }
+
+    /// Prints how a check went.
+    fn passed(check: &str, result: Result<(), String>) -> bool {
+        let label = format!("{check}:");
+        match result {
+            Ok(()) => {
+                println!("{label:<30} PASS");
+                true
+            }
+            Err(err) => {
+                eprintln!("{check}: {err}");
+                println!("{label:<30} FAIL");
+                false
+            }
         }
     }
 
@@ -1414,12 +1277,12 @@ mod windows_impl {
                     .map_err(|e| e.to_string())?;
             }
         }
-        note_known_seq(last_seq);
+        last_seq.note_written();
 
         let snapshot = capture_clipboard_snapshot().map_err(|e| e.to_string())?;
         inflect_platform::windows::clipboard::write_clipboard_text("temporary dictated text", true)
             .map_err(|e| e.to_string())?;
-        note_known_seq(last_seq);
+        last_seq.note_written();
 
         {
             let guard = ClipboardGuard::open().map_err(|e| e.to_string())?;
@@ -1443,7 +1306,7 @@ mod windows_impl {
         }
 
         restore_clipboard_snapshot(&snapshot).map_err(|e| e.to_string())?;
-        note_known_seq(last_seq);
+        last_seq.note_written();
 
         {
             let guard = ClipboardGuard::open().map_err(|e| e.to_string())?;
@@ -1487,16 +1350,16 @@ mod windows_impl {
         let input = "first line\nsecond line\r\nthird line";
         let expected = "first line\r\nsecond line\r\nthird line";
         let res = injector.deliver(input, &PasteBehavior::default());
-        note_known_seq(last_seq);
+        last_seq.note_written();
         if res != Ok(DeliveryOutcome::Pasted) {
             injector.wait_for_pending_restore();
-            note_known_seq(last_seq);
+            last_seq.note_written();
             return Err(format!("unexpected deliver result: {res:?}"));
         }
 
         let (_, arrived_text) = receiver.wait_arrived(Duration::from_secs(2))?;
         injector.wait_for_pending_restore();
-        note_known_seq(last_seq);
+        last_seq.note_written();
 
         if arrived_text != expected {
             return Err(format!(
@@ -1530,7 +1393,7 @@ mod windows_impl {
         if injector.deliver(first, &behavior) != Ok(DeliveryOutcome::Pasted) {
             return Err("first rapid deliver did not paste".to_owned());
         }
-        note_known_seq(last_seq);
+        last_seq.note_written();
         let (_, after_first) = receiver.wait_arrived(Duration::from_secs(2))?;
         if after_first != first {
             return Err(format!(
@@ -1542,7 +1405,7 @@ mod windows_impl {
         if injector.deliver(second, &behavior) != Ok(DeliveryOutcome::Pasted) {
             return Err("second rapid deliver did not paste".to_owned());
         }
-        note_known_seq(last_seq);
+        last_seq.note_written();
         let (_, after_second) = receiver.wait_arrived(Duration::from_secs(2))?;
         if after_second != expected {
             return Err(format!(
@@ -1551,7 +1414,7 @@ mod windows_impl {
         }
 
         injector.wait_for_pending_restore();
-        note_known_seq(last_seq);
+        last_seq.note_written();
 
         // Read back the edit box after restore settles to confirm exact text landed once.
         let final_text = receiver.read_text()?;
@@ -1585,7 +1448,7 @@ mod windows_impl {
         write_probe_text("user copied this", last_seq)?;
         let _ = receiver.wait_arrived(Duration::from_secs(1));
         injector.wait_for_pending_restore();
-        note_known_seq(last_seq);
+        last_seq.note_written();
         let current = read_clipboard_text().ok().flatten();
         if current.as_deref() != Some("user copied this") {
             return Err(format!(
@@ -1635,7 +1498,7 @@ mod windows_impl {
                 restore_clipboard: false,
             },
         );
-        note_known_seq(last_seq);
+        last_seq.note_written();
         if outcome != Ok(DeliveryOutcome::CopiedToClipboard) {
             return false;
         }
@@ -1664,13 +1527,13 @@ mod windows_impl {
                 restore_clipboard: false,
             },
         );
-        note_known_seq(last_seq);
+        last_seq.note_written();
         if res != Ok(DeliveryOutcome::Pasted) {
             return Err(format!("unexpected deliver result: {res:?}"));
         }
         let (_, arrived_text) = receiver.wait_arrived(Duration::from_secs(2))?;
         injector.wait_for_pending_restore();
-        note_known_seq(last_seq);
+        last_seq.note_written();
         if arrived_text != payload {
             return Err(format!(
                 "arrived text mismatch: got={arrived_text:?} expected={payload:?}"
@@ -1832,7 +1695,7 @@ mod windows_impl {
                         restore_clipboard: false,
                     },
                 );
-                note_known_seq(&last_seq);
+                last_seq.note_written();
                 if fallback != Ok(DeliveryOutcome::CopiedToClipboard) {
                     eprintln!("UIPI check: FAIL (engine fallback copy returned {fallback:?})");
                     return ExitCode::FAILURE;
@@ -1879,7 +1742,7 @@ mod windows_impl {
         let start_ns = qpc_now_ns()?;
         let deliver_res = injector.deliver(&payload, &PasteBehavior::default());
         let after_deliver_ns = qpc_now_ns()?;
-        note_known_seq(last_seq);
+        last_seq.note_written();
         let deliver_call_ms = after_deliver_ns
             .checked_sub(start_ns)
             .ok_or_else(|| "QPC clock went backwards during deliver()".to_owned())?
@@ -1892,7 +1755,7 @@ mod windows_impl {
                 eprintln!("run {run_idx}: unexpected deliver result: {other:?}");
                 *errors += 1;
                 injector.wait_for_pending_restore();
-                note_known_seq(last_seq);
+                last_seq.note_written();
                 return Ok(());
             }
         }
@@ -1919,7 +1782,7 @@ mod windows_impl {
         }
 
         injector.wait_for_pending_restore();
-        note_known_seq(last_seq);
+        last_seq.note_written();
         let restored = read_clipboard_text().ok().flatten();
         if restored.as_deref() != Some(sentinel.as_str()) {
             eprintln!(

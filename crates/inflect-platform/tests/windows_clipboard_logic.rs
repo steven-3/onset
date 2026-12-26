@@ -7,7 +7,7 @@
 // 6. `INFLECT_PASTEBOARD` allows path traversal, collides on NTFS reserved names or case differences, or leaks clipboard-only writes onto the system clipboard.
 // 7. Clipboard history exclusion markers are missing for paste-at-cursor or mistakenly attached to `CopiedToClipboard`.
 
-use inflect_core::{DeliveryOutcome, InflectError, PasteBehavior};
+use inflect_core::{InflectError, PasteBehavior};
 use inflect_platform::windows::clipboard_logic::{
     BusyRestoreAction, CAN_INCLUDE_IN_HISTORY_FORMAT, CAN_UPLOAD_TO_CLOUD_FORMAT, CF_BITMAP,
     CF_DIB, CF_DIBV5, CF_DSPBITMAP, CF_DSPTEXT, CF_ENHMETAFILE, CF_GDIOBJFIRST, CF_HDROP,
@@ -15,11 +15,11 @@ use inflect_platform::windows::clipboard_logic::{
     CF_UNICODETEXT, CaptureBudget, CapturedFormat, ClipboardContent, ClipboardOpenOutcome,
     ClipboardRetryPolicy, ClipboardSnapshot, EXCLUDE_FROM_MONITOR_FORMAT, EnumeratedFormat,
     FormatRead, MAX_FORMAT_BYTES, MAX_SNAPSHOT_BYTES, PASTE_GENERATION_FORMAT, PasteboardTarget,
-    RestoreCoordinator, RestoreDecision, RestoreRetryConfig, RestoreStateMachine, RestoreWorkerOps,
-    SnapshotAction, SnapshotCompleteness, WorkerStep, WriteOptions, capture_snapshot_with,
+    RESTORE_RETRY_GIVE_UP, RestoreCoordinator, RestoreRetryConfig, RestoreStateMachine,
+    RestoreWorkerOps, SnapshotAction, SnapshotCompleteness, WorkerStep, WriteOptions,
     capture_snapshot_with_elapsed, decode_paste_generation, decode_utf16_clipboard,
     encode_paste_generation, encode_utf16_clipboard, is_hglobal_clipboard_format,
-    outcome_for_behavior, plan_snapshot_formats, private_pasteboard_path, read_private_pasteboard,
+    plan_snapshot_formats, private_pasteboard_path, read_private_pasteboard,
     resolve_cached_format_id, resolve_pasteboard_target, trim_captured_format_bytes,
     write_options_for_delivery, write_private_pasteboard,
 };
@@ -27,6 +27,70 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+const DELAY: Duration = Duration::from_millis(250);
+
+fn ms(millis: u64) -> Duration {
+    Duration::from_millis(millis)
+}
+
+fn format(id: u32) -> EnumeratedFormat {
+    EnumeratedFormat { id, name: None }
+}
+
+fn named(id: u32, name: &str) -> EnumeratedFormat {
+    EnumeratedFormat {
+        id,
+        name: Some(name.to_owned()),
+    }
+}
+
+fn read(data: Vec<u8>, elapsed: Duration) -> FormatRead {
+    FormatRead::Data { data, elapsed }
+}
+
+fn capture(
+    enumerated: &[EnumeratedFormat],
+    budget: CaptureBudget,
+    read_format: impl FnMut(&EnumeratedFormat) -> FormatRead,
+) -> ClipboardSnapshot {
+    capture_snapshot_with_elapsed(enumerated, Duration::ZERO, budget, read_format)
+}
+
+fn sample_snapshot(text: &str) -> ClipboardSnapshot {
+    ClipboardSnapshot {
+        formats: vec![CapturedFormat {
+            id: CF_UNICODETEXT,
+            name: None,
+            data: encode_utf16_clipboard(text).unwrap(),
+        }],
+        truncated: false,
+        completeness: SnapshotCompleteness::Complete,
+    }
+}
+
+/// Words are pasted at `now`, and the content from before is due after `DELAY`.
+fn record_paste(
+    sm: &mut RestoreStateMachine,
+    captured: Option<ClipboardSnapshot>,
+    now: Instant,
+) -> u64 {
+    let generation = sm.next_generation();
+    sm.record_in_flight(generation, captured, true);
+    sm.schedule_restore(generation, now, DELAY, RESTORE_RETRY_GIVE_UP);
+    generation
+}
+
+/// What comes back when the worker looks at the clipboard at `now`.
+fn due(
+    sm: &mut RestoreStateMachine,
+    now: Instant,
+    content: ClipboardContent,
+) -> Option<ClipboardSnapshot> {
+    let generation = sm.pending.as_ref()?.generation;
+    let (_, snapshot) = sm.take_due_for_worker(generation, now, content)?;
+    Some(snapshot)
+}
 
 #[test]
 fn utf16_clipboard_codec_normalizes_lone_lf_without_doubling_crlf_and_rejects_nul() {
@@ -92,122 +156,35 @@ fn utf16_clipboard_codec_handles_unicode_padding_odd_bytes_and_unpaired_surrogat
 #[test]
 fn plan_snapshot_formats_filters_unsafe_ole_transient_and_redundant_formats_in_priority_order() {
     let enumerated = vec![
-        EnumeratedFormat {
-            id: CF_BITMAP,
-            name: None,
-        },
-        EnumeratedFormat {
-            id: CF_METAFILEPICT,
-            name: None,
-        },
-        EnumeratedFormat {
-            id: CF_PALETTE,
-            name: None,
-        },
-        EnumeratedFormat {
-            id: CF_ENHMETAFILE,
-            name: None,
-        },
-        EnumeratedFormat {
-            id: CF_OWNERDISPLAY,
-            name: None,
-        },
-        EnumeratedFormat {
-            id: CF_DSPTEXT,
-            name: None,
-        },
-        EnumeratedFormat {
-            id: CF_DSPBITMAP,
-            name: None,
-        },
-        EnumeratedFormat {
-            id: CF_PRIVATEFIRST + 1,
-            name: None,
-        },
-        EnumeratedFormat {
-            id: CF_GDIOBJFIRST + 2,
-            name: None,
-        },
-        EnumeratedFormat {
-            id: CF_DIB,
-            name: None,
-        },
-        EnumeratedFormat {
-            id: CF_DIBV5,
-            name: None,
-        },
-        EnumeratedFormat {
-            id: 0xC100,
-            name: Some(EXCLUDE_FROM_MONITOR_FORMAT.to_owned()),
-        },
-        EnumeratedFormat {
-            id: 0xC101,
-            name: Some(CAN_INCLUDE_IN_HISTORY_FORMAT.to_ascii_lowercase()),
-        },
-        EnumeratedFormat {
-            id: 0xC102,
-            name: Some(CAN_UPLOAD_TO_CLOUD_FORMAT.to_owned()),
-        },
-        EnumeratedFormat {
-            id: 0xC10B,
-            name: Some(PASTE_GENERATION_FORMAT.to_owned()),
-        },
-        EnumeratedFormat {
-            id: 0xC103,
-            name: Some("DataObject".to_owned()),
-        },
-        EnumeratedFormat {
-            id: 0xC104,
-            name: Some("Ole Private Data".to_owned()),
-        },
-        EnumeratedFormat {
-            id: 0xC105,
-            name: Some("Biff12".to_owned()),
-        },
-        EnumeratedFormat {
-            id: 0xC106,
-            name: Some("HTML Format".to_owned()),
-        },
-        EnumeratedFormat {
-            id: 0xC107,
-            name: Some("PNG".to_owned()),
-        },
-        EnumeratedFormat {
-            id: CF_TEXT,
-            name: None,
-        },
-        EnumeratedFormat {
-            id: CF_OEMTEXT,
-            name: None,
-        },
-        EnumeratedFormat {
-            id: CF_UNICODETEXT,
-            name: None,
-        },
-        EnumeratedFormat {
-            id: CF_UNICODETEXT,
-            name: None,
-        },
-        EnumeratedFormat {
-            id: CF_HDROP,
-            name: None,
-        },
-        EnumeratedFormat {
-            id: CF_LOCALE,
-            name: None,
-        },
-        EnumeratedFormat {
-            id: 0xC108,
-            name: Some("Rich Text Format".to_owned()),
-        },
-        EnumeratedFormat {
-            id: 0xC109,
-            name: Some("Preferred DropEffect".to_owned()),
-        },
-        EnumeratedFormat {
-            id: 0xC10A,
-            name: Some("app.onset.mac.test.custom-bin".to_owned()),
-        },
+        format(CF_BITMAP),
+        format(CF_METAFILEPICT),
+        format(CF_PALETTE),
+        format(CF_ENHMETAFILE),
+        format(CF_OWNERDISPLAY),
+        format(CF_DSPTEXT),
+        format(CF_DSPBITMAP),
+        format(CF_PRIVATEFIRST + 1),
+        format(CF_GDIOBJFIRST + 2),
+        format(CF_DIB),
+        format(CF_DIBV5),
+        named(0xC100, EXCLUDE_FROM_MONITOR_FORMAT),
+        named(0xC101, &CAN_INCLUDE_IN_HISTORY_FORMAT.to_ascii_lowercase()),
+        named(0xC102, CAN_UPLOAD_TO_CLOUD_FORMAT),
+        named(0xC10B, PASTE_GENERATION_FORMAT),
+        named(0xC103, "DataObject"),
+        named(0xC104, "Ole Private Data"),
+        named(0xC105, "Biff12"),
+        named(0xC106, "HTML Format"),
+        named(0xC107, "PNG"),
+        format(CF_TEXT),
+        format(CF_OEMTEXT),
+        format(CF_UNICODETEXT),
+        format(CF_UNICODETEXT),
+        format(CF_HDROP),
+        format(CF_LOCALE),
+        named(0xC108, "Rich Text Format"),
+        named(0xC109, "Preferred DropEffect"),
+        named(0xC10A, "app.onset.mac.test.custom-bin"),
     ];
 
     let planned = plan_snapshot_formats(&enumerated);
@@ -253,20 +230,7 @@ fn plan_snapshot_formats_filters_unsafe_ole_transient_and_redundant_formats_in_p
 
 #[test]
 fn plan_snapshot_formats_keeps_ansi_text_and_dib_when_modern_equivalents_absent() {
-    let legacy_only = vec![
-        EnumeratedFormat {
-            id: CF_TEXT,
-            name: None,
-        },
-        EnumeratedFormat {
-            id: CF_OEMTEXT,
-            name: None,
-        },
-        EnumeratedFormat {
-            id: CF_DIB,
-            name: None,
-        },
-    ];
+    let legacy_only = vec![format(CF_TEXT), format(CF_OEMTEXT), format(CF_DIB)];
     let ids: Vec<u32> = plan_snapshot_formats(&legacy_only)
         .into_iter()
         .map(|f| f.id)
@@ -277,46 +241,23 @@ fn plan_snapshot_formats_keeps_ansi_text_and_dib_when_modern_equivalents_absent(
 #[test]
 fn capture_snapshot_enforces_format_size_total_size_and_delayed_render_time_budget() {
     let enumerated = vec![
-        EnumeratedFormat {
-            id: CF_UNICODETEXT,
-            name: None,
-        },
-        EnumeratedFormat {
-            id: 0xC200,
-            name: Some("HTML Format".to_owned()),
-        },
-        EnumeratedFormat {
-            id: 0xC201,
-            name: Some("Rich Text Format".to_owned()),
-        },
-        EnumeratedFormat {
-            id: 0xC202,
-            name: Some("PNG".to_owned()),
-        },
+        format(CF_UNICODETEXT),
+        named(0xC200, "HTML Format"),
+        named(0xC201, "Rich Text Format"),
+        named(0xC202, "PNG"),
     ];
 
     // Oversized single format and total cap skip heavy formats while keeping smaller ones.
     let budget = CaptureBudget {
         max_format_bytes: 100,
         max_total_bytes: 150,
-        max_elapsed: Duration::from_millis(30),
+        max_elapsed: ms(30),
     };
-    let snap = capture_snapshot_with(&enumerated, budget, |fmt| match fmt.id {
-        CF_UNICODETEXT => FormatRead::Data {
-            data: vec![1; 60],
-            elapsed: Duration::from_millis(1),
-        },
-        0xC200 => FormatRead::TooLarge {
-            elapsed: Duration::from_millis(1),
-        },
-        0xC201 => FormatRead::Data {
-            data: vec![3; 70],
-            elapsed: Duration::from_millis(1),
-        },
-        0xC202 => FormatRead::Data {
-            data: vec![4; 40],
-            elapsed: Duration::from_millis(1),
-        },
+    let snap = capture(&enumerated, budget, |fmt| match fmt.id {
+        CF_UNICODETEXT => read(vec![1; 60], ms(1)),
+        0xC200 => FormatRead::TooLarge { elapsed: ms(1) },
+        0xC201 => read(vec![3; 70], ms(1)),
+        0xC202 => read(vec![4; 40], ms(1)),
         _ => FormatRead::Unavailable {
             elapsed: Duration::ZERO,
         },
@@ -329,17 +270,11 @@ fn capture_snapshot_enforces_format_size_total_size_and_delayed_render_time_budg
 
     // Slow delayed-rendered format exhausts time budget and stops further reads after keeping text.
     let mut read_ids = Vec::new();
-    let timed = capture_snapshot_with(&enumerated, budget, |fmt| {
+    let timed = capture(&enumerated, budget, |fmt| {
         read_ids.push(fmt.id);
         match fmt.id {
-            CF_UNICODETEXT => FormatRead::Data {
-                data: vec![1; 20],
-                elapsed: Duration::from_millis(35),
-            },
-            _ => FormatRead::Data {
-                data: vec![2; 20],
-                elapsed: Duration::from_millis(1),
-            },
+            CF_UNICODETEXT => read(vec![1; 20], ms(35)),
+            _ => read(vec![2; 20], ms(1)),
         }
     });
     assert!(timed.truncated);
@@ -348,18 +283,10 @@ fn capture_snapshot_enforces_format_size_total_size_and_delayed_render_time_budg
     assert_eq!(timed.formats[0].id, CF_UNICODETEXT);
 
     // Missing / failed delayed-render (`Unavailable`) or zero-byte handle is skipped cleanly.
-    let partial = capture_snapshot_with(&enumerated, budget, |fmt| match fmt.id {
-        CF_UNICODETEXT => FormatRead::Data {
-            data: vec![],
-            elapsed: Duration::from_millis(1),
-        },
-        0xC200 => FormatRead::Unavailable {
-            elapsed: Duration::from_millis(1),
-        },
-        0xC201 => FormatRead::Data {
-            data: vec![9; 10],
-            elapsed: Duration::from_millis(1),
-        },
+    let partial = capture(&enumerated, budget, |fmt| match fmt.id {
+        CF_UNICODETEXT => read(vec![], ms(1)),
+        0xC200 => FormatRead::Unavailable { elapsed: ms(1) },
+        0xC201 => read(vec![9; 10], ms(1)),
         _ => FormatRead::Unavailable {
             elapsed: Duration::ZERO,
         },
@@ -395,30 +322,18 @@ fn open_clipboard_retry_policy_has_zero_initial_wait_and_bounded_backoff() {
 fn restore_state_machine_protects_user_copies_and_reuses_snapshot_across_rapid_dictations() {
     let mut sm = RestoreStateMachine::default();
     let t0 = Instant::now();
-    let delay = Duration::from_millis(250);
-    let orig = ClipboardSnapshot {
-        formats: vec![CapturedFormat {
-            id: CF_UNICODETEXT,
-            name: None,
-            data: encode_utf16_clipboard("original").unwrap(),
-        }],
-        truncated: false,
-        completeness: SnapshotCompleteness::Complete,
-    };
+    let orig = sample_snapshot("original");
 
-    // First dictation: capture fresh, record write at seq u32::MAX (even if Windows later bumps seq).
+    // First dictation: capture fresh.
     assert_eq!(
         sm.decide_snapshot(ClipboardContent::Other, true),
         SnapshotAction::CaptureFresh
     );
-    let gen1 = sm.record_write(Some(orig.clone()), u32::MAX, true, t0, delay);
+    let gen1 = record_paste(&mut sm, Some(orig.clone()), t0);
 
     // Not due yet.
     assert_eq!(
-        sm.take_due_restore(
-            t0 + Duration::from_millis(100),
-            ClipboardContent::Paste(gen1)
-        ),
+        due(&mut sm, t0 + ms(100), ClipboardContent::Paste(gen1)),
         None
     );
 
@@ -427,29 +342,23 @@ fn restore_state_machine_protects_user_copies_and_reuses_snapshot_across_rapid_d
         sm.decide_snapshot(ClipboardContent::Paste(gen1), true),
         SnapshotAction::ReusePreserved
     );
-    let gen2 = sm.record_write(None, 0, true, t0 + Duration::from_millis(50), delay);
+    let gen2 = record_paste(&mut sm, None, t0 + ms(50));
     assert_ne!(gen1, gen2);
 
     // Stale generation-1 failure must NOT cancel or restore generation-2.
     assert!(!sm.cancel_if_generation(gen1));
     assert_eq!(
-        sm.take_restore_if_generation(gen1, ClipboardContent::Paste(gen2)),
-        RestoreDecision::NothingPending
+        sm.take_restore_entry_if_generation(gen1, ClipboardContent::Paste(gen2)),
+        None
     );
 
     // When gen2 is due and clipboard carries gen2, restores ORIGINAL snapshot.
     assert_eq!(
-        sm.take_due_restore(
-            t0 + Duration::from_millis(310),
-            ClipboardContent::Paste(gen2)
-        ),
-        Some(RestoreDecision::Restore(orig.clone()))
+        due(&mut sm, t0 + ms(310), ClipboardContent::Paste(gen2)),
+        Some(orig.clone())
     );
     assert_eq!(
-        sm.take_due_restore(
-            t0 + Duration::from_millis(400),
-            ClipboardContent::Paste(gen2)
-        ),
+        due(&mut sm, t0 + ms(400), ClipboardContent::Paste(gen2)),
         None
     );
 
@@ -458,15 +367,12 @@ fn restore_state_machine_protects_user_copies_and_reuses_snapshot_across_rapid_d
         sm.decide_snapshot(ClipboardContent::Other, true),
         SnapshotAction::CaptureFresh
     );
-    let _gen3 = sm.record_write(Some(orig.clone()), 11, true, t0, delay);
-    assert_eq!(
-        sm.take_due_restore(t0 + delay, ClipboardContent::Other),
-        Some(RestoreDecision::SkipUserChanged)
-    );
+    record_paste(&mut sm, Some(orig.clone()), t0);
+    assert_eq!(due(&mut sm, t0 + DELAY, ClipboardContent::Other), None);
     assert!(sm.preserved_snapshot.is_none());
 
     // User copied between rapid dictation #1 and #2 -> must capture FRESH, not reuse stale snapshot!
-    let _gen4 = sm.record_write(Some(orig.clone()), 20, true, t0, delay);
+    let gen4 = record_paste(&mut sm, Some(orig.clone()), t0);
     assert_eq!(
         sm.decide_snapshot(ClipboardContent::Other, true),
         SnapshotAction::CaptureFresh
@@ -474,38 +380,39 @@ fn restore_state_machine_protects_user_copies_and_reuses_snapshot_across_rapid_d
 
     // Clipboard-only or restore=false delivery drops pending restore.
     assert_eq!(
-        sm.decide_snapshot(ClipboardContent::Paste(_gen4), false),
+        sm.decide_snapshot(ClipboardContent::Paste(gen4), false),
         SnapshotAction::DropPreserved
     );
-    let _gen5 = sm.record_write(None, 22, false, t0, delay);
+    sm.record_in_flight(0, None, false);
     assert!(sm.pending.is_none());
     assert!(sm.preserved_snapshot.is_none());
 
     // Immediate restore on SendInput failure honors generation guard.
-    let gen6 = sm.record_write(Some(orig.clone()), 30, true, t0, delay);
+    let gen6 = record_paste(&mut sm, Some(orig.clone()), t0);
     assert_eq!(
-        sm.take_restore_if_generation(gen6, ClipboardContent::Other),
-        RestoreDecision::SkipUserChanged
+        sm.take_restore_entry_if_generation(gen6, ClipboardContent::Other),
+        None
     );
 
-    let gen7 = sm.record_write(Some(orig.clone()), 40, true, t0, delay);
+    let gen7 = record_paste(&mut sm, Some(orig.clone()), t0);
     assert_eq!(
-        sm.take_restore_if_generation(gen7, ClipboardContent::Paste(gen7)),
-        RestoreDecision::Restore(orig)
+        sm.take_restore_entry_if_generation(gen7, ClipboardContent::Paste(gen7))
+            .map(|(_, snapshot)| snapshot),
+        Some(orig)
     );
 
     // Uncaptured non-empty clipboard skips restore rather than wiping dictated text.
-    let gen8 = sm.record_write(Some(ClipboardSnapshot::uncaptured()), 50, true, t0, delay);
+    let gen8 = record_paste(&mut sm, Some(ClipboardSnapshot::uncaptured()), t0);
     assert_eq!(
-        sm.take_due_restore(t0 + delay, ClipboardContent::Paste(gen8)),
-        Some(RestoreDecision::SkipUncaptured)
+        due(&mut sm, t0 + DELAY, ClipboardContent::Paste(gen8)),
+        None
     );
 
     // Truly empty clipboard still restores to empty.
-    let gen9 = sm.record_write(Some(ClipboardSnapshot::empty()), 60, true, t0, delay);
+    let gen9 = record_paste(&mut sm, Some(ClipboardSnapshot::empty()), t0);
     assert_eq!(
-        sm.take_due_restore(t0 + delay, ClipboardContent::Paste(gen9)),
-        Some(RestoreDecision::Restore(ClipboardSnapshot::empty()))
+        due(&mut sm, t0 + DELAY, ClipboardContent::Paste(gen9)),
+        Some(ClipboardSnapshot::empty())
     );
 }
 
@@ -620,14 +527,6 @@ fn delivery_write_options_exclude_paste_from_history_and_keep_copied_in_history(
             paste_generation: None,
         }
     );
-    assert_eq!(
-        outcome_for_behavior(&paste_restore),
-        DeliveryOutcome::Pasted
-    );
-    assert_eq!(
-        outcome_for_behavior(&copy_only),
-        DeliveryOutcome::CopiedToClipboard
-    );
 }
 
 #[test]
@@ -660,30 +559,12 @@ fn snapshot_caps_allow_4k_screenshot_captures_other_registered_formats_and_prese
 
     // Source app wrote HTML first, then third-party Excel Biff12, then plain Unicode text.
     let enumerated = vec![
-        EnumeratedFormat {
-            id: 0xC300,
-            name: Some("HTML Format".to_owned()),
-        },
-        EnumeratedFormat {
-            id: 0xC301,
-            name: Some("Biff12".to_owned()),
-        },
-        EnumeratedFormat {
-            id: 0xC302,
-            name: Some("ThirdParty.Custom.Bin".to_owned()),
-        },
-        EnumeratedFormat {
-            id: CF_UNICODETEXT,
-            name: None,
-        },
-        EnumeratedFormat {
-            id: 0xC303,
-            name: Some("DataObject".to_owned()),
-        },
-        EnumeratedFormat {
-            id: 0xC304,
-            name: Some("Ole Private Data".to_owned()),
-        },
+        named(0xC300, "HTML Format"),
+        named(0xC301, "Biff12"),
+        named(0xC302, "ThirdParty.Custom.Bin"),
+        format(CF_UNICODETEXT),
+        named(0xC303, "DataObject"),
+        named(0xC304, "Ole Private Data"),
     ];
 
     // Capture order prioritizes text before HTML before other registered formats.
@@ -694,11 +575,8 @@ fn snapshot_caps_allow_4k_screenshot_captures_other_registered_formats_and_prese
     assert_eq!(planned_ids, vec![CF_UNICODETEXT, 0xC300, 0xC301, 0xC302]);
 
     // Captured snapshot restores formats in the source app's original write order.
-    let snap = capture_snapshot_with(&enumerated, CaptureBudget::default(), |fmt| {
-        FormatRead::Data {
-            data: vec![fmt.id as u8; 8],
-            elapsed: Duration::from_millis(1),
-        }
+    let snap = capture(&enumerated, CaptureBudget::default(), |fmt| {
+        read(vec![fmt.id as u8; 8], ms(1))
     });
     assert_eq!(snap.completeness, SnapshotCompleteness::Complete);
     assert!(snap.should_restore());
@@ -709,7 +587,7 @@ fn snapshot_caps_allow_4k_screenshot_captures_other_registered_formats_and_prese
 #[test]
 fn snapshot_distinguishes_empty_clipboard_from_uncaptured_content() {
     // Truly empty clipboard -> EmptyClipboard -> should_restore is true.
-    let empty_snap = capture_snapshot_with(&[], CaptureBudget::default(), |_| {
+    let empty_snap = capture(&[], CaptureBudget::default(), |_| {
         panic!("must not read any format on empty clipboard")
     });
     assert_eq!(
@@ -720,29 +598,17 @@ fn snapshot_distinguishes_empty_clipboard_from_uncaptured_content() {
     assert!(empty_snap.should_restore());
 
     // Non-empty clipboard with only non-HGLOBAL CF_BITMAP -> Uncaptured -> should_restore is false.
-    let bitmap_only = capture_snapshot_with(
-        &[EnumeratedFormat {
-            id: CF_BITMAP,
-            name: None,
-        }],
-        CaptureBudget::default(),
-        |_| panic!("must not read CF_BITMAP"),
-    );
+    let bitmap_only = capture(&[format(CF_BITMAP)], CaptureBudget::default(), |_| {
+        panic!("must not read CF_BITMAP")
+    });
     assert_eq!(bitmap_only.completeness, SnapshotCompleteness::Uncaptured);
     assert!(bitmap_only.truncated);
     assert!(!bitmap_only.should_restore());
 
     // Non-empty clipboard whose only format exceeds cap -> Uncaptured -> should_restore is false.
-    let oversized_only = capture_snapshot_with(
-        &[EnumeratedFormat {
-            id: CF_DIBV5,
-            name: None,
-        }],
-        CaptureBudget::default(),
-        |_| FormatRead::TooLarge {
-            elapsed: Duration::from_millis(1),
-        },
-    );
+    let oversized_only = capture(&[format(CF_DIBV5)], CaptureBudget::default(), |_| {
+        FormatRead::TooLarge { elapsed: ms(1) }
+    });
     assert_eq!(
         oversized_only.completeness,
         SnapshotCompleteness::Uncaptured
@@ -758,16 +624,7 @@ fn snapshot_distinguishes_empty_clipboard_from_uncaptured_content() {
 
 #[test]
 fn capture_budget_zero_reads_nothing_and_stops_immediately_after_slow_read() {
-    let enumerated = vec![
-        EnumeratedFormat {
-            id: CF_UNICODETEXT,
-            name: None,
-        },
-        EnumeratedFormat {
-            id: 0xC400,
-            name: Some("HTML Format".to_owned()),
-        },
-    ];
+    let enumerated = vec![format(CF_UNICODETEXT), named(0xC400, "HTML Format")];
 
     let mut read_count = 0usize;
     let zero_budget = CaptureBudget {
@@ -775,12 +632,9 @@ fn capture_budget_zero_reads_nothing_and_stops_immediately_after_slow_read() {
         max_total_bytes: 1024,
         max_elapsed: Duration::ZERO,
     };
-    let snap = capture_snapshot_with(&enumerated, zero_budget, |_| {
+    let snap = capture(&enumerated, zero_budget, |_| {
         read_count += 1;
-        FormatRead::Data {
-            data: vec![1; 4],
-            elapsed: Duration::from_millis(1),
-        }
+        read(vec![1; 4], ms(1))
     });
     assert_eq!(read_count, 0);
     assert!(snap.truncated);
@@ -788,28 +642,19 @@ fn capture_budget_zero_reads_nothing_and_stops_immediately_after_slow_read() {
 
     // Already over budget after enumeration -> reads nothing.
     let mut after_enum_reads = 0usize;
-    let after_enum = capture_snapshot_with_elapsed(
-        &enumerated,
-        Duration::from_millis(35),
-        CaptureBudget::default(),
-        |_| {
+    let after_enum =
+        capture_snapshot_with_elapsed(&enumerated, ms(35), CaptureBudget::default(), |_| {
             after_enum_reads += 1;
-            FormatRead::Data {
-                data: vec![1; 4],
-                elapsed: Duration::from_millis(1),
-            }
-        },
-    );
+            read(vec![1; 4], ms(1))
+        });
     assert_eq!(after_enum_reads, 0);
     assert_eq!(after_enum.completeness, SnapshotCompleteness::Uncaptured);
 
     // Slow Unavailable read on first format stops immediately without reading second format.
     let mut visited = Vec::new();
-    let slow_unavailable = capture_snapshot_with(&enumerated, CaptureBudget::default(), |fmt| {
+    let slow_unavailable = capture(&enumerated, CaptureBudget::default(), |fmt| {
         visited.push(fmt.id);
-        FormatRead::Unavailable {
-            elapsed: Duration::from_millis(40),
-        }
+        FormatRead::Unavailable { elapsed: ms(40) }
     });
     assert_eq!(visited, vec![CF_UNICODETEXT]);
     assert!(slow_unavailable.truncated);
@@ -824,69 +669,50 @@ fn restore_state_machine_backoff_and_give_up_decisions() {
     let mut sm = RestoreStateMachine::default();
     let t0 = Instant::now();
     let retry_cfg = RestoreRetryConfig {
-        initial_backoff: Duration::from_millis(20),
-        max_backoff: Duration::from_millis(50),
-        give_up_window: Duration::from_millis(100),
+        initial_backoff: ms(20),
+        max_backoff: ms(50),
+        give_up_window: ms(100),
     };
-    let snap = ClipboardSnapshot {
-        formats: vec![CapturedFormat {
-            id: CF_UNICODETEXT,
-            name: None,
-            data: encode_utf16_clipboard("keep").unwrap(),
-        }],
-        truncated: false,
-        completeness: SnapshotCompleteness::Complete,
-    };
+    let snap = sample_snapshot("keep");
 
     let gen1 = sm.next_generation();
-    sm.record_in_flight(gen1, Some(snap.clone()), 1, true);
+    sm.record_in_flight(gen1, Some(snap.clone()), true);
     assert_eq!(sm.next_worker_step(t0), WorkerStep::WaitIndefinite);
 
-    assert!(sm.schedule_restore(
-        gen1,
-        t0,
-        Duration::from_millis(250),
-        retry_cfg.give_up_window
-    ));
+    assert!(sm.schedule_restore(gen1, t0, ms(250), retry_cfg.give_up_window));
+    assert_eq!(sm.next_worker_step(t0 + ms(100)), WorkerStep::Wait(ms(150)));
     assert_eq!(
-        sm.next_worker_step(t0 + Duration::from_millis(100)),
-        WorkerStep::Wait(Duration::from_millis(150))
-    );
-    assert_eq!(
-        sm.next_worker_step(t0 + Duration::from_millis(250)),
+        sm.next_worker_step(t0 + ms(250)),
         WorkerStep::AttemptRestore { generation: gen1 }
     );
 
     // Busy at due_at (t0+250ms) -> retry after 20ms, snapshot preserved.
     assert_eq!(
-        sm.on_restore_busy(gen1, t0 + Duration::from_millis(250), retry_cfg),
-        BusyRestoreAction::RetryAfter(Duration::from_millis(20))
+        sm.on_restore_busy(gen1, t0 + ms(250), retry_cfg),
+        BusyRestoreAction::RetryAfter(ms(20))
     );
     assert!(sm.preserved_snapshot.is_some());
 
     // Busy again at t0+270ms -> retry after 40ms.
     assert_eq!(
-        sm.on_restore_busy(gen1, t0 + Duration::from_millis(270), retry_cfg),
-        BusyRestoreAction::RetryAfter(Duration::from_millis(40))
+        sm.on_restore_busy(gen1, t0 + ms(270), retry_cfg),
+        BusyRestoreAction::RetryAfter(ms(40))
     );
 
     // Busy again at t0+310ms -> capped to remaining 40ms until give_up_at (t0+350ms).
     assert_eq!(
-        sm.on_restore_busy(gen1, t0 + Duration::from_millis(310), retry_cfg),
-        BusyRestoreAction::RetryAfter(Duration::from_millis(40))
+        sm.on_restore_busy(gen1, t0 + ms(310), retry_cfg),
+        BusyRestoreAction::RetryAfter(ms(40))
     );
 
     // Busy at t0+350ms (>= give_up_at) -> gives up and clears pending + snapshot.
     assert_eq!(
-        sm.on_restore_busy(gen1, t0 + Duration::from_millis(350), retry_cfg),
+        sm.on_restore_busy(gen1, t0 + ms(350), retry_cfg),
         BusyRestoreAction::GaveUp
     );
     assert!(sm.pending.is_none());
     assert!(sm.preserved_snapshot.is_none());
-    assert_eq!(
-        sm.next_worker_step(t0 + Duration::from_millis(350)),
-        WorkerStep::Exit
-    );
+    assert_eq!(sm.next_worker_step(t0 + ms(350)), WorkerStep::Exit);
 }
 
 #[derive(Default)]
@@ -969,24 +795,35 @@ impl RestoreWorkerOps for FakeWorkerOps {
     }
 }
 
-fn sample_snapshot(text: &str) -> ClipboardSnapshot {
-    ClipboardSnapshot {
-        formats: vec![CapturedFormat {
-            id: CF_UNICODETEXT,
-            name: None,
-            data: encode_utf16_clipboard(text).unwrap(),
-        }],
-        truncated: false,
-        completeness: SnapshotCompleteness::Complete,
-    }
+fn coordinator(
+    clipboard: &Arc<FakeWorkerClipboard>,
+    retry: RestoreRetryConfig,
+) -> Arc<RestoreCoordinator<FakeWorkerOps>> {
+    let ops = FakeWorkerOps(Arc::clone(clipboard));
+    Arc::new(RestoreCoordinator::with_retry_config(ops, retry))
+}
+
+/// Words are pasted now, and the content from before is due after `delay`.
+fn paste(
+    coordinator: &RestoreCoordinator<FakeWorkerOps>,
+    clipboard: &FakeWorkerClipboard,
+    captured: Option<ClipboardSnapshot>,
+    delay: Duration,
+) {
+    let mut st = coordinator.state.lock().unwrap();
+    let generation = st.next_generation();
+    *clipboard.clipboard_generation.lock().unwrap() = Some(generation);
+    st.record_in_flight(generation, captured, true);
+    let give_up_window = coordinator.retry_config().give_up_window;
+    st.schedule_restore(generation, Instant::now(), delay, give_up_window);
 }
 
 #[test]
 fn restore_worker_retries_busy_clipboard_gives_up_handles_spawn_failure_two_dictations_and_user_copy()
  {
     let fast_retry = RestoreRetryConfig {
-        initial_backoff: Duration::from_millis(5),
-        max_backoff: Duration::from_millis(10),
+        initial_backoff: ms(5),
+        max_backoff: ms(10),
         // Longer than a busy machine may pause this test. Case 2 has a short one of its own.
         give_up_window: Duration::from_secs(10),
     };
@@ -994,23 +831,9 @@ fn restore_worker_retries_busy_clipboard_gives_up_handles_spawn_failure_two_dict
     // 1. Busy at the deadline (3 busy opens) -> retries and restores original snapshot on 4th open.
     let shared = Arc::new(FakeWorkerClipboard::default());
     shared.busy_opens_remaining.store(3, Ordering::Release);
-    let coord = Arc::new(RestoreCoordinator::with_retry_config(
-        FakeWorkerOps(Arc::clone(&shared)),
-        fast_retry,
-    ));
+    let coord = coordinator(&shared, fast_retry);
     let orig = sample_snapshot("original-busy");
-    {
-        let mut st = coord.state.lock().unwrap();
-        let gen1 = st.next_generation();
-        *shared.clipboard_generation.lock().unwrap() = Some(gen1);
-        st.record_in_flight(gen1, Some(orig.clone()), 10, true);
-        st.schedule_restore(
-            gen1,
-            Instant::now(),
-            Duration::from_millis(10),
-            fast_retry.give_up_window,
-        );
-    }
+    paste(&coord, &shared, Some(orig.clone()), ms(10));
     coord.arm_worker();
     coord.wait_idle();
     assert!(shared.open_attempts.load(Ordering::Acquire) >= 4);
@@ -1019,26 +842,17 @@ fn restore_worker_retries_busy_clipboard_gives_up_handles_spawn_failure_two_dict
     // 2. Always busy past give-up deadline -> gives up cleanly and wakes wait_idle.
     let always_busy = Arc::new(FakeWorkerClipboard::default());
     always_busy.always_busy.store(true, Ordering::Release);
-    let busy_coord = Arc::new(RestoreCoordinator::with_retry_config(
-        FakeWorkerOps(Arc::clone(&always_busy)),
-        RestoreRetryConfig {
-            initial_backoff: Duration::from_millis(5),
-            max_backoff: Duration::from_millis(10),
-            give_up_window: Duration::from_millis(300),
-        },
-    ));
-    {
-        let mut st = busy_coord.state.lock().unwrap();
-        let gen1 = st.next_generation();
-        *always_busy.clipboard_generation.lock().unwrap() = Some(gen1);
-        st.record_in_flight(gen1, Some(sample_snapshot("lost-to-busy")), 10, true);
-        st.schedule_restore(
-            gen1,
-            Instant::now(),
-            Duration::from_millis(5),
-            Duration::from_millis(300),
-        );
-    }
+    let short_retry = RestoreRetryConfig {
+        give_up_window: ms(300),
+        ..fast_retry
+    };
+    let busy_coord = coordinator(&always_busy, short_retry);
+    paste(
+        &busy_coord,
+        &always_busy,
+        Some(sample_snapshot("lost-to-busy")),
+        ms(5),
+    );
     busy_coord.arm_worker();
     busy_coord.wait_idle();
     assert!(always_busy.open_attempts.load(Ordering::Acquire) >= 2);
@@ -1048,22 +862,13 @@ fn restore_worker_retries_busy_clipboard_gives_up_handles_spawn_failure_two_dict
     // 3. Thread start failure -> clears pending restore and wakes wait_idle without hanging.
     let spawn_fail = Arc::new(FakeWorkerClipboard::default());
     spawn_fail.fail_spawn.store(true, Ordering::Release);
-    let fail_coord = Arc::new(RestoreCoordinator::with_retry_config(
-        FakeWorkerOps(Arc::clone(&spawn_fail)),
-        fast_retry,
-    ));
-    {
-        let mut st = fail_coord.state.lock().unwrap();
-        let gen1 = st.next_generation();
-        *spawn_fail.clipboard_generation.lock().unwrap() = Some(gen1);
-        st.record_in_flight(gen1, Some(sample_snapshot("spawn-fail")), 10, true);
-        st.schedule_restore(
-            gen1,
-            Instant::now(),
-            Duration::from_millis(10),
-            fast_retry.give_up_window,
-        );
-    }
+    let fail_coord = coordinator(&spawn_fail, fast_retry);
+    paste(
+        &fail_coord,
+        &spawn_fail,
+        Some(sample_snapshot("spawn-fail")),
+        ms(10),
+    );
     fail_coord.arm_worker();
     fail_coord.wait_idle();
     assert!(fail_coord.state.lock().unwrap().pending.is_none());
@@ -1078,63 +883,37 @@ fn restore_worker_retries_busy_clipboard_gives_up_handles_spawn_failure_two_dict
 
     // 4. Two dictations in a row -> second reuses original snapshot and pushes deadline out.
     let rapid = Arc::new(FakeWorkerClipboard::default());
-    let rapid_coord = Arc::new(RestoreCoordinator::with_retry_config(
-        FakeWorkerOps(Arc::clone(&rapid)),
-        fast_retry,
-    ));
+    let rapid_coord = coordinator(&rapid, fast_retry);
     let rapid_orig = sample_snapshot("rapid-original");
-    {
-        let mut st = rapid_coord.state.lock().unwrap();
-        let gen1 = st.next_generation();
-        *rapid.clipboard_generation.lock().unwrap() = Some(gen1);
-        st.record_in_flight(gen1, Some(rapid_orig.clone()), 10, true);
-        st.schedule_restore(
-            gen1,
-            Instant::now(),
-            // Not due before the second one takes its place, however slow this machine is.
-            Duration::from_secs(60),
-            fast_retry.give_up_window,
-        );
-    }
+    // Not due before the second one takes its place, however slow this machine is.
+    paste(
+        &rapid_coord,
+        &rapid,
+        Some(rapid_orig.clone()),
+        Duration::from_secs(60),
+    );
     rapid_coord.arm_worker();
     {
-        let mut st = rapid_coord.state.lock().unwrap();
+        let st = rapid_coord.state.lock().unwrap();
         assert_eq!(
             st.decide_snapshot(rapid.content(), true),
             SnapshotAction::ReusePreserved
         );
-        let gen2 = st.next_generation();
-        *rapid.clipboard_generation.lock().unwrap() = Some(gen2);
-        st.record_in_flight(gen2, None, 11, true);
-        st.schedule_restore(
-            gen2,
-            Instant::now(),
-            Duration::from_millis(20),
-            fast_retry.give_up_window,
-        );
     }
+    paste(&rapid_coord, &rapid, None, ms(20));
     rapid_coord.arm_worker();
     rapid_coord.wait_idle();
     assert_eq!(*rapid.restored.lock().unwrap(), vec![rapid_orig]);
 
     // 5. User copy during delay -> generation marker cleared -> worker skips restore.
     let user_copy = Arc::new(FakeWorkerClipboard::default());
-    let user_coord = Arc::new(RestoreCoordinator::with_retry_config(
-        FakeWorkerOps(Arc::clone(&user_copy)),
-        fast_retry,
-    ));
-    {
-        let mut st = user_coord.state.lock().unwrap();
-        let gen1 = st.next_generation();
-        *user_copy.clipboard_generation.lock().unwrap() = Some(gen1);
-        st.record_in_flight(gen1, Some(sample_snapshot("old-before-user")), 10, true);
-        st.schedule_restore(
-            gen1,
-            Instant::now(),
-            Duration::from_millis(25),
-            fast_retry.give_up_window,
-        );
-    }
+    let user_coord = coordinator(&user_copy, fast_retry);
+    paste(
+        &user_coord,
+        &user_copy,
+        Some(sample_snapshot("old-before-user")),
+        ms(25),
+    );
     // The copy is made before the worker starts, so that it cannot come too late.
     *user_copy.clipboard_generation.lock().unwrap() = None;
     user_coord.arm_worker();
@@ -1146,23 +925,9 @@ fn restore_worker_retries_busy_clipboard_gives_up_handles_spawn_failure_two_dict
     retry_write
         .fail_restore_attempts
         .store(1, Ordering::Release);
-    let rw_coord = Arc::new(RestoreCoordinator::with_retry_config(
-        FakeWorkerOps(Arc::clone(&retry_write)),
-        fast_retry,
-    ));
+    let rw_coord = coordinator(&retry_write, fast_retry);
     let rw_orig = sample_snapshot("retry-write-orig");
-    {
-        let mut st = rw_coord.state.lock().unwrap();
-        let gen1 = st.next_generation();
-        *retry_write.clipboard_generation.lock().unwrap() = Some(gen1);
-        st.record_in_flight(gen1, Some(rw_orig.clone()), 10, true);
-        st.schedule_restore(
-            gen1,
-            Instant::now(),
-            Duration::from_millis(5),
-            fast_retry.give_up_window,
-        );
-    }
+    paste(&rw_coord, &retry_write, Some(rw_orig.clone()), ms(5));
     rw_coord.arm_worker();
     rw_coord.wait_idle();
     assert_eq!(*retry_write.restored.lock().unwrap(), vec![rw_orig]);
@@ -1171,7 +936,7 @@ fn restore_worker_retries_busy_clipboard_gives_up_handles_spawn_failure_two_dict
     let mut st = RestoreStateMachine::default();
     let now = Instant::now();
     let gen1 = st.next_generation();
-    st.record_in_flight(gen1, Some(sample_snapshot("old")), 10, true);
+    st.record_in_flight(gen1, Some(sample_snapshot("old")), true);
     st.schedule_restore(gen1, now, Duration::ZERO, fast_retry.give_up_window);
     let (pending, old) = st
         .take_due_for_worker(gen1, now, ClipboardContent::Paste(gen1))
