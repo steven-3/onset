@@ -179,6 +179,8 @@ def validate(data: dict, parity_md_path: pathlib.Path, check_freshness: bool) ->
                     f"feature `{fid}` platform `{p}` has invalid status `{status}` "
                     f"(expected one of {sorted(VALID_STATUSES)})"
                 )
+            if status == "done" and p in data.get("never_run", []):
+                errors.append(f"feature `{fid}` platform `{p}` cannot be `done`: nothing has run there yet")
 
         covered_settings.update(feat.get("settings", []))
         covered_modes.update(feat.get("modes", []))

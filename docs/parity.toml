@@ -8,6 +8,8 @@ intro = "One row per thing a user can see or do. Each side says how far it is an
 # To add a platform column, add its id here (and optionally a display label under [platform_labels]),
 # then provide a status entry for that platform on every feature below.
 platforms = ["mac", "windows", "ios"]
+# Nothing in these columns has run on the real thing, so no row there can be "done".
+never_run = ["ios"]
 
 [platform_labels]
 mac = "Mac"
@@ -326,7 +328,7 @@ group = "delivery"
 title = "A space before a dictation that follows text"
 mac = { status = "done", note = "reads the last character or two before the cursor through Accessibility, for at most 30 ms. A field that does not tell gets the text as it is, and so does the start of a line. A password field is never read. History and a copy hold the words without the space", checked = "Rule tests (`inflect-core/src/spacing.rs`), engine tests with a faked field (`engine_runtime.rs`), and real AppKit fields (`inflect-platform/tests/macos_char_before_cursor.rs`). By hand inside an Electron of our own: a textarea, contenteditable, Lexical, ProseMirror and Slate. Unchecked from another app with the Accessibility permission" }
 windows = { status = "partial", note = "reads the last character or two before the cursor through UI Automation, for at most 30 ms. A plain edit control that does not tell that way is asked with messages, which copy its text up to the cursor and drop all but the end. A field that does not tell gets the text as it is, and so does the start of a line. A password field is never read. History and a copy hold the words without the space", checked = "Rule tests, tests of the reading order and the time limit with a faked field (`inflect-platform/src/windows/cursor_logic.rs`), and engine tests. Wine step 6a, in an edit control of another program, also while that program hangs, and step 6c, two dictations in a row. No real Windows yet: the UI Automation part has not met a real app" }
-ios = { status = "done", note = "the keyboard reads the character before the cursor from the text field", checked = "Tests on the Mac: `LiveFieldTests.swift`" }
+ios = { status = "partial", note = "the keyboard reads the character before the cursor from the text field", checked = "Tests on the Mac: `LiveFieldTests.swift`" }
 
 [[features]]
 id = "restore-clipboard"
