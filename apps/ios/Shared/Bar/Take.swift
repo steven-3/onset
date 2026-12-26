@@ -108,7 +108,10 @@ final class Take {
         return !live.isCut && letters(wordsInField) == letters(heard ?? words)
     }
 
-    func mayGo(into field: any HostField) -> Bool { !isPrivate || field.fieldID == fieldID }
+    func mayGo(into field: any HostField) -> Bool {
+        // The proxy can have no identifier at all between fields.
+        !isPrivate || (fieldID != nil && field.isPrivate && field.fieldID == fieldID)
+    }
 
     func look(at field: any HostField) {
         if isShown(in: field) { wasSeen = true }

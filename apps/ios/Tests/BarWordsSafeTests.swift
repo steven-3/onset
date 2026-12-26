@@ -289,6 +289,52 @@ struct BarWordsSafeTests {
         #expect(bar.lastText == "Four two.")
     }
 
+    @Test(arguments: [true, false], [true, false])
+    func aPrivateOfferCannotFollowTheCursor(fieldChangedFirst: Bool, sameIdentifier: Bool) {
+        (field.isPrivate, field.takesLiveWords) = (true, false)
+        talk("um four two")
+        bar.handle(.cancelTapped)
+        bar.handle(.modeTapped)
+        #expect(bar.lastText == "Four two.")
+
+        // A tap on the open panel can reach the keyboard before iOS reports the move.
+        if !sameIdentifier { field.fieldID = UUID() }
+        field.isPrivate = false
+        let spoken = bench.announced
+        bar.readText()
+        #expect(bench.announced == spoken)
+        if fieldChangedFirst {
+            bar.handle(.fieldChanged)
+            #expect(bar.lastText == nil)
+        }
+        bar.handle(.insertLastTapped)
+        #expect(field.text.isEmpty)
+        #expect(bar.lastText == nil && bench.saved == nil)
+    }
+
+    @Test func theOriginalPrivateFieldStillGetsItsOwnCancelledWords() {
+        (field.isPrivate, field.takesLiveWords) = (true, false)
+        talk("um four two")
+        bar.handle(.cancelTapped)
+        bar.handle(.modeTapped)
+        bar.handle(.fieldChanged)
+        bar.handle(.insertLastTapped)
+        #expect(field.text == "Four two." && bar.lastText == nil && bench.saved == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func twoMissingIdentifiersDoNotProveItIsTheSamePrivateField(anotherPrivateField: Bool) async {
+        (field.fieldID, field.isPrivate, field.takesLiveWords) = (nil, true, false)
+        bench.holdRewrite()
+        await bench.dictate("um four two")
+        field.isPrivate = anotherPrivateField
+        bar.handle(.fieldChanged)
+        await bench.answerRewrite("Four two.")
+        bar.handle(.noticeTapped)
+        #expect(field.text.isEmpty)
+        #expect(offered == nil && bench.saved == nil)
+    }
+
     @Test func wordsInFrontOfAWordKeepTheirDistance() async {
         (field.before, field.after) = ("Hi ", "there")
         await bench.dictate("um see you")
