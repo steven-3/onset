@@ -53,6 +53,7 @@ iPhone text follows Dynamic Type. No text below 13, except key labels that iOS s
 - **Empty page.** One symbol, one line that says what will be here, one line that says how, at most one button.
 - **Notice.** A row at the top of the page in a card: symbol, one sentence, one button, and a cross when it can wait. In the popover the button of a failed update stands under its sentence.
 - **Sheet.** `canvas`, 480 wide with 24 around: a title of 20 semibold, the content 16 apart, then the buttons at the right with the main one last.
+- **Update pop-up** (Mac). The system's own alert with the app icon, for Check for Updates… in the Onset menu. A first line, one sentence under it, the system's progress bar while something runs, and at most two buttons. It waits for nothing: the window, the recording bar and a dictation go on beside it.
 
 ## Pages
 

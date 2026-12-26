@@ -776,6 +776,12 @@ pub fn shared_copy() -> FfiSharedCopy {
         update_restart: copy::UPDATE_RESTART.to_owned(),
         update_open_releases: copy::UPDATE_OPEN_RELEASES.to_owned(),
         update_dictation_unsaved: copy::UPDATE_DICTATION_UNSAVED.to_owned(),
+        update_current: copy::UPDATE_CURRENT.to_owned(),
+        update_stuck: copy::UPDATE_STUCK.to_owned(),
+        update_goes_on: copy::UPDATE_GOES_ON.to_owned(),
+        update_restarts: copy::UPDATE_RESTARTS.to_owned(),
+        update_later: copy::UPDATE_LATER.to_owned(),
+        update_close: copy::UPDATE_CLOSE.to_owned(),
     }
 }
 

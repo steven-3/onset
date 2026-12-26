@@ -515,9 +515,9 @@ nonisolated enum MacBundleApplier {
     }
 }
 
-/// Schedules background update checks, downloads verified assets at background priority, and
-/// coordinates the Mac apply step while never interrupting an active dictation. A click made during
-/// a dictation waits for its end instead of being dropped.
+/// Schedules background update checks, downloads verified assets, in the background unless the user
+/// asked, and coordinates the Mac apply step while never interrupting an active dictation. A click
+/// made during a dictation waits for its end instead of being dropped.
 @MainActor final class UpdateCoordinator {
     typealias CheckFn = @Sendable (UpdateChannel) throws -> FfiUpdateCheckOutcome
     typealias DownloadFn = @Sendable (FfiAvailableUpdate, String) throws -> FfiStagedUpdate
@@ -795,7 +795,8 @@ nonisolated enum MacBundleApplier {
                 guard !Task.isCancelled, checkGeneration == generation else { return state }
             }
             let downloadFn = self.downloadFn
-            let download = Task.detached(priority: .background) {
+            // A busy Mac can hold back a background task for many seconds, and here somebody waits for it.
+            let download = Task.detached(priority: checkPromotedToManual ? .userInitiated : .background) {
                 Result { try downloadFn(available, stagingPath) }
             }
             self.download = download

@@ -587,6 +587,17 @@ pub const UPDATE_RESTART: &str = "Restart to update";
 pub const UPDATE_NEWER_FORMAT: &str =
     "This update uses a newer format. Download it from GitHub Releases.";
 pub const UPDATE_OPEN_RELEASES: &str = "Open Releases";
+/// The pop-up that Check for Updates… in the Mac's Onset menu opens. Its first line, above the
+/// line for the step.
+pub const UPDATE_CURRENT: &str = "Onset is up to date";
+pub const UPDATE_STUCK: &str = "Onset could not be updated";
+/// Under a download, which goes on without the pop-up.
+pub const UPDATE_GOES_ON: &str =
+    "You can close this. The update will be ready in Settings and in the menu bar.";
+/// Under an update that is ready or being installed.
+pub const UPDATE_RESTARTS: &str = "Onset restarts to install it.";
+pub const UPDATE_LATER: &str = "Later";
+pub const UPDATE_CLOSE: &str = "Close";
 /// The new version is signed by someone else than this copy, so this copy must refuse it.
 pub const UPDATE_REPLACE_BY_HAND: &str = "This copy of Onset cannot update itself. Replace it once \
      by hand: download the new version from the Releases page and put it in place of this one.";

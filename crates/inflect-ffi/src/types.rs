@@ -2119,6 +2119,12 @@ pub struct FfiSharedCopy {
     pub update_restart: String,
     pub update_open_releases: String,
     pub update_dictation_unsaved: String,
+    pub update_current: String,
+    pub update_stuck: String,
+    pub update_goes_on: String,
+    pub update_restarts: String,
+    pub update_later: String,
+    pub update_close: String,
 }
 
 /// What the updater is doing, for the one line the app shows about it.
