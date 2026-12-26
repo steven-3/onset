@@ -1,7 +1,7 @@
 use crate::http::{
     ConnectionVerdict, ERROR_BODY_LIMIT, JSON_BODY_LIMIT, RemoteModel, ValidatedBaseUrl,
-    build_agent, classify_http_verdict, elapsed_ms_u32, map_http_status_error, map_transport_error,
-    read_bounded_string, read_sse_events, remaining_or_expired,
+    build_agent, classify_http_verdict, cut_off, elapsed_ms_u32, map_http_status_error,
+    map_transport_error, read_bounded_string, read_sse_events, remaining_or_expired,
 };
 use inflect_core::{InflectError, LlmProvider, LlmRequest, LlmResponse, ProviderId, Result};
 use serde::{Deserialize, Serialize};
@@ -196,7 +196,15 @@ impl OpenAiCompatibleProvider {
             },
             max_tokens: max_tokens_field,
             max_completion_tokens: max_completion_tokens_field,
+            reasoning_effort: self.reasoning_effort(),
         }
+    }
+
+    /// Cerebras runs its default model with high reasoning unless asked not to. That takes the
+    /// time and the token limit of a dictation, and none of it reaches the text.
+    fn reasoning_effort(&self) -> Option<&'static str> {
+        (self.base_url.host() == "api.cerebras.ai" && self.model == "qwen-3.8-27b")
+            .then_some("none")
     }
 
     fn uses_max_completion_tokens(&self) -> bool {
@@ -301,6 +309,9 @@ impl LlmProvider for OpenAiCompatibleProvider {
                     on_token(&text);
                     full_text.push_str(&text);
                 }
+                if choice.finish_reason.as_deref() == Some("length") {
+                    return Err(cut_off());
+                }
             }
 
             Ok(ControlFlow::Continue(()))
@@ -332,6 +343,8 @@ struct ChatCompletionsRequest<'a> {
     max_tokens: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     max_completion_tokens: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_effort: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -351,6 +364,7 @@ struct ChatCompletionChunk {
 #[derive(Deserialize)]
 struct ChunkChoice {
     delta: Option<ChunkDelta>,
+    finish_reason: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -379,4 +393,42 @@ struct ModelsListResponse {
 struct ModelEntry {
     id: String,
     name: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(host: &str, model: &str) -> serde_json::Value {
+        let provider = OpenAiCompatibleProvider::new(
+            ProviderId::new("service"),
+            format!("https://{host}/v1"),
+            model,
+            Some("key".to_owned()),
+        )
+        .expect("provider");
+        serde_json::to_value(provider.build_payload("Edit.", "so um hello", 1_024, 0.0, true))
+            .expect("json")
+    }
+
+    #[test]
+    fn the_default_cerebras_model_is_asked_not_to_reason() {
+        let body = request("api.cerebras.ai", "qwen-3.8-27b");
+        assert_eq!(body["reasoning_effort"], "none");
+        assert_eq!(body["max_tokens"], 1_024);
+    }
+
+    /// Some models answer a setting they do not know with an error.
+    #[test]
+    fn no_other_model_or_service_gets_the_setting() {
+        for (host, model) in [
+            ("api.cerebras.ai", "gpt-oss-120b"),
+            ("api.together.ai", "Qwen/Qwen3.5-9B"),
+            ("api.groq.com", "qwen-3.8-27b"),
+            ("api.openai.com", "gpt-4.1-mini"),
+        ] {
+            let body = request(host, model);
+            assert!(body.get("reasoning_effort").is_none(), "{host} {model}");
+        }
+    }
 }

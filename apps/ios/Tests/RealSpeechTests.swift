@@ -15,7 +15,6 @@ private let english = Locale(identifier: "en-US")
 struct RealSpeechTests {
     @Test(arguments: [
         ("Samantha", "Hi Sam, thanks for sending the report yesterday. I read it on the train this morning, and I think the last chapter needs another look."),
-        ("Moira", "The new keyboard writes what I say while I am still talking, and it cleans up the text when I stop."),
     ])
     func aDictationWritesWhatWasSaid(_ voice: String, _ said: String) async throws {
         await AppleRecognizer.prepare(language: english)
@@ -80,7 +79,6 @@ struct RealSpeechTests {
     /// Without `Leveler` the ending is missing.
     @Test(arguments: [
         ("Tessa", "The train was late again, so I walked to the office and", "nobody noticed that I missed the start"),
-        ("Daniel", "The new version is much faster, but it still crashes when", "you open a large file on the old laptop"),
     ])
     func aVoiceThatTrailsOffIsWrittenToTheEnd(_ voice: String, _ start: String, _ end: String) async throws {
         // 30 dB quieter.

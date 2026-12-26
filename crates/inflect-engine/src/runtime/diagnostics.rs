@@ -8,8 +8,8 @@ use inflect_core::{
     CancelReason, DiagnosticsSnapshot, DictationOutcome, FailureReason, HotkeyArmState,
     HotkeyBinding, HotkeyEvent, HotkeyEventKind, HotkeyState, HotkeyTapCheck, HotkeyTapHooks,
     HotkeyTapKind, InflectError, LastDelivery, LastDictation, PermissionKind, PermissionState,
-    ReadinessSnapshot, RecordingTrigger, Result, SessionEvent, SessionId, SessionPhase,
-    SessionState, checked_latency_ms,
+    PermissionStates, ReadinessSnapshot, RecordingTrigger, Result, SessionEvent, SessionId,
+    SessionPhase, SessionState, checked_latency_ms,
 };
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -39,20 +39,25 @@ impl EngineActor {
             })));
     }
 
-    pub(super) fn read_readiness(&self) -> ReadinessSnapshot {
-        ReadinessSnapshot {
+    /// Each question can take macOS 10 ms, so one read asks every one of them once.
+    fn read_readiness(&self) -> (PermissionStates, ReadinessSnapshot) {
+        let states = PermissionStates {
             microphone: self.permissions.check(PermissionKind::Microphone),
-            accessibility_trusted: self.permissions.check(PermissionKind::Accessibility)
-                == PermissionState::Granted,
-            listen_event_access: self.permissions.check(PermissionKind::InputMonitoring)
-                == PermissionState::Granted,
+            accessibility: self.permissions.check(PermissionKind::Accessibility),
+            input_monitoring: self.permissions.check(PermissionKind::InputMonitoring),
+        };
+        let readiness = ReadinessSnapshot {
+            microphone: states.microphone,
+            accessibility_trusted: states.accessibility == PermissionState::Granted,
+            listen_event_access: states.input_monitoring == PermissionState::Granted,
             post_event_access: self.permissions.can_post_events(),
             secure_keyboard_input: self.permissions.is_secure_keyboard_input_enabled(),
-        }
+        };
+        (states, readiness)
     }
 
     pub(super) fn emit_launch_readiness(&mut self) {
-        let readiness = self.read_readiness();
+        let (_, readiness) = self.read_readiness();
         self.last_readiness = Some(readiness);
         self.log.emit(LogEvent::Readiness {
             at_ms: epoch_ms(),
@@ -61,8 +66,8 @@ impl EngineActor {
         });
     }
 
-    pub(super) fn maybe_log_readiness_change(&mut self) -> ReadinessSnapshot {
-        let readiness = self.read_readiness();
+    pub(super) fn maybe_log_readiness_change(&mut self) -> (PermissionStates, ReadinessSnapshot) {
+        let (states, readiness) = self.read_readiness();
         if self.last_readiness != Some(readiness) {
             self.last_readiness = Some(readiness);
             self.log.emit(LogEvent::Readiness {
@@ -71,11 +76,11 @@ impl EngineActor {
                 readiness,
             });
         }
-        readiness
+        (states, readiness)
     }
 
     pub(super) fn compute_diagnostics(&mut self) -> DiagnosticsSnapshot {
-        let readiness = self.maybe_log_readiness_change();
+        let (_, readiness) = self.maybe_log_readiness_change();
         let stats = self.hotkey.tap_stats();
         let hotkey = if self.hotkey_started {
             let tap_kind = stats.tap_kind.unwrap_or(match self.hotkey_state {

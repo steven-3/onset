@@ -6,20 +6,12 @@
 //! the person chooses one in the window.
 
 use inflect_core::{DownloadPhase, DownloadProgress, InflectError, WebFault, rename_replacing};
-use inflect_models::SpaceShort;
+use inflect_models::{RETRY_DELAYS, SpaceShort};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::Path;
 use std::time::Duration;
 use std::{fs, io};
-
-/// When a download that lost its network is taken up again, counted from the last bytes that came.
-/// After these it waits for a click or the next start.
-pub const RETRY_DELAYS: [Duration; 3] = [
-    Duration::from_secs(15),
-    Duration::from_secs(60),
-    Duration::from_secs(300),
-];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelRole {

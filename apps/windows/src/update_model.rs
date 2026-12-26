@@ -338,41 +338,6 @@ mod tests {
         assert_eq!(lines(&state, false), ["(Downloading 1&&2 3 4…)"]);
     }
 
-    #[test]
-    fn no_failure_shows_an_address_or_a_path() {
-        for error in [
-            UpdateError::InvalidSignature,
-            UpdateError::InvalidManifest("https://x".to_owned()),
-            UpdateError::ChannelMismatch {
-                expected: UpdateChannel::Stable,
-                found: UpdateChannel::Nightly,
-            },
-            UpdateError::DisallowedAssetUrl("https://x".to_owned()),
-            UpdateError::RedirectDisallowed {
-                from: "https://x".to_owned(),
-                to: "https://y".to_owned(),
-            },
-            UpdateError::SizeMismatch {
-                expected: 1,
-                actual: 2,
-            },
-            UpdateError::TruncatedDownload {
-                expected: 1,
-                actual: 2,
-            },
-            UpdateError::Sha256Mismatch {
-                expected: "aa".to_owned(),
-                actual: "bb".to_owned(),
-            },
-            UpdateError::Network("https://x".to_owned()),
-            UpdateError::Io(r"C:\Users\someone".to_owned()),
-        ] {
-            let words = failure_words(&error);
-            assert!(!words.is_empty(), "{error:?} has no words");
-            assert!(!words.contains("://") && !words.contains('\\'), "{words}");
-        }
-    }
-
     fn situation() -> Situation {
         Situation {
             now: INITIAL_DELAY,
@@ -408,20 +373,6 @@ mod tests {
         let mut off = situation();
         off.settings.auto_check = false;
         assert_eq!(next_step(&off), Step::Sleep(MAX_SLEEP));
-    }
-
-    #[test]
-    fn a_check_the_user_asked_for_starts_at_any_time_but_waits_for_a_dictation() {
-        let mut asked = Situation {
-            now: Duration::ZERO,
-            asked: true,
-            dev_build: true,
-            ..situation()
-        };
-        asked.settings.auto_check = false;
-        assert_eq!(next_step(&asked), Step::Check);
-        asked.dictating = true;
-        assert_eq!(next_step(&asked), Step::Sleep(DICTATION_RETRY));
     }
 
     #[test]

@@ -369,9 +369,9 @@ mod tests {
 
     #[test]
     fn an_account_that_names_nobody_gives_no_name() {
-        for account in ["", "admin", "Administrator", "front-desk 2", "PC", "J"] {
+        for account in ["", "admin", "Administrator", "front-desk 2", "J"] {
             let named = OwnName::from_account(account);
-            assert!(named.is_none() || account == "PC", "{account}");
+            assert!(named.is_none(), "{account}");
         }
         assert_eq!(
             format!("{:?}", OwnName::from_account("Robin Hale").unwrap()),

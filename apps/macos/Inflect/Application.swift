@@ -16,12 +16,25 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var loaded: Store?
     var store: Store {
         if let loaded { return loaded }
-        let session: PanelSession? = try? client.connection.call(.session)
-        let store = Store(client, paused: session?.paused ?? false)
+        let session: PanelSession = (try? client.connection.call(.session)) ?? PanelSession()
+        let store = Store(client, session: session)
         loaded = store
-        for value in session?.progress ?? [] { client.observer?(.downloadProgress(value)) }
+        refreshSoon()
+        for value in session.progress { client.observer?(.downloadProgress(value)) }
         store.onIndicatorChange = { [weak self] in self?.updateIndicators() }
         return store
+    }
+    private var refreshing: Task<Void, Never>?
+    /// Asks macOS for the permissions once for all that want it now. Behind what the main thread
+    /// does already, so that no window waits for it, nor the question which app is in front.
+    private func refreshSoon() {
+        guard refreshing == nil else { return }
+        refreshing = Task { [weak self] in
+            await Task.yield()
+            guard let self else { return }
+            refreshing = nil
+            loaded?.refreshPermissions()
+        }
     }
     private lazy var menu = MainMenu(self)
     private var tracking = false
@@ -151,7 +164,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
-        loaded?.refreshPermissions()
+        refreshSoon()
         // Command-Tab and automatic activation after another app quits arrive alike.
         // Give Workspace time to publish the exit. A click on the Dock icon bypasses this wait.
         // Onset can come to the front before it has seen any other app there: that is a person too.
@@ -224,9 +237,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func togglePopover(at frame: CGRect) {
         idleExit?.cancel()
         if let popover { popover.toggle(); return }
-        store.refreshPermissions()
         // Before the popover shows, while the app the user came from is still in front.
         store.lookAtAppInFront()
+        // The popover shows what was known.
+        refreshSoon()
         let contents = MenuPopover(
             open: { [weak self] in self?.open($0) }, setup: { [weak self] in self?.openSetup() },
             demo: { [weak self] in self?.demo() }

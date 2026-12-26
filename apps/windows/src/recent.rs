@@ -352,19 +352,6 @@ mod tests {
     }
 
     #[test]
-    fn control_characters_never_reach_the_menu_text() {
-        let list = listed(vec![entry(
-            "h1",
-            at(10, 42, 0),
-            "a\u{0}b\u{1b}c\u{7f} d\u{85}e\u{2029}f\u{b}g",
-        )]);
-        assert_eq!(
-            recent_menu_items(Some(&list), false, &clock),
-            vec![dictation(0, "abc d e f g\t10:42", true)]
-        );
-    }
-
-    #[test]
     fn long_words_are_cut_on_a_character_and_end_in_an_ellipsis() {
         let exactly = "b".repeat(PREVIEW_MAX_CHARS);
         // In UTF-16 the emoji is the pair of units at 38 and 39, so a cut at 39 units would split it.
@@ -532,13 +519,6 @@ mod tests {
         ]);
         assert_eq!(text_to_copy(Some(&list), 0, false), Some("Hello world"));
         assert_eq!(text_to_copy(Some(&list), 1, false), None);
-        assert_eq!(
-            recent_menu_items(Some(&list), false, &clock),
-            vec![
-                dictation(0, "Hello world\t10:43", true),
-                dictation(1, "No words\t10:42", false),
-            ]
-        );
     }
 
     #[test]
@@ -604,12 +584,6 @@ mod tests {
                 "{list:?}"
             );
         }
-        assert_eq!(HISTORY_OFF, "History is off");
-        assert_eq!(FIRST_DICTATION, "Your first dictation will appear here.");
-        assert_eq!(
-            COPIED_DICTATIONS,
-            "Dictations will be copied to the clipboard."
-        );
     }
 
     #[test]

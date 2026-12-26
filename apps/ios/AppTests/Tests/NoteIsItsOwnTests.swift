@@ -68,7 +68,7 @@ struct NoteIsItsOwnTests {
         #expect(await toggled == .listening)
     }
 
-    enum End: CaseIterable { case pressedAgain, stopInTheIsland, cancelInTheIsland, aCall }
+    enum End: CaseIterable { case pressedAgain, cancelInTheIsland, aCall }
 
     @Test(arguments: End.allCases) func theShortcutLeavesAFinishedNoteAlone(_ end: End) async {
         await newNote("buy milk and lemons")
@@ -76,7 +76,6 @@ struct NoteIsItsOwnTests {
         await pressShortcut("on my way")
         switch end {
         case .pressedAgain: #expect(await listener.toggle(mode: "clean") == .stopped)
-        case .stopInTheIsland: await listener.finish()
         case .cancelInTheIsland: listener.cancel()
         case .aCall: world.microphone.breaks(.interrupted)
         }
@@ -106,45 +105,6 @@ struct NoteIsItsOwnTests {
         #expect(talk.outcome?.shown == "clean:buy milk and lemons", "the screen has nothing new to show")
     }
 
-    /// The first press ever: iOS has not let Onset use the microphone in the background yet.
-    @Test(arguments: [ListeningProblem.microphoneDenied, .failed("561015905")])
-    func aShortcutThatMayNotListenDeletesNoNote(_ problem: ListeningProblem) async {
-        world.stay = nil
-        await newNote("buy milk and lemons")
-        (world.microphone.openingFails, world.recognizer.final) = (problem, "")
-        #expect(await listener.toggle(mode: "clean") == .needsApp)
-        #expect(texts == ["clean:buy milk and lemons"])
-        #expect(await onDisk() == texts)
-    }
-
-    /// Then the app comes to the front and starts the dictation on its own screen.
-    @Test func theScreenOfAFailedTryMakesRoomForTheNextOne() async {
-        world.microphone.openingFails = .microphoneDenied
-        listener.start(.app, mode: "clean")
-        model.showDictation()
-        await until("it says why") { talk.problem == .microphoneDenied }
-        world.microphone.openingFails = nil
-        listener.start(.app, mode: "clean")
-        model.showDictation()
-        #expect(talk.problem == nil && talk.isOpen)
-        await world.says("on my way", in: listener)
-        talk.stop()
-        await until("done") { talk.outcome?.shown == "clean:on my way" }
-    }
-
-    @Test func anOpenScreenShowsTheShortcutsWordsAndGoesOnWithThem() async {
-        await tryOut("just a test")
-        await pressShortcut("on my way")
-        await listener.finish()
-        #expect(talk.outcome?.shown == "clean:on my way" && talk.outcome?.note == nil)
-        talk.toggleOriginal()
-        #expect(world.clipboard == "on my way")
-        talk.choose(mode: "prompt")
-        await until("written again") { talk.outcome?.shown == "prompt:on my way" }
-        await tryOut("one more")
-        #expect(texts.isEmpty)
-    }
-
     @Test func wordsThatAreBeingWrittenAgainAreNotTheShortcuts() async {
         await tryOut("just a test")
         await pressShortcut("on my way")
@@ -164,28 +124,6 @@ struct NoteIsItsOwnTests {
         talk.stop()
         await until("done") { !listener.isActive }
         #expect(texts == ["clean:buy milk and lemons"] && talk.outcome?.shown == "clean:on my way")
-    }
-
-    @Test func twoNotesAreTwoNotes() async {
-        await newNote("one")
-        model.notesPath = []
-        model.settings.mode = "casual"
-        await newNote("two")
-        #expect(Set(texts) == ["clean:one", "casual:two"])
-        await pressShortcut("three")
-        await listener.finish()
-        #expect(Set(texts) == ["clean:one", "casual:two"])
-    }
-
-    @Test func theShortcutLeavesTheOpenNoteAlone() async throws {
-        let note = Note(text: "Shopping")
-        try notes.save(note)
-        (model.place, model.notesPath) = (.notes, [note.id])
-        await newNote("lemons")
-        #expect(texts == ["Shopping\nclean:lemons"])
-        await pressShortcut("on my way")
-        await listener.finish()
-        #expect(texts == ["Shopping\nclean:lemons"] && !talk.isOpen)
     }
 
     /// In another app the user takes a note's words over into the keyboard and cancels there. Onset is

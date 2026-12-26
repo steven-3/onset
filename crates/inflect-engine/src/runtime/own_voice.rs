@@ -78,7 +78,7 @@ impl EngineActor {
         let id = ModelId::new(SPEAKER_MODEL);
         if !self.settings.own_voice {
             if let Some(download) = self.active_downloads.get(&id) {
-                download.cancel();
+                download.cancel.cancel();
             }
         } else if self.own_voice.model.is_none()
             && self.next_speech_model().is_some()

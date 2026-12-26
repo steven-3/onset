@@ -38,6 +38,7 @@ final class FakeGlance: GlanceDisplay {
     private(set) var wordUpdates: [String] = []
     private(set) var isShowing = false
     var onShow: () -> Void = {}
+    var whileUpdating: () async -> Void = {}
 
     func show(_ glance: Glance) throws {
         onShow()
@@ -45,6 +46,7 @@ final class FakeGlance: GlanceDisplay {
         stages.append(glance.stage)
     }
     func update(_ glance: Glance, announces: Bool) async {
+        await whileUpdating()
         if stages.last != glance.stage { stages.append(glance.stage) }
         if !glance.words.isEmpty, wordUpdates.last != glance.words { wordUpdates.append(glance.words) }
     }

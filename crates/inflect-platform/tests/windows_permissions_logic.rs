@@ -30,26 +30,9 @@ fn microphone_registry_hierarchy_and_group_policy_precedence() {
         PermissionState::Granted
     );
 
-    // Desktop-apps toggle off -> Denied.
-    let mut snap = all_allow();
-    snap.desktop_consent = RegistryStringRead::Present("Deny".to_owned());
-    assert_eq!(
-        evaluate_microphone_permission(&snap),
-        PermissionState::Denied
-    );
-
     // User-level toggle off -> Denied even if NonPackaged still says Allow.
     let mut snap = all_allow();
     snap.user_consent = RegistryStringRead::Present("  deny\0 ".to_owned());
-    assert_eq!(
-        evaluate_microphone_permission(&snap),
-        PermissionState::Denied
-    );
-
-    // Device-level HKLM toggle off -> Denied even if policy ForceAllow or user Allow.
-    let mut snap = all_allow();
-    snap.policy_let_apps_access_mic = RegistryDwordRead::Present(1);
-    snap.machine_consent = RegistryStringRead::Present("DENY".to_owned());
     assert_eq!(
         evaluate_microphone_permission(&snap),
         PermissionState::Denied

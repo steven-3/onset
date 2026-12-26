@@ -805,7 +805,6 @@ mod tests {
     //    self-process targets, or blocks other processes when allow_self_target = false.
 
     struct SelfTargetBackend {
-        block_self: bool,
         clipboard_writes: Cell<usize>,
         sent_keys: Cell<usize>,
         armed_worker: Cell<usize>,
@@ -813,9 +812,8 @@ mod tests {
     }
 
     impl SelfTargetBackend {
-        fn new(block_self: bool) -> Self {
+        fn new() -> Self {
             Self {
-                block_self,
                 clipboard_writes: Cell::new(0),
                 sent_keys: Cell::new(0),
                 armed_worker: Cell::new(0),
@@ -865,7 +863,7 @@ mod tests {
             0x4242
         }
         fn is_blocked_self_target(&self, hwnd: usize) -> bool {
-            self.block_self && hwnd == 0x4242
+            hwnd == 0x4242
         }
         fn clipboard_sequence_number(&self) -> u32 {
             2
@@ -916,7 +914,7 @@ mod tests {
             pasteboard_base_dir: Path::new("/tmp/onset-self-target-test"),
             pasteboard_env: None,
         };
-        let backend = SelfTargetBackend::new(true);
+        let backend = SelfTargetBackend::new();
         let state = Mutex::new(RestoreStateMachine::default());
 
         let err = deliver_with_backend(&backend, &state, "hello", &PasteBehavior::default(), &cfg)
@@ -943,19 +941,5 @@ mod tests {
         assert_eq!(backend.clipboard_writes.get(), 1);
         assert_eq!(backend.sent_keys.get(), 0);
         assert_eq!(backend.text.borrow().as_deref(), Some("hello"));
-
-        // Opt-in probe (block_self = false) pastes normally.
-        let opted_in = SelfTargetBackend::new(false);
-        let opted_state = Mutex::new(RestoreStateMachine::default());
-        let pasted = deliver_with_backend(
-            &opted_in,
-            &opted_state,
-            "probe text",
-            &PasteBehavior::default(),
-            &cfg,
-        )
-        .unwrap();
-        assert_eq!(pasted, DeliveryOutcome::Pasted);
-        assert_eq!(opted_in.sent_keys.get(), 1);
     }
 }

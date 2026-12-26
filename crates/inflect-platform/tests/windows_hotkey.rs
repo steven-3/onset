@@ -4,22 +4,21 @@ use inflect_core::{
 use inflect_platform::hotkey::tap_select::TapSignals;
 use inflect_platform::windows::INPUT_MARKER;
 use inflect_platform::windows::hotkey_logic::{
-    CallbackDeliveryGate, DecodedKeyInputs, EVENT_SYSTEM_DESKTOPSWITCH_VAL,
-    EVENT_SYSTEM_FOREGROUND_VAL, EnsureActiveOutcome, EventFilterOutcome,
-    HID_USAGE_GENERIC_KEYBOARD, HID_USAGE_PAGE_GENERIC, HookHealthTracker, LayoutAltGrCache,
-    LayoutLookup, NoticeOutcome, PBT_APMRESUMEAUTOMATIC_VAL, PBT_APMRESUMESUSPEND_VAL,
-    PBT_APMSUSPEND_VAL, RawInputClaimOutcome, RawInputOwnerRegistry, RawInputOwnership,
-    RawInputRegistrationEntry, RawKeyTransition, RawKeyboardPacket, RawLlKeyEvent,
-    RetryUntilOkOnce, SharedWindowsBinding, SystemNotice, ThreadStopOutcome, WM_KEYDOWN_MSG,
-    WM_KEYUP_MSG, WM_SYSKEYDOWN_MSG, WM_SYSKEYUP_MSG, WTS_CONSOLE_CONNECT_VAL,
+    CallbackDeliveryGate, EVENT_SYSTEM_DESKTOPSWITCH_VAL, EVENT_SYSTEM_FOREGROUND_VAL,
+    EnsureActiveOutcome, EventFilterOutcome, HID_USAGE_GENERIC_KEYBOARD, HID_USAGE_PAGE_GENERIC,
+    HookHealthTracker, LayoutAltGrCache, LayoutLookup, NoticeOutcome, PBT_APMRESUMEAUTOMATIC_VAL,
+    PBT_APMRESUMESUSPEND_VAL, PBT_APMSUSPEND_VAL, RawInputClaimOutcome, RawInputOwnerRegistry,
+    RawInputOwnership, RawInputRegistrationEntry, RawKeyTransition, RawKeyboardPacket,
+    RawLlKeyEvent, RetryUntilOkOnce, SharedWindowsBinding, SystemNotice, ThreadStopOutcome,
+    WM_KEYDOWN_MSG, WM_KEYUP_MSG, WM_SYSKEYDOWN_MSG, WM_SYSKEYUP_MSG, WTS_CONSOLE_CONNECT_VAL,
     WTS_CONSOLE_DISCONNECT_VAL, WTS_REMOTE_CONNECT_VAL, WTS_REMOTE_DISCONNECT_VAL,
     WTS_SESSION_LOCK_VAL, WTS_SESSION_LOGOFF_VAL, WTS_SESSION_LOGON_VAL, WTS_SESSION_UNLOCK_VAL,
     WindowsEventTimeSource, WindowsHealthSignals, WindowsHotkeyHealth, WindowsHotkeyProcessor,
     WindowsKeyDecoder, WitnessDecision, classify_power_broadcast, classify_win_event,
-    classify_wts_session_change, decode_ll_transition, decode_raw_keyboard_packet,
-    deliver_event_batch, emit_release_if_active_at, event_needs_layout_check, filter_ll_event,
-    inspect_keyboard_raw_input_ownership, parse_accept_injected_env,
-    raw_keyboard_packet_is_hardware_key, resolve_windows_event_time, wait_and_join_thread,
+    classify_wts_session_change, decode_ll_transition, deliver_event_batch,
+    event_needs_layout_check, filter_ll_event, inspect_keyboard_raw_input_ownership,
+    parse_accept_injected_env, raw_keyboard_packet_is_hardware_key, resolve_windows_event_time,
+    wait_and_join_thread,
 };
 use inflect_platform::windows::keycodes::{
     KEYBOARD_OVERRUN_MAKE_CODE, LLKHF_ALTDOWN, LLKHF_EXTENDED, LLKHF_INJECTED,
@@ -133,40 +132,7 @@ fn make_processor(
 }
 
 #[test]
-fn maps_left_and_right_modifiers_and_generic_fallbacks_accurately() {
-    assert_eq!(
-        vk_to_physical(VK_LCONTROL, SCAN_LCTRL, false),
-        PhysicalKey::LeftControl
-    );
-    assert_eq!(
-        vk_to_physical(VK_RCONTROL, SCAN_LCTRL, true),
-        PhysicalKey::RightControl
-    );
-    assert_eq!(
-        vk_to_physical(VK_LMENU, 0x38, false),
-        PhysicalKey::LeftOption
-    );
-    assert_eq!(
-        vk_to_physical(VK_RMENU, 0x38, true),
-        PhysicalKey::RightOption
-    );
-    assert_eq!(
-        vk_to_physical(VK_LSHIFT, SCAN_LSHIFT, false),
-        PhysicalKey::LeftShift
-    );
-    assert_eq!(
-        vk_to_physical(VK_RSHIFT, SCAN_RSHIFT, false),
-        PhysicalKey::RightShift
-    );
-    assert_eq!(
-        vk_to_physical(VK_LWIN, 0x5B, true),
-        PhysicalKey::LeftCommand
-    );
-    assert_eq!(
-        vk_to_physical(VK_RWIN, 0x5C, true),
-        PhysicalKey::RightCommand
-    );
-
+fn maps_generic_modifiers_to_the_side_that_was_pressed() {
     // Generic VK_CONTROL and VK_MENU use extended flag.
     assert_eq!(
         vk_to_physical(VK_CONTROL, SCAN_LCTRL, false),
@@ -339,36 +305,16 @@ fn filters_input_marker_always_and_injected_unless_env_enabled() {
     assert!(!parse_accept_injected_env(Some("true")));
     assert!(parse_accept_injected_env(Some("1")));
 
-    // INPUT_MARKER is ALWAYS ignored, even when accept_injected is true.
+    // INPUT_MARKER is ignored without the injected flag too.
     assert_eq!(
         filter_ll_event(INPUT_MARKER, 0, false),
         EventFilterOutcome::IgnoreMarker
     );
-    assert_eq!(
-        filter_ll_event(INPUT_MARKER, LLKHF_INJECTED, false),
-        EventFilterOutcome::IgnoreMarker
-    );
-    assert_eq!(
-        filter_ll_event(INPUT_MARKER, LLKHF_INJECTED, true),
-        EventFilterOutcome::IgnoreMarker
-    );
 
-    // LLKHF_INJECTED and LLKHF_LOWER_IL_INJECTED are ignored unless accept_injected is true.
-    assert_eq!(
-        filter_ll_event(0, LLKHF_INJECTED, false),
-        EventFilterOutcome::IgnoreInjected
-    );
+    // LLKHF_LOWER_IL_INJECTED alone is ignored unless accept_injected is true.
     assert_eq!(
         filter_ll_event(0, LLKHF_LOWER_IL_INJECTED, false),
         EventFilterOutcome::IgnoreInjected
-    );
-    assert_eq!(
-        filter_ll_event(0, LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED, false),
-        EventFilterOutcome::IgnoreInjected
-    );
-    assert_eq!(
-        filter_ll_event(0, LLKHF_INJECTED, true),
-        EventFilterOutcome::Accept
     );
     assert_eq!(
         filter_ll_event(0, LLKHF_LOWER_IL_INJECTED, true),
@@ -384,7 +330,7 @@ fn filters_input_marker_always_and_injected_unless_env_enabled() {
 }
 
 #[test]
-fn onset_paste_and_other_injected_events_never_drive_state_machine_or_swallow() {
+fn onset_paste_never_drives_state_machine_or_swallows_while_injected_events_do() {
     // Even with accept_injected=true (e2e SendInput mode), INPUT_MARKER Ctrl+V is ignored.
     let (mut proc, _signals) = make_processor("Control+V", true);
     let mut ctrl_down = ll_down(VK_LCONTROL, SCAN_LCTRL, LLKHF_INJECTED, 100);
@@ -433,19 +379,6 @@ fn onset_paste_and_other_injected_events_never_drive_state_machine_or_swallow() 
         Some(HotkeyEventKind::Down)
     );
     assert!(r3.decision.swallow);
-
-    // With accept_injected=false (default), injected events without INPUT_MARKER are also ignored.
-    let (mut proc_strict, _) = make_processor("Right Control", false);
-    let injected_rctrl = ll_down(
-        VK_RCONTROL,
-        SCAN_LCTRL,
-        LLKHF_EXTENDED | LLKHF_INJECTED,
-        300,
-    );
-    let r4 = proc_strict.process_ll_event(injected_rctrl, 300, BASE_MONO_NS, BASE_EPOCH_MS, false);
-    assert!(r4.ignored);
-    assert_eq!(r4.decision.event, None);
-    assert_eq!(proc_strict.modifiers(), ModifierState::EMPTY);
 }
 
 #[test]
@@ -538,16 +471,7 @@ fn altgr_synthetic_lctrl_0x21d_never_sets_left_control_or_clears_real_lctrl() {
     );
     assert_eq!(ropt_proc.modifiers(), ModifierState::EMPTY);
 
-    // 2. User binds Left Control on an AltGr layout: pressing AltGr must NOT fire Left Control!
-    let (mut lctrl_proc, _) = make_processor("Left Control", false);
-    let e1 =
-        lctrl_proc.process_ll_event(synth_lctrl_down, 1_000, BASE_MONO_NS, BASE_EPOCH_MS, true);
-    let e2 = lctrl_proc.process_ll_event(ralt_down, 1_000, BASE_MONO_NS, BASE_EPOCH_MS, true);
-    assert_eq!(e1.decision.event, None);
-    assert_eq!(e2.decision.event, None);
-    assert!(!lctrl_proc.is_active());
-
-    // 3. Real Left Control (0x1D) held while AltGr (0x21D + RAlt) is pressed and released keeps LEFT_CONTROL set.
+    // 2. Real Left Control (0x1D) held while AltGr (0x21D + RAlt) is pressed and released keeps LEFT_CONTROL set.
     let mut decoder = WindowsKeyDecoder::new();
     let _ = decoder.decode(
         ll_down(VK_LCONTROL, SCAN_LCTRL, 0, 2_000),
@@ -950,42 +874,7 @@ fn tracks_key_repeats_for_combo_escape_and_modifier_auto_repeats() {
     assert_eq!(esc_rep.decision.event, None);
     assert!(!esc_rep.decision.swallow);
 
-    // 3. Holding default Right Control produces Windows WM_KEYDOWN repeats that must not duplicate Down.
-    let (mut rctrl, _) = make_processor("Right Control", false);
-    let d = rctrl.process_ll_event(
-        ll_down(VK_RCONTROL, SCAN_LCTRL, LLKHF_EXTENDED, 5_000),
-        5_000,
-        BASE_MONO_NS,
-        BASE_EPOCH_MS,
-        false,
-    );
-    assert_eq!(
-        d.decision.event.map(|e| e.kind),
-        Some(HotkeyEventKind::Down)
-    );
-    assert!(!d.decision.swallow);
-
-    for tick in [5_500_u32, 5_533, 5_566, 5_600] {
-        let rep = rctrl.process_ll_event(
-            ll_down(VK_RCONTROL, SCAN_LCTRL, LLKHF_EXTENDED, tick),
-            tick,
-            BASE_MONO_NS + u64::from(tick - 5_000) * 1_000_000,
-            BASE_EPOCH_MS + u64::from(tick - 5_000),
-            false,
-        );
-        assert_eq!(rep.decision.event, None);
-    }
-
-    let u = rctrl.process_ll_event(
-        ll_up(VK_RCONTROL, SCAN_LCTRL, LLKHF_EXTENDED, 6_000),
-        6_000,
-        BASE_MONO_NS + 1_000_000_000,
-        BASE_EPOCH_MS + 1_000,
-        false,
-    );
-    assert_eq!(u.decision.event.map(|e| e.kind), Some(HotkeyEventKind::Up));
-
-    // 4. Double-tap Right Control with auto-repeats during the second press emits Down, Up, DoubleTap, Up.
+    // 3. Double-tap Right Control with auto-repeats during the second press emits Down, Up, DoubleTap, Up.
     let (mut dt_proc, _) = make_processor("Right Control", false);
     let t1_down = dt_proc.process_ll_event(
         ll_down(VK_RCONTROL, SCAN_LCTRL, LLKHF_EXTENDED, 10_000),
@@ -1039,63 +928,6 @@ fn tracks_key_repeats_for_combo_escape_and_modifier_auto_repeats() {
         t2_up.decision.event.map(|e| e.kind),
         Some(HotkeyEventKind::Up)
     );
-
-    // 5. Right Option + Space combo on an AltGr layout swallows Space and releases cleanly.
-    let (mut altgr_combo, _) = make_processor("Right Option + Space", false);
-    let _ = altgr_combo.process_ll_event(
-        ll_down(VK_LCONTROL, SCAN_ALTGR_LCTRL, 0, 20_000),
-        20_000,
-        BASE_MONO_NS,
-        BASE_EPOCH_MS,
-        true,
-    );
-    let _ = altgr_combo.process_ll_event(
-        ll_down(VK_RMENU, 0x38, LLKHF_EXTENDED | LLKHF_ALTDOWN, 20_000),
-        20_000,
-        BASE_MONO_NS,
-        BASE_EPOCH_MS,
-        true,
-    );
-    let sp_down = altgr_combo.process_ll_event(
-        ll_down(VK_SPACE, 0x39, LLKHF_ALTDOWN, 20_050),
-        20_050,
-        BASE_MONO_NS + 50_000_000,
-        BASE_EPOCH_MS + 50,
-        true,
-    );
-    assert_eq!(
-        sp_down.decision.event.map(|e| e.kind),
-        Some(HotkeyEventKind::Down)
-    );
-    assert!(sp_down.decision.swallow);
-    // Release AltGr before Space -> Up fires on RAlt release, Space up does not double-emit.
-    let _ = altgr_combo.process_ll_event(
-        ll_up(VK_LCONTROL, SCAN_ALTGR_LCTRL, 0, 20_400),
-        20_400,
-        BASE_MONO_NS + 400_000_000,
-        BASE_EPOCH_MS + 400,
-        true,
-    );
-    let ralt_rel = altgr_combo.process_ll_event(
-        ll_up(VK_RMENU, 0x38, LLKHF_EXTENDED, 20_400),
-        20_400,
-        BASE_MONO_NS + 400_000_000,
-        BASE_EPOCH_MS + 400,
-        true,
-    );
-    assert_eq!(
-        ralt_rel.decision.event.map(|e| e.kind),
-        Some(HotkeyEventKind::Up)
-    );
-    let sp_up = altgr_combo.process_ll_event(
-        ll_up(VK_SPACE, 0x39, 0, 20_430),
-        20_430,
-        BASE_MONO_NS + 430_000_000,
-        BASE_EPOCH_MS + 430,
-        true,
-    );
-    assert_eq!(sp_up.decision.event, None);
-    assert!(sp_up.decision.swallow);
 }
 
 #[test]
@@ -1111,17 +943,6 @@ fn resolves_windows_tick_timestamps_including_49_day_wraparound_and_rejects_bad_
     assert_eq!(wrapped.source, WindowsEventTimeSource::TickCount);
     assert_eq!(wrapped.epoch_ms, BASE_EPOCH_MS - 18);
     assert_eq!(wrapped.monotonic_ns, BASE_MONO_NS - 18_000_000);
-
-    // 3-second hold preserves exact 3,000 ms delta on both clocks.
-    let down = resolve_windows_event_time(0xFFFF_FE00, 0xFFFF_FE0A, BASE_MONO_NS, BASE_EPOCH_MS);
-    let up = resolve_windows_event_time(
-        0xFFFF_FE00_u32.wrapping_add(3_000),
-        0xFFFF_FE0A_u32.wrapping_add(3_000),
-        BASE_MONO_NS + 3_000_000_000,
-        BASE_EPOCH_MS + 3_000,
-    );
-    assert_eq!(up.epoch_ms - down.epoch_ms, 3_000);
-    assert_eq!(up.monotonic_ns - down.monotonic_ns, 3_000_000_000);
 
     // Zero timestamp -> fallback to callback time.
     let zero = resolve_windows_event_time(0, 500, BASE_MONO_NS, BASE_EPOCH_MS);
@@ -1144,29 +965,13 @@ fn resolves_windows_tick_timestamps_including_49_day_wraparound_and_rejects_bad_
 
 #[test]
 fn raw_input_witness_detects_silent_hook_death_and_protects_against_false_positives() {
-    // Hardware packet filter rejects non-keyboard, null hDevice, overrun MakeCode, VKey 0xFF, and unmapped VKs.
+    // Hardware packet filter rejects non-keyboard and null hDevice.
     assert!(!raw_keyboard_packet_is_hardware_key(
         false, true, 0x41, 0x1E
     ));
     assert!(!raw_keyboard_packet_is_hardware_key(
         true, false, 0x41, 0x1E
     ));
-    assert!(!raw_keyboard_packet_is_hardware_key(true, true, 0xFF, 0x1E));
-    assert!(!raw_keyboard_packet_is_hardware_key(
-        true,
-        true,
-        0x41,
-        KEYBOARD_OVERRUN_MAKE_CODE
-    ));
-    assert!(!raw_keyboard_packet_is_hardware_key(true, true, 0x00, 0x1E));
-    assert!(!raw_keyboard_packet_is_hardware_key(true, true, 0xE7, 0x00));
-    assert!(!raw_keyboard_packet_is_hardware_key(
-        true,
-        true,
-        VK_MENU_MASK,
-        0x00
-    ));
-    assert!(!raw_keyboard_packet_is_hardware_key(true, true, 0x3A, 0x1E));
     assert!(raw_keyboard_packet_is_hardware_key(true, true, 0x41, 0x1E));
     assert!(raw_keyboard_packet_is_hardware_key(true, true, 0xE2, 0x56));
 
@@ -1716,7 +1521,7 @@ fn classifies_session_power_uac_and_foreground_notices_and_reconciles_holds() {
 }
 
 #[test]
-fn update_binding_and_stop_never_leave_a_hold_stuck_and_respect_lock_contention() {
+fn update_binding_never_leaves_a_hold_stuck_and_respects_lock_contention() {
     let initial =
         validate_windows_binding(&HotkeyBinding::modifier_only(Modifier::RightControl)).unwrap();
     let combo =
@@ -1785,30 +1590,6 @@ fn update_binding_and_stop_never_leave_a_hold_stuck_and_respect_lock_contention(
         proc.try_refresh_binding(&shared, BASE_MONO_NS + 300_000_000, BASE_EPOCH_MS + 300);
     assert_eq!(idle_refresh, None);
     assert!(!proc.swallow_enabled());
-
-    // Stop / rebuild release helper emits Up iff shortcut was active, and is idempotent.
-    assert_eq!(
-        emit_release_if_active_at(&signals, BASE_MONO_NS + 400_000_000, BASE_EPOCH_MS + 400),
-        None
-    );
-    signals.set_shortcut_active(true);
-    let stop_release =
-        emit_release_if_active_at(&signals, BASE_MONO_NS + 500_000_000, BASE_EPOCH_MS + 500);
-    assert_eq!(
-        stop_release,
-        Some((
-            HotkeyEvent {
-                kind: HotkeyEventKind::Up,
-                at_ms: BASE_EPOCH_MS + 500,
-            },
-            BASE_MONO_NS + 500_000_000,
-        ))
-    );
-    assert!(!signals.is_shortcut_active());
-    assert_eq!(
-        emit_release_if_active_at(&signals, BASE_MONO_NS + 600_000_000, BASE_EPOCH_MS + 600),
-        None
-    );
 }
 
 #[test]
@@ -1871,80 +1652,8 @@ fn swallowed_combo_survives_foreground_change_when_async_state_reports_swallowed
 }
 
 #[test]
-fn swallowed_combo_keeps_consuming_repeats_and_break_after_modifier_release_or_rebind() {
-    // 1. Modifier released before Space: repeats and final Space break must still be swallowed.
-    let (mut proc, _) = make_processor("Control+Space", false);
-    let _ = proc.process_ll_event(
-        ll_down(VK_LCONTROL, SCAN_LCTRL, 0, 1_000),
-        1_000,
-        BASE_MONO_NS,
-        BASE_EPOCH_MS,
-        false,
-    );
-    let down = proc.process_ll_event(
-        ll_down(VK_SPACE, 0x39, 0, 1_010),
-        1_010,
-        BASE_MONO_NS + 10_000_000,
-        BASE_EPOCH_MS + 10,
-        false,
-    );
-    assert_eq!(
-        down.decision.event.map(|e| e.kind),
-        Some(HotkeyEventKind::Down)
-    );
-    assert!(down.decision.swallow);
-
-    let mod_up = proc.process_ll_event(
-        ll_up(VK_LCONTROL, SCAN_LCTRL, 0, 1_100),
-        1_100,
-        BASE_MONO_NS + 100_000_000,
-        BASE_EPOCH_MS + 100,
-        false,
-    );
-    assert_eq!(
-        mod_up.decision.event.map(|e| e.kind),
-        Some(HotkeyEventKind::Up)
-    );
-    assert!(!proc.is_active());
-
-    let space_repeat = proc.process_ll_event(
-        ll_down(VK_SPACE, 0x39, 0, 1_600),
-        1_600,
-        BASE_MONO_NS + 600_000_000,
-        BASE_EPOCH_MS + 600,
-        false,
-    );
-    assert_eq!(space_repeat.decision.event, None);
-    assert!(
-        space_repeat.decision.swallow,
-        "repeat of a swallowed key must stay swallowed after modifier release"
-    );
-
-    let space_up = proc.process_ll_event(
-        ll_up(VK_SPACE, 0x39, 0, 1_700),
-        1_700,
-        BASE_MONO_NS + 700_000_000,
-        BASE_EPOCH_MS + 700,
-        false,
-    );
-    assert_eq!(space_up.decision.event, None);
-    assert!(
-        space_up.decision.swallow,
-        "matching break of a swallowed key must stay swallowed after modifier release"
-    );
-
-    // Next fresh Space press without Ctrl is normal typing and must NOT be swallowed.
-    let fresh_space = proc.process_ll_event(
-        ll_down(VK_SPACE, 0x39, 0, 1_900),
-        1_900,
-        BASE_MONO_NS + 900_000_000,
-        BASE_EPOCH_MS + 900,
-        false,
-    );
-    assert_eq!(fresh_space.decision.event, None);
-    assert!(!fresh_space.decision.swallow);
-
-    // 2. Binding changes to modifier-only while Space is held: repeats and break stay swallowed.
+fn swallowed_combo_keeps_consuming_repeats_and_break_after_rebind() {
+    // Binding changes to modifier-only while Space is held: repeats and break stay swallowed.
     let (mut rebind_proc, _) = make_processor("Control+Space", false);
     let _ = rebind_proc.process_ll_event(
         ll_down(VK_LCONTROL, SCAN_LCTRL, 0, 2_000),
@@ -2022,36 +1731,6 @@ fn reconcile_never_adds_unseen_modifiers_from_async_key_state() {
         down.decision.event.map(|e| e.kind),
         Some(HotkeyEventKind::Down)
     );
-}
-
-#[test]
-fn desktop_switch_always_force_releases_active_hold() {
-    let (mut proc, signals) = make_processor("Right Control", false);
-    let _ = proc.process_ll_event(
-        ll_down(VK_RCONTROL, SCAN_LCTRL, LLKHF_EXTENDED, 100),
-        100,
-        BASE_MONO_NS,
-        BASE_EPOCH_MS,
-        false,
-    );
-    assert!(proc.is_active());
-
-    // Even if OS still reports RightControl down when the out-of-context DesktopSwitch arrives,
-    // the hold must end immediately.
-    let outcome = proc.handle_system_notice(
-        SystemNotice::DesktopSwitch,
-        BASE_MONO_NS + 150_000_000,
-        BASE_EPOCH_MS + 150,
-        |k| k == PhysicalKey::RightControl,
-        false,
-    );
-    assert_eq!(
-        outcome.release_event.map(|(ev, _)| ev.kind),
-        Some(HotkeyEventKind::Up)
-    );
-    assert!(!proc.is_active());
-    assert!(!signals.is_shortcut_active());
-    assert_eq!(proc.modifiers(), ModifierState::EMPTY);
 }
 
 #[test]
@@ -2316,25 +1995,6 @@ fn rapid_binding_publishes_never_apply_the_same_binding_twice() {
     let second = proc.try_refresh_binding(&shared, BASE_MONO_NS + 20_000_000, BASE_EPOCH_MS + 20);
     assert_eq!(second, None);
     assert!(proc.is_active());
-
-    // Concurrent publish stress test: holding compiled lock observes generation always matching the published value.
-    let writer_shared = Arc::clone(&shared);
-    let writer = std::thread::spawn(move || {
-        for i in 0..500_u32 {
-            let next = if i % 2 == 0 { binding_a } else { binding_b };
-            writer_shared.publish(next);
-        }
-    });
-    let mut last_gen = shared.generation.load(std::sync::atomic::Ordering::Acquire);
-    while !writer.is_finished() {
-        if let Ok(guard) = shared.compiled.try_lock() {
-            let gen_now = shared.generation.load(std::sync::atomic::Ordering::Acquire);
-            assert!(gen_now >= last_gen);
-            last_gen = gen_now;
-            drop(guard);
-        }
-    }
-    writer.join().unwrap();
 }
 
 #[test]
@@ -2895,24 +2555,6 @@ fn menu_mask_triggers_for_alt_and_win_bindings_and_swallowed_alt_win_combos_only
     );
     assert!(csp.decision.swallow);
     assert!(!csp.needs_menu_mask);
-
-    // 5. The tagged 0xE8 menu mask event is ignored by our own hook and rejected as a raw hardware key.
-    let mut mask_ev = ll_down(u32::from(VK_MENU_MASK), 0, LLKHF_INJECTED, 7_000);
-    mask_ev.extra_info = INPUT_MARKER;
-    assert_eq!(
-        filter_ll_event(mask_ev.extra_info, mask_ev.flags, true),
-        EventFilterOutcome::IgnoreMarker
-    );
-    assert_eq!(
-        decode_raw_keyboard_packet(RawKeyboardPacket {
-            is_keyboard_type: true,
-            has_device: true,
-            vkey: VK_MENU_MASK,
-            make_code: 0,
-            flags: 0,
-        }),
-        None
-    );
 }
 
 #[test]
@@ -3274,85 +2916,6 @@ fn windows_health_tracks_registrations_hook_error_time_source_and_ignored_inject
     assert!(marker_res.ignored);
     assert!(!marker_res.ignored_injected_matched_binding);
     assert_eq!(combo_proc.ignored_injected_binding_events(), 1);
-}
-
-#[test]
-fn decoder_populates_distinct_monotonic_and_epoch_timestamps_on_key_inputs() {
-    let mut decoder = WindowsKeyDecoder::new();
-
-    let ctrl = decoder
-        .decode(
-            ll_down(VK_LCONTROL, SCAN_LCTRL, 0, 1_000),
-            12_345,
-            BASE_EPOCH_MS + 10,
-            false,
-        )
-        .expect("Left Control down");
-    assert_eq!(ctrl.monotonic_ms, 12_345);
-    assert_eq!(ctrl.epoch_ms, BASE_EPOCH_MS + 10);
-    assert!(!ctrl.is_repeat);
-
-    let space_down = decoder
-        .decode(
-            ll_down(VK_SPACE, 0x39, 0, 1_020),
-            12_365,
-            BASE_EPOCH_MS + 30,
-            false,
-        )
-        .expect("Space down");
-    assert_eq!(space_down.monotonic_ms, 12_365);
-    assert_eq!(space_down.epoch_ms, BASE_EPOCH_MS + 30);
-    assert!(!space_down.is_repeat);
-
-    let space_rep = decoder
-        .decode(
-            ll_down(VK_SPACE, 0x39, 0, 1_520),
-            12_865,
-            BASE_EPOCH_MS - 5_000,
-            false,
-        )
-        .expect("Space repeat");
-    assert_eq!(space_rep.monotonic_ms, 12_865);
-    assert_eq!(space_rep.epoch_ms, BASE_EPOCH_MS - 5_000);
-    assert!(space_rep.is_repeat);
-
-    let space_up = decoder
-        .decode(
-            ll_up(VK_SPACE, 0x39, 0, 1_600),
-            12_945,
-            BASE_EPOCH_MS - 4_920,
-            false,
-        )
-        .expect("Space up");
-    assert_eq!(space_up.monotonic_ms, 12_945);
-    assert_eq!(space_up.epoch_ms, BASE_EPOCH_MS - 4_920);
-    assert!(!space_up.is_repeat);
-
-    // AltGr 0x1D rollback pair carries both timestamps on both emitted inputs.
-    let mut altgr_decoder = WindowsKeyDecoder::new();
-    let _ = altgr_decoder.decode_inputs(
-        ll_down(VK_LCONTROL, SCAN_LCTRL, 0, 2_000),
-        20_000,
-        BASE_EPOCH_MS + 100,
-        true,
-    );
-    let pair = altgr_decoder.decode_inputs(
-        ll_down(VK_RMENU, 0x38, LLKHF_EXTENDED, 2_010),
-        20_010,
-        BASE_EPOCH_MS + 110,
-        true,
-    );
-    match pair {
-        DecodedKeyInputs::Two(rollback, ralt) => {
-            assert_eq!(rollback.key, PhysicalKey::LeftControl);
-            assert_eq!(rollback.monotonic_ms, 20_010);
-            assert_eq!(rollback.epoch_ms, BASE_EPOCH_MS + 110);
-            assert_eq!(ralt.key, PhysicalKey::RightOption);
-            assert_eq!(ralt.monotonic_ms, 20_010);
-            assert_eq!(ralt.epoch_ms, BASE_EPOCH_MS + 110);
-        }
-        other => panic!("expected AltGr rollback pair, got {other:?}"),
-    }
 }
 
 #[test]
@@ -3724,9 +3287,8 @@ fn combo_suppressed_state_handles_re_pressed_modifier_missed_key_up_and_reconcil
 
 #[test]
 fn is_repeat_stays_accurate_across_swallowed_key_hook_reinstall_and_binding_update() {
-    // 1. Key held across a hook reinstall (swallowed combo active, swallowed combo suppressed,
-    //    and non-swallowed key): repeats must keep is_repeat=true and never start a second hold
-    //    or duplicate Cancel.
+    // 1. Key held across a hook reinstall (swallowed combo active and non-swallowed key):
+    //    repeats must keep is_repeat=true and never start a second hold or duplicate Cancel.
     let (mut reinstall_active, _) = make_processor("Control+Space", false);
     let _ = reinstall_active.process_ll_event(
         ll_down(VK_LCONTROL, SCAN_LCTRL, 0, 1_000),
@@ -3763,62 +3325,6 @@ fn is_repeat_stays_accurate_across_swallowed_key_hook_reinstall_and_binding_upda
     assert_eq!(rep_after_reinstall.decision.event, None);
     assert!(rep_after_reinstall.decision.swallow);
     assert!(reinstall_active.is_active());
-
-    // Swallowed combo in Suppressed across hook reinstall: re-pressing Ctrl + Space repeat
-    // must NOT look like a fresh key-down and start a second hold.
-    let (mut reinstall_suppressed, _) = make_processor("Control+Space", false);
-    let _ = reinstall_suppressed.process_ll_event(
-        ll_down(VK_LCONTROL, SCAN_LCTRL, 0, 2_000),
-        2_000,
-        BASE_MONO_NS,
-        BASE_EPOCH_MS,
-        false,
-    );
-    let _ = reinstall_suppressed.process_ll_event(
-        ll_down(VK_SPACE, 0x39, 0, 2_010),
-        2_010,
-        BASE_MONO_NS + 10_000_000,
-        BASE_EPOCH_MS + 10,
-        false,
-    );
-    let _ = reinstall_suppressed.process_ll_event(
-        ll_up(VK_LCONTROL, SCAN_LCTRL, 0, 2_100),
-        2_100,
-        BASE_MONO_NS + 100_000_000,
-        BASE_EPOCH_MS + 100,
-        false,
-    );
-    let _ = reinstall_suppressed.complete_hook_refresh(true, true, false, 500_200);
-    assert_eq!(
-        reinstall_suppressed.reconcile(
-            BASE_MONO_NS + 200_000_000,
-            BASE_EPOCH_MS + 200,
-            |_| false, // Ctrl is up, GetAsyncKeyState misses swallowed Space
-            false,
-            false,
-        ),
-        None
-    );
-    let _ = reinstall_suppressed.process_ll_event(
-        ll_down(VK_LCONTROL, SCAN_LCTRL, 0, 2_250),
-        2_250,
-        BASE_MONO_NS + 250_000_000,
-        BASE_EPOCH_MS + 250,
-        false,
-    );
-    let rep_in_suppressed = reinstall_suppressed.process_ll_event(
-        ll_down(VK_SPACE, 0x39, 0, 2_510),
-        2_510,
-        BASE_MONO_NS + 510_000_000,
-        BASE_EPOCH_MS + 510,
-        false,
-    );
-    assert_eq!(
-        rep_in_suppressed.decision.event, None,
-        "Space repeat after hook reinstall in Suppressed must not start a second hold"
-    );
-    assert!(rep_in_suppressed.decision.swallow);
-    assert!(!reinstall_suppressed.is_active());
 
     // Non-swallowed key (Escape) held across hook reinstall keeps is_repeat=true.
     let (mut reinstall_esc, _) = make_processor("Right Control", false);

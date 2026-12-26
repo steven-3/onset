@@ -171,21 +171,3 @@ fn restarts_go_and_the_list_the_figures_and_the_names_stay() {
         }
     }
 }
-
-/// Prints how many rows of each kind come out [right, wrong, in all] with the setting off and on: `cargo test -p inflect-text --test
-/// spoken_figures_tests -- --ignored --nocapture`.
-#[test]
-#[ignore = "prints a table"]
-fn count_right_cases_by_kind() {
-    for file in ["lists.tsv", "digits.tsv", "ordinary.tsv"] {
-        for written in [Formatting::Plain, Formatting::Smart] {
-            for mode in modes() {
-                let (_, tally) = score(file, &mode, written);
-                let total = tally
-                    .values()
-                    .fold([0; 3], |a, b| [a[0] + b[0], a[1] + b[1], a[2] + b[2]]);
-                println!("{file} {written:?} {} {total:?} {tally:?}", mode.name);
-            }
-        }
-    }
-}

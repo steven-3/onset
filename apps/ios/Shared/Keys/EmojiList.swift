@@ -82,9 +82,16 @@ struct EmojiList: Sendable {
     }
 
     /// The emoji as it stands in the list, for one with a skin tone too.
-    func plain(_ text: String) -> Emoji? {
-        let bare = Self.bare(text)
-        return groups.lazy.flatMap(\.items).first { $0.text == text || Self.bare($0.text) == bare }
+    func plain(_ text: String) -> Emoji? { plain([text])[text] }
+
+    /// The same for several, in one walk through the list of about 1,900.
+    func plain(_ texts: [String]) -> [String: Emoji] {
+        var wanted = Dictionary(grouping: Set(texts), by: Self.bare), found: [String: Emoji] = [:]
+        for emoji in groups.lazy.flatMap(\.items) {
+            guard !wanted.isEmpty else { break }
+            for text in wanted.removeValue(forKey: Self.bare(emoji.text)) ?? [] { found[text] = emoji }
+        }
+        return found
     }
 
     private static func bare(_ text: String) -> [UInt32] {

@@ -7,8 +7,8 @@ use inflect_core::{
     EngineStatus, FailureReason, HistoryEntry, HistoryId, HotkeyArmState, HotkeyEvent,
     InflectError, InstalledModel, LastDelivery, LearnedWord, MemoryPressure, Mode, ModeId,
     ModelCapabilities, ModelId, ModelKind, ModelSpec, NotPastedReason, PermissionKind,
-    PermissionState, ProviderConfig, ProviderId, RecordingTrigger, Result, SecretRef, SessionId,
-    Settings, StyleChoice, Transcript, VocabEntry, VocabId,
+    PermissionState, PermissionStates, ProviderConfig, ProviderId, RecordingTrigger, Result,
+    SecretRef, SessionId, Settings, StyleChoice, Transcript, VocabEntry, VocabId,
 };
 use inflect_llm::ConnectionVerdict;
 use inflect_models::{
@@ -257,6 +257,9 @@ pub(crate) enum EngineMsg {
         kind: PermissionKind,
         reply: Reply<PermissionState>,
     },
+    Access {
+        reply: Reply<(PermissionStates, EngineStatus)>,
+    },
     RequestPermission {
         kind: PermissionKind,
         reply: Reply<Result<PermissionState>>,
@@ -392,6 +395,11 @@ pub(crate) enum EngineMsg {
     },
     RecordVocabHits {
         ids: Vec<VocabId>,
+    },
+    /// Whether the capture of `session` may use the microphone.
+    MicrophoneAnswer {
+        session: SessionId,
+        answer: PermissionState,
     },
     /// Open the recognizer stream for a capture that is already running.
     AttachStream {

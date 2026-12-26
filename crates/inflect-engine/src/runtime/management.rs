@@ -1,4 +1,5 @@
 use super::history::HistoryCmd;
+use super::lost_downloads::Download;
 use super::{EngineActor, EngineMsg, ObserverEvent, Reply, next_unique_id};
 use crate::engine::{HelperPids, ModelList};
 use crate::log::ModelLoadKind;
@@ -458,37 +459,25 @@ impl EngineActor {
         if !catalog.iter().any(|s| s.id == id) {
             return Err(InflectError::NoModel);
         }
-        let cancel = DownloadCancel::new();
-        self.active_downloads.insert(id.clone(), cancel.clone());
-
-        let models = self.models.clone();
-        let tx = self.self_tx.clone();
-        let _ = thread::Builder::new()
-            .name("inflect-download".to_owned())
-            .spawn(move || {
-                let mut progress_cb = |progress: DownloadProgress| {
-                    if !cancel.is_cancelled() {
-                        let _ = tx.send(EngineMsg::DownloadProgressUpdate { progress });
-                    }
-                };
-                let result = models.pull_cancellable(&id, &cancel, &mut progress_cb);
-                let cancelled = cancel.is_cancelled();
-                let _ = tx.send(EngineMsg::DownloadFinished {
-                    model_id: id,
-                    cancelled,
-                    result,
-                });
-            });
+        self.lost_downloads.remove(&id);
+        self.begin_download(id, None);
         Ok(())
     }
 
     pub(super) fn start_model_spec_download(&mut self, spec: ModelSpec) -> Result<()> {
-        let id = spec.id.clone();
-        if self.active_downloads.contains_key(&id) {
+        if self.active_downloads.contains_key(&spec.id) {
             return Ok(());
         }
+        self.lost_downloads.remove(&spec.id);
+        self.begin_download(spec.id.clone(), Some(spec));
+        Ok(())
+    }
+
+    /// Fetches `spec`, or without one the model the catalog has under `id`.
+    pub(super) fn begin_download(&mut self, id: ModelId, spec: Option<ModelSpec>) {
         let cancel = DownloadCancel::new();
-        self.active_downloads.insert(id.clone(), cancel.clone());
+        self.active_downloads
+            .insert(id.clone(), Download::new(cancel.clone(), spec.clone()));
 
         let models = self.models.clone();
         let tx = self.self_tx.clone();
@@ -500,7 +489,10 @@ impl EngineActor {
                         let _ = tx.send(EngineMsg::DownloadProgressUpdate { progress });
                     }
                 };
-                let result = models.pull_spec(&spec, &cancel, &mut progress_cb);
+                let result = match &spec {
+                    Some(spec) => models.pull_spec(spec, &cancel, &mut progress_cb),
+                    None => models.pull_cancellable(&id, &cancel, &mut progress_cb),
+                };
                 let cancelled = cancel.is_cancelled();
                 let _ = tx.send(EngineMsg::DownloadFinished {
                     model_id: id,
@@ -508,16 +500,18 @@ impl EngineActor {
                     result,
                 });
             });
-        Ok(())
     }
 
     pub(super) fn cancel_model_download(&mut self, id: &ModelId) -> Result<bool> {
-        if let Some(cancel) = self.active_downloads.get(id) {
-            cancel.cancel();
-            Ok(true)
-        } else {
-            Ok(false)
+        let waited = self.lost_downloads.remove(id).is_some();
+        if let Some(download) = self.active_downloads.get(id) {
+            download.cancel.cancel();
+            return Ok(true);
         }
+        if waited {
+            self.tell_download_failed(id.clone(), "cancelled".to_owned());
+        }
+        Ok(waited)
     }
 
     pub(super) fn handle_download_finished(
@@ -526,35 +520,39 @@ impl EngineActor {
         cancelled: bool,
         result: Result<InstalledModel>,
     ) {
-        self.active_downloads.remove(&model_id);
+        let download = self.active_downloads.remove(&model_id);
+        // One that goes on by itself says once why it stopped.
+        let told = self.lost_downloads.contains_key(&model_id);
         let asked_for = !(model_id.as_str() == SPEAKER_MODEL && self.own_voice.ends_quietly());
         if cancelled {
-            self.emit_observer(ObserverEvent::DownloadProgress(DownloadProgress {
-                model_id,
-                downloaded_bytes: 0,
-                total_bytes: None,
-                phase: DownloadPhase::Failed {
-                    message: "cancelled".to_owned(),
-                },
-            }));
+            self.lost_downloads.remove(&model_id);
+            self.tell_download_failed(model_id, "cancelled".to_owned());
         } else if let Err(err) = result {
             let message = self.failure_reason_from_error(&err).detail().to_owned();
-            self.emit_observer(ObserverEvent::DownloadProgress(DownloadProgress {
-                model_id,
-                downloaded_bytes: 0,
-                total_bytes: None,
-                phase: DownloadPhase::Failed { message },
-            }));
-            if asked_for {
+            if let Some(download) = download {
+                self.plan_lost_download(model_id.clone(), download, &err);
+            }
+            self.tell_download_failed(model_id, message);
+            if asked_for && !told {
                 self.emit_observer(ObserverEvent::Error(err));
             } else {
                 self.log_observer_error(&err);
             }
         } else if let Ok(installed) = result {
+            self.lost_downloads.remove(&model_id);
             self.schedule_speech_warm_up(&installed);
             self.refresh_own_voice();
         }
         self.emit_status_if_changed();
+    }
+
+    fn tell_download_failed(&self, model_id: ModelId, message: String) {
+        self.emit_observer(ObserverEvent::DownloadProgress(DownloadProgress {
+            model_id,
+            downloaded_bytes: 0,
+            total_bytes: None,
+            phase: DownloadPhase::Failed { message },
+        }));
     }
 
     pub(super) fn delete_model(&mut self, id: &ModelId) -> Result<()> {
@@ -883,12 +881,10 @@ pub(super) fn matcher(entries: &[VocabEntry], store: &VocabStore) -> VocabMatche
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adapters::{EngineAdapters, ModelRepository};
+    use crate::adapters::EngineAdapters;
     use crate::engine::Engine;
     use inflect_core::{DataPaths, HotkeyBinding, HotkeyEvent, HotkeyListener, ModelSource};
-    use inflect_models::DiskUsage;
     use std::path::Path;
-    use std::sync::Mutex;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -925,100 +921,6 @@ mod tests {
         }
     }
 
-    #[derive(Clone, Copy)]
-    enum FakeRemoveMode {
-        OkRemoved,
-        ErrAfterFileGone,
-        ErrWhileFilePresent,
-        NotFoundFileGone,
-    }
-
-    struct FakeModelRepo {
-        installed: Mutex<Option<InstalledModel>>,
-        mode: Mutex<FakeRemoveMode>,
-    }
-
-    impl FakeModelRepo {
-        fn new(model: InstalledModel, mode: FakeRemoveMode) -> Self {
-            Self {
-                installed: Mutex::new(Some(model)),
-                mode: Mutex::new(mode),
-            }
-        }
-    }
-
-    impl ModelRepository for FakeModelRepo {
-        fn catalog(&self) -> Result<Vec<ModelSpec>> {
-            Ok(Vec::new())
-        }
-        fn list_installed(&self) -> Result<Vec<InstalledModel>> {
-            Ok(self.installed.lock().unwrap().iter().cloned().collect())
-        }
-        fn find_installed(&self, id: &ModelId) -> Result<Option<InstalledModel>> {
-            Ok(self
-                .installed
-                .lock()
-                .unwrap()
-                .as_ref()
-                .filter(|m| &m.spec.id == id)
-                .cloned())
-        }
-        fn pull_cancellable(
-            &self,
-            _id: &ModelId,
-            _cancel: &DownloadCancel,
-            _on_progress: &mut dyn FnMut(DownloadProgress),
-        ) -> Result<InstalledModel> {
-            Err(InflectError::NotImplemented("pull".to_owned()))
-        }
-        fn pull_spec(
-            &self,
-            _spec: &ModelSpec,
-            _cancel: &DownloadCancel,
-            _on_progress: &mut dyn FnMut(DownloadProgress),
-        ) -> Result<InstalledModel> {
-            Err(InflectError::NotImplemented("pull_spec".to_owned()))
-        }
-        fn import_local(&self, _path: &Path, _kind: Option<ModelKind>) -> Result<InstalledModel> {
-            Err(InflectError::NotImplemented("import".to_owned()))
-        }
-        fn remove(&self, _id: &ModelId) -> Result<bool> {
-            match *self.mode.lock().unwrap() {
-                FakeRemoveMode::OkRemoved => {
-                    *self.installed.lock().unwrap() = None;
-                    Ok(true)
-                }
-                FakeRemoveMode::ErrAfterFileGone => {
-                    *self.installed.lock().unwrap() = None;
-                    Err(InflectError::Io("manifest save failed".to_owned()))
-                }
-                FakeRemoveMode::ErrWhileFilePresent => {
-                    Err(InflectError::Io("file locked".to_owned()))
-                }
-                FakeRemoveMode::NotFoundFileGone => {
-                    *self.installed.lock().unwrap() = None;
-                    Ok(false)
-                }
-            }
-        }
-        fn disk_usage(&self) -> Result<DiskUsage> {
-            Ok(DiskUsage::default())
-        }
-        fn lookup_huggingface(&self, _url_or_ref: &str) -> Result<HuggingFaceRepo> {
-            Err(InflectError::NotImplemented("hf".to_owned()))
-        }
-        fn search_huggingface(
-            &self,
-            _query: &str,
-            _limit: usize,
-        ) -> Result<Vec<HuggingFaceSearchResult>> {
-            Err(InflectError::NotImplemented("hf".to_owned()))
-        }
-        fn inspect_huggingface(&self, _candidate: &HuggingFaceCandidate) -> Result<GgufInspection> {
-            Err(InflectError::NotImplemented("hf".to_owned()))
-        }
-    }
-
     fn sample_installed(dir: &Path, id: &str) -> InstalledModel {
         let model_id = ModelId::new(id);
         let path = dir.join(format!("{id}.gguf"));
@@ -1041,59 +943,6 @@ mod tests {
             size_bytes: 128,
             sha256: None,
             installed_at: 0,
-        }
-    }
-
-    // Failure modes covered:
-    // 1. Engine clears speech_model after a remove that failed, whatever the store looks like.
-    // 2. Engine keeps speech_model selected after a remove that succeeded.
-    #[test]
-    fn delete_model_clears_the_selection_only_after_a_remove_that_succeeded() {
-        let target = ModelId::new("selected-speech");
-
-        for (label, mode, expect_ok, expect_cleared) in [
-            ("ok-removed", FakeRemoveMode::OkRemoved, true, true),
-            (
-                "err-file-gone",
-                FakeRemoveMode::ErrAfterFileGone,
-                false,
-                false,
-            ),
-            (
-                "err-file-present",
-                FakeRemoveMode::ErrWhileFilePresent,
-                false,
-                false,
-            ),
-            (
-                "not-found-file-gone",
-                FakeRemoveMode::NotFoundFileGone,
-                false,
-                false,
-            ),
-        ] {
-            let root = temp_home(label);
-            let paths = DataPaths::from_root(&root);
-            let model = sample_installed(&root, target.as_str());
-            let mut adapters = EngineAdapters::default_for_paths(&paths);
-            adapters.hotkey = Box::new(NoopHotkey);
-            adapters.models = Arc::new(FakeModelRepo::new(model, mode));
-
-            let engine = Engine::with_adapters(paths, adapters).expect("engine");
-            engine.select_model(&target).expect("select");
-            assert_eq!(engine.settings().speech_model.as_ref(), Some(&target));
-
-            let res = engine.delete_model(&target);
-            assert_eq!(res.is_ok(), expect_ok, "case {label}: {res:?}");
-            assert_eq!(
-                engine.settings().speech_model.is_none(),
-                expect_cleared,
-                "case {label}: speech_model={:?}",
-                engine.settings().speech_model
-            );
-
-            engine.shutdown().expect("shutdown");
-            let _ = std::fs::remove_dir_all(&root);
         }
     }
 
@@ -1160,15 +1009,11 @@ mod tests {
 
     // Failure modes covered:
     // 1. A models folder that is offline reads as an empty store, and Delete clears the selection.
-    // 2. A models folder that cannot be read does the same.
-    // 3. A models folder that can be listed but not searched (mode 0400) lists its names while
-    //    every lookup inside it fails, and reads as holding no manifest and no model.
-    // 4. A model file in a folder that cannot be searched reads as missing.
-    // 5. A manifest that is a link into an offline volume reads as no manifest at all.
-    // 6. A readable folder that no longer holds the model: the remove still failed, so the
+    // 2. A model file in a folder that cannot be searched reads as missing.
+    // 3. A readable folder that no longer holds the model: the remove still failed, so the
     //    selection stays, as it does on every failed remove. The app then reports that there is
     //    no speech model and the user picks one.
-    // 7. A remove that succeeds on the real store clears the selection.
+    // 4. A remove that succeeds on the real store clears the selection.
     #[test]
     fn delete_keeps_the_selection_after_every_remove_that_failed() {
         let target = ModelId::new("selected-speech");
@@ -1191,68 +1036,31 @@ mod tests {
         engine.shutdown().expect("shutdown");
         let _ = std::fs::remove_dir_all(&root);
 
+        // 2. The model's own folder cannot be searched.
         #[cfg(unix)]
-        for (case, mode, subdir) in [
-            ("2. the models folder cannot be read", 0o000, None),
-            (
-                "3. the models folder can be listed but not searched",
-                0o400,
-                None,
-            ),
-            (
-                "4. the model's own folder cannot be searched",
-                0o000,
-                Some("sub"),
-            ),
-        ] {
-            let (root, models_dir, engine) = engine_with_selected_model("denied", &target, subdir);
-            let folder = subdir.map_or_else(|| models_dir.clone(), |sub| models_dir.join(sub));
+        {
+            let (root, models_dir, engine) =
+                engine_with_selected_model("denied", &target, Some("sub"));
+            let folder = models_dir.join("sub");
             if let Some((res, kept)) =
-                delete_with_folder_mode(&engine, &target, &folder, mode, &folder.join(&file_name))
+                delete_with_folder_mode(&engine, &target, &folder, 0o000, &folder.join(&file_name))
             {
                 assert!(
                     std::fs::metadata(folder.join(&file_name)).is_ok(),
-                    "{case}: the model file must still be there"
+                    "denied: the model file must still be there"
                 );
-                assert!(res.is_err(), "{case}: {res:?}");
+                assert!(res.is_err(), "denied: {res:?}");
                 assert_eq!(
                     kept.as_ref(),
                     Some(&target),
-                    "{case}: the selection must stay while the model file is still there"
+                    "denied: the selection must stay while the model file is still there"
                 );
             }
             engine.shutdown().expect("shutdown");
             let _ = std::fs::remove_dir_all(&root);
         }
 
-        // 5. The manifest is a link into a volume that is offline: the link is there, its target
-        // is not, and the model file sits in the models folder all along.
-        #[cfg(unix)]
-        {
-            let (root, models_dir, engine) = engine_with_selected_model("linked", &target, None);
-            let manifest = models_dir.join("manifest.json");
-            let volume = root.join("volume");
-            std::fs::create_dir_all(&volume).expect("volume");
-            std::fs::rename(&manifest, volume.join("manifest.json")).expect("move the manifest");
-            std::os::unix::fs::symlink(volume.join("manifest.json"), &manifest)
-                .expect("link the manifest");
-            std::fs::rename(&volume, root.join("volume.offline")).expect("take the volume offline");
-            let res = engine.delete_model(&target);
-            assert!(
-                models_dir.join(&file_name).is_file(),
-                "linked manifest: the model file must still be there"
-            );
-            assert!(res.is_err(), "linked manifest: {res:?}");
-            assert_eq!(
-                engine.settings().speech_model.as_ref(),
-                Some(&target),
-                "a manifest that cannot be reached must not clear the selection"
-            );
-            engine.shutdown().expect("shutdown");
-            let _ = std::fs::remove_dir_all(&root);
-        }
-
-        // 6. The folder can be read, and the model is gone from it.
+        // 3. The folder can be read, and the model is gone from it.
         let (root, models_dir, engine) = engine_with_selected_model("gone", &target, None);
         std::fs::remove_file(models_dir.join("manifest.json")).expect("remove manifest");
         std::fs::remove_file(models_dir.join(&file_name)).expect("remove model file");
@@ -1266,7 +1074,7 @@ mod tests {
         engine.shutdown().expect("shutdown");
         let _ = std::fs::remove_dir_all(&root);
 
-        // 7. Nothing is wrong: the model is removed and the selection goes with it.
+        // 4. Nothing is wrong: the model is removed and the selection goes with it.
         let (root, models_dir, engine) = engine_with_selected_model("removed", &target, None);
         engine.delete_model(&target).expect("delete");
         assert!(

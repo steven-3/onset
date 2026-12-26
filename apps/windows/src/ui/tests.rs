@@ -70,7 +70,7 @@ impl Measure for Letters {
 const DAY: u64 = 24 * 60 * 60 * 1000;
 pub(super) const NOW: u64 = 1000 * DAY;
 
-struct Utc;
+pub(super) struct Utc;
 
 impl Clock for Utc {
     fn day(&self, epoch_ms: u64) -> i64 {

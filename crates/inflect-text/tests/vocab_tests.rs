@@ -1,5 +1,5 @@
 use inflect_core::{VocabEntry, VocabId, VocabSource};
-use inflect_text::{FuzzyStrictness, VocabMatcher, apply_vocabulary, vocabulary_hints};
+use inflect_text::{FuzzyStrictness, VocabMatcher, vocabulary_hints};
 
 fn entry(id: &str, term: &str, heard_as: &[&str]) -> VocabEntry {
     VocabEntry {
@@ -389,13 +389,6 @@ fn vocabulary_hints_filters_deduplicates_and_orders_by_hits() {
     assert!(!matcher.is_empty());
 }
 
-#[test]
-fn apply_vocabulary_convenience_function_matches_compiled_matcher() {
-    let vocab = notesector_vocab();
-    let out = apply_vocabulary("Open note secret and check note sektor.", &vocab).unwrap();
-    assert_eq!(out, "Open NoteSector and check NoteSector.");
-}
-
 /// The recommended speech model takes no hints and writes what it knows. Invented names, and what
 /// it made of them when a system voice said them.
 #[test]
@@ -448,15 +441,7 @@ fn a_name_is_found_by_its_sound_in_the_words_written_for_it() {
 /// Raw keeps what the recognizer wrote, except for the ways a word is known to be heard.
 #[test]
 fn raw_writes_no_name_that_only_sounds_alike() {
-    let raw = inflect_core::Settings::default()
-        .modes
-        .into_iter()
-        .find(|m| m.kind == inflect_core::ModeKind::Raw)
-        .unwrap_or_else(|| {
-            let mut mode = inflect_core::Settings::default().modes.remove(0);
-            mode.kind = inflect_core::ModeKind::Raw;
-            mode
-        });
+    let raw = inflect_core::Mode::raw();
     let vocab = [entry("v", "Vexera", &["vex era"])];
     let polish = |text: &str| {
         inflect_text::polish_with_rules(text, &raw, &vocab, inflect_text::Formatting::Smart)

@@ -1,10 +1,16 @@
 name: CI
 
+# Text alone changes nothing here, apart from docs/PARITY.md, which `make check` compares.
 on:
   push:
     branches:
       - main
+    paths: &paths
+      - "**"
+      - "!**/*.md"
+      - docs/PARITY.md
   pull_request:
+    paths: *paths
 
 permissions:
   contents: read
@@ -13,9 +19,64 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Nobody debugs a program built here, and building without debug info is faster.
+  CARGO_PROFILE_DEV_DEBUG: 0
+
 jobs:
+  changes:
+    name: Can this change break the Rust code
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.files.outputs.rust }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      # A pull request is checked out merged, and its first parent is the branch it goes into.
+      # Everything else, and every folder not named here, runs all tests. apps/macos/Resources is
+      # not named, because the Windows app takes its sounds from there.
+      - name: Look at the changed files
+        id: files
+        run: |
+          cannot='^(scripts|apps/ios|apps/macos/(AppleModel|Checks|Inflect|InflectCore))/|\.md$'
+          rust=true
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            files="$(git diff --name-only --no-renames HEAD^1 HEAD)"
+            echo "$files"
+            if [[ -n "$files" ]] && ! grep -qvE "$cannot" <<<"$files"; then rust=false; fi
+          fi
+          echo "rust=$rust" | tee -a "$GITHUB_OUTPUT"
+
+  # GitHub is short of Macs, and lint needs none.
+  macos-lint:
+    name: Format, and lint for the Mac (on Linux)
+    runs-on: ubuntu-latest
+    env:
+      # Clippy links nothing, so the C code inside aws-lc-sys, which needs Apple's SDK, is left out.
+      CC_aarch64_apple_darwin: "true"
+      CXX_aarch64_apple_darwin: "true"
+      AR_aarch64_apple_darwin: "true"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust toolchain
+        run: |
+          rustup show active-toolchain
+          rustup target add aarch64-apple-darwin
+
+      - name: Check generated files, format, and lint
+        env:
+          CARGO_TERM_COLOR: always
+        run: make check-lint LINT_TARGET=aarch64-apple-darwin
+
   macos:
     name: macOS (Apple silicon)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: macos-15
     steps:
       - name: Checkout
@@ -24,37 +85,21 @@ jobs:
       - name: Install Rust toolchain
         run: rustup show active-toolchain
 
-      - name: Run workspace format, lint, and tests
+      - name: Test workspace
         env:
           CARGO_TERM_COLOR: always
-        run: env -u INFLECT_MODELS_DIR make check
-
-  iphone:
-    name: iPhone (compile, and shared tests on the Mac)
-    # The image with the iOS 27 SDK. Its label names the Xcode, not the macOS.
-    runs-on: xcode-27
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install Rust toolchain
-        run: |
-          rustup show active-toolchain
-          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
-      - name: Test the shared code and compile the app and its keyboard
-        env:
-          CARGO_TERM_COLOR: always
-        run: make check-ios
+        run: env -u INFLECT_MODELS_DIR make check-tests
 
   windows:
-    name: Windows (native MSVC)
+    # Side by side, because lint and tests share next to no compiled code.
+    name: Windows ${{ matrix.part }} (native MSVC)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [lint, tests]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,13 +119,22 @@ jobs:
           }
           $rc.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      - name: Format, lint, and test workspace on Windows
+      - name: Format and lint workspace on Windows
+        if: matrix.part == 'lint'
+        # Not pwsh, which goes on after a command that failed.
+        shell: bash
+        env:
+          CARGO_TERM_COLOR: always
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test workspace on Windows
+        if: matrix.part == 'tests'
         shell: pwsh
         env:
           CARGO_TERM_COLOR: always
           INFLECT_HOME: ${{ runner.temp }}\inflect-home
         run: |
           Remove-Item Env:INFLECT_MODELS_DIR -ErrorAction SilentlyContinue
-          cargo fmt --all -- --check
-          cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace

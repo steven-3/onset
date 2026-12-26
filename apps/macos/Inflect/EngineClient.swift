@@ -303,6 +303,8 @@ nonisolated enum EngineEvent: Codable {
     case learnedWordUndone
     /// The style of the dictation under way, once the app it goes to is known.
     case styleChosen(StyleChoice)
+    /// The answer to `refreshAccess`, by its number. In order with the status events around it.
+    case accessRead(Int, Access)
     /// The app updater state changed in the owner process.
     case updateStateChanged(UpdateState)
 }
@@ -350,6 +352,11 @@ nonisolated enum EngineEvent: Codable {
     func check(_ permission: PermissionKind) -> PermissionState
     func request(_ permission: PermissionKind) async throws -> PermissionState
     func openSettings(_ kind: PermissionKind) throws
+    /// Asks for every permission and the status, and turns the shortcut on when it may be.
+    /// Returns at once. The answer is `accessRead` with this number.
+    func refreshAccess(_ number: Int)
+    /// Every permission and the status, each permission asked for once.
+    func readAccess() async throws -> Access
     var microphones: [AudioDevice] { get throws }
     func setPaused(_ paused: Bool) throws
     func setShortcutSuspended(_ suspended: Bool) throws
@@ -375,6 +382,14 @@ nonisolated enum EngineEvent: Codable {
 }
 
 extension EngineClient {
+    func refreshAccess(_ number: Int) { observer?(.accessRead(number, accessHere())) }
+    func readAccess() async throws -> Access { accessHere() }
+    func accessHere() -> Access {
+        var access = Access(permissions: [:], status: status)
+        for kind in PermissionKind.allCases { access.permissions[kind] = check(kind) }
+        do { access.microphones = try microphones } catch { access.problem = error.userMessage }
+        return access
+    }
     func setShortcutSuspended(_ suspended: Bool) throws { try setPaused(suspended) }
     func armHotkey() async throws { try setPaused(false) }
     func disarmHotkey() async throws { try setPaused(true) }

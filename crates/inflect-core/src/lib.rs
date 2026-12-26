@@ -68,8 +68,9 @@ pub use pick::ModePick;
 pub use ports::{
     AudioSource, ComputerMemory, DeliveryOutcome, EngineObserver, FieldNews, FieldRead, FieldText,
     FrontApp, HotkeyEvent, HotkeyEventKind, HotkeyListener, LiveText, LlmCancel, LlmProvider,
-    LlmRequest, LlmResponse, MemoryPressure, PastedField, PermissionState, Permissions, ScreenText,
-    SecretStore, SttEngine, SttInterrupt, SttOptions, SttStream, TextInjector, UnknownMemory,
+    LlmRequest, LlmResponse, MemoryPressure, PastedField, PermissionState, PermissionStates,
+    Permissions, ScreenText, SecretStore, SttEngine, SttInterrupt, SttOptions, SttStream,
+    TextInjector, UnknownMemory,
 };
 pub use provider::{
     PROVIDER_PRESETS, ProviderConfig, ProviderKind, ProviderPreset, ProviderProtocol,

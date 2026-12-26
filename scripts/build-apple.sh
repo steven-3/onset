@@ -49,8 +49,8 @@ mkdir -p "${BINDGEN_OUT}" "${HEADERS_DIR}" "${ARTIFACTS_DIR}" "${HELPERS_DIR}" "
 
 echo "==> Generating Swift bindings via UniFFI"
 cargo run \
-    -p inflect-ffi \
-    --features bindgen-cli \
+    -p inflect-bindgen \
+    --features cli \
     --bin uniffi-bindgen-swift -- \
     --swift-sources \
     --headers \
@@ -60,16 +60,28 @@ cargo run \
     "${STATIC_LIB}" \
     "${BINDGEN_OUT}"
 
-cp "${BINDGEN_OUT}/InflectCore.swift" "${SWIFT_SOURCES_DIR}/InflectCore.swift"
+# Xcode goes by dates. A new date on the same Swift file or header makes it compile the whole app
+# again, so what did not change is left alone. After most Rust edits only the library is new, and
+# then Xcode only links.
+if ! cmp -s "${BINDGEN_OUT}/InflectCore.swift" "${SWIFT_SOURCES_DIR}/InflectCore.swift"; then
+    cp "${BINDGEN_OUT}/InflectCore.swift" "${SWIFT_SOURCES_DIR}/InflectCore.swift"
+fi
 cp "${BINDGEN_OUT}"/*.h "${HEADERS_DIR}/"
 cp "${BINDGEN_OUT}/module.modulemap" "${HEADERS_DIR}/module.modulemap"
 
-echo "==> Assembling ${XCFRAMEWORK_PATH}"
-rm -rf "${XCFRAMEWORK_PATH}"
-xcodebuild -create-xcframework \
-    -library "${STATIC_LIB}" \
-    -headers "${HEADERS_DIR}" \
-    -output "${XCFRAMEWORK_PATH}"
+SLICE="${XCFRAMEWORK_PATH}/macos-arm64"
+SLICE_LIB="${SLICE}/$(basename "${STATIC_LIB}")"
+if [[ -f "${SLICE_LIB}" ]] && diff -r "${HEADERS_DIR}" "${SLICE}/Headers" >/dev/null 2>&1; then
+    echo "==> Keeping the headers in ${XCFRAMEWORK_PATH}"
+    cmp -s "${STATIC_LIB}" "${SLICE_LIB}" || cp "${STATIC_LIB}" "${SLICE_LIB}"
+else
+    echo "==> Assembling ${XCFRAMEWORK_PATH}"
+    rm -rf "${XCFRAMEWORK_PATH}"
+    xcodebuild -create-xcframework \
+        -library "${STATIC_LIB}" \
+        -headers "${HEADERS_DIR}" \
+        -output "${XCFRAMEWORK_PATH}"
+fi
 
 echo "==> Staging helper binaries into ${HELPERS_DIR}"
 cp "${STT_WORKER_BIN}" "${HELPERS_DIR}/inflect-stt-worker"

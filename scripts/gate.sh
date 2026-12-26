@@ -96,13 +96,23 @@ else
     skip ios "$ios_missing"
 fi
 run windows-lint make check-windows
-run windows-helpers make check-windows-helpers
 run windows-tests make check-windows-tests
 run windows-cross make windows-cross
+# After the cross build, whose C++ runtimes it uses.
+run windows-helpers make check-windows-helpers
 # The setup program is built from the cross build. Wine step 6d installs it, and fails without it.
 run windows-installer make windows-installer
 
-if wine_vm_exists; then
+# Wine runs what the Windows builds made, for ten minutes or more. After a failed build it could only
+# fail too, or test the programs of an earlier commit.
+broken_windows=""
+for name in ${failed[@]+"${failed[@]}"}; do
+    case "$name" in windows-tests | windows-cross | windows-installer) broken_windows+=" $name" ;; esac
+done
+
+if [[ -n "$broken_windows" ]]; then
+    skip wine "failed before it:$broken_windows"
+elif wine_vm_exists; then
     run wine make check-windows-wine
     if wanted wine; then
         rm -rf "$log_dir/wine-report"

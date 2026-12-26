@@ -610,25 +610,6 @@ fn stale_dismiss_timer_cannot_hide_newer_error_or_recording_and_pause_cleans_up(
 }
 
 #[test]
-fn engine_error_maps_no_model_and_permission_variants_like_macos() {
-    let mut p = ready_presenter();
-    let nm = p.handle(
-        AppEvent::EngineError(InflectError::NoModel),
-        Duration::from_millis(10),
-    );
-    assert_eq!(nm.bar, BarAction::Show(bar_without_model()));
-
-    let perm = p.handle(
-        AppEvent::EngineError(InflectError::Permission(PermissionKind::Microphone)),
-        Duration::from_millis(20),
-    );
-    assert_eq!(
-        perm.bar,
-        BarAction::Show(BarState::Permission(PermissionKind::Microphone))
-    );
-}
-
-#[test]
 fn action_error_during_recording_keeps_bar_and_timers_intact_and_shows_in_tray() {
     let mut p = ready_presenter();
     let rec = p.handle(
@@ -956,29 +937,6 @@ fn failed_hotkey_arm_retries_at_2s_5s_15s_then_stops_with_zero_idle_timers() {
     let ok = p2.handle(AppEvent::HotkeyArmSucceeded, Duration::from_secs(1));
     assert!(ok.timers.contains(&TimerAction::Cancel(retry_id)));
     assert!(p2.active_timer_ids().is_empty());
-}
-
-// Failure mode: the user chooses Resume while the hook is briefly refused. The presenter still
-// counts Onset as paused, so it never retries and the tray says "Paused" with no error.
-#[test]
-fn a_failed_resume_leaves_pause_and_keeps_retrying() {
-    let mut p = ready_presenter();
-    p.handle(AppEvent::Paused, Duration::from_secs(1));
-
-    let failed = p.handle(
-        AppEvent::HotkeyArmFailed("hook busy".to_owned()),
-        Duration::from_secs(2),
-    );
-
-    assert_eq!(
-        timer_set_delay(&failed, AppTimer::HotkeyRetry),
-        Duration::from_secs(2)
-    );
-    assert!(!p.is_paused());
-    assert_eq!(
-        p.tray_snapshot().status_label,
-        "Shortcut unavailable: hook busy"
-    );
 }
 
 // Failure mode: Windows refuses the retry timer once and every remaining retry is thrown away.

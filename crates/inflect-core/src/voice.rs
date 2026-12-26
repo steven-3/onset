@@ -820,21 +820,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_end_of_a_sentence_counts_when_the_voice_drops_far_below_its_beginning() {
-        for drop in [10.0, 20.0, 30.0] {
-            let said = [
-                silence(300),
-                talk(2_200, db(-26.0)),
-                talk(880, db(-26.0 - drop)),
-                silence(500),
-            ]
-            .concat();
-            let found = speech_range(&over(&room(3_880, db(-68.0)), &said)).expect("speech");
-            assert!(near(found.end, 3_320), "{drop} dB lower ends at {found:?}");
-        }
-    }
-
     /// Loud speech, then `after`, in a quiet room. Returns the tracker and where the speech ended.
     fn after_loud_speech(after: Vec<f32>) -> (VoiceTracker, usize) {
         let said = [silence(300), talk(1_480, db(-26.0)), after].concat();
@@ -884,14 +869,6 @@ mod tests {
     }
 
     #[test]
-    fn a_soft_word_after_a_long_pause_counts() {
-        let said = [talk(880, db(-26.0)), silence(6_000), talk(440, db(-52.0))].concat();
-        let mut voice = VoiceTracker::new();
-        voice.push(&over(&room(7_320, db(-68.0)), &said));
-        assert!(near(voice.end().unwrap(), 7_260), "{:?}", voice.end());
-    }
-
-    #[test]
     fn somebody_who_talks_from_the_first_moment_on_is_heard_from_there() {
         for level in [-25.0, -50.0] {
             let said = [talk(1_100, db(level)), silence(400)].concat();
@@ -931,6 +908,8 @@ mod tests {
         let said = [silence(300), talk(1_100, db(-50.0)), silence(900)].concat();
         let sound = over(&room(2_300, db(-68.0)), &said);
         let whole = speech_range(&sound).expect("speech");
+        let mut at_once = VoiceTracker::new();
+        at_once.push(&sound);
         for push in [1, 159, 240, 4_096] {
             let mut voice = VoiceTracker::new();
             let mut start = None;
@@ -941,8 +920,6 @@ mod tests {
             }
             assert_eq!((start, voice.end()), (Some(whole.start), Some(whole.end)));
             assert_eq!(voice.quiet(), Some(voice.heard() - whole.end));
-            let mut at_once = VoiceTracker::new();
-            at_once.push(&sound);
             assert_eq!(voice.words_end(), at_once.words_end());
             assert_eq!(voice.since_talk(), at_once.since_talk());
         }

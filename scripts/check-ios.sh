@@ -41,7 +41,8 @@ if [[ -n "$lacks" ]]; then
 fi
 
 python3 scripts/generate-tokens.py --check
-./scripts/build-ios-core.sh
+# CI builds the text engine in a step of its own, or has it from an earlier run.
+[[ -n "${IOS_CORE_IS_BUILT:-}" ]] || ./scripts/build-ios-core.sh
 
 echo "==> Testing what the app and the keyboard share"
 # Swift's backtracer waits for ever on a Mac whose developer mode is off. A crash then never ends.
@@ -50,7 +51,8 @@ export SWIFT_BACKTRACE=enable=no
 # by the clock. Those run alone, or a loaded machine fails them. The typing tests only compute, so
 # they run side by side, each group a program of its own. Everything is built by then, and without
 # `--ignore-lock` SwiftPM would let one wait for the other.
-swift build --build-tests --package-path apps/ios
+# The index serves an editor, and nobody opens these builds in one, so none is written.
+swift build --build-tests --disable-index-store --package-path apps/ios
 run() { swift test --skip-build --ignore-lock --package-path apps/ios "$@"; }
 swipes="SwipeDecoderTests"
 taps="TypingAccuracyTests|TypingEngineTests|KeyTypingTests|KeyTouchesTests|PhraseTests"
@@ -61,7 +63,7 @@ run --filter "$taps" || { wait "$swiping" || true; exit 1; }
 wait "$swiping"
 run --filter "$sound"
 run --skip "$swipes|$taps|$sound"
-swift test --package-path apps/ios/AppTests
+swift test --disable-index-store --package-path apps/ios/AppTests
 
 cd apps/ios
 xcodegen generate -q
@@ -69,7 +71,7 @@ for platform in "iOS" "iOS Simulator"; do
     echo "==> Compiling for $platform"
     xcodebuild build -project Onset.xcodeproj -scheme Onset -quiet \
         -destination "generic/platform=$platform" -derivedDataPath .build/DD \
-        ARCHS=arm64 CODE_SIGNING_ALLOWED=NO
+        ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO
 done
 
 python3 ../../scripts/check-ios-privacy.py .build/DD/Build/Products/Debug-iphoneos/Onset.app

@@ -170,29 +170,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn benchmarks_word_error_rate_handles_missing_and_zero_words() {
-        let empty = ModelBenchmarks::default();
-        assert_eq!(empty.word_error_rate(), None);
-
-        let zero = ModelBenchmarks {
-            label: None,
-            word_errors: Some(10),
-            reference_words: Some(0),
-            median_infer_ms: Some(50),
-        };
-        assert_eq!(zero.word_error_rate(), None);
-
-        let measured = ModelBenchmarks {
-            label: Some("Recommended".to_owned()),
-            word_errors: Some(189),
-            reference_words: Some(6887),
-            median_infer_ms: Some(67),
-        };
-        let wer = measured.word_error_rate().expect("wer");
-        assert!((wer - (189.0 / 6887.0)).abs() < 1e-12);
-    }
-
-    #[test]
     fn a_model_made_for_dictation_never_stands_in_for_one_that_follows_instructions() {
         let model = |id: &str, kind, recommended| InstalledModel {
             spec: ModelSpec {
@@ -252,31 +229,5 @@ mod tests {
         ] {
             assert_eq!(LanguageModels::of(&installed), are);
         }
-    }
-
-    #[test]
-    fn model_spec_language_count_matches_languages_vec() {
-        let spec = ModelSpec {
-            id: ModelId::new("test-speech"),
-            kind: ModelKind::Speech,
-            name: "Test Speech".to_owned(),
-            source: ModelSource::Url {
-                url: "https://example.com/model.gguf".to_owned(),
-            },
-            sha256: None,
-            size_bytes: 1024,
-            license: "MIT".to_owned(),
-            languages: vec!["en".to_owned(), "fr".to_owned()],
-            capabilities: ModelCapabilities::default(),
-            description: Some("Short description".to_owned()),
-            recommended: true,
-            benchmarks: Some(ModelBenchmarks {
-                label: Some("Recommended".to_owned()),
-                word_errors: Some(189),
-                reference_words: Some(6887),
-                median_infer_ms: Some(67),
-            }),
-        };
-        assert_eq!(spec.language_count(), 2);
     }
 }

@@ -329,6 +329,24 @@ impl PermissionState {
     }
 }
 
+/// What the system allows, from asking it once for each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PermissionStates {
+    pub microphone: PermissionState,
+    pub accessibility: PermissionState,
+    pub input_monitoring: PermissionState,
+}
+
+impl PermissionStates {
+    pub const fn get(self, kind: PermissionKind) -> PermissionState {
+        match kind {
+            PermissionKind::Microphone => self.microphone,
+            PermissionKind::Accessibility => self.accessibility,
+            PermissionKind::InputMonitoring => self.input_monitoring,
+        }
+    }
+}
+
 pub trait Permissions: Send + Sync {
     fn check(&self, kind: PermissionKind) -> PermissionState;
     fn request(&self, kind: PermissionKind) -> Result<PermissionState>;

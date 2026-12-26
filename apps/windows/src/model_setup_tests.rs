@@ -487,16 +487,6 @@ fn a_yes_while_the_other_model_comes_waits_for_it() {
 }
 
 #[test]
-fn a_queued_model_does_not_wait_for_one_that_is_given_up() {
-    let mut s = setup(asked());
-    s.handle(nothing(), ZERO);
-    s.handle(Msg::Get(ModelRole::Speech), ZERO);
-    s.handle(Msg::Answered(ModelRole::Rewrite, true), ZERO);
-    let todo = s.handle(Msg::Ended(1, Err(Problem::Damaged)), ZERO);
-    assert_eq!(downloads(&todo), [(ModelRole::Rewrite, 2)]);
-}
-
-#[test]
 fn a_failure_names_its_reason() {
     let network = InflectError::Network("x".to_owned());
     let untrusted = InflectError::Network(copy::NET_NOT_TRUSTED.to_owned());

@@ -1,0 +1,89 @@
+name: CI iPhone
+
+# Apart from ci.yml, so that a change the iPhone app does not use needs no Mac with the iOS SDK.
+# The crates are inflect-mobile and what it is built from: cargo tree -p inflect-mobile
+on:
+  push:
+    branches:
+      - main
+    paths: &paths
+      - apps/ios/**
+      - crates/inflect-mobile/**
+      - crates/inflect-text/**
+      - crates/inflect-core/**
+      - design/tokens.toml
+      - scripts/build-ios-core.sh
+      - scripts/check-ios*
+      - scripts/generate-tokens.py
+      - scripts/hide-build-paths.sh
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - LICENSE
+      - .github/workflows/ios.yml
+      - "!**/*.md"
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Nobody debugs a program built here, and building without debug info is faster.
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  iphone:
+    name: iPhone (compile, and shared tests on the Mac)
+    # The image with the iOS 27 SDK. Its label names the Xcode, not the macOS.
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust toolchain
+        run: |
+          rustup show active-toolchain
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+
+      # Most changes to the app leave the Rust text engine as it is, so it is kept, named after
+      # everything it is built from.
+      - name: Look for the text engine
+        id: engine
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            apps/ios/OnsetText/Artifacts
+            apps/ios/OnsetText/Sources/OnsetText/OnsetText.swift
+          key: ios-text-engine-${{ hashFiles('crates/inflect-core/**', 'crates/inflect-text/**', 'crates/inflect-mobile/**', 'crates/inflect-bindgen/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/build-ios-core.sh', 'scripts/hide-build-paths.sh', '.github/workflows/ios.yml') }}
+
+      - name: Build the text engine
+        if: steps.engine.outputs.cache-hit != 'true'
+        env:
+          CARGO_TERM_COLOR: always
+        run: make ios-core
+
+      # Now, and not at the end, so that a failed test does not lose it.
+      - name: Keep the text engine
+        if: steps.engine.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            apps/ios/OnsetText/Artifacts
+            apps/ios/OnsetText/Sources/OnsetText/OnsetText.swift
+          key: ${{ steps.engine.outputs.cache-primary-key }}
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Test the shared code and compile the app and its keyboard
+        env:
+          CARGO_TERM_COLOR: always
+          IOS_CORE_IS_BUILT: 1
+        run: make check-ios

@@ -45,6 +45,7 @@ targets:
         buildPhase: resources
       - Checks/Walkthrough.swift
       - Checks/Behavior.swift
+      - Checks/Permissions.swift
       - Checks/Live.swift
       - Checks/Latency.swift
       - Checks/Dictation.swift

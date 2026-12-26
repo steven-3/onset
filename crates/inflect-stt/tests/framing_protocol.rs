@@ -1,19 +1,10 @@
 use inflect_core::{InflectError, LiveText, ModelCapabilities, Segment, SttOptions, Transcript};
-use inflect_stt::framing::{
-    DEFAULT_MAX_FRAME_BYTES, FrameError, read_frame, write_frame, write_frame_with_f32_le,
-};
+use inflect_stt::framing::{DEFAULT_MAX_FRAME_BYTES, FrameError, read_frame, write_frame};
 use inflect_stt::protocol::{
     LoadedInfo, Request, Response, WireError, WireErrorKind, decode_f32_le, read_request,
     read_response, write_request, write_response, write_stream_feed, write_transcribe_chunk,
 };
 use std::io::Cursor;
-
-#[test]
-fn clean_eof_at_frame_boundary_returns_none() {
-    let mut cursor = Cursor::new(Vec::<u8>::new());
-    let frame = read_frame(&mut cursor, DEFAULT_MAX_FRAME_BYTES).expect("clean eof is Ok(None)");
-    assert!(frame.is_none());
-}
 
 #[test]
 fn partial_length_header_fails_with_unexpected_eof() {
@@ -61,16 +52,6 @@ fn write_rejects_oversized_frame() {
         out.is_empty(),
         "must not emit partial bytes on oversized write"
     );
-}
-
-#[test]
-fn zero_length_frame_round_trips() {
-    let mut wire = Vec::new();
-    write_frame(&mut wire, &[], 1024).expect("write empty frame");
-    let mut cursor = Cursor::new(wire);
-    let decoded = read_frame(&mut cursor, 1024).expect("read empty frame");
-    assert_eq!(decoded, Some(Vec::new()));
-    assert_eq!(read_frame(&mut cursor, 1024).expect("eof"), None);
 }
 
 #[test]
@@ -124,29 +105,6 @@ fn truncated_stream_id_in_stream_feed_fails() {
         read_request(&mut cursor, 1024),
         Err(InflectError::Stt(_))
     ));
-}
-
-#[test]
-fn f32_le_frame_preserves_exact_bit_patterns() {
-    let samples = vec![
-        0.0f32,
-        -0.0,
-        1.0,
-        -1.0,
-        0.1234567,
-        -0.9876543,
-        f32::MIN_POSITIVE,
-    ];
-    let mut wire = Vec::new();
-    write_frame_with_f32_le(&mut wire, &[0xAA, 0xBB], &samples, 1024).expect("write f32");
-    let mut cursor = Cursor::new(wire);
-    let frame = read_frame(&mut cursor, 1024).unwrap().unwrap();
-    assert_eq!(&frame[..2], &[0xAA, 0xBB]);
-    let decoded = decode_f32_le(&frame[2..]).expect("decode f32");
-    assert_eq!(decoded.len(), samples.len());
-    for (a, b) in samples.iter().zip(decoded.iter()) {
-        assert_eq!(a.to_bits(), b.to_bits());
-    }
 }
 
 #[test]

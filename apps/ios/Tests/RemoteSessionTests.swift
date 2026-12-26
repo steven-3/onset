@@ -292,7 +292,8 @@ struct RemoteSessionTests {
 
     @Test(arguments: [false, true])
     func wordsNobodyCameForLeaveTheSharedFolder(afterARelaunch: Bool) async {
-        (world.savesHistory, world.timing.resultFresh) = (false, 0.3)
+        // The words have to outlast the relaunch, which a busy Mac can hold up for some hundred milliseconds.
+        (world.savesHistory, world.timing.resultFresh) = (false, afterARelaunch ? 2 : 0.3)
         var app: Listener? = world.launchApp()
         app?.start(.handoff, mode: "casual")
         await world.says("private", in: app!)
@@ -305,7 +306,7 @@ struct RemoteSessionTests {
             world.launchApp()
             #expect(world.written.contains("private"))
         }
-        await until("gone", within: 3) { !world.written.contains("private") }
+        await until("gone", within: 6) { !world.written.contains("private") }
     }
 
     @Test func aKeyboardClearsWhatASleepingAppCannot() async {

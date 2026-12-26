@@ -247,6 +247,12 @@ final class MockEngineClient: EngineClient {
         return .granted
     }
     func setPaused(_ paused: Bool) { self.paused = paused }
+    /// Takes the place of the permissions above, for a check of what happens while macOS is asked.
+    var slowRead: (() async throws -> Access)?
+    func readAccess() async throws -> Access { try await slowRead?() ?? accessHere() }
+    /// How often the shortcut was turned on.
+    private(set) var armed = 0
+    func armHotkey() async throws { armed += 1; setPaused(false) }
     func beginDictation(_ trigger: RecordingTrigger) throws {
         guard !paused, status == .ready else { throw CocoaError(.userCancelled) }
         status = .recording(trigger)

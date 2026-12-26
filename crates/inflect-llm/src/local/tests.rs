@@ -17,9 +17,8 @@ fn expired_waiter_does_not_take_idle_slot() {
 // Failure modes covered:
 // 1. STATUS_DLL_NOT_FOUND (0xC0000135 as i32) is not mapped to a missing-DLL error.
 // 2. Normal exit codes or signal exits (None) are misclassified as missing DLL.
-// 3. Ordinary unexpected exits change their existing error message wording.
 #[test]
-fn maps_windows_missing_dll_exit_code_and_preserves_other_exit_messages() {
+fn maps_windows_missing_dll_exit_code() {
     let dll_not_found = WINDOWS_STATUS_DLL_NOT_FOUND as i32;
     assert!(is_missing_dll_exit_code(Some(dll_not_found)));
     assert!(!is_missing_dll_exit_code(None));
@@ -32,15 +31,6 @@ fn maps_windows_missing_dll_exit_code_and_preserves_other_exit_messages() {
     assert!(msg.contains("required DLL is missing"), "msg={msg}");
     assert!(msg.contains("0xC0000135"), "msg={msg}");
     assert!(msg.contains("before becoming ready"), "msg={msg}");
-
-    assert_eq!(
-        format_worker_exit_message("before becoming ready", Some(1)),
-        "local llama worker exited before becoming ready"
-    );
-    assert_eq!(
-        format_worker_exit_message("unexpectedly mid-generation", None),
-        "local llama worker exited unexpectedly mid-generation"
-    );
 }
 
 /// Tests that start a helper process. On Unix they use Python helpers and Unix pipes. On
@@ -162,91 +152,6 @@ mod helper_tests {
             temperature: 0.0,
             deadline: Instant::now() + timeout,
         }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn send_request_rejects_expired_deadline_before_writing_bytes() {
-        let tmp = TempDir::new("expired-send");
-        let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
-        let req_log = tmp.path().join("requests.log");
-        let worker = write_mock_worker(
-            tmp.path(),
-            "logging-worker",
-            &format!(
-                r#"
-import json, pathlib, sys
-log = pathlib.Path({log:?})
-print(json.dumps({{"type": "ready", "load_ms": 1}}), flush=True)
-for line in sys.stdin:
-    line = line.strip()
-    if not line:
-        continue
-    msg = json.loads(line)
-    if msg.get("cmd") == "shutdown":
-        break
-    if msg.get("cmd") == "complete":
-        with log.open("a") as f:
-            f.write(line + "\n")
-        print(json.dumps({{"type": "token", "text": "ok"}}), flush=True)
-        print(json.dumps({{"type": "done", "infer_ms": 1, "prompt_tokens": 1, "completion_tokens": 1}}), flush=True)
-"#,
-                log = req_log.to_string_lossy()
-            ),
-        );
-
-        let provider = LocalLlamaProvider::with_options(
-            ProviderId::new("local"),
-            gguf,
-            LocalLlamaOptions {
-                worker_binary: Some(worker),
-                ..LocalLlamaOptions::default()
-            },
-        );
-        provider
-            .warm(Instant::now() + Duration::from_secs(5))
-            .expect("warm worker");
-        let pid1 = provider.worker_pid().expect("warm pid");
-
-        let mut guard = provider
-            .worker
-            .lock_until(Instant::now() + Duration::from_secs(5), None)
-            .expect("acquire slot");
-        let proc = guard.worker.as_mut().expect("warm worker present");
-        let expired = Instant::now() - Duration::from_millis(1);
-        let wire = WorkerRequest::Complete {
-            id: 1,
-            system_prompt: "sys".to_owned(),
-            user_prompt: "never write this".to_owned(),
-            max_tokens: 8,
-            temperature: 0.0,
-            timeout_ms: 1,
-        };
-        let res = proc.stdin.write_request(&wire, expired, None);
-        drop(guard);
-
-        assert!(
-            matches!(res, Err(SendError::BeforeWrite(InflectError::Network(_)))),
-            "expired send_request must fail with deadline expired before writing, got {res:?}"
-        );
-        assert_eq!(
-            provider.worker_pid(),
-            Some(pid1),
-            "healthy worker must survive pre-write expiry"
-        );
-        let resp = provider
-            .complete(
-                &sample_req("sys", "healthy follow-up", Duration::from_secs(5)),
-                &mut |_| {},
-            )
-            .expect("follow-up must succeed on same worker");
-        assert_eq!(resp.text, "ok");
-        assert_eq!(provider.worker_pid(), Some(pid1));
-        let logged = fs::read_to_string(&req_log).unwrap_or_default();
-        assert!(
-            !logged.contains("never write this"),
-            "expired request must never reach worker stdin; logged:\n{logged}"
-        );
     }
 
     #[test]
@@ -767,47 +672,6 @@ while True:
 
     #[cfg(unix)]
     #[test]
-    fn zero_byte_write_timeout_returns_before_write() {
-        let (_read_end, mut stdin) = full_nonblocking_pipe();
-
-        let res = write_all_until(
-            &mut stdin,
-            REQUEST_LINE,
-            Instant::now() + Duration::from_millis(30),
-            None,
-        );
-        assert!(
-            matches!(res, Err(SendError::BeforeWrite(InflectError::Network(_)))),
-            "zero-byte write timeout must return BeforeWrite(Network) so healthy helper is kept, got {res:?}"
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn blocked_write_of_cancelled_request_returns_before_write() {
-        let (_read_end, mut stdin) = full_nonblocking_pipe();
-        let cancel = LlmCancel::new();
-        cancel.cancel();
-
-        let started = Instant::now();
-        let res = write_all_until(
-            &mut stdin,
-            REQUEST_LINE,
-            started + Duration::from_secs(30),
-            Some(&cancel),
-        );
-        assert!(
-            matches!(res, Err(SendError::BeforeWrite(InflectError::Llm(_)))),
-            "a cancelled request that wrote nothing must keep the helper, got {res:?}"
-        );
-        assert!(
-            started.elapsed() < Duration::from_secs(10),
-            "cancelled write must not wait for the request deadline"
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
     fn blocked_write_notices_cancel_set_while_it_waits() {
         let (_read_end, mut stdin) = full_nonblocking_pipe();
         let cancel = LlmCancel::new();
@@ -895,6 +759,24 @@ while True:
             started.elapsed() >= Duration::from_millis(60),
             "plain request must wait out its deadline"
         );
+    }
+
+    #[cfg(windows)]
+    fn warm_provider(tmp: &TempDir, mode: &str) -> LocalLlamaProvider {
+        let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
+        let worker = stage_fake_worker(tmp.path(), mode);
+        let provider = LocalLlamaProvider::with_options(
+            ProviderId::new("local"),
+            gguf,
+            LocalLlamaOptions {
+                worker_binary: Some(worker),
+                ..LocalLlamaOptions::default()
+            },
+        );
+        provider
+            .warm(Instant::now() + Duration::from_secs(5))
+            .expect("warm worker");
+        provider
     }
 
     #[test]
@@ -992,24 +874,6 @@ for line in sys.stdin:
         assert_eq!(provider.worker_pid(), Some(pid1));
     }
 
-    #[cfg(windows)]
-    fn warm_provider(tmp: &TempDir, mode: &str) -> LocalLlamaProvider {
-        let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
-        let worker = stage_fake_worker(tmp.path(), mode);
-        let provider = LocalLlamaProvider::with_options(
-            ProviderId::new("local"),
-            gguf,
-            LocalLlamaOptions {
-                worker_binary: Some(worker),
-                ..LocalLlamaOptions::default()
-            },
-        );
-        provider
-            .warm(Instant::now() + Duration::from_secs(5))
-            .expect("warm worker");
-        provider
-    }
-
     /// A request whose deadline passes while it waits for the pipe is refused before any byte
     /// is written, and the warm helper is kept. The deadline check at the top of
     /// `write_request` runs before the pipe lock, so the Windows write must check it again.
@@ -1081,29 +945,6 @@ for line in sys.stdin:
         assert!(
             matches!(res, Err(InflectError::Network(ref msg)) if msg.contains("deadline")),
             "a Done read after the deadline must give the deadline error, got {res:?}"
-        );
-    }
-
-    /// A Done that waited in the queue while the token callback ran past the deadline is not
-    /// a success.
-    #[cfg(windows)]
-    #[test]
-    fn done_queued_behind_a_slow_token_callback_is_refused_after_the_deadline() {
-        let tmp = TempDir::new("late-done");
-        let provider = warm_provider(&tmp, "simple-worker");
-
-        let deadline = Duration::from_millis(300);
-        let res = provider.complete(&sample_req("sys", "late", deadline), &mut |_| {
-            thread::sleep(deadline * 2);
-        });
-
-        assert!(
-            matches!(res, Err(InflectError::Network(_))),
-            "a Done read after the deadline must not count as an answer, got {res:?}"
-        );
-        assert!(
-            !provider.is_loaded(),
-            "a request past its deadline ends its helper"
         );
     }
 

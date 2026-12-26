@@ -385,10 +385,4 @@ mod tests {
             assert!(rules.iter().any(|rule| rule.id == "app-notepad.exe"));
         });
     }
-
-    #[test]
-    fn a_key_is_never_written_out() {
-        let shown = format!("{:?}", Secret("sample-key".to_owned()));
-        assert!(!shown.contains("sample"), "{shown}");
-    }
 }

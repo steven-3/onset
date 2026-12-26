@@ -34,7 +34,7 @@ trap 'rm -rf "${STAGING}"' EXIT
 mkdir -p "${STAGING}/headers" "${PKG_DIR}/Artifacts" "${PKG_DIR}/Sources/OnsetText"
 
 echo "==> Generating Swift bindings"
-cargo run -q -p inflect-mobile --features bindgen-cli --bin uniffi-bindgen-mobile -- \
+cargo run -q -p inflect-bindgen --features cli --bin uniffi-bindgen-swift -- \
     --swift-sources --headers --modulemap \
     --module-name OnsetTextFFI --modulemap-filename module.modulemap \
     "${CARGO_OUT}/${TARGETS[1]}/release/libinflect_mobile.a" "${STAGING}/bindgen"

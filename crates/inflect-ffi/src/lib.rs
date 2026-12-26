@@ -446,6 +446,19 @@ impl InflectHandle {
         self.engine.check_permission(kind.into()).into()
     }
 
+    /// Every permission and the status from one read. The system is asked once for each
+    /// permission, which `check_permission` for each and then `status` does many times over.
+    /// `None` when the engine has shut down.
+    pub fn access(&self) -> Option<FfiAccess> {
+        let (states, status) = self.engine.access()?;
+        Some(FfiAccess {
+            microphone: states.microphone.into(),
+            accessibility: states.accessibility.into(),
+            input_monitoring: states.input_monitoring.into(),
+            status: status.into(),
+        })
+    }
+
     pub fn request_permission(
         &self,
         kind: FfiPermissionKind,

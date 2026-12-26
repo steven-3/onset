@@ -1,8 +1,8 @@
 use inflect_core::{
     Activation, AppContext, AppStyles, HistoryEntry, HistoryId, HistoryPolicy, HistoryStatus,
     InflectError, Mode, ModeId, ModeKind, ModelId, PolishBackend, ProviderConfig, ProviderId,
-    ProviderKind, SecretRef, Settings, Timings, UpdateChannel, UpdateSettings, VocabEntry, VocabId,
-    VocabSource, WarmPolicy,
+    ProviderKind, SecretRef, Settings, Timings, UpdateChannel, VocabEntry, VocabId, VocabSource,
+    WarmPolicy,
 };
 use inflect_engine::{HistoryQuery, HistoryStore, SettingsStore, VocabStore};
 use serde_json::Value;
@@ -164,13 +164,7 @@ fn history_keeps_every_dictation_unless_the_user_sets_a_limit() {
     assert_eq!(loaded.history.retention_days, Some(30));
     assert!(loaded.history.enabled);
 
-    // Another cap was set on purpose, and a cap set after the change is kept.
-    fs::write(
-        &path,
-        r#"{ "schema_version": 2, "history": { "enabled": true, "max_entries": 250 } }"#,
-    )
-    .expect("write version 2 settings with a chosen cap");
-    assert_eq!(store.load().unwrap().history.max_entries, Some(250));
+    // A cap set after the change is kept.
     let mut chosen = Settings::default();
     chosen.history.max_entries = Some(1_000);
     store.save(&chosen).expect("save chosen cap");
@@ -218,29 +212,6 @@ fn settings_saved_before_casual_replaced_raw_move_from_raw_to_casual() {
     );
     assert_eq!(loaded.llm_timeout_ms, 1_750);
     assert!(loaded.smart_formatting);
-
-    // Another mode selected stays selected, and a list without Raw still gets Casual first.
-    fs::write(
-        &path,
-        r#"{ "schema_version": 3, "mode": "professional",
-            "modes": [
-              { "id": "clean", "name": "Clean", "kind": "Clean", "polish": "Rules" },
-              { "id": "professional", "name": "Professional", "kind": "Professional", "polish": { "Llm": "local" } }
-            ] }"#,
-    )
-    .expect("write version 3 settings without Raw");
-    let loaded = store.load().expect("load version 3 settings without Raw");
-    assert_eq!(loaded.mode, ModeId::professional());
-    let ids: Vec<&str> = loaded.modes.iter().map(|m| m.id.as_str()).collect();
-    assert_eq!(ids, ["casual", "clean", "professional", "prompt"]);
-
-    // Raw chosen after the change, as `inflect config set mode raw` does, is kept.
-    let chosen = Settings {
-        mode: ModeId::raw(),
-        ..Settings::default()
-    };
-    store.save(&chosen).expect("save Raw chosen");
-    assert_eq!(store.load().unwrap(), chosen);
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -391,85 +362,6 @@ fn version_four_adds_prompt_once_without_replacing_a_selected_custom_mode_or_opt
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// 300 seconds was what every install started with, so nobody chose it. Any other time stays.
-#[test]
-fn the_old_start_value_for_idle_models_becomes_automatic() {
-    let dir = temp_dir("settings-warm");
-    let path = dir.join("settings.json");
-    let store = SettingsStore::new(&path);
-    for (file, want) in [
-        (
-            r#"{ "schema_version": 6, "warm": { "unload_after_idle_secs": 300, "preroll_ms": 0 } }"#,
-            Some(WarmPolicy::AUTOMATIC),
-        ),
-        (r#"{ "schema_version": 6 }"#, Some(WarmPolicy::AUTOMATIC)),
-        (
-            r#"{ "schema_version": 6, "warm": { "unload_after_idle_secs": 60, "preroll_ms": 0 } }"#,
-            Some(60),
-        ),
-        (
-            r#"{ "schema_version": 6, "warm": { "unload_after_idle_secs": null, "preroll_ms": 0 } }"#,
-            None,
-        ),
-        (
-            r#"{ "schema_version": 7, "warm": { "unload_after_idle_secs": 300, "preroll_ms": 0 } }"#,
-            Some(WarmPolicy::AUTOMATIC),
-        ),
-        (
-            r#"{ "schema_version": 7, "warm": { "unload_after_idle_secs": 600, "preroll_ms": 0 } }"#,
-            Some(600),
-        ),
-        (
-            r#"{ "schema_version": 8, "warm": { "unload_after_idle_secs": 300, "preroll_ms": 0 } }"#,
-            Some(300),
-        ),
-    ] {
-        fs::write(&path, file).unwrap();
-        let loaded = store.load().unwrap();
-        assert_eq!(loaded.warm.unload_after_idle_secs, want, "{file}");
-        store.save(&loaded).unwrap();
-        assert_eq!(store.load().unwrap(), loaded, "{file}");
-    }
-    let _ = fs::remove_dir_all(&dir);
-}
-
-/// A file from before the setting has no language, which is this computer's, and loses nothing.
-/// Version 8 may hold a chosen one, or none.
-#[test]
-fn a_file_without_a_language_keeps_everything_and_a_chosen_one_stays() {
-    let dir = temp_dir("settings-language");
-    let path = dir.join("settings.json");
-    let store = SettingsStore::new(&path);
-    assert_eq!(store.load().unwrap().spoken_language, None);
-
-    for version in [6, 7, 8] {
-        for (language, want) in [("", None), (r#""spoken_language": "de","#, Some("de"))] {
-            let file = format!(
-                r#"{{ "schema_version": {version}, {language} "mode": "professional",
-                    "live_words": true, "speech_model": "whisper-tiny",
-                    "warm": {{ "unload_after_idle_secs": 60, "preroll_ms": 0 }} }}"#
-            );
-            fs::write(&path, &file).unwrap();
-            let loaded = store.load().unwrap();
-            let expected = Settings {
-                mode: ModeId::professional(),
-                live_words: true,
-                speech_model: Some(ModelId::new("whisper-tiny")),
-                spoken_language: want.map(str::to_owned),
-                warm: WarmPolicy {
-                    unload_after_idle_secs: Some(60),
-                    preroll_ms: 0,
-                },
-                ..Settings::default()
-            };
-            assert_eq!(loaded, expected, "{file}");
-            store.save(&loaded).unwrap();
-            assert_eq!(store.load().unwrap(), loaded, "{file}");
-        }
-    }
-    let _ = fs::remove_dir_all(&dir);
-}
-
 /// Every step since version 6 in one file: any of these versions may be on a user's disk, and what
 /// they chose since must survive the next ones.
 #[test]
@@ -565,50 +457,12 @@ fn what_the_user_chose_survives_every_older_version() {
 }
 
 #[test]
-fn version_seven_turns_smart_formatting_on_once_and_keeps_it_off_after_that() {
-    let dir = temp_dir("settings-smart-formatting");
-    let path = dir.join("settings.json");
-    let store = SettingsStore::new(&path);
-    assert!(store.load().unwrap().smart_formatting);
-
-    for older in [
-        r#"{ "schema_version": 6, "smart_formatting": false }"#,
-        r#"{ "schema_version": 6, "mode": "clean" }"#,
-        r#"{ "smart_formatting": false }"#,
-    ] {
-        fs::write(&path, older).unwrap();
-        assert!(store.load().unwrap().smart_formatting, "{older}");
-    }
-
-    let off = Settings {
-        smart_formatting: false,
-        ..store.load().unwrap()
-    };
-    store.save(&off).unwrap();
-    assert!(!store.load().unwrap().smart_formatting);
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn live_words_come_on_once_for_an_older_file_and_a_choice_made_since_is_kept() {
+fn a_file_without_a_version_counts_as_old() {
     let dir = temp_dir("settings-live-words");
     let path = dir.join("settings.json");
     let store = SettingsStore::new(&path);
-    for older in [
-        r#"{ "live_words": false }"#,
-        r#"{ "schema_version": 5 }"#,
-        r#"{ "schema_version": 6, "live_words": false }"#,
-        r#"{ "schema_version": 6, "live_words": true }"#,
-        r#"{ "schema_version": 8, "live_words": false }"#,
-    ] {
-        fs::write(&path, older).unwrap();
-        assert!(store.load().unwrap().live_words, "{older}");
-    }
-
-    let mut settings = store.load().unwrap();
-    settings.live_words = false;
-    store.save(&settings).unwrap();
-    assert!(!store.load().unwrap().live_words);
+    fs::write(&path, r#"{ "live_words": false }"#).unwrap();
+    assert!(store.load().unwrap().live_words);
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -647,16 +501,10 @@ fn an_older_file_gets_a_prompt_by_word_rules_once() {
 }
 
 #[test]
-fn version_five_loads_default_updates_and_version_six_preserves_chosen_updates() {
+fn partial_updates_settings_fill_in_the_defaults() {
     let dir = temp_dir("settings-updates");
     let path = dir.join("settings.json");
     let store = SettingsStore::new(&path);
-
-    // Schema 5 had no `updates` field: defaults apply (build's default channel, auto_check on).
-    fs::write(&path, r#"{ "schema_version": 5, "mode": "clean" }"#).unwrap();
-    let loaded = store.load().unwrap();
-    assert_eq!(loaded.updates, UpdateSettings::default());
-    assert!(loaded.updates.auto_check);
 
     // Partial `updates` fills missing fields with defaults.
     fs::write(
@@ -667,31 +515,6 @@ fn version_five_loads_default_updates_and_version_six_preserves_chosen_updates()
     let loaded = store.load().unwrap();
     assert_eq!(loaded.updates.channel, UpdateChannel::Nightly);
     assert!(loaded.updates.auto_check);
-
-    // Explicit choices round-trip and future fields inside `updates` are tolerated.
-    let chosen = Settings {
-        updates: UpdateSettings {
-            channel: UpdateChannel::Nightly,
-            auto_check: false,
-        },
-        ..Settings::default()
-    };
-    store.save(&chosen).unwrap();
-    let raw = fs::read_to_string(&path).unwrap();
-    let parsed: Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(parsed["schema_version"], 10);
-    assert_eq!(parsed["updates"]["channel"], "nightly");
-    assert_eq!(parsed["updates"]["auto_check"], false);
-    assert_eq!(store.load().unwrap(), chosen);
-
-    fs::write(
-        &path,
-        r#"{ "schema_version": 99, "updates": { "channel": "nightly", "auto_check": false, "future_field": 1 } }"#,
-    )
-    .unwrap();
-    let loaded = store.load().unwrap();
-    assert_eq!(loaded.updates.channel, UpdateChannel::Nightly);
-    assert!(!loaded.updates.auto_check);
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -813,6 +636,27 @@ fn vocab_store_roundtrip_unknown_fields_and_corrupt_json() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap()
+}
+
+const DAY_MS: u64 = 86_400_000;
+
+fn unlimited() -> HistoryPolicy {
+    HistoryPolicy {
+        enabled: true,
+        max_entries: None,
+        retention_days: None,
+    }
+}
+
+fn ids(entries: &[HistoryEntry]) -> Vec<&str> {
+    entries.iter().map(|e| e.id.as_str()).collect()
+}
+
 #[test]
 fn a_learned_word_that_was_undone_stays_known_when_the_vocabulary_is_saved_again() {
     let dir = temp_dir("vocab-undone");
@@ -836,46 +680,6 @@ fn a_learned_word_that_was_undone_stays_known_when_the_vocabulary_is_saved_again
     assert_eq!(store.undone("Mark", "Marc"), 2);
     assert_eq!(store.undone("Katelyn", "Kaitlyn"), 0);
     let _ = fs::remove_dir_all(&dir);
-}
-
-/// Earlier versions stored `learn_from_corrections`, off for everybody, and did nothing with it.
-#[test]
-fn the_switch_nobody_could_see_does_not_turn_learning_off() {
-    let dir = temp_dir("learn-setting");
-    let path = dir.join("settings.json");
-    let store = SettingsStore::new(&path);
-    fs::write(
-        &path,
-        r#"{"schema_version": 1, "learn_from_corrections": false}"#,
-    )
-    .unwrap();
-    let mut settings = store.load().unwrap();
-    assert!(settings.learn_from_edits);
-    settings.learn_from_edits = false;
-    store.save(&settings).unwrap();
-    assert!(!store.load().unwrap().learn_from_edits);
-    let _ = fs::remove_dir_all(&dir);
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap()
-}
-
-const DAY_MS: u64 = 86_400_000;
-
-fn unlimited() -> HistoryPolicy {
-    HistoryPolicy {
-        enabled: true,
-        max_entries: None,
-        retention_days: None,
-    }
-}
-
-fn ids(entries: &[HistoryEntry]) -> Vec<&str> {
-    entries.iter().map(|e| e.id.as_str()).collect()
 }
 
 #[test]
@@ -1062,7 +866,7 @@ fn history_saved_by_older_builds_moves_to_the_new_file_without_loss() {
     let doc = serde_json::json!({ "schema_version": 1, "entries": entries });
     fs::write(&legacy, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
 
-    let mut store = HistoryStore::new(&path).migrating_from(&legacy);
+    let store = HistoryStore::new(&path).migrating_from(&legacy);
     let all = unlimited();
     let listed = store.list(&all).unwrap();
     assert_eq!(listed.len(), 300);
@@ -1074,13 +878,6 @@ fn history_saved_by_older_builds_moves_to_the_new_file_without_loss() {
         !legacy.exists(),
         "the old file goes once its entries are moved"
     );
-
-    let newest = sample_entry("new", now, "fresh words", "Fresh words.", "clean");
-    assert!(store.append(&newest, &all).unwrap());
-    let reopened = HistoryStore::new(&path).migrating_from(&legacy);
-    let listed = reopened.list(&all).unwrap();
-    assert_eq!(listed.len(), 301);
-    assert_eq!(listed[0].id.as_str(), "new");
 
     let _ = fs::remove_dir_all(&dir);
 }

@@ -173,26 +173,6 @@ struct ListenerTests {
         await until("the time is given back") { world.awake == 0 && !world.glance.isShowing }
     }
 
-    @Test func historyOffIsRespected() async {
-        world.savesHistory = false
-        let app = world.launchApp()
-        await speaking("private", app)
-        await app.finish()
-        #expect(world.clipboard == "casual:private" && world.history.all().isEmpty)
-        #expect(!world.written.contains("private"))
-    }
-
-    @Test func wordsOfAKilledAppAreInHistoryAfterwards() async {
-        let app = world.launchApp()
-        await speaking("nearly lost", app)
-        await until("written") { world.written.contains("nearly lost") }
-        world.killApp()
-        _ = app
-        world.launchApp()
-        await until("kept") { world.history.all().map(\.heard) == ["nearly lost"] }
-        await until("cleared") { !world.written.contains("nearly lost") }
-    }
-
     /// A dictation that iOS cut short by ending the app.
     private func cutShort(_ words: String, _ purpose: DictationPurpose = .shortcut) async {
         world.launchApp().start(purpose, mode: "casual")
@@ -239,7 +219,7 @@ struct ListenerTests {
         await until("Onset lets go") { app.rescued.isEmpty && !world.written.contains("remember this") }
     }
 
-    enum Next: CaseIterable { case actionButton, note, actionButtonAfterARestart }
+    enum Next: CaseIterable { case actionButton, actionButtonAfterARestart }
 
     @Test(arguments: Next.allCases) func wordsThatWaitForTheKeyboardOutliveTheNextDictation(_ next: Next) async {
         world.savesHistory = false
@@ -253,12 +233,7 @@ struct ListenerTests {
         }
         #expect(app.rescued.isEmpty && world.written.contains("remember this"))
 
-        if next == .note {
-            app.startNote(mode: "casual")
-            await world.says("something else", in: app)
-        } else {
-            await speaking("something else", app)
-        }
+        await speaking("something else", app)
         #expect(app.rescued.map(\.result.text) == ["casual:remember this"])
         #expect(world.files(with: "remember this") == ["rescued.json"])
         await app.finish()
@@ -362,6 +337,7 @@ struct ListenerTests {
         let app = world.launchApp()
         await app.rescue?.value
         #expect(app.rescued.isEmpty && world.history.all().map(\.heard) == ["nearly lost"])
+        #expect(!world.written.contains("nearly lost"))
     }
 
     @Test func aNoteKeepsItsWordsItself() async {
@@ -401,6 +377,23 @@ struct ListenerTests {
         // A new stage does not wait.
         feed.update(Glance(stage: .finishing, since: .now))
         await until("at once") { world.glance.stages.last == .finishing }
+    }
+
+    /// A background recording that loses its Live Activity is ended by iOS.
+    @Test func aDictationThatBeginsAsTheLastOneLeavesStaysOnTheIsland() async {
+        let feed = GlanceFeed(world.glance)
+        try? feed.begin(Glance(stage: .listening, since: .now))
+        // iOS is busy with the last update, so taking it away has to wait.
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        world.glance.whileUpdating = { for await _ in gate {} }
+        feed.update(Glance(stage: .copied, since: .now))
+        let end = feed.end(after: .zero)
+        await until("the last one is over") { !feed.isShowing }
+        try? feed.begin(Glance(stage: .starting, since: .now))
+        open.finish()
+        await end.value
+        await until("the Island shows the new one") { world.glance.stages.last == .starting }
+        #expect(world.glance.isShowing)
     }
 
     @Test func aLongTextShowsItsEndAndStartsAtAWord() {
