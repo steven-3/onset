@@ -365,6 +365,10 @@ fn time_at(words: &[Word<'_>], i: usize) -> Option<(String, usize)> {
     if !marker.lead.is_empty() || words[next - 1].trail.contains(',') {
         return None;
     }
+    // "It is at three thirty. Am I late?"
+    if words[next - 1].ends_sentence() && matches!(marker.core, "am" | "Am") {
+        return None;
+    }
     // The full stop of "p.m." ends a sentence only when nothing follows or a capital does.
     let mut trail = marker.trail;
     if marker.core.contains('.')
@@ -622,12 +626,18 @@ fn small_at(
     if word.starts_upper() && !starts_sentence(words, i)
         || i > 0 && words[i - 1].trail.is_empty() && is_number(&words[i - 1])
         || word.trail.is_empty() && words.get(i + 1).is_some_and(is_number)
-        || i > 0 && words[i - 1].is("point")
+        || follows_point(words, i)
     {
         return None;
     }
     is_figure(words, i, value, figures, leads_a_list)
         .then(|| (format!("{value}{}", word.trail), i + 1))
+}
+
+/// The digits after "point" belong to the number before it. After a pause they do not: "That was
+/// the point. Twenty people came."
+fn follows_point(words: &[Word<'_>], i: usize) -> bool {
+    i > 0 && words[i - 1].is("point") && words[i - 1].trail.is_empty()
 }
 
 /// "zero" to "nine".
@@ -806,8 +816,7 @@ fn amount_at(words: &[Word<'_>], i: usize, figures: Figures) -> Option<(String, 
     if i > 0 && is_number(&words[i - 1]) && words[i - 1].trail.is_empty() {
         return None;
     }
-    // The digits after "point" belong to the number before it.
-    if i > 0 && words[i - 1].is("point") {
+    if follows_point(words, i) {
         return None;
     }
     let after_year_cue = i > 0 && words[i - 1].is_any(YEAR_CUES);
@@ -1075,8 +1084,7 @@ fn joined_at(words: &[Word<'_>], i: usize) -> Option<(String, usize)> {
     if i > 0 && is_number(&words[i - 1]) && words[i - 1].trail.is_empty() {
         return None;
     }
-    // The digits after "point" belong to the number before it.
-    if i > 0 && words[i - 1].is("point") {
+    if follows_point(words, i) {
         return None;
     }
     if let Some(price) = price_at(words, i) {
@@ -1505,6 +1513,8 @@ fn phrase_from(words: &[Word<'_>], i: usize, said: Option<(u64, Class)>) -> Opti
     let mut last = said.map(|(_, class)| class);
     let mut ordinal = false;
     let mut k = i;
+    // After the last word that is a number: an "and" that no number follows is not part of it.
+    let mut end = i;
     'words: while let Some(word) = words.get(k) {
         if k > i && !word.lead.is_empty() {
             break;
@@ -1527,10 +1537,13 @@ fn phrase_from(words: &[Word<'_>], i: usize, said: Option<(u64, Class)>) -> Opti
             break;
         }
         let digits = digits_as_number(words, k, last);
+        // "One hundred five-star reviews": the five counts only when all of its word is a number.
+        let before = (total, current, ordinal);
         for part in word.core.split('-') {
             let Some((value, class, is_ordinal)) = digits.or_else(|| {
                 number_word(part).map(|(_, value, class, ordinal)| (value, class, ordinal))
             }) else {
+                (total, current, ordinal) = before;
                 break 'words;
             };
             let fits = match (last, class) {
@@ -1544,6 +1557,7 @@ fn phrase_from(words: &[Word<'_>], i: usize, said: Option<(u64, Class)>) -> Opti
                 _ => false,
             };
             if !fits {
+                (total, current, ordinal) = before;
                 break 'words;
             }
             match class {
@@ -1558,15 +1572,16 @@ fn phrase_from(words: &[Word<'_>], i: usize, said: Option<(u64, Class)>) -> Opti
             ordinal = is_ordinal;
         }
         k += 1;
+        end = k;
         if ordinal || !word.trail.is_empty() {
             break;
         }
     }
-    (k > i).then_some(Phrase {
+    (end > i).then_some(Phrase {
         value: total + current,
-        end: k,
+        end,
         ordinal,
-        words: k - i,
+        words: end - i,
         year: false,
     })
 }
