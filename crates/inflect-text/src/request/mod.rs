@@ -317,7 +317,11 @@ impl PromptDraft {
             let items = checked.lines(wrote, all);
             return self.finished(None, items, &checked);
         }
-        let (lead, items) = checked.whole(first, rest, all);
+        let (lead, mut items) = checked.whole(first, rest, all);
+        // The topic is said in the first line. Without one it keeps its own.
+        if lead.is_none() && self.lines[0].topic {
+            items.splice(0..0, self.rule_items(0..1));
+        }
         self.finished(lead, items, &checked)
     }
 

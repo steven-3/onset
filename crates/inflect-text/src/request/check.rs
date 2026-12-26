@@ -179,8 +179,12 @@ impl<'a> Checked<'a> {
                     // "Okay, so that's the thing." has no words to look for.
                     None => Some(RejectReason::DroppedContent),
                     Some(best) => {
+                        // A line that says nothing of the speaker's is not used either.
+                        let is_used = |j: usize| {
+                            !wrong.contains(&j) && (has_lead && j == 0 || !from[j].is_empty())
+                        };
                         let near: Vec<&str> = (best.saturating_sub(1)..=best + 1)
-                            .filter(|j| *j < wrote.len() && !wrong.contains(j))
+                            .filter(|j| *j < wrote.len() && is_used(*j))
                             .map(|j| wrote[j].as_str())
                             .collect();
                         loses(said, &wrote[best], &near, from[best].len())

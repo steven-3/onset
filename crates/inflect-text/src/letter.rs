@@ -157,7 +157,12 @@ fn words(text: &str) -> Vec<Word<'_>> {
     for chunk in text.split_inclusive(char::is_whitespace) {
         let raw = chunk.trim_end();
         if !raw.is_empty() {
-            let core = raw.trim_matches(|c: char| !c.is_alphanumeric());
+            // "Hi Dana & Marcus,"
+            let core = if raw == "&" {
+                raw
+            } else {
+                raw.trim_matches(|c: char| !c.is_alphanumeric())
+            };
             let lead = raw.find(core).unwrap_or(0);
             out.push(Word {
                 at: from..from + raw.len(),
@@ -379,7 +384,7 @@ fn greeting(words: &[Word<'_>]) -> Option<Greeting> {
                 && word.trail.starts_with(',')))
             && (!after_name
                 || word.pauses()
-                || words[at - 1].is("and")
+                || words[at - 1].is_any(&["and", "&"])
                 || TITLES.contains(&lower(words[at - 1].core).as_str())
                 || !is_common_english_word(&said));
         // "hey dana, we": a name the recognizer does not know as one.

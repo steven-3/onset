@@ -243,11 +243,14 @@ fn cut_sentence(text: &str, words: &[String], gone: &[bool], mode: &ModeKind) ->
     // What the rules were not sure about: the model leaves out one stretch up to the words that
     // announce a correction.
     if has_false_start_candidate(text) {
-        let kept: Vec<&str> = (0..words.len())
-            .filter(|&at| !gone[at])
-            .map(|at| words[at].as_str())
-            .collect();
-        if let Some(cut) = accept_clean_false_start_output(text, &kept.join(" ")) {
+        // With the marks inside "well-known" and "3:30", which are one word there.
+        let mut kept = String::with_capacity(text.len());
+        for at in (0..words.len()).filter(|&at| !gone[at]) {
+            let follows = at > 0 && !gone[at - 1];
+            kept.push_str(if follows { line.gap(at) } else { " " });
+            kept.push_str(&text[line.spans[at].0..line.spans[at].1]);
+        }
+        if let Some(cut) = accept_clean_false_start_output(text, &kept) {
             return Some(cut);
         }
     }
