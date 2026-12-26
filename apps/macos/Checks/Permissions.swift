@@ -91,6 +91,15 @@ enum AccessCheck {
     }
 
     /// The agent, without its menu bar item, on an engine that takes its time.
+    private final class Received {
+        var messages: [PanelMessage] = []
+        var reads: Int { messages.count { if case .event(.accessRead(1, _)) = $0 { true } else { false } } }
+        var session: PanelSession? {
+            messages.lazy.compactMap {
+                if case .result(_, let data) = $0 { try? JSONDecoder().decode(PanelSession.self, from: data) } else { nil }
+            }.first
+        }
+    }
     private static func checkShortcut() async throws {
         nonisolated enum Moment: CaseIterable { case usual, recorderOpen, paused, quit }
         for moment in Moment.allCases {
@@ -100,6 +109,12 @@ enum AccessCheck {
             let agent = StatusAgent(engine: engine, setup: false)
             let pipe = Pipe()
             let writer = PipeWriter(pipe.fileHandleForWriting)
+            let received = Received()
+            let reading = Task {
+                for try await line in pipe.fileHandleForReading.bytes.lines {
+                    received.messages.append(try JSONDecoder().decode(PanelMessage.self, from: Data(line.utf8)))
+                }
+            }
             agent.writer = writer
             func ask(_ operation: EngineOperation) { agent.respond(to: PanelRequest(id: UUID(), operation: operation), writer: writer) }
             ask(.refreshAccess(1))
@@ -112,20 +127,17 @@ enum AccessCheck {
             }
             // The agent answers while the engine still asks macOS.
             ask(.session)
-            try await settle()
+            try await until { received.session != nil }
             precondition(engine.armed == 0)
             try await read.end(Access(permissions: granted, status: .ready))
+            if moment != .quit { try await until { received.reads == 1 } }
+            if moment == .usual { try await until { engine.armed == 1 } }
             precondition(engine.armed == (moment == .usual ? 1 : 0), "\(moment): the shortcut was turned on \(engine.armed) times")
 
             writer.close()
-            let messages = await Task.detached { pipe.fileHandleForReading.readDataToEndOfFile() }.value
-                .split(separator: 10).compactMap { try? JSONDecoder().decode(PanelMessage.self, from: $0) }
-            let reads = messages.filter { if case .event(.accessRead(1, _)) = $0 { true } else { false } }
-            precondition(reads.count == (moment == .quit ? 0 : 1), "\(moment): \(messages)")
-            guard case .result(_, let data) = messages.last(where: { if case .result = $0 { true } else { false } }) else {
-                preconditionFailure("\(moment): the agent waited for macOS")
-            }
-            let session = try JSONDecoder().decode(PanelSession.self, from: data)
+            try await reading.value
+            precondition(received.reads == (moment == .quit ? 0 : 1), "\(moment): \(received.messages)")
+            let session = received.session!
             precondition(session.permissions == nil && session.status == nil && session.paused == (moment == .paused))
         }
         print("PASS a late refresh turns the shortcut on, but not under an open sheet, on pause or on quit")

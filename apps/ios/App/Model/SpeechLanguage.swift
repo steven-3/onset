@@ -8,6 +8,8 @@ final class SpeechLanguage {
         var supported: () async -> [Locale]
         var isInstalled: (Locale) async -> Bool
         var install: (Locale, @escaping (Double) -> Void) async throws -> Void
+        /// The phone's languages, in the user's order.
+        var preferred: () -> [Locale] = { Locale.preferredLanguages.map(Locale.init(identifier:)) }
     }
 
     enum State: Equatable {
@@ -45,7 +47,8 @@ final class SpeechLanguage {
         languages = await service.supported().sorted {
             Self.name($0).localizedStandardCompare(Self.name($1)) == .orderedAscending
         }
-        guard let match = Self.match(settings.language, in: languages) else {
+        let wanted = settings.hasLanguage ? [settings.language] : service.preferred()
+        guard let match = wanted.lazy.compactMap({ Self.match($0, in: self.languages) }).first else {
             state = .unsupported
             return
         }

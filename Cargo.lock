@@ -1231,6 +1231,7 @@ version = "0.1.0"
 dependencies = [
  "inflect-core",
  "inflect-engine",
+ "inflect-platform",
  "inflect-update",
  "thiserror 2.0.21",
  "uniffi",

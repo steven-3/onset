@@ -396,7 +396,7 @@ enum Job {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::update_model::{DAILY_INTERVAL, INITIAL_DELAY, failure_words};
+    use crate::update_model::{DAILY_INTERVAL, INITIAL_DELAY};
     use inflect_core::BuildChannel;
     use inflect_update::Asset;
     use std::collections::VecDeque;
@@ -701,7 +701,7 @@ mod tests {
         wait_for_state(&updater, &failed);
         assert_eq!(
             failed,
-            UpdateState::Failed(format!("Could not check: {}", failure_words(&error())))
+            UpdateState::Failed(format!("Could not check: {}", error().reason()))
         );
     }
 

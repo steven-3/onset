@@ -13,12 +13,17 @@ final class AppSettings {
 
     @ObservationIgnored private let store: UserDefaults
     @ObservationIgnored private let preferences: Preferences
+    /// The keyboards that are turned on in Settings, if iOS says.
+    @ObservationIgnored private let keyboards: () -> [String]?
     private var revision = 0
     /// The microphone may be open for the time that was chosen before.
     @ObservationIgnored var onReadyTimeChange: () -> Void = {}
 
-    init(_ store: UserDefaults = AppGroup.defaults) {
-        (self.store, preferences) = (store, Preferences(store))
+    init(
+        _ store: UserDefaults = AppGroup.defaults,
+        keyboards: @escaping () -> [String]? = { UserDefaults.standard.stringArray(forKey: "AppleKeyboards") }
+    ) {
+        (self.store, preferences, self.keyboards) = (store, Preferences(store), keyboards)
     }
 
     /// Looks again at what the keyboard may have written.
@@ -32,6 +37,7 @@ final class AppSettings {
         get { read { preferences.language } }
         set { write { preferences.language = newValue } }
     }
+    var hasLanguage: Bool { read { preferences.hasLanguage } }
     var smartFormatting: Bool {
         get { read { preferences.smartFormatting } }
         set { write { preferences.smartFormatting = newValue } }
@@ -100,7 +106,11 @@ final class AppSettings {
 
     // MARK: What the keyboard tells the app
 
-    var keyboardSeen: Date? { read { preferences.keyboardSeen } }
+    static let keyboardID = (Bundle.main.bundleIdentifier ?? "") + ".keyboard"
+    /// It ran with Full Access once, and was not turned off since.
+    var isKeyboardOn: Bool {
+        read { preferences.keyboardSeen != nil && keyboards()?.contains(Self.keyboardID) != false }
+    }
     var practiced: Set<Practice> { read { preferences.practiced } }
     func forgetPractice() { write { preferences.practiced = [] } }
 

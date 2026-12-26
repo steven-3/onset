@@ -26,8 +26,11 @@ pub const OPEN_SETTINGS: &str = "Open Settings";
 pub const DOWNLOAD: &str = "Download";
 
 /// What starts a dictation. Under the state in the window.
-pub fn shortcut_hint(shortcut: &str) -> String {
-    format!("Hold {shortcut} to talk")
+pub fn shortcut_hint(shortcut: &str, activation: Activation) -> String {
+    match activation {
+        Activation::Toggle => format!("Press {shortcut} to talk"),
+        Activation::Hold | Activation::HoldAndDoubleTap => format!("Hold {shortcut} to talk"),
+    }
 }
 
 pub const CONFIRM_TEXT_INSERTED: &str = "Text inserted";
@@ -544,6 +547,8 @@ pub fn rewrite_label(rewrite: &Rewrite) -> String {
 
 // Why the microphone cannot be used. The recording bar shows only the first sentence.
 pub const MIC_NONE: &str = "No microphone found. Connect one, then try again.";
+/// In place of the name of the chosen microphone.
+pub const MIC_NOT_CONNECTED: &str = "Not connected";
 pub const MIC_CHOSEN_GONE: &str =
     "The chosen microphone is not connected. Connect it, or choose another one in Settings.";
 pub const MIC_DISCONNECTED: &str = "The microphone was disconnected. Connect it, then try again.";

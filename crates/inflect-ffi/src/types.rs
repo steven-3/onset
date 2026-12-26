@@ -139,11 +139,8 @@ impl From<InflectError> for FfiError {
 
 impl From<UpdateError> for FfiError {
     fn from(err: UpdateError) -> Self {
-        match err {
-            UpdateError::Io(message) => Self::Io { message },
-            other => Self::Network {
-                message: other.to_string(),
-            },
+        Self::Network {
+            message: err.reason().to_owned(),
         }
     }
 }
@@ -1539,6 +1536,7 @@ pub struct FfiSharedCopy {
     pub models_speech: String,
     pub models_rewriting: String,
     pub models_services: String,
+    pub mic_not_connected: String,
     pub update_restart: String,
     pub update_open_releases: String,
     pub update_dictation_unsaved: String,

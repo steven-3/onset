@@ -14,3 +14,6 @@ inflect-engine.workspace = true
 inflect-update.workspace = true
 thiserror.workspace = true
 uniffi.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+inflect-platform.workspace = true
