@@ -920,8 +920,7 @@ fn clean_disfluency_corpus_stutters_and_must_keep() {
     let mut stutter_fixed = 0usize;
     let mut keep_total = 0usize;
     let mut keep_broken = 0usize;
-    let mut fs_total = 0usize;
-    let mut fs_fixed = 0usize;
+    let mut left_to_the_model = Vec::new();
     let mut keep_detector_hits = Vec::new();
     let mut empty_outputs = Vec::new();
     let mut failures = Vec::new();
@@ -958,9 +957,8 @@ fn clean_disfluency_corpus_stutters_and_must_keep() {
                 }
             }
             Kind::FalseStart => {
-                fs_total += 1;
-                if ok {
-                    fs_fixed += 1;
+                if !ok {
+                    left_to_the_model.push(c.id);
                 }
             }
         }
@@ -968,7 +966,7 @@ fn clean_disfluency_corpus_stutters_and_must_keep() {
 
     let pct = 100.0 * stutter_fixed as f64 / stutter_total.max(1) as f64;
     println!(
-        "SCORE stutters={stutter_fixed}/{stutter_total} ({pct:.1}%) must_keep_broken={keep_broken}/{keep_total} false_starts_rules={fs_fixed}/{fs_total} keep_detector_hits={}/{keep_total} empty={}",
+        "SCORE stutters={stutter_fixed}/{stutter_total} ({pct:.1}%) must_keep_broken={keep_broken}/{keep_total} keep_detector_hits={}/{keep_total} empty={}",
         keep_detector_hits.len(),
         empty_outputs.len()
     );
@@ -1016,10 +1014,12 @@ fn clean_disfluency_corpus_stutters_and_must_keep() {
             "guard must reject comma-splice cut: {raw} -> {bad_cut}"
         );
     }
-    // The rest is for the model: nothing in them says which words go.
-    assert!(
-        fs_fixed >= 20,
-        "only {fs_fixed}/{fs_total} false starts fixed by the rules"
+    // Nothing in these says which words go.
+    assert_eq!(
+        left_to_the_model,
+        [
+            "F01", "F02", "F03", "F04", "F05", "F06", "F07", "F08", "F14"
+        ]
     );
     assert!(
         stutter_fixed * 100 >= stutter_total * 95,

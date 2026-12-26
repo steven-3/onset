@@ -378,7 +378,8 @@ impl Edit<'_> {
         if let Some(value) = value_of(ours).filter(|value| value_of(theirs).as_ref() == Some(value))
         {
             // Figures the rules wrote, or left as words, stay. "A hundred" becomes "100".
-            let keeps = ours.iter().any(Word::has_digit) || value.len() < 3;
+            let digits = value.bytes().filter(u8::is_ascii_digit).count();
+            let keeps = ours.iter().any(Word::has_digit) || digits < 3;
             return Some(keeps.then_some(said));
         }
         if short_forms(ours) == short_forms(theirs) {

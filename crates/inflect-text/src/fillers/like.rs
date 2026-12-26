@@ -168,6 +168,10 @@ impl<'t> Place<'t, '_> {
         let Some(next) = next_active(tokens, self.like) else {
             return paused_before && tok.pauses();
         };
+        // 'She was like, "Really?"' and 'a sign like "Closed"': what it leads to is quoted.
+        if tokens[next].leading.contains(['"', '“', '‘']) {
+            return false;
+        }
         // "They'd like to join", but "it is easy, like, to lose it".
         let set_off = paused_before && tok.pauses();
         if tok.ends_sentence()

@@ -126,8 +126,8 @@ impl OwnName {
         } else if second.is_none()
             && let Some(last) = is_last(&first)
             && !tells_of_another(text, words)
-            // "This is March" gives no last name.
-            && (signed || !is_ordinary(&text[first.clone()].to_lowercase()))
+            // "This is March" gives no last name, and "Read." alone answers something.
+            && (signed && words[0].start > 0 || !is_ordinary(&text[first.clone()].to_lowercase()))
         {
             found.push((first, last));
         }
@@ -204,13 +204,17 @@ const SAME: &[&[&str]] = &[
 /// `heard` is another spelling of `name`: the same consonants, the same first vowel, and a vowel
 /// at the end in both or in neither. "Sophia" is "Sofia"; "Donna" is not "Dana".
 fn sounds_like(heard: &str, name: &str) -> bool {
-    let (heard, name) = (ascii_letters_lower(heard), ascii_letters_lower(name));
-    let (heard, name) = (heard.as_bytes(), name.as_bytes());
-    if heard == name {
+    if heard.to_lowercase() == name.to_lowercase() {
         return true;
     }
+    let (heard, name) = (ascii_letters_lower(heard), ascii_letters_lower(name));
+    let (heard, name) = (heard.as_bytes(), name.as_bytes());
+    // "Дмитрий" has no letter that could be compared.
     if heard.len() < 3 || name.len() < 3 {
-        return false;
+        return heard == name && !name.is_empty();
+    }
+    if heard == name {
+        return true;
     }
     let same = SAME.iter().any(|group| {
         let holds = |word: &[u8]| group.iter().any(|name| name.as_bytes() == word);
