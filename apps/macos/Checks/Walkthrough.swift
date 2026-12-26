@@ -152,31 +152,60 @@ extension Application {
             window?.close()
         }
     }
-    /// An update that this copy must refuse, asked for in the middle of a dictation. Needs
-    /// `--show --update refused`.
+    private func pressUpdate(_ title: String) throws {
+        guard let button = updateAlert?.buttons.first(where: { $0.title == title }) else {
+            throw Failure(detail: "The update pop-up has no \(title)")
+        }
+        button.performClick(nil)
+    }
+
+    /// An update that this copy must refuse, asked for with no window open and installed in the middle
+    /// of a dictation. Needs `--show --update refused`. With `--update current` there is none.
     private func runUpdate() async throws {
         func reach(_ message: String, _ done: (UpdateState) -> Bool) async throws {
-            for _ in 0..<100 where !done(store.updateState) { try await Task.sleep(for: .milliseconds(50)) }
+            for _ in 0..<600 where !done(store.updateState) { try await Task.sleep(for: .milliseconds(50)) }
             try check(done(store.updateState), message + ": " + store.updateState.line)
             // Long enough to read, and to take a picture of.
             try await Task.sleep(for: .milliseconds(600))
         }
+        func shown() -> Bool { updateAlert?.window.isVisible == true && window == nil }
         try await Task.sleep(for: .milliseconds(800))
+        window?.close()
         try await choose("Onset", "Check for Updates…")
         try await reach("checking") { $0 == .checking }
-        try await reach("downloading") { if case .downloading = $0 { true } else { false } }
+        try check(shown(), "the pop-up shows without a window")
+        if CommandLine.arguments.contains("current") {
+            try await reach("up to date") { $0 == .upToDate }
+            try check(shown() && updateAlert?.title == CoreCopy.updateCurrent, "the pop-up has the answer")
+            // For a picture.
+            try await Task.sleep(for: .seconds(2))
+            try pressUpdate(CoreCopy.updateClose)
+            return try check(updateAlert == nil && window == nil, "closing the pop-up opens nothing")
+        }
+        try pressUpdate(CoreCopy.updateClose)
+        try await reach("downloading goes on after the pop-up closed") { if case .downloading = $0 { true } else { false } }
+        try check(updateAlert == nil, "a step of the update does not bring the pop-up back")
+        try await choose("Onset", "Check for Updates…")
         try await reach("ready") { if case .ready = $0 { true } else { false } }
+        try check(shown(), "the pop-up offers the update")
+        try pressUpdate(CoreCopy.updateLater)
+        try check(updateAlert == nil, "Later closes the pop-up")
+        if case .ready = store.updateState {} else { throw Failure(detail: "Later dropped the update") }
+        try await choose("Onset", "Check for Updates…")
         try store.engine.beginDictation(.handsFree)
-        store.restartToUpdate()
+        try pressUpdate(CoreCopy.updateRestart)
         try await reach("a click during a dictation waits") { if case .waitingToInstall = $0 { true } else { false } }
+        try check(store.status == .recording(.handsFree), "the dictation goes on beside the pop-up")
         try store.engine.endDictation()
         try await reach("installing after the dictation") { if case .applying = $0 { true } else { false } }
         try await reach("refused") { if case .failed(.replaceByHand, _) = $0 { true } else { false } }
+        try check(shown() && updateAlert?.buttons.contains { $0.title == CoreCopy.updateOpenReleases } == true,
+                  "the pop-up says why and offers Releases")
+        try pressUpdate(CoreCopy.updateClose)
         try client.connection.perform(.showMenu)
         try await Task.sleep(for: .seconds(1))
         try check(popover?.isShown == true, "the popover shows the update")
         popover?.performClose(nil)
-        window?.close()
     }
 
     private func item(_ menu: String, _ title: String) throws -> (NSMenu, Int) {
@@ -232,16 +261,16 @@ extension Application {
         try await choose("View", "Show Sidebar")
         try check(store.sidebar, "View shows the sidebar")
         store.section = .history
-        store.tab = .privacy
         try await choose("Onset", "Check for Updates…")
-        try check(store.section == .settings && store.tab == .general && store.updateState == .checking,
-                  "Check for Updates… opens Settings and starts the check")
+        let first = updateAlert?.window
+        try check(first?.isVisible == true && store.updateState == .checking && store.section == .history,
+                  "Check for Updates… starts the check in a pop-up and leaves the page alone")
+        try await choose("Onset", "Check for Updates…")
+        try check(updateAlert?.window === first && first?.isKeyWindow == true, "a second click brings the pop-up forward")
         try await Task.sleep(for: .seconds(2))
-        try check(store.updateState == .upToDate && !store.showUpdates, "the check has an answer")
-        func scroll(_ view: NSView) -> NSScrollView? { (view as? NSScrollView) ?? view.subviews.lazy.compactMap(scroll).first }
-        guard let page = window?.contentView.flatMap(scroll), let document = page.documentView else { throw Failure(detail: "Missing page") }
-        // The update row is the last one.
-        try check(abs(page.documentVisibleRect.maxY - document.frame.maxY) < 2, "Settings shows the update row")
+        try check(store.updateState == .upToDate && updateAlert?.title == CoreCopy.updateCurrent, "the pop-up has the answer")
+        try pressUpdate(CoreCopy.updateClose)
+        try check(updateAlert == nil && window?.isVisible == true, "closing the pop-up leaves the window")
         try await checkMenuStaysOpen()
     }
 

@@ -11,7 +11,6 @@ import ServiceManagement
     var sidebar = true
     /// Set by the menu and cleared by the view that acts on it.
     var findInHistory = false
-    var showUpdates = false
     let engine: any EngineClient
     private(set) var settings: Settings
     /// The newest dictations, one page at a time, so a long History costs the same to show as a short one.
@@ -37,7 +36,8 @@ import ServiceManagement
     private(set) var progress: [ModelId: DownloadProgress] = [:]
     private(set) var lastEntry: HistoryEntry?
     let buildInfo: BuildInfo
-    private(set) var updateState: UpdateState
+    private(set) var updateState: UpdateState { didSet { if updateState != oldValue { onUpdateStateChange?() } } }
+    @ObservationIgnored var onUpdateStateChange: (() -> Void)?
     private var languageModelOfferDismissed = false
     private static let offerDismissedKey = "DismissedLanguageModelOffer"
     func showHint() {
@@ -302,7 +302,11 @@ import ServiceManagement
         }
     }
     func checkForUpdates() {
-        do { try engine.checkForUpdates() }
+        do {
+            try engine.checkForUpdates()
+            // Not the answer to an earlier check until the event comes.
+            updateState = engine.updateState
+        }
         catch { self.error = error.userMessage }
     }
     func restartToUpdate() {

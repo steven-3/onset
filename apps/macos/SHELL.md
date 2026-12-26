@@ -12,7 +12,7 @@ The Release build requires both model workers. Copy Onset.app to Applications on
 
 ## Opening and quitting Onset
 
-Opening Onset in Finder, Spotlight, or the Dock shows the workspace after setup. With Launch at login enabled, Onset starts without a window even if you launch it by hand. Click the Dock icon or use Command-Tab to open the workspace. While it is open the menu bar has the Onset, File, Edit, View, Window and Help menus. Closing the window returns focus to the previous app and leaves the shortcut and menu bar item available. Press Command-Q or choose **Quit** in the Dock or the popover to stop Onset.
+Opening Onset in Finder, Spotlight, or the Dock shows the workspace after setup. With Launch at login enabled, Onset starts without a window even if you launch it by hand. Click the Dock icon or use Command-Tab to open the workspace. While it is open the menu bar has the Onset, File, Edit, View, Window and Help menus. **Check for Updates…** in the Onset menu answers in a small pop-up. Closing it does not stop a download. Closing the window returns focus to the previous app and leaves the shortcut and menu bar item available. Press Command-Q or choose **Quit** in the Dock or the popover to stop Onset.
 
 ## First run
 
