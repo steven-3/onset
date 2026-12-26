@@ -49,6 +49,14 @@ fn config() -> DeliveryConfig<'static> {
     }
 }
 
+/// The keys of a sequence, each with whether it comes up and whether it is an extended key.
+fn keys(sequence: &[KeyAction]) -> Vec<(u16, bool, bool)> {
+    sequence
+        .iter()
+        .map(|action| (action.vk, action.key_up, action.extended))
+        .collect()
+}
+
 #[test]
 fn modifier_snapshot_checks_high_bit_only_and_ignores_low_bit() {
     let low_bit_only = ModifierSnapshot::from_async_states(|_| 0x0001);
@@ -156,30 +164,10 @@ fn paste_key_sequence_tags_every_event_and_handles_held_modifiers_safely() {
     assert_eq!(
         clean,
         vec![
-            KeyAction {
-                vk: VK_LCONTROL,
-                key_up: false,
-                extended: false,
-                extra_info: INPUT_MARKER,
-            },
-            KeyAction {
-                vk: VK_V,
-                key_up: false,
-                extended: false,
-                extra_info: INPUT_MARKER,
-            },
-            KeyAction {
-                vk: VK_V,
-                key_up: true,
-                extended: false,
-                extra_info: INPUT_MARKER,
-            },
-            KeyAction {
-                vk: VK_LCONTROL,
-                key_up: true,
-                extended: false,
-                extra_info: INPUT_MARKER,
-            },
+            KeyAction::down(VK_LCONTROL, false),
+            KeyAction::down(VK_V, false),
+            KeyAction::up(VK_V, false),
+            KeyAction::up(VK_LCONTROL, false),
         ]
     );
 
@@ -305,9 +293,7 @@ fn held_ctrl_sends_v_only_and_altgr_releases_ralt_before_lctrl() {
         let seq = build_paste_key_sequence_for(altgr_state, PasteChord::CtrlV, true);
         assert!(seq.iter().all(|a| a.extra_info == INPUT_MARKER));
         assert_eq!(
-            seq.iter()
-                .map(|a| (a.vk, a.key_up, a.extended))
-                .collect::<Vec<_>>(),
+            keys(&seq),
             vec![
                 (VK_RMENU, true, true),
                 (VK_LCONTROL, false, false),
@@ -328,10 +314,7 @@ fn held_ctrl_sends_v_only_and_altgr_releases_ralt_before_lctrl() {
         false,
     );
     assert_eq!(
-        non_altgr
-            .iter()
-            .map(|a| (a.vk, a.key_up, a.extended))
-            .collect::<Vec<_>>(),
+        keys(&non_altgr),
         vec![
             (VK_LCONTROL, false, false),
             (VK_RMENU, true, true),
@@ -345,10 +328,7 @@ fn held_ctrl_sends_v_only_and_altgr_releases_ralt_before_lctrl() {
     let shift_ins =
         build_paste_key_sequence_for(ModifierSnapshot::default(), PasteChord::ShiftInsert, false);
     assert_eq!(
-        shift_ins
-            .iter()
-            .map(|a| (a.vk, a.key_up, a.extended))
-            .collect::<Vec<_>>(),
+        keys(&shift_ins),
         vec![
             (VK_LSHIFT, false, false),
             (VK_INSERT, false, true),
@@ -365,10 +345,7 @@ fn held_ctrl_sends_v_only_and_altgr_releases_ralt_before_lctrl() {
         false,
     );
     assert_eq!(
-        shift_held_ins
-            .iter()
-            .map(|a| (a.vk, a.key_up, a.extended))
-            .collect::<Vec<_>>(),
+        keys(&shift_held_ins),
         vec![(VK_INSERT, false, true), (VK_INSERT, true, true)]
     );
 }

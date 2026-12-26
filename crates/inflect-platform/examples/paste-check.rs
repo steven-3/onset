@@ -836,6 +836,7 @@ mod windows_impl {
         CAN_INCLUDE_IN_HISTORY_FORMAT, CAN_UPLOAD_TO_CLOUD_FORMAT, CF_UNICODETEXT,
         ClipboardContent, ClipboardSnapshot, EXCLUDE_FROM_MONITOR_FORMAT, PASTEBOARD_ENV,
         encode_utf16_clipboard, private_pasteboard_path, read_private_pasteboard,
+        resolve_cached_format_id,
     };
     use inflect_platform::windows::cursor;
     use inflect_platform::windows::cursor_logic::CURSOR_BUDGET;
@@ -925,15 +926,7 @@ mod windows_impl {
 
     fn probe_owner_format_id() -> u32 {
         static FMT: AtomicU32 = AtomicU32::new(0);
-        let cached = FMT.load(Ordering::Relaxed);
-        if cached != 0 {
-            return cached;
-        }
-        let id = register_format(PROBE_OWNER_FORMAT);
-        if id != 0 {
-            FMT.store(id, Ordering::Relaxed);
-        }
-        id
+        resolve_cached_format_id(&FMT, || register_format(PROBE_OWNER_FORMAT))
     }
 
     struct ProbeClipboardState {
@@ -973,10 +966,6 @@ mod windows_impl {
         }
         state.note_written();
         Ok(())
-    }
-
-    fn note_known_seq(state: &ProbeClipboardState) {
-        state.note_written();
     }
 
     struct ClipboardRestoreGuard {
@@ -1198,40 +1187,19 @@ mod windows_impl {
             );
         }
 
-        let multiline_ok = match verify_multiline_paste(&mut receiver, &injector, &last_seq) {
-            Ok(()) => true,
-            Err(err) => {
-                eprintln!("multiline paste check error: {err}");
-                false
-            }
-        };
-        println!(
-            "multiline CRLF paste check:    {}",
-            if multiline_ok { "PASS" } else { "FAIL" }
+        let multiline_ok = passed(
+            "multiline CRLF paste check",
+            verify_multiline_paste(&mut receiver, &injector, &last_seq),
         );
 
-        let rapid_ok = match verify_rapid_back_to_back(&mut receiver, &injector, &last_seq) {
-            Ok(()) => true,
-            Err(err) => {
-                eprintln!("rapid back-to-back check error: {err}");
-                false
-            }
-        };
-        println!(
-            "rapid back-to-back restore:    {}",
-            if rapid_ok { "PASS" } else { "FAIL" }
+        let rapid_ok = passed(
+            "rapid back-to-back restore",
+            verify_rapid_back_to_back(&mut receiver, &injector, &last_seq),
         );
 
-        let user_copy_ok = match verify_user_copy_guard(&mut receiver, &injector, &last_seq) {
-            Ok(()) => true,
-            Err(err) => {
-                eprintln!("user-copy guard check error: {err}");
-                false
-            }
-        };
-        println!(
-            "user-copy sequence guard:      {}",
-            if user_copy_ok { "PASS" } else { "FAIL" }
+        let user_copy_ok = passed(
+            "user-copy sequence guard",
+            verify_user_copy_guard(&mut receiver, &injector, &last_seq),
         );
 
         let copy_ok = verify_clipboard_only(&injector, &last_seq);
@@ -1240,30 +1208,15 @@ mod windows_impl {
             if copy_ok { "PASS" } else { "FAIL" }
         );
 
-        let no_restore_ok = match verify_paste_without_restore(&mut receiver, &injector, &last_seq)
-        {
-            Ok(()) => true,
-            Err(err) => {
-                eprintln!("paste-without-restore check error: {err}");
-                false
-            }
-        };
-        println!(
-            "paste-without-restore check:   {}",
-            if no_restore_ok { "PASS" } else { "FAIL" }
+        let no_restore_ok = passed(
+            "paste-without-restore check",
+            verify_paste_without_restore(&mut receiver, &injector, &last_seq),
         );
 
         // Last: it writes into the field past the ARRIVED lines the checks above read.
-        let cursor_ok = match verify_char_before_cursor(&mut receiver, &front) {
-            Ok(()) => true,
-            Err(err) => {
-                eprintln!("character before the cursor check error: {err}");
-                false
-            }
-        };
-        println!(
-            "character before the cursor:   {}",
-            if cursor_ok { "PASS" } else { "FAIL" }
+        let cursor_ok = passed(
+            "character before the cursor",
+            verify_char_before_cursor(&mut receiver, &front),
         );
 
         if errors == 0
@@ -1280,6 +1233,22 @@ mod windows_impl {
         } else {
             println!("\nFAIL");
             ExitCode::FAILURE
+        }
+    }
+
+    /// Prints how a check went.
+    fn passed(check: &str, result: Result<(), String>) -> bool {
+        let label = format!("{check}:");
+        match result {
+            Ok(()) => {
+                println!("{label:<30} PASS");
+                true
+            }
+            Err(err) => {
+                eprintln!("{check}: {err}");
+                println!("{label:<30} FAIL");
+                false
+            }
         }
     }
 
@@ -1308,12 +1277,12 @@ mod windows_impl {
                     .map_err(|e| e.to_string())?;
             }
         }
-        note_known_seq(last_seq);
+        last_seq.note_written();
 
         let snapshot = capture_clipboard_snapshot().map_err(|e| e.to_string())?;
         inflect_platform::windows::clipboard::write_clipboard_text("temporary dictated text", true)
             .map_err(|e| e.to_string())?;
-        note_known_seq(last_seq);
+        last_seq.note_written();
 
         {
             let guard = ClipboardGuard::open().map_err(|e| e.to_string())?;
@@ -1337,7 +1306,7 @@ mod windows_impl {
         }
 
         restore_clipboard_snapshot(&snapshot).map_err(|e| e.to_string())?;
-        note_known_seq(last_seq);
+        last_seq.note_written();
 
         {
             let guard = ClipboardGuard::open().map_err(|e| e.to_string())?;
@@ -1381,16 +1350,16 @@ mod windows_impl {
         let input = "first line\nsecond line\r\nthird line";
         let expected = "first line\r\nsecond line\r\nthird line";
         let res = injector.deliver(input, &PasteBehavior::default());
-        note_known_seq(last_seq);
+        last_seq.note_written();
         if res != Ok(DeliveryOutcome::Pasted) {
             injector.wait_for_pending_restore();
-            note_known_seq(last_seq);
+            last_seq.note_written();
             return Err(format!("unexpected deliver result: {res:?}"));
         }
 
         let (_, arrived_text) = receiver.wait_arrived(Duration::from_secs(2))?;
         injector.wait_for_pending_restore();
-        note_known_seq(last_seq);
+        last_seq.note_written();
 
         if arrived_text != expected {
             return Err(format!(
@@ -1424,7 +1393,7 @@ mod windows_impl {
         if injector.deliver(first, &behavior) != Ok(DeliveryOutcome::Pasted) {
             return Err("first rapid deliver did not paste".to_owned());
         }
-        note_known_seq(last_seq);
+        last_seq.note_written();
         let (_, after_first) = receiver.wait_arrived(Duration::from_secs(2))?;
         if after_first != first {
             return Err(format!(
@@ -1436,7 +1405,7 @@ mod windows_impl {
         if injector.deliver(second, &behavior) != Ok(DeliveryOutcome::Pasted) {
             return Err("second rapid deliver did not paste".to_owned());
         }
-        note_known_seq(last_seq);
+        last_seq.note_written();
         let (_, after_second) = receiver.wait_arrived(Duration::from_secs(2))?;
         if after_second != expected {
             return Err(format!(
@@ -1445,7 +1414,7 @@ mod windows_impl {
         }
 
         injector.wait_for_pending_restore();
-        note_known_seq(last_seq);
+        last_seq.note_written();
 
         // Read back the edit box after restore settles to confirm exact text landed once.
         let final_text = receiver.read_text()?;
@@ -1479,7 +1448,7 @@ mod windows_impl {
         write_probe_text("user copied this", last_seq)?;
         let _ = receiver.wait_arrived(Duration::from_secs(1));
         injector.wait_for_pending_restore();
-        note_known_seq(last_seq);
+        last_seq.note_written();
         let current = read_clipboard_text().ok().flatten();
         if current.as_deref() != Some("user copied this") {
             return Err(format!(
@@ -1529,7 +1498,7 @@ mod windows_impl {
                 restore_clipboard: false,
             },
         );
-        note_known_seq(last_seq);
+        last_seq.note_written();
         if outcome != Ok(DeliveryOutcome::CopiedToClipboard) {
             return false;
         }
@@ -1558,13 +1527,13 @@ mod windows_impl {
                 restore_clipboard: false,
             },
         );
-        note_known_seq(last_seq);
+        last_seq.note_written();
         if res != Ok(DeliveryOutcome::Pasted) {
             return Err(format!("unexpected deliver result: {res:?}"));
         }
         let (_, arrived_text) = receiver.wait_arrived(Duration::from_secs(2))?;
         injector.wait_for_pending_restore();
-        note_known_seq(last_seq);
+        last_seq.note_written();
         if arrived_text != payload {
             return Err(format!(
                 "arrived text mismatch: got={arrived_text:?} expected={payload:?}"
@@ -1726,7 +1695,7 @@ mod windows_impl {
                         restore_clipboard: false,
                     },
                 );
-                note_known_seq(&last_seq);
+                last_seq.note_written();
                 if fallback != Ok(DeliveryOutcome::CopiedToClipboard) {
                     eprintln!("UIPI check: FAIL (engine fallback copy returned {fallback:?})");
                     return ExitCode::FAILURE;
@@ -1773,7 +1742,7 @@ mod windows_impl {
         let start_ns = qpc_now_ns()?;
         let deliver_res = injector.deliver(&payload, &PasteBehavior::default());
         let after_deliver_ns = qpc_now_ns()?;
-        note_known_seq(last_seq);
+        last_seq.note_written();
         let deliver_call_ms = after_deliver_ns
             .checked_sub(start_ns)
             .ok_or_else(|| "QPC clock went backwards during deliver()".to_owned())?
@@ -1786,7 +1755,7 @@ mod windows_impl {
                 eprintln!("run {run_idx}: unexpected deliver result: {other:?}");
                 *errors += 1;
                 injector.wait_for_pending_restore();
-                note_known_seq(last_seq);
+                last_seq.note_written();
                 return Ok(());
             }
         }
@@ -1813,7 +1782,7 @@ mod windows_impl {
         }
 
         injector.wait_for_pending_restore();
-        note_known_seq(last_seq);
+        last_seq.note_written();
         let restored = read_clipboard_text().ok().flatten();
         if restored.as_deref() != Some(sentinel.as_str()) {
             eprintln!(
