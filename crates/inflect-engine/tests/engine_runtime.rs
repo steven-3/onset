@@ -3652,6 +3652,10 @@ fn a_double_tap_records_hands_free_while_the_model_still_loads() {
     rig.hotkey.emit(HotkeyEventKind::Down, at);
     assert!(wait_count(&rig, 1, is_level));
     rig.hotkey.emit(HotkeyEventKind::Up, at + 100);
+    // The first tap would take these words while its microphone is still open.
+    wait_until("the first tap's microphone stayed open", || {
+        rig.audio.stop_count.load(Ordering::SeqCst) == 1
+    });
     rig.audio.push_chunk(speech_samples(4_000));
     rig.hotkey.emit(HotkeyEventKind::DoubleTap, at + 250);
     rig.hotkey.emit(HotkeyEventKind::Up, at + 350);
