@@ -23,6 +23,9 @@ final class EmojiPanel: UIView {
     private let mark = CALayer()
     private var group = 0
     private var tones: EmojiTones?
+    /// Where the finger was when the skin tones came, and whether it has left there.
+    private var start = CGPoint.zero
+    private var isSliding = false
     private var laidOut = CGSize.zero
     private lazy var painter = EmojiPainter(size: Tokens.Size.emoji, side: EmojiCell.side, scale: max(1, traitCollection.displayScale))
     private var repeats: Timer?
@@ -60,6 +63,7 @@ final class EmojiPanel: UIView {
         }
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(held))
         hold.minimumPressDuration = KeyTiming.optionsAfter
+        hold.delegate = self
         grid.addGestureRecognizer(hold)
 
         letters.setTitle("ABC", for: .normal)
@@ -179,21 +183,37 @@ final class EmojiPanel: UIView {
 
     private func emoji(at path: IndexPath) -> Emoji { groups[path.section].items[path.item] }
 
+    /// The emoji under the finger with its yellow self, if it comes in skin tones.
+    private func toned(at point: CGPoint) -> (path: IndexPath, emoji: Emoji)? {
+        guard let path = grid.indexPathForItem(at: point) else { return nil }
+        let emoji = emoji(at: path)
+        // One used lately stands there in its tone already.
+        let plain = emoji.tones == .none ? desk.list.plain(emoji.text) ?? emoji : emoji
+        return plain.tones == .none ? nil : (path, plain)
+    }
+
+    /// A slow tap on any other emoji stays a tap.
+    override func gestureRecognizerShouldBegin(_ hold: UIGestureRecognizer) -> Bool {
+        toned(at: hold.location(in: grid)) != nil
+    }
+
     /// Held, a hand or a person shows itself in every skin tone, and the finger chooses one.
     @objc private func held(_ hold: UILongPressGestureRecognizer) {
         switch hold.state {
         case .began:
-            guard let path = grid.indexPathForItem(at: hold.location(in: grid)), let cell = grid.cellForItem(at: path) else { return }
-            var chosen = emoji(at: path)
-            // One used lately stands there in its tone already.
-            if chosen.tones == .none { chosen = desk.list.plain(chosen.text) ?? chosen }
-            guard chosen.tones != .none else { return }
+            guard let (path, emoji) = toned(at: hold.location(in: grid)), let cell = grid.cellForItem(at: path) else { return }
             onPress(.accent)
-            let row = EmojiTones(chosen, over: cell.convert(cell.bounds, to: self), in: bounds, painter: painter)
+            let shown = path.section == 0 ? self.emoji(at: path).text : desk.shown(emoji)
+            let row = EmojiTones(emoji, shown: shown, over: cell.convert(cell.bounds, to: self), in: bounds, painter: painter)
+            start = hold.location(in: self)
             addSubview(row)
             tones = row
         case .changed:
-            if tones?.choose(at: hold.location(in: self)) == true { onPress(.accent) }
+            // A finger that rests is never quite still, and the row stands off to the side of it.
+            let point = hold.location(in: self)
+            guard isSliding || hypot(point.x - start.x, point.y - start.y) > 10 else { return }
+            isSliding = true
+            if tones?.choose(at: point) == true { onPress(.accent) }
         case .ended:
             if let tones {
                 desk.choose(tones.emoji, tone: tones.chosen == 0 ? nil : tones.chosen - 1)
@@ -208,10 +228,11 @@ final class EmojiPanel: UIView {
     private func dropTones() {
         tones?.removeFromSuperview()
         tones = nil
+        isSliding = false
     }
 }
 
-extension EmojiPanel: UICollectionViewDataSource, UICollectionViewDelegate {
+extension EmojiPanel: UICollectionViewDataSource, UICollectionViewDelegate, UIGestureRecognizerDelegate {
     func numberOfSections(in collectionView: UICollectionView) -> Int { groups.count }
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { groups[section].items.count }
 
@@ -284,16 +305,17 @@ private final class PanelKey: UIButton {
     override var isHighlighted: Bool { didSet { alpha = isHighlighted ? 0.4 : 1 } }
 }
 
-/// The row of skin tones over a held emoji: yellow first, then light to dark.
+/// The row of skin tones over a held emoji: yellow first, then light to dark. The one it has now is chosen.
 private final class EmojiTones: UIView {
     let emoji: Emoji
-    private(set) var chosen = 0
+    private(set) var chosen: Int
     private var cells: [CALayer] = []
     private let mark = UIView()
 
-    init(_ emoji: Emoji, over cell: CGRect, in area: CGRect, painter: EmojiPainter) {
+    init(_ emoji: Emoji, shown: String, over cell: CGRect, in area: CGRect, painter: EmojiPainter) {
         self.emoji = emoji
         let texts = [emoji.text] + emoji.toned, side = EmojiCell.side, inset: CGFloat = 6
+        chosen = texts.firstIndex(of: shown) ?? 0
         let size = CGSize(width: side * CGFloat(texts.count) + 2 * inset, height: side + 2 * inset)
         // Above the finger, or below it in the first row: iOS cuts off what leaves the keyboard.
         let above = cell.minY - size.height - 4
@@ -315,7 +337,7 @@ private final class EmojiTones: UIView {
             layer.addSublayer(cell)
             cells.append(cell)
         }
-        mark.frame = cells[0].frame
+        mark.frame = cells[chosen].frame
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("made in code only") }
 

@@ -58,7 +58,7 @@ struct RealSpeechTests {
         let said = "Tell the driver to wait at the back entrance. We will be there soon."
         var catalog = await SpeechCatalog.current()
         if kind == .dictation { catalog.transcriber = .init() }
-        guard catalog.model(for: english)?.isInstalled == true else { return }
+        guard catalog.model(for: english)?.isInstalled == true else { try Test.cancel("English is not installed for \(kind)") }
         let recognizer = AppleRecognizer(catalog: catalog)
         let clip = try await SpokenClip.say(said)
         let words = try await recognizer.start(language: english, hints: ["Onset"])
