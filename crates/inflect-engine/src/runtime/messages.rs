@@ -396,6 +396,11 @@ pub(crate) enum EngineMsg {
     RecordVocabHits {
         ids: Vec<VocabId>,
     },
+    /// Whether the capture of `session` may use the microphone.
+    MicrophoneAnswer {
+        session: SessionId,
+        answer: PermissionState,
+    },
     /// Open the recognizer stream for a capture that is already running.
     AttachStream {
         session: SessionId,

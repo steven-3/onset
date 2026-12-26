@@ -790,6 +790,10 @@ impl TextInjector for FakeInjector {
 
 #[derive(Clone)]
 struct FakePermissions {
+    /// How often the microphone was asked about.
+    asked: Arc<AtomicUsize>,
+    /// Every answer waits for it while there is one.
+    slow: Arc<Mutex<Option<Gate>>>,
     states: Arc<Mutex<HashMap<PermissionKind, PermissionState>>>,
     opened_settings: Arc<Mutex<Vec<PermissionKind>>>,
 }
@@ -801,6 +805,8 @@ impl FakePermissions {
         map.insert(PermissionKind::Accessibility, PermissionState::Granted);
         map.insert(PermissionKind::InputMonitoring, PermissionState::Granted);
         Self {
+            asked: Arc::default(),
+            slow: Arc::default(),
             states: Arc::new(Mutex::new(map)),
             opened_settings: Arc::new(Mutex::new(Vec::new())),
         }
@@ -813,6 +819,13 @@ impl FakePermissions {
 
 impl Permissions for FakePermissions {
     fn check(&self, kind: PermissionKind) -> PermissionState {
+        if kind == PermissionKind::Microphone {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+        }
+        let slow = self.slow.lock().unwrap().clone();
+        if let Some(gate) = slow {
+            gate.wait();
+        }
         *self
             .states
             .lock()
@@ -6510,6 +6523,83 @@ fn only_raw_asks_the_recognizer_for_every_slip() {
             "{mode}: {opts:?}"
         );
     }
+}
+
+#[test]
+fn a_key_press_records_before_macos_answers_about_the_microphone() {
+    let rig = Rig::new("mic-asked-beside", "hello world");
+    rig.audio.push_chunk(speech_samples(4_800));
+    let answer = Gate::closed();
+    *rig.permissions.slow.lock().unwrap() = Some(answer.clone());
+
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    let heard = rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter()
+            .any(|e| matches!(e, ObservedEvent::Status(EngineStatus::Recording { .. })))
+            && evs.iter().any(|e| matches!(e, ObservedEvent::Level(_)))
+    });
+    answer.open();
+    assert!(heard, "the recording waited for the answer");
+
+    let before = rig.permissions.asked.load(Ordering::SeqCst);
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter()
+            .any(|e| matches!(e, ObservedEvent::Finished(h) if h.final_text == "Hello world"))
+            && matches!(evs.last(), Some(ObservedEvent::Status(EngineStatus::Ready)))
+    }));
+    assert_eq!(
+        rig.permissions.asked.load(Ordering::SeqCst),
+        before,
+        "asked again about the same dictation"
+    );
+}
+
+#[test]
+fn a_microphone_refused_since_the_last_dictation_ends_the_next_one_and_refuses_the_one_after() {
+    let rig = Rig::new("mic-refused-since", "hello world");
+    let refused = |e: &ObservedEvent| {
+        matches!(
+            e,
+            ObservedEvent::Error(InflectError::Permission(PermissionKind::Microphone))
+        )
+    };
+    rig.permissions
+        .set(PermissionKind::Microphone, PermissionState::Denied);
+
+    for times in 1..=2 {
+        rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+        assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+            evs.iter().filter(|e| refused(e)).count() == times
+                && evs.iter().any(|e| {
+                    matches!(
+                        e,
+                        ObservedEvent::Status(EngineStatus::NeedsPermission(
+                            PermissionKind::Microphone
+                        ))
+                    )
+                })
+        }));
+        rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+        assert_eq!(
+            rig.engine.status(),
+            EngineStatus::NeedsPermission(PermissionKind::Microphone)
+        );
+        assert!(!rig.audio.is_capturing.load(Ordering::SeqCst));
+    }
+    assert!(
+        rig.audio.start_count.load(Ordering::SeqCst) <= 1,
+        "the second press knew the answer"
+    );
+    assert!(rig.engine.history().unwrap().is_empty());
+
+    rig.permissions
+        .set(PermissionKind::Microphone, PermissionState::Granted);
+    rig.audio.push_chunk(speech_samples(4_800));
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| matches!(e, ObservedEvent::Level(_)))
+    }));
 }
 
 #[test]

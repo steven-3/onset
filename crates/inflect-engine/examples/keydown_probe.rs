@@ -1,6 +1,7 @@
 //! Times the engine's key-down path: from the shortcut callback to the audio source being
 //! started ("capture running") and to the observer being told the session is recording
-//! ("pill told to show").
+//! ("pill told to show"). Also from the end of a dictation to the engine answering the next
+//! question, which the bar asks before it confirms a paste.
 //!
 //! The speech helper, model store, settings and stores are the real ones. Audio is a silent
 //! in-memory source so the numbers isolate the engine from microphone start-up, which this
@@ -12,7 +13,7 @@
 use inflect_core::{
     AudioLevel, AudioSource, DataPaths, DownloadProgress, EngineObserver, EngineStatus,
     HistoryEntry, HotkeyBinding, HotkeyEvent, HotkeyEventKind, HotkeyListener, InflectError,
-    ModeId, Result, SAMPLE_RATE,
+    ModeId, PermissionKind, PermissionState, Permissions, Result, SAMPLE_RATE,
 };
 use inflect_engine::{Engine, EngineAdapters};
 use std::env;
@@ -62,9 +63,20 @@ impl AudioSource for ProbeAudio {
     fn level(&self) -> AudioLevel {
         AudioLevel::default()
     }
+}
 
-    fn requires_microphone_permission(&self) -> bool {
-        false
+/// Asks macOS about the microphone, as the app does, and takes any answer for a yes. A probe
+/// started from a terminal has no permission of its own.
+struct AskedAndGranted(Box<dyn Permissions>);
+
+impl Permissions for AskedAndGranted {
+    fn check(&self, kind: PermissionKind) -> PermissionState {
+        self.0.check(kind);
+        PermissionState::Granted
+    }
+
+    fn request(&self, _kind: PermissionKind) -> Result<PermissionState> {
+        Ok(PermissionState::Granted)
     }
 }
 
@@ -165,6 +177,7 @@ fn main() -> Result<()> {
         emitted: 0,
     });
     adapters.hotkey = Box::new(ProbeHotkey { slot: slot.clone() });
+    adapters.permissions = Box::new(AskedAndGranted(adapters.permissions));
     let engine = Engine::with_adapters(paths, adapters)?;
 
     let mut settings = engine.settings();
@@ -195,6 +208,7 @@ fn main() -> Result<()> {
 
     let mut capture = Vec::with_capacity(rounds);
     let mut status = Vec::with_capacity(rounds);
+    let mut free = Vec::with_capacity(rounds);
     let mut missing = 0usize;
     for _ in 0..rounds {
         if cold {
@@ -204,7 +218,10 @@ fn main() -> Result<()> {
         let pressed = Instant::now();
         send(HotkeyEventKind::Down);
         thread::sleep(Duration::from_millis(if cold { 1500 } else { 250 }));
+        let ended = Instant::now();
         send(HotkeyEventKind::Cancel);
+        engine.is_model_loaded();
+        free.push(ended.elapsed().as_secs_f64() * 1e3);
         thread::sleep(Duration::from_millis(150));
         let seen = marks.lock().unwrap();
         match (seen.capture_started, seen.recording_status) {
@@ -222,6 +239,7 @@ fn main() -> Result<()> {
     );
     summarize("key_down_to_capture_started", capture);
     summarize("key_down_to_recording_status", status);
+    summarize("end_to_engine_free", free);
     engine.set_observer(None);
     engine.shutdown()?;
     Ok(())

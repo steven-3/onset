@@ -39,6 +39,7 @@ use inflect_core::{
     SttOptions, SttStream, StyleChoice, TextInjector, Transcript, VocabEntry, transition,
 };
 use inflect_text::{OwnName, VocabMatcher};
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -336,6 +337,7 @@ pub(crate) fn spawn_runtime(
         vocab_store,
         audio: Some(adapters.audio),
         audio_requires_mic_permission,
+        microphone_granted: Cell::new(false),
         stt,
         hotkey: adapters.hotkey,
         injector: Arc::from(adapters.injector),
@@ -431,6 +433,9 @@ struct EngineActor {
     vocab_store: VocabStore,
     audio: Option<Box<dyn AudioSource>>,
     audio_requires_mic_permission: bool,
+    /// The last answer about the microphone was yes. A key press trusts it, see
+    /// `ask_for_microphone_again`.
+    microphone_granted: Cell<bool>,
     stt: Arc<Mutex<Box<dyn SttEngine>>>,
     hotkey: Box<dyn HotkeyListener>,
     injector: Arc<dyn TextInjector>,
@@ -798,7 +803,9 @@ impl EngineActor {
             }
             EngineMsg::Access { reply } => {
                 let (states, _) = self.maybe_log_readiness_change();
-                let _ = reply.send((states, self.status_given(|| states.microphone)));
+                self.microphone_granted
+                    .set(states.microphone == PermissionState::Granted);
+                let _ = reply.send((states, self.status_with(|| states.microphone)));
             }
             EngineMsg::RequestPermission { kind, reply } => {
                 let res = self.permissions.request(kind);
@@ -1045,6 +1052,9 @@ impl EngineActor {
             EngineMsg::MemoryPressure(pressure) => self.memory_pressure_changed(pressure),
             EngineMsg::WriterLoaded => self.writer_loaded = self.has_a_writer(),
             EngineMsg::AppInFront { app } => self.app_came_to_front(app),
+            EngineMsg::MicrophoneAnswer { session, answer } => {
+                self.microphone_answered(session, answer);
+            }
             EngineMsg::AttachStream { session } => {
                 let recording = matches!(self.session, SessionState::Recording { session: s, .. } if s == session);
                 if recording && self.loaded_model.is_some() && self.model_load_in_flight.is_none() {
@@ -1056,11 +1066,11 @@ impl EngineActor {
     }
 
     fn compute_status(&self) -> EngineStatus {
-        self.status_given(|| self.permissions.check(PermissionKind::Microphone))
+        self.status_with(|| self.ask_for_microphone())
     }
 
     /// The status, asking `microphone` for that permission only when the answer matters.
-    fn status_given(&self, microphone: impl FnOnce() -> PermissionState) -> EngineStatus {
+    fn status_with(&self, microphone: impl FnOnce() -> PermissionState) -> EngineStatus {
         match &self.session {
             SessionState::Recording { trigger, .. } => {
                 EngineStatus::Recording { trigger: *trigger }
@@ -1115,7 +1125,22 @@ impl EngineActor {
     }
 
     pub(super) fn emit_status_if_changed(&mut self) {
-        let status = self.compute_status();
+        self.tell_status(self.compute_status());
+    }
+
+    /// The same for the steps of a dictation. Each has asked about the microphone when it
+    /// started, so a yes still holds, and the app does not wait for macOS to say it again.
+    fn emit_status_of_dictation(&mut self) {
+        self.tell_status(self.status_with(|| {
+            if self.microphone_granted.get() {
+                PermissionState::Granted
+            } else {
+                self.ask_for_microphone()
+            }
+        }));
+    }
+
+    fn tell_status(&mut self, status: EngineStatus) {
         if self.last_emitted_status.as_ref() != Some(&status) {
             self.last_emitted_status = Some(status.clone());
             self.emit_observer(ObserverEvent::Status(status));
@@ -1128,9 +1153,50 @@ impl EngineActor {
         id
     }
 
+    fn ask_for_microphone(&self) -> PermissionState {
+        let answer = self.permissions.check(PermissionKind::Microphone);
+        self.microphone_granted
+            .set(answer == PermissionState::Granted);
+        answer
+    }
+
+    /// Asks beside the capture that just started. macOS takes 10 to 25 ms to answer, and
+    /// nobody should lose the start of a word to a question that is nearly always a yes.
+    fn ask_for_microphone_again(&self, session: SessionId) {
+        if !self.audio_requires_mic_permission {
+            return;
+        }
+        let permissions = self.permissions.clone();
+        let engine = self.self_tx.clone();
+        let asked = thread::Builder::new()
+            .name("inflect-ask-mic".to_owned())
+            .spawn(move || {
+                let answer = permissions.check(PermissionKind::Microphone);
+                let _ = engine.send(EngineMsg::MicrophoneAnswer { session, answer });
+            });
+        if asked.is_err() {
+            self.microphone_granted.set(false);
+        }
+    }
+
+    fn microphone_answered(&mut self, session: SessionId, answer: PermissionState) {
+        self.microphone_granted
+            .set(answer == PermissionState::Granted);
+        if answer != PermissionState::Denied {
+            return;
+        }
+        if matches!(self.session, SessionState::Recording { session: s, .. } if s == session) {
+            let error = InflectError::Permission(PermissionKind::Microphone);
+            self.fail_dictation(session, failure::Fault::Capture, error, None);
+        } else {
+            self.emit_status_if_changed();
+        }
+    }
+
     pub(super) fn preflight_for_dictation(&mut self) -> Result<ModelId> {
         if self.audio_requires_mic_permission
-            && self.permissions.check(PermissionKind::Microphone) == PermissionState::Denied
+            && !self.microphone_granted.get()
+            && self.ask_for_microphone() == PermissionState::Denied
         {
             return Err(InflectError::Permission(PermissionKind::Microphone));
         }
@@ -1154,6 +1220,8 @@ impl EngineActor {
         if self.session != SessionState::Idle {
             return Ok(());
         }
+        // Who calls this gets the refusal as the answer.
+        self.microphone_granted.set(false);
         let model_id = match self.preflight_for_dictation() {
             Ok(id) => id,
             Err(err) => {
@@ -1309,6 +1377,7 @@ impl EngineActor {
                 self.kept.dictation_started();
                 self.learning.finish();
                 if let Some(session) = self.session.session_id() {
+                    self.ask_for_microphone_again(session);
                     self.tell_expected_style(session);
                     self.look_at_app(session);
                     self.read_names(session);
@@ -1316,7 +1385,7 @@ impl EngineActor {
             }
             self.idle_unload_at = None;
         }
-        self.emit_status_if_changed();
+        self.emit_status_of_dictation();
     }
 
     fn execute_effect(
@@ -1337,7 +1406,7 @@ impl EngineActor {
             Effect::RecordHistory(pending) => self.execute_record_history(pending),
             Effect::KeepCancelled(cancelled) => self.execute_keep_cancelled(cancelled),
             Effect::Notify(notification) => match notification {
-                SessionNotification::PhaseChanged(_) => self.emit_status_if_changed(),
+                SessionNotification::PhaseChanged(_) => self.emit_status_of_dictation(),
                 SessionNotification::Completed { .. } => {}
                 SessionNotification::Cancelled { session, reason } => {
                     self.record_dictation_cancelled(session, reason);
