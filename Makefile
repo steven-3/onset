@@ -4,7 +4,7 @@ export PATH := $(HOME)/.cargo/bin:$(PATH)
 # targets work from a shell that does not have cargo on PATH.
 CARGO ?= $(shell command -v cargo 2>/dev/null || echo $(HOME)/.cargo/bin/cargo)
 INFLECT_HOME ?= $(CURDIR)/target/e2e-home
-INFLECT_MODELS_DIR ?= $(HOME)/Library/Application Support/Inflect/models
+INFLECT_MODELS_DIR ?= $(shell ./scripts/models-dir.sh)
 SPIKE_MANIFEST ?= $(CURDIR)/.audit/fixtures/stt/manifest.json
 BENCH_WARM_REPEATS ?= 10
 BENCH_COLD_REPEATS ?= 3
@@ -31,6 +31,7 @@ LINT_TARGET ?=
 check-lint:
 	python3 scripts/generate-tokens.py --check
 	python3 scripts/parity.py --check
+	python3 scripts/tests.py
 	$(CARGO) fmt --all -- --check
 	$(CARGO) clippy --workspace --all-targets $(if $(LINT_TARGET),--target $(LINT_TARGET)) -- -D warnings
 
@@ -49,6 +50,7 @@ check-helpers:
 	$(CARGO) clippy -p inflect-stt --features native --all-targets -- -D warnings
 	$(CARGO) clippy -p inflect-llm --features local-llama-worker --all-targets -- -D warnings
 	$(CARGO) test -p inflect-stt --features native
+	$(CARGO) test -p inflect-llm --features local-llama-worker --bin inflect-llm-worker
 
 check-windows:
 	./scripts/check-windows.sh
