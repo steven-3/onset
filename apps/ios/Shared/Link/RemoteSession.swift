@@ -118,7 +118,7 @@ final class RemoteSession: Dictating {
         if beat == nil || beat?.revision != note?.revision || beat?.launch != note?.launch {
             note = parts.folder.read(AppNote.self, from: .app)
         }
-        guard let run else { return follow(beat) }
+        guard var run else { return follow(beat) }
         if !run.isOurs, isTaken(run.id) || run.isPrivate && !parts.isFieldPrivate() {
             // Another keyboard has it, or this one is over another field by now.
             close()
@@ -128,7 +128,8 @@ final class RemoteSession: Dictating {
         if let problem = run.problem { return give(up: run, problem) }
 
         if let dictation = note?.dictation, dictation.id == run.id {
-            self.run?.launch = note?.launch
+            run.launch = note?.launch
+            self.run = run
             show(dictation)
             if let end = dictation.end { return finish(run.id, end.result(mode: dictation.mode), at: end.at) }
         } else if run.launch != nil {
