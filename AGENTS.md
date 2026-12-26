@@ -27,6 +27,7 @@
   scripts/handoff.sh <old-commit> <new-commit>
   ```
   and send the plain-text output to the other platform's maintainers.
+- When branches are merged, run `scripts/clean-worktrees.sh` to list the build folders of finished worktrees, and `--yes` to delete them. Each one holds up to 24 GB.
 - Keep commits isolated from live user state: pass a temporary `INFLECT_HOME` and a unique `INFLECT_PASTEBOARD` when running checks or CLI commands.
 
 ## Model runs
