@@ -12,7 +12,7 @@ use crate::windows::keycodes::{
 use inflect_core::{HotkeyEvent, HotkeyEventKind, HotkeyTimestampUnit, Modifier};
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -92,12 +92,6 @@ pub enum EventFilterOutcome {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WindowsEventTimeSource {
-    TickCount,
-    CallbackTime,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RawKeyboardPacket {
     pub is_keyboard_type: bool,
     pub has_device: bool,
@@ -135,7 +129,6 @@ impl RawKeyboardProcessResult {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResolvedWindowsEventTime {
-    pub source: WindowsEventTimeSource,
     pub monotonic_ns: u64,
     pub epoch_ms: u64,
 }
@@ -273,13 +266,11 @@ pub struct LlProcessResult {
     pub prior_event: Option<(HotkeyEvent, u64)>,
     pub decision: DispatchDecision,
     pub monotonic_ns: u64,
-    pub time_source: WindowsEventTimeSource,
     pub first_event_triggered: bool,
     pub reenable_confirmed_count: Option<u64>,
     pub needs_menu_mask: bool,
     pub arm_altgr_defer_timer: bool,
     pub cancel_altgr_defer_timer: bool,
-    pub ignored_injected_matched_binding: bool,
     pub ignored: bool,
 }
 
@@ -361,7 +352,6 @@ pub fn resolve_windows_event_time(
     now_epoch_ms: u64,
 ) -> ResolvedWindowsEventTime {
     let fallback = ResolvedWindowsEventTime {
-        source: WindowsEventTimeSource::CallbackTime,
         monotonic_ns: now_monotonic_ns,
         epoch_ms: now_epoch_ms,
     };
@@ -373,7 +363,6 @@ pub fn resolve_windows_event_time(
         return fallback;
     }
     ResolvedWindowsEventTime {
-        source: WindowsEventTimeSource::TickCount,
         monotonic_ns: now_monotonic_ns.saturating_sub(age_ms.saturating_mul(1_000_000)),
         epoch_ms: now_epoch_ms.saturating_sub(age_ms),
     }
@@ -1279,13 +1268,10 @@ pub struct WindowsHotkeyProcessor {
     rebind_swallowed_keys: SwallowedKeys,
     raw_key_states: RawKeyStateTable,
     pending_deferred_lctrl: Option<DeferredLeftControl>,
-    ignored_injected_modifiers: ModifierState,
-    ignored_injected_binding_events: u64,
     accept_injected: bool,
     swallow_enabled: bool,
     stopping: bool,
     local_generation: u64,
-    first_event_time_source: Option<WindowsEventTimeSource>,
 }
 
 impl WindowsHotkeyProcessor {
@@ -1306,13 +1292,10 @@ impl WindowsHotkeyProcessor {
             rebind_swallowed_keys: SwallowedKeys::default(),
             raw_key_states: RawKeyStateTable::default(),
             pending_deferred_lctrl: None,
-            ignored_injected_modifiers: ModifierState::EMPTY,
-            ignored_injected_binding_events: 0,
             accept_injected,
             swallow_enabled,
             stopping: false,
             local_generation: 0,
-            first_event_time_source: None,
         }
     }
 
@@ -1326,14 +1309,6 @@ impl WindowsHotkeyProcessor {
 
     pub fn modifiers(&self) -> ModifierState {
         self.decoder.modifiers()
-    }
-
-    pub fn first_event_time_source(&self) -> Option<WindowsEventTimeSource> {
-        self.first_event_time_source
-    }
-
-    pub fn ignored_injected_binding_events(&self) -> u64 {
-        self.ignored_injected_binding_events
     }
 
     pub fn has_pending_deferred_lctrl(&self) -> bool {
@@ -1402,7 +1377,6 @@ impl WindowsHotkeyProcessor {
         self.rebind_swallowed_keys.extend_from(&self.swallowed_keys);
         self.binding = compiled;
         self.pending_deferred_lctrl = None;
-        self.ignored_injected_modifiers = ModifierState::EMPTY;
         self.state_machine.apply_compiled(compiled);
         self.swallow_enabled = !self.state_machine.is_modifier_only();
         self.signals.set_shortcut_active(false);
@@ -1458,12 +1432,9 @@ impl WindowsHotkeyProcessor {
         };
         let reenable_confirmed_count = confirmed_reenable.then(|| self.signals.record_reenable());
 
-        let filter_outcome = filter_ll_event(event.extra_info, event.flags, self.accept_injected);
-        if filter_outcome != EventFilterOutcome::Accept {
-            let ignored_injected_matched_binding = filter_outcome
-                == EventFilterOutcome::IgnoreInjected
-                && !is_synthetic_altgr
-                && self.track_ignored_injected_event(phys_key, event.transition);
+        if filter_ll_event(event.extra_info, event.flags, self.accept_injected)
+            != EventFilterOutcome::Accept
+        {
             return LlProcessResult {
                 prior_event: None,
                 decision: DispatchDecision {
@@ -1471,22 +1442,17 @@ impl WindowsHotkeyProcessor {
                     swallow: false,
                 },
                 monotonic_ns: now_monotonic_ns,
-                time_source: WindowsEventTimeSource::CallbackTime,
                 first_event_triggered: false,
                 reenable_confirmed_count,
                 needs_menu_mask: false,
                 arm_altgr_defer_timer: false,
                 cancel_altgr_defer_timer: false,
-                ignored_injected_matched_binding,
                 ignored: true,
             };
         }
 
         let resolved =
             resolve_windows_event_time(event.time_ms, now_tick_ms, now_monotonic_ns, now_epoch_ms);
-        if self.first_event_time_source.is_none() {
-            self.first_event_time_source = Some(resolved.source);
-        }
         let first_event_triggered = !self.signals.has_received_event()
             && self.signals.record_event(HotkeyTimestampUnit::CallbackTime);
 
@@ -1574,13 +1540,11 @@ impl WindowsHotkeyProcessor {
                     swallow: false,
                 },
                 monotonic_ns: resolved.monotonic_ns,
-                time_source: resolved.source,
                 first_event_triggered,
                 reenable_confirmed_count,
                 needs_menu_mask: false,
                 arm_altgr_defer_timer: true,
                 cancel_altgr_defer_timer: false,
-                ignored_injected_matched_binding: false,
                 ignored: false,
             };
         }
@@ -1622,80 +1586,13 @@ impl WindowsHotkeyProcessor {
             prior_event,
             decision,
             monotonic_ns: resolved.monotonic_ns,
-            time_source: resolved.source,
             first_event_triggered,
             reenable_confirmed_count,
             needs_menu_mask,
             arm_altgr_defer_timer: false,
             cancel_altgr_defer_timer,
-            ignored_injected_matched_binding: false,
             ignored: false,
         }
-    }
-
-    fn track_ignored_injected_event(
-        &mut self,
-        phys_key: PhysicalKey,
-        transition: RawKeyTransition,
-    ) -> bool {
-        let mod_bit = ModifierState::from_physical_key(phys_key);
-        let was_mod_set = !mod_bit.is_empty() && self.ignored_injected_modifiers.contains(mod_bit);
-        if !mod_bit.is_empty() {
-            match transition {
-                RawKeyTransition::Down => {
-                    self.ignored_injected_modifiers =
-                        self.ignored_injected_modifiers.union(mod_bit);
-                }
-                RawKeyTransition::Up => {
-                    self.ignored_injected_modifiers =
-                        self.ignored_injected_modifiers.without(mod_bit);
-                }
-            }
-        }
-        if transition != RawKeyTransition::Down {
-            return false;
-        }
-        let matched = match self.binding {
-            CompiledBinding::ModifierOnly(target) => {
-                !was_mod_set && phys_key.matches_modifier(target)
-            }
-            CompiledBinding::Combo {
-                modifiers,
-                modifier_len,
-                key,
-                requires_fn,
-            } => {
-                if phys_key != key {
-                    false
-                } else {
-                    let combined = self
-                        .decoder
-                        .modifiers()
-                        .union(self.ignored_injected_modifiers);
-                    let effective = if requires_fn {
-                        combined
-                    } else {
-                        combined.without(ModifierState::FN)
-                    };
-                    let mut allowed = ModifierState::EMPTY;
-                    let mut all_present = true;
-                    for &req in &modifiers[..usize::from(modifier_len)] {
-                        let mask = ModifierState::mask_for(req);
-                        if !effective.intersects(mask) {
-                            all_present = false;
-                            break;
-                        }
-                        allowed = allowed.union(mask);
-                    }
-                    all_present && effective.without(allowed).is_empty()
-                }
-            }
-        };
-        if matched {
-            self.ignored_injected_binding_events =
-                self.ignored_injected_binding_events.saturating_add(1);
-        }
-        matched
     }
 
     fn dispatch_deferred_lctrl(
@@ -1781,13 +1678,11 @@ impl WindowsHotkeyProcessor {
                         swallow,
                     },
                     monotonic_ns: resolved.monotonic_ns,
-                    time_source: resolved.source,
                     first_event_triggered,
                     reenable_confirmed_count,
                     needs_menu_mask: false,
                     arm_altgr_defer_timer: false,
                     cancel_altgr_defer_timer: true,
-                    ignored_injected_matched_binding: false,
                     ignored: !swallow,
                 }
             }
@@ -1827,13 +1722,11 @@ impl WindowsHotkeyProcessor {
                         swallow: was_swallowed,
                     },
                     monotonic_ns: resolved.monotonic_ns,
-                    time_source: resolved.source,
                     first_event_triggered,
                     reenable_confirmed_count,
                     needs_menu_mask: false,
                     arm_altgr_defer_timer: false,
                     cancel_altgr_defer_timer: true,
-                    ignored_injected_matched_binding: false,
                     ignored: false,
                 }
             }
@@ -1937,7 +1830,6 @@ impl WindowsHotkeyProcessor {
     ) -> Option<(HotkeyEvent, u64)> {
         let release = if force_release_hold {
             self.pending_deferred_lctrl = None;
-            self.ignored_injected_modifiers = ModifierState::EMPTY;
             self.raw_key_states.clear();
             self.swallowed_keys.clear();
             self.rebind_swallowed_keys.clear();
@@ -2090,160 +1982,6 @@ impl CallbackDeliveryGate {
             ))
         } else {
             None
-        }
-    }
-}
-
-pub fn emit_release_if_active_at(
-    signals: &TapSignals,
-    now_monotonic_ns: u64,
-    now_epoch_ms: u64,
-) -> Option<(HotkeyEvent, u64)> {
-    if signals.is_shortcut_active() {
-        signals.set_shortcut_active(false);
-        Some((
-            HotkeyEvent {
-                kind: HotkeyEventKind::Up,
-                at_ms: now_epoch_ms,
-            },
-            now_monotonic_ns,
-        ))
-    } else {
-        None
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct WindowsHotkeyHealth {
-    pub keyboard_hook_live: bool,
-    pub raw_input_registered: bool,
-    pub witness_is_raw_input_target: bool,
-    pub wts_session_registered: bool,
-    pub power_notify_registered: bool,
-    pub desktop_win_event_registered: bool,
-    pub foreground_win_event_registered: bool,
-    pub ignored_injected_binding_events: u64,
-    pub last_hook_install_error: Option<u32>,
-    pub first_event_time_source: Option<WindowsEventTimeSource>,
-}
-
-const TIME_SOURCE_NONE: u8 = 0;
-const TIME_SOURCE_TICK_COUNT: u8 = 1;
-const TIME_SOURCE_CALLBACK_TIME: u8 = 2;
-const HOOK_ERROR_PRESENT_BIT: u64 = 1_u64 << 32;
-
-#[derive(Debug, Default)]
-pub struct WindowsHealthSignals {
-    keyboard_hook_live: AtomicBool,
-    raw_input_registered: AtomicBool,
-    witness_is_raw_input_target: AtomicBool,
-    wts_session_registered: AtomicBool,
-    power_notify_registered: AtomicBool,
-    desktop_win_event_registered: AtomicBool,
-    foreground_win_event_registered: AtomicBool,
-    ignored_injected_binding_events: AtomicU64,
-    last_hook_install_error: AtomicU64,
-    first_event_time_source: AtomicU8,
-}
-
-impl WindowsHealthSignals {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn keyboard_hook_live(&self) -> bool {
-        self.keyboard_hook_live.load(Ordering::Acquire)
-    }
-
-    pub fn set_keyboard_hook_live(&self, live: bool) {
-        self.keyboard_hook_live.store(live, Ordering::Release);
-    }
-
-    pub fn set_raw_input_registered(&self, live: bool) {
-        self.raw_input_registered.store(live, Ordering::Release);
-    }
-
-    pub fn set_witness_is_raw_input_target(&self, is_target: bool) {
-        self.witness_is_raw_input_target
-            .store(is_target, Ordering::Release);
-    }
-
-    pub fn set_wts_session_registered(&self, live: bool) {
-        self.wts_session_registered.store(live, Ordering::Release);
-    }
-
-    pub fn set_power_notify_registered(&self, live: bool) {
-        self.power_notify_registered.store(live, Ordering::Release);
-    }
-
-    pub fn set_desktop_win_event_registered(&self, live: bool) {
-        self.desktop_win_event_registered
-            .store(live, Ordering::Release);
-    }
-
-    pub fn set_foreground_win_event_registered(&self, live: bool) {
-        self.foreground_win_event_registered
-            .store(live, Ordering::Release);
-    }
-
-    pub fn record_ignored_injected_binding_event(&self) -> u64 {
-        self.ignored_injected_binding_events
-            .fetch_add(1, Ordering::AcqRel)
-            + 1
-    }
-
-    pub fn record_hook_install_error(&self, code: u32) {
-        self.last_hook_install_error
-            .store(HOOK_ERROR_PRESENT_BIT | u64::from(code), Ordering::Release);
-    }
-
-    pub fn record_first_event_time_source(&self, source: WindowsEventTimeSource) {
-        let encoded = match source {
-            WindowsEventTimeSource::TickCount => TIME_SOURCE_TICK_COUNT,
-            WindowsEventTimeSource::CallbackTime => TIME_SOURCE_CALLBACK_TIME,
-        };
-        let _ = self.first_event_time_source.compare_exchange(
-            TIME_SOURCE_NONE,
-            encoded,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        );
-    }
-
-    pub fn clear_live_registrations(&self) {
-        self.set_keyboard_hook_live(false);
-        self.set_raw_input_registered(false);
-        self.set_witness_is_raw_input_target(false);
-        self.set_wts_session_registered(false);
-        self.set_power_notify_registered(false);
-        self.set_desktop_win_event_registered(false);
-        self.set_foreground_win_event_registered(false);
-    }
-
-    pub fn snapshot(&self) -> WindowsHotkeyHealth {
-        let raw_err = self.last_hook_install_error.load(Ordering::Acquire);
-        let last_hook_install_error = ((raw_err & HOOK_ERROR_PRESENT_BIT) != 0)
-            .then_some((raw_err & u64::from(u32::MAX)) as u32);
-        let first_event_time_source = match self.first_event_time_source.load(Ordering::Acquire) {
-            TIME_SOURCE_TICK_COUNT => Some(WindowsEventTimeSource::TickCount),
-            TIME_SOURCE_CALLBACK_TIME => Some(WindowsEventTimeSource::CallbackTime),
-            _ => None,
-        };
-        WindowsHotkeyHealth {
-            keyboard_hook_live: self.keyboard_hook_live.load(Ordering::Acquire),
-            raw_input_registered: self.raw_input_registered.load(Ordering::Acquire),
-            witness_is_raw_input_target: self.witness_is_raw_input_target.load(Ordering::Acquire),
-            wts_session_registered: self.wts_session_registered.load(Ordering::Acquire),
-            power_notify_registered: self.power_notify_registered.load(Ordering::Acquire),
-            desktop_win_event_registered: self.desktop_win_event_registered.load(Ordering::Acquire),
-            foreground_win_event_registered: self
-                .foreground_win_event_registered
-                .load(Ordering::Acquire),
-            ignored_injected_binding_events: self
-                .ignored_injected_binding_events
-                .load(Ordering::Acquire),
-            last_hook_install_error,
-            first_event_time_source,
         }
     }
 }

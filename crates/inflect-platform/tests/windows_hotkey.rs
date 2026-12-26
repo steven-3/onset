@@ -13,9 +13,8 @@ use inflect_platform::windows::hotkey_logic::{
     WM_KEYDOWN_MSG, WM_KEYUP_MSG, WM_SYSKEYDOWN_MSG, WM_SYSKEYUP_MSG, WTS_CONSOLE_CONNECT_VAL,
     WTS_CONSOLE_DISCONNECT_VAL, WTS_REMOTE_CONNECT_VAL, WTS_REMOTE_DISCONNECT_VAL,
     WTS_SESSION_LOCK_VAL, WTS_SESSION_LOGOFF_VAL, WTS_SESSION_LOGON_VAL, WTS_SESSION_UNLOCK_VAL,
-    WindowsEventTimeSource, WindowsHealthSignals, WindowsHotkeyHealth, WindowsHotkeyProcessor,
-    WindowsKeyDecoder, WitnessDecision, classify_power_broadcast, classify_win_event,
-    classify_wts_session_change, decode_ll_transition, deliver_event_batch,
+    WindowsHotkeyProcessor, WindowsKeyDecoder, WitnessDecision, classify_power_broadcast,
+    classify_win_event, classify_wts_session_change, decode_ll_transition, deliver_event_batch,
     event_needs_layout_check, filter_ll_event, inspect_keyboard_raw_input_ownership,
     parse_accept_injected_env, raw_keyboard_packet_is_hardware_key, resolve_windows_event_time,
     wait_and_join_thread,
@@ -934,31 +933,26 @@ fn tracks_key_repeats_for_combo_escape_and_modifier_auto_repeats() {
 fn resolves_windows_tick_timestamps_including_49_day_wraparound_and_rejects_bad_ticks() {
     // Normal event 15 ms old.
     let normal = resolve_windows_event_time(10_000, 10_015, BASE_MONO_NS, BASE_EPOCH_MS);
-    assert_eq!(normal.source, WindowsEventTimeSource::TickCount);
     assert_eq!(normal.epoch_ms, BASE_EPOCH_MS - 15);
     assert_eq!(normal.monotonic_ns, BASE_MONO_NS - 15_000_000);
 
     // 32-bit GetTickCount wraparound: raw = 0xFFFF_FFFC, now = 0x0000_000E -> age = 18 ms.
     let wrapped = resolve_windows_event_time(0xFFFF_FFFC, 0x0000_000E, BASE_MONO_NS, BASE_EPOCH_MS);
-    assert_eq!(wrapped.source, WindowsEventTimeSource::TickCount);
     assert_eq!(wrapped.epoch_ms, BASE_EPOCH_MS - 18);
     assert_eq!(wrapped.monotonic_ns, BASE_MONO_NS - 18_000_000);
 
     // Zero timestamp -> fallback to callback time.
     let zero = resolve_windows_event_time(0, 500, BASE_MONO_NS, BASE_EPOCH_MS);
-    assert_eq!(zero.source, WindowsEventTimeSource::CallbackTime);
     assert_eq!(zero.epoch_ms, BASE_EPOCH_MS);
     assert_eq!(zero.monotonic_ns, BASE_MONO_NS);
 
     // Future timestamp (50 ms ahead) -> fallback to callback time.
     let future = resolve_windows_event_time(10_050, 10_000, BASE_MONO_NS, BASE_EPOCH_MS);
-    assert_eq!(future.source, WindowsEventTimeSource::CallbackTime);
     assert_eq!(future.epoch_ms, BASE_EPOCH_MS);
     assert_eq!(future.monotonic_ns, BASE_MONO_NS);
 
     // Stale timestamp (> 5_000 ms old) -> fallback to callback time.
     let stale = resolve_windows_event_time(10_000, 15_001, BASE_MONO_NS, BASE_EPOCH_MS);
-    assert_eq!(stale.source, WindowsEventTimeSource::CallbackTime);
     assert_eq!(stale.epoch_ms, BASE_EPOCH_MS);
     assert_eq!(stale.monotonic_ns, BASE_MONO_NS);
 }
@@ -1783,11 +1777,6 @@ fn backward_wall_clock_jump_does_not_turn_hold_into_tap_or_double_tap() {
             at_ms: BASE_EPOCH_MS + 6_150,
         })
     );
-    assert_eq!(down.time_source, WindowsEventTimeSource::TickCount);
-    assert_eq!(
-        proc.first_event_time_source(),
-        Some(WindowsEventTimeSource::TickCount)
-    );
 
     // Forward wall-clock jump during a genuine quick double-tap still detects DoubleTap.
     let (mut dt_proc, _) = make_processor("Right Control", false);
@@ -1797,10 +1786,6 @@ fn backward_wall_clock_jump_does_not_turn_hold_into_tap_or_double_tap() {
         BASE_MONO_NS,
         BASE_EPOCH_MS,
         false,
-    );
-    assert_eq!(
-        dt_proc.first_event_time_source(),
-        Some(WindowsEventTimeSource::CallbackTime)
     );
     let _ = dt_proc.process_ll_event(
         ll_up(VK_RCONTROL, SCAN_LCTRL, LLKHF_EXTENDED, 10_100),
@@ -2777,145 +2762,6 @@ fn raw_input_ownership_coordinates_process_owner_and_never_removes_another_windo
         RawInputClaimOutcome::OwnedByOther
     );
     assert_eq!(reg_calls, 2);
-}
-
-#[test]
-fn windows_health_tracks_registrations_hook_error_time_source_and_ignored_injected_binding_matches()
-{
-    let health = WindowsHealthSignals::new();
-    assert_eq!(health.snapshot(), WindowsHotkeyHealth::default());
-
-    health.set_keyboard_hook_live(true);
-    health.set_raw_input_registered(true);
-    health.set_witness_is_raw_input_target(true);
-    health.set_wts_session_registered(false);
-    health.set_power_notify_registered(true);
-    health.set_desktop_win_event_registered(true);
-    health.set_foreground_win_event_registered(true);
-    health.record_hook_install_error(1428);
-    health.record_first_event_time_source(WindowsEventTimeSource::TickCount);
-    // Subsequent time source updates do not overwrite the first-event source.
-    health.record_first_event_time_source(WindowsEventTimeSource::CallbackTime);
-    assert_eq!(health.record_ignored_injected_binding_event(), 1);
-
-    let snap = health.snapshot();
-    assert!(snap.keyboard_hook_live);
-    assert!(snap.raw_input_registered);
-    assert!(snap.witness_is_raw_input_target);
-    assert!(!snap.wts_session_registered);
-    assert!(snap.power_notify_registered);
-    assert!(snap.desktop_win_event_registered);
-    assert!(snap.foreground_win_event_registered);
-    assert_eq!(snap.ignored_injected_binding_events, 1);
-    assert_eq!(snap.last_hook_install_error, Some(1428));
-    assert_eq!(
-        snap.first_event_time_source,
-        Some(WindowsEventTimeSource::TickCount)
-    );
-
-    health.clear_live_registrations();
-    let stopped = health.snapshot();
-    assert!(!stopped.keyboard_hook_live);
-    assert!(!stopped.raw_input_registered);
-    assert!(!stopped.witness_is_raw_input_target);
-    assert_eq!(stopped.last_hook_install_error, Some(1428));
-    assert_eq!(stopped.ignored_injected_binding_events, 1);
-
-    // Processor counts ignored injected presses that match a modifier-only binding (e.g. Parsec/Synergy),
-    // skips repeats and non-matching keys, and never counts Onset's own INPUT_MARKER events.
-    let (mut mod_proc, _) = make_processor("Right Control", false);
-    let r1 = mod_proc.process_ll_event(
-        ll_down(
-            VK_RCONTROL,
-            SCAN_LCTRL,
-            LLKHF_EXTENDED | LLKHF_INJECTED,
-            100,
-        ),
-        100,
-        BASE_MONO_NS,
-        BASE_EPOCH_MS,
-        false,
-    );
-    assert!(r1.ignored);
-    assert!(r1.ignored_injected_matched_binding);
-    // Repeat while injected modifier is held does not double-count.
-    let r1_rep = mod_proc.process_ll_event(
-        ll_down(
-            VK_RCONTROL,
-            SCAN_LCTRL,
-            LLKHF_EXTENDED | LLKHF_INJECTED,
-            150,
-        ),
-        150,
-        BASE_MONO_NS + 50_000_000,
-        BASE_EPOCH_MS + 50,
-        false,
-    );
-    assert!(!r1_rep.ignored_injected_matched_binding);
-    let _ = mod_proc.process_ll_event(
-        ll_up(
-            VK_RCONTROL,
-            SCAN_LCTRL,
-            LLKHF_EXTENDED | LLKHF_INJECTED,
-            200,
-        ),
-        200,
-        BASE_MONO_NS + 100_000_000,
-        BASE_EPOCH_MS + 100,
-        false,
-    );
-    // Non-matching injected key does not increment count.
-    let other = mod_proc.process_ll_event(
-        ll_down(u32::from(b'A'), 0x1E, LLKHF_INJECTED, 250),
-        250,
-        BASE_MONO_NS + 150_000_000,
-        BASE_EPOCH_MS + 150,
-        false,
-    );
-    assert!(!other.ignored_injected_matched_binding);
-    assert_eq!(mod_proc.ignored_injected_binding_events(), 1);
-
-    // Combo binding: injected Ctrl+V matches once; plain injected V or INPUT_MARKER Ctrl+V does not.
-    let (mut combo_proc, _) = make_processor("Control+V", false);
-    let plain_v = combo_proc.process_ll_event(
-        ll_down(u32::from(b'V'), 0x2F, LLKHF_INJECTED, 300),
-        300,
-        BASE_MONO_NS,
-        BASE_EPOCH_MS,
-        false,
-    );
-    assert!(!plain_v.ignored_injected_matched_binding);
-
-    let _ = combo_proc.process_ll_event(
-        ll_down(VK_LCONTROL, SCAN_LCTRL, LLKHF_INJECTED, 400),
-        400,
-        BASE_MONO_NS + 100_000_000,
-        BASE_EPOCH_MS + 100,
-        false,
-    );
-    let inj_combo = combo_proc.process_ll_event(
-        ll_down(u32::from(b'V'), 0x2F, LLKHF_INJECTED, 410),
-        410,
-        BASE_MONO_NS + 110_000_000,
-        BASE_EPOCH_MS + 110,
-        false,
-    );
-    assert!(inj_combo.ignored);
-    assert!(inj_combo.ignored_injected_matched_binding);
-    assert_eq!(combo_proc.ignored_injected_binding_events(), 1);
-
-    let mut marker_v = ll_down(u32::from(b'V'), 0x2F, LLKHF_INJECTED, 420);
-    marker_v.extra_info = INPUT_MARKER;
-    let marker_res = combo_proc.process_ll_event(
-        marker_v,
-        420,
-        BASE_MONO_NS + 120_000_000,
-        BASE_EPOCH_MS + 120,
-        false,
-    );
-    assert!(marker_res.ignored);
-    assert!(!marker_res.ignored_injected_matched_binding);
-    assert_eq!(combo_proc.ignored_injected_binding_events(), 1);
 }
 
 #[test]

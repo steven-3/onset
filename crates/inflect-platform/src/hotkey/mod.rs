@@ -66,11 +66,6 @@ impl PlatformHotkeyListener {
         self.inner.received_event()
     }
 
-    #[cfg(target_os = "windows")]
-    pub fn windows_health(&self) -> crate::windows::WindowsHotkeyHealth {
-        self.inner.health()
-    }
-
     pub fn active_layout_has_altgr() -> bool {
         #[cfg(target_os = "windows")]
         {

@@ -7,11 +7,11 @@ use crate::windows::hotkey_logic::{
     HID_USAGE_GENERIC_KEYBOARD, HID_USAGE_PAGE_GENERIC, HOLD_POLL_INTERVAL_MS, LayoutAltGrCache,
     LayoutLookup, RawInputClaimOutcome, RawInputOwnerRegistry, RawInputOwnership,
     RawInputRegistrationEntry, RawKeyboardPacket, RawLlKeyEvent, RetryUntilOkOnce,
-    STOP_JOIN_TIMEOUT, SharedWindowsBinding, SystemNotice, WindowsHealthSignals,
-    WindowsHotkeyHealth, WindowsHotkeyProcessor, classify_power_broadcast, classify_win_event,
-    classify_wts_session_change, decode_ll_transition, deliver_event_batch,
-    event_needs_layout_check, inspect_keyboard_raw_input_ownership, parse_accept_injected_env,
-    plan_system_notice, wait_and_join_thread,
+    STOP_JOIN_TIMEOUT, SharedWindowsBinding, SystemNotice, WindowsHotkeyProcessor,
+    classify_power_broadcast, classify_win_event, classify_wts_session_change,
+    decode_ll_transition, deliver_event_batch, event_needs_layout_check,
+    inspect_keyboard_raw_input_ownership, parse_accept_injected_env, plan_system_notice,
+    wait_and_join_thread,
 };
 use crate::windows::keycodes::{
     VK_MENU_MASK, async_key_state_is_down, layout_has_altgr_with, physical_to_vk,
@@ -207,11 +207,6 @@ struct ReadyHook {
     tap_kind: HotkeyTapKind,
 }
 
-enum StartupFailure {
-    HookInstall { code: u32, err: InflectError },
-    Other(InflectError),
-}
-
 struct RunningHook {
     exit_state: Arc<LoopExitState>,
     ensure_slot: EnsureReplySlot,
@@ -222,7 +217,7 @@ struct RunningHook {
     delivery_gate: Arc<CallbackDeliveryGate>,
     tap_kind: HotkeyTapKind,
     signals: Arc<TapSignals>,
-    health_signals: Arc<WindowsHealthSignals>,
+    hook_live: Arc<AtomicBool>,
 }
 
 struct ThreadHookState {
@@ -241,14 +236,11 @@ struct ThreadHookState {
     callback: TimestampedCallback,
     delivery_gate: Arc<CallbackDeliveryGate>,
     signals: Arc<TapSignals>,
-    health_signals: Arc<WindowsHealthSignals>,
+    hook_live: Arc<AtomicBool>,
     hooks: HotkeyTapHooks,
     exit_state: Arc<LoopExitState>,
     ensure_slot: EnsureReplySlot,
-    startup_ready: Option<(
-        mpsc::SyncSender<std::result::Result<ReadyHook, StartupFailure>>,
-        ReadyHook,
-    )>,
+    startup_ready: Option<(mpsc::SyncSender<Result<ReadyHook>>, ReadyHook)>,
     pending_events: VecDeque<(HotkeyEvent, u64)>,
     drain_events_posted: bool,
     drain_hooks_posted: bool,
@@ -272,13 +264,9 @@ impl ThreadHookState {
         match os_raw_ownership {
             Some(RawInputOwnership::OwnedBySelf) => {
                 self.raw_input_registered = true;
-                self.health_signals.set_raw_input_registered(true);
-                self.health_signals.set_witness_is_raw_input_target(true);
             }
             Some(RawInputOwnership::OwnedByOther(_)) => {
                 self.raw_input_registered = false;
-                self.health_signals.set_raw_input_registered(false);
-                self.health_signals.set_witness_is_raw_input_target(false);
             }
             Some(RawInputOwnership::Unregistered) => {
                 let hwnd = self.hwnd;
@@ -307,15 +295,8 @@ impl ThreadHookState {
                     RawInputClaimOutcome::Claimed | RawInputClaimOutcome::AlreadyOwnedBySelf
                 );
                 self.raw_input_registered = live;
-                self.health_signals.set_raw_input_registered(live);
-                self.health_signals.set_witness_is_raw_input_target(live);
             }
-            None => {
-                self.health_signals
-                    .set_raw_input_registered(self.raw_input_registered);
-                self.health_signals
-                    .set_witness_is_raw_input_target(self.raw_input_registered);
-            }
+            None => {}
         }
 
         if !self.wts_registered {
@@ -325,7 +306,6 @@ impl ThreadHookState {
                 let _err = unsafe { GetLastError() };
             }
             self.wts_registered = ok;
-            self.health_signals.set_wts_session_registered(ok);
         }
 
         if self.power_notify == 0 {
@@ -336,7 +316,6 @@ impl ThreadHookState {
                 let _err = unsafe { GetLastError() };
             }
             self.power_notify = handle;
-            self.health_signals.set_power_notify_registered(handle != 0);
         }
 
         if self.desktop_win_event.is_null() {
@@ -355,8 +334,6 @@ impl ThreadHookState {
                 let _err = unsafe { GetLastError() };
             }
             self.desktop_win_event = hook;
-            self.health_signals
-                .set_desktop_win_event_registered(!hook.is_null());
         }
 
         if self.foreground_win_event.is_null() {
@@ -375,8 +352,6 @@ impl ThreadHookState {
                 let _err = unsafe { GetLastError() };
             }
             self.foreground_win_event = hook;
-            self.health_signals
-                .set_foreground_win_event_registered(!hook.is_null());
         }
     }
 
@@ -403,8 +378,6 @@ impl ThreadHookState {
             }
         });
         self.raw_input_registered = false;
-        self.health_signals.set_raw_input_registered(false);
-        self.health_signals.set_witness_is_raw_input_target(false);
     }
 
     fn sync_hold_timer(&mut self) {
@@ -481,7 +454,7 @@ impl ThreadHookState {
             unsafe { DestroyWindow(self.hwnd) };
             self.hwnd = ptr::null_mut();
         }
-        self.health_signals.clear_live_registrations();
+        self.hook_live.store(false, Ordering::Release);
     }
 }
 
@@ -541,7 +514,6 @@ pub struct WindowsHotkeyListener {
     config: HotkeyConfig,
     running: Option<RunningHook>,
     hooks: HotkeyTapHooks,
-    last_startup_hook_error: Option<u32>,
 }
 
 impl std::fmt::Debug for WindowsHotkeyListener {
@@ -565,7 +537,6 @@ impl WindowsHotkeyListener {
             config: HotkeyConfig::default(),
             running: None,
             hooks: HotkeyTapHooks::default(),
-            last_startup_hook_error: None,
         }
     }
 
@@ -574,7 +545,6 @@ impl WindowsHotkeyListener {
             config,
             running: None,
             hooks: HotkeyTapHooks::default(),
-            last_startup_hook_error: None,
         }
     }
 
@@ -602,7 +572,7 @@ impl WindowsHotkeyListener {
 
         let shared_binding = Arc::new(SharedWindowsBinding::new(compiled));
         let signals = Arc::new(TapSignals::new());
-        let health_signals = Arc::new(WindowsHealthSignals::new());
+        let hook_live = Arc::new(AtomicBool::new(false));
         let delivery_gate = Arc::new(CallbackDeliveryGate::new());
         let exit_state = Arc::new(LoopExitState::new());
         let ensure_slot: EnsureReplySlot = Arc::new(Mutex::new(None));
@@ -611,14 +581,13 @@ impl WindowsHotkeyListener {
         let cb_for_thread = Arc::clone(&callback);
         let delivery_gate_for_thread = Arc::clone(&delivery_gate);
         let signals_for_thread = Arc::clone(&signals);
-        let health_for_thread = Arc::clone(&health_signals);
+        let hook_live_for_thread = Arc::clone(&hook_live);
         let exit_for_thread = Arc::clone(&exit_state);
         let ensure_for_thread = Arc::clone(&ensure_slot);
         let hooks_for_thread = self.hooks.clone();
         let config = self.config;
 
-        let (ready_tx, ready_rx) =
-            mpsc::sync_channel::<std::result::Result<ReadyHook, StartupFailure>>(1);
+        let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<ReadyHook>>(1);
 
         let thread = thread::Builder::new()
             .name("inflect-hotkey".to_owned())
@@ -631,7 +600,7 @@ impl WindowsHotkeyListener {
                     cb_for_thread,
                     delivery_gate_for_thread,
                     signals_for_thread,
-                    health_for_thread,
+                    hook_live_for_thread,
                     exit_for_thread,
                     ensure_for_thread,
                     hooks_for_thread,
@@ -642,7 +611,6 @@ impl WindowsHotkeyListener {
 
         match ready_rx.recv() {
             Ok(Ok(ready)) => {
-                self.last_startup_hook_error = None;
                 self.running = Some(RunningHook {
                     exit_state,
                     ensure_slot,
@@ -653,19 +621,13 @@ impl WindowsHotkeyListener {
                     delivery_gate,
                     tap_kind: ready.tap_kind,
                     signals,
-                    health_signals,
+                    hook_live,
                 });
                 Ok(())
             }
-            Ok(Err(failure)) => {
+            Ok(Err(err)) => {
                 stop_message_loop(&exit_state, thread);
-                match failure {
-                    StartupFailure::HookInstall { code, err } => {
-                        self.last_startup_hook_error = Some(code);
-                        Err(err)
-                    }
-                    StartupFailure::Other(err) => Err(err),
-                }
+                Err(err)
             }
             Err(_) => {
                 stop_message_loop(&exit_state, thread);
@@ -749,7 +711,7 @@ impl WindowsHotkeyListener {
     pub fn is_listen_only(&self) -> Option<bool> {
         self.running
             .as_ref()
-            .filter(|r| r.health_signals.keyboard_hook_live())
+            .filter(|r| r.hook_live.load(Ordering::Acquire))
             .map(|r| r.tap_kind == HotkeyTapKind::ListenOnly)
     }
 
@@ -769,23 +731,13 @@ impl WindowsHotkeyListener {
         match self.running.as_ref() {
             Some(running) => HotkeyTapStats {
                 tap_kind: running
-                    .health_signals
-                    .keyboard_hook_live()
+                    .hook_live
+                    .load(Ordering::Acquire)
                     .then_some(running.tap_kind),
                 received_event: running.signals.received_event(),
                 reenable_count: running.signals.reenable_count(),
             },
             None => HotkeyTapStats::default(),
-        }
-    }
-
-    pub fn health(&self) -> WindowsHotkeyHealth {
-        match self.running.as_ref() {
-            Some(running) => running.health_signals.snapshot(),
-            None => WindowsHotkeyHealth {
-                last_hook_install_error: self.last_startup_hook_error,
-                ..WindowsHotkeyHealth::default()
-            },
         }
     }
 }
@@ -899,11 +851,11 @@ fn run_hook_thread(
     callback: TimestampedCallback,
     delivery_gate: Arc<CallbackDeliveryGate>,
     signals: Arc<TapSignals>,
-    health_signals: Arc<WindowsHealthSignals>,
+    hook_live: Arc<AtomicBool>,
     exit_state: Arc<LoopExitState>,
     ensure_slot: EnsureReplySlot,
     hooks: HotkeyTapHooks,
-    ready_tx: mpsc::SyncSender<std::result::Result<ReadyHook, StartupFailure>>,
+    ready_tx: mpsc::SyncSender<Result<ReadyHook>>,
 ) {
     let _exit_guard = LoopExitGuard(Arc::clone(&exit_state));
 
@@ -916,7 +868,7 @@ fn run_hook_thread(
 
     let hinstance = unsafe { GetModuleHandleW(ptr::null()) };
     if let Err(err) = ensure_window_class_registered(hinstance) {
-        let _ = ready_tx.send(Err(StartupFailure::Other(err)));
+        let _ = ready_tx.send(Err(err));
         return;
     }
 
@@ -940,9 +892,9 @@ fn run_hook_thread(
     };
     if hwnd.is_null() {
         let code = unsafe { GetLastError() };
-        let _ = ready_tx.send(Err(StartupFailure::Other(InflectError::Io(format!(
+        let _ = ready_tx.send(Err(InflectError::Io(format!(
             "CreateWindowExW failed for hotkey listener (error {code})"
-        )))));
+        ))));
         return;
     }
     exit_state.set_hwnd(hwnd);
@@ -950,18 +902,14 @@ fn run_hook_thread(
     let hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(ll_keyboard_proc), hinstance, 0) };
     if hook.is_null() {
         let code = unsafe { GetLastError() };
-        health_signals.record_hook_install_error(code);
         exit_state.mark_loop_exited();
         unsafe { DestroyWindow(hwnd) };
-        let _ = ready_tx.send(Err(StartupFailure::HookInstall {
-            code,
-            err: InflectError::Deliver(format!(
-                "SetWindowsHookExW(WH_KEYBOARD_LL) failed (error {code})"
-            )),
-        }));
+        let _ = ready_tx.send(Err(InflectError::Deliver(format!(
+            "SetWindowsHookExW(WH_KEYBOARD_LL) failed (error {code})"
+        ))));
         return;
     }
-    health_signals.set_keyboard_hook_live(true);
+    hook_live.store(true, Ordering::Release);
 
     let cached_hkl = active_foreground_hkl();
     let cached_layout_has_altgr = hkl_has_altgr(cached_hkl);
@@ -987,7 +935,7 @@ fn run_hook_thread(
         callback,
         delivery_gate,
         signals,
-        health_signals,
+        hook_live,
         hooks,
         exit_state: Arc::clone(&exit_state),
         ensure_slot,
@@ -1020,9 +968,9 @@ fn run_hook_thread(
                 let ready_tx = state.startup_ready.take().map(|(tx, _)| tx);
                 state.cleanup_win32_resources();
                 if let Some(tx) = ready_tx {
-                    let _ = tx.send(Err(StartupFailure::Other(InflectError::Io(format!(
+                    let _ = tx.send(Err(InflectError::Io(format!(
                         "PostMessageW(WM_APP_READY) failed (error {code})"
-                    )))));
+                    ))));
                 }
             }
         });
@@ -1268,12 +1216,11 @@ fn handle_reinstall_hook(from_witness: bool) -> Result<HotkeyTapCheck> {
         let now_mono_ms = now_mono_ns / 1_000_000;
         let now_epoch_ms = epoch_now_ms();
         let _ = with_state_mut(|state| {
-            state.health_signals.record_hook_install_error(code);
             state
                 .processor
                 .record_hook_refresh_failed(from_witness, now_mono_ms);
             if state.hook.is_null() {
-                state.health_signals.set_keyboard_hook_live(false);
+                state.hook_live.store(false, Ordering::Release);
                 if let Some(release) = state.processor.reconcile(
                     now_mono_ns,
                     now_epoch_ms,
@@ -1296,7 +1243,7 @@ fn handle_reinstall_hook(from_witness: bool) -> Result<HotkeyTapCheck> {
     let hook_was_present = !old_hook.is_null();
     let _ = with_state_mut(|state| {
         state.hook = new_hook;
-        state.health_signals.set_keyboard_hook_live(true);
+        state.hook_live.store(true, Ordering::Release);
     });
     let unhook_succeeded = hook_was_present && unsafe { UnhookWindowsHookEx(old_hook) != 0 };
 
@@ -1551,14 +1498,6 @@ unsafe extern "system" fn ll_keyboard_proc(code: i32, wparam: WPARAM, lparam: LP
                 now_epoch_ms,
                 layout_lookup,
             );
-            if processed.ignored_injected_matched_binding {
-                state.health_signals.record_ignored_injected_binding_event();
-            }
-            if processed.first_event_triggered {
-                state
-                    .health_signals
-                    .record_first_event_time_source(processed.time_source);
-            }
             for (ev, ts_ns) in processed.ordered_events().into_iter().flatten() {
                 state.pending_events.push_back((ev, ts_ns));
             }
@@ -1713,7 +1652,6 @@ unsafe extern "system" fn wnd_proc(
                     if state.wts_registered && !hwnd.is_null() {
                         unsafe { WTSUnRegisterSessionNotification(hwnd) };
                         state.wts_registered = false;
-                        state.health_signals.set_wts_session_registered(false);
                     }
                     state.release_raw_input_if_owned(hwnd);
                     state.hold_timer_active = false;
@@ -1723,9 +1661,9 @@ unsafe extern "system" fn wnd_proc(
                 })
                 .flatten();
                 if let Some(tx) = startup_tx {
-                    let _ = tx.send(Err(StartupFailure::Other(InflectError::Io(
+                    let _ = tx.send(Err(InflectError::Io(
                         "hotkey listener window destroyed before startup completed".to_owned(),
-                    ))));
+                    )));
                 }
                 unsafe { PostQuitMessage(0) };
                 Some(0)
