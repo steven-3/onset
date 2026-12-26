@@ -1,7 +1,7 @@
 use crate::http::{
     ConnectionVerdict, ERROR_BODY_LIMIT, JSON_BODY_LIMIT, RemoteModel, ValidatedBaseUrl,
     build_agent, classify_http_verdict, elapsed_ms_u32, map_http_status_error, map_transport_error,
-    read_bounded_string, read_sse_events, remaining_or_expired,
+    post_for_stream, read_bounded_string, read_sse_events, remaining_or_expired,
 };
 use inflect_core::{InflectError, LlmProvider, LlmRequest, LlmResponse, ProviderId, Result};
 use serde::{Deserialize, Serialize};
@@ -215,7 +215,6 @@ impl LlmProvider for OpenAiCompatibleProvider {
 
     fn complete(&self, req: &LlmRequest, on_token: &mut dyn FnMut(&str)) -> Result<LlmResponse> {
         let started = Instant::now();
-        let remaining = remaining_or_expired(req.deadline)?;
         let url = self.base_url.endpoint("chat/completions");
 
         let payload = self.build_payload(
@@ -228,21 +227,9 @@ impl LlmProvider for OpenAiCompatibleProvider {
         let body = serde_json::to_string(&payload)
             .map_err(|err| InflectError::Llm(format!("failed to serialize request: {err}")))?;
 
-        let mut http_req = self
-            .agent
-            .post(&url)
-            .config()
-            .timeout_global(Some(remaining))
-            .build()
-            .header("content-type", "application/json")
-            .header("accept", "text/event-stream");
-        if let Some(key) = &self.api_key {
-            http_req = http_req.header("authorization", format!("Bearer {key}"));
-        }
-
-        let mut resp = http_req
-            .send(&body)
-            .map_err(|err| map_transport_error(err, req.deadline))?;
+        let bearer = self.api_key.as_ref().map(|key| format!("Bearer {key}"));
+        let key = bearer.as_deref().map(|bearer| ("authorization", bearer));
+        let mut resp = post_for_stream(&self.agent, &url, key.as_slice(), &body, req.deadline)?;
 
         let status = resp.status().as_u16();
         if !(200..300).contains(&status) {

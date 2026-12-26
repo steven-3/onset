@@ -1,14 +1,18 @@
 use inflect_core::{InflectError, Result};
-use std::io::BufRead;
+use std::io::{BufRead, ErrorKind, Read};
 use std::net::IpAddr;
 use std::ops::ControlFlow;
+use std::thread;
 use std::time::{Duration, Instant};
-use ureq::Agent;
+use ureq::{Agent, Body, http::Response};
 use url::{Host, Url};
 
 const MAX_SSE_LINE_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) const ERROR_BODY_LIMIT: usize = 64 * 1024;
 pub(crate) const JSON_BODY_LIMIT: usize = 4 * 1024 * 1024;
+/// How much is read, and for how long, of what follows the last event of a stream.
+const STREAM_END_BYTES: u64 = 16 * 1024;
+const STREAM_END_TIME: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectionVerdict {
@@ -125,6 +129,52 @@ pub(crate) fn map_transport_error(err: ureq::Error, deadline: Instant) -> Inflec
     }
 }
 
+/// Asks for a streamed answer. A kept connection can turn out closed only once the request is on
+/// it, so a request that gets no answer for that is sent once more, on a new connection.
+pub(crate) fn post_for_stream(
+    agent: &Agent,
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+    deadline: Instant,
+) -> Result<Response<Body>> {
+    let request = |remaining| {
+        let mut request = agent
+            .post(url)
+            .config()
+            .timeout_global(Some(remaining))
+            .build()
+            .header("content-type", "application/json")
+            .header("accept", "text/event-stream");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        request
+    };
+    let answer = match request(remaining_or_expired(deadline)?).send(body) {
+        Err(ureq::Error::Io(err)) if is_closed_connection(&err) => {
+            request(remaining_or_expired(deadline)?)
+                .config()
+                .max_idle_age(Duration::ZERO)
+                .build()
+                .send(body)
+        }
+        answer => answer,
+    };
+    answer.map_err(|err| map_transport_error(err, deadline))
+}
+
+fn is_closed_connection(err: &std::io::Error) -> bool {
+    matches!(
+        err.kind(),
+        ErrorKind::UnexpectedEof
+            | ErrorKind::ConnectionReset
+            | ErrorKind::ConnectionAborted
+            | ErrorKind::BrokenPipe
+            | ErrorKind::NotConnected
+    )
+}
+
 pub(crate) fn read_bounded_string(body: &mut ureq::Body, limit: usize) -> String {
     body.with_config()
         .limit(limit as u64)
@@ -231,7 +281,7 @@ pub(crate) struct SseEvent {
     pub(crate) data: String,
 }
 
-pub(crate) fn read_sse_events<R: BufRead>(
+pub(crate) fn read_sse_events<R: BufRead + Send + 'static>(
     mut reader: R,
     deadline: Instant,
     on_event: &mut dyn FnMut(SseEvent) -> Result<ControlFlow<()>>,
@@ -292,6 +342,7 @@ pub(crate) fn read_sse_events<R: BufRead>(
                 };
                 data_lines.clear();
                 if matches!(on_event(event)?, ControlFlow::Break(())) {
+                    read_to_end_behind(reader);
                     return Ok(());
                 }
             } else {
@@ -315,6 +366,20 @@ pub(crate) fn read_sse_events<R: BufRead>(
             _ => {}
         }
     }
+}
+
+/// A connection is kept for the next request only once its answer was read to the end, and that
+/// end can come after the last event. The caller has its text and does not wait for it. A read
+/// that gets nothing ends with the request's deadline.
+fn read_to_end_behind(reader: impl Read + Send + 'static) {
+    let _ = thread::Builder::new()
+        .name("inflect-llm-end".to_owned())
+        .spawn(move || {
+            let until = Instant::now() + STREAM_END_TIME;
+            let mut rest = reader.take(STREAM_END_BYTES);
+            let mut buf = [0; 1024];
+            while Instant::now() < until && matches!(rest.read(&mut buf), Ok(1..)) {}
+        });
 }
 
 fn read_line_bounded<R: BufRead>(
