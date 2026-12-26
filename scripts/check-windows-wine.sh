@@ -117,6 +117,9 @@ compile_helper "$REPO_ROOT/scripts/wine/send-key.c" "$HELPERS_BIN_DIR/send-key.e
 compile_helper "$REPO_ROOT/scripts/wine/paste-target.c" "$HELPERS_BIN_DIR/paste-target.exe" -municode -lgdi32 -luser32
 compile_helper "$REPO_ROOT/scripts/wine/win-probe.c" "$HELPERS_BIN_DIR/win-probe.exe" -municode -luser32
 
+# As in check-windows-tests.sh, or everything it built is built again.
+export CARGO_PROFILE_DEV_DEBUG=0
+
 # Onset with a test feed and a throwaway key, for the update part of Step 6d.
 echo "check-windows-wine: building the update check program..."
 cargo build --quiet --target x86_64-pc-windows-gnu -p inflect-windows \
