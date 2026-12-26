@@ -307,7 +307,7 @@ struct SettingsPage: View {
                             $0.history.retentionDays = if case .days(let days) = days { days } else { nil }
                         }}
                     )) {
-                        ForEach([Kept.none, .days(1), .days(7), .days(30), .days(90), .forever], id: \.self) { Text(Self.retention($0)).tag($0) }
+                        ForEach(Self.choices.contains(kept) ? Self.choices : Self.choices + [kept], id: \.self) { Text(Self.retention($0)).tag($0) }
                     }.pickerStyle(.inline)
                 }.accessibilityIdentifier("history.retention_days")
             }.accessibilityElement(children: .contain).accessibilityIdentifier("history.enabled")
@@ -316,6 +316,7 @@ struct SettingsPage: View {
     }
 
     private enum Kept: Hashable { case none, days(UInt32), forever }
+    private static let choices: [Kept] = [.none, .days(1), .days(7), .days(30), .days(90), .forever]
     private var kept: Kept {
         store.settings.history.enabled ? store.settings.history.retentionDays.map(Kept.days) ?? .forever : .none
     }
