@@ -189,24 +189,54 @@ def same_words(said: str, wanted: str) -> bool:
     return re.findall(r"[\w']+", said.lower()) == re.findall(r"[\w']+", wanted.lower())
 
 
+class StepReport:
+    """The log and the result of one step."""
+
+    def __init__(self, step_id: str, name: str, report_dir: Path, log_file: str) -> None:
+        self.step_id, self.name, self.log_path = step_id, name, report_dir / log_file
+        self.logs: list[str] = []
+        self.started = time.monotonic()
+
+    def done(self, verdict: str, summary: str, details: list[str] | None = None, **extra: Any) -> dict[str, Any]:
+        if verdict == "SKIPPED":
+            append_log(self.logs, "SKIPPED", summary)
+        self.log_path.write_text("\n\n".join(self.logs) + "\n", encoding="utf-8")
+        return {
+            "id": self.step_id,
+            "name": self.name,
+            "verdict": verdict,
+            "summary": summary,
+            "details": details if details is not None else [summary],
+            "log_file": self.log_path.name,
+            "duration_secs": round(time.monotonic() - self.started, 3),
+            **extra,
+        }
+
+    def judge(self, checks: AssertionLog, *notes: str, **extra: Any) -> dict[str, Any]:
+        """The result of a step made of assertions."""
+        append_log(self.logs, "Assertions", "\n".join(checks.lines()))
+        failed = checks.failed
+        summary = f"all {len(checks.items)} assertions passed"
+        if failed:
+            summary = f"{len(failed)} of {len(checks.items)} assertions failed: " + "; ".join(failed[:3])
+            summary += " ..." if len(failed) > 3 else ""
+        return self.done(
+            verdict_of(failed),
+            summary,
+            [*checks.lines(), *notes],
+            assertions=[{"ok": ok, "what": what, "detail": detail} for ok, what, detail in checks.items],
+            **extra,
+        )
+
+
 def attempt(step_id: str, report_dir: Path, step: Any, *args: Any) -> dict[str, Any]:
     """The result of `step`. One that raises is a failed step, and the others still run."""
-    t0 = time.monotonic()
+    report = StepReport(step_id, step_id, report_dir, f"{step_id}-exception.log")
     try:
         return step(*args)
     except Exception as exc:
-        log_file = f"{step_id}-exception.log"
-        (report_dir / log_file).write_text(traceback.format_exc(), encoding="utf-8")
-        msg = f"the runner stopped with {type(exc).__name__}: {exc}"
-        return {
-            "id": step_id,
-            "name": step_id,
-            "verdict": "FAIL",
-            "summary": msg,
-            "details": [msg],
-            "log_file": log_file,
-            "duration_secs": round(time.monotonic() - t0, 3),
-        }
+        report.logs.append(traceback.format_exc())
+        return report.done("FAIL", f"the runner stopped with {type(exc).__name__}: {exc}")
 
 
 def append_log(log_lines: list[str], header: str, body: str = "") -> None:
@@ -345,23 +375,13 @@ def step_1_version_and_doctor(
     local_unix: Path,
     report_dir: Path,
 ) -> dict[str, Any]:
-    log_file = "01-version-and-doctor.log"
-    logs: list[str] = []
-    t0 = time.monotonic()
+    report = StepReport("step1", "inflect --version, doctor, doctor --json (read-only AppData paths)", report_dir, "01-version-and-doctor.log")
+    logs = report.logs
 
     inflect_exe = exes["inflect.exe"]
     if not inflect_exe:
         msg = "missing inflect.exe in binary folder"
-        (report_dir / log_file).write_text(msg + "\n", encoding="utf-8")
-        return {
-            "id": "step1",
-            "name": "inflect --version, doctor, doctor --json (read-only AppData paths)",
-            "verdict": "SKIPPED",
-            "summary": msg,
-            "details": [msg],
-            "log_file": log_file,
-            "duration_secs": round(time.monotonic() - t0, 3),
-        }
+        return report.done("SKIPPED", msg)
 
     env = base_wine_env(prefix, display=None)
     before_roaming = list_dir_entries(roaming_unix)
@@ -423,7 +443,6 @@ def step_1_version_and_doctor(
     if before_local != after_local:
         failures.append(f"doctor modified %LOCALAPPDATA%: before={before_local} after={after_local}")
 
-    (report_dir / log_file).write_text("\n\n".join(logs) + "\n", encoding="utf-8")
     verdict = "PASS" if not failures else "FAIL"
     summary = (
         f"{ver_clean}; roaming={roaming_win}\\Onset (settings/vocab), local={local_win}\\Onset "
@@ -431,20 +450,12 @@ def step_1_version_and_doctor(
         if verdict == "PASS"
         else "; ".join(failures)
     )
-    return {
-        "id": "step1",
-        "name": "inflect --version, doctor, doctor --json (read-only AppData paths)",
-        "verdict": verdict,
-        "summary": summary,
-        "details": failures if failures else [
+    return report.done(verdict, summary, failures if failures else [
             f"--version: {ver_clean}",
             f"home/settings/vocab root: {roaming_win}\\Onset",
             f"local/history/logs/models root: {local_win}\\Onset",
             "doctor and doctor --json created zero files or folders in %APPDATA% and %LOCALAPPDATA%",
-        ],
-        "log_file": log_file,
-        "duration_secs": round(time.monotonic() - t0, 3),
-    }
+        ])
 
 
 def step_2_config_and_vocab(
@@ -455,23 +466,13 @@ def step_2_config_and_vocab(
     local_unix: Path,
     report_dir: Path,
 ) -> dict[str, Any]:
-    log_file = "02-config-and-vocab.log"
-    logs: list[str] = []
-    t0 = time.monotonic()
+    report = StepReport("step2", "config set mode raw + vocab add TestTerm", report_dir, "02-config-and-vocab.log")
+    logs = report.logs
 
     inflect_exe = exes["inflect.exe"]
     if not inflect_exe:
         msg = "missing inflect.exe in binary folder"
-        (report_dir / log_file).write_text(msg + "\n", encoding="utf-8")
-        return {
-            "id": "step2",
-            "name": "config set mode raw + vocab add TestTerm",
-            "verdict": "SKIPPED",
-            "summary": msg,
-            "details": [msg],
-            "log_file": log_file,
-            "duration_secs": round(time.monotonic() - t0, 3),
-        }
+        return report.done("SKIPPED", msg)
 
     env = base_wine_env(prefix, display=None)
     failures: list[str] = []
@@ -526,26 +527,17 @@ def step_2_config_and_vocab(
     if rc4 != 0 or "TestTerm" not in out4:
         failures.append(f"vocab list readback missing TestTerm (rc={rc4}, out={out4.strip()!r})")
 
-    (report_dir / log_file).write_text("\n\n".join(logs) + "\n", encoding="utf-8")
     verdict = "PASS" if not failures else "FAIL"
     summary = (
         f"settings.json (mode=raw) and vocab.json (TestTerm) written to {roaming_win}\\Onset and read back cleanly"
         if verdict == "PASS"
         else "; ".join(failures)
     )
-    return {
-        "id": "step2",
-        "name": "config set mode raw + vocab add TestTerm",
-        "verdict": verdict,
-        "summary": summary,
-        "details": failures if failures else [
+    return report.done(verdict, summary, failures if failures else [
             f"settings.json and vocab.json landed in {roaming_win}\\Onset",
             "config get mode returned 'raw' and vocab list returned 'TestTerm'",
             "%LOCALAPPDATA%\\Onset remained untouched",
-        ],
-        "log_file": log_file,
-        "duration_secs": round(time.monotonic() - t0, 3),
-    }
+        ])
 
 
 def run_lock_subtest(
@@ -628,23 +620,13 @@ def step_3_file_locking(
     roaming_unix: Path,
     report_dir: Path,
 ) -> dict[str, Any]:
-    log_file = "03-file-locking.log"
-    logs: list[str] = []
-    t0 = time.monotonic()
+    report = StepReport("step3", "File locking without FILE_SHARE_DELETE (150 ms recovery + persistent failure)", report_dir, "03-file-locking.log")
+    logs = report.logs
 
     inflect_exe = exes["inflect.exe"]
     if not inflect_exe:
         msg = "missing inflect.exe in binary folder"
-        (report_dir / log_file).write_text(msg + "\n", encoding="utf-8")
-        return {
-            "id": "step3",
-            "name": "File locking without FILE_SHARE_DELETE (150 ms recovery + persistent failure)",
-            "verdict": "SKIPPED",
-            "summary": msg,
-            "details": [msg],
-            "log_file": log_file,
-            "duration_secs": round(time.monotonic() - t0, 3),
-        }
+        return report.done("SKIPPED", msg)
 
     env = base_wine_env(prefix, display=None)
     failures: list[str] = []
@@ -672,7 +654,7 @@ def step_3_file_locking(
 
     # Subtest 3b: persistent lock (held 2500ms after .tmp appears) -> must fail cleanly in ~0.5s with no .tmp left.
     run_cmd(["wine", str(inflect_exe), "config", "set", "mode", "raw"], env=env, timeout=20.0)
-    rc_b, out_b, err_b, h_out_b, elapsed_b, leftovers_b = run_lock_subtest(
+    rc_b, _, err_b, h_out_b, elapsed_b, leftovers_b = run_lock_subtest(
         inflect_exe, holder_exe, env, roaming_win, roaming_unix, 2500, "persistent_2500ms", logs
     )
     if "SAW_TMP" not in h_out_b:
@@ -701,7 +683,6 @@ def step_3_file_locking(
     if rc_get_b != 0 or out_get_b.replace("\r", "").strip() != "raw":
         failures.append(f"3b settings.json mutated on failed rename, got {out_get_b.strip()!r}")
 
-    (report_dir / log_file).write_text("\n\n".join(logs) + "\n", encoding="utf-8")
     verdict = "PASS" if not failures else "FAIL"
     summary = (
         f"150 ms lock recovered cleanly (rc=0, {elapsed_a:.2f}s); persistent lock failed cleanly "
@@ -709,18 +690,10 @@ def step_3_file_locking(
         if verdict == "PASS"
         else "; ".join(failures)
     )
-    return {
-        "id": "step3",
-        "name": "File locking without FILE_SHARE_DELETE (150 ms recovery + persistent failure)",
-        "verdict": verdict,
-        "summary": summary,
-        "details": failures if failures else [
+    return report.done(verdict, summary, failures if failures else [
             f"Transient 150 ms hold: inflect retried and succeeded ({elapsed_a:.3f}s), mode persisted as 'clean'",
             f"Persistent hold: failed cleanly with Win32 sharing error (retry window ≈ {retry_ms} ms vs 510 ms budget), settings.json preserved as 'raw', zero .settings.json.tmp.* leftovers",
-        ],
-        "log_file": log_file,
-        "duration_secs": round(time.monotonic() - t0, 3),
-    }
+        ])
 
 
 def step_4_permissions(
@@ -728,23 +701,13 @@ def step_4_permissions(
     prefix: Path,
     report_dir: Path,
 ) -> dict[str, Any]:
-    log_file = "04-permissions.log"
-    logs: list[str] = []
-    t0 = time.monotonic()
+    report = StepReport("step4", "permissions.exe (permissions, registry Deny probe, Credential Manager)", report_dir, "04-permissions.log")
+    logs = report.logs
 
     perm_exe = exes["permissions.exe"]
     if not perm_exe:
         msg = "missing permissions.exe in binary folder"
-        (report_dir / log_file).write_text(msg + "\n", encoding="utf-8")
-        return {
-            "id": "step4",
-            "name": "permissions.exe (permissions, registry Deny probe, Credential Manager)",
-            "verdict": "SKIPPED",
-            "summary": msg,
-            "details": [msg],
-            "log_file": log_file,
-            "duration_secs": round(time.monotonic() - t0, 3),
-        }
+        return report.done("SKIPPED", msg)
 
     env = base_wine_env(prefix, display=None)
     failures: list[str] = []
@@ -789,27 +752,18 @@ def step_4_permissions(
         "kernel32.dll!GetApplicationUserModelId which hits Wine's unimplemented stub (see step 6a).",
     )
 
-    (report_dir / log_file).write_text("\n\n".join(logs) + "\n", encoding="utf-8")
     verdict = "PASS" if not failures else "FAIL"
     summary = (
         "permissions.exe, --check-keychain (Windows Credential Manager), and registry Deny/Granted detection passed"
         if verdict == "PASS"
         else "; ".join(failures)
     )
-    return {
-        "id": "step4",
-        "name": "permissions.exe (permissions, registry Deny probe, Credential Manager)",
-        "verdict": verdict,
-        "summary": summary,
-        "details": failures if failures else [
+    return report.done(verdict, summary, failures if failures else [
             "permissions.exe reported microphone/accessibility/input monitoring/UIPI cleanly",
             "permissions.exe --check-keychain passed (CredReadW/CredWriteW/CredDeleteW + max blob size check)",
             "Registry NonPackaged=Deny reported microphone Denied and restored to Granted",
             "Note: ran headless; foreground window lookup hits Wine's GetApplicationUserModelId stub (see step 6a)",
-        ],
-        "log_file": log_file,
-        "duration_secs": round(time.monotonic() - t0, 3),
-    }
+        ])
 
 
 def kill_parent_and_wait_worker(
@@ -819,7 +773,7 @@ def kill_parent_and_wait_worker(
     logs: list[str],
     label: str,
     delay_before_kill_secs: float = 0.2,
-) -> tuple[bool, float | None, str]:
+) -> tuple[bool, str]:
     kill_wine_procs(worker_exe_name)
     proc = subprocess.Popen(
         cmd,
@@ -848,13 +802,13 @@ def kill_parent_and_wait_worker(
                     f"{label}: inflect.exe exited early (rc={proc.returncode})",
                     f"{out}\n[stderr]\n{err}",
                 )
-                return False, None, f"{label}: inflect.exe exited before {worker_exe_name} appeared (rc={proc.returncode})"
+                return False, f"{label}: inflect.exe exited before {worker_exe_name} appeared (rc={proc.returncode})"
             time.sleep(0.03)
 
         if worker_pid is None:
             proc.kill()
             proc.wait()
-            return False, None, f"{label}: timed out waiting for {worker_exe_name} to spawn"
+            return False, f"{label}: timed out waiting for {worker_exe_name} to spawn"
 
         found_after = time.monotonic() - t_start
         if delay_before_kill_secs > 0:
@@ -864,7 +818,7 @@ def kill_parent_and_wait_worker(
         if not Path(f"/proc/{worker_pid}").exists():
             proc.kill()
             proc.wait()
-            return False, None, f"{label}: {worker_exe_name} exited before SIGKILL was sent"
+            return False, f"{label}: {worker_exe_name} exited before SIGKILL was sent"
 
         kill_target = cli_win_pid or proc.pid
         t_kill = time.monotonic()
@@ -897,10 +851,10 @@ def kill_parent_and_wait_worker(
                 os.kill(worker_pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            return False, elapsed_ms, f"{label}: {worker_exe_name} survived >2.0s after SIGKILL ({elapsed_ms:.1f}ms)"
+            return False, f"{label}: {worker_exe_name} survived >2.0s after SIGKILL ({elapsed_ms:.1f}ms)"
         if elapsed_ms > 2000.0:
-            return False, elapsed_ms, f"{label}: {worker_exe_name} took {elapsed_ms:.1f}ms (>2000ms) to exit"
-        return True, elapsed_ms, f"{worker_exe_name} exited in {elapsed_ms:.1f} ms after SIGKILL"
+            return False, f"{label}: {worker_exe_name} took {elapsed_ms:.1f}ms (>2000ms) to exit"
+        return True, f"{worker_exe_name} exited in {elapsed_ms:.1f} ms after SIGKILL"
     finally:
         if proc.poll() is None:
             proc.kill()
@@ -916,9 +870,8 @@ def step_5_helpers(
     prefix: Path,
     report_dir: Path,
 ) -> dict[str, Any]:
-    log_file = "05-helpers.log"
-    logs: list[str] = []
-    t0 = time.monotonic()
+    report = StepReport("step5", "Helpers (STT/LLM workers, fixture transcribe, hard-kill cleanup)", report_dir, "05-helpers.log")
+    logs = report.logs
 
     inflect_exe = exes["inflect.exe"]
     stt_exe = exes["inflect-stt-worker.exe"]
@@ -935,17 +888,7 @@ def step_5_helpers(
     ]
     if missing_bins:
         msg = f"missing helper executable(s) in binary folder: {', '.join(missing_bins)}"
-        append_log(logs, "SKIPPED", msg)
-        (report_dir / log_file).write_text("\n\n".join(logs) + "\n", encoding="utf-8")
-        return {
-            "id": "step5",
-            "name": "Helpers (STT/LLM workers, fixture transcribe, hard-kill cleanup)",
-            "verdict": "SKIPPED",
-            "summary": msg,
-            "details": [msg],
-            "log_file": log_file,
-            "duration_secs": round(time.monotonic() - t0, 3),
-        }
+        return report.done("SKIPPED", msg)
 
     assert inflect_exe is not None and stt_exe is not None and llm_exe is not None
     env = base_wine_env(prefix, display=None)
@@ -970,53 +913,18 @@ def step_5_helpers(
             f"emulator lacks required ISA flags {', '.join(missing_isa)} "
             f"(supported: {', '.join(supported_isa)}; stt-worker probe rc={rc_p})"
         )
-        (report_dir / log_file).write_text("\n\n".join(logs) + "\n", encoding="utf-8")
-        return {
-            "id": "step5",
-            "name": "Helpers (STT/LLM workers, fixture transcribe, hard-kill cleanup)",
-            "verdict": "WINE-LIMIT",
-            "summary": msg,
-            "details": [msg],
-            "log_file": log_file,
-            "duration_secs": round(time.monotonic() - t0, 3),
-        }
+        return report.done("WINE-LIMIT", msg)
 
     # Locate fixture WAVs.
     wav_normal = fixtures_dir / "normal-pace.wav"
-    if not wav_normal.is_file():
-        wavs = sorted(fixtures_dir.glob("*.wav")) if fixtures_dir.is_dir() else []
-        wav_normal = wavs[0] if wavs else Path()
     wav_kill = fixtures_dir / "filler-heavy.wav"
-    if not wav_kill.is_file():
-        wav_kill = wav_normal
-
-    if not wav_normal.is_file():
+    if not wav_normal.is_file() or not wav_kill.is_file():
         msg = f"missing fixture WAV in {fixtures_dir} (run 'make fixtures')"
-        append_log(logs, "SKIPPED", msg)
-        (report_dir / log_file).write_text("\n\n".join(logs) + "\n", encoding="utf-8")
-        return {
-            "id": "step5",
-            "name": "Helpers (STT/LLM workers, fixture transcribe, hard-kill cleanup)",
-            "verdict": "SKIPPED",
-            "summary": msg,
-            "details": [msg],
-            "log_file": log_file,
-            "duration_secs": round(time.monotonic() - t0, 3),
-        }
+        return report.done("SKIPPED", msg)
 
     if models_dir is None or not models_dir.is_dir():
         msg = "missing installed models directory (set INFLECT_MODELS_DIR)"
-        append_log(logs, "SKIPPED", msg)
-        (report_dir / log_file).write_text("\n\n".join(logs) + "\n", encoding="utf-8")
-        return {
-            "id": "step5",
-            "name": "Helpers (STT/LLM workers, fixture transcribe, hard-kill cleanup)",
-            "verdict": "SKIPPED",
-            "summary": msg,
-            "details": [msg],
-            "log_file": log_file,
-            "duration_secs": round(time.monotonic() - t0, 3),
-        }
+        return report.done("SKIPPED", msg)
 
     models_win = winepath("-w", str(models_dir), env)
     stt_win = winepath("-w", str(stt_exe), env)
@@ -1043,17 +951,7 @@ def step_5_helpers(
 
     if not installed_speech:
         msg = f"no installed speech model found in {models_dir}"
-        append_log(logs, "SKIPPED", msg)
-        (report_dir / log_file).write_text("\n\n".join(logs) + "\n", encoding="utf-8")
-        return {
-            "id": "step5",
-            "name": "Helpers (STT/LLM workers, fixture transcribe, hard-kill cleanup)",
-            "verdict": "SKIPPED",
-            "summary": msg,
-            "details": [msg],
-            "log_file": log_file,
-            "duration_secs": round(time.monotonic() - t0, 3),
-        }
+        return report.done("SKIPPED", msg)
 
     speech_model = (
         "cohere-transcribe-2.0-nano"
@@ -1079,16 +977,7 @@ def step_5_helpers(
     if rc_tr != 0 or not transcript:
         if "illegal instruction" in (out_tr + err_tr).lower() or "c000001d" in (out_tr + err_tr).lower():
             msg = f"helper aborted with illegal instruction despite CPUID flags (supported={supported_isa})"
-            (report_dir / log_file).write_text("\n\n".join(logs) + "\n", encoding="utf-8")
-            return {
-                "id": "step5",
-                "name": "Helpers (STT/LLM workers, fixture transcribe, hard-kill cleanup)",
-                "verdict": "WINE-LIMIT",
-                "summary": msg,
-                "details": [msg],
-                "log_file": log_file,
-                "duration_secs": round(time.monotonic() - t0, 3),
-            }
+            return report.done("WINE-LIMIT", msg)
         failures.append(f"transcribe failed (rc={rc_tr}, out={transcript!r})")
     else:
         wanted = wav_normal.with_suffix(".txt").read_text(encoding="utf-8").strip()
@@ -1122,7 +1011,7 @@ def step_5_helpers(
             notes.append(f"LLM polish ({installed_llm[0]}, {d_llm:.2f}s): {first_line!r}")
 
     # 5c: Hard-kill inflect.exe mid-run and assert inflect-stt-worker.exe is gone within 2 s.
-    stt_ok, stt_ms, stt_msg = kill_parent_and_wait_worker(
+    stt_ok, stt_msg = kill_parent_and_wait_worker(
         [
             "wine",
             str(inflect_exe),
@@ -1148,7 +1037,7 @@ def step_5_helpers(
 
     # 5d: If LLM model installed, also verify inflect-llm-worker.exe dies within 2 s on SIGKILL.
     if installed_llm:
-        llm_ok, llm_ms, llm_msg = kill_parent_and_wait_worker(
+        llm_ok, llm_msg = kill_parent_and_wait_worker(
             [
                 "wine",
                 str(inflect_exe),
@@ -1170,18 +1059,9 @@ def step_5_helpers(
         else:
             notes.append(llm_msg)
 
-    (report_dir / log_file).write_text("\n\n".join(logs) + "\n", encoding="utf-8")
     verdict = "PASS" if not failures else "FAIL"
     summary = "; ".join(notes) if verdict == "PASS" else "; ".join(failures)
-    return {
-        "id": "step5",
-        "name": "Helpers (STT/LLM workers, fixture transcribe, hard-kill cleanup)",
-        "verdict": verdict,
-        "summary": summary,
-        "details": failures if failures else notes,
-        "log_file": log_file,
-        "duration_secs": round(time.monotonic() - t0, 3),
-    }
+    return report.done(verdict, summary, failures if failures else notes)
 
 
 class VirtualDisplay:
@@ -1232,23 +1112,13 @@ def step_6a_paste_check(
     display: str,
     report_dir: Path,
 ) -> dict[str, Any]:
-    log_file = "06a-paste-check.log"
-    logs: list[str] = []
-    t0 = time.monotonic()
+    report = StepReport("step6a", "Virtual display: paste-check.exe --runs 5", report_dir, "06a-paste-check.log")
+    logs = report.logs
 
     paste_exe = exes["paste-check.exe"]
     if not paste_exe:
         msg = "missing paste-check.exe in binary folder"
-        (report_dir / log_file).write_text(msg + "\n", encoding="utf-8")
-        return {
-            "id": "step6a",
-            "name": "Virtual display: paste-check.exe --runs 5",
-            "verdict": "SKIPPED",
-            "summary": msg,
-            "details": [msg],
-            "log_file": log_file,
-            "duration_secs": round(time.monotonic() - t0, 3),
-        }
+        return report.done("SKIPPED", msg)
 
     env = base_wine_env(prefix, display=display)
     rc, out, err, dur = run_cmd(["wine", str(paste_exe), "--runs", "5"], env=env, timeout=60.0)
@@ -1283,16 +1153,7 @@ def step_6a_paste_check(
         summary = f"paste-check.exe --runs 5 failed unexpectedly (rc={rc})"
         details = [summary, err.strip()[:400]]
 
-    (report_dir / log_file).write_text("\n\n".join(logs) + "\n", encoding="utf-8")
-    return {
-        "id": "step6a",
-        "name": "Virtual display: paste-check.exe --runs 5",
-        "verdict": verdict,
-        "summary": summary,
-        "details": details,
-        "log_file": log_file,
-        "duration_secs": round(time.monotonic() - t0, 3),
-    }
+    return report.done(verdict, summary, details)
 
 
 def run_hotkey_subtest(
@@ -1348,23 +1209,13 @@ def step_6b_hotkey_watch(
     display: str,
     report_dir: Path,
 ) -> dict[str, Any]:
-    log_file = "06b-hotkey-watch.log"
-    logs: list[str] = []
-    t0 = time.monotonic()
+    report = StepReport("step6b", "Virtual display: hotkey-watch.exe + SendInput key events", report_dir, "06b-hotkey-watch.log")
+    logs = report.logs
 
     hotkey_exe = exes["hotkey-watch.exe"]
     if not hotkey_exe:
         msg = "missing hotkey-watch.exe in binary folder"
-        (report_dir / log_file).write_text(msg + "\n", encoding="utf-8")
-        return {
-            "id": "step6b",
-            "name": "Virtual display: hotkey-watch.exe + SendInput key events",
-            "verdict": "SKIPPED",
-            "summary": msg,
-            "details": [msg],
-            "log_file": log_file,
-            "duration_secs": round(time.monotonic() - t0, 3),
-        }
+        return report.done("SKIPPED", msg)
 
     env = base_wine_env(prefix, display=display)
     failures: list[str] = []
@@ -1399,22 +1250,13 @@ def step_6b_hotkey_watch(
     ]
     append_log(logs, "Wine interpretation", "\n".join(caveats))
 
-    (report_dir / log_file).write_text("\n\n".join(logs) + "\n", encoding="utf-8")
     verdict = "PASS" if not failures else "FAIL"
     summary = (
         "WH_KEYBOARD_LL captured Right Control (Down/Up), filtered injected when unset, and captured Control+Option+Space (with Wine stub caveats)"
         if verdict == "PASS"
         else "; ".join(failures)
     )
-    return {
-        "id": "step6b",
-        "name": "Virtual display: hotkey-watch.exe + SendInput key events",
-        "verdict": verdict,
-        "summary": summary,
-        "details": failures if failures else caveats,
-        "log_file": log_file,
-        "duration_secs": round(time.monotonic() - t0, 3),
-    }
+    return report.done(verdict, summary, failures if failures else caveats)
 
 
 def _png_chunk(tag: bytes, payload: bytes) -> bytes:
@@ -1937,25 +1779,8 @@ def step_6c_onset_dictation(
     7. Default llm_timeout_ms (2500ms) is too tight for emulated 1.5B LLM in the bonus rewrite run.
        -> Set llm_timeout_ms=45000 via inflect.exe config set in the bonus professional-mode run.
     """
-    log_file = "06c-onset-dictation.log"
-    step_name = "Virtual display: Onset.exe end-to-end dictation"
-    logs: list[str] = []
-    t0 = time.monotonic()
-
-    def finish(verdict: str, summary: str, details: list[str], extra: dict[str, Any] | None = None) -> dict[str, Any]:
-        (report_dir / log_file).write_text("\n\n".join(logs) + "\n", encoding="utf-8")
-        res: dict[str, Any] = {
-            "id": "step6c",
-            "name": step_name,
-            "verdict": verdict,
-            "summary": summary,
-            "details": details,
-            "log_file": log_file,
-            "duration_secs": round(time.monotonic() - t0, 3),
-        }
-        if extra:
-            res.update(extra)
-        return res
+    report = StepReport("step6c", "Virtual display: Onset.exe end-to-end dictation", report_dir, "06c-onset-dictation.log")
+    logs = report.logs
 
     onset_exe = exes["Onset.exe"]
     inflect_exe = exes["inflect.exe"]
@@ -1979,27 +1804,24 @@ def step_6c_onset_dictation(
     ]
     if missing:
         msg = f"missing required executable(s): {', '.join(missing)}"
-        append_log(logs, "SKIPPED", msg)
-        return finish("SKIPPED", msg, [msg])
+        return report.done("SKIPPED", msg)
 
     required_isa = ("AVX2", "FMA", "F16C")
     missing_isa = [flag for flag in required_isa if not cpuid_flags.get(flag)]
     if missing_isa:
         msg = f"emulator lacks required ISA flags {', '.join(missing_isa)} for STT helper"
         append_log(logs, "WINE-LIMIT", msg)
-        return finish("WINE-LIMIT", msg, [msg])
+        return report.done("WINE-LIMIT", msg)
 
     wav_normal = fixtures_dir / "normal-pace.wav"
     txt_normal = fixtures_dir / "normal-pace.txt"
     if not wav_normal.is_file() or not txt_normal.is_file():
         msg = f"missing normal-pace fixture (.wav/.txt) in {fixtures_dir}"
-        append_log(logs, "SKIPPED", msg)
-        return finish("SKIPPED", msg, [msg])
+        return report.done("SKIPPED", msg)
 
     if models_dir is None or not models_dir.is_dir():
         msg = "missing installed models directory (set INFLECT_MODELS_DIR)"
-        append_log(logs, "SKIPPED", msg)
-        return finish("SKIPPED", msg, [msg])
+        return report.done("SKIPPED", msg)
 
     assert onset_exe is not None and inflect_exe is not None and stt_exe is not None
     expected_sentence = txt_normal.read_text(encoding="utf-8").strip()
@@ -2040,8 +1862,7 @@ def step_6c_onset_dictation(
 
     if not installed_speech:
         msg = f"no installed speech model found in {models_dir}"
-        append_log(logs, "SKIPPED", msg)
-        return finish("SKIPPED", msg, [msg])
+        return report.done("SKIPPED", msg)
 
     speech_model = (
         "cohere-transcribe-2.0-nano"
@@ -2727,7 +2548,7 @@ def step_6c_onset_dictation(
         key_is_down = True
         try:
             # 3. Wait for Onset.RecordingBar to become visible.
-            vis_end, vis_lines = probe.read_until(lambda ln: ln.startswith("END"), 20.0)
+            _, vis_lines = probe.read_until(lambda ln: ln.startswith("END"), 20.0)
             t_bar_mono = time.monotonic()
             vis_header = next((ln for ln in vis_lines if ln.startswith(("VISIBLE", "TIMEOUT"))), "")
             vis_tag, vis_kv = parse_kv_tokens(vis_header)
@@ -3070,7 +2891,7 @@ def step_6c_onset_dictation(
         onset_proc, onset_out_f, onset_err_f, raw_log_path, t_launch = start_onset(
             raw_home, padded_normal_win, "onset-raw"
         )
-        armed_match, armed_wait = wait_for_log_pattern(
+        armed_match, _ = wait_for_log_pattern(
             raw_log_path, r"event=hotkey\.arm_state\s+state=armed\b", 30.0, proc=onset_proc
         )
         launch_to_armed_ms = int(round((time.monotonic() - t_launch) * 1000.0))
@@ -3412,7 +3233,13 @@ def step_6c_onset_dictation(
             caveat_line,
         ]
 
-    return finish(verdict, summary, details, extra={"timings_wine_emulated_x86": timings, "screenshots": [Path(p).name for p in screenshots]})
+    return report.done(
+        verdict,
+        summary,
+        details,
+        timings_wine_emulated_x86=timings,
+        screenshots=[Path(p).name for p in screenshots],
+    )
 
 
 INSTALLED_PROGRAMS = ("Onset.exe", "inflect.exe", "inflect-stt-worker.exe", "inflect-llm-worker.exe")
@@ -3728,40 +3555,18 @@ def step_6d_installer(
        that gives up must leave Onset running with its shortcut on. The last try must close that build by request, put the bundle's Onset.exe back byte for byte, start it,
        and leave sign-in off and settings, history and models as they were.
     """
-    log_file = "06d-installer.log"
-    step_name = "Virtual display: installer, upgrade and uninstall"
-    logs: list[str] = []
+    report = StepReport("step6d", "Virtual display: installer, upgrade and uninstall", report_dir, "06d-installer.log")
+    logs = report.logs
     checks = AssertionLog()
     screenshots: list[str] = []
-    t0 = time.monotonic()
 
     def finish() -> dict[str, Any]:
-        lines = checks.lines()
-        append_log(logs, "Assertions", "\n".join(lines))
-        (report_dir / log_file).write_text("\n\n".join(logs) + "\n", encoding="utf-8")
-        failed = checks.failed
-        if failed:
-            verdict = "FAIL"
-            summary = f"{len(failed)} of {len(checks.items)} assertions failed: " + "; ".join(failed[:3]) + (" ..." if len(failed) > 3 else "")
-        else:
-            verdict = "PASS"
-            summary = f"all {len(checks.items)} assertions passed"
         caveat = (
             "Wine is not Windows: SmartScreen, how the Start Menu and Apps list show the entry, how "
             "Explorer, the taskbar and Task Manager show Onset.exe, and that the Run value starts "
             "Onset at sign-in are not checked here."
         )
-        return {
-            "id": "step6d",
-            "name": step_name,
-            "verdict": verdict,
-            "summary": summary,
-            "details": [*lines, caveat],
-            "assertions": [{"ok": ok, "what": what, "detail": detail} for ok, what, detail in checks.items],
-            "screenshots": [Path(p).name for p in screenshots],
-            "log_file": log_file,
-            "duration_secs": round(time.monotonic() - t0, 3),
-        }
+        return report.judge(checks, caveat, screenshots=[Path(p).name for p in screenshots])
 
     if installer is None or not installer.is_file():
         checks.check(False, "the installer exists", f"not found: {installer}")
@@ -4801,27 +4606,12 @@ def step_7_test_executables(
     should be, on a required test that did not pass, on an executable that ran no test where
     tests are expected, and on a models folder that was given but cannot be seen here.
     """
-    log_file = "07-windows-tests.log"
-    name = "Test suite built for Windows (cargo test executables)"
-    logs: list[str] = []
-    t0 = time.monotonic()
-
-    def done(verdict: str, summary: str, details: list[str]) -> dict[str, Any]:
-        (report_dir / log_file).write_text("\n\n".join(logs) + "\n", encoding="utf-8")
-        return {
-            "id": "step7",
-            "name": name,
-            "verdict": verdict,
-            "summary": summary,
-            "details": details,
-            "log_file": log_file,
-            "duration_secs": round(time.monotonic() - t0, 3),
-        }
+    report = StepReport("step7", "Test suite built for Windows (cargo test executables)", report_dir, "07-windows-tests.log")
+    logs = report.logs
 
     if not tests_tsv or not repo_root or not tests_tsv.is_file():
         msg = "no test list (run 'make check-windows-tests' first)"
-        append_log(logs, msg)
-        return done("SKIPPED", msg, [msg])
+        return report.done("SKIPPED", msg)
 
     rows: list[tuple[Path, Path]] = []
     for line in tests_tsv.read_text(encoding="utf-8").splitlines():
@@ -4837,7 +4627,7 @@ def step_7_test_executables(
     if not rows:
         msg = f"the test list {tests_tsv} is empty (run 'make check-windows-tests' again)"
         append_log(logs, msg)
-        return done("FAIL", msg, [msg])
+        return report.done("FAIL", msg)
 
     listed: dict[str, list[Path]] = {}
     for exe, _ in rows:
@@ -4934,12 +4724,12 @@ def step_7_test_executables(
             f"{len(rows)} executables; failing: {', '.join(failing[:12])}"
             + (" ..." if len(failing) > 12 else "")
         )
-        return done("FAIL", summary, [*details, "FAILING: " + "; ".join(failing)])
+        return report.done("FAIL", summary, [*details, "FAILING: " + "; ".join(failing)])
     summary = (
         f"{total_passed} passed, 0 failed, {total_ignored} ignored{skipped_note} across {len(rows)} test "
         "executables run as Windows programs" + (f"; second try needed by {', '.join(again)}" if again else "")
     )
-    return done("PASS", summary, details)
+    return report.done("PASS", summary, details)
 
 
 def write_reports(

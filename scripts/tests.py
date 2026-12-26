@@ -263,7 +263,7 @@ class Wine(unittest.TestCase):
             return 0, transcript, "", 0.0
 
         fakes = {"run_cmd": run_cmd, "winepath": lambda _flag, path, _env: path,
-                 "kill_parent_and_wait_worker": lambda *_a, **_k: (True, 1, "helper gone")}
+                 "kill_parent_and_wait_worker": lambda *_a, **_k: (True, "helper gone")}
         kept = {name: getattr(self.wine, name) for name in fakes}
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)

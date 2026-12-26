@@ -441,6 +441,14 @@ fn handle_polish(
     Ok(())
 }
 
+fn model_kind_label(kind: ModelKind) -> &'static str {
+    match kind {
+        ModelKind::Speech => "speech",
+        ModelKind::Llm => "llm",
+        ModelKind::Speaker => "speaker",
+    }
+}
+
 fn handle_models(engine: &Engine, action: ModelsCommand) -> Result<()> {
     match action {
         ModelsCommand::List => {
@@ -469,11 +477,7 @@ fn handle_models(engine: &Engine, action: ModelsCommand) -> Result<()> {
                 let is_active = active.as_ref() == Some(&spec.id);
                 let installed_entry = list.installed.iter().find(|m| m.spec.id == spec.id);
                 let marker = if is_active { "*" } else { " " };
-                let kind_label = match spec.kind {
-                    ModelKind::Speech => "speech",
-                    ModelKind::Llm => "llm",
-                    ModelKind::Speaker => "speaker",
-                };
+                let kind_label = model_kind_label(spec.kind);
                 let state = if installed_entry.is_some() {
                     "installed"
                 } else {
@@ -498,11 +502,7 @@ fn handle_models(engine: &Engine, action: ModelsCommand) -> Result<()> {
                 }
                 let is_active = active.as_ref() == Some(&item.spec.id);
                 let marker = if is_active { "*" } else { " " };
-                let kind_label = match item.spec.kind {
-                    ModelKind::Speech => "speech",
-                    ModelKind::Llm => "llm",
-                    ModelKind::Speaker => "speaker",
-                };
+                let kind_label = model_kind_label(item.spec.kind);
                 println!(
                     "{marker} {:32} {:7} {:10} {} ({})",
                     item.spec.id.as_str(),

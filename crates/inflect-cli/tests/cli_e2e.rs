@@ -1,70 +1,9 @@
+mod common;
+
+use common::{inflect_cmd, unique_temp_dir, write_minimal_speech_gguf, write_minimal_wav};
 use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
-
-static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
-
-static PASTEBOARD_SEQ: AtomicU64 = AtomicU64::new(0);
-
-/// Resolves `inflect` (preferring `CARGO_BIN_EXE_inflect` when present on the current machine,
-/// and falling back to sibling/parent directories of the test executable when cross-compiled tests
-/// run in a separate environment such as Wine).
-fn inflect_bin() -> PathBuf {
-    let compiled = PathBuf::from(env!("CARGO_BIN_EXE_inflect"));
-    if compiled.is_file() {
-        return compiled;
-    }
-    let bin_name = format!("inflect{}", std::env::consts::EXE_SUFFIX);
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(exe_dir) = exe.parent()
-    {
-        for candidate in [
-            exe_dir.join(&bin_name),
-            exe_dir
-                .parent()
-                .map(|p| p.join(&bin_name))
-                .unwrap_or_else(|| exe_dir.join(&bin_name)),
-        ] {
-            if candidate.is_file() {
-                return candidate;
-            }
-        }
-    }
-    compiled
-}
-
-/// Launches the CLI with clipboard-only delivery pointed at a private pasteboard, so running the
-/// tests never replaces what the person last copied. Each launch gets its own pasteboard: a write
-/// fails when another process takes the same pasteboard between its clear and its write.
-fn inflect_cmd() -> Command {
-    let mut cmd = Command::new(inflect_bin());
-    cmd.env(
-        "INFLECT_PASTEBOARD",
-        format!(
-            "app.inflect.tests.{}.{}",
-            std::process::id(),
-            PASTEBOARD_SEQ.fetch_add(1, Ordering::Relaxed)
-        ),
-    );
-    cmd
-}
-
-fn temp_dir(label: &str) -> PathBuf {
-    let seq = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!(
-        "inflect-cli-e2e-{label}-{}-{nanos}-{seq}",
-        std::process::id()
-    ));
-    fs::create_dir_all(&dir).expect("create temp dir");
-    dir
-}
 
 fn run_cli(home: &PathBuf, args: &[&str]) -> std::process::Output {
     inflect_cmd()
@@ -85,7 +24,7 @@ fn names_in(dir: &PathBuf) -> Vec<String> {
 
 #[test]
 fn commands_that_do_not_touch_history_write_no_history_file() {
-    let root = temp_dir("no-history");
+    let root = unique_temp_dir("no-history");
     let home = root.join("home");
     fs::create_dir_all(&home).unwrap();
 
@@ -113,7 +52,7 @@ fn commands_that_do_not_touch_history_write_no_history_file() {
 
 #[test]
 fn doctor_prints_human_checks_json_snapshot_and_reads_app_log_read_only() {
-    let root = temp_dir("doctor");
+    let root = unique_temp_dir("doctor");
     let home = root.join("home");
     let shared_models = root.join("shared-models");
 
@@ -229,7 +168,7 @@ fn doctor_prints_human_checks_json_snapshot_and_reads_app_log_read_only() {
 #[test]
 fn doctor_says_which_store_cannot_be_read() {
     for (file, field) in [("vocab.json", "vocab"), ("history.jsonl", "history")] {
-        let root = temp_dir("doctor-unreadable");
+        let root = unique_temp_dir("doctor-unreadable");
         let home = root.join("home");
         // A folder in the file's place cannot be read on any system.
         fs::create_dir_all(home.join(file)).unwrap();
@@ -247,7 +186,7 @@ fn doctor_says_which_store_cannot_be_read() {
 
 #[test]
 fn config_modes_vocab_and_models_commands_persist_across_invocations() {
-    let root = temp_dir("mgmt");
+    let root = unique_temp_dir("mgmt");
     let home = root.join("home");
 
     // Modes list shows built-ins and active marker.
@@ -465,19 +404,7 @@ fn config_modes_vocab_and_models_commands_persist_across_invocations() {
 
     // Models import a local GGUF file, verify in list, select, and rm.
     let local_gguf = root.join("tiny-whisper.gguf");
-    let mut gguf = Vec::new();
-    gguf.extend_from_slice(b"GGUF");
-    gguf.extend_from_slice(&3_u32.to_le_bytes());
-    gguf.extend_from_slice(&0_u64.to_le_bytes());
-    gguf.extend_from_slice(&1_u64.to_le_bytes());
-    let key = b"general.architecture";
-    gguf.extend_from_slice(&(key.len() as u64).to_le_bytes());
-    gguf.extend_from_slice(key);
-    gguf.extend_from_slice(&8_u32.to_le_bytes()); // GGUF_TYPE_STRING
-    let val = b"whisper";
-    gguf.extend_from_slice(&(val.len() as u64).to_le_bytes());
-    gguf.extend_from_slice(val);
-    fs::write(&local_gguf, &gguf).expect("write minimal gguf");
+    write_minimal_speech_gguf(&local_gguf);
 
     let import_model = run_cli(&home, &["models", "import", local_gguf.to_str().unwrap()]);
     assert!(
@@ -524,36 +451,14 @@ fn config_modes_vocab_and_models_commands_persist_across_invocations() {
 
 #[test]
 fn bench_runs_each_mode_with_repeats_models_dir_and_p95_fields() {
-    let root = temp_dir("bench-modes");
+    let root = unique_temp_dir("bench-modes");
     let home = root.join("home");
     let shared_models = root.join("shared-models");
     let fixtures_dir = root.join("fixtures");
     let report_dir = root.join("report");
     fs::create_dir_all(&fixtures_dir).unwrap();
     fs::write(fixtures_dir.join("sample.txt"), "Hello world.\n").unwrap();
-    let sample_rate: u32 = 16_000;
-    let num_samples: usize = 1_600;
-    let data_bytes = (num_samples * 2) as u32;
-    let mut wav = Vec::with_capacity(44 + data_bytes as usize);
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
-    wav.extend_from_slice(b"WAVE");
-    wav.extend_from_slice(b"fmt ");
-    wav.extend_from_slice(&16_u32.to_le_bytes());
-    wav.extend_from_slice(&1_u16.to_le_bytes());
-    wav.extend_from_slice(&1_u16.to_le_bytes());
-    wav.extend_from_slice(&sample_rate.to_le_bytes());
-    wav.extend_from_slice(&(sample_rate * 2).to_le_bytes());
-    wav.extend_from_slice(&2_u16.to_le_bytes());
-    wav.extend_from_slice(&16_u16.to_le_bytes());
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&data_bytes.to_le_bytes());
-    for i in 0..num_samples {
-        let t = i as f32 / sample_rate as f32;
-        let sample = ((t * 440.0 * std::f32::consts::TAU).sin() * 0.25 * i16::MAX as f32) as i16;
-        wav.extend_from_slice(&sample.to_le_bytes());
-    }
-    fs::write(fixtures_dir.join("sample.wav"), wav).unwrap();
+    write_minimal_wav(&fixtures_dir.join("sample.wav"), 1_600);
 
     let out = run_cli(
         &home,

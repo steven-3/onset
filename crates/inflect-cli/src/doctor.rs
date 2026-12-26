@@ -1,4 +1,4 @@
-use inflect_core::{InflectError, ModelKind, PermissionKind, PermissionState, Result};
+use inflect_core::{InstalledModel, ModelId, ModelKind, PermissionKind, PermissionState, Result};
 use inflect_engine::{Engine, rotated_log_path};
 use std::fs;
 use std::path::Path;
@@ -8,7 +8,6 @@ enum Verdict {
     Ok,
     Warn,
     Fail,
-    NotImplemented,
 }
 
 impl Verdict {
@@ -17,7 +16,6 @@ impl Verdict {
             Self::Ok => "OK",
             Self::Warn => "WARN",
             Self::Fail => "FAIL",
-            Self::NotImplemented => "NOT_IMPLEMENTED",
         }
     }
 }
@@ -102,11 +100,6 @@ pub fn run_doctor(engine: &Engine, json: bool) -> Result<()> {
             verdict: Verdict::Warn,
             detail: "no microphone input devices found".to_owned(),
         }),
-        Err(InflectError::NotImplemented(detail)) => checks.push(CheckLine {
-            name: "devices",
-            verdict: Verdict::NotImplemented,
-            detail,
-        }),
         Err(err) => checks.push(CheckLine {
             name: "devices",
             verdict: Verdict::Fail,
@@ -115,90 +108,14 @@ pub fn run_doctor(engine: &Engine, json: bool) -> Result<()> {
     }
 
     let settings = engine.settings();
-    let installed_check = engine.installed_models();
-    match (&settings.speech_model, installed_check) {
-        (_, Err(InflectError::NotImplemented(detail))) => checks.push(CheckLine {
-            name: "model",
-            verdict: Verdict::NotImplemented,
-            detail: format!(
-                "configured={} ({detail})",
-                settings
-                    .speech_model
-                    .as_ref()
-                    .map_or("none", |m| m.as_str())
-            ),
-        }),
-        (Some(active), Ok(installed)) => {
-            let speech_installed = installed
-                .iter()
-                .filter(|m| m.spec.kind == ModelKind::Speech)
-                .count();
-            let llm_installed = installed
-                .iter()
-                .filter(|m| m.spec.kind == ModelKind::Llm)
-                .count();
-            if let Some(found) = installed.iter().find(|m| &m.spec.id == active) {
-                checks.push(CheckLine {
-                    name: "model",
-                    verdict: Verdict::Ok,
-                    detail: format!(
-                        "active={} at {} ({} speech, {} llm installed)",
-                        active,
-                        found.path.display(),
-                        speech_installed,
-                        llm_installed
-                    ),
-                });
-            } else {
-                checks.push(CheckLine {
-                    name: "model",
-                    verdict: Verdict::Fail,
-                    detail: format!(
-                        "configured model '{active}' is not installed ({speech_installed} speech, {llm_installed} llm installed)"
-                    ),
-                });
-            }
-        }
-        (None, Ok(installed)) => {
-            let speech_installed = installed
-                .iter()
-                .filter(|m| m.spec.kind == ModelKind::Speech)
-                .count();
-            let llm_installed = installed
-                .iter()
-                .filter(|m| m.spec.kind == ModelKind::Llm)
-                .count();
-            if let Some(rec) = installed
-                .iter()
-                .find(|m| m.spec.kind == ModelKind::Speech && m.spec.recommended)
-            {
-                checks.push(CheckLine {
-                    name: "model",
-                    verdict: Verdict::Ok,
-                    detail: format!(
-                        "default={} (recommended) at {} ({} speech, {} llm installed)",
-                        rec.spec.id,
-                        rec.path.display(),
-                        speech_installed,
-                        llm_installed
-                    ),
-                });
-            } else {
-                checks.push(CheckLine {
-                    name: "model",
-                    verdict: Verdict::Warn,
-                    detail: format!(
-                        "no active speech model selected ({speech_installed} speech, {llm_installed} llm installed)"
-                    ),
-                });
-            }
-        }
-        (_, Err(err)) => checks.push(CheckLine {
+    checks.push(match engine.installed_models() {
+        Ok(installed) => check_model(settings.speech_model.as_ref(), &installed),
+        Err(err) => CheckLine {
             name: "model",
             verdict: Verdict::Fail,
             detail: err.to_string(),
-        }),
-    }
+        },
+    });
 
     let vocab = engine.list_vocab().map(|entries| entries.len());
     let history = engine.history().map(|entries| entries.len());
@@ -228,53 +145,24 @@ pub fn run_doctor(engine: &Engine, json: bool) -> Result<()> {
 
     let log_path = paths.log_path();
     let app_log = read_app_log_summary(&log_path);
-    checks.push(match app_log.latest_readiness {
-        Some(line) => CheckLine {
-            name: "app_log.readiness",
-            verdict: Verdict::Ok,
-            detail: format!("from app log ({}): {line}", log_path.display()),
-        },
-        None if app_log.log_exists => CheckLine {
-            name: "app_log.readiness",
-            verdict: Verdict::Warn,
-            detail: format!(
-                "from app log ({}): no readiness line recorded yet",
-                log_path.display()
+    for (name, what, latest) in [
+        ("app_log.readiness", "readiness", &app_log.latest_readiness),
+        ("app_log.dictation", "dictation", &app_log.latest_dictation),
+    ] {
+        let (verdict, found) = match latest {
+            Some(line) => (Verdict::Ok, line.clone()),
+            None if app_log.log_exists => (Verdict::Warn, format!("no {what} line recorded yet")),
+            None => (
+                Verdict::Warn,
+                "not found (written only by the Onset app)".to_owned(),
             ),
-        },
-        None => CheckLine {
-            name: "app_log.readiness",
-            verdict: Verdict::Warn,
-            detail: format!(
-                "from app log ({}): not found (written only by the Onset app)",
-                log_path.display()
-            ),
-        },
-    });
-
-    checks.push(match app_log.latest_dictation {
-        Some(line) => CheckLine {
-            name: "app_log.dictation",
-            verdict: Verdict::Ok,
-            detail: format!("from app log ({}): {line}", log_path.display()),
-        },
-        None if app_log.log_exists => CheckLine {
-            name: "app_log.dictation",
-            verdict: Verdict::Warn,
-            detail: format!(
-                "from app log ({}): no dictation line recorded yet",
-                log_path.display()
-            ),
-        },
-        None => CheckLine {
-            name: "app_log.dictation",
-            verdict: Verdict::Warn,
-            detail: format!(
-                "from app log ({}): not found (written only by the Onset app)",
-                log_path.display()
-            ),
-        },
-    });
+        };
+        checks.push(CheckLine {
+            name,
+            verdict,
+            detail: format!("from app log ({}): {found}", log_path.display()),
+        });
+    }
 
     for check in checks {
         println!(
@@ -286,6 +174,50 @@ pub fn run_doctor(engine: &Engine, json: bool) -> Result<()> {
     }
 
     Ok(())
+}
+
+fn check_model(active: Option<&ModelId>, installed: &[InstalledModel]) -> CheckLine {
+    let count = |kind| installed.iter().filter(|m| m.spec.kind == kind).count();
+    let counts = format!(
+        "({} speech, {} llm installed)",
+        count(ModelKind::Speech),
+        count(ModelKind::Llm)
+    );
+    let (verdict, detail) = if let Some(active) = active {
+        match installed.iter().find(|m| &m.spec.id == active) {
+            Some(found) => (
+                Verdict::Ok,
+                format!("active={active} at {} {counts}", found.path.display()),
+            ),
+            None => (
+                Verdict::Fail,
+                format!("configured model '{active}' is not installed {counts}"),
+            ),
+        }
+    } else {
+        match installed
+            .iter()
+            .find(|m| m.spec.kind == ModelKind::Speech && m.spec.recommended)
+        {
+            Some(rec) => (
+                Verdict::Ok,
+                format!(
+                    "default={} (recommended) at {} {counts}",
+                    rec.spec.id,
+                    rec.path.display()
+                ),
+            ),
+            None => (
+                Verdict::Warn,
+                format!("no active speech model selected {counts}"),
+            ),
+        }
+    };
+    CheckLine {
+        name: "model",
+        verdict,
+        detail,
+    }
 }
 
 fn format_store_count(count: Result<usize>) -> String {

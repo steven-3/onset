@@ -1,4 +1,6 @@
-use crate::dictate::{DeliveryReport, compute_overhead_ms, run_wav_session};
+use crate::dictate::{
+    DeliveryReport, DictationSessionOutcome, compute_overhead_ms, run_wav_session,
+};
 use crate::metrics::{
     LoadAverage, MachineMetadata, ModelFileInfo, ProcessMemSnapshot, bytes_to_mb,
     collect_machine_metadata, current_load_average, sha256_file,
@@ -110,7 +112,6 @@ pub struct ModeBenchSummary {
     pub mode: String,
     pub total_runs: usize,
     pub completed_runs: usize,
-    pub not_implemented_runs: usize,
     pub failed_runs: usize,
     pub overall_wer: Option<f64>,
     pub median_stt_ms: Option<u32>,
@@ -134,7 +135,6 @@ pub struct BenchSummary {
     pub total_clips: usize,
     pub total_runs: usize,
     pub completed_fixtures: usize,
-    pub not_implemented_fixtures: usize,
     pub failed_fixtures: usize,
     pub overall_wer: Option<f64>,
     pub median_stt_ms: Option<u32>,
@@ -325,16 +325,8 @@ pub fn run_bench(
 }
 
 fn build_methodology(opts: &BenchOptions, warm_repeats: u32) -> BenchMethodology {
-    build_methodology_for_platform(opts, warm_repeats, cfg!(target_os = "windows"))
-}
-
-fn build_methodology_for_platform(
-    opts: &BenchOptions,
-    warm_repeats: u32,
-    is_windows: bool,
-) -> BenchMethodology {
     if opts.session {
-        if is_windows {
+        if cfg!(target_os = "windows") {
             return BenchMethodology {
                 mode: "session (real-time WAV playback through Engine)".to_owned(),
                 delivery_method:
@@ -426,109 +418,136 @@ fn run_session_matrix(
     engine.use_settings(bench_settings)?;
 
     let mut results = Vec::new();
-
-    if warm_repeats > 0 {
+    for (phase, repeats) in [("warm", warm_repeats), ("cold", cold_repeats)] {
+        if repeats == 0 {
+            continue;
+        }
+        let is_cold = phase == "cold";
         for mode_id in modes {
-            engine.unload_models()?;
+            if !is_cold {
+                engine.unload_models()?;
+            }
             let mut s = engine.settings();
             s.mode = mode_id.clone();
             engine.use_settings(s)?;
-
-            if let Some(first_wav) = rows
-                .iter()
-                .flat_map(|r| r.clips.iter())
-                .find_map(|c| c.wav_path.as_deref())
-            {
-                for w in 0..warmup {
-                    eprintln!(
-                        "[bench warmup {}/{} mode={}] {}",
-                        w + 1,
-                        warmup,
-                        mode_id,
-                        first_wav.display()
-                    );
-                    let _ = run_wav_session(engine, first_wav, Some(mode_id), model, true);
-                }
+            if !is_cold {
+                warm_up(engine, rows, mode_id, model, warmup);
             }
 
             for row in rows {
-                let passes = passes_for_row(row.clips.len(), warm_repeats, exact_per_clip);
+                let passes = passes_for_row(row.clips.len(), repeats, exact_per_clip);
                 let mut runs = Vec::with_capacity(row.clips.len() * passes as usize);
-                let mut iteration = 0u32;
-
-                for _pass in 0..passes {
-                    for clip in &row.clips {
-                        iteration += 1;
-                        let run = execute_session_clip(engine, clip, mode_id, model, iteration);
-                        runs.push(run);
+                for (iteration, clip) in numbered_runs(row, passes) {
+                    if is_cold {
+                        stop_helpers(engine)?;
                     }
+                    runs.push(execute_session_clip(
+                        engine, clip, mode_id, model, iteration,
+                    ));
                 }
-
-                let row_res = aggregate_row_runs("warm", row, mode_id, passes, runs);
+                let row_res = aggregate_row_runs(phase, row, mode_id, passes, runs);
                 eprintln!(
-                    "[bench warm mode={}] {:18} n={:2} ok={:2} rel_p50={:>4}ms rel_p95={:>4}ms stt={:>4}ms pol={:>4}ms del={:>3}ms wer={}",
+                    "[bench {phase} mode={}] {:18} n={:2} ok={:2} rel_p50={:>4}ms rel_p95={:>4}ms stt={:>4}ms pol={:>4}ms del={:>3}ms wer={}",
                     mode_id,
                     row_res.name,
                     row_res.sample_count,
                     row_res.ok_count,
-                    fmt_opt_u32_compact(row_res.timings.release_to_insert_ms),
-                    fmt_opt_u32_compact(row_res.p95_timings.release_to_insert_ms),
-                    fmt_opt_u32_compact(row_res.timings.stt_ms),
-                    fmt_opt_u32_compact(row_res.timings.polish_ms),
-                    fmt_opt_u32_compact(row_res.timings.deliver_ms),
+                    format_opt_u32(row_res.timings.release_to_insert_ms),
+                    format_opt_u32(row_res.p95_timings.release_to_insert_ms),
+                    format_opt_u32(row_res.timings.stt_ms),
+                    format_opt_u32(row_res.timings.polish_ms),
+                    format_opt_u32(row_res.timings.deliver_ms),
                     format_wer(row_res.wer),
                 );
                 results.push(row_res);
             }
         }
     }
-
-    if cold_repeats > 0 {
-        for mode_id in modes {
-            let mut s = engine.settings();
-            s.mode = mode_id.clone();
-            engine.use_settings(s)?;
-
-            for row in rows {
-                let passes = passes_for_row(row.clips.len(), cold_repeats, exact_per_clip);
-                let mut runs = Vec::with_capacity(row.clips.len() * passes as usize);
-                let mut iteration = 0u32;
-
-                for _pass in 0..passes {
-                    for clip in &row.clips {
-                        iteration += 1;
-                        engine.unload_models()?;
-                        let pids = engine.helper_pids();
-                        if pids != HelperPids::default() {
-                            return Err(InflectError::Stt(format!(
-                                "helper process still running before cold run: {pids:?}"
-                            )));
-                        }
-                        let run = execute_session_clip(engine, clip, mode_id, model, iteration);
-                        runs.push(run);
-                    }
-                }
-
-                let row_res = aggregate_row_runs("cold", row, mode_id, passes, runs);
-                eprintln!(
-                    "[bench cold mode={}] {:18} n={:2} ok={:2} rel_p50={:>4}ms rel_p95={:>4}ms stt={:>4}ms pol={:>4}ms del={:>3}ms wer={}",
-                    mode_id,
-                    row_res.name,
-                    row_res.sample_count,
-                    row_res.ok_count,
-                    fmt_opt_u32_compact(row_res.timings.release_to_insert_ms),
-                    fmt_opt_u32_compact(row_res.p95_timings.release_to_insert_ms),
-                    fmt_opt_u32_compact(row_res.timings.stt_ms),
-                    fmt_opt_u32_compact(row_res.timings.polish_ms),
-                    fmt_opt_u32_compact(row_res.timings.deliver_ms),
-                    format_wer(row_res.wer),
-                );
-                results.push(row_res);
-            }
-        }
-    }
-
     Ok(results)
+}
+
+/// Unmeasured dictations of the first clip that has sound.
+fn warm_up(
+    engine: &Engine,
+    rows: &[BenchmarkRowSpec],
+    mode_id: &ModeId,
+    model: Option<&ModelId>,
+    times: u32,
+) {
+    let mut clips = rows.iter().flat_map(|row| &row.clips);
+    let Some(wav) = clips.find_map(|clip| clip.wav_path.as_deref()) else {
+        return;
+    };
+    for n in 1..=times {
+        eprintln!(
+            "[bench warmup {n}/{times} mode={mode_id}] {}",
+            wav.display()
+        );
+        let _ = run_wav_session(engine, wav, Some(mode_id), model, true);
+    }
+}
+
+fn stop_helpers(engine: &Engine) -> Result<()> {
+    engine.unload_models()?;
+    let pids = engine.helper_pids();
+    if pids != HelperPids::default() {
+        return Err(InflectError::Stt(format!(
+            "helper process still running before cold run: {pids:?}"
+        )));
+    }
+    Ok(())
+}
+
+impl SingleBenchRun {
+    /// A run of `clip` that has not written anything yet.
+    fn failed(clip: &FixtureClip, iteration: u32, status: &str, error: String) -> Self {
+        Self {
+            clip_name: clip.name.clone(),
+            iteration,
+            status: status.to_owned(),
+            error: Some(error),
+            delivery: None,
+            raw_text: None,
+            actual_text: None,
+            reference_words: clip.reference_words,
+            word_errors: None,
+            wer: None,
+            audio_ms: None,
+            timings: Timings::default(),
+            overhead_ms: None,
+            main_mem: None,
+            stt_helper_mem: None,
+            llm_helper_mem: None,
+        }
+    }
+
+    fn missing_audio(clip: &FixtureClip, iteration: u32) -> Self {
+        let error = "missing wav file; run make fixtures".to_owned();
+        Self::failed(clip, iteration, "missing_audio", error)
+    }
+
+    fn wrote(
+        clip: &FixtureClip,
+        iteration: u32,
+        raw_text: String,
+        final_text: String,
+        audio_ms: u32,
+        timings: Timings,
+    ) -> Self {
+        let errors = word_edit_distance(&clip.reference_tokens, &normalize_words(&final_text));
+        let words = clip.reference_tokens.len();
+        Self {
+            error: None,
+            raw_text: Some(raw_text),
+            actual_text: Some(final_text),
+            word_errors: Some(errors),
+            wer: (words > 0).then(|| f64::from(errors) / words as f64),
+            audio_ms: Some(audio_ms),
+            timings,
+            overhead_ms: compute_overhead_ms(timings),
+            ..Self::failed(clip, iteration, "ok", String::new())
+        }
+    }
 }
 
 fn execute_session_clip(
@@ -539,90 +558,54 @@ fn execute_session_clip(
     iteration: u32,
 ) -> SingleBenchRun {
     let Some(wav_path) = clip.wav_path.as_deref() else {
-        return SingleBenchRun {
-            clip_name: clip.name.clone(),
-            iteration,
-            status: "missing_audio".to_owned(),
-            error: Some("missing wav file; run make fixtures".to_owned()),
-            delivery: None,
-            raw_text: None,
-            actual_text: None,
-            reference_words: clip.reference_words,
-            word_errors: None,
-            wer: None,
-            audio_ms: None,
-            timings: Timings::default(),
-            overhead_ms: None,
-            main_mem: None,
-            stt_helper_mem: None,
-            llm_helper_mem: None,
-        };
+        return SingleBenchRun::missing_audio(clip, iteration);
     };
-
     match run_wav_session(engine, wav_path, Some(mode_id), model, true) {
-        Ok(outcome) => {
-            let actual_tokens = normalize_words(&outcome.entry.final_text);
-            let errors = word_edit_distance(&clip.reference_tokens, &actual_tokens);
-            let wer = if clip.reference_tokens.is_empty() {
-                None
-            } else {
-                Some(f64::from(errors) / clip.reference_tokens.len() as f64)
-            };
-            SingleBenchRun {
-                clip_name: clip.name.clone(),
+        Ok(DictationSessionOutcome {
+            entry,
+            delivery,
+            main_mem,
+            stt_helper_mem,
+            llm_helper_mem,
+            ..
+        }) => SingleBenchRun {
+            delivery: Some(delivery),
+            main_mem,
+            stt_helper_mem,
+            llm_helper_mem,
+            ..SingleBenchRun::wrote(
+                clip,
                 iteration,
-                status: "ok".to_owned(),
-                error: None,
-                delivery: Some(outcome.delivery),
-                raw_text: Some(outcome.entry.raw_text),
-                actual_text: Some(outcome.entry.final_text),
-                reference_words: clip.reference_words,
-                word_errors: Some(errors),
-                wer,
-                audio_ms: Some(outcome.entry.audio_ms),
-                timings: outcome.entry.timings,
-                overhead_ms: outcome.overhead_ms,
-                main_mem: outcome.main_mem,
-                stt_helper_mem: outcome.stt_helper_mem,
-                llm_helper_mem: outcome.llm_helper_mem,
-            }
-        }
-        Err(InflectError::NotImplemented(detail)) => SingleBenchRun {
-            clip_name: clip.name.clone(),
-            iteration,
-            status: "not_implemented".to_owned(),
-            error: Some(detail),
-            delivery: None,
-            raw_text: None,
-            actual_text: None,
-            reference_words: clip.reference_words,
-            word_errors: None,
-            wer: None,
-            audio_ms: None,
-            timings: Timings::default(),
-            overhead_ms: None,
-            main_mem: None,
-            stt_helper_mem: None,
-            llm_helper_mem: None,
+                entry.raw_text,
+                entry.final_text,
+                entry.audio_ms,
+                entry.timings,
+            )
         },
-        Err(err) => SingleBenchRun {
-            clip_name: clip.name.clone(),
+        Err(err) => SingleBenchRun::failed(clip, iteration, "error", err.to_string()),
+    }
+}
+
+fn run_offline_clip(
+    engine: &Engine,
+    clip: &FixtureClip,
+    mode_id: &ModeId,
+    model: Option<&ModelId>,
+    iteration: u32,
+) -> SingleBenchRun {
+    let Some(wav_path) = clip.wav_path.as_deref() else {
+        return SingleBenchRun::missing_audio(clip, iteration);
+    };
+    match engine.transcribe_file(wav_path, model, Some(mode_id)) {
+        Ok(run) => SingleBenchRun::wrote(
+            clip,
             iteration,
-            status: "error".to_owned(),
-            error: Some(err.to_string()),
-            delivery: None,
-            raw_text: None,
-            actual_text: None,
-            reference_words: clip.reference_words,
-            word_errors: None,
-            wer: None,
-            audio_ms: None,
-            timings: Timings::default(),
-            overhead_ms: None,
-            main_mem: None,
-            stt_helper_mem: None,
-            llm_helper_mem: None,
-        },
+            run.raw_text,
+            run.final_text,
+            run.audio_ms,
+            run.timings,
+        ),
+        Err(err) => SingleBenchRun::failed(clip, iteration, "error", err.to_string()),
     }
 }
 
@@ -636,109 +619,18 @@ fn run_offline_matrix(
     let mut results = Vec::with_capacity(rows.len() * modes.len());
     for row in rows {
         for mode_id in modes {
-            let mut runs = Vec::with_capacity(row.clips.len() * repeat as usize);
-            let mut iteration = 0u32;
-            for _pass in 0..repeat {
-                for clip in &row.clips {
-                    iteration += 1;
-                    let Some(wav_path) = clip.wav_path.as_deref() else {
-                        runs.push(SingleBenchRun {
-                            clip_name: clip.name.clone(),
-                            iteration,
-                            status: "missing_audio".to_owned(),
-                            error: Some("missing wav file; run make fixtures".to_owned()),
-                            delivery: None,
-                            raw_text: None,
-                            actual_text: None,
-                            reference_words: clip.reference_words,
-                            word_errors: None,
-                            wer: None,
-                            audio_ms: None,
-                            timings: Timings::default(),
-                            overhead_ms: None,
-                            main_mem: None,
-                            stt_helper_mem: None,
-                            llm_helper_mem: None,
-                        });
-                        continue;
-                    };
-
-                    match engine.transcribe_file(wav_path, model, Some(mode_id)) {
-                        Ok(run) => {
-                            let actual_tokens = normalize_words(&run.final_text);
-                            let errors = word_edit_distance(&clip.reference_tokens, &actual_tokens);
-                            let wer = if clip.reference_tokens.is_empty() {
-                                None
-                            } else {
-                                Some(f64::from(errors) / clip.reference_tokens.len() as f64)
-                            };
-                            let overhead_ms = compute_overhead_ms(run.timings);
-                            runs.push(SingleBenchRun {
-                                clip_name: clip.name.clone(),
-                                iteration,
-                                status: "ok".to_owned(),
-                                error: None,
-                                delivery: None,
-                                raw_text: Some(run.raw_text),
-                                actual_text: Some(run.final_text),
-                                reference_words: clip.reference_words,
-                                word_errors: Some(errors),
-                                wer,
-                                audio_ms: Some(run.audio_ms),
-                                timings: run.timings,
-                                overhead_ms,
-                                main_mem: None,
-                                stt_helper_mem: None,
-                                llm_helper_mem: None,
-                            });
-                        }
-                        Err(InflectError::NotImplemented(detail)) => {
-                            runs.push(SingleBenchRun {
-                                clip_name: clip.name.clone(),
-                                iteration,
-                                status: "not_implemented".to_owned(),
-                                error: Some(detail),
-                                delivery: None,
-                                raw_text: None,
-                                actual_text: None,
-                                reference_words: clip.reference_words,
-                                word_errors: None,
-                                wer: None,
-                                audio_ms: None,
-                                timings: Timings::default(),
-                                overhead_ms: None,
-                                main_mem: None,
-                                stt_helper_mem: None,
-                                llm_helper_mem: None,
-                            });
-                        }
-                        Err(err) => {
-                            runs.push(SingleBenchRun {
-                                clip_name: clip.name.clone(),
-                                iteration,
-                                status: "error".to_owned(),
-                                error: Some(err.to_string()),
-                                delivery: None,
-                                raw_text: None,
-                                actual_text: None,
-                                reference_words: clip.reference_words,
-                                word_errors: None,
-                                wer: None,
-                                audio_ms: None,
-                                timings: Timings::default(),
-                                overhead_ms: None,
-                                main_mem: None,
-                                stt_helper_mem: None,
-                                llm_helper_mem: None,
-                            });
-                        }
-                    }
-                }
-            }
+            let runs = numbered_runs(row, repeat)
+                .map(|(iteration, clip)| run_offline_clip(engine, clip, mode_id, model, iteration))
+                .collect();
             results.push(aggregate_row_runs("offline", row, mode_id, repeat, runs));
         }
     }
     results
+}
+
+/// Every clip of a row `passes` times, numbered from 1 across all passes.
+fn numbered_runs(row: &BenchmarkRowSpec, passes: u32) -> impl Iterator<Item = (u32, &FixtureClip)> {
+    (1..).zip((0..passes).flat_map(|_| &row.clips))
 }
 
 fn passes_for_row(clip_count: usize, target_samples: u32, exact_per_clip: bool) -> u32 {
@@ -764,8 +656,6 @@ fn aggregate_row_runs(
     let error_count = runs.len().saturating_sub(ok_count);
     let status = if !ok_runs.is_empty() && ok_runs.len() == runs.len() {
         "ok".to_owned()
-    } else if runs.iter().all(|r| r.status == "not_implemented") {
-        "not_implemented".to_owned()
     } else if runs.iter().all(|r| r.status == "missing_audio") {
         "missing_audio".to_owned()
     } else if !ok_runs.is_empty() {
@@ -1232,10 +1122,6 @@ fn summarize(
     let all_runs: Vec<&SingleBenchRun> = results.iter().flat_map(|f| f.runs.iter()).collect();
     let total_runs = all_runs.len();
     let completed_fixtures = results.iter().filter(|r| r.status == "ok").count();
-    let not_implemented_fixtures = results
-        .iter()
-        .filter(|r| r.status == "not_implemented")
-        .count();
     let failed_fixtures = results
         .iter()
         .filter(|r| r.status == "error" || r.status == "missing_audio")
@@ -1254,7 +1140,6 @@ fn summarize(
         total_clips,
         total_runs,
         completed_fixtures,
-        not_implemented_fixtures,
         failed_fixtures,
         overall_wer,
         median_stt_ms: percentile(all_runs.iter().filter_map(|r| r.timings.stt_ms), 50),
@@ -1288,10 +1173,6 @@ fn summarize_mode(phase: &str, mode: &str, results: &[FixtureBenchResult]) -> Mo
 
     let total_runs = mode_runs.len();
     let completed_runs = mode_runs.iter().filter(|r| r.status == "ok").count();
-    let not_implemented_runs = mode_runs
-        .iter()
-        .filter(|r| r.status == "not_implemented")
-        .count();
     let failed_runs = mode_runs
         .iter()
         .filter(|r| r.status == "error" || r.status == "missing_audio")
@@ -1312,7 +1193,6 @@ fn summarize_mode(phase: &str, mode: &str, results: &[FixtureBenchResult]) -> Mo
         mode: mode.to_owned(),
         total_runs,
         completed_runs,
-        not_implemented_runs,
         failed_runs,
         overall_wer: compute_wer(ok_runs.iter().copied()),
         median_stt_ms: percentile(ok_runs.iter().filter_map(|r| r.timings.stt_ms), 50),
@@ -1579,10 +1459,6 @@ fn format_load(load: Option<LoadAverage>) -> String {
 }
 
 fn format_opt_u32(value: Option<u32>) -> String {
-    value.map_or_else(|| "-".to_owned(), |v| v.to_string())
-}
-
-fn fmt_opt_u32_compact(value: Option<u32>) -> String {
     value.map_or_else(|| "-".to_owned(), |v| v.to_string())
 }
 
