@@ -143,7 +143,8 @@ fn anthropic_malformed_stream_returns_error() {
         content_type: "text/event-stream".to_owned(),
         chunks: vec![(
             Duration::ZERO,
-            "event: content_block_delta\ndata: {broken-json\n\n".to_owned(),
+            "event: content_block_delta\ndata: {broken-json\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"the rest\"}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+                .to_owned(),
         )],
     }]);
 
@@ -155,11 +156,10 @@ fn anthropic_malformed_stream_returns_error() {
     )
     .expect("provider");
 
-    assert!(
-        provider
-            .complete(&sample_request(Duration::from_secs(3)), &mut |_| {})
-            .is_err()
-    );
+    let err = provider
+        .complete(&sample_request(Duration::from_secs(3)), &mut |_| {})
+        .expect_err("a part that was lost must not go unnoticed");
+    assert!(err.to_string().contains("malformed"), "{err}");
 }
 
 #[test]

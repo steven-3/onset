@@ -1056,8 +1056,8 @@ fn asset_download_completes_when_dripped_slower_than_per_read_timeout() {
         ])
     });
 
-    // Total transfer time (~1.5 s) exceeds the per-read timeout (1 s), proving no total body cap cuts
-    // off a steady slow download. A busy machine may hold up one chunk by 750 ms.
+    // Total transfer time (~1.5 s) exceeds the per-read timeout (1 s), so that one does not count
+    // for the whole. A busy machine may hold up one chunk by 750 ms.
     let policy = UpdatePolicy::for_test(
         verifying,
         base_url.clone(),
@@ -1083,6 +1083,16 @@ fn asset_download_completes_when_dripped_slower_than_per_read_timeout() {
         "test must span longer than the per-read timeout"
     );
     assert_eq!(fs::read(&staged.asset_path).unwrap(), full);
+}
+
+/// The app is far larger than anything a test downloads, so a limit on all of it shows here only.
+#[test]
+fn the_app_has_no_limit_on_the_whole_download() {
+    let agent = build_asset_agent("0.0.0", RequestTimeouts::default());
+    let limits = agent.config().timeouts();
+    assert_eq!(limits.global, None);
+    assert_eq!(limits.per_call, None);
+    assert_eq!(limits.recv_body, None);
 }
 
 #[test]

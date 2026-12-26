@@ -83,6 +83,11 @@ impl HuggingFaceCandidate {
                 self.filename, inspection.reason
             ))
         })?;
+        Ok(self.to_model_spec_of(kind, inspection))
+    }
+
+    /// The spec for a model known to be of `kind`, whatever `inspection` took it for.
+    pub fn to_model_spec_of(&self, kind: ModelKind, inspection: &GgufInspection) -> ModelSpec {
         let mut spec = self.to_model_spec(kind);
         if let Some(name) = &inspection.name
             && !name.trim().is_empty()
@@ -105,7 +110,7 @@ impl HuggingFaceCandidate {
                 streaming: inspection.streaming.unwrap_or(false),
             };
         }
-        Ok(spec)
+        spec
     }
 }
 
@@ -574,7 +579,7 @@ fn validate_relative_file_path(path: &str) -> Result<()> {
 }
 
 fn is_gguf_path(path: &str) -> bool {
-    path.len() > 5 && path[path.len() - 5..].eq_ignore_ascii_case(".gguf")
+    path.len() > 5 && path.to_ascii_lowercase().ends_with(".gguf")
 }
 
 fn is_sha256_hex(s: &str) -> bool {
@@ -774,6 +779,12 @@ mod tests {
         atomic::{AtomicBool, Ordering},
     };
     use std::thread;
+
+    #[test]
+    fn a_file_name_in_any_language_is_looked_at() {
+        assert!(is_gguf_path("模型.gguf") && is_gguf_path("q8/Model.GGUF"));
+        assert!(!is_gguf_path("说明文件") && !is_gguf_path(".gguf"));
+    }
 
     #[test]
     fn parses_short_form_repo_links_tree_blob_and_resolve_urls() {

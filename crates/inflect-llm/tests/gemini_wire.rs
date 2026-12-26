@@ -86,7 +86,11 @@ fn gemini_401_and_429_and_malformed_stream_fail_cleanly() {
         MockAction::Stream {
             status: 200,
             content_type: "text/event-stream".to_owned(),
-            chunks: vec![(Duration::ZERO, "data: {not json\n\n".to_owned())],
+            chunks: vec![(
+                Duration::ZERO,
+                "data: {not json\n\ndata: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"the rest\"}]}}]}\n\n"
+                    .to_owned(),
+            )],
         },
     ]);
 
@@ -111,11 +115,10 @@ fn gemini_401_and_429_and_malformed_stream_fail_cleanly() {
         .expect_err("429");
     assert!(err429.to_string().contains("429"));
 
-    assert!(
-        provider
-            .complete(&sample_request(Duration::from_secs(3)), &mut |_| {})
-            .is_err()
-    );
+    let malformed = provider
+        .complete(&sample_request(Duration::from_secs(3)), &mut |_| {})
+        .expect_err("a part that was lost must not go unnoticed");
+    assert!(malformed.to_string().contains("malformed"), "{malformed}");
 }
 
 #[test]

@@ -338,7 +338,10 @@ impl HotkeyBinding {
         let mut out = String::new();
         for (idx, modifier) in self.modifiers.iter().enumerate() {
             let sym = modifier.symbol();
-            if idx > 0 && (modifier.is_side_specific() || matches!(modifier, Modifier::Fn)) {
+            if idx > 0
+                && !out.ends_with(' ')
+                && (modifier.is_side_specific() || matches!(modifier, Modifier::Fn))
+            {
                 out.push(' ');
             }
             out.push_str(sym);
@@ -692,6 +695,8 @@ mod tests {
         assert_eq!(HotkeyBinding::fn_key().to_string(), "Fn");
         assert_eq!(HotkeyBinding::right_option().display_symbols(), "Right ⌥");
         assert_eq!(combo.display_symbols(), "⌃⌥Space");
+        let both_sides = HotkeyBinding::parse("RightCtrl+RightAlt+Space").expect("parse");
+        assert_eq!(both_sides.display_symbols(), "Right ⌃ Right ⌥ Space");
     }
 
     #[test]

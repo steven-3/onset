@@ -16,6 +16,8 @@ const LOOK_AGAIN: Duration = Duration::from_secs(600);
 #[derive(Default)]
 pub(super) struct AppleModel {
     provider: Option<Arc<dyn LlmProvider>>,
+    /// Its helper is ready.
+    pub(super) loaded: bool,
     /// This Mac could not run the model. Not asked for again before then.
     missing_until: Option<Instant>,
 }
@@ -30,6 +32,7 @@ impl AppleModel {
     }
 
     pub fn take(&mut self) -> Option<Arc<dyn LlmProvider>> {
+        self.loaded = false;
         self.provider.take()
     }
 }

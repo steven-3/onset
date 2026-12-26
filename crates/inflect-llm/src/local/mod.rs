@@ -445,6 +445,10 @@ impl LocalLlamaProvider {
             };
         }
 
+        // What the helper has read is known again once it is done with this request.
+        if proc.held_instructions.as_ref() != Some(&req.system_prompt) {
+            proc.held_instructions = None;
+        }
         let mut cancel_sent = false;
         let mut full_text = String::new();
         loop {

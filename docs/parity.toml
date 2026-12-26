@@ -237,7 +237,7 @@ ios = { status = "partial", note = "Keep as spoken, in the bar while a rewrite r
 [[features]]
 id = "cloud-rewrite"
 group = "dictation"
-title = "Rewrite with a cloud provider and an API key"
+title = "Rewrite with a cloud provider and an API key. Removing the service deletes its key. A service is trusted as the computer trusts it, so a company's own certificate works"
 mac = { status = "done", note = "Models lists the connected services with the modes that use them. Choose service opens a sheet for the key, the model and a server of your own, with a test and Disconnect. A mode picks its service in its editor. An answer the service cut off at its length limit is not used, and the text goes out as the rules wrote it. The default models of Anthropic and Cerebras are asked not to think before they write, which a dictation has no time for", checked = "Wire tests (`inflect-llm/tests/*_wire.rs`)" }
 windows = { status = "partial", note = "the Models page connects a service, tests it, changes it and disconnects it. Its key goes to Windows Credential Manager and is never shown again. A mode is sent there only when it is picked in the editor of that mode", checked = "Unit tests, page tests, tests of each change against the engine (`ui/edit.rs`). The real Credential Manager from the window, and a real service: unchecked" }
 ios = { status = "not-started", note = ". Not planned for the first version", checked = "" }
@@ -393,7 +393,7 @@ ios = { status = "partial", note = "a dark capsule with a red dot, the waveform,
 [[features]]
 id = "live-words"
 group = "ui"
-title = "Live words in the bar"
+title = "Live words in the bar, also in languages without spaces between words"
 settings = ["live_words"]
 mac = { status = "done", note = ", on by default: the \"Show words as you talk\" switch in Settings > General. The words appear while the user speaks, about every 400 ms, and the bar shows the whole take on two lines. While nobody speaks no word appears. The bar never ends in a full stop, because one that shows before the speaker has gone on comes and goes. A preview decodes at most 1.25 s, so a release in the middle of speech waits 5 to 16 ms more for one at the median, and 12 to 46 ms more in the slowest tenth (46 to 142 ms when previews decoded all the pending speech). Turned off, the words appear at pauses and a release waits nothing more. With Parakeet and a vocabulary they appear at pauses, with Whisper only at release", checked = "Live dictation check (every live text must reach the visible bar), behavior check, engine test that only the setting and a bar that shows live words ask for previews, tests with the real model (`crates/inflect-stt/tests/live_preview.rs`), live text beside interrupted passes (`proxy_failures.rs`). Settings row rendered in the typical scenario" }
 windows = { status = "partial", note = "the Windows bar shows the waveform, time and mode, not the words. So the setting is not offered. Its observer does not say it shows live words (`EngineObserver::shows_live_text`), so the shared engine asks the helper for no previews even with `live_words` on, and the words decoded at pauses reach an empty `on_partial_text` in `apps/windows/src/observer.rs`", checked = "Shared engine tests on the Mac. Windows lint (`make check-windows`). Never shown on a Windows bar" }
