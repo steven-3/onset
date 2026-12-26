@@ -21,7 +21,7 @@ use windows_sys::Win32::Graphics::Gdi::{
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{EM_SETMARGINS, EM_SETSEL};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VK_CONTROL, VK_ESCAPE, VK_RETURN, VK_TAB,
+    GetKeyState, VK_CONTROL, VK_ESCAPE, VK_MENU, VK_RETURN, VK_TAB,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, EC_LEFTMARGIN, EC_RIGHTMARGIN,
@@ -266,6 +266,8 @@ unsafe extern "system" fn field_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
         return unsafe { DefWindowProcW(hwnd, msg, w, l) };
     };
     let key = w as u16;
+    // SAFETY: Reads the state of a key at the time of this message.
+    let is_down = |key: u16| unsafe { GetKeyState(key.into()) } < 0;
     match msg {
         WM_KEYDOWN | WM_CHAR if extra.area && key == VK_RETURN => {}
         WM_KEYDOWN if key == VK_RETURN && is_held(l) => return 0,
@@ -274,7 +276,8 @@ unsafe extern "system" fn field_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
             unsafe { SendMessageW(GetParent(hwnd), WM_FIELD_KEY, w, 0) };
             return 0;
         }
-        WM_KEYDOWN if key == u16::from(b'A') && unsafe { GetKeyState(VK_CONTROL.into()) } < 0 => {
+        // AltGr is Ctrl and Alt together, and types a letter of its own on some keyboards.
+        WM_KEYDOWN if key == u16::from(b'A') && is_down(VK_CONTROL) && !is_down(VK_MENU) => {
             // SAFETY: Selects in our own control.
             unsafe { SendMessageW(hwnd, EM_SETSEL, 0, -1) };
             return 0;

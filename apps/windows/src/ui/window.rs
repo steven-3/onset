@@ -884,6 +884,8 @@ impl Page {
                 self.scale = scale;
                 self.size = client_size(self.hwnd);
                 self.dress();
+                // Windows sized the window for the new scale before it told that scale.
+                self.note_place();
             }
             Event::Look => {
                 let look = Look::now();
