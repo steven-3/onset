@@ -24,6 +24,29 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
+  # GitHub is short of Macs, and lint needs none.
+  macos-lint:
+    name: Format, and lint for the Mac (on Linux)
+    runs-on: ubuntu-latest
+    env:
+      # Clippy links nothing, so the C code inside aws-lc-sys, which needs Apple's SDK, is left out.
+      CC_aarch64_apple_darwin: "true"
+      CXX_aarch64_apple_darwin: "true"
+      AR_aarch64_apple_darwin: "true"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust toolchain
+        run: |
+          rustup show active-toolchain
+          rustup target add aarch64-apple-darwin
+
+      - name: Check generated files, format, and lint
+        env:
+          CARGO_TERM_COLOR: always
+        run: make check-lint LINT_TARGET=aarch64-apple-darwin
+
   macos:
     name: macOS (Apple silicon)
     runs-on: macos-15
@@ -34,10 +57,10 @@ jobs:
       - name: Install Rust toolchain
         run: rustup show active-toolchain
 
-      - name: Run workspace format, lint, and tests
+      - name: Test workspace
         env:
           CARGO_TERM_COLOR: always
-        run: env -u INFLECT_MODELS_DIR make check
+        run: env -u INFLECT_MODELS_DIR make check-tests
 
   windows:
     name: Windows (native MSVC)
