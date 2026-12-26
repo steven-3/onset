@@ -176,31 +176,18 @@ struct SettingsPage: View {
             PageHeader("Settings") {
                 Segments(items: SettingsTab.allCases, selection: $store.tab, label: "Settings")
             }
-            ScrollViewReader { reader in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: Space.section) {
-                        switch store.tab {
-                        case .general: general
-                        case .privacy: privacy
-                        case .about: about
-                        }
-                    }.padding(.top, Space.inset).padding(.bottom, Space.section).id(Self.page)
-                }.scrollerInMargin()
-                    .task(id: store.showUpdates) {
-                        guard store.showUpdates, store.tab == .general else { return }
-                        // The updates are the last group. The rows have no place yet when the page has only just appeared.
-                        for wait in [50, 250] {
-                            try? await Task.sleep(for: .milliseconds(wait))
-                            reader.scrollTo(Self.page, anchor: .bottom)
-                        }
-                        store.showUpdates = false
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.section) {
+                    switch store.tab {
+                    case .general: general
+                    case .privacy: privacy
+                    case .about: about
                     }
-            }.id(store.tab).transition(.opacity)
+                }.padding(.top, Space.inset).padding(.bottom, Space.section)
+            }.scrollerInMargin().id(store.tab).transition(.opacity)
         }.motion(store.tab)
         .sheet(isPresented: $license) { LicenseView { license = false } }
     }
-
-    private static let page = "page"
 
     @ViewBuilder private var general: some View {
         CardGroup(SettingMeta.groupLabel("hotkey")) {

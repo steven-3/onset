@@ -97,7 +97,9 @@ final class MainMenu: NSObject, NSMenuItemValidation {
         case #selector(toggleSidebar):
             item.title = app.workspace?.sidebar == false ? "Show Sidebar" : "Hide Sidebar"
             return app.canNavigate && app.workspace != nil && (app.window?.frame.width ?? 0) >= LayoutSize.window.width
-        case #selector(settings), #selector(checkForUpdates), #selector(setup): return app.canNavigate
+        case #selector(settings), #selector(setup): return app.canNavigate
+        // An update restarts Onset, and that would end a setup half way.
+        case #selector(checkForUpdates): return !app.showingSetup
         case #selector(help): return Links.help != nil
         case #selector(releases): return Links.releases != nil
         default: return true
