@@ -2798,7 +2798,8 @@ fn a_helper_that_dies_while_the_key_is_held_does_not_cut_the_recording_short() {
     assert!(wait_count(&rig, 1, is_level));
     rig.stt.dies_while_fed.store(true, Ordering::SeqCst);
     rig.audio.push_chunk(voice(6_400, 0.3));
-    let deadline = Instant::now() + Duration::from_secs(3);
+    // Only a failing test waits this long. A busy machine needs more than 3 seconds now and then.
+    let deadline = Instant::now() + Duration::from_secs(30);
     while rig.stt.load_count.load(Ordering::SeqCst) < 2 {
         assert!(
             Instant::now() < deadline,
@@ -2871,7 +2872,8 @@ fn a_dictation_gets_a_new_helper_when_the_old_one_hung_on_words_kept_earlier() {
     rig.audio.push_chunk(voice(3_200, 0.4));
     rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
     assert!(wait_count(&rig, levels + 1, is_level));
-    let deadline = Instant::now() + Duration::from_secs(3);
+    // Only a failing test waits this long. A busy machine needs more than 3 seconds now and then.
+    let deadline = Instant::now() + Duration::from_secs(30);
     while rig.stt.load_count.load(Ordering::SeqCst) < 2 {
         assert!(
             Instant::now() < deadline,
@@ -3725,13 +3727,53 @@ fn injector_failure_leaves_text_on_clipboard_and_notifies_observer() {
     );
 }
 
+/// Holds back the words of one dictation until the engine has looked for a password field at key
+/// down and at release. It leaves the field alone when a look is still under way at the paste. A
+/// real transcription takes longer than the looks, and the fake one ends at once.
+struct LooksFirst {
+    words: Gate,
+    lookups: usize,
+}
+
+impl LooksFirst {
+    /// Before the key goes down, with the dictation before it delivered.
+    fn new(rig: &Rig) -> Self {
+        let words = Gate::closed();
+        *rig.stt.finish_gate.lock().unwrap() = Some(words.clone());
+        let before = rig.front_app.lookups.load(Ordering::SeqCst);
+        // The first key down of all has one lookup more, which only warms up.
+        let warm_up = usize::from(before == 0);
+        // Nothing looks at the field when the words only go to the clipboard.
+        let looks = if rig.engine.settings().paste.paste_at_cursor {
+            2
+        } else {
+            0
+        };
+        Self {
+            words,
+            lookups: before + warm_up + looks,
+        }
+    }
+
+    /// After the key went up.
+    fn then_the_words(self, rig: &Rig) {
+        rig.front_app.wait_for_lookups(self.lookups, 0);
+        // The engine takes down what a lookup found right after it ended.
+        std::thread::sleep(Duration::from_millis(20));
+        self.words.open();
+        *rig.stt.finish_gate.lock().unwrap() = None;
+    }
+}
+
 /// Dictates once and waits until `count` dictations have been delivered.
 fn dictate_again(rig: &Rig, count: usize) {
     let levels = self::count(rig, is_level);
+    let looks = LooksFirst::new(rig);
     rig.audio.push_chunk(speech_samples(3_200));
     rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
     assert!(wait_count(rig, levels + 1, is_level));
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    looks.then_the_words(rig);
     assert!(wait_count(rig, count, |e| matches!(
         e,
         ObservedEvent::Finished(_)
@@ -8252,6 +8294,7 @@ fn an_app_that_hangs_does_not_hold_up_the_next_dictation() {
     let start = |n: usize| {
         let levels = count(&rig, is_level);
         let microphone = rig.audio.start_count.load(Ordering::SeqCst);
+        let looks = LooksFirst::new(&rig);
         rig.audio.push_chunk(speech_samples(3_200));
         let pressed = Instant::now();
         rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
@@ -8262,6 +8305,7 @@ fn an_app_that_hangs_does_not_hold_up_the_next_dictation() {
         let took = pressed.elapsed();
         assert!(wait_count(&rig, levels + 1, is_level));
         rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+        looks.then_the_words(&rig);
         assert!(wait_count(&rig, n, |e| matches!(
             e,
             ObservedEvent::Finished(_)
