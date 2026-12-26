@@ -34,6 +34,7 @@ mkdir -p "$log_dir"
 # Tests get their own data folder and their own pasteboard, never the real ones.
 INFLECT_HOME="$(mktemp -d)"
 export INFLECT_HOME
+trap 'rm -rf "$INFLECT_HOME"' EXIT
 INFLECT_PASTEBOARD="app.onset.gate.$(uuidgen)"
 export INFLECT_PASTEBOARD
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-6}"
@@ -113,9 +114,12 @@ done
 if [[ -n "$broken_windows" ]]; then
     skip wine "failed before it:$broken_windows"
 elif wine_vm_exists; then
+    if wanted wine; then
+        # A run that stops early writes no report, and must not show the one of the run before it.
+        rm -rf "$REPO_ROOT/target/windows-wine/report" "$log_dir/wine-report"
+    fi
     run wine make check-windows-wine
     if wanted wine; then
-        rm -rf "$log_dir/wine-report"
         cp -R "$REPO_ROOT/target/windows-wine/report" "$log_dir/wine-report" 2>/dev/null
         if [[ -f "$log_dir/wine-report/summary.md" ]]; then
             echo "wine: $(grep -o 'PASS=.*' "$log_dir/wine-report/summary.md" | head -1), report in $log_dir/wine-report"
