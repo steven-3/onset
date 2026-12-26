@@ -39,6 +39,7 @@ use inflect_core::{
     SttOptions, SttStream, StyleChoice, TextInjector, Transcript, VocabEntry, transition,
 };
 use inflect_text::{OwnName, VocabMatcher};
+use rewrite::By;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -403,7 +404,7 @@ struct EngineActor {
     idle_unload_at: Option<Instant>,
     memory: memory::Memory,
     own_voice: own_voice::OwnVoice,
-    /// The language model's helper has loaded its model.
+    /// The installed language model's helper has loaded it.
     writer_loaded: bool,
     /// How long the installed model last took for a word, its reading included.
     writer_ms_per_word: Option<f32>,
@@ -1050,7 +1051,10 @@ impl EngineActor {
                 self.other_app_at_paste(session, look, app);
             }
             EngineMsg::MemoryPressure(pressure) => self.memory_pressure_changed(pressure),
-            EngineMsg::WriterLoaded => self.writer_loaded = self.has_a_writer(),
+            EngineMsg::WriterLoaded { by: By::Apple } => {
+                self.apple.loaded = self.apple.is_in_use();
+            }
+            EngineMsg::WriterLoaded { .. } => self.writer_loaded = self.cached_local_llm.is_some(),
             EngineMsg::AppInFront { app } => self.app_came_to_front(app),
             EngineMsg::MicrophoneAnswer { session, answer } => {
                 self.microphone_answered(session, answer);
