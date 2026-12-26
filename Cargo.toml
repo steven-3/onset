@@ -13,6 +13,7 @@ members = [
     "crates/inflect-engine",
     "crates/inflect-ffi",
     "crates/inflect-mobile",
+    "crates/inflect-bindgen",
     "crates/inflect-cli",
 ]
 exclude = ["vendor"]

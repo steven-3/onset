@@ -49,8 +49,8 @@ mkdir -p "${BINDGEN_OUT}" "${HEADERS_DIR}" "${ARTIFACTS_DIR}" "${HELPERS_DIR}" "
 
 echo "==> Generating Swift bindings via UniFFI"
 cargo run \
-    -p inflect-ffi \
-    --features bindgen-cli \
+    -p inflect-bindgen \
+    --features cli \
     --bin uniffi-bindgen-swift -- \
     --swift-sources \
     --headers \

@@ -1177,6 +1177,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "inflect-bindgen"
+version = "0.1.0"
+dependencies = [
+ "uniffi",
+]
+
+[[package]]
 name = "inflect-cli"
 version = "0.1.0"
 dependencies = [
