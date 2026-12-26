@@ -297,7 +297,13 @@ impl Said<'_, '_> {
         if goes_on && thing.is_a_day() && is_part_of_the_day(word) {
             thing.end += 1;
         }
-        if goes_on && kinds & NUMBER != 0 && unit_kinds(word) != 0 {
+        // "3:30 am" is a time with its half of the day, as "3 am" is.
+        let units = if kinds & NUMBER != 0 {
+            !0
+        } else {
+            kinds & TIME
+        };
+        if goes_on && unit_kinds(word) & units != 0 {
             thing.kinds = unit_kinds(word);
             thing.end += 1;
         }

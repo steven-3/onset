@@ -677,12 +677,26 @@ fn without_lead_in(sentence: &str, first: bool) -> (&str, &str) {
             return (joined, rest);
         };
         let before = rest;
-        rest = rest[end..].trim_start_matches([',', ' ', '.', '!', '?', '…', ':', '-']);
+        rest = without_marks(&rest[end..]);
         joined = if matches!(phrase, "but" | "so") && !first {
             before
         } else {
             rest
         };
+    }
+}
+
+/// `text` from its first word on. The dot of ".env" and the dashes of "--force" are a part of it.
+fn without_marks(text: &str) -> &str {
+    let is_mark = |c: char| ",. !?…:-".contains(c);
+    let rest = text.trim_start_matches(is_mark);
+    let marks = &text[..text.len() - rest.len()];
+    let own = marks.rsplit(' ').next().unwrap_or_default();
+    let of_the_word = marks.contains(' ') && matches!(own, "." | "-" | "--");
+    if of_the_word {
+        &text[marks.len() - own.len()..]
+    } else {
+        rest
     }
 }
 
@@ -1455,10 +1469,12 @@ fn in_quotes(text: &str, at: usize) -> bool {
 }
 
 fn strip_start<'a>(text: &'a str, start: &str) -> Option<&'a str> {
-    let head = text.get(..start.len())?;
-    head.replace('’', "'")
-        .eq_ignore_ascii_case(start)
-        .then(|| &text[start.len()..])
+    let mut rest = text.chars();
+    let same = |said: char, c: char| said.eq_ignore_ascii_case(&c) || (said == '’' && c == '\'');
+    start
+        .chars()
+        .all(|c| rest.next().is_some_and(|said| same(said, c)))
+        .then_some(rest.as_str())
 }
 
 /// What the step for corrections leaves standing and a request shows for certain: a value that is

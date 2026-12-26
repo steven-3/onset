@@ -12,7 +12,7 @@ use super::{
     numbers_changed, same_word_family,
 };
 use crate::fillers::{drops_a_named_word, remove_fillers};
-use crate::smart::Formatting;
+use crate::smart::{Formatting, looks_foreign};
 use inflect_core::ModeKind;
 use std::sync::LazyLock;
 
@@ -38,6 +38,10 @@ pub(super) fn check_prompt_output(
                         AcceptanceDecision::Accept(_)
                     )
             };
+            // "So" opens a German order and is no filler there.
+            if formatting == Formatting::Foreign || looks_foreign(raw) {
+                return AcceptanceDecision::Accept(edit);
+            }
             let opened = without_openers(&edit);
             // The model copies most of what it reads, fillers included.
             let cleaned =

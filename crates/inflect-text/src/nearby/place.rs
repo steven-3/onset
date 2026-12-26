@@ -22,6 +22,9 @@ struct Token<'a> {
     opening: u8,
     digits: String,
     ends_sentence: bool,
+    /// A comma, a bracket or a quotation mark stands between it and the next word, so the two are
+    /// no one name.
+    set_apart: bool,
     starts_sentence: bool,
     /// The recognizer may have made it up: no ordinary English word, no number, no name everybody
     /// knows and no abbreviation.
@@ -180,7 +183,7 @@ fn runs_like(way: &Way, tokens: &[Token], away: &Distances) -> Vec<(usize, usize
             if cost <= limit && best.is_none_or(|(_, least)| cost < least) {
                 best = Some((to + 1, cost));
             }
-            if token.ends_sentence {
+            if token.ends_sentence || token.set_apart {
                 break;
             }
         }
@@ -527,6 +530,12 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
         let word = inner.trim_end_matches(|c: char| !c.is_alphanumeric());
         let ends_sentence =
             new_line || inner[word.len()..].contains(['.', '!', '?', ':', ';', '…']);
+        const APART: [char; 9] = [',', '(', ')', '[', ']', '"', '“', '”', '…'];
+        if chunk[..chunk.len() - inner.len()].contains(APART)
+            && let Some(last) = out.last_mut()
+        {
+            last.set_apart = true;
+        }
         if word.is_empty() {
             if ends_sentence && let Some(last) = out.last_mut() {
                 last.ends_sentence = true;
@@ -566,6 +575,7 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
             known,
             digits,
             ends_sentence,
+            set_apart: inner[word.len()..].contains(APART),
             starts_sentence,
         });
         starts_sentence = ends_sentence;

@@ -335,6 +335,7 @@ fn mark_removed<'a>(tokens: &mut [Token<'a>], start: usize, end: usize) {
             && !tokens[p].ends_sentence()
             && next_idx.is_none_or(|n| {
                 tokens[n].starts_uppercase()
+                    || tokens[n].word.starts_with(|c: char| c.is_ascii_digit())
                     || tokens[n].transfer_cap
                     || tokens[n].has_newline_before()
             })
@@ -691,8 +692,13 @@ fn is_hesitation(tokens: &[Token<'_>], idx: usize, arena: &str) -> bool {
             !is_the_verb && !matches!(prev, Some("the" | "an" | "to" | "in" | "at"))
         }
         "mm" | "mmm" => {
-            let prev_is_num = prev_active(tokens, idx).is_some_and(|k| tokens[k].is_numeric());
-            !prev_is_num
+            // "Ten mm of padding", "a few mm too wide": a recognizer sets the sound off with a mark
+            // and writes the unit right after a word.
+            let is_the_unit = tok.word == "mm"
+                && prev_active(tokens, idx).is_some_and(|p| {
+                    tokens[p].is_numeric() || tokens[p].trailing.is_empty() && !tokens[p].pauses()
+                });
+            !is_the_unit
         }
         _ => true,
     }

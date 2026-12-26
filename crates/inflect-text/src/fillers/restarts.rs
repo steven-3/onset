@@ -137,6 +137,19 @@ fn dropped_subject(tokens: &[Token<'_>], i: usize, arena: &str) -> Option<usize>
     let word = next.lower_str(arena);
     let another = SUBJECTS.contains(&word) && subject_root(word) != Some(root);
     let goes_on = !next.ends_sentence() && !next.ends_comma() && i + 2 < tokens.len();
+    // "He, um, I think, is late" says who thinks so. "It, uh, I think we should go" starts over.
+    let thinks = matches!(
+        tokens.get(i + 2).map_or("", |tok| tok.lower_str(arena)),
+        "think" | "guess" | "believe" | "suppose" | "hope" | "assume" | "suspect"
+    );
+    if thinks
+        && (tokens[i + 2].pauses()
+            || tokens
+                .get(i + 3)
+                .is_some_and(|tok| subject_root(tok.lower_str(arena)).is_none()))
+    {
+        return None;
+    }
     (tokens[i].had_hesitation_after
         && another
         && goes_on

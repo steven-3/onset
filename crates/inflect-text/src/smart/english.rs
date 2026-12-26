@@ -92,7 +92,7 @@ const FOREIGN_WORDS: &[&str] = &[
 /// Function words that no other language in [`FOREIGN_WORDS`] has. One of them, and no word of
 /// another language, is enough for a short sentence of rarer words: "The box weighs six pounds."
 const ONLY_ENGLISH: &[&str] = &[
-    "are", "from", "have", "it's", "that", "the", "they", "this", "with", "you", "your",
+    "are", "from", "have", "that", "the", "they", "this", "with", "you", "your",
 ];
 
 /// English words the rules read that the common word list leaves out: numbers, units and
@@ -224,6 +224,7 @@ pub(crate) fn looks_english(text: &str) -> bool {
         let starts_sentence = sentence_start;
         sentence_start = chunk.ends_with(['.', '!', '?']);
         let word = chunk.trim_matches(|c: char| !c.is_alphanumeric());
+        only_english |= word.eq_ignore_ascii_case("it's") || word.eq_ignore_ascii_case("it’s");
         let word = word
             .strip_suffix("'s")
             .or_else(|| word.strip_suffix("\u{2019}s"))

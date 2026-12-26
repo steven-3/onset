@@ -358,6 +358,11 @@ pub(crate) fn is_about_software(word: &str) -> bool {
     signs::SOFTWARE.iter().any(|w| w.eq_ignore_ascii_case(word)) || is_a_name(word)
 }
 
+/// Whether `word` is a verb that a "to" and a place follow: "push it to GitHub".
+pub(crate) fn leads_to_a_place(word: &str) -> bool {
+    signs::LEADS_TO.iter().any(|w| w.eq_ignore_ascii_case(word))
+}
+
 /// Whether `word` alone is always a built-in name: "npm".
 fn is_a_name(word: &str) -> bool {
     HEARD

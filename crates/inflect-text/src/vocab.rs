@@ -255,7 +255,13 @@ impl VocabMatcher {
                 is_learned: entry.source == VocabSource::Learned,
             });
 
-            if strictness == FuzzyStrictness::Balanced {
+            // "Plan C" is no "C++", and "the net result" no ".NET": what sets these terms apart
+            // from the word is their signs, so they need them, written or said.
+            let needs_its_signs = has_a_sign_at_an_end(term) && {
+                let bare = merged_slice.get(&arena);
+                bare.chars().count() < 3 || is_ordinary(bare)
+            };
+            if strictness == FuzzyStrictness::Balanced && !needs_its_signs {
                 said.extend(said_term(term, term_idx));
             }
             for phrase in &entry.in_names {
@@ -281,26 +287,32 @@ impl VocabMatcher {
             let term_guard = guard_in_names(ContextGuard::None, term, entry);
             let learned = entry.source == VocabSource::Learned;
             let first_hash = fnv1a_bytes(rule_words[words_start].get(&arena).as_bytes());
-            exact_rules.push(ExactRule {
-                first_hash,
-                words_start: words_start as u32,
-                words_len: words_len.min(u16::MAX as usize) as u16,
-                term_idx,
-                is_alias: false,
-                guard: term_guard,
-            });
+            let last_word = rule_words[words_start + words_len - 1].get(&arena);
+            if !needs_its_signs || last_word.ends_with(|c: char| !c.is_alphanumeric()) {
+                exact_rules.push(ExactRule {
+                    first_hash,
+                    words_start: words_start as u32,
+                    words_len: words_len.min(u16::MAX as usize) as u16,
+                    term_idx,
+                    is_alias: false,
+                    guard: term_guard,
+                });
+            }
 
-            max_merged_len = max_merged_len.max(usize::from(merged_slice.len));
-            merged_rules.push(MergedRule {
-                key_hash: fnv1a_bytes(merged_slice.get(&arena).as_bytes()),
-                key: merged_slice,
-                term_idx,
-                is_alias: false,
-                guard: term_guard,
-                not_across_glue: learned,
-            });
+            if !needs_its_signs {
+                max_merged_len = max_merged_len.max(usize::from(merged_slice.len));
+                merged_rules.push(MergedRule {
+                    key_hash: fnv1a_bytes(merged_slice.get(&arena).as_bytes()),
+                    key: merged_slice,
+                    term_idx,
+                    is_alias: false,
+                    guard: term_guard,
+                    // "I an" spells "Ian", and "a l" spells "Al".
+                    not_across_glue: learned || words_len == 1 && merged_slice.len <= SHORT_NAME,
+                });
+            }
 
-            if strictness != FuzzyStrictness::Off {
+            if strictness != FuzzyStrictness::Off && !needs_its_signs {
                 let min_len = match strictness {
                     FuzzyStrictness::Strict => 8,
                     FuzzyStrictness::Balanced => {
@@ -328,7 +340,8 @@ impl VocabMatcher {
             let term_has_secret = contains_ascii_ci(term, b"secret");
             let term_has_cloud = contains_ascii_ci(term, b"cloud");
 
-            for raw_alias in &entry.heard_as {
+            let said_with_signs = needs_its_signs.then(|| signs_as_words(term));
+            for raw_alias in entry.heard_as.iter().chain(&said_with_signs) {
                 let alias_start = rule_words.len();
                 push_phrase_tokens(raw_alias, &mut arena, &mut rule_words);
                 let alias_len = rule_words.len() - alias_start;
@@ -519,7 +532,7 @@ impl VocabMatcher {
             let matched = self
                 .match_exact_or_merged(&tokens, &lower_arena, i)
                 .or_else(|| {
-                    (self.strictness != FuzzyStrictness::Off)
+                    (by_sound && self.strictness != FuzzyStrictness::Off)
                         .then(|| self.match_fuzzy(&tokens, &lower_arena, i))
                         .flatten()
                         .or_else(|| self.match_said(&tokens, &lower_arena, &heard, i))
@@ -1113,6 +1126,29 @@ impl SaidTerm {
         }
         Some(limit)
     }
+}
+
+/// Letters of a name that two small words may spell by accident: "Ian", "Anna".
+const SHORT_NAME: u16 = 4;
+
+/// "C++", "C#" and ".NET".
+fn has_a_sign_at_an_end(term: &str) -> bool {
+    let is_sign = |c: Option<char>| c.is_some_and(|c| !c.is_alphanumeric());
+    is_sign(term.chars().next()) || is_sign(term.chars().next_back())
+}
+
+/// `term` as somebody says it: "C plus plus", "dot NET".
+fn signs_as_words(term: &str) -> String {
+    let mut said = String::with_capacity(term.len() + 12);
+    for c in term.chars() {
+        match c {
+            '+' => said.push_str(" plus "),
+            '#' => said.push_str(" sharp "),
+            '.' => said.push_str(" dot "),
+            c => said.push(c),
+        }
+    }
+    said
 }
 
 /// Up to four consonants with the vowels between them: "Claude", "Vercel".

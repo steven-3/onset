@@ -234,7 +234,9 @@ impl<'t> Line<'t, '_> {
             && !is_a_thing
             && (is_auxiliary(self.word(end)) || leads_a_phrase(self.word(end)));
         if left_hanging && len > 1 && !asks {
-            let whole = subject_root(first).is_some()
+            // "The meeting is over, the meeting notes are out": the verb has what it says.
+            let whole = (subject_root(first).is_some()
+                || (i + 1..end).any(|k| is_auxiliary(self.word(k))))
                 // "It is, it just needs a push" answers.
                 && !(i..m)
                     .filter(|&k| !self.is_adverb(k))
