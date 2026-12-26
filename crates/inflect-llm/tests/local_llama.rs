@@ -1,6 +1,8 @@
 #![cfg(feature = "local-llama")]
 
 mod common;
+#[path = "common/stage_worker.rs"]
+mod stage_worker;
 
 use common::{MemorySecrets, sample_request};
 use inflect_core::{
@@ -57,59 +59,23 @@ fn write_fake_gguf(dir: &Path, name: &str) -> PathBuf {
     path
 }
 
-fn fake_llm_worker_bin() -> PathBuf {
-    let bin_name = format!("fake_llm_worker{}", std::env::consts::EXE_SUFFIX);
-    let mut searched = Vec::new();
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(exe_dir) = exe.parent()
-    {
-        for candidate in [
-            exe_dir.join(&bin_name),
-            exe_dir.join("examples").join(&bin_name),
-            exe_dir
-                .parent()
-                .map(|p| p.join("examples").join(&bin_name))
-                .unwrap_or_else(|| exe_dir.join(&bin_name)),
-        ] {
-            if candidate.is_file() {
-                return candidate;
-            }
-            searched.push(candidate);
-        }
-    }
-    panic!(
-        "could not locate {bin_name} (searched: {searched:?}); build examples with `cargo test -p inflect-llm` or `cargo build -p inflect-llm --example fake_llm_worker`"
-    );
-}
-
 /// A provider of a tiny model in `dir` whose helper behaves as `worker` says.
 fn local_provider(dir: &Path, worker: &str) -> LocalLlamaProvider {
     LocalLlamaProvider::with_options(
         ProviderId::new("local"),
         write_fake_gguf(dir, "tiny.gguf"),
         LocalLlamaOptions {
-            worker_binary: Some(stage_mock_worker(dir, worker)),
+            worker_binary: Some(stage_worker::stage(dir, worker)),
             ..LocalLlamaOptions::default()
         },
     )
-}
-
-/// Stages the `fake_llm_worker` example as `dir/name`. The file name picks its behavior (see
-/// `examples/fake_llm_worker.rs`), and it writes its marker files next to the model file.
-fn stage_mock_worker(dir: &Path, name: &str) -> PathBuf {
-    let src = fake_llm_worker_bin();
-    let dst = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-    if fs::hard_link(&src, &dst).is_err() {
-        fs::copy(&src, &dst).expect("copy fake_llm_worker");
-    }
-    dst
 }
 
 #[test]
 fn local_lazy_loads_reuses_warm_worker_and_unloads_cleanly() {
     let tmp = TempDir::new("reuse");
     let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
-    let worker = stage_mock_worker(tmp.path(), "mock-worker");
+    let worker = stage_worker::stage(tmp.path(), "mock-worker");
 
     let provider = LocalLlamaProvider::with_options(
         ProviderId::new("local"),
@@ -157,7 +123,7 @@ fn local_lazy_loads_reuses_warm_worker_and_unloads_cleanly() {
 fn local_auto_unloads_after_idle_timeout_and_reloads_on_next_request() {
     let tmp = TempDir::new("idle");
     let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
-    let worker = stage_mock_worker(tmp.path(), "mock-worker");
+    let worker = stage_worker::stage(tmp.path(), "mock-worker");
 
     let provider = LocalLlamaProvider::with_options(
         ProviderId::new("local"),
@@ -190,7 +156,7 @@ fn local_enforces_deadline_during_startup_and_mid_stream() {
     let tmp = TempDir::new("deadline");
     let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
 
-    let startup_stall = stage_mock_worker(tmp.path(), "stall-startup");
+    let startup_stall = stage_worker::stage(tmp.path(), "stall-startup");
     let provider_startup = LocalLlamaProvider::with_options(
         ProviderId::new("local"),
         gguf.clone(),
@@ -217,7 +183,7 @@ fn local_enforces_deadline_during_startup_and_mid_stream() {
 
     let waiting_for_req = tmp.path().join("midstream_waiting");
     let token_sent = tmp.path().join("midstream_token_sent");
-    let midstream_stall = stage_mock_worker(tmp.path(), "stall-midstream");
+    let midstream_stall = stage_worker::stage(tmp.path(), "stall-midstream");
     let provider_mid = LocalLlamaProvider::with_options(
         ProviderId::new("local"),
         gguf,
@@ -266,7 +232,7 @@ fn local_rejects_expired_deadline_missing_model_and_reports_connection_verdicts(
     let gguf = write_fake_gguf(tmp.path(), "good.gguf");
     let bad = tmp.path().join("not-gguf.gguf");
     fs::write(&bad, b"NOT_GGUF_HEADER").expect("write bad file");
-    let worker = stage_mock_worker(tmp.path(), "mock-worker");
+    let worker = stage_worker::stage(tmp.path(), "mock-worker");
 
     let provider = LocalLlamaProvider::with_options(
         ProviderId::new("local"),
@@ -849,7 +815,7 @@ fn local_cancel_blocked_on_a_never_drained_pipe_returns_by_the_deadline() {
     let tmp = TempDir::new("cancel-never-drained");
     let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
     let stop_worker = tmp.path().join("stop_worker");
-    let worker = stage_mock_worker(tmp.path(), "never-draining-worker");
+    let worker = stage_worker::stage(tmp.path(), "never-draining-worker");
     let filled = stdin_pipe_fill(&worker, tmp.path());
 
     let provider = LocalLlamaProvider::with_options(
@@ -916,7 +882,7 @@ fn local_unload_frees_an_owner_blocked_in_its_cancel_write() {
     let tmp = TempDir::new("unload-blocked-cancel");
     let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
     let stop_worker = tmp.path().join("stop_worker");
-    let worker = stage_mock_worker(tmp.path(), "never-draining-worker");
+    let worker = stage_worker::stage(tmp.path(), "never-draining-worker");
     let filled = stdin_pipe_fill(&worker, tmp.path());
 
     let provider = LocalLlamaProvider::with_options(
