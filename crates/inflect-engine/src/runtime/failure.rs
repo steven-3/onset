@@ -6,8 +6,8 @@
 //! plain words about it, and the log has the reason.
 
 use super::EngineActor;
+use super::Reply;
 use super::kept::KeptText;
-use super::messages::Reply;
 use inflect_core::{
     HistoryStatus, InflectError, InstalledModel, ModelId, NotPastedReason, Result, SessionEvent,
     SessionId, SessionState, Timings, copy,

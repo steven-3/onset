@@ -96,23 +96,10 @@ pub struct InflectHandle {
 impl InflectHandle {
     #[uniffi::constructor]
     pub fn new(data_dir: Option<String>) -> Result<Arc<Self>, FfiError> {
-        Self::new_with_models_dir(data_dir, None)
-    }
-
-    #[uniffi::constructor]
-    pub fn new_with_models_dir(
-        data_dir: Option<String>,
-        models_dir: Option<String>,
-    ) -> Result<Arc<Self>, FfiError> {
-        let mut paths = match data_dir {
+        let paths = match data_dir {
             Some(dir) if !dir.trim().is_empty() => DataPaths::from_root(dir),
             _ => DataPaths::resolve()?,
         };
-        if let Some(dir) = models_dir
-            && !dir.trim().is_empty()
-        {
-            paths = paths.with_models_dir(dir);
-        }
         let engine = Engine::new_with_log_mode(paths, LogMode::File)?;
         Ok(Arc::new(Self { engine }))
     }
@@ -168,10 +155,6 @@ impl InflectHandle {
 
     pub fn log_update(&self, step: FfiUpdateStep, version: Option<String>, reason: Option<String>) {
         self.engine.log_update(step.into(), version, reason);
-    }
-
-    pub fn speech_capabilities(&self) -> FfiModelCapabilities {
-        self.engine.speech_capabilities().into()
     }
 
     pub fn set_observer(&self, observer: Option<Box<dyn FfiEngineObserver>>) {
@@ -288,11 +271,6 @@ impl InflectHandle {
         Ok(())
     }
 
-    pub fn set_history_paused(&self, paused: bool) -> Result<(), FfiError> {
-        self.engine.set_history_paused(paused)?;
-        Ok(())
-    }
-
     pub fn list_models(&self) -> Result<FfiModelList, FfiError> {
         Ok(self.engine.list_models()?.into())
     }
@@ -313,11 +291,6 @@ impl InflectHandle {
             .into_iter()
             .map(Into::into)
             .collect())
-    }
-
-    pub fn start_model_download(&self, id: String) -> Result<(), FfiError> {
-        self.engine.start_model_download(&ModelId::new(id))?;
-        Ok(())
     }
 
     pub fn start_model_spec_download(&self, spec: FfiModelSpec) -> Result<(), FfiError> {
@@ -379,28 +352,9 @@ impl InflectHandle {
             .into())
     }
 
-    pub fn add_huggingface_model(
-        &self,
-        url_or_ref: String,
-        kind: Option<FfiModelKind>,
-    ) -> Result<FfiInstalledModel, FfiError> {
-        Ok(self
-            .engine
-            .add_huggingface_model(&url_or_ref, kind.map(Into::into))?
-            .into())
-    }
-
     pub fn select_model(&self, id: String) -> Result<(), FfiError> {
         self.engine.select_model(&ModelId::new(id))?;
         Ok(())
-    }
-
-    pub fn list_providers(&self) -> Vec<FfiProviderConfig> {
-        self.engine
-            .list_providers()
-            .into_iter()
-            .map(Into::into)
-            .collect()
     }
 
     pub fn create_provider(
@@ -430,16 +384,6 @@ impl InflectHandle {
         self.engine
             .set_provider_api_key(&SecretRef::new(key_ref), &secret)?;
         Ok(())
-    }
-
-    pub fn delete_provider_api_key(&self, key_ref: String) -> Result<(), FfiError> {
-        self.engine
-            .delete_provider_api_key(&SecretRef::new(key_ref))?;
-        Ok(())
-    }
-
-    pub fn has_provider_api_key(&self, key_ref: String) -> Result<bool, FfiError> {
-        Ok(self.engine.has_provider_api_key(&SecretRef::new(key_ref))?)
     }
 
     pub fn check_permission(&self, kind: FfiPermissionKind) -> FfiPermissionState {
@@ -493,20 +437,6 @@ impl InflectHandle {
     pub fn cancel_dictation(&self) -> Result<(), FfiError> {
         self.engine.cancel_dictation()?;
         Ok(())
-    }
-
-    pub fn transcribe_file(
-        &self,
-        wav_path: String,
-        model_id: Option<String>,
-        mode_id: Option<String>,
-    ) -> Result<FfiTranscriptionRun, FfiError> {
-        let model = model_id.map(ModelId::new);
-        let mode = mode_id.map(ModeId::new);
-        Ok(self
-            .engine
-            .transcribe_file(Path::new(&wav_path), model.as_ref(), mode.as_ref())?
-            .into())
     }
 
     pub fn polish_text(
@@ -717,23 +647,6 @@ pub fn own_voice_about(
 }
 
 #[uniffi::export]
-pub fn get_setting_value(settings: FfiSettings, id: String) -> Result<FfiSettingValue, FfiError> {
-    let core: Settings = settings.into();
-    Ok(core_get_setting(&core, &id)?.into())
-}
-
-#[uniffi::export]
-pub fn set_setting_value(
-    settings: FfiSettings,
-    id: String,
-    value: FfiSettingValue,
-) -> Result<FfiSettings, FfiError> {
-    let mut core: Settings = settings.into();
-    core_set_setting(&mut core, &id, value.into())?;
-    Ok(core.into())
-}
-
-#[uniffi::export]
 pub fn shared_copy() -> FfiSharedCopy {
     FfiSharedCopy {
         status_ready: copy::STATUS_READY.to_owned(),
@@ -905,12 +818,6 @@ pub fn models_services_about(connected: bool) -> String {
 #[uniffi::export]
 pub fn service_used_for(name: String) -> String {
     copy::service_used_for(&name)
-}
-
-#[uniffi::export]
-pub fn mode_example(kind: FfiModeKind) -> Option<String> {
-    let core: ModeKind = kind.into();
-    copy::mode_example(&core).map(str::to_owned)
 }
 
 #[uniffi::export]

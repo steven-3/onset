@@ -1,6 +1,6 @@
 use inflect_core::end_process;
 #[cfg(windows)]
-use inflect_llm::windows_helper::{disable_power_throttling, suppress_error_dialogs};
+use inflect_core::windows_helper::{disable_power_throttling, suppress_error_dialogs};
 use inflect_llm::worker_protocol::{WorkerEvent, WorkerRequest};
 use llama_cpp_2::context::LlamaContext;
 use llama_cpp_2::context::params::LlamaContextParams;

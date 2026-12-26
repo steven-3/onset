@@ -6,9 +6,6 @@ pub mod protocol;
 pub mod proxy;
 pub mod transcribe_cpp;
 pub mod vad;
-#[cfg(any(windows, test))]
-#[doc(hidden)]
-pub mod windows_helper;
 
 #[cfg(feature = "native")]
 pub use native::{NativeBackend, NativeConfig, NativeSttEngine, warm_up_in_process};

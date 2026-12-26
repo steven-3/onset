@@ -10,8 +10,7 @@ pub use catalog::{
 };
 pub use download::{DownloadCancel, DownloadOutcome, ModelDownloader, RETRY_DELAYS, SpaceShort};
 pub use gguf::{
-    ClassificationConfidence, ClassificationKind, GgufInspection, inspect_gguf_bytes,
-    inspect_gguf_file, inspect_remote_gguf,
+    ClassificationKind, GgufInspection, inspect_gguf_bytes, inspect_gguf_file, inspect_remote_gguf,
 };
 pub use huggingface::{
     HuggingFaceCandidate, HuggingFaceClient, HuggingFaceRef, HuggingFaceRepo,

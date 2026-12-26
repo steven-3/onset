@@ -4,9 +4,8 @@
 //! Built as a Cargo example so `cargo test` builds it alongside the test suite while release
 //! binary builds (`cargo build --release --bins` / `cargo build --release --workspace`) exclude it.
 //!
-//! The file name it is started under picks its behavior (see `Mode`). Each mode stands in for a
-//! Python helper the tests used on Unix, so the same tests also run as Windows programs. Marker
-//! files go in the folder of the `--model` path, which each test makes for itself.
+//! The file name it is started under picks its behavior (see `Mode`). Marker files go in
+//! the folder of the `--model` path, which each test makes for itself.
 
 use inflect_llm::worker_protocol::{WorkerEvent, WorkerRequest};
 use std::env;
@@ -46,6 +45,9 @@ enum Mode {
     NonReading,
     /// Appends its pid to `pids.log`, then answers every request with one token.
     PidLogging,
+    /// Appends the instructions of each request to `requests.log`, then answers with one token.
+    /// Says it was cancelled when they are "sys-b".
+    RequestLogging,
     /// Sends one token right after Ready and never reads stdin. Waits for `stop_worker` or
     /// 15 s. Whatever the parent writes stays in the pipe.
     NeverDraining,
@@ -64,6 +66,7 @@ const EXACT_MODES: &[(&str, Mode)] = &[
     ("delayed-drain-worker", Mode::DelayedDrain),
     ("non-reading-worker", Mode::NonReading),
     ("pid-logging-worker", Mode::PidLogging),
+    ("request-logging-worker", Mode::RequestLogging),
     ("never-draining-worker", Mode::NeverDraining),
     ("flood-worker", Mode::Flood),
 ];
@@ -140,6 +143,15 @@ fn write_marker(dir: &Path, name: &str, contents: &str) {
     let tmp = dir.join(format!("{name}.tmp"));
     let _ = fs::write(&tmp, contents);
     let _ = fs::rename(&tmp, dir.join(name));
+}
+
+fn append_line(path: &Path, line: &str) {
+    let mut log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .expect("open log");
+    writeln!(log, "{line}").expect("write log");
 }
 
 fn send_event(writer: &mut impl Write, event: &WorkerEvent) {
@@ -291,19 +303,26 @@ fn main() {
             }
         }
         Mode::PidLogging => {
-            let mut log = fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(dir.join("pids.log"))
-                .expect("open pids.log");
-            writeln!(log, "{}", process::id()).expect("write pids.log");
-            drop(log);
+            append_line(&dir.join("pids.log"), &process::id().to_string());
             let requests = Requests::spawn(|_| {});
             send_event(&mut writer, &WorkerEvent::Ready { load_ms: 1 });
             loop {
                 let _ = requests.next_complete();
                 token(&mut writer, "tok");
                 done(&mut writer, 1, 1, 1);
+            }
+        }
+        Mode::RequestLogging => {
+            let requests = Requests::spawn(|_| {});
+            send_event(&mut writer, &WorkerEvent::Ready { load_ms: 1 });
+            while let Ok(Some(WorkerRequest::Complete { system_prompt, .. })) = requests.rx.recv() {
+                append_line(&dir.join("requests.log"), &system_prompt);
+                if system_prompt == "sys-b" {
+                    send_event(&mut writer, &WorkerEvent::Cancelled);
+                } else {
+                    token(&mut writer, "Polished.");
+                    done(&mut writer, 1, 5, 1);
+                }
             }
         }
         Mode::DelayedDrain => {
@@ -449,6 +468,7 @@ fn answer(
         | Mode::IdProtocol
         | Mode::NonReading
         | Mode::PidLogging
+        | Mode::RequestLogging
         | Mode::NeverDraining => unreachable!("{mode:?} has its own loop"),
     }
 }

@@ -11,8 +11,6 @@ use inflect_llm::{
     build_provider_with_options, test_connection_with_options,
 };
 use std::fs;
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -59,18 +57,6 @@ fn write_fake_gguf(dir: &Path, name: &str) -> PathBuf {
     path
 }
 
-#[cfg(unix)]
-fn write_mock_worker(dir: &Path, name: &str, python_body: &str) -> PathBuf {
-    let path = dir.join(name);
-    let script = format!("#!/usr/bin/env python3\n{python_body}\n");
-    fs::write(&path, script).expect("write mock worker");
-    let mut perms = fs::metadata(&path).expect("metadata").permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&path, perms).expect("chmod +x");
-    path
-}
-
-#[cfg(windows)]
 fn fake_llm_worker_bin() -> PathBuf {
     let bin_name = format!("fake_llm_worker{}", std::env::consts::EXE_SUFFIX);
     let mut searched = Vec::new();
@@ -96,10 +82,20 @@ fn fake_llm_worker_bin() -> PathBuf {
     );
 }
 
-/// Windows has no Python, so each test there stages the `fake_llm_worker` example under the
-/// name its Python helper has here. The file name picks the matching behavior (see
+/// A provider of a tiny model in `dir` whose helper behaves as `worker` says.
+fn local_provider(dir: &Path, worker: &str) -> LocalLlamaProvider {
+    LocalLlamaProvider::with_options(
+        ProviderId::new("local"),
+        write_fake_gguf(dir, "tiny.gguf"),
+        LocalLlamaOptions {
+            worker_binary: Some(stage_mock_worker(dir, worker)),
+            ..LocalLlamaOptions::default()
+        },
+    )
+}
+
+/// Stages the `fake_llm_worker` example as `dir/name`. The file name picks its behavior (see
 /// `examples/fake_llm_worker.rs`), and it writes its marker files next to the model file.
-#[cfg(windows)]
 fn stage_mock_worker(dir: &Path, name: &str) -> PathBuf {
     let src = fake_llm_worker_bin();
     let dst = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
@@ -109,44 +105,10 @@ fn stage_mock_worker(dir: &Path, name: &str) -> PathBuf {
     dst
 }
 
-#[cfg(unix)]
-const NORMAL_MOCK_WORKER: &str = r#"
-import json, os, select, sys, time
-
-idle_ms = None
-args = sys.argv[1:]
-for i, arg in enumerate(args):
-    if arg == "--idle-timeout-ms" and i + 1 < len(args):
-        idle_ms = int(args[i + 1])
-
-pid = os.getpid()
-print(json.dumps({"type": "ready", "load_ms": 5}), flush=True)
-
-while True:
-    timeout = None if idle_ms is None else idle_ms / 1000.0
-    r, _, _ = select.select([sys.stdin], [], [], timeout)
-    if not r:
-        sys.exit(0)
-    line = sys.stdin.readline()
-    if not line:
-        sys.exit(0)
-    msg = json.loads(line)
-    if msg.get("cmd") == "shutdown":
-        sys.exit(0)
-    if msg.get("cmd") == "complete":
-        print(json.dumps({"type": "token", "text": f"pid={pid}: "}), flush=True)
-        time.sleep(0.01)
-        print(json.dumps({"type": "token", "text": "Ship it."}), flush=True)
-        print(json.dumps({"type": "done", "infer_ms": 12, "prompt_tokens": 9, "completion_tokens": 3}), flush=True)
-"#;
-
 #[test]
 fn local_lazy_loads_reuses_warm_worker_and_unloads_cleanly() {
     let tmp = TempDir::new("reuse");
     let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
-    #[cfg(unix)]
-    let worker = write_mock_worker(tmp.path(), "mock-worker", NORMAL_MOCK_WORKER);
-    #[cfg(windows)]
     let worker = stage_mock_worker(tmp.path(), "mock-worker");
 
     let provider = LocalLlamaProvider::with_options(
@@ -195,9 +157,6 @@ fn local_lazy_loads_reuses_warm_worker_and_unloads_cleanly() {
 fn local_auto_unloads_after_idle_timeout_and_reloads_on_next_request() {
     let tmp = TempDir::new("idle");
     let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
-    #[cfg(unix)]
-    let worker = write_mock_worker(tmp.path(), "mock-worker", NORMAL_MOCK_WORKER);
-    #[cfg(windows)]
     let worker = stage_mock_worker(tmp.path(), "mock-worker");
 
     let provider = LocalLlamaProvider::with_options(
@@ -231,10 +190,6 @@ fn local_enforces_deadline_during_startup_and_mid_stream() {
     let tmp = TempDir::new("deadline");
     let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
 
-    #[cfg(unix)]
-    let startup_stall =
-        write_mock_worker(tmp.path(), "stall-startup", "import time\ntime.sleep(15)\n");
-    #[cfg(windows)]
     let startup_stall = stage_mock_worker(tmp.path(), "stall-startup");
     let provider_startup = LocalLlamaProvider::with_options(
         ProviderId::new("local"),
@@ -262,31 +217,6 @@ fn local_enforces_deadline_during_startup_and_mid_stream() {
 
     let waiting_for_req = tmp.path().join("midstream_waiting");
     let token_sent = tmp.path().join("midstream_token_sent");
-    #[cfg(unix)]
-    let midstream_stall = write_mock_worker(
-        tmp.path(),
-        "stall-midstream",
-        &format!(
-            r#"
-import json, os, pathlib, sys, time
-waiting = pathlib.Path({waiting:?})
-token_sent = pathlib.Path({token_sent:?})
-print(json.dumps({{"type": "ready", "load_ms": 1}}), flush=True)
-tmp_waiting = waiting.with_suffix(".tmp")
-tmp_waiting.write_text("1")
-os.replace(tmp_waiting, waiting)
-line = sys.stdin.readline()
-print(json.dumps({{"type": "token", "text": "Hello "}}), flush=True)
-tmp_sent = token_sent.with_suffix(".tmp")
-tmp_sent.write_text("1")
-os.replace(tmp_sent, token_sent)
-time.sleep(15)
-"#,
-            waiting = waiting_for_req.to_string_lossy(),
-            token_sent = token_sent.to_string_lossy(),
-        ),
-    );
-    #[cfg(windows)]
     let midstream_stall = stage_mock_worker(tmp.path(), "stall-midstream");
     let provider_mid = LocalLlamaProvider::with_options(
         ProviderId::new("local"),
@@ -296,8 +226,8 @@ time.sleep(15)
             ..LocalLlamaOptions::default()
         },
     );
-    // Warm outside the request deadline and gate on the worker reaching stdin.readline so Python
-    // startup is never charged against the mid-stream deadline under heavy load.
+    // Warm outside the request deadline and gate on the worker reading its stdin so its
+    // start is never charged against the mid-stream deadline under heavy load.
     provider_mid
         .warm(Instant::now() + Duration::from_secs(5))
         .expect("warm midstream worker");
@@ -336,9 +266,6 @@ fn local_rejects_expired_deadline_missing_model_and_reports_connection_verdicts(
     let gguf = write_fake_gguf(tmp.path(), "good.gguf");
     let bad = tmp.path().join("not-gguf.gguf");
     fs::write(&bad, b"NOT_GGUF_HEADER").expect("write bad file");
-    #[cfg(unix)]
-    let worker = write_mock_worker(tmp.path(), "mock-worker", NORMAL_MOCK_WORKER);
-    #[cfg(windows)]
     let worker = stage_mock_worker(tmp.path(), "mock-worker");
 
     let provider = LocalLlamaProvider::with_options(
@@ -443,51 +370,13 @@ fn wait_for_file(path: &Path, timeout: Duration) -> bool {
     wait_until(timeout, || path.exists())
 }
 
-#[cfg(unix)]
 #[test]
 fn local_wait_for_worker_mutex_respects_request_deadline() {
     let tmp = TempDir::new("mutex-deadline");
-    let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
-    let started_marker = tmp.path().join("req1_started");
-    let release_req1 = tmp.path().join("release_req1");
-    #[cfg(unix)]
-    let worker = write_mock_worker(
-        tmp.path(),
-        "gated-holder",
-        &format!(
-            r#"
-import json, pathlib, sys, time
-marker = pathlib.Path({marker:?})
-release = pathlib.Path({release:?})
-print(json.dumps({{"type": "ready", "load_ms": 1}}), flush=True)
-for line in sys.stdin:
-    line = line.strip()
-    if not line:
-        continue
-    msg = json.loads(line)
-    if msg.get("cmd") == "shutdown":
-        break
-    if msg.get("cmd") == "complete":
-        marker.write_text("1")
-        deadline = time.monotonic() + 15.0
-        while time.monotonic() < deadline and not release.exists():
-            time.sleep(0.005)
-        print(json.dumps({{"type": "token", "text": "done"}}), flush=True)
-        print(json.dumps({{"type": "done", "infer_ms": 10, "prompt_tokens": 1, "completion_tokens": 1}}), flush=True)
-"#,
-            marker = started_marker.to_string_lossy(),
-            release = release_req1.to_string_lossy(),
-        ),
-    );
+    let started_marker = tmp.path().join("req_active");
+    let release_req1 = tmp.path().join("release_req");
 
-    let provider = LocalLlamaProvider::with_options(
-        ProviderId::new("local"),
-        gguf,
-        LocalLlamaOptions {
-            worker_binary: Some(worker),
-            ..LocalLlamaOptions::default()
-        },
-    );
+    let provider = local_provider(tmp.path(), "gated-active-worker");
     provider
         .warm(Instant::now() + Duration::from_secs(5))
         .expect("warm worker");
@@ -542,40 +431,10 @@ for line in sys.stdin:
 #[test]
 fn local_send_request_write_respects_request_deadline_when_helper_stops_reading() {
     let tmp = TempDir::new("write-deadline");
-    let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
     let write_started = tmp.path().join("write_started");
     let stop_worker = tmp.path().join("stop_worker");
-    #[cfg(unix)]
-    let worker = write_mock_worker(
-        tmp.path(),
-        "non-reading-worker",
-        &format!(
-            r#"
-import json, os, pathlib, time
-write_started = pathlib.Path({write_started:?})
-stop_worker = pathlib.Path({stop_worker:?})
-print(json.dumps({{"type": "ready", "load_ms": 1}}), flush=True)
-if os.read(0, 1):
-    write_started.write_text("1")
-deadline = time.monotonic() + 15.0
-while time.monotonic() < deadline and not stop_worker.exists():
-    time.sleep(0.01)
-"#,
-            write_started = write_started.to_string_lossy(),
-            stop_worker = stop_worker.to_string_lossy(),
-        ),
-    );
-    #[cfg(windows)]
-    let worker = stage_mock_worker(tmp.path(), "non-reading-worker");
 
-    let provider = LocalLlamaProvider::with_options(
-        ProviderId::new("local"),
-        gguf,
-        LocalLlamaOptions {
-            worker_binary: Some(worker),
-            ..LocalLlamaOptions::default()
-        },
-    );
+    let provider = local_provider(tmp.path(), "non-reading-worker");
     provider
         .warm(Instant::now() + Duration::from_secs(5))
         .expect("warm non-reading worker");
@@ -621,40 +480,10 @@ while time.monotonic() < deadline and not stop_worker.exists():
 #[test]
 fn local_unload_does_not_hang_behind_stuck_request() {
     let tmp = TempDir::new("unload-stuck");
-    let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
     let write_started = tmp.path().join("write_started");
     let stop_worker = tmp.path().join("stop_worker");
-    #[cfg(unix)]
-    let worker = write_mock_worker(
-        tmp.path(),
-        "non-reading-worker",
-        &format!(
-            r#"
-import json, os, pathlib, time
-write_started = pathlib.Path({write_started:?})
-stop_worker = pathlib.Path({stop_worker:?})
-print(json.dumps({{"type": "ready", "load_ms": 1}}), flush=True)
-if os.read(0, 1):
-    write_started.write_text("1")
-deadline = time.monotonic() + 15.0
-while time.monotonic() < deadline and not stop_worker.exists():
-    time.sleep(0.01)
-"#,
-            write_started = write_started.to_string_lossy(),
-            stop_worker = stop_worker.to_string_lossy(),
-        ),
-    );
-    #[cfg(windows)]
-    let worker = stage_mock_worker(tmp.path(), "non-reading-worker");
 
-    let provider = LocalLlamaProvider::with_options(
-        ProviderId::new("local"),
-        gguf,
-        LocalLlamaOptions {
-            worker_binary: Some(worker),
-            ..LocalLlamaOptions::default()
-        },
-    );
+    let provider = local_provider(tmp.path(), "non-reading-worker");
     provider
         .warm(Instant::now() + Duration::from_secs(5))
         .expect("warm non-reading worker");
@@ -710,79 +539,10 @@ while time.monotonic() < deadline and not stop_worker.exists():
 #[test]
 fn local_late_cancel_for_speculative_request_does_not_cancel_active_final_request() {
     let tmp = TempDir::new("cancel-wrong-target");
-    let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
     let final_started = tmp.path().join("final_started");
     let release_final = tmp.path().join("release_final");
-    #[cfg(unix)]
-    let worker = write_mock_worker(
-        tmp.path(),
-        "cancellable-worker",
-        &format!(
-            r#"
-import json, pathlib, queue, sys, threading, time
 
-final_started = pathlib.Path({final_started:?})
-release_final = pathlib.Path({release_final:?})
-cancelled_up_to = 0
-cancel_lock = threading.Lock()
-cmds = queue.Queue()
-
-def reader():
-    global cancelled_up_to
-    for raw in sys.stdin:
-        line = raw.strip()
-        if not line:
-            continue
-        msg = json.loads(line)
-        if msg.get("cmd") == "cancel":
-            with cancel_lock:
-                cancelled_up_to = max(cancelled_up_to, int(msg["id"]))
-        else:
-            cmds.put(msg)
-    cmds.put(None)
-
-threading.Thread(target=reader, daemon=True).start()
-print(json.dumps({{"type": "ready", "load_ms": 1}}), flush=True)
-
-while True:
-    msg = cmds.get()
-    if msg is None or msg.get("cmd") == "shutdown":
-        break
-    if msg.get("cmd") != "complete":
-        continue
-    req_id = int(msg["id"])
-    if "final" in msg["user_prompt"]:
-        final_started.write_text("1")
-        deadline = time.monotonic() + 10.0
-        while time.monotonic() < deadline:
-            with cancel_lock:
-                if cancelled_up_to >= req_id:
-                    print(json.dumps({{"type": "cancelled"}}), flush=True)
-                    break
-            if release_final.exists():
-                print(json.dumps({{"type": "token", "text": "Final answer."}}), flush=True)
-                print(json.dumps({{"type": "done", "infer_ms": 5, "prompt_tokens": 5, "completion_tokens": 2}}), flush=True)
-                break
-            time.sleep(0.005)
-    else:
-        print(json.dumps({{"type": "token", "text": "Speculative."}}), flush=True)
-        print(json.dumps({{"type": "done", "infer_ms": 5, "prompt_tokens": 5, "completion_tokens": 1}}), flush=True)
-"#,
-            final_started = final_started.to_string_lossy(),
-            release_final = release_final.to_string_lossy(),
-        ),
-    );
-    #[cfg(windows)]
-    let worker = stage_mock_worker(tmp.path(), "cancellable-worker");
-
-    let provider = LocalLlamaProvider::with_options(
-        ProviderId::new("local"),
-        gguf,
-        LocalLlamaOptions {
-            worker_binary: Some(worker),
-            ..LocalLlamaOptions::default()
-        },
-    );
+    let provider = local_provider(tmp.path(), "cancellable-worker");
 
     let spec_cancel = LlmCancel::new();
     let mut spec_req = sample_request(Duration::from_secs(5));
@@ -828,83 +588,10 @@ while True:
 #[test]
 fn local_cancel_racing_with_speculative_done_does_not_cancel_next_final_request() {
     let tmp = TempDir::new("cancel-after-done");
-    let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
     let spec_done_emitted = tmp.path().join("spec_done_emitted");
     let cancel_received = tmp.path().join("cancel_received");
-    #[cfg(unix)]
-    let worker = write_mock_worker(
-        tmp.path(),
-        "id-protocol-worker",
-        &format!(
-            r#"
-import json, os, pathlib, queue, sys, threading
 
-spec_done_emitted = pathlib.Path({spec_done_emitted:?})
-cancel_received = pathlib.Path({cancel_received:?})
-cancelled_up_to = 0
-cancel_lock = threading.Lock()
-cmds = queue.Queue()
-
-def reader():
-    global cancelled_up_to
-    for raw in sys.stdin:
-        line = raw.strip()
-        if not line:
-            continue
-        msg = json.loads(line)
-        if msg.get("cmd") == "cancel":
-            with cancel_lock:
-                cancelled_up_to = max(cancelled_up_to, int(msg["id"]))
-                val = cancelled_up_to
-            tmp_path = cancel_received.with_suffix(".tmp")
-            tmp_path.write_text(str(val))
-            os.replace(tmp_path, cancel_received)
-        else:
-            cmds.put(msg)
-    cmds.put(None)
-
-threading.Thread(target=reader, daemon=True).start()
-print(json.dumps({{"type": "ready", "load_ms": 1}}), flush=True)
-
-while True:
-    msg = cmds.get()
-    if msg is None or msg.get("cmd") == "shutdown":
-        break
-    if msg.get("cmd") != "complete":
-        print(json.dumps({{"type": "error", "message": f"unexpected cmd: {{msg.get('cmd')}}"}}), flush=True)
-        continue
-    if "id" not in msg:
-        print(json.dumps({{"type": "error", "message": "complete request missing id"}}), flush=True)
-        continue
-    req_id = int(msg["id"])
-    with cancel_lock:
-        is_cancelled = cancelled_up_to >= req_id
-    if is_cancelled:
-        print(json.dumps({{"type": "cancelled"}}), flush=True)
-        continue
-    if "speculative" in msg["user_prompt"]:
-        print(json.dumps({{"type": "token", "text": "Spec."}}), flush=True)
-        print(json.dumps({{"type": "done", "infer_ms": 5, "prompt_tokens": 4, "completion_tokens": 1}}), flush=True)
-        spec_done_emitted.write_text("1")
-    else:
-        print(json.dumps({{"type": "token", "text": "Final answer."}}), flush=True)
-        print(json.dumps({{"type": "done", "infer_ms": 5, "prompt_tokens": 4, "completion_tokens": 2}}), flush=True)
-"#,
-            spec_done_emitted = spec_done_emitted.to_string_lossy(),
-            cancel_received = cancel_received.to_string_lossy(),
-        ),
-    );
-    #[cfg(windows)]
-    let worker = stage_mock_worker(tmp.path(), "id-protocol-worker");
-
-    let provider = LocalLlamaProvider::with_options(
-        ProviderId::new("local"),
-        gguf,
-        LocalLlamaOptions {
-            worker_binary: Some(worker),
-            ..LocalLlamaOptions::default()
-        },
-    );
+    let provider = local_provider(tmp.path(), "id-protocol-worker");
     provider
         .warm(Instant::now() + Duration::from_secs(5))
         .expect("warm worker");
@@ -954,85 +641,10 @@ while True:
 #[test]
 fn local_cancel_for_second_request_survives_first_request_ending() {
     let tmp = TempDir::new("cancel-survives-prev-end");
-    let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
     let req2_started = tmp.path().join("req2_started");
     let ran_to_end = tmp.path().join("ran_to_end");
-    #[cfg(unix)]
-    let worker = write_mock_worker(
-        tmp.path(),
-        "monotonic-cancel-worker",
-        &format!(
-            r#"
-import json, pathlib, queue, sys, threading, time
 
-req2_started = pathlib.Path({req2_started:?})
-ran_to_end = pathlib.Path({ran_to_end:?})
-cancelled_up_to = 0
-cancel_lock = threading.Lock()
-cmds = queue.Queue()
-
-def reader():
-    global cancelled_up_to
-    for raw in sys.stdin:
-        line = raw.strip()
-        if not line:
-            continue
-        msg = json.loads(line)
-        if msg.get("cmd") == "cancel":
-            with cancel_lock:
-                cancelled_up_to = max(cancelled_up_to, int(msg["id"]))
-        else:
-            cmds.put(msg)
-    cmds.put(None)
-
-threading.Thread(target=reader, daemon=True).start()
-print(json.dumps({{"type": "ready", "load_ms": 1}}), flush=True)
-
-while True:
-    msg = cmds.get()
-    if msg is None or msg.get("cmd") == "shutdown":
-        break
-    if msg.get("cmd") != "complete" or "id" not in msg:
-        print(json.dumps({{"type": "error", "message": "expected complete with id"}}), flush=True)
-        continue
-    req_id = int(msg["id"])
-    prompt = msg["user_prompt"]
-    if prompt == "second":
-        req2_started.write_text("1")
-        deadline = time.monotonic() + 5.0
-        while time.monotonic() < deadline:
-            with cancel_lock:
-                if cancelled_up_to >= req_id:
-                    print(json.dumps({{"type": "cancelled"}}), flush=True)
-                    break
-            time.sleep(0.005)
-        else:
-            ran_to_end.write_text("1")
-            print(json.dumps({{"type": "token", "text": "Should have cancelled"}}), flush=True)
-            print(json.dumps({{"type": "done", "infer_ms": 5000, "prompt_tokens": 1, "completion_tokens": 1}}), flush=True)
-    else:
-        with cancel_lock:
-            if cancelled_up_to >= req_id:
-                print(json.dumps({{"type": "cancelled"}}), flush=True)
-                continue
-        print(json.dumps({{"type": "token", "text": f"ok:{{prompt}}"}}), flush=True)
-        print(json.dumps({{"type": "done", "infer_ms": 1, "prompt_tokens": 1, "completion_tokens": 1}}), flush=True)
-"#,
-            req2_started = req2_started.to_string_lossy(),
-            ran_to_end = ran_to_end.to_string_lossy(),
-        ),
-    );
-    #[cfg(windows)]
-    let worker = stage_mock_worker(tmp.path(), "monotonic-cancel-worker");
-
-    let provider = LocalLlamaProvider::with_options(
-        ProviderId::new("local"),
-        gguf,
-        LocalLlamaOptions {
-            worker_binary: Some(worker),
-            ..LocalLlamaOptions::default()
-        },
-    );
+    let provider = local_provider(tmp.path(), "monotonic-cancel-worker");
 
     let mut req1 = sample_request(Duration::from_secs(5));
     req1.user_prompt = "first".to_owned();
@@ -1089,96 +701,17 @@ fn local_cancel_on_full_pipe_does_not_block_and_retries_when_pipe_drains() {
     use inflect_llm::worker_protocol::WorkerRequest;
 
     let tmp = TempDir::new("cancel-full-pipe-retry");
-    let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
     let pipe_filled = tmp.path().join("pipe_filled");
     let drain_pipe = tmp.path().join("drain_pipe");
     let ran_to_end = tmp.path().join("ran_to_end");
 
-    #[cfg(unix)]
-    let worker = write_mock_worker(
-        tmp.path(),
-        "delayed-drain-worker",
-        &format!(
-            r#"
-import json, os, pathlib, queue, select, sys, threading, time
-
-pipe_filled = pathlib.Path({pipe_filled:?})
-drain_pipe = pathlib.Path({drain_pipe:?})
-ran_to_end = pathlib.Path({ran_to_end:?})
-cancelled_up_to = 0
-cancel_lock = threading.Lock()
-cmds = queue.Queue()
-
-print(json.dumps({{"type": "ready", "load_ms": 1}}), flush=True)
-
-# Observe stdin readability without draining a single byte so the OS pipe stays 100% full.
-r, _, _ = select.select([sys.stdin], [], [], 10.0)
-if r:
-    tmp_path = pipe_filled.with_suffix(".tmp")
-    tmp_path.write_text("1")
-    os.replace(tmp_path, pipe_filled)
-
-wait_deadline = time.monotonic() + 10.0
-while time.monotonic() < wait_deadline and not drain_pipe.exists():
-    time.sleep(0.005)
-
-def reader():
-    global cancelled_up_to
-    for raw in sys.stdin:
-        line = raw.strip()
-        if not line:
-            continue
-        msg = json.loads(line)
-        if msg.get("cmd") == "cancel":
-            with cancel_lock:
-                cancelled_up_to = max(cancelled_up_to, int(msg["id"]))
-        else:
-            cmds.put(msg)
-    cmds.put(None)
-
-threading.Thread(target=reader, daemon=True).start()
-
-while True:
-    msg = cmds.get()
-    if msg is None or msg.get("cmd") == "shutdown":
-        break
-    if msg.get("cmd") == "complete":
-        req_id = int(msg["id"])
-        # Wait briefly for a retried Cancel after the pipe drains; if cancel was lost, finish.
-        deadline = time.monotonic() + 0.4
-        while time.monotonic() < deadline:
-            with cancel_lock:
-                if cancelled_up_to >= req_id:
-                    print(json.dumps({{"type": "cancelled"}}), flush=True)
-                    break
-            time.sleep(0.005)
-        else:
-            ran_to_end.write_text("1")
-            print(json.dumps({{"type": "token", "text": "Should have cancelled"}}), flush=True)
-            print(json.dumps({{"type": "done", "infer_ms": 400, "prompt_tokens": 1, "completion_tokens": 1}}), flush=True)
-"#,
-            pipe_filled = pipe_filled.to_string_lossy(),
-            drain_pipe = drain_pipe.to_string_lossy(),
-            ran_to_end = ran_to_end.to_string_lossy(),
-        ),
-    );
     // On Windows a pipe write never returns WouldBlock, and the size of the helper's stdin pipe
     // is up to the system. Under Wine 11 it is 65,536 bytes, as here, so the owner is blocked
     // writing its Cancel line when the drain opens. On a smaller pipe it is still blocked in the
     // request write. Either way the test proves that a cancel set while the pipe is full is
     // delivered once the helper drains, and that the helper is kept. It does not prove that the
     // owner returns while the pipe stays full: the last two tests in this file do.
-    #[cfg(windows)]
-    let worker = stage_mock_worker(tmp.path(), "delayed-drain-worker");
-
-    let provider = LocalLlamaProvider::with_options(
-        ProviderId::new("local"),
-        gguf,
-        LocalLlamaOptions {
-            worker_binary: Some(worker),
-            ..LocalLlamaOptions::default()
-        },
-    );
+    let provider = local_provider(tmp.path(), "delayed-drain-worker");
     provider
         .warm(Instant::now() + Duration::from_secs(5))
         .expect("warm worker");

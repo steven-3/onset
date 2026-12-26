@@ -221,8 +221,10 @@ impl LiveWorker {
 
         #[cfg(windows)]
         {
-            crate::windows_helper::ensure_parent_error_mode();
-            crate::windows_helper::configure_command(&mut cmd, config.inherit_stderr);
+            inflect_core::windows_helper::ensure_parent_error_mode();
+            if !config.inherit_stderr {
+                inflect_core::windows_helper::hide_console(&mut cmd);
+            }
         }
 
         let mut child = cmd.spawn().map_err(|err| {
@@ -232,7 +234,7 @@ impl LiveWorker {
             ))
         })?;
         #[cfg(windows)]
-        crate::windows_helper::assign_to_kill_on_close_job(&child);
+        inflect_core::windows_helper::assign_to_kill_on_close_job("stt", &child);
         let pid = child.id();
         let stdin = child
             .stdin
