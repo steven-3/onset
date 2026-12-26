@@ -9,7 +9,6 @@ use url::{Host, Url};
 
 const MAX_SSE_LINE_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) const ERROR_BODY_LIMIT: usize = 64 * 1024;
-pub(crate) const JSON_BODY_LIMIT: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectionVerdict {
@@ -17,12 +16,6 @@ pub enum ConnectionVerdict {
     BadKey { detail: String },
     WrongModel { detail: String },
     Unreachable { detail: String },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemoteModel {
-    pub id: String,
-    pub display_name: Option<String>,
 }
 
 #[derive(Debug, Clone)]

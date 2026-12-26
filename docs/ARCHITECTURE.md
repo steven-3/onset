@@ -26,7 +26,7 @@ Model inference runs outside the app. Two helper processes, `inflect-stt-worker`
 
 ## Dependency rule
 
-1. `inflect-core` has no internal workspace dependencies and depends only on `serde` and `thiserror`.
+1. `inflect-core` has no internal workspace dependencies and depends only on `serde` and `thiserror`, and on Windows on `windows-sys` for starting the helpers.
 2. Each adapter crate (`inflect-audio`, `inflect-stt`, `inflect-text`, `inflect-llm`, `inflect-models`, `inflect-platform`) depends only on `inflect-core`. Adapter crates never depend on each other.
 3. `inflect-engine` is the sole crate that composes all six adapters.
 4. `inflect-ffi` and `inflect-cli` depend on `inflect-engine` and `inflect-core`, never on individual adapters directly.
@@ -67,7 +67,7 @@ Everything with more than one implementation sits behind a trait in `inflect-cor
 
 | Trait | Defined in | Implementations |
 | --- | --- | --- |
-| `AudioSource` | `inflect-core` | `MicAudioSource`, `WavAudioSource`, `PushedAudioSource` (`inflect-audio`) |
+| `AudioSource` | `inflect-core` | `MicAudioSource`, `WavAudioSource` (`inflect-audio`) |
 | `SttEngine`, `SttStream` | `inflect-core` | `TranscribeCppEngine` (`inflect-stt`), which is `ProxySttEngine` talking to the helper on desktop and `NativeSttEngine` inside the helper |
 | `LlmProvider` | `inflect-core` | `OpenAiCompatibleProvider`, `AnthropicProvider`, `GeminiProvider`, `LocalLlamaProvider` (`inflect-llm`) |
 | `HotkeyListener` | `inflect-core` | `PlatformHotkeyListener` (`inflect-platform`) |

@@ -173,7 +173,7 @@ fn gemini_stall_before_headers_and_midstream_expire_at_deadline() {
 }
 
 #[test]
-fn gemini_connection_test_and_list_models_and_https_guard() {
+fn gemini_connection_test_and_https_guard() {
     assert!(
         GeminiProvider::with_base_url(
             ProviderId::new("gemini"),
@@ -204,12 +204,6 @@ fn gemini_connection_test_and_list_models_and_https_guard() {
             body: "{\"error\":{\"code\":404,\"message\":\"models/bad-model is not found for API version v1beta\",\"status\":\"NOT_FOUND\"}}".to_owned(),
             extra_headers: vec![],
         },
-        MockAction::Response {
-            status: 200,
-            content_type: "application/json".to_owned(),
-            body: "{\"models\":[{\"name\":\"models/gemini-3.5-flash-lite\",\"displayName\":\"Gemini 3.5 Flash-Lite\",\"supportedGenerationMethods\":[\"generateContent\"]},{\"name\":\"models/text-embedding-004\",\"displayName\":\"Embedding\",\"supportedGenerationMethods\":[\"embedContent\"]}]}".to_owned(),
-            extra_headers: vec![],
-        },
     ]);
 
     let provider = GeminiProvider::with_base_url(
@@ -232,14 +226,4 @@ fn gemini_connection_test_and_list_models_and_https_guard() {
         provider.test_connection(Duration::from_secs(2)),
         ConnectionVerdict::WrongModel { .. }
     ));
-
-    let models = provider
-        .list_models(Duration::from_secs(2))
-        .expect("list models");
-    assert_eq!(models.len(), 1);
-    assert_eq!(models[0].id, "gemini-3.5-flash-lite");
-    assert_eq!(
-        models[0].display_name.as_deref(),
-        Some("Gemini 3.5 Flash-Lite")
-    );
 }

@@ -15,8 +15,8 @@ pub use engine::{Engine, HelperPids, ModelList, PolishRun, TranscriptionRun};
 pub use history_store::{HistoryQuery, HistoryStore};
 pub use inflect_llm::ConnectionVerdict;
 pub use inflect_models::{
-    ClassificationConfidence, ClassificationKind, DiskUsage, DownloadCancel, GgufInspection,
-    HuggingFaceCandidate, HuggingFaceRepo, HuggingFaceSearchResult,
+    ClassificationKind, DiskUsage, DownloadCancel, GgufInspection, HuggingFaceCandidate,
+    HuggingFaceRepo, HuggingFaceSearchResult,
 };
 pub use log::{LogMode, UpdateStep, rotated_log_path};
 #[doc(hidden)]

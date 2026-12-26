@@ -2,9 +2,7 @@ mod common;
 
 use common::{MemorySecrets, MockAction, MockServer, sample_request};
 use inflect_core::{LlmProvider, ProviderConfig, ProviderId, ProviderKind, SecretRef};
-use inflect_llm::{
-    ConnectionVerdict, OpenAiCompatibleProvider, build_provider, list_models, test_connection,
-};
+use inflect_llm::{ConnectionVerdict, OpenAiCompatibleProvider, build_provider, test_connection};
 use std::time::{Duration, Instant};
 
 #[test]
@@ -300,7 +298,7 @@ fn openai_rejects_plain_http_for_non_loopback_hosts() {
 }
 
 #[test]
-fn openai_connection_test_and_list_models_and_factory() {
+fn openai_connection_test_and_factory() {
     let server = MockServer::start(vec![
         MockAction::Response {
             status: 200,
@@ -327,12 +325,6 @@ fn openai_connection_test_and_list_models_and_factory() {
             content_type: "application/json".to_owned(),
             body: "{\"error\":{\"message\":\"Could not finish the message because max_tokens or model output limit was reached. Please try again with higher max_tokens.\"}}"
                 .to_owned(),
-            extra_headers: vec![],
-        },
-        MockAction::Response {
-            status: 200,
-            content_type: "application/json".to_owned(),
-            body: "{\"data\":[{\"id\":\"gpt-4.1-mini\"},{\"id\":\"gpt-4.1-nano\"}]}".to_owned(),
             extra_headers: vec![],
         },
     ]);
@@ -364,11 +356,6 @@ fn openai_connection_test_and_list_models_and_factory() {
         test_connection(&cfg, &secrets, Duration::from_secs(2)),
         ConnectionVerdict::Works
     );
-
-    let models = list_models(&cfg, &secrets, Duration::from_secs(2)).expect("list models");
-    assert_eq!(models.len(), 2);
-    assert_eq!(models[0].id, "gpt-4.1-mini");
-    assert_eq!(models[1].id, "gpt-4.1-nano");
 
     // Missing secret in store fails build_provider clearly
     let empty_secrets = MemorySecrets::default();

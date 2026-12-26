@@ -70,139 +70,6 @@ const NON_TEXT_LLM_ARCHES: &[&str] = &[
     "zonos3",
 ];
 
-const KNOWN_LLM_ARCHES: &[&str] = &[
-    "afmoe",
-    "aion",
-    "apertus",
-    "arcee",
-    "arctic",
-    "arwkv7",
-    "baichuan",
-    "bailingmoe",
-    "bailingmoe2",
-    "bailingmoe3",
-    "bitnet",
-    "bloom",
-    "chameleon",
-    "chatglm",
-    "clef",
-    "clef-omni",
-    "clef2",
-    "clover_moe",
-    "codeshell",
-    "cogvlm",
-    "cohere2",
-    "cohere2moe",
-    "command-r",
-    "dbrx",
-    "deci",
-    "deepseek",
-    "deepseek2",
-    "deepseek32",
-    "deepseek4",
-    "deepseek41",
-    "dots1",
-    "dots3note",
-    "dream",
-    "ernie4_5",
-    "ernie4_5-moe",
-    "exaone",
-    "exaone-moe",
-    "exaone4",
-    "falcon",
-    "falcon-h1",
-    "flint",
-    "gemma",
-    "gemma2",
-    "gemma3",
-    "gemma3n",
-    "gemma4",
-    "gemma4-assistant",
-    "glm-dsa",
-    "glm4",
-    "glm4moe",
-    "glm5-next",
-    "gpt-oss",
-    "gpt2",
-    "gptj",
-    "gptneox",
-    "granite",
-    "granite_swa",
-    "granitehybrid",
-    "granitemoe",
-    "graniteswitch",
-    "grok",
-    "grovemoe",
-    "hunyuan-dense",
-    "hunyuan-moe",
-    "hunyuan_vl",
-    "hy_v3",
-    "hy_v4",
-    "hy_v4_flash",
-    "internlm2",
-    "jais",
-    "jais2",
-    "jamba",
-    "kimi-linear",
-    "lfm2",
-    "lfm2moe",
-    "lfm3",
-    "llama",
-    "llama4",
-    "llada",
-    "llada-moe",
-    "mamba",
-    "mamba2",
-    "minicpm",
-    "minicpm3",
-    "minicpm5_moe",
-    "minimax-01",
-    "minimax-m2",
-    "minimax-m3",
-    "mistral-large4",
-    "mistral3",
-    "mistral4",
-    "mpt",
-    "nemotron",
-    "nemotron_h",
-    "nemotron_h_moe",
-    "olmo",
-    "olmo2",
-    "olmoe",
-    "openelm",
-    "orion",
-    "phi2",
-    "phi3",
-    "phimoe",
-    "plamo",
-    "plamo2",
-    "plamo3",
-    "qwen",
-    "qwen2",
-    "qwen2moe",
-    "qwen2vl",
-    "qwen3",
-    "qwen35",
-    "qwen35moe",
-    "qwen3moe",
-    "qwen3next",
-    "qwen3vl",
-    "qwen3vlmoe",
-    "qwen4exp",
-    "refact",
-    "rwkv6",
-    "rwkv6qwen2",
-    "rwkv7",
-    "seed_oss",
-    "smallthinker",
-    "smollm3",
-    "stablelm",
-    "starcoder",
-    "starcoder2",
-    "t5",
-    "xverse",
-];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClassificationKind {
     Speech,
@@ -218,13 +85,6 @@ impl ClassificationKind {
             Self::Unknown => None,
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ClassificationConfidence {
-    High,
-    Medium,
-    Low,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,7 +103,6 @@ pub struct GgufInspection {
     pub streaming: Option<bool>,
     pub word_timestamps: Option<bool>,
     pub kind: ClassificationKind,
-    pub confidence: ClassificationConfidence,
     pub reason: String,
 }
 
@@ -385,7 +244,7 @@ fn inspect_reader<R: Read + Seek>(
         }
     }
 
-    let (kind, confidence, reason, can_improve) = classify_metadata(&meta, truncated);
+    let (kind, reason, can_improve) = classify_metadata(&meta, truncated);
 
     Ok((
         GgufInspection {
@@ -403,7 +262,6 @@ fn inspect_reader<R: Read + Seek>(
             streaming: meta.streaming,
             word_timestamps: meta.word_timestamps,
             kind,
-            confidence,
             reason,
         },
         can_improve,
@@ -478,13 +336,12 @@ fn read_kv_entry<R: Read + Seek>(
 fn classify_metadata(
     meta: &ExtractedMetadata,
     truncated: bool,
-) -> (ClassificationKind, ClassificationConfidence, String, bool) {
+) -> (ClassificationKind, String, bool) {
     if let Some(general_type) = meta.general_type.as_deref()
         && !general_type.eq_ignore_ascii_case("model")
     {
         return (
             ClassificationKind::Unknown,
-            ClassificationConfidence::High,
             format!("GGUF general.type is '{general_type}', not a runnable model"),
             false,
         );
@@ -493,7 +350,6 @@ fn classify_metadata(
     let Some(arch) = meta.architecture.as_deref() else {
         return (
             ClassificationKind::Unknown,
-            ClassificationConfidence::Low,
             if truncated {
                 "GGUF prefix truncated before general.architecture".to_owned()
             } else {
@@ -506,7 +362,6 @@ fn classify_metadata(
     if TRANSCRIBE_NON_ASR_ARCHES.contains(&arch) {
         return (
             ClassificationKind::Unknown,
-            ClassificationConfidence::High,
             format!(
                 "transcribe.cpp auxiliary audio architecture '{arch}' does not transcribe speech"
             ),
@@ -518,14 +373,12 @@ fn classify_metadata(
         if meta.has_stt_key {
             return (
                 ClassificationKind::Speech,
-                ClassificationConfidence::High,
                 format!("transcribe.cpp speech architecture '{arch}' with stt.* metadata"),
                 false,
             );
         }
         return (
             ClassificationKind::Speech,
-            ClassificationConfidence::Medium,
             format!("transcribe.cpp speech architecture '{arch}' (no stt.* keys read)"),
             truncated,
         );
@@ -534,7 +387,6 @@ fn classify_metadata(
     if meta.has_stt_key {
         return (
             ClassificationKind::Speech,
-            ClassificationConfidence::Medium,
             format!("unlisted architecture '{arch}' carries transcribe.cpp stt.* metadata"),
             false,
         );
@@ -543,7 +395,6 @@ fn classify_metadata(
     if NON_TEXT_LLM_ARCHES.contains(&arch) || meta.has_clip_key {
         return (
             ClassificationKind::Unknown,
-            ClassificationConfidence::High,
             format!("architecture '{arch}' is not a text-generation language model"),
             false,
         );
@@ -557,44 +408,16 @@ fn classify_metadata(
     .into_iter()
     .filter(|k| meta.seen_keys.contains(k))
     .count();
-    let has_llm_hparams = hparam_hits >= 2;
-
-    if KNOWN_LLM_ARCHES.contains(&arch) {
-        if has_llm_hparams {
-            return (
-                ClassificationKind::Llm,
-                ClassificationConfidence::High,
-                format!(
-                    "llama.cpp language model architecture '{arch}' with structural hyperparameters"
-                ),
-                false,
-            );
-        }
+    if hparam_hits >= 2 {
         return (
             ClassificationKind::Llm,
-            ClassificationConfidence::Medium,
-            format!("known llama.cpp architecture '{arch}' (hyperparameters not read)"),
-            truncated,
-        );
-    }
-
-    if has_llm_hparams {
-        return (
-            ClassificationKind::Llm,
-            ClassificationConfidence::Medium,
-            format!("unlisted architecture '{arch}' carries language-model hyperparameters"),
+            format!("llama.cpp language model architecture '{arch}'"),
             false,
         );
     }
 
-    let confidence = if truncated {
-        ClassificationConfidence::Low
-    } else {
-        ClassificationConfidence::Medium
-    };
     (
         ClassificationKind::Unknown,
-        confidence,
         format!("unrecognized GGUF architecture '{arch}'"),
         truncated,
     )
@@ -855,7 +678,7 @@ mod tests {
     }
 
     #[test]
-    fn classifies_transcribe_cpp_speech_architectures_with_high_confidence() {
+    fn classifies_transcribe_cpp_speech_architectures() {
         for arch in [
             "cohere_v2",
             "parakeet",
@@ -877,11 +700,6 @@ mod tests {
 
             let info = inspect_gguf_bytes(&bytes).expect("inspect speech");
             assert_eq!(info.kind, ClassificationKind::Speech, "arch={arch}");
-            assert_eq!(
-                info.confidence,
-                ClassificationConfidence::High,
-                "arch={arch}"
-            );
             assert_eq!(info.architecture.as_deref(), Some(arch));
             assert_eq!(info.name.as_deref(), Some("Sample Speech"));
             assert_eq!(info.license.as_deref(), Some("apache-2.0"));
@@ -901,7 +719,6 @@ mod tests {
             .build();
         let info = inspect_gguf_bytes(&future_stt).expect("inspect future stt");
         assert_eq!(info.kind, ClassificationKind::Speech);
-        assert_eq!(info.confidence, ClassificationConfidence::Medium);
 
         for aux in [
             "silero_vad",
@@ -917,7 +734,6 @@ mod tests {
                 .build();
             let info = inspect_gguf_bytes(&bytes).expect("inspect aux audio");
             assert_eq!(info.kind, ClassificationKind::Unknown, "aux={aux}");
-            assert_eq!(info.confidence, ClassificationConfidence::High, "aux={aux}");
         }
     }
 
@@ -936,11 +752,6 @@ mod tests {
                 .build();
             let info = inspect_gguf_bytes(&bytes).expect("inspect llm");
             assert_eq!(info.kind, ClassificationKind::Llm, "arch={arch}");
-            assert_eq!(
-                info.confidence,
-                ClassificationConfidence::High,
-                "arch={arch}"
-            );
         }
 
         let future_llm = GgufBuilder::new(2)
@@ -952,7 +763,6 @@ mod tests {
         let info = inspect_gguf_bytes(&future_llm).expect("inspect future llm");
         assert_eq!(info.version, 2);
         assert_eq!(info.kind, ClassificationKind::Llm);
-        assert_eq!(info.confidence, ClassificationConfidence::Medium);
 
         for non_model_type in ["adapter", "imatrix", "mmproj"] {
             let bytes = GgufBuilder::new(3)
@@ -968,7 +778,6 @@ mod tests {
                 ClassificationKind::Unknown,
                 "type={non_model_type}"
             );
-            assert_eq!(info.confidence, ClassificationConfidence::High);
         }
 
         for non_llm_arch in ["clip", "bert", "gemma-embedding", "kokoro", "cohere_asr_v2"] {
@@ -984,7 +793,6 @@ mod tests {
                 ClassificationKind::Unknown,
                 "arch={non_llm_arch}"
             );
-            assert_eq!(info.confidence, ClassificationConfidence::High);
         }
     }
 
@@ -1064,7 +872,6 @@ mod tests {
         let info = inspect_remote_gguf(&format!("http://{addr}/model.gguf"))
             .expect("remote gguf inspection");
         assert_eq!(info.kind, ClassificationKind::Speech);
-        assert_eq!(info.confidence, ClassificationConfidence::High);
         assert_eq!(info.architecture.as_deref(), Some("cohere_v2"));
         assert!(
             served_bytes.load(Ordering::SeqCst) < total_len,

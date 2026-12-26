@@ -145,7 +145,7 @@ impl WorkerSlot {
                 }
                 #[cfg(windows)]
                 if let Some(pid) = state.live_pid.take() {
-                    let _ = crate::windows_helper::terminate_process(pid);
+                    let _ = inflect_core::windows_helper::terminate_process(pid);
                 }
                 let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
                     state.unloading -= 1;

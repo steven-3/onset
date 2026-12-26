@@ -19,9 +19,9 @@ enum WorkerInput {
 
 fn main() {
     #[cfg(windows)]
-    inflect_stt::windows_helper::suppress_error_dialogs();
+    inflect_core::windows_helper::suppress_error_dialogs();
     #[cfg(windows)]
-    inflect_stt::windows_helper::disable_power_throttling();
+    inflect_core::windows_helper::disable_power_throttling();
 
     let config = NativeConfig::from_env();
     let mut engine = NativeSttEngine::with_config(config);

@@ -1,3 +1,5 @@
+//! How both model helpers are started and ended on Windows.
+
 #[cfg(windows)]
 use std::io::Write as _;
 #[cfg(windows)]
@@ -18,6 +20,8 @@ use windows_sys::Win32::System::Diagnostics::Debug::{
     GetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode,
 };
 #[cfg(windows)]
+use windows_sys::Win32::System::IO::CancelIoEx;
+#[cfg(windows)]
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
@@ -25,16 +29,16 @@ use windows_sys::Win32::System::JobObjects::{
 };
 #[cfg(windows)]
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-    PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
-    ProcessPowerThrottling, SetProcessInformation,
+    CREATE_NO_WINDOW, GetCurrentProcess, OpenProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+    PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE, PROCESS_TERMINATE,
+    ProcessPowerThrottling, SetProcessInformation, TerminateProcess,
 };
 
 /// `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION`.
-pub(crate) const KILL_ON_CLOSE_LIMIT_FLAGS: u32 = 0x0000_2000 | 0x0000_0400;
+const KILL_ON_CLOSE_LIMIT_FLAGS: u32 = 0x0000_2000 | 0x0000_0400;
 
 /// `SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX`.
-pub(crate) const SUPPRESSED_ERROR_MODE_FLAGS: u32 = 0x0001 | 0x0002;
+const SUPPRESSED_ERROR_MODE_FLAGS: u32 = 0x0001 | 0x0002;
 
 #[cfg(windows)]
 const _: () = assert!(
@@ -46,19 +50,19 @@ const _: () = assert!(
 const _: () =
     assert!(SUPPRESSED_ERROR_MODE_FLAGS == SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
 
-pub(crate) const fn merge_error_mode(current: u32) -> u32 {
+const fn merge_error_mode(current: u32) -> u32 {
     current | SUPPRESSED_ERROR_MODE_FLAGS
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum JobOp {
+enum JobOp {
     Create,
     Configure,
     Assign,
 }
 
 impl JobOp {
-    pub(crate) const fn as_str(self) -> &'static str {
+    const fn as_str(self) -> &'static str {
         match self {
             Self::Create => "create",
             Self::Configure => "configure",
@@ -68,12 +72,12 @@ impl JobOp {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct JobFailure {
-    pub(crate) op: JobOp,
-    pub(crate) win32_error: u32,
+struct JobFailure {
+    op: JobOp,
+    win32_error: u32,
 }
 
-pub(crate) fn format_job_failure(helper: &str, pid: u32, failure: JobFailure) -> String {
+fn format_job_failure(helper: &str, pid: u32, failure: JobFailure) -> String {
     format!(
         "event=windows.job_failed helper={helper} op={} pid={pid} win32_error={}",
         failure.op.as_str(),
@@ -202,20 +206,19 @@ pub fn suppress_error_dialogs() {
 }
 
 #[cfg(windows)]
-pub(crate) fn ensure_parent_error_mode() {
+pub fn ensure_parent_error_mode() {
     static ONCE: Once = Once::new();
     ONCE.call_once(suppress_error_dialogs);
 }
 
 #[cfg(windows)]
-pub(crate) fn configure_command(cmd: &mut Command, inherit_stderr: bool) {
-    if !inherit_stderr {
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+pub fn hide_console(cmd: &mut Command) {
+    cmd.creation_flags(CREATE_NO_WINDOW);
 }
 
+/// Windows ends `child` with this process. `helper` names it in the line about a failure.
 #[cfg(windows)]
-pub(crate) fn assign_to_kill_on_close_job(child: &Child) {
+pub fn assign_to_kill_on_close_job(helper: &str, child: &Child) {
     let process = child.as_raw_handle();
     let result = assign_process_with_slot(&KILL_ON_CLOSE_JOB, create_kill_on_close_job, |job| {
         // SAFETY: `job.0` lives for the process lifetime and `process` is borrowed from `child`.
@@ -227,8 +230,35 @@ pub(crate) fn assign_to_kill_on_close_job(child: &Child) {
         Ok(())
     });
     if let Err(failure) = result {
-        let msg = format_job_failure("stt", child.id(), failure);
+        let msg = format_job_failure(helper, child.id(), failure);
         let _ = writeln!(std::io::stderr(), "{msg}");
+    }
+}
+
+/// Ends process `pid` at once, as SIGKILL does on Unix, and says whether Windows ended it. The
+/// caller must still hold the process's `Child`: Windows does not reuse an id while a handle to
+/// the process is open.
+#[cfg(windows)]
+pub fn terminate_process(pid: u32) -> bool {
+    // SAFETY: the handle is checked before use and closed once.
+    unsafe {
+        let process = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        if process.is_null() {
+            return false;
+        }
+        let ended = TerminateProcess(process, 1) != 0;
+        CloseHandle(process);
+        ended
+    }
+}
+
+/// Cancels the I/O pending on `handle`, from any thread. The cancelled call returns an error.
+#[cfg(windows)]
+pub fn cancel_pending_io(handle: usize) {
+    // SAFETY: the caller keeps `handle` open until the cancel returns; a handle with nothing
+    // pending is left as it is.
+    unsafe {
+        CancelIoEx(handle as HANDLE, ptr::null());
     }
 }
 
@@ -256,14 +286,6 @@ pub fn disable_power_throttling() {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // Failure modes covered:
-    // 1. A failed job create or configure is cached as None permanently instead of retried on next spawn.
-    // 2. A configure failure leaks the created job handle instead of closing it after capturing the error.
-    // 3. An assign failure drops the Win32 error code or invalidates the cached job handle.
-    // 4. Subsequent spawns create duplicate jobs instead of reusing the cached handle.
-    // 5. Limit flags omit KILL_ON_JOB_CLOSE or DIE_ON_UNHANDLED_EXCEPTION.
-    // 6. Diagnostic line omits helper name, op, child PID, or Win32 error code.
 
     #[test]
     fn job_slot_retries_after_create_and_configure_failures_and_caches_success() {
@@ -364,7 +386,7 @@ mod tests {
             (JobOp::Assign, "assign", 5),
         ] {
             let line = format_job_failure(
-                "stt",
+                "llm",
                 4242,
                 JobFailure {
                     op,
@@ -374,14 +396,12 @@ mod tests {
             assert_eq!(
                 line,
                 format!(
-                    "event=windows.job_failed helper=stt op={expected_op} pid=4242 win32_error={code}"
+                    "event=windows.job_failed helper=llm op={expected_op} pid=4242 win32_error={code}"
                 )
             );
         }
     }
 
-    // Failure modes covered:
-    // 1. merge_error_mode drops existing flags or omits SEM_FAILCRITICALERRORS / SEM_NOGPFAULTERRORBOX.
     #[test]
     fn merge_error_mode_sets_dialog_suppression_flags_and_preserves_existing_bits() {
         assert_eq!(merge_error_mode(0), 0x0003);

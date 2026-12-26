@@ -33,9 +33,8 @@ fn maps_windows_missing_dll_exit_code() {
     assert!(msg.contains("before becoming ready"), "msg={msg}");
 }
 
-/// Tests that start a helper process. On Unix they use Python helpers and Unix pipes. On
-/// Windows the tests that a Windows build can run stage the `fake_llm_worker` example instead,
-/// under the Python helper's name; the rest are `cfg(unix)`.
+/// Tests that start a helper process: the `fake_llm_worker` example, under the name of what it
+/// does.
 mod helper_tests {
     #[cfg(unix)]
     use super::pipe::{set_nonblocking, try_write_nonblocking, write_all_until};
@@ -43,8 +42,6 @@ mod helper_tests {
     use std::fs;
     #[cfg(unix)]
     use std::io::Write;
-    #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
     #[cfg(unix)]
     use std::process::ChildStdin;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -85,19 +82,8 @@ mod helper_tests {
         path
     }
 
-    #[cfg(unix)]
-    fn write_mock_worker(dir: &Path, name: &str, body: &str) -> PathBuf {
-        let path = dir.join(name);
-        fs::write(&path, format!("#!/usr/bin/env python3\n{body}\n")).expect("write mock");
-        let mut perms = fs::metadata(&path).expect("metadata").permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&path, perms).expect("chmod +x");
-        path
-    }
-
     /// Stages the `fake_llm_worker` example as `dir/name`. Its file name picks its behavior;
     /// see `examples/fake_llm_worker.rs`.
-    #[cfg(windows)]
     fn stage_fake_worker(dir: &Path, name: &str) -> PathBuf {
         let bin_name = format!("fake_llm_worker{}", std::env::consts::EXE_SUFFIX);
         let exe = std::env::current_exe().expect("current exe");
@@ -157,44 +143,10 @@ mod helper_tests {
     #[test]
     fn unload_invalidates_queued_prime_and_warm() {
         let tmp = TempDir::new("unload-queued");
-        let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
         let pids_log = tmp.path().join("pids.log");
-        #[cfg(unix)]
-        let worker = write_mock_worker(
-            tmp.path(),
-            "pid-logging-worker",
-            &format!(
-                r#"
-import json, os, pathlib, sys
-with pathlib.Path({pids_log:?}).open("a") as f:
-    f.write(f"{{os.getpid()}}\n")
-print(json.dumps({{"type": "ready", "load_ms": 1}}), flush=True)
-for line in sys.stdin:
-    line = line.strip()
-    if not line:
-        continue
-    msg = json.loads(line)
-    if msg.get("cmd") == "shutdown":
-        break
-    if msg.get("cmd") == "complete":
-        print(json.dumps({{"type": "token", "text": "tok"}}), flush=True)
-        print(json.dumps({{"type": "done", "infer_ms": 1, "prompt_tokens": 1, "completion_tokens": 1}}), flush=True)
-"#,
-                pids_log = pids_log.to_string_lossy()
-            ),
-        );
         // On Windows unload ends the busy helper with TerminateProcess.
-        #[cfg(windows)]
-        let worker = stage_fake_worker(tmp.path(), "pid-logging-worker");
 
-        let provider = LocalLlamaProvider::with_options(
-            ProviderId::new("local"),
-            gguf,
-            LocalLlamaOptions {
-                worker_binary: Some(worker),
-                ..LocalLlamaOptions::default()
-            },
-        );
+        let provider = local_provider(&tmp, "pid-logging-worker");
 
         let (in_token_tx, in_token_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
@@ -265,43 +217,11 @@ for line in sys.stdin:
     }
 
     /// The helper had read other instructions by the time it stopped.
-    #[cfg(unix)]
     #[test]
     fn instructions_are_read_again_after_a_request_that_was_cancelled() {
         let tmp = TempDir::new("prime-after-cancel");
-        let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
         let req_log = tmp.path().join("requests.log");
-        let worker = write_mock_worker(
-            tmp.path(),
-            "cancels-b-worker",
-            &format!(
-                r#"
-import json, pathlib, sys
-log = pathlib.Path({log:?})
-print(json.dumps({{"type": "ready", "load_ms": 1}}), flush=True)
-for line in sys.stdin:
-    msg = json.loads(line)
-    if msg.get("cmd") == "shutdown":
-        break
-    if msg.get("cmd") == "complete":
-        with log.open("a") as f:
-            f.write(msg["system_prompt"] + "\n")
-        if msg["system_prompt"] == "sys-b":
-            print(json.dumps({{"type": "cancelled"}}), flush=True)
-        else:
-            print(json.dumps({{"type": "done", "infer_ms": 1, "prompt_tokens": 5, "completion_tokens": 1}}), flush=True)
-"#,
-                log = req_log.to_string_lossy()
-            ),
-        );
-        let provider = LocalLlamaProvider::with_options(
-            ProviderId::new("local"),
-            gguf,
-            LocalLlamaOptions {
-                worker_binary: Some(worker),
-                ..LocalLlamaOptions::default()
-            },
-        );
+        let provider = local_provider(&tmp, "request-logging-worker");
         let ask = |system: &str| sample_req(system, "", Duration::from_secs(10));
         provider.prime(&ask("sys-a")).unwrap();
         provider.prime(&ask("sys-a")).unwrap();
@@ -315,45 +235,12 @@ for line in sys.stdin:
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn concurrent_prime_skips_when_running_request_caches_instructions() {
         let tmp = TempDir::new("concurrent-prime");
-        let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
         let req_log = tmp.path().join("requests.log");
-        let worker = write_mock_worker(
-            tmp.path(),
-            "count-requests-worker",
-            &format!(
-                r#"
-import json, pathlib, sys
-log = pathlib.Path({log:?})
-print(json.dumps({{"type": "ready", "load_ms": 1}}), flush=True)
-for line in sys.stdin:
-    line = line.strip()
-    if not line:
-        continue
-    msg = json.loads(line)
-    if msg.get("cmd") == "shutdown":
-        break
-    if msg.get("cmd") == "complete":
-        with log.open("a") as f:
-            f.write(json.dumps({{"max_tokens": msg["max_tokens"], "system_prompt": msg["system_prompt"]}}) + "\n")
-        print(json.dumps({{"type": "token", "text": "Polished."}}), flush=True)
-        print(json.dumps({{"type": "done", "infer_ms": 1, "prompt_tokens": 5, "completion_tokens": 1}}), flush=True)
-"#,
-                log = req_log.to_string_lossy()
-            ),
-        );
 
-        let provider = LocalLlamaProvider::with_options(
-            ProviderId::new("local"),
-            gguf,
-            LocalLlamaOptions {
-                worker_binary: Some(worker),
-                ..LocalLlamaOptions::default()
-            },
-        );
+        let provider = local_provider(&tmp, "request-logging-worker");
 
         let (in_token_tx, in_token_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
@@ -413,79 +300,10 @@ for line in sys.stdin:
     #[test]
     fn cancel_arriving_right_after_request_write_cancels_before_first_read() {
         let tmp = TempDir::new("cancel-right-after-write");
-        let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
         let req_received = tmp.path().join("req_received");
         let ran_to_end = tmp.path().join("ran_to_end");
-        #[cfg(unix)]
-        let worker = write_mock_worker(
-            tmp.path(),
-            "post-write-cancel-worker",
-            &format!(
-                r#"
-import json, os, pathlib, queue, sys, threading, time
 
-req_received = pathlib.Path({req_received:?})
-ran_to_end = pathlib.Path({ran_to_end:?})
-cancelled_up_to = 0
-cancel_lock = threading.Lock()
-cmds = queue.Queue()
-
-def reader():
-    global cancelled_up_to
-    for raw in sys.stdin:
-        line = raw.strip()
-        if not line:
-            continue
-        msg = json.loads(line)
-        if msg.get("cmd") == "cancel":
-            with cancel_lock:
-                cancelled_up_to = max(cancelled_up_to, int(msg["id"]))
-        else:
-            cmds.put(msg)
-    cmds.put(None)
-
-threading.Thread(target=reader, daemon=True).start()
-print(json.dumps({{"type": "ready", "load_ms": 1}}), flush=True)
-
-while True:
-    msg = cmds.get()
-    if msg is None or msg.get("cmd") == "shutdown":
-        break
-    if msg.get("cmd") == "complete":
-        req_id = int(msg["id"])
-        tmp_path = req_received.with_suffix(".tmp")
-        tmp_path.write_text("1")
-        os.replace(tmp_path, req_received)
-        deadline = time.monotonic() + 5.0
-        while time.monotonic() < deadline:
-            with cancel_lock:
-                if cancelled_up_to >= req_id:
-                    print(json.dumps({{"type": "cancelled"}}), flush=True)
-                    break
-            time.sleep(0.005)
-        else:
-            ran_to_end.write_text("1")
-            print(json.dumps({{"type": "token", "text": "late"}}), flush=True)
-            print(json.dumps({{"type": "done", "infer_ms": 5000, "prompt_tokens": 1, "completion_tokens": 1}}), flush=True)
-"#,
-                req_received = req_received.to_string_lossy(),
-                ran_to_end = ran_to_end.to_string_lossy(),
-            ),
-        );
-        #[cfg(windows)]
-        let worker = stage_fake_worker(tmp.path(), "post-write-cancel-worker");
-
-        let provider = LocalLlamaProvider::with_options(
-            ProviderId::new("local"),
-            gguf,
-            LocalLlamaOptions {
-                worker_binary: Some(worker),
-                ..LocalLlamaOptions::default()
-            },
-        );
-        provider
-            .warm(Instant::now() + Duration::from_secs(5))
-            .expect("warm worker");
+        let provider = warm_provider(&tmp, "post-write-cancel-worker");
         let pid1 = provider.worker_pid().expect("pid1");
 
         // Cancel arrives right after Complete is written, before any token is emitted.
@@ -571,79 +389,10 @@ while True:
     #[test]
     fn cancel_in_flight_does_not_block_behind_held_stdin_pipe() {
         let tmp = TempDir::new("cancel-no-block");
-        let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
         let req_active = tmp.path().join("req_active");
         let release_req = tmp.path().join("release_req");
-        #[cfg(unix)]
-        let worker = write_mock_worker(
-            tmp.path(),
-            "gated-active-worker",
-            &format!(
-                r#"
-import json, os, pathlib, queue, sys, threading, time
 
-req_active = pathlib.Path({req_active:?})
-release_req = pathlib.Path({release_req:?})
-cancelled_up_to = 0
-cancel_lock = threading.Lock()
-cmds = queue.Queue()
-
-def reader():
-    global cancelled_up_to
-    for raw in sys.stdin:
-        line = raw.strip()
-        if not line:
-            continue
-        msg = json.loads(line)
-        if msg.get("cmd") == "cancel":
-            with cancel_lock:
-                cancelled_up_to = max(cancelled_up_to, int(msg["id"]))
-        else:
-            cmds.put(msg)
-    cmds.put(None)
-
-threading.Thread(target=reader, daemon=True).start()
-print(json.dumps({{"type": "ready", "load_ms": 1}}), flush=True)
-
-while True:
-    msg = cmds.get()
-    if msg is None or msg.get("cmd") == "shutdown":
-        break
-    if msg.get("cmd") == "complete":
-        req_id = int(msg["id"])
-        tmp_path = req_active.with_suffix(".tmp")
-        tmp_path.write_text("1")
-        os.replace(tmp_path, req_active)
-        deadline = time.monotonic() + 10.0
-        while time.monotonic() < deadline:
-            with cancel_lock:
-                if cancelled_up_to >= req_id:
-                    print(json.dumps({{"type": "cancelled"}}), flush=True)
-                    break
-            if release_req.exists():
-                print(json.dumps({{"type": "token", "text": "done"}}), flush=True)
-                print(json.dumps({{"type": "done", "infer_ms": 1, "prompt_tokens": 1, "completion_tokens": 1}}), flush=True)
-                break
-            time.sleep(0.005)
-"#,
-                req_active = req_active.to_string_lossy(),
-                release_req = release_req.to_string_lossy(),
-            ),
-        );
-        #[cfg(windows)]
-        let worker = stage_fake_worker(tmp.path(), "gated-active-worker");
-
-        let provider = LocalLlamaProvider::with_options(
-            ProviderId::new("local"),
-            gguf,
-            LocalLlamaOptions {
-                worker_binary: Some(worker),
-                ..LocalLlamaOptions::default()
-            },
-        );
-        provider
-            .warm(Instant::now() + Duration::from_secs(5))
-            .expect("warm worker");
+        let provider = warm_provider(&tmp, "gated-active-worker");
 
         let cancel = LlmCancel::new();
         let p1 = provider.clone();
@@ -812,18 +561,20 @@ while True:
         );
     }
 
-    #[cfg(windows)]
-    fn warm_provider(tmp: &TempDir, mode: &str) -> LocalLlamaProvider {
-        let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
-        let worker = stage_fake_worker(tmp.path(), mode);
-        let provider = LocalLlamaProvider::with_options(
+    /// A provider of a tiny model whose helper behaves as `mode` says.
+    fn local_provider(tmp: &TempDir, mode: &str) -> LocalLlamaProvider {
+        LocalLlamaProvider::with_options(
             ProviderId::new("local"),
-            gguf,
+            write_fake_gguf(tmp.path(), "tiny.gguf"),
             LocalLlamaOptions {
-                worker_binary: Some(worker),
+                worker_binary: Some(stage_fake_worker(tmp.path(), mode)),
                 ..LocalLlamaOptions::default()
             },
-        );
+        )
+    }
+
+    fn warm_provider(tmp: &TempDir, mode: &str) -> LocalLlamaProvider {
+        let provider = local_provider(tmp, mode);
         provider
             .warm(Instant::now() + Duration::from_secs(5))
             .expect("warm worker");
@@ -833,40 +584,8 @@ while True:
     #[test]
     fn queued_cancellable_request_exits_while_slot_remains_busy() {
         let tmp = TempDir::new("queued-cancel");
-        let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
-        #[cfg(unix)]
-        let worker = write_mock_worker(
-            tmp.path(),
-            "simple-worker",
-            r#"
-import json, sys
-print(json.dumps({"type": "ready", "load_ms": 1}), flush=True)
-for line in sys.stdin:
-    line = line.strip()
-    if not line:
-        continue
-    msg = json.loads(line)
-    if msg.get("cmd") == "shutdown":
-        break
-    if msg.get("cmd") == "complete":
-        print(json.dumps({"type": "token", "text": "ok"}), flush=True)
-        print(json.dumps({"type": "done", "infer_ms": 1, "prompt_tokens": 1, "completion_tokens": 1}), flush=True)
-"#,
-        );
-        #[cfg(windows)]
-        let worker = stage_fake_worker(tmp.path(), "simple-worker");
 
-        let provider = LocalLlamaProvider::with_options(
-            ProviderId::new("local"),
-            gguf,
-            LocalLlamaOptions {
-                worker_binary: Some(worker),
-                ..LocalLlamaOptions::default()
-            },
-        );
-        provider
-            .warm(Instant::now() + Duration::from_secs(5))
-            .expect("warm worker");
+        let provider = warm_provider(&tmp, "simple-worker");
         let pid1 = provider.worker_pid().expect("pid1");
 
         let (in_token_tx, in_token_rx) = mpsc::channel();
@@ -1139,34 +858,7 @@ for line in sys.stdin:
     #[test]
     fn is_ready_now_tracks_unloaded_idle_busy_and_unloaded() {
         let tmp = TempDir::new("ready-now");
-        let gguf = write_fake_gguf(tmp.path(), "tiny.gguf");
-        #[cfg(unix)]
-        let worker = write_mock_worker(
-            tmp.path(),
-            "ready-worker",
-            r#"
-import json, sys
-print(json.dumps({"type": "ready", "load_ms": 1}), flush=True)
-for line in sys.stdin:
-    req = json.loads(line)
-    cmd = req.get("cmd")
-    if cmd == "shutdown":
-        break
-    if cmd == "complete":
-        print(json.dumps({"type": "token", "text": "ok"}), flush=True)
-        print(json.dumps({"type": "done", "infer_ms": 1}), flush=True)
-"#,
-        );
-        #[cfg(windows)]
-        let worker = stage_fake_worker(tmp.path(), "simple-worker");
-        let provider = LocalLlamaProvider::with_options(
-            ProviderId::new("local"),
-            gguf,
-            LocalLlamaOptions {
-                worker_binary: Some(worker),
-                ..LocalLlamaOptions::default()
-            },
-        );
+        let provider = local_provider(&tmp, "simple-worker");
         assert!(!provider.is_ready_now(), "unloaded worker is not ready");
 
         provider

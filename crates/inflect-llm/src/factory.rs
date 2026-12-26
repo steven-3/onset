@@ -1,6 +1,6 @@
 use crate::anthropic::AnthropicProvider;
 use crate::gemini::GeminiProvider;
-use crate::http::{ConnectionVerdict, RemoteModel};
+use crate::http::ConnectionVerdict;
 use crate::local::{LocalLlamaOptions, LocalLlamaProvider};
 use crate::openai::OpenAiCompatibleProvider;
 use inflect_core::{
@@ -149,42 +149,6 @@ pub fn test_connection_with_options(
                     detail: err.to_string(),
                 },
             }
-        }
-    }
-}
-
-pub fn list_models(
-    config: &ProviderConfig,
-    secrets: &dyn SecretStore,
-    timeout: Duration,
-) -> Result<Vec<RemoteModel>> {
-    match &config.kind {
-        ProviderKind::LocalLlama { .. } => Err(InflectError::Llm(
-            "local llama provider does not expose a remote model list; inspect the local model store"
-                .to_owned(),
-        )),
-        ProviderKind::OpenAiCompatible {
-            base_url,
-            model,
-            key,
-        } => {
-            let api_key = match key {
-                Some(secret_ref) => Some(load_required_secret(secrets, secret_ref)?),
-                None => None,
-            };
-            let provider =
-                OpenAiCompatibleProvider::new(config.id.clone(), base_url, model, api_key)?;
-            provider.list_models(timeout)
-        }
-        ProviderKind::Anthropic { model, key } => {
-            let api_key = load_required_secret(secrets, key)?;
-            let provider = AnthropicProvider::new(config.id.clone(), model, api_key)?;
-            provider.list_models(timeout)
-        }
-        ProviderKind::Gemini { model, key } => {
-            let api_key = load_required_secret(secrets, key)?;
-            let provider = GeminiProvider::new(config.id.clone(), model, api_key)?;
-            provider.list_models(timeout)
         }
     }
 }

@@ -28,6 +28,9 @@ pub mod tokens;
 pub mod transcript;
 pub mod vocab;
 pub mod voice;
+#[cfg(any(windows, test))]
+#[doc(hidden)]
+pub mod windows_helper;
 
 pub use audio::{AudioDevice, AudioLevel, CHANNELS, Microphone, MicrophoneKind, SAMPLE_RATE};
 pub use build_info::{BuildChannel, BuildInfo, UpdateChannel, format_cf_bundle_version};
@@ -41,12 +44,7 @@ pub use error::{InflectError, PermissionKind, Result};
 pub use failure::{
     FailureKind, FailureReason, MAX_FAILURE_DETAIL_CHARS, WebFault, web_request_failure,
 };
-pub use fs_ops::{
-    FsRetryOutcome, FsRetryReport, FsRetryStats, WINDOWS_SHARING_RETRY_DELAYS_MS,
-    WINDOWS_SHARING_SHORT_RETRY_DELAYS_MS, format_fs_retry_report, fs_retry_stats,
-    is_windows_sharing_error, remove_file_retrying, remove_file_retrying_short, rename_replacing,
-    rename_replacing_short, retry_windows_sharing, retry_windows_sharing_with_delays,
-};
+pub use fs_ops::{remove_file_retrying, rename_replacing};
 pub use history::{
     AppContext, HistoryEntry, HistoryStatus, MAX_VALID_LATENCY_MS, Made, NotPastedReason, Rewrite,
     RewriteOutcome, Timings, checked_latency_ms,
