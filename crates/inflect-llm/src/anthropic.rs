@@ -74,6 +74,33 @@ impl AnthropicProvider {
         &self.model
     }
 
+    /// Claude Haiku 5.5 thinks before it answers unless asked not to. That takes the time and the
+    /// token limit of a dictation, and none of it reaches the text.
+    fn thinking(&self) -> Option<Thinking> {
+        (self.base_url.host() == "api.anthropic.com" && self.model == "claude-haiku-5-5")
+            .then_some(Thinking { kind: "disabled" })
+    }
+
+    fn build_payload<'a>(
+        &'a self,
+        system: Option<&'a str>,
+        user: &'a str,
+        max_tokens: u32,
+        stream: bool,
+    ) -> MessagesRequest<'a> {
+        MessagesRequest {
+            model: &self.model,
+            max_tokens,
+            stream,
+            thinking: self.thinking(),
+            system,
+            messages: vec![AnthropicMessage {
+                role: "user",
+                content: user,
+            }],
+        }
+    }
+
     pub fn test_connection(&self, timeout: Duration) -> ConnectionVerdict {
         let deadline = Instant::now() + timeout;
         let Ok(remaining) = remaining_or_expired(deadline) else {
@@ -83,16 +110,7 @@ impl AnthropicProvider {
         };
 
         let url = self.base_url.endpoint("v1/messages");
-        let payload = MessagesRequest {
-            model: &self.model,
-            max_tokens: 1,
-            stream: false,
-            system: None,
-            messages: vec![AnthropicMessage {
-                role: "user",
-                content: "ping",
-            }],
-        };
+        let payload = self.build_payload(None, "ping", 1, false);
         let body = match serde_json::to_string(&payload) {
             Ok(s) => s,
             Err(err) => {
@@ -179,16 +197,8 @@ impl LlmProvider for AnthropicProvider {
         let remaining = remaining_or_expired(req.deadline)?;
         let url = self.base_url.endpoint("v1/messages");
 
-        let payload = MessagesRequest {
-            model: &self.model,
-            max_tokens: req.max_tokens.max(1),
-            stream: true,
-            system: (!req.system_prompt.is_empty()).then_some(req.system_prompt.as_str()),
-            messages: vec![AnthropicMessage {
-                role: "user",
-                content: &req.user_prompt,
-            }],
-        };
+        let system = (!req.system_prompt.is_empty()).then_some(req.system_prompt.as_str());
+        let payload = self.build_payload(system, &req.user_prompt, req.max_tokens.max(1), true);
         let body = serde_json::to_string(&payload)
             .map_err(|err| InflectError::Llm(format!("failed to serialize request: {err}")))?;
 
@@ -303,8 +313,16 @@ struct MessagesRequest<'a> {
     max_tokens: u32,
     stream: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    thinking: Option<Thinking>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     system: Option<&'a str>,
     messages: Vec<AnthropicMessage<'a>>,
+}
+
+#[derive(Serialize)]
+struct Thinking {
+    #[serde(rename = "type")]
+    kind: &'static str,
 }
 
 #[derive(Serialize)]
@@ -356,4 +374,47 @@ struct AnthropicModelsResponse {
 struct AnthropicModelEntry {
     id: String,
     display_name: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(base_url: &str, model: &str) -> serde_json::Value {
+        let provider =
+            AnthropicProvider::with_base_url(ProviderId::new("claude"), base_url, model, "key")
+                .expect("provider");
+        serde_json::to_value(provider.build_payload(Some("Edit."), "so um hello", 1_024, true))
+            .expect("json")
+    }
+
+    #[test]
+    fn the_default_model_is_asked_not_to_think() {
+        assert_eq!(
+            request(DEFAULT_ANTHROPIC_BASE_URL, "claude-haiku-5-5"),
+            serde_json::json!({
+                "model": "claude-haiku-5-5",
+                "max_tokens": 1_024,
+                "stream": true,
+                "thinking": { "type": "disabled" },
+                "system": "Edit.",
+                "messages": [{ "role": "user", "content": "so um hello" }],
+            })
+        );
+    }
+
+    /// Some models answer a setting they do not know with an error.
+    #[test]
+    fn no_other_model_or_service_gets_the_setting() {
+        for (base_url, model) in [
+            (DEFAULT_ANTHROPIC_BASE_URL, "claude-opus-5-6"),
+            (DEFAULT_ANTHROPIC_BASE_URL, "claude-haiku-5-5-20260101"),
+            ("https://proxy.example.com", "claude-haiku-5-5"),
+        ] {
+            assert!(
+                request(base_url, model).get("thinking").is_none(),
+                "{base_url} {model}"
+            );
+        }
+    }
 }
