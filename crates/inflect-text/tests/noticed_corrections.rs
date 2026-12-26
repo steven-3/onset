@@ -1095,14 +1095,12 @@ fn the_same_said_again_with_one_name_right_teaches_it() {
         ),
         ("The clawed thing", "Claude", "too short"),
         (
-            "Is it the rock?",
-            "Is it the Grok?",
+            "Is it the versel?",
+            "Is it the Vercel?",
             "nothing around it but small words",
         ),
     ] {
-        let made =
-            said_again(first, again).filter(|made| teach(&mut Vec::new(), made, first).is_some());
-        assert!(made.is_none(), "{why}: {made:?}");
+        assert_eq!(taught_from(first, again), None, "{why}");
     }
 }
 
