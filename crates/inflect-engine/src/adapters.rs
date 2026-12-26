@@ -10,7 +10,7 @@ use inflect_llm::{
 };
 use inflect_models::{
     DiskUsage, DownloadCancel, GgufInspection, HuggingFaceCandidate, HuggingFaceClient,
-    HuggingFaceRepo, HuggingFaceSearchResult, ModelStore,
+    HuggingFaceRepo, HuggingFaceSearchResult, ModelStore, RETRY_DELAYS,
 };
 use inflect_platform::{
     PlatformFrontApp, PlatformHotkeyListener, PlatformMemory, PlatformPermissions,
@@ -112,6 +112,10 @@ pub trait ModelRepository: Send + Sync {
         cancel: &DownloadCancel,
         on_progress: &mut dyn FnMut(DownloadProgress),
     ) -> Result<InstalledModel>;
+    /// See `RETRY_DELAYS`.
+    fn retry_delays(&self) -> &[Duration] {
+        &RETRY_DELAYS
+    }
     fn import_local(&self, path: &Path, kind: Option<ModelKind>) -> Result<InstalledModel>;
     fn remove(&self, id: &ModelId) -> Result<bool>;
     fn disk_usage(&self) -> Result<DiskUsage>;

@@ -19,6 +19,14 @@ use std::time::{Duration, Instant};
 const CHUNK_SIZE: usize = 64 * 1024;
 const MAX_REDIRECTS: usize = 10;
 
+/// When a download that lost its network is taken up again, counted from the last bytes that came.
+/// After these it waits for a click.
+pub const RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(15),
+    Duration::from_secs(60),
+    Duration::from_secs(300),
+];
+
 #[derive(Debug, Clone, Default)]
 pub struct DownloadCancel {
     cancelled: Arc<AtomicBool>,

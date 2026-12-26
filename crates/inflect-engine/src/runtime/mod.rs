@@ -7,6 +7,7 @@ mod field;
 mod history;
 mod kept;
 pub(crate) mod learning;
+mod lost_downloads;
 mod management;
 mod memory;
 mod messages;
@@ -19,6 +20,7 @@ mod style;
 pub(crate) use messages::{EngineMsg, ObserverEvent, Reply};
 pub(crate) use style::AppInFront;
 
+use self::lost_downloads::{Download, LostDownload};
 use crate::adapters::{EngineAdapters, LlmProviderFactory, ModelRepository};
 use crate::history_store::HistoryStore;
 use crate::log::{LogEvent, LogHandle, LogMode, LogSender, ModelLoadKind, open_log_handle};
@@ -36,7 +38,6 @@ use inflect_core::{
     SessionEvent, SessionId, SessionNotification, SessionState, Settings, SttEngine, SttInterrupt,
     SttOptions, SttStream, StyleChoice, TextInjector, Transcript, VocabEntry, transition,
 };
-use inflect_models::DownloadCancel;
 use inflect_text::{OwnName, VocabMatcher};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -325,6 +326,7 @@ pub(crate) fn spawn_runtime(
         last_emitted_status: None,
         cached_devices: None,
         active_downloads: HashMap::new(),
+        lost_downloads: HashMap::new(),
         vocab_entries,
         vocab_matcher,
         own_name: rewrite::read_own_name(&front_app),
@@ -416,7 +418,8 @@ struct EngineActor {
     observer: Option<Arc<dyn EngineObserver>>,
     last_emitted_status: Option<EngineStatus>,
     cached_devices: Option<Vec<AudioDevice>>,
-    active_downloads: HashMap<ModelId, DownloadCancel>,
+    active_downloads: HashMap<ModelId, Download>,
+    lost_downloads: HashMap<ModelId, LostDownload>,
     vocab_entries: Vec<VocabEntry>,
     vocab_matcher: Arc<VocabMatcher>,
     /// The name on the account, read once in the background, to spell it right under a mail.
@@ -483,12 +486,10 @@ impl EngineActor {
     fn next_deadline(&self) -> Option<Instant> {
         let polish_dl = self.rewriting.as_ref().and_then(|r| r.deadline());
         let idle_dl = self.idle_unload_at;
-        match (polish_dl, idle_dl) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        }
+        [polish_dl, idle_dl, self.next_lost_download()]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     fn process_deadlines(&mut self) {
@@ -506,6 +507,8 @@ impl EngineActor {
         if self.idle_unload_at.is_some_and(|at| now >= at) {
             self.idle_time_is_up();
         }
+
+        self.take_up_lost_downloads(now);
     }
 
     fn teardown(&mut self) {
@@ -525,8 +528,9 @@ impl EngineActor {
         self.captured_for_transcribe = None;
         self.cancelled_in_flight.clear();
         self.kept.shut_down();
-        for cancel in self.active_downloads.values() {
-            cancel.cancel();
+        self.lost_downloads.clear();
+        for download in self.active_downloads.values() {
+            download.cancel.cancel();
         }
         self.active_downloads.clear();
         if let Some(capture) = self.active_capture.take() {
@@ -996,6 +1000,7 @@ impl EngineActor {
                 }
             }
             EngineMsg::DownloadProgressUpdate { progress } => {
+                self.download_progressed(&progress);
                 self.emit_observer(ObserverEvent::DownloadProgress(progress));
             }
             EngineMsg::DownloadFinished {

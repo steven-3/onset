@@ -1,4 +1,5 @@
 use super::history::HistoryCmd;
+use super::lost_downloads::Download;
 use super::{EngineActor, EngineMsg, ObserverEvent, Reply, next_unique_id};
 use crate::engine::{HelperPids, ModelList};
 use crate::log::ModelLoadKind;
@@ -458,37 +459,25 @@ impl EngineActor {
         if !catalog.iter().any(|s| s.id == id) {
             return Err(InflectError::NoModel);
         }
-        let cancel = DownloadCancel::new();
-        self.active_downloads.insert(id.clone(), cancel.clone());
-
-        let models = self.models.clone();
-        let tx = self.self_tx.clone();
-        let _ = thread::Builder::new()
-            .name("inflect-download".to_owned())
-            .spawn(move || {
-                let mut progress_cb = |progress: DownloadProgress| {
-                    if !cancel.is_cancelled() {
-                        let _ = tx.send(EngineMsg::DownloadProgressUpdate { progress });
-                    }
-                };
-                let result = models.pull_cancellable(&id, &cancel, &mut progress_cb);
-                let cancelled = cancel.is_cancelled();
-                let _ = tx.send(EngineMsg::DownloadFinished {
-                    model_id: id,
-                    cancelled,
-                    result,
-                });
-            });
+        self.lost_downloads.remove(&id);
+        self.begin_download(id, None);
         Ok(())
     }
 
     pub(super) fn start_model_spec_download(&mut self, spec: ModelSpec) -> Result<()> {
-        let id = spec.id.clone();
-        if self.active_downloads.contains_key(&id) {
+        if self.active_downloads.contains_key(&spec.id) {
             return Ok(());
         }
+        self.lost_downloads.remove(&spec.id);
+        self.begin_download(spec.id.clone(), Some(spec));
+        Ok(())
+    }
+
+    /// Fetches `spec`, or without one the model the catalog has under `id`.
+    pub(super) fn begin_download(&mut self, id: ModelId, spec: Option<ModelSpec>) {
         let cancel = DownloadCancel::new();
-        self.active_downloads.insert(id.clone(), cancel.clone());
+        self.active_downloads
+            .insert(id.clone(), Download::new(cancel.clone(), spec.clone()));
 
         let models = self.models.clone();
         let tx = self.self_tx.clone();
@@ -500,7 +489,10 @@ impl EngineActor {
                         let _ = tx.send(EngineMsg::DownloadProgressUpdate { progress });
                     }
                 };
-                let result = models.pull_spec(&spec, &cancel, &mut progress_cb);
+                let result = match &spec {
+                    Some(spec) => models.pull_spec(spec, &cancel, &mut progress_cb),
+                    None => models.pull_cancellable(&id, &cancel, &mut progress_cb),
+                };
                 let cancelled = cancel.is_cancelled();
                 let _ = tx.send(EngineMsg::DownloadFinished {
                     model_id: id,
@@ -508,16 +500,18 @@ impl EngineActor {
                     result,
                 });
             });
-        Ok(())
     }
 
     pub(super) fn cancel_model_download(&mut self, id: &ModelId) -> Result<bool> {
-        if let Some(cancel) = self.active_downloads.get(id) {
-            cancel.cancel();
-            Ok(true)
-        } else {
-            Ok(false)
+        let waited = self.lost_downloads.remove(id).is_some();
+        if let Some(download) = self.active_downloads.get(id) {
+            download.cancel.cancel();
+            return Ok(true);
         }
+        if waited {
+            self.tell_download_failed(id.clone(), "cancelled".to_owned());
+        }
+        Ok(waited)
     }
 
     pub(super) fn handle_download_finished(
@@ -526,35 +520,39 @@ impl EngineActor {
         cancelled: bool,
         result: Result<InstalledModel>,
     ) {
-        self.active_downloads.remove(&model_id);
+        let download = self.active_downloads.remove(&model_id);
+        // One that goes on by itself says once why it stopped.
+        let told = self.lost_downloads.contains_key(&model_id);
         let asked_for = !(model_id.as_str() == SPEAKER_MODEL && self.own_voice.ends_quietly());
         if cancelled {
-            self.emit_observer(ObserverEvent::DownloadProgress(DownloadProgress {
-                model_id,
-                downloaded_bytes: 0,
-                total_bytes: None,
-                phase: DownloadPhase::Failed {
-                    message: "cancelled".to_owned(),
-                },
-            }));
+            self.lost_downloads.remove(&model_id);
+            self.tell_download_failed(model_id, "cancelled".to_owned());
         } else if let Err(err) = result {
             let message = self.failure_reason_from_error(&err).detail().to_owned();
-            self.emit_observer(ObserverEvent::DownloadProgress(DownloadProgress {
-                model_id,
-                downloaded_bytes: 0,
-                total_bytes: None,
-                phase: DownloadPhase::Failed { message },
-            }));
-            if asked_for {
+            if let Some(download) = download {
+                self.plan_lost_download(model_id.clone(), download, &err);
+            }
+            self.tell_download_failed(model_id, message);
+            if asked_for && !told {
                 self.emit_observer(ObserverEvent::Error(err));
             } else {
                 self.log_observer_error(&err);
             }
         } else if let Ok(installed) = result {
+            self.lost_downloads.remove(&model_id);
             self.schedule_speech_warm_up(&installed);
             self.refresh_own_voice();
         }
         self.emit_status_if_changed();
+    }
+
+    fn tell_download_failed(&self, model_id: ModelId, message: String) {
+        self.emit_observer(ObserverEvent::DownloadProgress(DownloadProgress {
+            model_id,
+            downloaded_bytes: 0,
+            total_bytes: None,
+            phase: DownloadPhase::Failed { message },
+        }));
     }
 
     pub(super) fn delete_model(&mut self, id: &ModelId) -> Result<()> {
