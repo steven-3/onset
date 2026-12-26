@@ -17,6 +17,8 @@ mod frame;
 mod history;
 pub mod host;
 pub mod icons;
+#[cfg(any(windows, test))]
+mod kept_texts;
 mod kit;
 pub mod model;
 mod models;

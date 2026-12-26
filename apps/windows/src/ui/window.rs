@@ -1100,6 +1100,7 @@ impl Page {
             &self.offsets,
             &mut self.draw,
         );
+        self.draw.end_layout();
         let was_over = is_sheet_open(&self.layout);
         let is_over = is_sheet_open(&page);
         self.slide_switches(&page);
