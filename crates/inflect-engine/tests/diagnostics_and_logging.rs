@@ -500,3 +500,145 @@ fn disabled_log_mode_never_creates_log_file() {
 
     let _ = fs::remove_dir_all(paths.root());
 }
+
+fn engine_with(paths: &inflect_core::DataPaths, perms: &FakePermissions) -> Engine {
+    let adapters = EngineAdapters {
+        audio: Box::new(FakeAudio::new()),
+        stt: Box::new(FakeStt::ok("unused")),
+        hotkey: Box::new(FakeHotkey::new(HotkeyTapKind::ListenOnly)),
+        injector: Box::new(FakeInjector::new(Ok(DeliveryOutcome::Pasted))),
+        permissions: Box::new(perms.clone()),
+        front_app: Box::new(FakeFrontApp),
+        secrets: Box::new(FakeSecrets),
+        llm_factory: Arc::new(FakeLlmFactory),
+        models: Arc::new(TestModels::at_path(
+            paths,
+            paths.models_dir().join("test.gguf"),
+        )),
+        memory: Box::new(inflect_core::UnknownMemory),
+    };
+    let engine =
+        Engine::with_adapters_and_log_mode(paths.clone(), adapters, LogMode::File).expect("engine");
+    // The engine asks for everything once as it starts. An answer means that is behind it.
+    let _ = engine.status();
+    engine
+}
+
+const EACH_ONCE: [&str; 4] = [
+    "microphone",
+    "accessibility",
+    "input monitoring",
+    "post events",
+];
+
+// Failure modes covered:
+// 1. One look at the permissions asks macOS, 10 ms a question, for the same permission again.
+// 2. The states or the status of that look are not the ones `check_permission` and `status` give.
+#[test]
+fn one_look_at_the_permissions_asks_for_each_once() {
+    use PermissionState::{Denied, Granted, NotDetermined};
+    let paths = temp_paths("access");
+    let perms = FakePermissions::new();
+    let engine = engine_with(&paths, &perms);
+    for microphone in [Granted, Denied, NotDetermined] {
+        for accessibility in [Granted, Denied] {
+            for input_monitoring in [Granted, Denied] {
+                perms.set(PermissionKind::Microphone, microphone);
+                perms.set(PermissionKind::Accessibility, accessibility);
+                perms.set(PermissionKind::InputMonitoring, input_monitoring);
+                perms.take_asked();
+                let (states, status) = engine.access().expect("engine runs");
+                assert_eq!(perms.take_asked(), EACH_ONCE);
+                for kind in [
+                    PermissionKind::Microphone,
+                    PermissionKind::Accessibility,
+                    PermissionKind::InputMonitoring,
+                ] {
+                    assert_eq!(states.get(kind), engine.check_permission(kind));
+                    assert_eq!(perms.take_asked(), EACH_ONCE, "check_permission({kind:?})");
+                }
+                assert_eq!(status, engine.status());
+                assert_eq!(
+                    status,
+                    if microphone == Granted {
+                        EngineStatus::Ready
+                    } else {
+                        EngineStatus::NeedsPermission(PermissionKind::Microphone)
+                    }
+                );
+            }
+        }
+    }
+    engine.shutdown().expect("shutdown");
+    assert_eq!(engine.access(), None, "no made-up answer after shutdown");
+    let _ = fs::remove_dir_all(paths.root());
+}
+
+// Failure modes covered:
+// 1. A permission that changed is missing from the log, or in it twice.
+// 2. The log takes the states from another read than the one the app got.
+#[test]
+fn a_look_at_the_permissions_logs_what_changed_once() {
+    let paths = temp_paths("access-log");
+    let perms = FakePermissions::new();
+    let engine = engine_with(&paths, &perms);
+    for (kind, state) in [
+        (PermissionKind::Accessibility, PermissionState::Granted),
+        (PermissionKind::Microphone, PermissionState::Denied),
+        (PermissionKind::InputMonitoring, PermissionState::Granted),
+        (PermissionKind::Microphone, PermissionState::Granted),
+    ] {
+        perms.set(kind, state);
+        for _ in 0..3 {
+            let (states, _) = engine.access().expect("engine runs");
+            assert_eq!(states.get(kind), state);
+        }
+    }
+    engine.shutdown().expect("shutdown");
+    let log = parse_log_lines(&fs::read_to_string(paths.log_path()).expect("read log"));
+    let readiness: Vec<_> = log
+        .iter()
+        .filter(|line| line.event == "readiness")
+        .map(|line| {
+            let field = |name: &str| line.fields.get(name).map_or("missing", String::as_str);
+            [
+                field("trigger"),
+                field("microphone"),
+                field("accessibility_trusted"),
+                field("listen_event_access"),
+            ]
+        })
+        .collect();
+    assert_eq!(
+        readiness,
+        [
+            ["launch", "granted", "false", "false"],
+            ["changed", "granted", "true", "false"],
+            ["changed", "denied", "true", "false"],
+            ["changed", "denied", "true", "true"],
+            ["changed", "granted", "true", "true"],
+        ]
+    );
+    let _ = fs::remove_dir_all(paths.root());
+}
+
+// Failure mode covered: a dictation starts on what an earlier look at the permissions said, and
+// records silence after the microphone was turned off in System Settings.
+#[test]
+fn a_dictation_asks_for_the_microphone_itself() {
+    let paths = temp_paths("access-dictation");
+    let perms = FakePermissions::new();
+    let engine = engine_with(&paths, &perms);
+    let (states, status) = engine.access().expect("engine runs");
+    assert_eq!(states.microphone, PermissionState::Granted);
+    assert_eq!(status, EngineStatus::Ready);
+    perms.set(PermissionKind::Microphone, PermissionState::Denied);
+    perms.take_asked();
+    assert!(matches!(
+        engine.begin_dictation(RecordingTrigger::Hold),
+        Err(InflectError::Permission(PermissionKind::Microphone))
+    ));
+    assert_eq!(perms.take_asked().first(), Some(&"microphone"));
+    engine.shutdown().expect("shutdown");
+    let _ = fs::remove_dir_all(paths.root());
+}

@@ -135,8 +135,11 @@ nonisolated enum PanelMessage: Codable {
 }
 
 nonisolated struct PanelSession: Codable {
-    let paused: Bool
-    let progress: [DownloadProgress]
+    var paused = false
+    var progress: [DownloadProgress] = []
+    /// What the resident process knew before it was asked. Nil until its first read has ended.
+    var permissions: [PermissionKind: PermissionState]?
+    var status: EngineStatus?
 }
 
 nonisolated struct ModelInventory: Codable {
@@ -223,9 +226,15 @@ nonisolated final class PanelConnection: @unchecked Sendable {
         lock.unlock()
     }
 
-    func call<T: Decodable>(_ operation: EngineOperation) throws -> T {
+    func call<T: Decodable>(_ operation: EngineOperation) throws -> T { try answer(to: send(operation)) }
+
+    private func send(_ operation: EngineOperation) -> UUID {
         let id = UUID()
         output.send(PanelRequest(id: id, operation: operation))
+        return id
+    }
+
+    private func answer<T: Decodable>(to id: UUID) throws -> T {
         lock.lock()
         while replies[id] == nil { lock.wait() }
         let reply = replies.removeValue(forKey: id)
@@ -234,9 +243,12 @@ nonisolated final class PanelConnection: @unchecked Sendable {
         return try JSONDecoder().decode(T.self, from: reply.get())
     }
 
-    @concurrent func run<T: Decodable & Sendable>(_ operation: EngineOperation) async throws -> T {
-        try call(operation)
+    /// Sends before it leaves the caller's thread, so requests go out in the order they were made.
+    func run<T: Decodable & Sendable>(_ operation: EngineOperation) async throws -> T {
+        try await wait(for: send(operation))
     }
+
+    @concurrent private func wait<T: Decodable & Sendable>(for id: UUID) async throws -> T { try answer(to: id) }
 
     /// Tells the agent that this process starts over, so that it holds what it has to say. False
     /// when a click came before that and still waits here: starting over would lose it.
@@ -256,7 +268,7 @@ nonisolated final class PanelConnection: @unchecked Sendable {
 
     /// Sends an operation that has no answer.
     func post(_ operation: EngineOperation) {
-        output.send(PanelRequest(id: UUID(), operation: operation))
+        _ = send(operation)
     }
 
     func perform(_ operation: EngineOperation) throws {

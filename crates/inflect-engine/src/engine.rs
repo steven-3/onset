@@ -6,8 +6,9 @@ use inflect_core::{
     AppContext, AudioDevice, DataPaths, DiagnosticsProcess, DiagnosticsSnapshot, DownloadProgress,
     EngineObserver, EngineStatus, FailureKind, FailureReason, HistoryEntry, HistoryId,
     HotkeyArmState, InflectError, InstalledModel, LearnedWord, Mode, ModeId, ModelCapabilities,
-    ModelId, ModelKind, ModelSpec, PermissionKind, PermissionState, ProviderConfig, ProviderId,
-    RecordingTrigger, Result, SecretRef, Settings, StyleChoice, Timings, VocabEntry, VocabId,
+    ModelId, ModelKind, ModelSpec, PermissionKind, PermissionState, PermissionStates,
+    ProviderConfig, ProviderId, RecordingTrigger, Result, SecretRef, Settings, StyleChoice,
+    Timings, VocabEntry, VocabId,
 };
 use inflect_llm::ConnectionVerdict;
 use inflect_models::{
@@ -538,6 +539,13 @@ impl Engine {
     pub fn check_permission(&self, kind: PermissionKind) -> PermissionState {
         self.call(|reply| EngineMsg::CheckPermission { kind, reply })
             .unwrap_or(PermissionState::NotDetermined)
+    }
+
+    /// Every permission and the status, for which the system is asked once for each permission.
+    /// `check_permission` for each kind and then `status` asks many times over. `None` after
+    /// shutdown.
+    pub fn access(&self) -> Option<(PermissionStates, EngineStatus)> {
+        self.call(|reply| EngineMsg::Access { reply })
     }
 
     pub fn request_permission(&self, kind: PermissionKind) -> Result<PermissionState> {

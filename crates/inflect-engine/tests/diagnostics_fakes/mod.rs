@@ -127,6 +127,7 @@ pub struct FakePermissions {
     states: Arc<Mutex<HashMap<PermissionKind, PermissionState>>>,
     pub post_events: Arc<AtomicBool>,
     pub secure_input: Arc<AtomicBool>,
+    asked: Arc<Mutex<Vec<&'static str>>>,
 }
 
 impl FakePermissions {
@@ -139,7 +140,13 @@ impl FakePermissions {
             states: Arc::new(Mutex::new(map)),
             post_events: Arc::new(AtomicBool::new(false)),
             secure_input: Arc::new(AtomicBool::new(false)),
+            asked: Arc::default(),
         }
+    }
+
+    /// Every question put to macOS since the last call, in order.
+    pub fn take_asked(&self) -> Vec<&'static str> {
+        std::mem::take(&mut self.asked.lock().unwrap())
     }
 
     pub fn set(&self, kind: PermissionKind, state: PermissionState) {
@@ -149,6 +156,11 @@ impl FakePermissions {
 
 impl Permissions for FakePermissions {
     fn check(&self, kind: PermissionKind) -> PermissionState {
+        self.asked.lock().unwrap().push(match kind {
+            PermissionKind::Microphone => "microphone",
+            PermissionKind::Accessibility => "accessibility",
+            PermissionKind::InputMonitoring => "input monitoring",
+        });
         *self
             .states
             .lock()
@@ -163,6 +175,7 @@ impl Permissions for FakePermissions {
     }
 
     fn can_post_events(&self) -> bool {
+        self.asked.lock().unwrap().push("post events");
         self.post_events.load(Ordering::Relaxed)
     }
 

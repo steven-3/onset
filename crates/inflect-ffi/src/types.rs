@@ -389,6 +389,14 @@ impl From<EngineStatus> for FfiEngineStatus {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiAccess {
+    pub microphone: FfiPermissionState,
+    pub accessibility: FfiPermissionState,
+    pub input_monitoring: FfiPermissionState,
+    pub status: FfiEngineStatus,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
 pub struct FfiAudioLevel {
     pub rms: f32,

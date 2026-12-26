@@ -61,9 +61,6 @@ struct Setup: View {
         .onChange(of: store.lastEntry?.id) {
             if step == .test && (store.engine.isDemo || !store.settings.paste.pasteAtCursor) { text = store.lastEntry?.finalText ?? "" }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            store.refreshPermissions()
-        }
         .onAppear {
             guard store.engine.isDemo else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in
