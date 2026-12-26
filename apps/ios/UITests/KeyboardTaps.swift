@@ -113,6 +113,10 @@ nonisolated final class KeyboardTaps: XCTestCase {
         XCTAssert(laugh.waitForExistence(timeout: 5))
         laugh.tap()
         XCTAssertEqual(text(of: field), "Hi😂")
+        // It has no skin tones, so a slow tap is a tap.
+        laugh.press(forDuration: 0.8)
+        XCTAssertEqual(text(of: field), "Hi😂😂")
+        key("Delete").tap()
 
         let wave = "waving hand"
         app.buttons["Smileys & People"].tap()
@@ -133,8 +137,17 @@ nonisolated final class KeyboardTaps: XCTestCase {
         let from = thumb.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         from.press(forDuration: 0.8, thenDragTo: from.withOffset(CGVector(dx: 130, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.3)
         let toned = ["👍🏻", "👍🏼", "👍🏽", "👍🏾", "👍🏿"].map { "Hi😂👋" + $0 }
-        XCTAssert(toned.contains(text(of: field)), text(of: field))
+        let chosen = text(of: field)
+        XCTAssert(toned.contains(chosen), chosen)
 
+        key("Delete").tap()
+        // Under the emoji used last it now stands in that tone. Held and let go on the spot, it keeps it.
+        key("Letters").tap()
+        XCTAssert(emojiKey.waitForExistence(timeout: 5))
+        emojiKey.tap()
+        XCTAssert(thumb.waitForExistence(timeout: 5))
+        thumb.press(forDuration: 0.8)
+        XCTAssertEqual(text(of: field), chosen)
         key("Delete").tap()
         XCTAssertEqual(text(of: field), "Hi😂👋")
         key("Letters").tap()
@@ -147,12 +160,12 @@ nonisolated final class KeyboardTaps: XCTestCase {
         _ = openField()
         emojiKey.tap()
         XCTAssert(app.buttons["emoji-search"].waitForExistence(timeout: 5), "a message stands where the search belongs")
-        let first = ["grinning face", "monkey face", "green apple", "soccer ball", "house", "watch", "red heart", "chequered flag"]
+        let first = ["grinning face", "monkey face", "grapes", "jack-o-lantern", "globe showing europe-africa", "glasses", "atm sign", "chequered flag"]
         let groups = ["Smileys & People", "Animals & Nature", "Food & Drink", "Activity", "Travel & Places", "Objects", "Symbols", "Flags"]
         for (group, emoji) in zip(groups, first) {
             app.buttons[group].tap()
             let cell = key(emoji)
-            if !cell.waitForExistence(timeout: 3) { print("not on the first page of \(group): \(emoji)") }
+            XCTAssert(cell.waitForExistence(timeout: 3), "not on the first page of \(group): \(emoji)")
             look("emoji-\(group)")
             let from = app.buttons["Objects"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -2.5))
             for _ in 0..<4 { from.press(forDuration: 0.01, thenDragTo: from.withOffset(CGVector(dx: -250, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0) }
@@ -217,7 +230,10 @@ nonisolated final class KeyboardTaps: XCTestCase {
         key("Return").tap()
         XCTAssertEqual(text(of: field), "One\n two")
         space.press(forDuration: 0.6, thenDragTo: space.withOffset(CGVector(dx: 0, dy: -20)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        // Up a line, so the letters land there. Held, Delete takes all of them.
+        for letter in "abc" { key(String(letter)).tap() }
+        XCTAssertEqual(text(of: field).lowercased(), "abcone\n two")
         key("Delete").press(forDuration: 1.2)
-        XCTAssert(text(of: field).hasSuffix("\n two") || text(of: field) == " two", text(of: field))
+        XCTAssertEqual(text(of: field), "One\n two")
     }
 }

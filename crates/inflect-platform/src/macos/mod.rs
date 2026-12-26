@@ -5,6 +5,7 @@ pub mod front_app;
 pub mod hotkey;
 pub mod inject;
 mod keycodes;
+pub mod layout;
 pub mod memory;
 pub mod page;
 pub mod pasted_field;

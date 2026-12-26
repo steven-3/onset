@@ -2,8 +2,8 @@ use crate::loudness::raise_soft_speech;
 use crate::protocol::LoadedInfo;
 use crate::vad::{
     PauseChunkConfig, PauseChunker, SentenceCommitConfig, SpeechEndTracker, TailCut, TailPolicy,
-    TimedWord, TrimConfig, context_prompt_tail, find_confirmed_sentence_commit, join_chunk_text,
-    ms_to_samples, samples_to_ms, trim_silence,
+    TimedWord, TrimConfig, context_prompt_tail, find_confirmed_sentence_commit, is_unspaced,
+    join_chunk_text, ms_to_samples, samples_to_ms, trim_silence,
 };
 use inflect_core::voice::holds_voice;
 use inflect_core::{

@@ -1961,8 +1961,10 @@ impl<'t> Said<'t, '_> {
         {
             return None;
         }
+        // "Off, no, on the table" says where. "Turn it off, no, on" does not.
+        let the_other_way = alike && is_particle(old) && is_particle(new) && self.stops(at);
         // "Salty, I mean sweet" corrects, "good, I mean, great" goes on.
-        if self.says_where(at).is_some() {
+        if self.says_where(at).is_some() && !the_other_way {
             return None;
         }
         let sure = match cue.force {
@@ -1981,8 +1983,6 @@ impl<'t> Said<'t, '_> {
             && is_ing_form(old) == is_ing_form(new)
             && (alike || !(self.has_a_verb(last) || self.has_a_verb(at)))
             && self.name(at).is_none();
-        // "Turn the heating down, I mean up".
-        let turned = alike && is_particle(old) && is_particle(new) && self.stops(at);
         // "Go to the shop, no, back to the house" and "no, look in the cellar" say more than one
         // word, so a preposition may follow only where the two are of one small set.
         let ends = self.stops(at)
@@ -2001,7 +2001,7 @@ impl<'t> Said<'t, '_> {
             return None;
         }
         // "He left, no, stayed" would be fine. "It rained, no, people left" has a subject.
-        (sure && (turned || (fits && ends))).then_some(Fix {
+        (sure && (the_other_way || (fits && ends))).then_some(Fix {
             old: last..last + 1,
             between: last + 1..cue.start,
             new: at..at + 1,

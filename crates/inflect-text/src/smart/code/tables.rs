@@ -879,7 +879,7 @@ pub(super) const PROGRAMS: &[Program] = &[
         ],
     ),
     with_commands("bun", NODE),
-    with_commands("bunx", &[]),
+    plain("bunx", 3),
     with_commands(
         "cargo",
         &[

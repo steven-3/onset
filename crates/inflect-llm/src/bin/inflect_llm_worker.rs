@@ -1,6 +1,6 @@
 use inflect_core::end_process;
 #[cfg(windows)]
-use inflect_llm::windows_helper::{disable_power_throttling, suppress_error_dialogs};
+use inflect_core::windows_helper::{disable_power_throttling, suppress_error_dialogs};
 use inflect_llm::worker_protocol::{WorkerEvent, WorkerRequest};
 use llama_cpp_2::context::LlamaContext;
 use llama_cpp_2::context::params::LlamaContextParams;
@@ -363,7 +363,7 @@ fn read_instructions(
     Ok(instructions)
 }
 
-fn shared_start(a: &[LlamaToken], b: &[LlamaToken]) -> usize {
+fn shared_start<T: PartialEq>(a: &[T], b: &[T]) -> usize {
     a.iter().zip(b).take_while(|(a, b)| a == b).count()
 }
 
@@ -449,7 +449,13 @@ fn run_completion(
     let total_prompt = prompt_tokens.len();
     let mut pos = if saves_states {
         let before_words = inner.as_ptr() as usize - user_prompt.as_ptr() as usize;
-        let head = prompt.find(user_prompt).map_or(0, |at| at + before_words);
+        let head = if user_prompt.is_empty() {
+            // Only the instructions, to be read ahead: up to where any words would begin.
+            let with_words = format_prompt(model, template_raw, system_prompt, "x")?;
+            shared_start(prompt.as_bytes(), with_words.as_bytes())
+        } else {
+            prompt.find(user_prompt).map_or(0, |at| at + before_words)
+        };
         let mut head_tokens = Vec::new();
         vocab.tokenize_into(&prompt.as_bytes()[..head], &mut head_tokens, true, true);
         let instructions = shared_start(&head_tokens, &prompt_tokens).min(total_prompt - 1);

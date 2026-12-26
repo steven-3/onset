@@ -86,7 +86,11 @@ fn gemini_401_and_429_and_malformed_stream_fail_cleanly() {
         MockAction::Stream {
             status: 200,
             content_type: "text/event-stream".to_owned(),
-            chunks: vec![(Duration::ZERO, "data: {not json\n\n".to_owned())],
+            chunks: vec![(
+                Duration::ZERO,
+                "data: {not json\n\ndata: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"the rest\"}]}}]}\n\n"
+                    .to_owned(),
+            )],
         },
     ]);
 
@@ -111,11 +115,10 @@ fn gemini_401_and_429_and_malformed_stream_fail_cleanly() {
         .expect_err("429");
     assert!(err429.to_string().contains("429"));
 
-    assert!(
-        provider
-            .complete(&sample_request(Duration::from_secs(3)), &mut |_| {})
-            .is_err()
-    );
+    let malformed = provider
+        .complete(&sample_request(Duration::from_secs(3)), &mut |_| {})
+        .expect_err("a part that was lost must not go unnoticed");
+    assert!(malformed.to_string().contains("malformed"), "{malformed}");
 }
 
 #[test]
@@ -170,7 +173,7 @@ fn gemini_stall_before_headers_and_midstream_expire_at_deadline() {
 }
 
 #[test]
-fn gemini_connection_test_and_list_models_and_https_guard() {
+fn gemini_connection_test_and_https_guard() {
     assert!(
         GeminiProvider::with_base_url(
             ProviderId::new("gemini"),
@@ -201,12 +204,6 @@ fn gemini_connection_test_and_list_models_and_https_guard() {
             body: "{\"error\":{\"code\":404,\"message\":\"models/bad-model is not found for API version v1beta\",\"status\":\"NOT_FOUND\"}}".to_owned(),
             extra_headers: vec![],
         },
-        MockAction::Response {
-            status: 200,
-            content_type: "application/json".to_owned(),
-            body: "{\"models\":[{\"name\":\"models/gemini-3.5-flash-lite\",\"displayName\":\"Gemini 3.5 Flash-Lite\",\"supportedGenerationMethods\":[\"generateContent\"]},{\"name\":\"models/text-embedding-004\",\"displayName\":\"Embedding\",\"supportedGenerationMethods\":[\"embedContent\"]}]}".to_owned(),
-            extra_headers: vec![],
-        },
     ]);
 
     let provider = GeminiProvider::with_base_url(
@@ -229,14 +226,4 @@ fn gemini_connection_test_and_list_models_and_https_guard() {
         provider.test_connection(Duration::from_secs(2)),
         ConnectionVerdict::WrongModel { .. }
     ));
-
-    let models = provider
-        .list_models(Duration::from_secs(2))
-        .expect("list models");
-    assert_eq!(models.len(), 1);
-    assert_eq!(models[0].id, "gemini-3.5-flash-lite");
-    assert_eq!(
-        models[0].display_name.as_deref(),
-        Some("Gemini 3.5 Flash-Lite")
-    );
 }

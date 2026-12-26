@@ -19,7 +19,7 @@ pub use manifest::{
     verify_bytes, verify_manifest_bytes,
 };
 
-use inflect_core::UpdateChannel;
+use inflect_core::{UpdateChannel, WebFault};
 use std::time::Duration;
 use thiserror::Error;
 
@@ -71,6 +71,28 @@ pub enum UpdateError {
     Network(String),
     #[error("i/o error: {0}")]
     Io(String),
+}
+
+impl UpdateError {
+    /// Why it failed, in a few words for the user. The error itself has the rest, for a log.
+    pub fn reason(&self) -> &'static str {
+        match self {
+            Self::InvalidSignature => "the update is not signed by Onset",
+            Self::InvalidManifest(_)
+            | Self::ChannelMismatch { .. }
+            | Self::DisallowedAssetUrl(_)
+            | Self::RedirectDisallowed { .. } => "the release information is not valid",
+            Self::SizeMismatch { .. }
+            | Self::TruncatedDownload { .. }
+            | Self::Sha256Mismatch { .. } => "the download is damaged",
+            Self::Network(text) => match WebFault::of(text) {
+                WebFault::NotTrusted => "a security program or a wrong clock may be in the way",
+                WebFault::Refused => "GitHub answered with a fault",
+                WebFault::NoAnswer => "no answer from GitHub",
+            },
+            Self::Io(_) => "the update could not be read or saved",
+        }
+    }
 }
 
 pub type Result<T> = std::result::Result<T, UpdateError>;

@@ -56,13 +56,6 @@ extension SnapshotRenderer {
         }
         try board("components", 1440, 820, store: fixtures.store(.downloading)) { ControlExamples() }
         try board("parts", 1440, 860, store: normal) { PartExamples() }
-        // Compare the final identity with each proposal in its original presentation frame.
-        for (name, height) in [("explore", 824), ("pitch", 804),
-                               ("round2", 920), ("round3", 956)] {
-            try board("logo-" + name, 1424, CGFloat(height), store: normal, paired: false) {
-                if name == "round3" { IdentitySelection() } else { IdentityExamples() }
-            }
-        }
     }
 }
 
@@ -75,7 +68,7 @@ struct StripExamples: View {
         let mode = store.modeName(store.settings.mode)
         let destination = store.history.lazy.compactMap(\.destinationName).first
         let examples: [(String, PillState, String)] = [
-            ("Idle hint", .hint(store.settings.hotkey.display, store.pickedName), "After setup or shortcut change."),
+            ("Idle hint", .hint(store.settings.hotkey.display, store.pickedName, .hold), "After setup or shortcut change."),
             ("Listening", .listening(.hold, mode), "Release to insert. Esc cancels."),
             ("Hands-free", .listening(.handsFree, mode), "Stop inserts. Cancel discards."),
             ("Processing", .working(CoreCopy.statusTranscribing), "Show the current stage."),
@@ -247,129 +240,10 @@ private struct PartExamples: View {
     }
 }
 
-private struct MarkPlate: View {
-    let size: CGFloat
-    let dark: Bool
-    var body: some View {
-        (dark ? Onset.reversed : Onset.positive).frame(width: size, height: size)
-            .mask(Image(nsImage: NSImage(named: "Mark")!).resizable())
-            .frame(maxWidth: .infinity, maxHeight: .infinity).background(dark ? Onset.positive : Onset.reversed)
-    }
-}
-
-private struct DockProof: View {
-    let size: CGFloat
-    var body: some View {
-        Image(nsImage: NSImage(named: "Onset.icns") ?? NSApp.applicationIconImage).resizable()
-            .frame(width: size, height: size)
-    }
-}
-
-private struct MenuProof: View {
-    let dark: Bool
-    var body: some View {
-        HStack(spacing: 0) {
-            ForEach(Glyph.allCases, id: \.self) { glyph in
-                Image(nsImage: glyph.image).renderingMode(.template)
-                    .foregroundStyle(dark ? Onset.reversed : Onset.positive).frame(maxWidth: .infinity)
-            }
-        }.frame(maxHeight: .infinity).background(dark ? Onset.positive : Onset.reversed)
-    }
-}
-
-private struct IdentitySelection: View {
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("Onset").font(.system(size: ProofSize.studyTitle, weight: .semibold))
-                Text("Mark studies").font(.system(size: ProofSize.studyTitle)).muted()
-                Spacer()
-                Text("App icon   128 px       Menu bar   16 px").font(Type.body)
-            }.frame(height: ProofSize.studyHeader)
-            Spacer()
-            HStack(spacing: Space.gap) {
-                ForEach(1...5, id: \.self) { index in
-                    VStack(spacing: 0) {
-                        HStack {
-                            Text(String(format: "%02d", index)).font(Type.body).muted()
-                            Text("Pitch").font(Type.blocker)
-                        }.frame(maxWidth: .infinity, minHeight: ProofSize.studyTitle, alignment: .leading)
-                        MarkPlate(size: ProofSize.studyMark, dark: true).frame(height: ProofSize.studySwatch)
-                        MarkPlate(size: ProofSize.studyMark, dark: false).frame(height: ProofSize.studySwatch)
-                        DockProof(size: ProofSize.mediumIcon).frame(width: ProofSize.studyColumn, height: ProofSize.iconRow).background(Onset.iconPlate).padding(.top, Space.gap)
-                        HStack(spacing: Space.inset) {
-                            Brand(size: ProofSize.signature)
-                            Text("Onset").font(.system(size: ProofSize.signatureType, weight: .semibold)).tracking(-ProofSize.signatureType * 0.052)
-                        }.frame(width: ProofSize.studyColumn, height: ProofSize.signatureRow).background(Onset.signaturePlate).padding(.vertical, Space.gap)
-                        MenuProof(dark: true).frame(height: ProofSize.menuRow)
-                        MenuProof(dark: false).frame(height: ProofSize.menuRow)
-                    }.frame(width: ProofSize.studyColumn)
-                }
-            }
-        }.padding(.horizontal, Space.block).padding(.top, ProofSize.studyTop).padding(.bottom, ProofSize.studyBottom).background(Onset.canvas)
-    }
-}
-
-private struct IdentityExamples: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: Space.large) {
-            VStack(alignment: .leading, spacing: Space.gap) {
-                Text("Onset mark").groupName()
-                Text("Pitch").font(.system(size: ProofSize.identityTitle, weight: .semibold))
-                Rule()
-            }.frame(height: ProofSize.identityHeader)
-            HStack(alignment: .top, spacing: Space.page) {
-                VStack(spacing: Space.row) {
-                    HStack(spacing: 0) {
-                        MarkPlate(size: ProofSize.mark, dark: true)
-                        MarkPlate(size: ProofSize.mark, dark: false)
-                    }.frame(height: ProofSize.swatch)
-                    HStack(spacing: Space.gap) {
-                        Brand(size: ProofSize.displayMark)
-                        Text("Onset").font(.system(size: ProofSize.displayType, weight: .semibold)).tracking(-ProofSize.displayType * 0.043)
-                    }.frame(width: ProofSize.leftColumn, height: ProofSize.displayRow).background(Onset.panel)
-                    Spacer()
-                    Text("Menu bar / 16 px / Template").groupName().frame(maxWidth: .infinity, alignment: .leading)
-                    VStack(spacing: 0) {
-                        MenuProof(dark: true)
-                        MenuProof(dark: false)
-                    }.frame(height: ProofSize.templates)
-                    HStack(spacing: 0) {
-                        ForEach(["Idle", "Listening", "Processing", "Error"], id: \.self) { title in
-                            Text(title).font(Type.body).frame(maxWidth: .infinity)
-                        }
-                    }.frame(height: ProofSize.identityTitle)
-                }.frame(width: ProofSize.leftColumn)
-                VStack(alignment: .leading, spacing: Space.row) {
-                    HStack(spacing: Space.row) {
-                        DockProof(size: ProofSize.master).frame(width: ProofSize.masterWidth, height: ProofSize.masterHeight).background(Onset.proofPlate)
-                        VStack(spacing: Space.row) {
-                            ForEach([ProofSize.mediumIcon, ProofSize.smallIcon], id: \.self) { size in
-                                DockProof(size: size).frame(width: ProofSize.detailWidth, height: ProofSize.detailHeight).background(Onset.proofPlate)
-                            }
-                        }
-                    }
-                    Text("macOS / 418 px face on 512 px canvas / no baked shadow").font(Type.body).muted()
-                }
-            }.frame(height: ProofSize.identityBody)
-        }.padding(.horizontal, Space.block).frame(maxHeight: .infinity).background(Onset.canvas)
-    }
-}
-
 // Proof sheet geometry is independent of the native control sizes.
 private enum ProofSize {
     static let stripHeader: CGFloat = 66, index: CGFloat = 39, label: CGFloat = 223
     static let note: CGFloat = 218, stripRow: CGFloat = 81, rowName: CGFloat = 170
     static let column: CGFloat = 238, controlRow: CGFloat = 58, controlHeader: CGFloat = 52
     static let windowButton: CGFloat = 14, windowButtonGap: CGFloat = 9, windowButtons: CGFloat = 19
-    static let studyTitle: CGFloat = 48, studyHeader: CGFloat = 74, studyMark: CGFloat = 124
-    static let mediumIcon: CGFloat = 128, studyColumn: CGFloat = 256, iconRow: CGFloat = 172
-    static let signature: CGFloat = 42, signatureType: CGFloat = 44, signatureRow: CGFloat = 104
-    static let menuRow: CGFloat = 40, identityTitle: CGFloat = 36, identityHeader: CGFloat = 84
-    static let mark: CGFloat = 140, swatch: CGFloat = 230, displayType: CGFloat = 71
-    static let leftColumn: CGFloat = 500, displayRow: CGFloat = 154, templates: CGFloat = 96
-    static let master: CGFloat = 512, masterWidth: CGFloat = 540, masterHeight: CGFloat = 564
-    static let detailWidth: CGFloat = 240, detailHeight: CGFloat = 274, identityBody: CGFloat = 624
-    static let studyTop: CGFloat = 25, studyBottom: CGFloat = 38, smallIcon: CGFloat = 32
-    static let displayMark: CGFloat = 68, studySwatch: CGFloat = 184
 }

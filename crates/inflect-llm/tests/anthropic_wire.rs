@@ -143,7 +143,8 @@ fn anthropic_malformed_stream_returns_error() {
         content_type: "text/event-stream".to_owned(),
         chunks: vec![(
             Duration::ZERO,
-            "event: content_block_delta\ndata: {broken-json\n\n".to_owned(),
+            "event: content_block_delta\ndata: {broken-json\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"the rest\"}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+                .to_owned(),
         )],
     }]);
 
@@ -155,11 +156,10 @@ fn anthropic_malformed_stream_returns_error() {
     )
     .expect("provider");
 
-    assert!(
-        provider
-            .complete(&sample_request(Duration::from_secs(3)), &mut |_| {})
-            .is_err()
-    );
+    let err = provider
+        .complete(&sample_request(Duration::from_secs(3)), &mut |_| {})
+        .expect_err("a part that was lost must not go unnoticed");
+    assert!(err.to_string().contains("malformed"), "{err}");
 }
 
 #[test]
@@ -215,7 +215,7 @@ fn anthropic_stall_before_headers_and_midstream_expire_at_deadline() {
 }
 
 #[test]
-fn anthropic_connection_test_and_list_models_and_https_guard() {
+fn anthropic_connection_test_and_https_guard() {
     assert!(
         AnthropicProvider::with_base_url(
             ProviderId::new("anthropic"),
@@ -245,12 +245,6 @@ fn anthropic_connection_test_and_list_models_and_https_guard() {
             body: "{\"type\":\"error\",\"error\":{\"type\":\"not_found_error\",\"message\":\"model: nope\"}}".to_owned(),
             extra_headers: vec![],
         },
-        MockAction::Response {
-            status: 200,
-            content_type: "application/json".to_owned(),
-            body: "{\"data\":[{\"id\":\"claude-haiku-5-5\",\"display_name\":\"Claude Haiku 5.5\"}]}".to_owned(),
-            extra_headers: vec![],
-        },
     ]);
 
     let provider = AnthropicProvider::with_base_url(
@@ -273,11 +267,4 @@ fn anthropic_connection_test_and_list_models_and_https_guard() {
         provider.test_connection(Duration::from_secs(2)),
         ConnectionVerdict::WrongModel { .. }
     ));
-
-    let models = provider
-        .list_models(Duration::from_secs(2))
-        .expect("list models");
-    assert_eq!(models.len(), 1);
-    assert_eq!(models[0].id, "claude-haiku-5-5");
-    assert_eq!(models[0].display_name.as_deref(), Some("Claude Haiku 5.5"));
 }

@@ -131,7 +131,7 @@ struct MenuPopover: View {
 
     private var hint: String {
         if store.paused { return "Resume Onset to use the shortcut." }
-        let hold = shortcutHint(shortcut: store.settings.hotkey.display)
+        let hold = shortcutHint(shortcut: store.settings.hotkey.display, activation: store.settings.activation)
         return store.handsFree.wrappedValue ? hold + " · Double-tap to lock" : hold
     }
 

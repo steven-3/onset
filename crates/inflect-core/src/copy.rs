@@ -26,8 +26,11 @@ pub const OPEN_SETTINGS: &str = "Open Settings";
 pub const DOWNLOAD: &str = "Download";
 
 /// What starts a dictation. Under the state in the window.
-pub fn shortcut_hint(shortcut: &str) -> String {
-    format!("Hold {shortcut} to talk")
+pub fn shortcut_hint(shortcut: &str, activation: Activation) -> String {
+    match activation {
+        Activation::Toggle => format!("Press {shortcut} to talk"),
+        Activation::Hold | Activation::HoldAndDoubleTap => format!("Hold {shortcut} to talk"),
+    }
 }
 
 pub const CONFIRM_TEXT_INSERTED: &str = "Text inserted";
@@ -544,6 +547,8 @@ pub fn rewrite_label(rewrite: &Rewrite) -> String {
 
 // Why the microphone cannot be used. The recording bar shows only the first sentence.
 pub const MIC_NONE: &str = "No microphone found. Connect one, then try again.";
+/// In place of the name of the chosen microphone.
+pub const MIC_NOT_CONNECTED: &str = "Not connected";
 pub const MIC_CHOSEN_GONE: &str =
     "The chosen microphone is not connected. Connect it, or choose another one in Settings.";
 pub const MIC_DISCONNECTED: &str = "The microphone was disconnected. Connect it, then try again.";
@@ -587,6 +592,17 @@ pub const UPDATE_RESTART: &str = "Restart to update";
 pub const UPDATE_NEWER_FORMAT: &str =
     "This update uses a newer format. Download it from GitHub Releases.";
 pub const UPDATE_OPEN_RELEASES: &str = "Open Releases";
+/// The pop-up that Check for Updates… in the Mac's Onset menu opens. Its first line, above the
+/// line for the step.
+pub const UPDATE_CURRENT: &str = "Onset is up to date";
+pub const UPDATE_STUCK: &str = "Onset could not be updated";
+/// Under a download, which goes on without the pop-up.
+pub const UPDATE_GOES_ON: &str =
+    "You can close this. The update will be ready in Settings and in the menu bar.";
+/// Under an update that is ready or being installed.
+pub const UPDATE_RESTARTS: &str = "Onset restarts to install it.";
+pub const UPDATE_LATER: &str = "Later";
+pub const UPDATE_CLOSE: &str = "Close";
 /// The new version is signed by someone else than this copy, so this copy must refuse it.
 pub const UPDATE_REPLACE_BY_HAND: &str = "This copy of Onset cannot update itself. Replace it once \
      by hand: download the new version from the Releases page and put it in place of this one.";

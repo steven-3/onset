@@ -63,7 +63,7 @@ enum Writer {
 
 /// Where a model runs, and what it can be trusted with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum By {
+pub(crate) enum By {
     /// The installed model. It runs on this computer, so it may read the words before release.
     Local,
     /// Apple's, on this computer too.
@@ -209,6 +209,9 @@ struct Draft {
     /// The lines of a Prompt dictation.
     prompt: Option<PromptDraft>,
     by: By,
+    /// What the model was asked with. The instructions are primed before the language is known.
+    asked_with: Formatting,
+    /// How the words were read. Its edit is held against this.
     formatting: Formatting,
     /// The words the user taught and the window shows, when a model made for dictation edits.
     for_dictation: Option<Vec<String>>,
@@ -343,7 +346,8 @@ impl Draft {
             split,
             prompt,
             by,
-            formatting: prompt_formatting,
+            asked_with: prompt_formatting,
+            formatting,
             for_dictation: None,
             command,
             letter,
@@ -393,13 +397,13 @@ impl Draft {
         } else if let Some(names) = &self.for_dictation {
             build_dictation_prompt(source, names)
         } else if self.split {
-            build_piece_prompt(&self.mode, source, self.formatting)?
+            build_piece_prompt(&self.mode, source, self.asked_with)?
         } else {
             let transcript = Transcript {
                 text: source.to_owned(),
                 ..empty_transcript()
             };
-            build_mode_prompt(&self.mode, &transcript, None, vocab, self.formatting)?
+            build_mode_prompt(&self.mode, &transcript, None, vocab, self.asked_with)?
         };
         // An edit is no longer than its piece. A model that goes on is repeating itself.
         let words = u32::try_from(source.split_whitespace().count()).unwrap_or(u32::MAX);
@@ -791,7 +795,7 @@ impl EngineActor {
                     }
                     return;
                 }
-                let _ = tx.send(EngineMsg::WriterLoaded);
+                let _ = tx.send(EngineMsg::WriterLoaded { by });
                 // Every request for this mode opens with the same instructions, and the helper
                 // keeps what it has read. Have it read them while the user is still speaking,
                 // so the first piece starts at its own words. The prompt is built on this
@@ -1019,10 +1023,13 @@ impl EngineActor {
         let released = rewriting.release.is_some();
         match answer {
             Ok(text) => {
-                let was_loaded = self.writer_loaded;
-                self.writer_loaded |= rewriting.by.local();
-                if rewriting.by == By::Local && was_loaded {
-                    self.writer_ms_per_word = Some(running.ms_per_word());
+                match rewriting.by {
+                    By::Local if self.writer_loaded => {
+                        self.writer_ms_per_word = Some(running.ms_per_word());
+                    }
+                    By::Local => self.writer_loaded = true,
+                    By::Apple => self.apple.loaded = true,
+                    By::Service => {}
                 }
                 rewriting.answers.insert(running.source, Ok(text));
             }
@@ -1203,10 +1210,12 @@ impl EngineActor {
         let mut finished = rewriting
             .draft
             .finish(&rewriting.answers, &self.vocab_matcher);
-        if finished.outcome == Some(RewriteOutcome::TooSlow)
-            && rewriting.by.local()
-            && !self.writer_loaded
-        {
+        let still_loading = match rewriting.by {
+            By::Local => !self.writer_loaded,
+            By::Apple => !self.apple.loaded,
+            By::Service => false,
+        };
+        if finished.outcome == Some(RewriteOutcome::TooSlow) && still_loading {
             finished.outcome = Some(RewriteOutcome::StillLoading);
         }
         // This Mac said only now that it has no such model. The rules wrote the prompt, and the
@@ -1568,6 +1577,11 @@ fn ask_and_wait(
 
 fn answer_of(result: Result<LlmResponse>) -> Answer {
     match result {
+        // The model on this computer does not say that it stopped before the end.
+        Ok(LlmResponse {
+            completion_tokens: Some(MAX_LLM_TOKENS..),
+            ..
+        }) => Err(Miss::Failed("the answer was cut off".to_owned())),
         Ok(response) => Ok(response.text),
         // Every provider says so when its time is up.
         Err(InflectError::Network(message)) if message.contains("deadline expired") => {
@@ -1615,4 +1629,24 @@ fn merge_vocab_hits(pre: &[VocabId], post: &[VocabId]) -> Vec<VocabId> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_that_ran_into_the_limit_is_not_used() {
+        let answer = |tokens| {
+            answer_of(Ok(LlmResponse {
+                text: "Half of it".to_owned(),
+                infer_ms: 1,
+                prompt_tokens: None,
+                completion_tokens: tokens,
+            }))
+        };
+        assert!(answer(Some(MAX_LLM_TOKENS)).is_err());
+        assert!(answer(Some(MAX_LLM_TOKENS - 1)).is_ok());
+        assert!(answer(None).is_ok());
+    }
 }

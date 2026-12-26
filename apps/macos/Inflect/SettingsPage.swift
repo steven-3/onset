@@ -176,31 +176,18 @@ struct SettingsPage: View {
             PageHeader("Settings") {
                 Segments(items: SettingsTab.allCases, selection: $store.tab, label: "Settings")
             }
-            ScrollViewReader { reader in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: Space.section) {
-                        switch store.tab {
-                        case .general: general
-                        case .privacy: privacy
-                        case .about: about
-                        }
-                    }.padding(.top, Space.inset).padding(.bottom, Space.section).id(Self.page)
-                }.scrollerInMargin()
-                    .task(id: store.showUpdates) {
-                        guard store.showUpdates, store.tab == .general else { return }
-                        // The updates are the last group. The rows have no place yet when the page has only just appeared.
-                        for wait in [50, 250] {
-                            try? await Task.sleep(for: .milliseconds(wait))
-                            reader.scrollTo(Self.page, anchor: .bottom)
-                        }
-                        store.showUpdates = false
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.section) {
+                    switch store.tab {
+                    case .general: general
+                    case .privacy: privacy
+                    case .about: about
                     }
-            }.id(store.tab).transition(.opacity)
+                }.padding(.top, Space.inset).padding(.bottom, Space.section)
+            }.scrollerInMargin().id(store.tab).transition(.opacity)
         }.motion(store.tab)
         .sheet(isPresented: $license) { LicenseView { license = false } }
     }
-
-    private static let page = "page"
 
     @ViewBuilder private var general: some View {
         CardGroup(SettingMeta.groupLabel("hotkey")) {
@@ -216,7 +203,10 @@ struct SettingsPage: View {
                     MenuButton(SettingMeta.label("mic_device"), value: store.currentMic) {
                         Picker(SettingMeta.label("mic_device"), selection: store.binding(\.micDevice)) {
                             Text(store.microphones.first { $0.isDefault }?.name ?? "Default").tag(String?.none)
-                            ForEach(store.microphones.filter { !$0.isDefault }, id: \.id) { mic in Text(mic.name).tag(Optional(mic.id)) }
+                            ForEach(store.microphones.filter { !$0.isDefault || $0.id == store.settings.micDevice }, id: \.id) { mic in Text(mic.name).tag(Optional(mic.id)) }
+                            if let chosen = store.settings.micDevice, !store.microphones.contains(where: { $0.id == chosen }) {
+                                Text(CoreCopy.micNotConnected).tag(Optional(chosen))
+                            }
                         }.pickerStyle(.inline)
                     }.accessibilityIdentifier("mic_device")
                 }
@@ -313,11 +303,11 @@ struct SettingsPage: View {
                     Picker("History retention", selection: Binding(
                         get: { kept },
                         set: { days in store.update {
-                            $0.history.enabled = days != .max
-                            $0.history.retentionDays = days == 0 || days == .max ? nil : days
+                            $0.history.enabled = days != .none
+                            $0.history.retentionDays = if case .days(let days) = days { days } else { nil }
                         }}
                     )) {
-                        ForEach([UInt32.max, 1, 7, 30, 90, 0], id: \.self) { Text(Self.retention($0)).tag($0) }
+                        ForEach(Self.choices.contains(kept) ? Self.choices : Self.choices + [kept], id: \.self) { Text(Self.retention($0)).tag($0) }
                     }.pickerStyle(.inline)
                 }.accessibilityIdentifier("history.retention_days")
             }.accessibilityElement(children: .contain).accessibilityIdentifier("history.enabled")
@@ -325,16 +315,17 @@ struct SettingsPage: View {
         Label("Audio never leaves this Mac.", systemImage: "lock").muted()
     }
 
-    /// Days a dictation is kept: none, a number, or for ever as 0.
-    private var kept: UInt32 {
-        store.settings.history.enabled ? store.settings.history.retentionDays ?? 0 : .max
+    private enum Kept: Hashable { case none, days(UInt32), forever }
+    private static let choices: [Kept] = [.none, .days(1), .days(7), .days(30), .days(90), .forever]
+    private var kept: Kept {
+        store.settings.history.enabled ? store.settings.history.retentionDays.map(Kept.days) ?? .forever : .none
     }
-    private static func retention(_ days: UInt32) -> String {
-        switch days {
-        case .max: "Don’t save"
-        case 0: "Forever"
-        case 1: "1 day"
-        default: "\(days) days"
+    private static func retention(_ kept: Kept) -> String {
+        switch kept {
+        case .none: "Don’t save"
+        case .forever: "Forever"
+        case .days(1): "1 day"
+        case .days(let days): "\(days) days"
         }
     }
     /// How long idle models stay, in the words of the setting.
@@ -458,8 +449,7 @@ struct ShortcutRecorder: View {
             Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
             Button("Save shortcut") {
                 if let shortcut {
-                    store.update { $0.hotkey = shortcut }
-                    if store.error == nil { store.showHint(); dismiss() }
+                    if store.update({ $0.hotkey = shortcut }) { store.showHint(); dismiss() }
                 }
             }.keyboardShortcut(.defaultAction).buttonStyle(.main).disabled(shortcut == nil)
         }
@@ -479,7 +469,7 @@ struct ShortcutRecorder: View {
                 pendingModifier = nil
                 if [53, 36, 48, 76].contains(event.keyCode) { return event }
                 if event.keyCode == 49 && event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty { return event }
-                shortcut = Shortcut.parse(key: event.charactersIgnoringModifiers ?? "", flags: event.modifierFlags)
+                shortcut = Shortcut.parse(event.keyCode, flags: event.modifierFlags)
                 invalid = shortcut == nil
                 return nil
             }

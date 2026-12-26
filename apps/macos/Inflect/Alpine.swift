@@ -42,9 +42,6 @@ enum Ink {
     static let close = color(DesignTokens.Colors.close)
     static let minimize = color(DesignTokens.Colors.minimize)
     static let zoom = color(DesignTokens.Colors.zoom)
-    static let proofPlate = color(DesignTokens.Colors.proofPlate)
-    static let iconPlate = color(DesignTokens.Colors.iconPlate)
-    static let signaturePlate = color(DesignTokens.Colors.signaturePlate)
 
     private static func color(_ pair: DesignTokens.ColorPair) -> NSColor {
         NSColor(name: nil) { appearance in
@@ -56,7 +53,6 @@ enum Ink {
 }
 
 enum Onset {
-    static let positive = Color.black, reversed = Color.white
     static let canvas = Color(nsColor: Ink.canvas)
     static let rail = Color(nsColor: Ink.rail)
     static let panel = Color(nsColor: Ink.panel)
@@ -88,9 +84,6 @@ enum Onset {
     static let close = Color(nsColor: Ink.close)
     static let minimize = Color(nsColor: Ink.minimize)
     static let zoom = Color(nsColor: Ink.zoom)
-    static let proofPlate = Color(nsColor: Ink.proofPlate)
-    static let iconPlate = Color(nsColor: Ink.iconPlate)
-    static let signaturePlate = Color(nsColor: Ink.signaturePlate)
 }
 
 enum Space {

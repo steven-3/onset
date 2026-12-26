@@ -71,9 +71,28 @@ struct SetupTests {
         #expect(speech.isDone)
         let keyboard = setup(only: .keyboard)
         keyboard.next()
+        #expect(keyboard.isDone && keyboard.step == .keyboard && scratch.settings.setupStep == 0)
+    }
+
+    @Test func theKeyboardTurnedOnFromSettingsIsTriedAtOnce() {
+        let keyboard = setup(only: .keyboard)
+        keyboardRuns()
+        keyboard.refresh()
         #expect(keyboard.step == .practice && !keyboard.isDone)
         keyboard.next()
-        #expect(keyboard.isDone && scratch.settings.setupStep == 0)
+        #expect(keyboard.isDone)
+    }
+
+    @Test func aKeyboardThatWasTurnedOffIsNotOn() {
+        keyboardRuns()
+        var keyboards: [String]? = ["en_US@sw=QWERTY;hw=Automatic", "com.example.other"]
+        let settings = AppSettings(scratch.store, keyboards: { keyboards })
+        #expect(!settings.isKeyboardOn)
+        keyboards?.append(AppSettings.keyboardID)
+        #expect(settings.isKeyboardOn)
+        // iOS did not say.
+        keyboards = nil
+        #expect(settings.isKeyboardOn)
     }
 
     @Test func whatIsTriedCountsAfterSetupToo() {
@@ -94,9 +113,10 @@ struct SpeechLanguageTests {
     let scratch = Scratch()
     private static let supported = ["en-GB", "en-US", "de-DE", "pt-BR", "zh-CN", "zh-TW"].map(Locale.init)
 
-    private func language(installed: Bool = false, install: @escaping (Locale, @escaping (Double) -> Void) async throws -> Void = { _, _ in }) -> SpeechLanguage {
+    private func language(installed: Bool = false, preferred: [String] = [], install: @escaping (Locale, @escaping (Double) -> Void) async throws -> Void = { _, _ in }) -> SpeechLanguage {
         SpeechLanguage(.init(
-            supported: { Self.supported }, isInstalled: { _ in installed }, install: install),
+            supported: { Self.supported }, isInstalled: { _ in installed }, install: install,
+            preferred: { preferred.map(Locale.init(identifier:)) }),
             settings: scratch.settings)
     }
 
@@ -105,6 +125,14 @@ struct SpeechLanguageTests {
     ] as [(String, String?)])
     func thePhonesLanguageFindsTheNearestOneAppleKnows(_ phone: String, _ found: String?) {
         #expect(SpeechLanguage.match(Locale(identifier: phone), in: Self.supported)?.identifier(.bcp47) == found)
+    }
+
+    /// Nobody chose a language yet. The phone's first one that Apple's recognizer knows counts.
+    @Test(arguments: [(["de-LU", "en-US"], "de-DE"), (["tlh", "pt-PT"], "pt-BR")])
+    func aNewPhoneStartsInItsOwnLanguage(_ preferred: [String], _ found: String) async {
+        let speech = language(preferred: preferred)
+        await speech.check()
+        #expect(speech.state == .missing && speech.chosen.identifier(.bcp47) == found)
     }
 
     @Test func theDownloadReportsAndEnds() async {

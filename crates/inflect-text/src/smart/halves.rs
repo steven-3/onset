@@ -20,9 +20,8 @@ pub(super) fn join_halves(text: &str) -> Option<String> {
     let mut changed = false;
     let mut i = 0;
     while i < words.len() {
-        let joined = joined_at(&words, i);
-        out.gap(words[i].gap);
-        if let Some((text, end)) = joined {
+        if let Some((text, end)) = joined_at(&words, i) {
+            out.gap(words[i].gap);
             out.push(words[i].lead.trim_end_matches('$'));
             out.push(&text);
             out.push(words[end - 1].trail);

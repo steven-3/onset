@@ -5,6 +5,7 @@
 //! The words before the body and after it never go to a model. It edits the body, and the lines
 //! are put around what comes back, so no edit can lose them.
 
+use crate::casual::is_abbreviation;
 use crate::common_words::is_common_english_word;
 use crate::format::ensure_end_punctuation;
 use crate::own_name::OwnName;
@@ -157,7 +158,12 @@ fn words(text: &str) -> Vec<Word<'_>> {
     for chunk in text.split_inclusive(char::is_whitespace) {
         let raw = chunk.trim_end();
         if !raw.is_empty() {
-            let core = raw.trim_matches(|c: char| !c.is_alphanumeric());
+            // "Hi Dana & Marcus,"
+            let core = if raw == "&" {
+                raw
+            } else {
+                raw.trim_matches(|c: char| !c.is_alphanumeric())
+            };
             let lead = raw.find(core).unwrap_or(0);
             out.push(Word {
                 at: from..from + raw.len(),
@@ -379,7 +385,7 @@ fn greeting(words: &[Word<'_>]) -> Option<Greeting> {
                 && word.trail.starts_with(',')))
             && (!after_name
                 || word.pauses()
-                || words[at - 1].is("and")
+                || words[at - 1].is_any(&["and", "&"])
                 || TITLES.contains(&lower(words[at - 1].core).as_str())
                 || !is_common_english_word(&said));
         // "hey dana, we": a name the recognizer does not know as one.
@@ -830,12 +836,6 @@ fn paragraphs(body: &str) -> String {
         .join("\n\n")
 }
 
-/// Written with a full stop that may end no sentence. A paragraph never starts after one.
-const ABBREVIATIONS: &[&str] = &[
-    "a.m", "approx", "ave", "co", "dept", "e.g", "etc", "ft", "i.e", "inc", "ltd", "mt", "p.m",
-    "st", "vs",
-];
-
 /// The sentences of a line. A full stop after a title or an initial ends none, and closing
 /// quotation marks belong to the sentence before them.
 fn sentences(text: &str) -> Vec<&str> {
@@ -846,7 +846,8 @@ fn sentences(text: &str) -> Vec<&str> {
         let title = word.trail == "."
             && (TITLES.contains(&lower(word.core).as_str())
                 || (word.core.len() == 1 && word.is_capitalized() && !word.is("I"))
-                || word.is_any(ABBREVIATIONS)
+                || word.is("mt")
+                || is_abbreviation(word.core)
                 || (word.is("no")
                     && words
                         .get(at + 1)

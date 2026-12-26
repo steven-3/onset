@@ -1,7 +1,7 @@
 use crate::http::{
-    ConnectionVerdict, ERROR_BODY_LIMIT, JSON_BODY_LIMIT, RemoteModel, ValidatedBaseUrl,
-    build_agent, classify_http_verdict, cut_off, elapsed_ms_u32, map_http_status_error,
-    map_transport_error, read_bounded_string, read_sse_events, remaining_or_expired,
+    ConnectionVerdict, ERROR_BODY_LIMIT, ValidatedBaseUrl, build_agent, classify_http_verdict,
+    cut_off, elapsed_ms_u32, map_http_status_error, map_transport_error, read_bounded_string,
+    read_sse_events, remaining_or_expired,
 };
 use inflect_core::{InflectError, LlmProvider, LlmRequest, LlmResponse, ProviderId, Result};
 use serde::{Deserialize, Serialize};
@@ -140,50 +140,6 @@ impl AnthropicProvider {
                 detail: map_transport_error(err, deadline).to_string(),
             },
         }
-    }
-
-    pub fn list_models(&self, timeout: Duration) -> Result<Vec<RemoteModel>> {
-        let deadline = Instant::now() + timeout;
-        let remaining = remaining_or_expired(deadline)?;
-        let url = self.base_url.endpoint("v1/models");
-
-        let mut resp = self
-            .agent
-            .get(&url)
-            .config()
-            .timeout_global(Some(remaining))
-            .build()
-            .header("x-api-key", &self.api_key)
-            .header("anthropic-version", ANTHROPIC_VERSION)
-            .call()
-            .map_err(|err| map_transport_error(err, deadline))?;
-
-        let status = resp.status().as_u16();
-        let retry_after = resp
-            .headers()
-            .get("retry-after")
-            .and_then(|v| v.to_str().ok())
-            .map(ToOwned::to_owned);
-        let body = read_bounded_string(resp.body_mut(), JSON_BODY_LIMIT);
-        if !(200..300).contains(&status) {
-            return Err(map_http_status_error(
-                self.id.as_str(),
-                status,
-                &body,
-                retry_after.as_deref(),
-            ));
-        }
-
-        let parsed: AnthropicModelsResponse = serde_json::from_str(&body)
-            .map_err(|err| InflectError::Llm(format!("invalid Anthropic models JSON: {err}")))?;
-        Ok(parsed
-            .data
-            .into_iter()
-            .map(|entry| RemoteModel {
-                id: entry.id,
-                display_name: entry.display_name,
-            })
-            .collect())
     }
 }
 
@@ -367,18 +323,6 @@ struct AnthropicUsage {
 #[derive(Deserialize)]
 struct AnthropicStreamError {
     message: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct AnthropicModelsResponse {
-    #[serde(default)]
-    data: Vec<AnthropicModelEntry>,
-}
-
-#[derive(Deserialize)]
-struct AnthropicModelEntry {
-    id: String,
-    display_name: Option<String>,
 }
 
 #[cfg(test)]

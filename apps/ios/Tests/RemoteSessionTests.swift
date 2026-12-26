@@ -69,6 +69,24 @@ struct RemoteSessionTests {
         #expect(keyboard.phase == .idle)
     }
 
+    /// iOS held the keyboard up for longer than the app has to answer, and the app did answer.
+    @Test func aDictationFirstSeenLateGoesOn() throws {
+        let launch = UUID()
+        try world.folder.write(Beat(launch: launch, at: LinkClock.now, isReady: true), to: .appPulse)
+        let keyboard = world.keyboard()
+        keyboard.start(mode: "casual")
+        let id = try #require(world.folder.read(KeyboardNote.self, from: .keyboard)?.requests.last).dictation
+        // Nothing of the keyboard runs while this waits.
+        Thread.sleep(forTimeInterval: world.timing.answerWithin + 0.1)
+        let dictation = SharedDictation(id: id, mode: "casual", purpose: .keyboard, stage: .listening, settled: "see you")
+        try world.folder.write(AppNote(launch: launch, revision: 1, dictation: dictation), to: .app)
+        try world.folder.write(Beat(launch: launch, at: LinkClock.now, revision: 1), to: .appPulse)
+        keyboard.look()
+        #expect(keyboard.isActive && keyboard.phase == .listening && keyboard.words.text == "see you")
+        #expect(world.folder.read(KeyboardNote.self, from: .keyboard)?.requests.contains { $0.ask == .cancel } == false)
+        keyboard.cancel()
+    }
+
     @Test func aStartThatArrivesTooLateOpensNoMicrophone() async throws {
         let app = try await readyApp()
         var began = 0

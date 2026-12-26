@@ -11,7 +11,6 @@ import ServiceManagement
     var sidebar = true
     /// Set by the menu and cleared by the view that acts on it.
     var findInHistory = false
-    var showUpdates = false
     let engine: any EngineClient
     private(set) var settings: Settings
     /// The newest dictations, one page at a time, so a long History costs the same to show as a short one.
@@ -37,7 +36,8 @@ import ServiceManagement
     private(set) var progress: [ModelId: DownloadProgress] = [:]
     private(set) var lastEntry: HistoryEntry?
     let buildInfo: BuildInfo
-    private(set) var updateState: UpdateState
+    private(set) var updateState: UpdateState { didSet { if updateState != oldValue { onUpdateStateChange?() } } }
+    @ObservationIgnored var onUpdateStateChange: (() -> Void)?
     private var languageModelOfferDismissed = false
     private static let offerDismissedKey = "DismissedLanguageModelOffer"
     func showHint() {
@@ -72,7 +72,12 @@ import ServiceManagement
         load()
     }
 
-    var activeModel: ModelSpec? { installed.first { $0.spec.id == settings.speechModel }?.spec }
+    /// Without a choice the engine takes the recommended one.
+    var activeModel: ModelSpec? {
+        installed.first {
+            settings.speechModel.map { [spec = $0.spec] in $0 == spec.id } ?? ($0.spec.kind == .speech && $0.spec.recommended)
+        }?.spec
+    }
     /// What the installed language models can do, as the engine picks among them.
     var languageModels: FfiLanguageModels {
         var chosen: String?
@@ -107,8 +112,9 @@ import ServiceManagement
         if usesOwnAccount { UserDefaults.standard.set(true, forKey: Self.offerDismissedKey) }
     }
     var currentMic: String {
-        let devices = microphones
-        return (devices.first { $0.id == settings.micDevice } ?? devices.first { $0.isDefault })?.name ?? "System Default"
+        // The engine takes no other one in its place, so none is named here.
+        if let chosen = settings.micDevice { return microphones.first { $0.id == chosen }?.name ?? CoreCopy.micNotConnected }
+        return microphones.first { $0.isDefault }?.name ?? "System Default"
     }
     var ready: Bool { !paused && status == .ready }
     var dictationBlocker: String? {
@@ -207,11 +213,11 @@ import ServiceManagement
         do { (searchResults, searchHasOlder) = try older(than: searchResults, search: searchQuery) }
         catch { self.error = error.userMessage }
     }
-    /// Removes the dictation from the lists at once, the pages already shown included.
+    /// Removes the dictation from the lists too, the pages already shown included.
     func deleteHistory(_ id: HistoryId) {
+        guard perform({ try $0.deleteHistory(id) }) else { return }
         history.removeAll { $0.id == id }
         searchResults.removeAll { $0.id == id }
-        perform { try $0.deleteHistory(id) }
     }
     private func loadHistory() throws {
         (history, hasOlderHistory) = Self.refreshed(history, hadOlder: hasOlderHistory, newest: try newest(""))
@@ -264,10 +270,10 @@ import ServiceManagement
             return false
         }
     }
-    func update(_ edit: (inout Settings) -> Void) {
+    @discardableResult func update(_ edit: (inout Settings) -> Void) -> Bool {
         var value = settings
         edit(&value)
-        perform { try $0.updateSettings(value) }
+        return perform { try $0.updateSettings(value) }
     }
     /// The recommended model needs no choice of its own: without one the engine uses it.
     func useLanguageModel(_ model: ModelSpec) {
@@ -302,7 +308,11 @@ import ServiceManagement
         }
     }
     func checkForUpdates() {
-        do { try engine.checkForUpdates() }
+        do {
+            try engine.checkForUpdates()
+            // Not the answer to an earlier check until the event comes.
+            updateState = engine.updateState
+        }
         catch { self.error = error.userMessage }
     }
     func restartToUpdate() {

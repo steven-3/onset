@@ -69,6 +69,12 @@ macro_rules! define_string_id {
                 Self(value)
             }
         }
+
+        impl From<$name> for String {
+            fn from(value: $name) -> Self {
+                value.0
+            }
+        }
     };
 }
 

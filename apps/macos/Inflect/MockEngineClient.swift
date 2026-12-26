@@ -84,7 +84,7 @@ final class MockEngineClient: EngineClient {
     var onApplyUpdate: (() -> Void)?
     private var downloads: [ModelId: Task<Void, Never>] = [:]
     private var session: Task<Void, Never>?
-    private var paused = false
+    private(set) var paused = false
     /// What Auto chose for the dictation under way.
     private var chosen: StyleChoice?
 
@@ -159,7 +159,11 @@ final class MockEngineClient: EngineClient {
         let found = older.filter { search.isEmpty || $0.finalText.localizedStandardContains(search) || $0.rawText.localizedStandardContains(search) }
         return limit.map { Array(found.prefix($0)) } ?? found
     }
-    func deleteHistory(_ id: HistoryId) { entries.removeAll { $0.id == id } }
+    var failsToDelete = false
+    func deleteHistory(_ id: HistoryId) throws {
+        if failsToDelete { throw EngineFailure(message: "The disk is full.") }
+        entries.removeAll { $0.id == id }
+    }
     func clearHistory() { entries.removeAll() }
 
     func install(_ model: ModelSpec) {
@@ -289,58 +293,6 @@ final class MockEngineClient: EngineClient {
         session?.cancel()
         session = nil
         status = .ready
-    }
-    func diagnostics() -> DiagnosticsSnapshot {
-        DiagnosticsSnapshot(
-            process: .app,
-            microphone: check(.microphone),
-            accessibilityTrusted: check(.accessibility) == .granted,
-            listenEventAccess: check(.inputMonitoring) == .granted,
-            postEventAccess: check(.accessibility) == .granted,
-            secureKeyboardInput: false,
-            hotkey: paused ? .notStarted : .active(.listenOnly),
-            tapReceivedEvent: false,
-            tapReenableCount: 0,
-            speechModel: settings.speechModel,
-            speechModelLoaded: settings.speechModel != nil,
-            lastDictation: entries.first.map {
-                LastDictation(
-                    atMs: $0.createdAt,
-                    outcome: .completed,
-                    audioMs: $0.audioMs,
-                    sttMs: $0.timings.sttMs,
-                    polishMs: $0.timings.polishMs,
-                    deliverMs: $0.timings.deliverMs,
-                    releaseToInsertMs: $0.timings.releaseToInsertMs,
-                    charCount: UInt32($0.finalText.unicodeScalars.count),
-                    delivery: .pasted,
-                    errorReason: nil
-                )
-            }
-        )
-    }
-    func diagnosticsJSON() throws -> String {
-        let snap = diagnostics()
-        let mic = switch snap.microphone {
-        case .granted: "granted"
-        case .denied: "denied"
-        case .notDetermined: "not_determined"
-        }
-        let payload: [String: Any] = [
-            "microphone": mic,
-            "accessibility_trusted": snap.accessibilityTrusted,
-            "listen_event_access": snap.listenEventAccess,
-            "post_event_access": snap.postEventAccess,
-            "secure_keyboard_input": snap.secureKeyboardInput,
-            "hotkey": ["state": paused ? "not_started" : "active"],
-            "tap_received_event": snap.tapReceivedEvent,
-            "tap_reenable_count": snap.tapReenableCount,
-            "speech_model": snap.speechModel?.value as Any,
-            "speech_model_loaded": snap.speechModelLoaded,
-            "last_dictation": NSNull()
-        ]
-        let data = try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
-        return String(decoding: data, as: UTF8.self)
     }
     func logHotkeyArmState(_ state: HotkeyArmState, reason: String?) {}
     func checkForUpdates() {

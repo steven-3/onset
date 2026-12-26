@@ -60,7 +60,7 @@ private struct Sidebar: View {
     }
 
     private var state: some View {
-        let hint = shortcutHint(shortcut: store.settings.hotkey.display)
+        let hint = shortcutHint(shortcut: store.settings.hotkey.display, activation: store.settings.activation)
         return VStack(alignment: .leading, spacing: Space.unit) {
             HStack(spacing: Space.small) {
                 StatusDot(color: store.stateColor)

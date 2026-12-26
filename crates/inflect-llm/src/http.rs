@@ -4,11 +4,11 @@ use std::net::IpAddr;
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 use ureq::Agent;
+use ureq::tls::{RootCerts, TlsConfig};
 use url::{Host, Url};
 
 const MAX_SSE_LINE_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) const ERROR_BODY_LIMIT: usize = 64 * 1024;
-pub(crate) const JSON_BODY_LIMIT: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectionVerdict {
@@ -16,12 +16,6 @@ pub enum ConnectionVerdict {
     BadKey { detail: String },
     WrongModel { detail: String },
     Unreachable { detail: String },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemoteModel {
-    pub id: String,
-    pub display_name: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -102,6 +96,13 @@ pub(crate) fn build_agent(is_loopback: bool) -> Agent {
         .http_status_as_error(false)
         .https_only(!is_loopback)
         .max_redirects(0)
+        // What the system trusts, so a company's own certificate or a security program that
+        // inspects HTTPS does not stop every rewrite.
+        .tls_config(
+            TlsConfig::builder()
+                .root_certs(RootCerts::PlatformVerifier)
+                .build(),
+        )
         .user_agent(concat!("inflect-llm/", env!("CARGO_PKG_VERSION")))
         .build();
     Agent::new_with_config(config)
@@ -215,6 +216,12 @@ pub(crate) fn classify_http_verdict(
             || lower_detail.contains("invalid api key"))
     {
         return ConnectionVerdict::BadKey { detail };
+    }
+
+    // A model that thinks before it writes has no room to answer in the probe's one token. It
+    // took the key and the name.
+    if status == 400 && lower_detail.contains("model output limit was reached") {
+        return ConnectionVerdict::Works;
     }
 
     let mentions_model = lower_body.contains("model_not_found")
@@ -356,4 +363,16 @@ fn read_line_bounded<R: BufRead>(
 
 pub(crate) fn elapsed_ms_u32(start: Instant) -> u32 {
     u32::try_from(start.elapsed().as_millis()).unwrap_or(u32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_service_is_trusted_as_the_system_trusts_it() {
+        let agent = build_agent(false);
+        let roots = agent.config().tls_config().root_certs();
+        assert!(matches!(roots, RootCerts::PlatformVerifier));
+    }
 }

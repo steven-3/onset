@@ -156,6 +156,10 @@ impl EngineActor {
     }
 
     pub(super) fn execute_start_capture(&mut self, session: SessionId) {
+        // Looking for the speech model, which comes first, may have ended the dictation.
+        if self.session.session_id() != Some(session) {
+            return;
+        }
         if let Some(old) = self.active_capture.take() {
             let _ = old.stop_tx.send(StopCaptureCmd::DISCARD);
             if let Ok(output) = old.handle.join() {
@@ -371,6 +375,16 @@ impl EngineActor {
     ) {
         if self.model_load_in_flight.as_ref() == Some(&model_id) {
             self.model_load_in_flight = None;
+        } else if self.model_load_in_flight.is_some() {
+            // Another model was picked meanwhile. It takes this one's place, and the dictation
+            // waits for it.
+            match result {
+                Ok(caps) => {
+                    self.observed_capabilities.insert(model_id, caps);
+                }
+                Err(error) => self.log_speech_load_error(&model_id, &error),
+            }
+            return;
         }
 
         match result {

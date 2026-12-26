@@ -1204,6 +1204,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1230,6 +1231,7 @@ version = "0.1.0"
 dependencies = [
  "inflect-core",
  "inflect-engine",
+ "inflect-platform",
  "inflect-update",
  "thiserror 2.0.21",
  "uniffi",

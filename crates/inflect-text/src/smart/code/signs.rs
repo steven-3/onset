@@ -3,7 +3,7 @@
 
 use super::super::words::{Out, push_capitalized};
 use super::tables::*;
-use super::{Chain, Line, command_of, is_letter, program};
+use super::{Chain, HYPHEN, Line, command_of, is_letter, program};
 use inflect_core::CodePlace as Place;
 
 /// What is written from a word on, and the index after the last word it takes.
@@ -14,6 +14,8 @@ pub(super) fn write(text: &str, place: Place) -> Option<String> {
     let mut out = Out::with_capacity(text.len());
     let mut changed = false;
     let mut i = 0;
+    // The word after the last one that was written as it was heard.
+    let mut untouched = 0;
     while i < line.words.len() {
         let word = &line.words[i];
         let found = if word.lead.is_empty() || word.lead.ends_with(['"', '(', '\'', '`']) {
@@ -29,8 +31,15 @@ pub(super) fn write(text: &str, place: Place) -> Option<String> {
             changed = true;
             i = end;
         } else {
-            out.word(word);
+            if word.gap == HYPHEN && untouched == i {
+                out.push(HYPHEN);
+                out.push(word.core);
+                out.push(word.trail);
+            } else {
+                out.word(word);
+            }
             i += 1;
+            untouched = i;
         }
     }
     changed.then(|| out.finish())
@@ -67,7 +76,7 @@ impl Line<'_> {
 
     /// "https colon slash slash example dot com".
     pub(super) fn web_address(&self, i: usize) -> Found {
-        let scheme = &self.words[i];
+        let scheme = self.words.get(i)?;
         let named = scheme.is_any(&["http", "https"])
             && self.joined(i)
             && self.is(i + 1, "colon")

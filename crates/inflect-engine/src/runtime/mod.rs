@@ -14,6 +14,7 @@ mod messages;
 mod nearby;
 mod own_voice;
 mod pipeline;
+mod requests;
 mod rewrite;
 mod style;
 
@@ -28,7 +29,6 @@ use crate::settings_store::SettingsStore;
 use crate::vocab_store::VocabStore;
 use apple::AppleModel;
 use failure::Fault;
-use history::HistoryCmd;
 use inflect_core::{
     Activation, AppContext, AppliedStyle, AudioDevice, AudioSource, DataPaths, DiagnosticsProcess,
     Effect, EngineObserver, EngineStatus, FrontApp, HotkeyListener, HotkeyState, HotkeyTapHooks,
@@ -39,6 +39,7 @@ use inflect_core::{
     SttOptions, SttStream, StyleChoice, TextInjector, Transcript, VocabEntry, transition,
 };
 use inflect_text::{OwnName, VocabMatcher};
+use rewrite::By;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -362,7 +363,7 @@ pub(crate) fn spawn_runtime(
     })
 }
 
-struct EngineActor {
+pub(crate) struct EngineActor {
     self_tx: mpsc::Sender<EngineMsg>,
     obs_tx: mpsc::Sender<(Arc<dyn EngineObserver>, ObserverEvent)>,
     settings: Settings,
@@ -403,7 +404,7 @@ struct EngineActor {
     idle_unload_at: Option<Instant>,
     memory: memory::Memory,
     own_voice: own_voice::OwnVoice,
-    /// The language model's helper has loaded its model.
+    /// The installed language model's helper has loaded it.
     writer_loaded: bool,
     /// How long the installed model last took for a word, its reading included.
     writer_ms_per_word: Option<f32>,
@@ -581,34 +582,12 @@ impl EngineActor {
 
     fn handle_msg(&mut self, msg: EngineMsg) -> LoopControl {
         match msg {
-            EngineMsg::Start { reply } => {
-                let res = self.start_hotkey();
-                self.emit_status_if_changed();
-                let _ = reply.send(res);
-                self.load_ahead();
-                self.go_on_with_own_voice();
-            }
-            EngineMsg::Stop { reply } => {
-                let res = self.stop_hotkey_and_cancel();
-                let _ = reply.send(res);
-            }
-            EngineMsg::StopIfNothingWaits { reply } => {
-                let _ = reply.send(self.stop_if_nothing_waits());
-            }
-            EngineMsg::EnsureHotkeyActive { reply } => {
-                let _ = reply.send(self.ensure_hotkey_active());
-            }
             EngineMsg::Shutdown { reply } => {
                 self.teardown();
                 let _ = reply.send(Ok(()));
                 return LoopControl::Exit;
             }
-            EngineMsg::Status { reply } => {
-                let _ = reply.send(self.compute_status());
-            }
-            EngineMsg::Diagnostics { reply } => {
-                let _ = reply.send(self.compute_diagnostics());
-            }
+            EngineMsg::Request(request) => request(self),
             EngineMsg::LogHotkeyArmState { state, reason } => {
                 self.log_hotkey_arm_state(state, reason);
             }
@@ -619,245 +598,12 @@ impl EngineActor {
             } => {
                 self.log_update(step, version, reason);
             }
-            EngineMsg::SpeechModelFailed { reply } => {
-                let _ = reply.send(self.speech_model_failed());
-            }
-            EngineMsg::LoadSpeechModel { reply } => self.load_speech_model_for(reply),
-            EngineMsg::IsModelLoaded { reply } => {
-                let _ = reply.send(self.loaded_model.is_some());
-            }
-            EngineMsg::SpeechCapabilities { reply } => {
-                let _ = reply.send(self.compute_speech_capabilities());
-            }
-            EngineMsg::HelperPids { reply } => {
-                let _ = reply.send(self.compute_helper_pids());
-            }
-            EngineMsg::UnloadModels { reply } => {
-                let _ = reply.send(self.unload_models());
-            }
-            EngineMsg::SetAudioWav { path, reply } => {
-                let _ = reply.send(self.set_audio_wav(path));
-            }
-            EngineMsg::SetObserver { observer, reply } => {
-                self.observer = observer;
-                let _ = reply.send(());
-            }
-            EngineMsg::GetSettings { reply } => {
-                let _ = reply.send(self.settings.clone());
-            }
-            EngineMsg::AutoHere { reply } => self.auto_here(reply),
-            EngineMsg::UpdateSettings { settings, reply } => {
-                let res = self.update_settings(settings);
-                let _ = reply.send(res);
-            }
-            EngineMsg::ListModes { reply } => {
-                let _ = reply.send(self.settings.modes.clone());
-            }
-            EngineMsg::CreateMode { mode, reply } => {
-                let _ = reply.send(self.create_mode(mode));
-            }
-            EngineMsg::UpdateMode { mode, reply } => {
-                let _ = reply.send(self.update_mode(mode));
-            }
-            EngineMsg::DeleteMode { id, reply } => {
-                let _ = reply.send(self.delete_mode(&id));
-            }
-            EngineMsg::ListVocab { reply } => {
-                let res = self.vocab_store.list();
-                if let Ok(entries) = &res {
-                    self.set_vocab_cache(entries.clone());
-                }
-                let _ = reply.send(res);
-            }
-            EngineMsg::CreateVocab { entry, reply } => {
-                let _ = reply.send(self.create_vocab(entry));
-            }
-            EngineMsg::UpdateVocab { entry, reply } => {
-                let _ = reply.send(self.update_vocab(entry));
-            }
-            EngineMsg::DeleteVocab { id, reply } => {
-                let _ = reply.send(self.delete_vocab(&id));
-            }
-            EngineMsg::LearnFromCorrection {
-                final_text,
-                edited_text,
-                reply,
-            } => {
-                let _ = reply.send(self.learn_from_correction(&final_text, &edited_text));
-            }
             EngineMsg::CorrectionNoticed(correction) => self.correction_noticed(correction),
             EngineMsg::FieldLeft { watch } => self.field_left(watch),
-            EngineMsg::UndoLearned { word, reply } => {
-                let _ = reply.send(self.undo_learned(&word));
-            }
-            EngineMsg::QueryHistory { query, reply } => {
-                self.history.send(HistoryCmd::Query { query, reply });
-            }
-            EngineMsg::GetHistoryEntry { id, reply } => {
-                self.history.send(HistoryCmd::Get { id, reply });
-            }
-            EngineMsg::DeleteHistoryEntry { id, reply } => {
-                self.history.send(HistoryCmd::Delete { id, reply });
-            }
-            EngineMsg::ClearHistory { reply } => {
-                self.forget_kept_dictations("history_cleared");
-                self.history.send(HistoryCmd::Clear { reply });
-            }
             EngineMsg::HistorySaved { entry, result } => self.history_saved(*entry, result),
             EngineMsg::KeptReady { entry, generation } => self.kept_ready(*entry, generation),
             EngineMsg::KeptIdle => self.rearm_idle_unload(),
             EngineMsg::KeptNeedsModel => self.kept_needs_model(),
-            EngineMsg::SetHistoryPaused { paused, reply } => {
-                let mut next = self.settings.clone();
-                next.history.enabled = !paused;
-                let _ = reply.send(self.update_settings(next));
-            }
-            EngineMsg::ListModels { reply } => {
-                let _ = reply.send(self.list_models());
-            }
-            EngineMsg::CatalogModels { reply } => {
-                let _ = reply.send(self.catalog_models());
-            }
-            EngineMsg::InstalledModels { reply } => {
-                let _ = reply.send(self.installed_models());
-            }
-            EngineMsg::StartModelDownload { id, reply } => {
-                let _ = reply.send(self.start_model_download(id));
-            }
-            EngineMsg::StartModelSpecDownload { spec, reply } => {
-                let _ = reply.send(self.start_model_spec_download(spec));
-            }
-            EngineMsg::CancelModelDownload { id, reply } => {
-                let _ = reply.send(self.cancel_model_download(&id));
-            }
-            EngineMsg::DeleteModel { id, reply } => {
-                let _ = reply.send(self.delete_model(&id));
-            }
-            EngineMsg::ImportLocalModel { path, kind, reply } => {
-                let res = self.models.import_local(&path, kind);
-                if res.is_ok() {
-                    self.emit_status_if_changed();
-                }
-                let _ = reply.send(res);
-            }
-            EngineMsg::ModelDiskUsage { reply } => {
-                let _ = reply.send(self.models.disk_usage());
-            }
-            EngineMsg::LookupHuggingFaceModel { url_or_ref, reply } => {
-                self.spawn_lookup_huggingface(url_or_ref, reply);
-            }
-            EngineMsg::SearchHuggingFaceModels {
-                query,
-                limit,
-                reply,
-            } => {
-                self.spawn_search_huggingface(query, limit, reply);
-            }
-            EngineMsg::InspectHuggingFaceCandidate { candidate, reply } => {
-                self.spawn_inspect_huggingface(candidate, reply);
-            }
-            EngineMsg::AddHuggingFaceModel {
-                url_or_ref,
-                kind,
-                reply,
-            } => {
-                self.spawn_add_huggingface_model(url_or_ref, kind, reply);
-            }
-            EngineMsg::SelectModel { id, reply } => {
-                let _ = reply.send(self.select_model(&id));
-            }
-            EngineMsg::GetModelRepository { reply } => {
-                let _ = reply.send(Ok(self.models.clone()));
-            }
-            EngineMsg::ListProviders { reply } => {
-                let _ = reply.send(self.settings.providers.clone());
-            }
-            EngineMsg::CreateProvider { config, reply } => {
-                let _ = reply.send(self.create_provider(config));
-            }
-            EngineMsg::UpdateProvider { config, reply } => {
-                let _ = reply.send(self.update_provider(config));
-            }
-            EngineMsg::DeleteProvider { id, reply } => {
-                let _ = reply.send(self.delete_provider(&id));
-            }
-            EngineMsg::TestProvider { id, reply } => {
-                self.spawn_test_provider(&id, reply);
-            }
-            EngineMsg::SetProviderApiKey {
-                key_ref,
-                secret,
-                reply,
-            } => {
-                let _ = reply.send(self.secrets.set(&key_ref, &secret));
-            }
-            EngineMsg::DeleteProviderApiKey { key_ref, reply } => {
-                let _ = reply.send(self.secrets.delete(&key_ref));
-            }
-            EngineMsg::HasProviderApiKey { key_ref, reply } => {
-                let _ = reply.send(self.secrets.get(&key_ref).map(|v| v.is_some()));
-            }
-            EngineMsg::CheckPermission { kind, reply } => {
-                let (states, _) = self.maybe_log_readiness_change();
-                let _ = reply.send(states.get(kind));
-            }
-            EngineMsg::Access { reply } => {
-                let (states, _) = self.maybe_log_readiness_change();
-                self.microphone_granted
-                    .set(states.microphone == PermissionState::Granted);
-                let _ = reply.send((states, self.status_with(|| states.microphone)));
-            }
-            EngineMsg::RequestPermission { kind, reply } => {
-                let res = self.permissions.request(kind);
-                self.maybe_log_readiness_change();
-                self.emit_status_if_changed();
-                let _ = reply.send(res);
-            }
-            EngineMsg::OpenPermissionSettings { kind, reply } => {
-                let _ = reply.send(self.permissions.open_settings(kind));
-            }
-            EngineMsg::ListMicrophones { reply } => {
-                let res = match &self.audio {
-                    Some(audio) => {
-                        let out = audio.list_devices();
-                        if let Ok(devs) = &out {
-                            self.cached_devices = Some(devs.clone());
-                        }
-                        out
-                    }
-                    None => Ok(self.cached_devices.clone().unwrap_or_default()),
-                };
-                let _ = reply.send(res);
-            }
-            EngineMsg::BeginDictation { trigger, reply } => {
-                let _ = reply.send(self.begin_dictation(trigger));
-            }
-            EngineMsg::EndDictation { reply } => {
-                let _ = reply.send(self.end_dictation());
-            }
-            EngineMsg::CancelDictation { reply } => {
-                if self.cancel_active_session_internal() {
-                    self.end_cancelled_dictation();
-                }
-                let _ = reply.send(Ok(()));
-            }
-            EngineMsg::TranscribeFile {
-                wav_path,
-                model,
-                mode,
-                reply,
-            } => {
-                self.spawn_transcribe_file(wav_path, model, mode, reply);
-            }
-            EngineMsg::PolishText {
-                text,
-                mode,
-                timeout_ms,
-                app,
-                reply,
-            } => {
-                self.spawn_polish_text(text, mode, timeout_ms, app, reply);
-            }
             EngineMsg::Hotkey { generation, event } => self.handle_hotkey_event(generation, event),
             EngineMsg::FirstAudioSample { session, at_ms } => {
                 self.apply_session_event(SessionEvent::FirstAudioSample { session, at_ms });
@@ -1050,7 +796,10 @@ impl EngineActor {
                 self.other_app_at_paste(session, look, app);
             }
             EngineMsg::MemoryPressure(pressure) => self.memory_pressure_changed(pressure),
-            EngineMsg::WriterLoaded => self.writer_loaded = self.has_a_writer(),
+            EngineMsg::WriterLoaded { by: By::Apple } => {
+                self.apple.loaded = self.apple.is_in_use();
+            }
+            EngineMsg::WriterLoaded { .. } => self.writer_loaded = self.cached_local_llm.is_some(),
             EngineMsg::AppInFront { app } => self.app_came_to_front(app),
             EngineMsg::MicrophoneAnswer { session, answer } => {
                 self.microphone_answered(session, answer);

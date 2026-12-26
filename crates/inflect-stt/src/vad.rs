@@ -403,6 +403,15 @@ impl SpeechEndTracker {
     }
 }
 
+/// Whether `c` is written without a space before the next word: Chinese and Japanese letters and
+/// marks.
+pub(crate) fn is_unspaced(c: char) -> bool {
+    matches!(c,
+        '\u{3001}'..='\u{30ff}' | '\u{31f0}'..='\u{31ff}' | '\u{3400}'..='\u{4dbf}'
+        | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff01}'..='\u{ff9f}'
+        | '\u{20000}'..='\u{3ffff}')
+}
+
 pub fn join_chunk_text(existing: &str, next: &str) -> String {
     let left = existing.trim_end();
     let right = next.trim();
@@ -412,11 +421,9 @@ pub fn join_chunk_text(existing: &str, next: &str) -> String {
     if left.is_empty() {
         return right.to_owned();
     }
-    let starts_with_punct = right
-        .chars()
-        .next()
-        .is_some_and(|c| matches!(c, ',' | '.' | '!' | '?' | ';' | ':'));
-    if starts_with_punct {
+    let (last, first) = (left.chars().next_back(), right.chars().next());
+    let starts_with_punct = first.is_some_and(|c| matches!(c, ',' | '.' | '!' | '?' | ';' | ':'));
+    if starts_with_punct || last.is_some_and(is_unspaced) && first.is_some_and(is_unspaced) {
         format!("{left}{right}")
     } else {
         format!("{left} {right}")
@@ -690,7 +697,7 @@ fn find_quiet_cut_sample(
     {
         let mid_rms = frame_rms(&pending_audio[mid - FRAME_SAMPLES / 2..mid + FRAME_SAMPLES / 2]);
         if mid_rms <= max_cut_rms {
-            return Some((mid / TRIM_ALIGN_SAMPLES) * TRIM_ALIGN_SAMPLES.max(1));
+            return Some(aligned_within(mid, lo, hi));
         }
     }
 
@@ -708,11 +715,16 @@ fn find_quiet_cut_sample(
     }
 
     let cut = best_pos.filter(|_| best_rms <= max_cut_rms)?;
-    let aligned = (cut / TRIM_ALIGN_SAMPLES) * TRIM_ALIGN_SAMPLES;
-    if aligned == 0 || aligned >= pending_audio.len() {
-        return Some(cut);
-    }
-    Some(aligned)
+    Some(aligned_within(cut, lo, hi))
+}
+
+/// `cut` moved to a frame of the recognizer, when one is between the two words.
+fn aligned_within(cut: usize, lo: usize, hi: usize) -> usize {
+    let before = (cut / TRIM_ALIGN_SAMPLES) * TRIM_ALIGN_SAMPLES;
+    [before, before + TRIM_ALIGN_SAMPLES]
+        .into_iter()
+        .find(|at| *at > 0 && (lo..=hi).contains(at))
+        .unwrap_or(cut)
 }
 
 pub fn frame_rms(samples: &[f32]) -> f32 {
@@ -739,4 +751,25 @@ pub fn samples_to_ms(samples: usize) -> u32 {
 
 fn ms_to_frames(ms: u32) -> usize {
     (ms as usize) / (FRAME_MS as usize)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cut_between_two_words_goes_into_neither() {
+        let ms = |ms| ms_to_samples(ms);
+        // A frame of the recognizer that lies between the words is taken, and no other one.
+        assert_eq!(aligned_within(ms(200), ms(150), ms(260)), ms(160));
+        assert_eq!(aligned_within(ms(230), ms(170), ms(260)), ms(240));
+        assert_eq!(aligned_within(ms(200), ms(170), ms(230)), ms(200));
+    }
+
+    #[test]
+    fn chinese_and_japanese_clauses_are_joined_without_a_space() {
+        assert_eq!(join_chunk_text("你好。", "我来了。"), "你好。我来了。");
+        assert_eq!(join_chunk_text("One.", "Two."), "One. Two.");
+        assert_eq!(join_chunk_text("안녕", "하세요"), "안녕 하세요");
+    }
 }

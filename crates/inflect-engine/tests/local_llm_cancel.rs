@@ -1,13 +1,16 @@
 #![cfg(unix)]
 
+#[allow(dead_code)]
+mod diagnostics_fakes;
+
+use diagnostics_fakes::{FakeAudio, FakeHotkey, FakeSecrets, speech_samples};
 use inflect_core::{
-    AppContext, AudioLevel, AudioSource, DataPaths, DeliveryOutcome, DownloadProgress,
-    EngineObserver, EngineStatus, FrontApp, HistoryEntry, HotkeyBinding, HotkeyEvent,
-    HotkeyEventKind, HotkeyListener, InflectError, InstalledModel, LiveText, LlmCancel,
-    LlmProvider, LlmRequest, LlmResponse, ModeId, ModelCapabilities, ModelId, ModelKind,
-    ModelSource, ModelSpec, PasteBehavior, PermissionKind, PermissionState, Permissions,
-    ProviderConfig, ProviderId, Result, SecretRef, SecretStore, SttEngine, SttOptions, SttStream,
-    TextInjector, Transcript, WarmPolicy,
+    AppContext, AudioLevel, DataPaths, DeliveryOutcome, DownloadProgress, EngineObserver,
+    EngineStatus, FrontApp, HistoryEntry, HotkeyEventKind, HotkeyTapKind, InflectError,
+    InstalledModel, LiveText, LlmCancel, LlmProvider, LlmRequest, LlmResponse, ModeId,
+    ModelCapabilities, ModelId, ModelKind, ModelSource, ModelSpec, PasteBehavior, PermissionKind,
+    PermissionState, Permissions, ProviderConfig, ProviderId, Result, SecretStore, SttEngine,
+    SttOptions, SttStream, TextInjector, Transcript, WarmPolicy,
 };
 use inflect_engine::{
     ConnectionVerdict, DiskUsage, DownloadCancel, Engine, EngineAdapters, GgufInspection,
@@ -85,56 +88,6 @@ fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
 
 fn wait_for_file(path: &Path, timeout: Duration) -> bool {
     wait_until(timeout, || path.exists())
-}
-
-fn speech_samples(count: usize) -> Vec<f32> {
-    (0..count)
-        .map(|i| ((i as f32 / 16_000.0) * 440.0 * std::f32::consts::TAU).sin() * 0.2)
-        .collect()
-}
-
-#[derive(Clone)]
-struct FakeAudio {
-    chunks: Arc<Mutex<VecDeque<Vec<f32>>>>,
-}
-
-impl FakeAudio {
-    fn new() -> Self {
-        Self {
-            chunks: Arc::new(Mutex::new(VecDeque::new())),
-        }
-    }
-
-    fn push(&self, samples: Vec<f32>) {
-        self.chunks.lock().unwrap().push_back(samples);
-    }
-}
-
-impl AudioSource for FakeAudio {
-    fn start(&mut self, _device: Option<&str>) -> Result<()> {
-        Ok(())
-    }
-
-    fn drain(&mut self, out: &mut Vec<f32>) -> Result<usize> {
-        if let Some(chunk) = self.chunks.lock().unwrap().pop_front() {
-            let n = chunk.len();
-            out.extend(chunk);
-            Ok(n)
-        } else {
-            Ok(0)
-        }
-    }
-
-    fn stop(&mut self) -> Result<Vec<f32>> {
-        Ok(Vec::new())
-    }
-
-    fn level(&self) -> AudioLevel {
-        AudioLevel {
-            rms: 0.2,
-            peak: 0.4,
-        }
-    }
 }
 
 #[derive(Clone)]
@@ -225,41 +178,6 @@ impl SttEngine for FakeStt {
     }
 }
 
-type HotkeyCallback = Box<dyn Fn(HotkeyEvent) + Send + Sync>;
-
-#[derive(Clone, Default)]
-struct FakeHotkey {
-    callback: Arc<Mutex<Option<HotkeyCallback>>>,
-}
-
-impl FakeHotkey {
-    fn emit(&self, kind: HotkeyEventKind, at_ms: u64) {
-        if let Some(cb) = self.callback.lock().unwrap().as_ref() {
-            cb(HotkeyEvent { kind, at_ms });
-        }
-    }
-}
-
-impl HotkeyListener for FakeHotkey {
-    fn start(
-        &mut self,
-        _binding: &HotkeyBinding,
-        callback: Box<dyn Fn(HotkeyEvent) + Send + Sync>,
-    ) -> Result<()> {
-        *self.callback.lock().unwrap() = Some(callback);
-        Ok(())
-    }
-
-    fn update_binding(&mut self, _binding: &HotkeyBinding) -> Result<()> {
-        Ok(())
-    }
-
-    fn stop(&mut self) -> Result<()> {
-        *self.callback.lock().unwrap() = None;
-        Ok(())
-    }
-}
-
 #[derive(Clone, Default)]
 struct FakeInjector {
     pasted: Arc<Mutex<Vec<String>>>,
@@ -289,22 +207,6 @@ struct FakeFrontApp;
 impl FrontApp for FakeFrontApp {
     fn current(&self) -> Result<Option<AppContext>> {
         Ok(None)
-    }
-}
-
-struct EmptySecrets;
-
-impl SecretStore for EmptySecrets {
-    fn get(&self, _key: &SecretRef) -> Result<Option<String>> {
-        Ok(None)
-    }
-
-    fn set(&self, _key: &SecretRef, _secret: &str) -> Result<()> {
-        Ok(())
-    }
-
-    fn delete(&self, _key: &SecretRef) -> Result<()> {
-        Ok(())
     }
 }
 
@@ -581,7 +483,7 @@ impl TestHarness {
     fn start(tmp: &Path, gguf: &Path, worker: PathBuf, llm_timeout_ms: u32) -> Self {
         let audio = FakeAudio::new();
         let stt = FakeStt::new("send the report on friday");
-        let hotkey = FakeHotkey::default();
+        let hotkey = FakeHotkey::new(HotkeyTapKind::Active);
         let injector = FakeInjector::default();
         let observer = Arc::new(RecordingObserver::default());
         let created_provider = Arc::new(Mutex::new(None));
@@ -594,7 +496,7 @@ impl TestHarness {
             injector: Box::new(injector),
             permissions: Box::new(GrantAllPermissions),
             front_app: Box::new(FakeFrontApp),
-            secrets: Box::new(EmptySecrets),
+            secrets: Box::new(FakeSecrets),
             llm_factory: Arc::new(RealLocalLlmFactory {
                 gguf: gguf.to_path_buf(),
                 worker_bin: worker,
@@ -1138,7 +1040,7 @@ fn start_scripted_engine(
 ) {
     let audio = FakeAudio::new();
     let stt = FakeStt::new("send the report on friday");
-    let hotkey = FakeHotkey::default();
+    let hotkey = FakeHotkey::new(HotkeyTapKind::Active);
     let injector = FakeInjector::default();
     let observer = Arc::new(RecordingObserver::default());
 
@@ -1149,7 +1051,7 @@ fn start_scripted_engine(
         injector: Box::new(injector),
         permissions: Box::new(GrantAllPermissions),
         front_app: Box::new(FakeFrontApp),
-        secrets: Box::new(EmptySecrets),
+        secrets: Box::new(FakeSecrets),
         llm_factory: Arc::new(ScriptedLlmFactory { provider }),
         models: Arc::new(StaticModelRepo::with_speech_and_llm(gguf)),
         memory: Box::new(inflect_core::UnknownMemory),

@@ -1,14 +1,11 @@
+use crate::casual::is_abbreviation;
 use crate::smart::Formatting;
 use crate::vocab::VocabMatcher;
 use inflect_core::{ModeKind, Result};
 
-pub fn apply_formatting(text: &str, kind: &ModeKind) -> Result<String> {
-    format_for(text, kind, Formatting::Plain, &VocabMatcher::default())
-}
-
-/// `apply_formatting`, except that with smart formatting a numbered list that ends the text
-/// keeps its last item without a full stop, like the items before it, and that Casual keeps the
-/// capital of a word of a term in `vocabulary` that starts a sentence.
+/// `text` as `kind` spaces, capitalises and ends it. With smart formatting a numbered list that
+/// ends the text keeps its last item without a full stop, like the items before it. Casual keeps
+/// the capital of a word of a term in `vocabulary` that starts a sentence.
 pub(crate) fn format_for(
     text: &str,
     kind: &ModeKind,
@@ -51,11 +48,24 @@ fn format_clean(text: &str) -> String {
 }
 
 fn format_professional(text: &str, formatting: Formatting) -> String {
-    let after_cmds = apply_spoken_commands(text);
-    let spaced = normalize_spacing(&after_cmds);
+    let spaced = if is_unmarked(text) {
+        normalize_spacing(&apply_spoken_commands(text))
+    } else {
+        normalize_spacing(text)
+    };
     let contracted = fix_contractions(&spaced);
     let capped = capitalize_sentences(&contracted);
     ensure_end_punctuation(&capped, formatting)
+}
+
+/// The recognizer wrote words and no marks, so the marks are the ones the speaker said. One that
+/// writes them itself hears "comma" and "period" as marks, and the words that are left are words:
+/// "The training period next week is full."
+fn is_unmarked(text: &str) -> bool {
+    !text.trim_start().starts_with(char::is_uppercase)
+        && !text
+            .split_whitespace()
+            .any(|word| word.ends_with([',', '.', '!', '?', ';', ':']))
 }
 
 #[derive(Debug, Clone)]
@@ -463,7 +473,7 @@ fn normalize_spacing(text: &str) -> String {
                 && chars[next_idx..]
                     .iter()
                     .find(|ch| **ch != '.')
-                    .is_some_and(|ch| ch.is_ascii_lowercase() || *ch == '/');
+                    .is_some_and(|ch| ch.is_ascii_alphabetic() || *ch == '/');
             if matches!(next_ch, ',' | '.' | '!' | '?' | ';' | ':' | ')' | ']' | '}')
                 && !starts_a_name
             {
@@ -512,7 +522,8 @@ fn normalize_spacing(text: &str) -> String {
             }
             if j < n && chars[j].is_ascii_digit() {
                 let tighten = match c {
-                    '.' => true,
+                    // "3 . 14" is one number. In "There were 25. 15 more came." a sentence ends.
+                    '.' => chars[i - 1] == ' ',
                     ':' => {
                         let digits_after = chars[j..]
                             .iter()
@@ -784,7 +795,11 @@ fn capitalize_sentences(text: &str) -> String {
         }
 
         let trimmed = chunk.trim_end_matches(['"', '”', '\'', '’', ')', ']']);
-        if trimmed.ends_with('.') || trimmed.ends_with('!') || trimmed.ends_with('?') {
+        // "Bring cups, plates, etc. and a cloth": the recognizer wrote no capital there.
+        let of_the_word = trimmed
+            .strip_suffix('.')
+            .is_some_and(|word| is_abbreviation(word.trim_start_matches(['(', '"', '“'])));
+        if trimmed.ends_with(['.', '!', '?']) && !of_the_word {
             need_cap = true;
         }
     }

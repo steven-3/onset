@@ -96,23 +96,10 @@ pub struct InflectHandle {
 impl InflectHandle {
     #[uniffi::constructor]
     pub fn new(data_dir: Option<String>) -> Result<Arc<Self>, FfiError> {
-        Self::new_with_models_dir(data_dir, None)
-    }
-
-    #[uniffi::constructor]
-    pub fn new_with_models_dir(
-        data_dir: Option<String>,
-        models_dir: Option<String>,
-    ) -> Result<Arc<Self>, FfiError> {
-        let mut paths = match data_dir {
+        let paths = match data_dir {
             Some(dir) if !dir.trim().is_empty() => DataPaths::from_root(dir),
             _ => DataPaths::resolve()?,
         };
-        if let Some(dir) = models_dir
-            && !dir.trim().is_empty()
-        {
-            paths = paths.with_models_dir(dir);
-        }
         let engine = Engine::new_with_log_mode(paths, LogMode::File)?;
         Ok(Arc::new(Self { engine }))
     }
@@ -168,10 +155,6 @@ impl InflectHandle {
 
     pub fn log_update(&self, step: FfiUpdateStep, version: Option<String>, reason: Option<String>) {
         self.engine.log_update(step.into(), version, reason);
-    }
-
-    pub fn speech_capabilities(&self) -> FfiModelCapabilities {
-        self.engine.speech_capabilities().into()
     }
 
     pub fn set_observer(&self, observer: Option<Box<dyn FfiEngineObserver>>) {
@@ -288,11 +271,6 @@ impl InflectHandle {
         Ok(())
     }
 
-    pub fn set_history_paused(&self, paused: bool) -> Result<(), FfiError> {
-        self.engine.set_history_paused(paused)?;
-        Ok(())
-    }
-
     pub fn list_models(&self) -> Result<FfiModelList, FfiError> {
         Ok(self.engine.list_models()?.into())
     }
@@ -313,11 +291,6 @@ impl InflectHandle {
             .into_iter()
             .map(Into::into)
             .collect())
-    }
-
-    pub fn start_model_download(&self, id: String) -> Result<(), FfiError> {
-        self.engine.start_model_download(&ModelId::new(id))?;
-        Ok(())
     }
 
     pub fn start_model_spec_download(&self, spec: FfiModelSpec) -> Result<(), FfiError> {
@@ -369,38 +342,23 @@ impl InflectHandle {
             .collect())
     }
 
-    pub fn inspect_huggingface_candidate(
+    /// The model as it would be installed. `kind` counts when the file does not say what it is.
+    pub fn describe_huggingface_candidate(
         &self,
         candidate: FfiHuggingFaceCandidate,
-    ) -> Result<FfiGgufInspection, FfiError> {
-        Ok(self
+        kind: FfiModelKind,
+    ) -> Result<FfiModelSpec, FfiError> {
+        let candidate = inflect_engine::HuggingFaceCandidate::from(candidate);
+        let found = self
             .engine
-            .inspect_huggingface_candidate(candidate.into())?
-            .into())
-    }
-
-    pub fn add_huggingface_model(
-        &self,
-        url_or_ref: String,
-        kind: Option<FfiModelKind>,
-    ) -> Result<FfiInstalledModel, FfiError> {
-        Ok(self
-            .engine
-            .add_huggingface_model(&url_or_ref, kind.map(Into::into))?
-            .into())
+            .inspect_huggingface_candidate(candidate.clone())?;
+        let kind = found.kind.as_model_kind().unwrap_or(kind.into());
+        Ok(candidate.to_model_spec_of(kind, &found).into())
     }
 
     pub fn select_model(&self, id: String) -> Result<(), FfiError> {
         self.engine.select_model(&ModelId::new(id))?;
         Ok(())
-    }
-
-    pub fn list_providers(&self) -> Vec<FfiProviderConfig> {
-        self.engine
-            .list_providers()
-            .into_iter()
-            .map(Into::into)
-            .collect()
     }
 
     pub fn create_provider(
@@ -430,16 +388,6 @@ impl InflectHandle {
         self.engine
             .set_provider_api_key(&SecretRef::new(key_ref), &secret)?;
         Ok(())
-    }
-
-    pub fn delete_provider_api_key(&self, key_ref: String) -> Result<(), FfiError> {
-        self.engine
-            .delete_provider_api_key(&SecretRef::new(key_ref))?;
-        Ok(())
-    }
-
-    pub fn has_provider_api_key(&self, key_ref: String) -> Result<bool, FfiError> {
-        Ok(self.engine.has_provider_api_key(&SecretRef::new(key_ref))?)
     }
 
     pub fn check_permission(&self, kind: FfiPermissionKind) -> FfiPermissionState {
@@ -493,20 +441,6 @@ impl InflectHandle {
     pub fn cancel_dictation(&self) -> Result<(), FfiError> {
         self.engine.cancel_dictation()?;
         Ok(())
-    }
-
-    pub fn transcribe_file(
-        &self,
-        wav_path: String,
-        model_id: Option<String>,
-        mode_id: Option<String>,
-    ) -> Result<FfiTranscriptionRun, FfiError> {
-        let model = model_id.map(ModelId::new);
-        let mode = mode_id.map(ModeId::new);
-        Ok(self
-            .engine
-            .transcribe_file(Path::new(&wav_path), model.as_ref(), mode.as_ref())?
-            .into())
     }
 
     pub fn polish_text(
@@ -670,7 +604,22 @@ pub fn format_hotkey_binding(binding: FfiHotkeyBinding) -> String {
 
 #[uniffi::export]
 pub fn format_hotkey_symbols(binding: FfiHotkeyBinding) -> String {
-    HotkeyBinding::from(binding).display_symbols()
+    let binding = HotkeyBinding::from(binding);
+    #[cfg(target_os = "macos")]
+    let binding = HotkeyBinding {
+        key: binding
+            .key
+            .map(|key| inflect_platform::macos::layout::label(&key).unwrap_or(key)),
+        ..binding
+    };
+    binding.display_symbols()
+}
+
+/// The name a shortcut has for a key, from the number macOS gives its place on the keyboard.
+#[cfg(target_os = "macos")]
+#[uniffi::export]
+pub fn hotkey_key_name(key_code: u16) -> Option<String> {
+    inflect_platform::macos::layout::key_name(key_code)
 }
 
 #[uniffi::export]
@@ -717,23 +666,6 @@ pub fn own_voice_about(
 }
 
 #[uniffi::export]
-pub fn get_setting_value(settings: FfiSettings, id: String) -> Result<FfiSettingValue, FfiError> {
-    let core: Settings = settings.into();
-    Ok(core_get_setting(&core, &id)?.into())
-}
-
-#[uniffi::export]
-pub fn set_setting_value(
-    settings: FfiSettings,
-    id: String,
-    value: FfiSettingValue,
-) -> Result<FfiSettings, FfiError> {
-    let mut core: Settings = settings.into();
-    core_set_setting(&mut core, &id, value.into())?;
-    Ok(core.into())
-}
-
-#[uniffi::export]
 pub fn shared_copy() -> FfiSharedCopy {
     FfiSharedCopy {
         status_ready: copy::STATUS_READY.to_owned(),
@@ -773,9 +705,16 @@ pub fn shared_copy() -> FfiSharedCopy {
         models_speech: copy::MODELS_SPEECH.to_owned(),
         models_rewriting: copy::MODELS_REWRITING.to_owned(),
         models_services: copy::MODELS_SERVICES.to_owned(),
+        mic_not_connected: copy::MIC_NOT_CONNECTED.to_owned(),
         update_restart: copy::UPDATE_RESTART.to_owned(),
         update_open_releases: copy::UPDATE_OPEN_RELEASES.to_owned(),
         update_dictation_unsaved: copy::UPDATE_DICTATION_UNSAVED.to_owned(),
+        update_current: copy::UPDATE_CURRENT.to_owned(),
+        update_stuck: copy::UPDATE_STUCK.to_owned(),
+        update_goes_on: copy::UPDATE_GOES_ON.to_owned(),
+        update_restarts: copy::UPDATE_RESTARTS.to_owned(),
+        update_later: copy::UPDATE_LATER.to_owned(),
+        update_close: copy::UPDATE_CLOSE.to_owned(),
     }
 }
 
@@ -852,8 +791,8 @@ pub fn learned_word(term: String) -> String {
 }
 
 #[uniffi::export]
-pub fn shortcut_hint(shortcut: String) -> String {
-    copy::shortcut_hint(&shortcut)
+pub fn shortcut_hint(shortcut: String, activation: FfiActivation) -> String {
+    copy::shortcut_hint(&shortcut, activation.into())
 }
 
 #[uniffi::export]
@@ -905,12 +844,6 @@ pub fn models_services_about(connected: bool) -> String {
 #[uniffi::export]
 pub fn service_used_for(name: String) -> String {
     copy::service_used_for(&name)
-}
-
-#[uniffi::export]
-pub fn mode_example(kind: FfiModeKind) -> Option<String> {
-    let core: ModeKind = kind.into();
-    copy::mode_example(&core).map(str::to_owned)
 }
 
 #[uniffi::export]

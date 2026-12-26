@@ -47,8 +47,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private(set) var popover: StatusPopover?
     private(set) var window: NSWindow?
     private var correctionPanel: FloatingPanel?
+    private(set) var updateAlert: UpdateAlert?
     private static let panelLinger: Duration = .seconds(60)
-    private var showingSetup = false
+    private(set) var showingSetup = false
 
     static func main() throws {
         signal(SIGPIPE, SIG_IGN)
@@ -178,7 +179,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private var needsWindow: Bool { popover == nil && (window == nil || window?.isMiniaturized == true) }
+    private var needsWindow: Bool { popover == nil && updateAlert == nil && (window == nil || window?.isMiniaturized == true) }
 
     func applicationDidResignActive(_ notification: Notification) { startOverWhenIdle() }
 
@@ -191,7 +192,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return .terminateLater
     }
 
-    private var idle: Bool { window == nil && popover == nil && loaded?.remembered == nil && !NSApp.isActive }
+    private var idle: Bool { window == nil && popover == nil && updateAlert == nil && loaded?.remembered == nil && !NSApp.isActive }
 
     /// Drops what the window left in memory. The same process starts over, so its Dock icon stays.
     private func startOverWhenIdle() {
@@ -214,7 +215,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func returnFocus() {
         // Switching between setup and the workspace replaces the window synchronously.
         Task { [weak self] in
-            guard let self, window == nil, popover == nil, NSApp.isActive,
+            guard let self, window == nil, popover == nil, updateAlert == nil, NSApp.isActive,
                   !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }),
                   let previousApp, !previousApp.isTerminated else { return }
             NSApp.yieldActivation(to: previousApp)
@@ -277,12 +278,16 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Setup and an open sheet are finished first.
     var canNavigate: Bool { !showingSetup && window?.attachedSheet == nil }
 
-    /// Check for Updates… shows the answer where the rest of the update settings are.
+    /// Check for Updates… answers in a pop-up of its own and leaves the window as it is.
     func checkForUpdates() {
-        store.tab = .general
-        store.showUpdates = true
-        open(.settings)
+        idleExit?.cancel()
         store.checkForUpdates()
+        if let updateAlert { updateAlert.bringForward(); return }
+        updateAlert = UpdateAlert(store) { [weak self] in
+            self?.updateAlert = nil
+            self?.returnFocus()
+            self?.startOverWhenIdle()
+        }
     }
 
     func open(_ section: SectionName) {

@@ -3,11 +3,6 @@
 # Do not edit the generated Swift or Rust files by hand.
 
 [colors]
-# Proof and brand plates (theme-invariant)
-proof_plate = { light = 0xD9DBDF, dark = 0xD9DBDF }
-icon_plate = { light = 0xE6E6E8, dark = 0xE6E6E8 }
-signature_plate = { light = 0x242426, dark = 0x242426 }
-
 # Surfaces, from the back to the front. Depth is these steps and `edge`, nothing else.
 rail = { light = 0xECEDEF, dark = 0x131416 }        # sidebar
 canvas = { light = 0xF8F8F9, dark = 0x1C1D20 }      # page

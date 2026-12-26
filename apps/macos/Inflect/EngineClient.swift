@@ -19,7 +19,6 @@ typealias SecretRef = Identifier<ProviderKind>
 typealias ModeKind = FfiModeKind
 typealias Style = FfiStyle
 typealias StyleRule = FfiStyleRule
-typealias AppStyles = FfiAppStyles
 typealias AppliedStyle = FfiAppliedStyle
 typealias StyleChoice = FfiStyleChoice
 typealias LearnedWord = FfiLearnedWord
@@ -157,7 +156,7 @@ nonisolated struct Settings: Codable {
     var sounds = true
     var launchAtLogin = false
     var learnFromEdits = true
-    var smartFormatting = false
+    var smartFormatting = true
     var readScreen = true
     /// The bar's words keep up while the user talks, instead of arriving at pauses.
     var liveWords = true
@@ -233,52 +232,11 @@ nonisolated enum PermissionKind: String, CaseIterable, Codable {
     case microphone = "Microphone", accessibility = "Accessibility", inputMonitoring = "Input Monitoring"
 }
 
-typealias DiagnosticsProcess = FfiDiagnosticsProcess
 typealias PermissionState = FfiPermissionState
 typealias RecordingTrigger = FfiRecordingTrigger
 typealias AudioDevice = FfiAudioDevice
 typealias AudioLevel = FfiAudioLevel
-typealias HotkeyTapKind = FfiHotkeyTapKind
 typealias HotkeyArmState = FfiHotkeyArmState
-typealias DictationOutcome = FfiDictationOutcome
-typealias FailureKind = FfiFailureKind
-typealias FailureReason = FfiFailureReason
-
-nonisolated enum HotkeyState: Equatable {
-    case notStarted, active(HotkeyTapKind), failed(FailureReason)
-}
-
-nonisolated enum LastDelivery: Equatable {
-    case pasted, clipboard(reason: FailureReason?), failed(reason: FailureReason), none
-}
-
-nonisolated struct LastDictation: Equatable {
-    var atMs: UInt64
-    var outcome: DictationOutcome
-    var audioMs: UInt32
-    var sttMs: UInt32?
-    var polishMs: UInt32?
-    var deliverMs: UInt32?
-    var releaseToInsertMs: UInt32?
-    var charCount: UInt32
-    var delivery: LastDelivery
-    var errorReason: FailureReason?
-}
-
-nonisolated struct DiagnosticsSnapshot: Equatable {
-    var process: DiagnosticsProcess
-    var microphone: PermissionState
-    var accessibilityTrusted: Bool
-    var listenEventAccess: Bool
-    var postEventAccess: Bool
-    var secureKeyboardInput: Bool
-    var hotkey: HotkeyState
-    var tapReceivedEvent: Bool
-    var tapReenableCount: UInt64
-    var speechModel: ModelId?
-    var speechModelLoaded: Bool
-    var lastDictation: LastDictation?
-}
 
 nonisolated struct PreviewResult: Codable {
     let text: String
@@ -329,8 +287,8 @@ nonisolated enum EngineEvent: Codable {
     func learnCorrection(_ id: HistoryId, heard: String, replacement: String) throws -> VocabEntry
     /// Takes out exactly what `wordLearned` told.
     func undoLearned(_ word: LearnedWord) throws
-    /// The newest dictations first, at most `limit` of them.
-    /// The newest dictations matching `search`, older than `before` when it is given.
+    /// The newest dictations matching `search` first, at most `limit` of them, and older than `before`
+    /// when it is given.
     func history(search: String, before: HistoryId?, limit: Int?) throws -> [HistoryEntry]
     func deleteHistory(_ id: HistoryId) throws
     func clearHistory() throws
@@ -371,8 +329,6 @@ nonisolated enum EngineEvent: Codable {
     func beginDictation(_ trigger: RecordingTrigger) throws
     func endDictation() throws
     func cancelDictation() throws
-    func diagnostics() -> DiagnosticsSnapshot
-    func diagnosticsJSON() throws -> String
     func logHotkeyArmState(_ state: HotkeyArmState, reason: String?)
     func logUpdate(_ step: FfiUpdateStep, version: String?, reason: String?)
     var buildInfo: BuildInfo { get }
@@ -397,25 +353,6 @@ extension EngineClient {
     func ensureHotkeyActive() async throws {}
     func appInFront(_ bundleId: String?, name: String) {}
     func fetchStatus() async -> EngineStatus { status }
-    func diagnostics() -> DiagnosticsSnapshot {
-        DiagnosticsSnapshot(
-            process: .app,
-            microphone: check(.microphone),
-            accessibilityTrusted: check(.accessibility) == .granted,
-            listenEventAccess: check(.inputMonitoring) == .granted,
-            postEventAccess: check(.accessibility) == .granted,
-            secureKeyboardInput: false,
-            hotkey: .notStarted,
-            tapReceivedEvent: false,
-            tapReenableCount: 0,
-            speechModel: settings.speechModel,
-            speechModelLoaded: false,
-            lastDictation: nil
-        )
-    }
-    func diagnosticsJSON() throws -> String {
-        throw EngineFailure(message: "Diagnostics snapshot JSON is unavailable.")
-    }
     func logHotkeyArmState(_ state: HotkeyArmState, reason: String? = nil) {}
     func logUpdate(_ step: FfiUpdateStep, version: String?, reason: String?) {}
     var buildInfo: BuildInfo { BuildInfo(InflectCore.buildInfo()) }

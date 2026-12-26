@@ -239,7 +239,16 @@ fn restart_after_opening(tokens: &[Token<'_>], start: usize, arena: &str) -> Opt
                         && !tokens[k + 1].has_newline_before()
                 })
             };
-            if joined(start, again + span - 1)
+            // "I know what it is, I know what it does": "what" is what it is, and the clause is whole.
+            let is_whole = is_auxiliary(tokens[again - 1].lower_str(arena))
+                && (start..again - 1).any(|k| {
+                    matches!(
+                        tokens[k].lower_str(arena),
+                        "what" | "where" | "who" | "how" | "that" | "all" | "as" | "than"
+                    )
+                });
+            if !is_whole
+                && joined(start, again + span - 1)
                 && is_stutter_trailing_sep(tokens[again - 1].trailing)
                 && (0..span).all(|k| {
                     tokens[start + k].lower_str(arena) == tokens[again + k].lower_str(arena)

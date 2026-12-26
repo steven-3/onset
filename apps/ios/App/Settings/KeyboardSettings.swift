@@ -8,9 +8,9 @@ struct KeyboardSettings: View {
         CardList {
             Section {
                 Button { model.openSetup(at: .keyboard) } label: {
-                    LabeledContent(settings.keyboardSeen == nil ? "Turn on the keyboard" : "Onset keyboard") {
+                    LabeledContent(settings.isKeyboardOn ? "Onset keyboard" : "Turn on the keyboard") {
                         HStack(spacing: Tokens.Space.small) {
-                            Text(settings.keyboardSeen == nil ? "Off" : "On").foregroundStyle(Palette.muted)
+                            Text(settings.isKeyboardOn ? "On" : "Off").foregroundStyle(Palette.muted)
                             Image(systemName: "chevron.right").font(.help.weight(.semibold)).foregroundStyle(.tertiary)
                                 .accessibilityHidden(true)
                         }

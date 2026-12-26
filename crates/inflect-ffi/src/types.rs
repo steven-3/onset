@@ -11,9 +11,8 @@ use inflect_core::{
     WarmPolicy, copy,
 };
 use inflect_engine::{
-    ClassificationConfidence, ClassificationKind, ConnectionVerdict, DiskUsage, GgufInspection,
-    HistoryQuery, HuggingFaceCandidate, HuggingFaceRepo, HuggingFaceSearchResult, ModelList,
-    PolishRun, TranscriptionRun, UpdateStep,
+    ConnectionVerdict, DiskUsage, HistoryQuery, HuggingFaceCandidate, HuggingFaceRepo,
+    HuggingFaceSearchResult, ModelList, PolishRun, UpdateStep,
 };
 use inflect_update::{
     Asset as UpdateAsset, AvailableUpdate, CheckOutcome, StagedUpdate, UpdateError,
@@ -21,47 +20,79 @@ use inflect_update::{
 use std::path::PathBuf;
 use thiserror::Error;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiPermissionKind {
-    Microphone,
-    Accessibility,
-    InputMonitoring,
+/// Declares the app's copy of an engine type whose variants or fields have the same names, and
+/// writes the conversions: `sent` to the app, `received` from it, or `both`. A field that differs
+/// converts by its own `From`.
+macro_rules! mirror {
+    ($way:ident $core:ident:
+        $(#[$meta:meta])*
+        pub enum $ffi:ident {
+            $($variant:ident $({ $($field:ident: $ty:ty),* $(,)? })?),* $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        pub enum $ffi {
+            $($variant $({ $($field: $ty),* })?),*
+        }
+        mirror!(@$way enum $core $ffi { $($variant $({ $($field),* })?),* });
+    };
+    ($way:ident $core:ident:
+        $(#[$meta:meta])*
+        pub struct $ffi:ident {
+            $($(#[$about:meta])* pub $field:ident: $ty:ty),* $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        pub struct $ffi {
+            $($(#[$about])* pub $field: $ty),*
+        }
+        mirror!(@$way struct $core $ffi { $($field),* });
+    };
+    (@both $shape:ident $core:ident $ffi:ident $body:tt) => {
+        mirror!(@from $shape $core $ffi $body);
+        mirror!(@from $shape $ffi $core $body);
+    };
+    (@sent $shape:ident $core:ident $ffi:ident $body:tt) => {
+        mirror!(@from $shape $core $ffi $body);
+    };
+    (@received $shape:ident $core:ident $ffi:ident $body:tt) => {
+        mirror!(@from $shape $ffi $core $body);
+    };
+    (@from enum $from:ident $to:ident { $($variant:ident $({ $($field:ident),* })?),* }) => {
+        impl From<$from> for $to {
+            fn from(value: $from) -> Self {
+                match value {
+                    $($from::$variant $({ $($field),* })? => {
+                        Self::$variant $({ $($field: $field.into()),* })?
+                    })*
+                }
+            }
+        }
+    };
+    (@from struct $from:ident $to:ident { $($field:ident),* }) => {
+        impl From<$from> for $to {
+            fn from(value: $from) -> Self {
+                Self { $($field: value.$field.into()),* }
+            }
+        }
+    };
 }
 
-impl From<PermissionKind> for FfiPermissionKind {
-    fn from(value: PermissionKind) -> Self {
-        match value {
-            PermissionKind::Microphone => Self::Microphone,
-            PermissionKind::Accessibility => Self::Accessibility,
-            PermissionKind::InputMonitoring => Self::InputMonitoring,
-        }
+mirror! { both PermissionKind:
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+    pub enum FfiPermissionKind {
+        Microphone,
+        Accessibility,
+        InputMonitoring,
     }
 }
 
-impl From<FfiPermissionKind> for PermissionKind {
-    fn from(value: FfiPermissionKind) -> Self {
-        match value {
-            FfiPermissionKind::Microphone => Self::Microphone,
-            FfiPermissionKind::Accessibility => Self::Accessibility,
-            FfiPermissionKind::InputMonitoring => Self::InputMonitoring,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiPermissionState {
-    Granted,
-    Denied,
-    NotDetermined,
-}
-
-impl From<PermissionState> for FfiPermissionState {
-    fn from(value: PermissionState) -> Self {
-        match value {
-            PermissionState::Granted => Self::Granted,
-            PermissionState::Denied => Self::Denied,
-            PermissionState::NotDetermined => Self::NotDetermined,
-        }
+mirror! { sent PermissionState:
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+    pub enum FfiPermissionState {
+        Granted,
+        Denied,
+        NotDetermined,
     }
 }
 
@@ -107,53 +138,26 @@ impl From<InflectError> for FfiError {
 
 impl From<UpdateError> for FfiError {
     fn from(err: UpdateError) -> Self {
-        match err {
-            UpdateError::Io(message) => Self::Io { message },
-            other => Self::Network {
-                message: other.to_string(),
-            },
+        Self::Network {
+            message: err.reason().to_owned(),
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiUpdateChannel {
-    Stable,
-    Nightly,
-}
-
-impl From<UpdateChannel> for FfiUpdateChannel {
-    fn from(value: UpdateChannel) -> Self {
-        match value {
-            UpdateChannel::Stable => Self::Stable,
-            UpdateChannel::Nightly => Self::Nightly,
-        }
+mirror! { both UpdateChannel:
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+    pub enum FfiUpdateChannel {
+        Stable,
+        Nightly,
     }
 }
 
-impl From<FfiUpdateChannel> for UpdateChannel {
-    fn from(value: FfiUpdateChannel) -> Self {
-        match value {
-            FfiUpdateChannel::Stable => Self::Stable,
-            FfiUpdateChannel::Nightly => Self::Nightly,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiBuildChannel {
-    Stable,
-    Nightly,
-    Dev,
-}
-
-impl From<BuildChannel> for FfiBuildChannel {
-    fn from(value: BuildChannel) -> Self {
-        match value {
-            BuildChannel::Stable => Self::Stable,
-            BuildChannel::Nightly => Self::Nightly,
-            BuildChannel::Dev => Self::Dev,
-        }
+mirror! { sent BuildChannel:
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+    pub enum FfiBuildChannel {
+        Stable,
+        Nightly,
+        Dev,
     }
 }
 
@@ -176,27 +180,11 @@ impl From<BuildInfo> for FfiBuildInfo {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
-pub struct FfiUpdateSettings {
-    pub channel: FfiUpdateChannel,
-    pub auto_check: bool,
-}
-
-impl From<UpdateSettings> for FfiUpdateSettings {
-    fn from(value: UpdateSettings) -> Self {
-        Self {
-            channel: value.channel.into(),
-            auto_check: value.auto_check,
-        }
-    }
-}
-
-impl From<FfiUpdateSettings> for UpdateSettings {
-    fn from(value: FfiUpdateSettings) -> Self {
-        Self {
-            channel: value.channel.into(),
-            auto_check: value.auto_check,
-        }
+mirror! { both UpdateSettings:
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiUpdateSettings {
+        pub channel: FfiUpdateChannel,
+        pub auto_check: bool,
     }
 }
 
@@ -336,27 +324,11 @@ impl From<FfiStagedUpdate> for StagedUpdate {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiRecordingTrigger {
-    Hold,
-    HandsFree,
-}
-
-impl From<RecordingTrigger> for FfiRecordingTrigger {
-    fn from(value: RecordingTrigger) -> Self {
-        match value {
-            RecordingTrigger::Hold => Self::Hold,
-            RecordingTrigger::HandsFree => Self::HandsFree,
-        }
-    }
-}
-
-impl From<FfiRecordingTrigger> for RecordingTrigger {
-    fn from(value: FfiRecordingTrigger) -> Self {
-        match value {
-            FfiRecordingTrigger::Hold => Self::Hold,
-            FfiRecordingTrigger::HandsFree => Self::HandsFree,
-        }
+mirror! { both RecordingTrigger:
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+    pub enum FfiRecordingTrigger {
+        Hold,
+        HandsFree,
     }
 }
 
@@ -397,92 +369,39 @@ pub struct FfiAccess {
     pub status: FfiEngineStatus,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
-pub struct FfiAudioLevel {
-    pub rms: f32,
-    pub peak: f32,
-}
-
-impl From<AudioLevel> for FfiAudioLevel {
-    fn from(value: AudioLevel) -> Self {
-        Self {
-            rms: value.rms,
-            peak: value.peak,
-        }
+mirror! { sent AudioLevel:
+    #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+    pub struct FfiAudioLevel {
+        pub rms: f32,
+        pub peak: f32,
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct FfiAudioDevice {
-    pub id: String,
-    pub name: String,
-    pub is_default: bool,
-}
-
-impl From<AudioDevice> for FfiAudioDevice {
-    fn from(value: AudioDevice) -> Self {
-        Self {
-            id: value.id,
-            name: value.name,
-            is_default: value.is_default,
-        }
+mirror! { sent AudioDevice:
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiAudioDevice {
+        pub id: String,
+        pub name: String,
+        pub is_default: bool,
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiModifier {
-    Control,
-    LeftControl,
-    RightControl,
-    Option,
-    LeftOption,
-    RightOption,
-    Shift,
-    LeftShift,
-    RightShift,
-    Command,
-    LeftCommand,
-    RightCommand,
-    Fn,
-}
-
-impl From<Modifier> for FfiModifier {
-    fn from(value: Modifier) -> Self {
-        match value {
-            Modifier::Control => Self::Control,
-            Modifier::LeftControl => Self::LeftControl,
-            Modifier::RightControl => Self::RightControl,
-            Modifier::Option => Self::Option,
-            Modifier::LeftOption => Self::LeftOption,
-            Modifier::RightOption => Self::RightOption,
-            Modifier::Shift => Self::Shift,
-            Modifier::LeftShift => Self::LeftShift,
-            Modifier::RightShift => Self::RightShift,
-            Modifier::Command => Self::Command,
-            Modifier::LeftCommand => Self::LeftCommand,
-            Modifier::RightCommand => Self::RightCommand,
-            Modifier::Fn => Self::Fn,
-        }
-    }
-}
-
-impl From<FfiModifier> for Modifier {
-    fn from(value: FfiModifier) -> Self {
-        match value {
-            FfiModifier::Control => Self::Control,
-            FfiModifier::LeftControl => Self::LeftControl,
-            FfiModifier::RightControl => Self::RightControl,
-            FfiModifier::Option => Self::Option,
-            FfiModifier::LeftOption => Self::LeftOption,
-            FfiModifier::RightOption => Self::RightOption,
-            FfiModifier::Shift => Self::Shift,
-            FfiModifier::LeftShift => Self::LeftShift,
-            FfiModifier::RightShift => Self::RightShift,
-            FfiModifier::Command => Self::Command,
-            FfiModifier::LeftCommand => Self::LeftCommand,
-            FfiModifier::RightCommand => Self::RightCommand,
-            FfiModifier::Fn => Self::Fn,
-        }
+mirror! { both Modifier:
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+    pub enum FfiModifier {
+        Control,
+        LeftControl,
+        RightControl,
+        Option,
+        LeftOption,
+        RightOption,
+        Shift,
+        LeftShift,
+        RightShift,
+        Command,
+        LeftCommand,
+        RightCommand,
+        Fn,
     }
 }
 
@@ -510,213 +429,77 @@ impl From<FfiHotkeyBinding> for HotkeyBinding {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiActivation {
-    Hold,
-    Toggle,
-    HoldAndDoubleTap,
-}
-
-impl From<Activation> for FfiActivation {
-    fn from(value: Activation) -> Self {
-        match value {
-            Activation::Hold => Self::Hold,
-            Activation::Toggle => Self::Toggle,
-            Activation::HoldAndDoubleTap => Self::HoldAndDoubleTap,
-        }
+mirror! { both Activation:
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+    pub enum FfiActivation {
+        Hold,
+        Toggle,
+        HoldAndDoubleTap,
     }
 }
 
-impl From<FfiActivation> for Activation {
-    fn from(value: FfiActivation) -> Self {
-        match value {
-            FfiActivation::Hold => Self::Hold,
-            FfiActivation::Toggle => Self::Toggle,
-            FfiActivation::HoldAndDoubleTap => Self::HoldAndDoubleTap,
-        }
+mirror! { both PasteBehavior:
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiPasteBehavior {
+        pub paste_at_cursor: bool,
+        pub restore_clipboard: bool,
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
-pub struct FfiPasteBehavior {
-    pub paste_at_cursor: bool,
-    pub restore_clipboard: bool,
-}
-
-impl From<PasteBehavior> for FfiPasteBehavior {
-    fn from(value: PasteBehavior) -> Self {
-        Self {
-            paste_at_cursor: value.paste_at_cursor,
-            restore_clipboard: value.restore_clipboard,
-        }
+mirror! { both WarmPolicy:
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiWarmPolicy {
+        pub unload_after_idle_secs: Option<u32>,
+        pub preroll_ms: u32,
     }
 }
 
-impl From<FfiPasteBehavior> for PasteBehavior {
-    fn from(value: FfiPasteBehavior) -> Self {
-        Self {
-            paste_at_cursor: value.paste_at_cursor,
-            restore_clipboard: value.restore_clipboard,
-        }
+mirror! { both HistoryPolicy:
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiHistoryPolicy {
+        pub enabled: bool,
+        pub max_entries: Option<u32>,
+        pub retention_days: Option<u32>,
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
-pub struct FfiWarmPolicy {
-    pub unload_after_idle_secs: Option<u32>,
-    pub preroll_ms: u32,
-}
-
-impl From<WarmPolicy> for FfiWarmPolicy {
-    fn from(value: WarmPolicy) -> Self {
-        Self {
-            unload_after_idle_secs: value.unload_after_idle_secs,
-            preroll_ms: value.preroll_ms,
-        }
+mirror! { both ModeKind:
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+    pub enum FfiModeKind {
+        Raw,
+        Clean,
+        Professional,
+        Custom { instructions: String },
+        Casual,
+        Prompt,
     }
 }
 
-impl From<FfiWarmPolicy> for WarmPolicy {
-    fn from(value: FfiWarmPolicy) -> Self {
-        Self {
-            unload_after_idle_secs: value.unload_after_idle_secs,
-            preroll_ms: value.preroll_ms,
-        }
+mirror! { both Style:
+    /// How a dictation is written for a kind of app.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+    pub enum FfiStyle {
+        Professional,
+        Casual,
+        Prompt,
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
-pub struct FfiHistoryPolicy {
-    pub enabled: bool,
-    pub max_entries: Option<u32>,
-    pub retention_days: Option<u32>,
-}
-
-impl From<HistoryPolicy> for FfiHistoryPolicy {
-    fn from(value: HistoryPolicy) -> Self {
-        Self {
-            enabled: value.enabled,
-            max_entries: value.max_entries,
-            retention_days: value.retention_days,
-        }
-    }
-}
-
-impl From<FfiHistoryPolicy> for HistoryPolicy {
-    fn from(value: FfiHistoryPolicy) -> Self {
-        Self {
-            enabled: value.enabled,
-            max_entries: value.max_entries,
-            retention_days: value.retention_days,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiModeKind {
-    Raw,
-    Clean,
-    Professional,
-    Custom { instructions: String },
-    Casual,
-    Prompt,
-}
-
-impl From<ModeKind> for FfiModeKind {
-    fn from(value: ModeKind) -> Self {
-        match value {
-            ModeKind::Raw => Self::Raw,
-            ModeKind::Clean => Self::Clean,
-            ModeKind::Professional => Self::Professional,
-            ModeKind::Custom { instructions } => Self::Custom { instructions },
-            ModeKind::Casual => Self::Casual,
-            ModeKind::Prompt => Self::Prompt,
-        }
-    }
-}
-
-impl From<FfiModeKind> for ModeKind {
-    fn from(value: FfiModeKind) -> Self {
-        match value {
-            FfiModeKind::Raw => Self::Raw,
-            FfiModeKind::Clean => Self::Clean,
-            FfiModeKind::Professional => Self::Professional,
-            FfiModeKind::Custom { instructions } => Self::Custom { instructions },
-            FfiModeKind::Casual => Self::Casual,
-            FfiModeKind::Prompt => Self::Prompt,
-        }
-    }
-}
-
-/// How a dictation is written for a kind of app.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiStyle {
-    Professional,
-    Casual,
-    Prompt,
-}
-
-impl From<Style> for FfiStyle {
-    fn from(value: Style) -> Self {
-        match value {
-            Style::Professional => Self::Professional,
-            Style::Casual => Self::Casual,
-            Style::Prompt => Self::Prompt,
-        }
-    }
-}
-
-impl From<FfiStyle> for Style {
-    fn from(value: FfiStyle) -> Self {
-        match value {
-            FfiStyle::Professional => Self::Professional,
-            FfiStyle::Casual => Self::Casual,
-            FfiStyle::Prompt => Self::Prompt,
-        }
-    }
-}
-
-/// One rule of the app styles table, as Settings lists it.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct FfiStyleRule {
-    /// A built-in rule's id, or the app's own for a rule the user added ("app:<bundle id>").
-    pub id: String,
-    pub name: String,
-    pub style: FfiStyle,
-    pub enabled: bool,
-    /// Bundle ids (Mac), AppUserModelIDs or exe names (Windows). A trailing `*` matches any ending.
-    pub apps: Vec<String>,
-    /// Pages in a browser, by the name that ends the page title. Built-in rules only.
-    pub sites: Vec<String>,
-    /// A built-in rule can be restyled and turned off, not removed; its apps come from the table.
-    pub built_in: bool,
-}
-
-impl From<StyleRule> for FfiStyleRule {
-    fn from(value: StyleRule) -> Self {
-        Self {
-            id: value.id,
-            name: value.name,
-            style: value.style.into(),
-            enabled: value.enabled,
-            apps: value.apps,
-            sites: value.sites,
-            built_in: value.built_in,
-        }
-    }
-}
-
-impl From<FfiStyleRule> for StyleRule {
-    fn from(value: FfiStyleRule) -> Self {
-        Self {
-            id: value.id,
-            name: value.name,
-            style: value.style.into(),
-            enabled: value.enabled,
-            apps: value.apps,
-            sites: value.sites,
-            built_in: value.built_in,
-        }
+mirror! { both StyleRule:
+    /// One rule of the app styles table, as Settings lists it.
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiStyleRule {
+        /// A built-in rule's id, or the app's own for a rule the user added ("app:<bundle id>").
+        pub id: String,
+        pub name: String,
+        pub style: FfiStyle,
+        pub enabled: bool,
+        /// Bundle ids (Mac), AppUserModelIDs or exe names (Windows). A trailing `*` matches any ending.
+        pub apps: Vec<String>,
+        /// Pages in a browser, by the name that ends the page title. Built-in rules only.
+        pub sites: Vec<String>,
+        /// A built-in rule can be restyled and turned off, not removed; its apps come from the table.
+        pub built_in: bool,
     }
 }
 
@@ -764,35 +547,15 @@ impl From<AppliedStyle> for FfiAppliedStyle {
     }
 }
 
-/// What Onset learned from a correction in the text field, and what Undo takes back.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct FfiLearnedWord {
-    pub entry_id: String,
-    pub term: String,
-    pub heard: String,
-    /// The word is new in Vocabulary. Otherwise only `heard` was added to it.
-    pub created: bool,
-}
-
-impl From<LearnedWord> for FfiLearnedWord {
-    fn from(value: LearnedWord) -> Self {
-        Self {
-            entry_id: value.entry_id.0,
-            term: value.term,
-            heard: value.heard,
-            created: value.created,
-        }
-    }
-}
-
-impl From<FfiLearnedWord> for LearnedWord {
-    fn from(value: FfiLearnedWord) -> Self {
-        Self {
-            entry_id: VocabId::new(value.entry_id),
-            term: value.term,
-            heard: value.heard,
-            created: value.created,
-        }
+mirror! { both LearnedWord:
+    /// What Onset learned from a correction in the text field, and what Undo takes back.
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiLearnedWord {
+        pub entry_id: String,
+        pub term: String,
+        pub heard: String,
+        /// The word is new in Vocabulary. Otherwise only `heard` was added to it.
+        pub created: bool,
     }
 }
 
@@ -867,33 +630,13 @@ impl From<FfiPolishBackend> for PolishBackend {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct FfiMode {
-    pub id: String,
-    pub name: String,
-    pub kind: FfiModeKind,
-    pub polish: FfiPolishBackend,
-}
-
-impl From<Mode> for FfiMode {
-    fn from(value: Mode) -> Self {
-        Self {
-            id: value.id.0,
-            name: value.name,
-            kind: value.kind.into(),
-            polish: value.polish.into(),
-        }
-    }
-}
-
-impl From<FfiMode> for Mode {
-    fn from(value: FfiMode) -> Self {
-        Self {
-            id: ModeId::new(value.id),
-            name: value.name,
-            kind: value.kind.into(),
-            polish: value.polish.into(),
-        }
+mirror! { both Mode:
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiMode {
+        pub id: String,
+        pub name: String,
+        pub kind: FfiModeKind,
+        pub polish: FfiPolishBackend,
     }
 }
 
@@ -969,47 +712,21 @@ impl From<FfiProviderKind> for ProviderKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct FfiProviderConfig {
-    pub id: String,
-    pub name: String,
-    pub kind: FfiProviderKind,
-}
-
-impl From<ProviderConfig> for FfiProviderConfig {
-    fn from(value: ProviderConfig) -> Self {
-        Self {
-            id: value.id.0,
-            name: value.name,
-            kind: value.kind.into(),
-        }
+mirror! { both ProviderConfig:
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiProviderConfig {
+        pub id: String,
+        pub name: String,
+        pub kind: FfiProviderKind,
     }
 }
 
-impl From<FfiProviderConfig> for ProviderConfig {
-    fn from(value: FfiProviderConfig) -> Self {
-        Self {
-            id: ProviderId::new(value.id),
-            name: value.name,
-            kind: value.kind.into(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiProviderProtocol {
-    OpenAiCompatible,
-    Anthropic,
-    Gemini,
-}
-
-impl From<ProviderProtocol> for FfiProviderProtocol {
-    fn from(value: ProviderProtocol) -> Self {
-        match value {
-            ProviderProtocol::OpenAiCompatible => Self::OpenAiCompatible,
-            ProviderProtocol::Anthropic => Self::Anthropic,
-            ProviderProtocol::Gemini => Self::Gemini,
-        }
+mirror! { sent ProviderProtocol:
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+    pub enum FfiProviderProtocol {
+        OpenAiCompatible,
+        Anthropic,
+        Gemini,
     }
 }
 
@@ -1036,22 +753,13 @@ impl From<&ProviderPreset> for FfiProviderPreset {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiConnectionVerdict {
-    Works,
-    BadKey { detail: String },
-    WrongModel { detail: String },
-    Unreachable { detail: String },
-}
-
-impl From<ConnectionVerdict> for FfiConnectionVerdict {
-    fn from(value: ConnectionVerdict) -> Self {
-        match value {
-            ConnectionVerdict::Works => Self::Works,
-            ConnectionVerdict::BadKey { detail } => Self::BadKey { detail },
-            ConnectionVerdict::WrongModel { detail } => Self::WrongModel { detail },
-            ConnectionVerdict::Unreachable { detail } => Self::Unreachable { detail },
-        }
+mirror! { sent ConnectionVerdict:
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+    pub enum FfiConnectionVerdict {
+        Works,
+        BadKey { detail: String },
+        WrongModel { detail: String },
+        Unreachable { detail: String },
     }
 }
 
@@ -1139,50 +847,23 @@ impl From<FfiSettings> for Settings {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiVocabSource {
-    Manual,
-    Learned,
-}
-
-impl From<VocabSource> for FfiVocabSource {
-    fn from(value: VocabSource) -> Self {
-        match value {
-            VocabSource::Manual => Self::Manual,
-            VocabSource::Learned => Self::Learned,
-        }
+mirror! { both VocabSource:
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+    pub enum FfiVocabSource {
+        Manual,
+        Learned,
     }
 }
 
-impl From<FfiVocabSource> for VocabSource {
-    fn from(value: FfiVocabSource) -> Self {
-        match value {
-            FfiVocabSource::Manual => Self::Manual,
-            FfiVocabSource::Learned => Self::Learned,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct FfiVocabEntry {
-    pub id: String,
-    pub term: String,
-    pub heard_as: Vec<String>,
-    pub source: FfiVocabSource,
-    pub enabled: bool,
-    pub hits: u32,
-}
-
-impl From<VocabEntry> for FfiVocabEntry {
-    fn from(value: VocabEntry) -> Self {
-        Self {
-            id: value.id.0,
-            term: value.term,
-            heard_as: value.heard_as,
-            source: value.source.into(),
-            enabled: value.enabled,
-            hits: value.hits,
-        }
+mirror! { sent VocabEntry:
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiVocabEntry {
+        pub id: String,
+        pub term: String,
+        pub heard_as: Vec<String>,
+        pub source: FfiVocabSource,
+        pub enabled: bool,
+        pub hits: u32,
     }
 }
 
@@ -1201,12 +882,14 @@ impl From<FfiVocabEntry> for VocabEntry {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct FfiAppContext {
-    pub bundle_id: Option<String>,
-    pub app_name: String,
-    pub window_title: Option<String>,
-    pub is_secure_field: bool,
+mirror! { sent AppContext:
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiAppContext {
+        pub bundle_id: Option<String>,
+        pub app_name: String,
+        pub window_title: Option<String>,
+        pub is_secure_field: bool,
+    }
 }
 
 /// Without the page of a browser, which never leaves the engine.
@@ -1223,35 +906,14 @@ impl From<FfiAppContext> for AppContext {
     }
 }
 
-impl From<AppContext> for FfiAppContext {
-    fn from(value: AppContext) -> Self {
-        Self {
-            bundle_id: value.bundle_id,
-            app_name: value.app_name,
-            window_title: value.window_title,
-            is_secure_field: value.is_secure_field,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
-pub struct FfiTimings {
-    pub key_down_to_first_sample_ms: Option<u32>,
-    pub stt_ms: Option<u32>,
-    pub polish_ms: Option<u32>,
-    pub deliver_ms: Option<u32>,
-    pub release_to_insert_ms: Option<u32>,
-}
-
-impl From<Timings> for FfiTimings {
-    fn from(value: Timings) -> Self {
-        Self {
-            key_down_to_first_sample_ms: value.key_down_to_first_sample_ms,
-            stt_ms: value.stt_ms,
-            polish_ms: value.polish_ms,
-            deliver_ms: value.deliver_ms,
-            release_to_insert_ms: value.release_to_insert_ms,
-        }
+mirror! { sent Timings:
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiTimings {
+        pub key_down_to_first_sample_ms: Option<u32>,
+        pub stt_ms: Option<u32>,
+        pub polish_ms: Option<u32>,
+        pub deliver_ms: Option<u32>,
+        pub release_to_insert_ms: Option<u32>,
     }
 }
 
@@ -1288,18 +950,11 @@ pub enum FfiHistoryStatus {
     Cancelled,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiNotPastedReason {
-    DeliveryFailed,
-    SecureField,
-}
-
-impl From<FfiNotPastedReason> for NotPastedReason {
-    fn from(value: FfiNotPastedReason) -> Self {
-        match value {
-            FfiNotPastedReason::DeliveryFailed => Self::DeliveryFailed,
-            FfiNotPastedReason::SecureField => Self::SecureField,
-        }
+mirror! { both NotPastedReason:
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+    pub enum FfiNotPastedReason {
+        DeliveryFailed,
+        SecureField,
     }
 }
 
@@ -1308,10 +963,7 @@ impl From<HistoryStatus> for FfiHistoryStatus {
         match value {
             HistoryStatus::Delivered => Self::Delivered,
             HistoryStatus::NotPasted(reason) => Self::NotPasted {
-                reason: match reason {
-                    NotPastedReason::DeliveryFailed => FfiNotPastedReason::DeliveryFailed,
-                    NotPastedReason::SecureField => FfiNotPastedReason::SecureField,
-                },
+                reason: reason.into(),
             },
             HistoryStatus::Cancelled => Self::Cancelled,
         }
@@ -1361,30 +1013,12 @@ impl From<FfiHistoryQuery> for HistoryQuery {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiModelKind {
-    Speech,
-    Llm,
-    Speaker,
-}
-
-impl From<ModelKind> for FfiModelKind {
-    fn from(value: ModelKind) -> Self {
-        match value {
-            ModelKind::Speech => Self::Speech,
-            ModelKind::Llm => Self::Llm,
-            ModelKind::Speaker => Self::Speaker,
-        }
-    }
-}
-
-impl From<FfiModelKind> for ModelKind {
-    fn from(value: FfiModelKind) -> Self {
-        match value {
-            FfiModelKind::Speech => Self::Speech,
-            FfiModelKind::Llm => Self::Llm,
-            FfiModelKind::Speaker => Self::Speaker,
-        }
+mirror! { both ModelKind:
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+    pub enum FfiModelKind {
+        Speech,
+        Llm,
+        Speaker,
     }
 }
 
@@ -1443,60 +1077,22 @@ impl From<FfiModelSource> for ModelSource {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
-pub struct FfiModelCapabilities {
-    pub vocabulary_hints: bool,
-    pub word_timings: bool,
-    pub streaming: bool,
-}
-
-impl From<ModelCapabilities> for FfiModelCapabilities {
-    fn from(value: ModelCapabilities) -> Self {
-        Self {
-            vocabulary_hints: value.vocabulary_hints,
-            word_timings: value.word_timings,
-            streaming: value.streaming,
-        }
+mirror! { both ModelCapabilities:
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiModelCapabilities {
+        pub vocabulary_hints: bool,
+        pub word_timings: bool,
+        pub streaming: bool,
     }
 }
 
-impl From<FfiModelCapabilities> for ModelCapabilities {
-    fn from(value: FfiModelCapabilities) -> Self {
-        Self {
-            vocabulary_hints: value.vocabulary_hints,
-            word_timings: value.word_timings,
-            streaming: value.streaming,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct FfiModelBenchmarks {
-    pub label: Option<String>,
-    pub word_errors: Option<u32>,
-    pub reference_words: Option<u32>,
-    pub median_infer_ms: Option<u32>,
-}
-
-impl From<ModelBenchmarks> for FfiModelBenchmarks {
-    fn from(value: ModelBenchmarks) -> Self {
-        Self {
-            label: value.label,
-            word_errors: value.word_errors,
-            reference_words: value.reference_words,
-            median_infer_ms: value.median_infer_ms,
-        }
-    }
-}
-
-impl From<FfiModelBenchmarks> for ModelBenchmarks {
-    fn from(value: FfiModelBenchmarks) -> Self {
-        Self {
-            label: value.label,
-            word_errors: value.word_errors,
-            reference_words: value.reference_words,
-            median_infer_ms: value.median_infer_ms,
-        }
+mirror! { both ModelBenchmarks:
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiModelBenchmarks {
+        pub label: Option<String>,
+        pub word_errors: Option<u32>,
+        pub reference_words: Option<u32>,
+        pub median_infer_ms: Option<u32>,
     }
 }
 
@@ -1602,152 +1198,63 @@ impl From<ModelList> for FfiModelList {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiDownloadPhase {
-    Resolving,
-    Downloading,
-    Verifying,
-    Completed,
-    Failed { message: String },
-}
-
-impl From<DownloadPhase> for FfiDownloadPhase {
-    fn from(value: DownloadPhase) -> Self {
-        match value {
-            DownloadPhase::Resolving => Self::Resolving,
-            DownloadPhase::Downloading => Self::Downloading,
-            DownloadPhase::Verifying => Self::Verifying,
-            DownloadPhase::Completed => Self::Completed,
-            DownloadPhase::Failed { message } => Self::Failed { message },
-        }
+mirror! { sent DownloadPhase:
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+    pub enum FfiDownloadPhase {
+        Resolving,
+        Downloading,
+        Verifying,
+        Completed,
+        Failed { message: String },
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct FfiDownloadProgress {
-    pub model_id: String,
-    pub downloaded_bytes: u64,
-    pub total_bytes: Option<u64>,
-    pub phase: FfiDownloadPhase,
-}
-
-impl From<DownloadProgress> for FfiDownloadProgress {
-    fn from(value: DownloadProgress) -> Self {
-        Self {
-            model_id: value.model_id.0,
-            downloaded_bytes: value.downloaded_bytes,
-            total_bytes: value.total_bytes,
-            phase: value.phase.into(),
-        }
+mirror! { sent DownloadProgress:
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiDownloadProgress {
+        pub model_id: String,
+        pub downloaded_bytes: u64,
+        pub total_bytes: Option<u64>,
+        pub phase: FfiDownloadPhase,
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct FfiTranscriptionRun {
-    pub raw_text: String,
-    pub final_text: String,
-    pub audio_ms: u32,
-    pub timings: FfiTimings,
-}
-
-impl From<TranscriptionRun> for FfiTranscriptionRun {
-    fn from(value: TranscriptionRun) -> Self {
-        Self {
-            raw_text: value.raw_text,
-            final_text: value.final_text,
-            audio_ms: value.audio_ms,
-            timings: value.timings.into(),
-        }
+mirror! { sent PolishRun:
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiPolishRun {
+        pub raw_text: String,
+        pub final_text: String,
+        pub mode_id: String,
+        pub used_llm: bool,
+        pub fallback_reason: Option<String>,
+        pub rules_ms: u32,
+        pub llm_ms: Option<u32>,
+        pub total_ms: u32,
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct FfiPolishRun {
-    pub raw_text: String,
-    pub final_text: String,
-    pub mode_id: String,
-    pub used_llm: bool,
-    pub fallback_reason: Option<String>,
-    pub rules_ms: u32,
-    pub llm_ms: Option<u32>,
-    pub total_ms: u32,
-}
-
-impl From<PolishRun> for FfiPolishRun {
-    fn from(value: PolishRun) -> Self {
-        Self {
-            raw_text: value.raw_text,
-            final_text: value.final_text,
-            mode_id: value.mode_id.0,
-            used_llm: value.used_llm,
-            fallback_reason: value.fallback_reason,
-            rules_ms: value.rules_ms,
-            llm_ms: value.llm_ms,
-            total_ms: value.total_ms,
-        }
+mirror! { sent DiskUsage:
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiDiskUsage {
+        pub managed_bytes: u64,
+        pub partial_bytes: u64,
+        pub external_bytes: u64,
+        pub models_dir_bytes: u64,
+        pub total_bytes: u64,
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
-pub struct FfiDiskUsage {
-    pub managed_bytes: u64,
-    pub partial_bytes: u64,
-    pub external_bytes: u64,
-    pub models_dir_bytes: u64,
-    pub total_bytes: u64,
-}
-
-impl From<DiskUsage> for FfiDiskUsage {
-    fn from(value: DiskUsage) -> Self {
-        Self {
-            managed_bytes: value.managed_bytes,
-            partial_bytes: value.partial_bytes,
-            external_bytes: value.external_bytes,
-            models_dir_bytes: value.models_dir_bytes,
-            total_bytes: value.total_bytes,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct FfiHuggingFaceCandidate {
-    pub repo: String,
-    pub revision: String,
-    pub filename: String,
-    pub size_bytes: u64,
-    pub sha256: Option<String>,
-    pub download_url: String,
-    pub license: String,
-    pub languages: Vec<String>,
-}
-
-impl From<HuggingFaceCandidate> for FfiHuggingFaceCandidate {
-    fn from(value: HuggingFaceCandidate) -> Self {
-        Self {
-            repo: value.repo,
-            revision: value.revision,
-            filename: value.filename,
-            size_bytes: value.size_bytes,
-            sha256: value.sha256,
-            download_url: value.download_url,
-            license: value.license,
-            languages: value.languages,
-        }
-    }
-}
-
-impl From<FfiHuggingFaceCandidate> for HuggingFaceCandidate {
-    fn from(value: FfiHuggingFaceCandidate) -> Self {
-        Self {
-            repo: value.repo,
-            revision: value.revision,
-            filename: value.filename,
-            size_bytes: value.size_bytes,
-            sha256: value.sha256,
-            download_url: value.download_url,
-            license: value.license,
-            languages: value.languages,
-        }
+mirror! { both HuggingFaceCandidate:
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiHuggingFaceCandidate {
+        pub repo: String,
+        pub revision: String,
+        pub filename: String,
+        pub size_bytes: u64,
+        pub sha256: Option<String>,
+        pub download_url: String,
+        pub license: String,
+        pub languages: Vec<String>,
     }
 }
 
@@ -1778,166 +1285,48 @@ impl From<HuggingFaceRepo> for FfiHuggingFaceRepo {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct FfiHuggingFaceSearchResult {
-    pub repo: String,
-    pub downloads: u64,
-    pub likes: u64,
-    pub pipeline_tag: Option<String>,
-    pub license: Option<String>,
-    pub gated: bool,
-}
-
-impl From<HuggingFaceSearchResult> for FfiHuggingFaceSearchResult {
-    fn from(value: HuggingFaceSearchResult) -> Self {
-        Self {
-            repo: value.repo,
-            downloads: value.downloads,
-            likes: value.likes,
-            pipeline_tag: value.pipeline_tag,
-            license: value.license,
-            gated: value.gated,
-        }
+mirror! { sent HuggingFaceSearchResult:
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiHuggingFaceSearchResult {
+        pub repo: String,
+        pub downloads: u64,
+        pub likes: u64,
+        pub pipeline_tag: Option<String>,
+        pub license: Option<String>,
+        pub gated: bool,
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiClassificationKind {
-    Speech,
-    Llm,
-    Unknown,
-}
-
-impl From<ClassificationKind> for FfiClassificationKind {
-    fn from(value: ClassificationKind) -> Self {
-        match value {
-            ClassificationKind::Speech => Self::Speech,
-            ClassificationKind::Llm => Self::Llm,
-            ClassificationKind::Unknown => Self::Unknown,
-        }
+mirror! { sent SettingPlatform:
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+    pub enum FfiSettingPlatform {
+        MacOs,
+        Windows,
+        Linux,
+        Ios,
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiClassificationConfidence {
-    High,
-    Medium,
-    Low,
-}
-
-impl From<ClassificationConfidence> for FfiClassificationConfidence {
-    fn from(value: ClassificationConfidence) -> Self {
-        match value {
-            ClassificationConfidence::High => Self::High,
-            ClassificationConfidence::Medium => Self::Medium,
-            ClassificationConfidence::Low => Self::Low,
-        }
+mirror! { sent SettingGroup:
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+    pub enum FfiSettingGroup {
+        Dictation,
+        AppStyles,
+        TextInsertion,
+        StartupAndSound,
+        Updates,
+        History,
+        Memory,
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct FfiGgufInspection {
-    pub version: u32,
-    pub tensor_count: u64,
-    pub kv_count: u64,
-    pub kv_read: u64,
-    pub truncated: bool,
-    pub architecture: Option<String>,
-    pub name: Option<String>,
-    pub general_type: Option<String>,
-    pub file_type: Option<u32>,
-    pub license: Option<String>,
-    pub languages: Vec<String>,
-    pub streaming: Option<bool>,
-    pub word_timestamps: Option<bool>,
-    pub kind: FfiClassificationKind,
-    pub confidence: FfiClassificationConfidence,
-    pub reason: String,
-}
-
-impl From<GgufInspection> for FfiGgufInspection {
-    fn from(value: GgufInspection) -> Self {
-        Self {
-            version: value.version,
-            tensor_count: value.tensor_count,
-            kv_count: value.kv_count,
-            kv_read: value.kv_read,
-            truncated: value.truncated,
-            architecture: value.architecture,
-            name: value.name,
-            general_type: value.general_type,
-            file_type: value.file_type,
-            license: value.license,
-            languages: value.languages,
-            streaming: value.streaming,
-            word_timestamps: value.word_timestamps,
-            kind: value.kind.into(),
-            confidence: value.confidence.into(),
-            reason: value.reason,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiSettingPlatform {
-    MacOs,
-    Windows,
-    Linux,
-    Ios,
-}
-
-impl From<SettingPlatform> for FfiSettingPlatform {
-    fn from(value: SettingPlatform) -> Self {
-        match value {
-            SettingPlatform::MacOs => Self::MacOs,
-            SettingPlatform::Windows => Self::Windows,
-            SettingPlatform::Linux => Self::Linux,
-            SettingPlatform::Ios => Self::Ios,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiSettingGroup {
-    Dictation,
-    AppStyles,
-    TextInsertion,
-    StartupAndSound,
-    Updates,
-    History,
-    Memory,
-}
-
-impl From<SettingGroup> for FfiSettingGroup {
-    fn from(value: SettingGroup) -> Self {
-        match value {
-            SettingGroup::Dictation => Self::Dictation,
-            SettingGroup::AppStyles => Self::AppStyles,
-            SettingGroup::TextInsertion => Self::TextInsertion,
-            SettingGroup::StartupAndSound => Self::StartupAndSound,
-            SettingGroup::Updates => Self::Updates,
-            SettingGroup::History => Self::History,
-            SettingGroup::Memory => Self::Memory,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiSettingListSource {
-    Microphones,
-    SpeechModels,
-    Languages,
-    Modes,
-}
-
-impl From<SettingListSource> for FfiSettingListSource {
-    fn from(value: SettingListSource) -> Self {
-        match value {
-            SettingListSource::Microphones => Self::Microphones,
-            SettingListSource::SpeechModels => Self::SpeechModels,
-            SettingListSource::Languages => Self::Languages,
-            SettingListSource::Modes => Self::Modes,
-        }
+mirror! { sent SettingListSource:
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+    pub enum FfiSettingListSource {
+        Microphones,
+        SpeechModels,
+        Languages,
+        Modes,
     }
 }
 
@@ -2116,9 +1505,16 @@ pub struct FfiSharedCopy {
     pub models_speech: String,
     pub models_rewriting: String,
     pub models_services: String,
+    pub mic_not_connected: String,
     pub update_restart: String,
     pub update_open_releases: String,
     pub update_dictation_unsaved: String,
+    pub update_current: String,
+    pub update_stuck: String,
+    pub update_goes_on: String,
+    pub update_restarts: String,
+    pub update_later: String,
+    pub update_close: String,
 }
 
 /// What the updater is doing, for the one line the app shows about it.
@@ -2140,41 +1536,23 @@ pub enum FfiUpdateLine {
     Done { version: String },
 }
 
-/// One step of the updater, written as one line to the app's log.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiUpdateStep {
-    Waiting,
-    Checking,
-    UpToDate,
-    CheckFailed,
-    NewerFormat,
-    Downloading,
-    DownloadFailed,
-    Ready,
-    Installing,
-    Refused,
-    InstallFailed,
-    Installed,
-    Done,
-}
-
-impl From<FfiUpdateStep> for UpdateStep {
-    fn from(value: FfiUpdateStep) -> Self {
-        match value {
-            FfiUpdateStep::Waiting => Self::Waiting,
-            FfiUpdateStep::Checking => Self::Checking,
-            FfiUpdateStep::UpToDate => Self::UpToDate,
-            FfiUpdateStep::CheckFailed => Self::CheckFailed,
-            FfiUpdateStep::NewerFormat => Self::NewerFormat,
-            FfiUpdateStep::Downloading => Self::Downloading,
-            FfiUpdateStep::DownloadFailed => Self::DownloadFailed,
-            FfiUpdateStep::Ready => Self::Ready,
-            FfiUpdateStep::Installing => Self::Installing,
-            FfiUpdateStep::Refused => Self::Refused,
-            FfiUpdateStep::InstallFailed => Self::InstallFailed,
-            FfiUpdateStep::Installed => Self::Installed,
-            FfiUpdateStep::Done => Self::Done,
-        }
+mirror! { received UpdateStep:
+    /// One step of the updater, written as one line to the app's log.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+    pub enum FfiUpdateStep {
+        Waiting,
+        Checking,
+        UpToDate,
+        CheckFailed,
+        NewerFormat,
+        Downloading,
+        DownloadFailed,
+        Ready,
+        Installing,
+        Refused,
+        InstallFailed,
+        Installed,
+        Done,
     }
 }
 

@@ -677,12 +677,26 @@ fn without_lead_in(sentence: &str, first: bool) -> (&str, &str) {
             return (joined, rest);
         };
         let before = rest;
-        rest = rest[end..].trim_start_matches([',', ' ', '.', '!', '?', '…', ':', '-']);
+        rest = without_marks(&rest[end..]);
         joined = if matches!(phrase, "but" | "so") && !first {
             before
         } else {
             rest
         };
+    }
+}
+
+/// `text` from its first word on. The dot of ".env" and the dashes of "--force" are a part of it.
+fn without_marks(text: &str) -> &str {
+    let is_mark = |c: char| ",. !?…:-".contains(c);
+    let rest = text.trim_start_matches(is_mark);
+    let marks = &text[..text.len() - rest.len()];
+    let own = marks.rsplit(' ').next().unwrap_or_default();
+    let of_the_word = marks.contains(' ') && matches!(own, "." | "-" | "--");
+    if of_the_word {
+        &text[marks.len() - own.len()..]
+    } else {
+        rest
     }
 }
 
@@ -988,20 +1002,23 @@ fn without_repeat(text: &str) -> String {
     let words = words_of(text);
     for (at, three) in words.windows(3).enumerate() {
         let (one, two) = (&three[0], &three[1]);
-        // "Baden Baden is nice" and "check if Bora Bora is far" name one place.
-        let is_over = is_order(&text[..one.end])
-            && !words[..at].iter().any(|word| {
-                matches!(
-                    word.lower.as_str(),
-                    "if" | "whether" | "that" | "why" | "how" | "when"
-                )
-            });
+        // "Baden Baden is nice" and "check if Bora Bora is far" name one place. This reads the text
+        // up to here, so it is asked last.
+        let is_over = || {
+            is_order(&text[..one.end])
+                && !words[..at].iter().any(|word| {
+                    matches!(
+                        word.lower.as_str(),
+                        "if" | "whether" | "that" | "why" | "how" | "when"
+                    )
+                })
+        };
         if at > 0
-            && is_over
             && one.text == two.text
             && one.text.starts_with(char::is_uppercase)
             && is_a_finite_verb(&three[2].lower)
             && text[one.end..two.start].trim().is_empty()
+            && is_over()
         {
             return format!("{}, {}", &text[..one.end], &text[two.start..]);
         }
@@ -1455,10 +1472,12 @@ fn in_quotes(text: &str, at: usize) -> bool {
 }
 
 fn strip_start<'a>(text: &'a str, start: &str) -> Option<&'a str> {
-    let head = text.get(..start.len())?;
-    head.replace('’', "'")
-        .eq_ignore_ascii_case(start)
-        .then(|| &text[start.len()..])
+    let mut rest = text.chars();
+    let same = |said: char, c: char| said.eq_ignore_ascii_case(&c) || (said == '’' && c == '\'');
+    start
+        .chars()
+        .all(|c| rest.next().is_some_and(|said| same(said, c)))
+        .then_some(rest.as_str())
 }
 
 /// What the step for corrections leaves standing and a request shows for certain: a value that is

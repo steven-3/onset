@@ -686,7 +686,7 @@ struct Behavior {
         precondition(face(hold, "Could").height == 72 && face(hold, "Could", after: words).height == 94, "a correction closed a line")
         precondition(face(hold, "Could", after: face(.error("No"))).height == 72)
         for state in [PillState.inserted(.app("Notes")), .noModel, .permission(.microphone), .notPasted(.deliveryFailed),
-                      .notPasted(.secureField, blockedBy: "1Password"), .hint("Right Command", "Clean"),
+                      .notPasted(.secureField, blockedBy: "1Password"), .hint("Right Command", "Clean", .hold),
                       .error("Microphone disconnected. Choose another input in Settings.")] {
             let shown = face(state)
             let bar = CGRect(x: 0, y: 0, width: shown.width, height: shown.height)
@@ -899,10 +899,17 @@ struct Behavior {
         sounds.receive(level)
         precondition(requests.isEmpty)
 
+        // A tap, then an attempt without sound, then a dictation: that one has its start sound.
+        sounds.receive(.statusChanged(.recording(.hold)))
+        sounds.receive(level)
+        sounds.receive(.statusChanged(.ready))
+        sounds.receive(.statusChanged(.recording(.hold)))
+        sounds.receive(.statusChanged(.ready))
+        requests.removeAll()
         sounds.receive(.statusChanged(.recording(.handsFree)))
         precondition(requests.isEmpty)
         sounds.receive(level)
-        precondition(requests == [.start])
+        guard requests == [.start] else { throw EngineFailure(message: "No start sound after a tap and an attempt without audio") }
         clock += .seconds(2)
         sounds.receive(.statusChanged(.ready))
         precondition(requests == [.start, .stop])
@@ -1089,6 +1096,8 @@ struct Behavior {
             }
         }
         print("PASS Settings and the popover name every update step, and a failed install is not a failed check")
+
+        try await checkUpdateAlert(store, engine, ready: staged)
 
         // 4. No update check starts during any active dictation phase; dev builds never auto-check.
         var activeStatus: EngineStatus = .recording(.hold)
@@ -1363,6 +1372,83 @@ struct Behavior {
 
     /// The first check often comes before the network does. The next one must not wait for a day, and
     /// neither must the first one on a new channel.
+    /// The pop-up of Check for Updates…: its words and buttons in every state, and what they do.
+    private static func checkUpdateAlert(_ store: Store, _ engine: MockEngineClient, ready staged: StagedUpdate) async throws {
+        let releases = releasesPageUrl()
+        let (close, open) = (CoreCopy.updateClose, CoreCopy.updateOpenReleases)
+        var closed = 0
+        func expect(_ value: Bool, _ message: String) throws {
+            guard value else { throw EngineFailure(message: "The update pop-up: " + message) }
+        }
+        func show() -> UpdateAlert { UpdateAlert(store) { closed += 1 } }
+        func press(_ key: String, _ code: UInt16, in window: NSWindow) async throws {
+            NSApp.postEvent(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key,
+                isARepeat: false, keyCode: code)!, atStart: false)
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        func enter(_ state: UpdateState) { engine.observer?(.updateStateChanged(state)) }
+        enter(.checking)
+        let alert = show()
+        let states: [(UpdateState, title: String, detail: String, buttons: [String], runs: Bool)] = [
+            (.waitingToCheck, "Checking for updates…", "The check starts when your dictation ends.", [close], true),
+            (.checking, "Checking for updates…", "", [close], true),
+            (.upToDate, "Onset is up to date", "Version " + store.buildInfo.summary, [close], false),
+            (.downloading(version: "0.2.0"), "Downloading 0.2.0…", CoreCopy.updateGoesOn, [close], true),
+            (.ready(staged), "Update ready: " + staged.version, "Onset restarts to install it.", ["Restart to update", "Later"], false),
+            (.waitingToInstall(version: "0.2.0"), "0.2.0 installs when your dictation ends.", "Onset restarts to install it.", [close], true),
+            (.applying(version: "0.2.0"), "Installing 0.2.0…", "Onset restarts to install it.", [close], true),
+            (.failed(.check("offline"), releasesUrl: releases), "Onset could not be updated", "Could not check: offline", [open, close], false),
+            (.failed(.download("offline"), releasesUrl: releases), "Onset could not be updated",
+             "Could not download the update: offline", [open, close], false),
+            (.failed(.install("disk full"), releasesUrl: releases), "Onset could not be updated",
+             "Could not install the update: disk full", [open, close], false),
+            (.failed(.replaceByHand, releasesUrl: releases), "Onset could not be updated", updateLine(line: .replaceByHand), [open, close], false),
+            (.failed(.reopen, releasesUrl: releases), updateLine(line: .reopen), "", [open, close], false),
+            (.unsupportedSchema(schema: 9, releasesUrl: releases), "Onset could not be updated", updateLine(line: .newerFormat), [open, close], false)
+        ]
+        for (state, title, detail, buttons, runs) in states {
+            enter(state)
+            guard alert.title == title, alert.detail == detail, alert.buttons.map(\.title) == buttons, alert.runs == runs,
+                  alert.window.isVisible, NSApp.modalWindow == nil else {
+                throw EngineFailure(message: "The update pop-up is wrong for \(state): \(alert.title) | \(alert.detail) | \(alert.buttons.map(\.title))")
+            }
+        }
+        try expect(closed == 0, "a step closed it")
+
+        var installs = 0
+        engine.onApplyUpdate = { installs += 1 }
+        enter(.ready(staged))
+        alert.buttons[1].performClick(nil)
+        try expect(closed == 1 && installs == 0 && !alert.window.isVisible && store.updateState == .ready(staged),
+                   "Later must close it and keep the update: closed \(closed), installs \(installs), \(store.updateState)")
+        enter(.checking)
+        try expect(!alert.window.isVisible, "a step after closing brought it back")
+
+        enter(.ready(staged))
+        let second = show()
+        second.buttons[0].performClick(nil)
+        try expect(installs == 1 && closed == 1 && second.window.isVisible,
+                   "Restart must install and keep it: installs \(installs), closed \(closed)")
+        for (key, code, installed) in [("\r", 36, 2), ("\u{1b}", 53, 2)] as [(String, UInt16, Int)] {
+            try await press(key, code, in: second.window)
+            try expect(installs == installed && second.window.isVisible == (code == 36),
+                       "Return must restart and Escape close: key \(code), installs \(installs), closed \(closed)")
+        }
+        for (key, code) in [("\r", 36), ("\u{1b}", 53)] as [(String, UInt16)] {
+            enter(.upToDate)
+            let only = show(), before = closed
+            try await press(key, code, in: only.window)
+            try expect(closed == before + 1 && !only.window.isVisible, "key \(code) must close it when Close is the only button")
+        }
+        // Another channel was chosen, so there is nothing left to say.
+        let last = show(), before = closed
+        enter(.idle)
+        try expect(closed == before + 1 && !last.window.isVisible, "it stays with nothing to say")
+        print("PASS the update pop-up names every step, installs on a click and keeps the update when closed")
+    }
+
     private static func checkUpdateSchedule(_ home: URL, _ update: FfiAvailableUpdate) async throws {
         var channel = UpdateChannel.stable
         var failures: [UInt32] = []
@@ -1562,10 +1648,38 @@ struct Behavior {
     }
 
     /// The shortcut is off while the sheet that records one listens, and only then.
+    /// What Settings, Models and History say when the engine sees it another way.
+    private static func checkWhatSettingsSay() throws {
+        func expect(_ value: Bool, _ message: String) throws { guard value else { throw EngineFailure(message: message) } }
+        let engine = MockEngineClient()
+        engine.settings.speechModel = nil
+        engine.settings.micDevice = "unplugged"
+        let store = Store(engine)
+        try expect(store.activeModel?.recommended == true, "No model is in use while the engine takes the recommended one")
+        try expect(store.currentMic == CoreCopy.micNotConnected, "Settings names \(store.currentMic) for a microphone that is gone")
+        engine.failsToDelete = true
+        let entry = store.history[0]
+        store.deleteHistory(entry.id)
+        try expect(store.history.contains { $0.id == entry.id } && store.error != nil, "A dictation that is still there left History")
+        engine.failsToDelete = false
+        store.deleteHistory(entry.id)
+        try expect(!store.history.contains { $0.id == entry.id }, "A deleted dictation stayed in History")
+        try expect(shortcutHint(shortcut: "F5", activation: .toggle) == "Press F5 to talk", "Hold, for a key that is pressed")
+        try expect(Settings().smartFormatting == Settings(try coreDefaults()).smartFormatting, "Other defaults than the engine's")
+        print("PASS Settings, Models and History say what the engine does")
+    }
+    private static func coreDefaults() throws -> FfiSettings {
+        let home = FileManager.default.temporaryDirectory.appending(path: "onset-defaults-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let handle = try InflectHandle(dataDir: home.path)
+        defer { try? handle.shutdown() }
+        return handle.settings()
+    }
+
     private static func checkRecordingShortcut() {
         let engine = MockEngineClient(isDemo: false)
         let store = Store(engine)
-        func on() -> Bool { engine.diagnostics().hotkey != .notStarted }
+        func on() -> Bool { !engine.paused }
         func post(_ name: Notification.Name) { NotificationCenter.default.post(name: name, object: NSApp) }
         store.setRecordingShortcut(true)
         precondition(!on(), "The shortcut worked while the sheet listened for keys")
@@ -1741,10 +1855,18 @@ struct Behavior {
         try await checkModes()
         try await checkPickCounts()
         checkTranscript()
-        precondition(Shortcut.parse(key: "a", flags: []) == nil)
-        precondition(Shortcut.parse(key: "\u{1b}", flags: .option) == nil)
-        precondition(Shortcut.parse(key: " ", flags: [.option, .capsLock]) == HotkeyBinding(modifiers: [.option], key: "Space"))
-        precondition(Shortcut.parse(key: "r", flags: [.control, .shift]) == HotkeyBinding(modifiers: [.control, .shift], key: "R"))
+        for (code, flags, wanted) in [
+            (0, [], nil), (53, .option, nil),
+            (49, [.option, .capsLock], HotkeyBinding(modifiers: [.option], key: "Space")),
+            (15, [.control, .shift], HotkeyBinding(modifiers: [.control, .shift], key: "R")),
+            (96, .function, HotkeyBinding(modifiers: [], key: "F5")),
+            (123, [.control, .function], HotkeyBinding(modifiers: [.control], key: "Left")),
+            (18, [.control, .shift], HotkeyBinding(modifiers: [.control, .shift], key: "1"))
+        ] as [(UInt16, NSEvent.ModifierFlags, HotkeyBinding?)] {
+            let found = Shortcut.parse(code, flags: flags)
+            guard found == wanted else { throw EngineFailure(message: "Key \(code) was recorded as \(String(describing: found))") }
+        }
+        try checkWhatSettingsSay()
 
         let engine = MockEngineClient()
         let store = Store(engine)

@@ -25,10 +25,13 @@ struct Preferences {
         get { store.string(forKey: "keyboard_opens_as").flatMap(KeyboardSize.init) }
         nonmutating set { store.set(newValue?.rawValue ?? "last", forKey: "keyboard_opens_as") }
     }
+    /// The phone's first language until one is chosen. `Locale.current` would be English, the only
+    /// language the app itself comes in.
     var language: Locale {
-        get { store.string(forKey: "language").map(Locale.init(identifier:)) ?? .current }
+        get { (store.string(forKey: "language") ?? Locale.preferredLanguages.first).map(Locale.init(identifier:)) ?? .current }
         nonmutating set { store.set(newValue.identifier(.bcp47), forKey: "language") }
     }
+    var hasLanguage: Bool { store.string(forKey: "language") != nil }
     var smartFormatting: Bool {
         get { flag("smart_formatting") }
         nonmutating set { store.set(newValue, forKey: "smart_formatting") }

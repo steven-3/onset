@@ -252,6 +252,18 @@ impl ModelStore {
             delete_file(&part_path_for(&path))?;
             return delete_file(&path);
         }
+        // A catalog model whose file came from elsewhere is listed by its file name alone.
+        if let Some(found) = self.find_installed(id)?
+            && path_is_inside_dir(&found.path, &dir)
+            && !self
+                .read_manifest_unlocked()?
+                .entries
+                .iter()
+                .any(|e| &e.model.spec.id == id)
+        {
+            let _lock = lock_for_removal(id, &found.path)?;
+            return delete_file(&found.path);
+        }
         if !self.manifest_path().is_file() {
             return Ok(false);
         }
@@ -1370,6 +1382,22 @@ mod tests {
         );
         assert!(store.remove(&id).expect("remove") && !path.exists());
         assert_eq!(store.find_installed(&id).unwrap(), None);
+    }
+
+    // Failure mode: a model whose file was copied here is listed, and Delete says it is not there.
+    #[test]
+    fn a_catalog_model_found_by_its_file_name_can_be_deleted() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = ModelStore::new(DataPaths::from_root(dir.path()));
+        let spec = crate::recommended_speech_model().expect("catalog");
+        let path = store.destination_for_spec(&spec);
+        std::fs::create_dir_all(store.models_dir()).expect("mkdir");
+        let file = File::create(&path).expect("model file");
+        file.set_len(spec.size_bytes).expect("its size");
+        drop(file);
+        assert!(store.find_installed(&spec.id).unwrap().is_some());
+        assert!(store.remove(&spec.id).expect("remove") && !path.exists());
+        assert!(!store.remove(&spec.id).expect("gone"));
     }
 
     // Failure mode: a download that is nearly done is refused for the space of the whole file,

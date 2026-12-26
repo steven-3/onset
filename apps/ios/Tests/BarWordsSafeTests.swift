@@ -260,6 +260,81 @@ struct BarWordsSafeTests {
         #expect(bar.lastText == "Four two.")
     }
 
+    /// The user goes to another field before the words are ready, or while they are on offer.
+    @Test(arguments: [true, false]) func privateWordsAreNotOfferedInTheFieldTheUserWentTo(_ isOnOffer: Bool) async {
+        (field.isPrivate, field.takesLiveWords) = (true, false)
+        let secret = field.fieldID
+        if isOnOffer {
+            talk("um four two")
+            bar.handle(.hidden)
+            bench.voice.finish("um four two")
+            await bench.settle()
+            bar.handle(.appeared(hasFullAccess: true))
+            #expect(bench.state == .notice(.wordsSafe(afterClosing: true)))
+        } else {
+            bench.holdRewrite()
+            await bench.dictate("um four two")
+        }
+        (field.fieldID, field.isPrivate) = (UUID(), false)
+        bar.handle(.fieldChanged)
+        if !isOnOffer { await bench.answerRewrite("Four two.") }
+        #expect(bench.state == .rest)
+        bar.handle(.noticeTapped)
+        bar.handle(.modeTapped)
+        #expect(bar.lastText == nil && field.text == "")
+        bar.handle(.modeTapped)
+
+        (field.fieldID, field.isPrivate) = (secret, true)
+        bar.handle(.modeTapped)
+        #expect(bar.lastText == "Four two.")
+    }
+
+    @Test(arguments: [true, false], [true, false])
+    func aPrivateOfferCannotFollowTheCursor(fieldChangedFirst: Bool, sameIdentifier: Bool) {
+        (field.isPrivate, field.takesLiveWords) = (true, false)
+        talk("um four two")
+        bar.handle(.cancelTapped)
+        bar.handle(.modeTapped)
+        #expect(bar.lastText == "Four two.")
+
+        // A tap on the open panel can reach the keyboard before iOS reports the move.
+        if !sameIdentifier { field.fieldID = UUID() }
+        field.isPrivate = false
+        let spoken = bench.announced
+        bar.readText()
+        #expect(bench.announced == spoken)
+        if fieldChangedFirst {
+            bar.handle(.fieldChanged)
+            #expect(bar.lastText == nil)
+        }
+        bar.handle(.insertLastTapped)
+        #expect(field.text.isEmpty)
+        #expect(bar.lastText == nil && bench.saved == nil)
+    }
+
+    @Test func theOriginalPrivateFieldStillGetsItsOwnCancelledWords() {
+        (field.isPrivate, field.takesLiveWords) = (true, false)
+        talk("um four two")
+        bar.handle(.cancelTapped)
+        bar.handle(.modeTapped)
+        bar.handle(.fieldChanged)
+        bar.handle(.insertLastTapped)
+        #expect(field.text == "Four two." && bar.lastText == nil && bench.saved == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func twoMissingIdentifiersDoNotProveItIsTheSamePrivateField(anotherPrivateField: Bool) async {
+        (field.fieldID, field.isPrivate, field.takesLiveWords) = (nil, true, false)
+        bench.holdRewrite()
+        await bench.dictate("um four two")
+        field.isPrivate = anotherPrivateField
+        bar.handle(.fieldChanged)
+        await bench.answerRewrite("Four two.")
+        bar.handle(.noticeTapped)
+        #expect(field.text.isEmpty)
+        #expect(offered == nil && bench.saved == nil)
+    }
+
     @Test func wordsInFrontOfAWordKeepTheirDistance() async {
         (field.before, field.after) = ("Hi ", "there")
         await bench.dictate("um see you")

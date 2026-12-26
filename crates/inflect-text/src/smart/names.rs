@@ -3,6 +3,11 @@
 //! rule out the ordinary meaning.
 
 use super::words::{Out, Word, split};
+use crate::known_names::{is_about_software, leads_to_a_place, may_be_a_name};
+
+fn is_a_name_or_code(word: &str) -> bool {
+    is_about_software(word) || may_be_a_name(word)
+}
 
 /// What must hold for a written pair to be the product.
 #[derive(Clone, Copy)]
@@ -67,6 +72,10 @@ fn name_at(words: &[Word<'_>], i: usize) -> Option<&'static str> {
         When::Always => true,
         When::Language => {
             before.is_some_and(|w| w.is_any(BEFORE_A_LANGUAGE))
+                // "React and type script", but "open it and type script tags".
+                || before.is_some_and(|w| w.is_any(&["and", "or"]))
+                    && i > 1
+                    && is_a_name_or_code(words[i - 2].core)
                 || (before.is_some_and(|w| w.is("to"))
                     && words[..i - 1]
                         .iter()
@@ -77,7 +86,16 @@ fn name_at(words: &[Word<'_>], i: usize) -> Option<&'static str> {
         }
         When::Place => before.is_some_and(|w| {
             w.is_any(&["on", "from", "in", "my", "our"])
-                || (w.is("to") && i > 1 && !words[i - 2].is_any(BEFORE_AN_INFINITIVE))
+                || w.is("to")
+                    && words[..i - 1]
+                        .iter()
+                        .rev()
+                        .take_while(|w| !w.ends_clause())
+                        .take(6)
+                        .any(|w| {
+                            leads_to_a_place(w.core)
+                                || w.is_any(&["access", "commit", "committed", "link", "linked"])
+                        })
         }),
         When::CodingTool => {
             before.is_some_and(|w| w.is_any(BEFORE_A_TOOL))
@@ -90,7 +108,7 @@ fn name_at(words: &[Word<'_>], i: usize) -> Option<&'static str> {
 }
 
 const BEFORE_A_LANGUAGE: &[&str] = &[
-    "and", "in", "into", "of", "or", "our", "strict", "use", "uses", "using", "with",
+    "in", "into", "of", "our", "strict", "use", "uses", "using", "with",
 ];
 
 /// Verbs that change what something is written in, so "to" after them leads to a language.
@@ -112,12 +130,6 @@ const TURNS_INTO: &[&str] = &[
     "switch",
     "switched",
     "switching",
-];
-
-/// Words before "to" and a verb: "I need to get hub caps", "I want you to type script tags".
-const BEFORE_AN_INFINITIVE: &[&str] = &[
-    "need", "needs", "want", "wants", "have", "has", "had", "going", "trying", "try", "like",
-    "used", "you", "me", "us", "him", "her", "them", "how", "able", "about", "time",
 ];
 
 const AFTER_A_LANGUAGE: &[&str] = &[

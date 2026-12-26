@@ -90,6 +90,40 @@ impl PhysicalKey {
         }
     }
 
+    /// The other way round: the name a binding has for this key, if it can have it.
+    pub fn binding_key(self) -> Option<String> {
+        let name = match self {
+            Self::Letter(letter) | Self::Digit(letter) => return Some(letter.to_string()),
+            Self::Function(number) => return Some(format!("F{number}")),
+            Self::Space => "Space",
+            Self::Return => "Return",
+            Self::Tab => "Tab",
+            Self::Delete => "Delete",
+            Self::ForwardDelete => "ForwardDelete",
+            Self::ArrowLeft => "Left",
+            Self::ArrowRight => "Right",
+            Self::ArrowUp => "Up",
+            Self::ArrowDown => "Down",
+            Self::Home => "Home",
+            Self::End => "End",
+            Self::PageUp => "PageUp",
+            Self::PageDown => "PageDown",
+            Self::Minus => "Minus",
+            Self::Equal => "Equal",
+            Self::LeftBracket => "LeftBracket",
+            Self::RightBracket => "RightBracket",
+            Self::Backslash => "Backslash",
+            Self::Semicolon => "Semicolon",
+            Self::Quote => "Quote",
+            Self::Comma => "Comma",
+            Self::Period => "Period",
+            Self::Slash => "Slash",
+            Self::Grave => "Grave",
+            _ => return None,
+        };
+        Some(name.to_owned())
+    }
+
     pub fn is_modifier(self) -> bool {
         matches!(
             self,

@@ -6,10 +6,11 @@ use crate::log::ModelLoadKind;
 use crate::vocab_store::VocabStore;
 use inflect_audio::{MicAudioSource, WavAudioSource};
 use inflect_core::{
-    DownloadPhase, DownloadProgress, HotkeyState, HotkeyTapKind, InflectError, InstalledModel,
-    LlmProvider, Mode, ModeId, ModelCapabilities, ModelId, ModelKind, ModelSpec, PolishBackend,
-    ProviderConfig, ProviderId, ProviderKind, Result, SPEAKER_MODEL, SessionState, Settings,
-    VocabEntry, VocabId, is_made_for_dictation, language_model,
+    AudioDevice, DownloadPhase, DownloadProgress, EngineStatus, HotkeyState, HotkeyTapKind,
+    InflectError, InstalledModel, LlmProvider, Mode, ModeId, ModelCapabilities, ModelId, ModelKind,
+    ModelSpec, PermissionKind, PermissionState, PermissionStates, PolishBackend, ProviderConfig,
+    ProviderId, ProviderKind, Result, SPEAKER_MODEL, SessionState, Settings, VocabEntry, VocabId,
+    is_made_for_dictation, language_model,
 };
 use inflect_llm::ConnectionVerdict;
 use inflect_models::{
@@ -22,6 +23,54 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 impl EngineActor {
+    pub(super) fn start(&mut self, reply: Reply<Result<()>>) {
+        let started = self.start_hotkey();
+        self.emit_status_if_changed();
+        let _ = reply.send(started);
+        self.load_ahead();
+        self.go_on_with_own_voice();
+    }
+
+    pub(super) fn access(&mut self) -> (PermissionStates, EngineStatus) {
+        let (states, _) = self.maybe_log_readiness_change();
+        self.microphone_granted
+            .set(states.microphone == PermissionState::Granted);
+        (states, self.status_with(|| states.microphone))
+    }
+
+    pub(super) fn request_permission(&mut self, kind: PermissionKind) -> Result<PermissionState> {
+        let state = self.permissions.request(kind);
+        self.maybe_log_readiness_change();
+        self.emit_status_if_changed();
+        state
+    }
+
+    pub(super) fn list_microphones(&mut self) -> Result<Vec<AudioDevice>> {
+        // The audio is away while a dictation records.
+        let Some(audio) = &self.audio else {
+            return Ok(self.cached_devices.clone().unwrap_or_default());
+        };
+        let devices = audio.list_devices()?;
+        self.cached_devices = Some(devices.clone());
+        Ok(devices)
+    }
+
+    pub(super) fn list_vocab(&mut self) -> Result<Vec<VocabEntry>> {
+        let entries = self.vocab_store.list()?;
+        self.set_vocab_cache(entries.clone());
+        Ok(entries)
+    }
+
+    pub(super) fn import_local_model(
+        &mut self,
+        path: &Path,
+        kind: Option<ModelKind>,
+    ) -> Result<InstalledModel> {
+        let installed = self.models.import_local(path, kind)?;
+        self.emit_status_if_changed();
+        Ok(installed)
+    }
+
     pub(super) fn unload_cached_llm(&mut self, reason: &'static str) {
         if let Some((cfg, provider)) = self.cached_local_llm.take() {
             provider.unload();
@@ -92,23 +141,7 @@ impl EngineActor {
             && self.session == SessionState::Idle
             && self.loaded_model != self.settings.speech_model
         {
-            // A pass on cancelled audio gives the recognizer back, and its audio waits for the
-            // new model. When the pass still holds the recognizer, the next load replaces the
-            // old model instead.
-            self.kept.set_model(None);
-            self.kept.yield_recognizer();
-            if let Ok(mut stt) = self.stt.try_lock() {
-                stt.unload();
-                if let Some(id) = &self.loaded_model {
-                    self.log_model_unloaded(
-                        ModelLoadKind::Speech,
-                        Some(id.to_string()),
-                        "model_changed",
-                    );
-                }
-            }
-            self.loaded_model = None;
-            self.loaded_capabilities = None;
+            self.let_go_of_speech_model("model_changed");
             self.ensure_model_for_kept();
         }
 
@@ -452,7 +485,7 @@ impl EngineActor {
     }
 
     pub(super) fn start_model_download(&mut self, id: ModelId) -> Result<()> {
-        if self.active_downloads.contains_key(&id) {
+        if self.is_downloading(&id, None) {
             return Ok(());
         }
         let catalog = self.models.catalog()?;
@@ -465,7 +498,7 @@ impl EngineActor {
     }
 
     pub(super) fn start_model_spec_download(&mut self, spec: ModelSpec) -> Result<()> {
-        if self.active_downloads.contains_key(&spec.id) {
+        if self.is_downloading(&spec.id, Some(&spec)) {
             return Ok(());
         }
         self.lost_downloads.remove(&spec.id);
@@ -504,8 +537,9 @@ impl EngineActor {
 
     pub(super) fn cancel_model_download(&mut self, id: &ModelId) -> Result<bool> {
         let waited = self.lost_downloads.remove(id).is_some();
-        if let Some(download) = self.active_downloads.get(id) {
+        if let Some(download) = self.active_downloads.get_mut(id) {
             download.cancel.cancel();
+            download.then = None;
             return Ok(true);
         }
         if waited {
@@ -520,7 +554,11 @@ impl EngineActor {
         cancelled: bool,
         result: Result<InstalledModel>,
     ) {
-        let download = self.active_downloads.remove(&model_id);
+        let mut download = self.active_downloads.remove(&model_id);
+        if let Some(spec) = download.as_mut().and_then(|download| download.then.take()) {
+            self.begin_download(model_id, spec);
+            return;
+        }
         // One that goes on by itself says once why it stopped.
         let told = self.lost_downloads.contains_key(&model_id);
         let asked_for = !(model_id.as_str() == SPEAKER_MODEL && self.own_voice.ends_quietly());
@@ -555,20 +593,30 @@ impl EngineActor {
         }));
     }
 
+    /// A pass on cancelled audio gives the recognizer back, and its audio waits for the next
+    /// model. When a pass still holds the recognizer, the next load replaces the old model
+    /// instead: the engine thread never waits for one.
+    fn let_go_of_speech_model(&mut self, reason: &'static str) {
+        self.kept.set_model(None);
+        self.kept.yield_recognizer();
+        if let Ok(mut stt) = self.stt.try_lock() {
+            stt.unload();
+            if let Some(id) = &self.loaded_model {
+                self.log_model_unloaded(ModelLoadKind::Speech, Some(id.to_string()), reason);
+            }
+        }
+        self.loaded_model = None;
+        self.loaded_capabilities = None;
+    }
+
     pub(super) fn delete_model(&mut self, id: &ModelId) -> Result<()> {
         if self.session != SessionState::Idle && self.loaded_model.as_ref() == Some(id) {
             return Err(InflectError::Stt(
                 "cannot delete speech model while dictation is active".to_owned(),
             ));
         }
-        if self.loaded_model.as_ref() == Some(id)
-            && let Ok(mut stt) = self.stt.lock()
-        {
-            stt.unload();
-            self.log_model_unloaded(ModelLoadKind::Speech, Some(id.to_string()), "deleted");
-            self.loaded_model = None;
-            self.kept.set_model(None);
-            self.loaded_capabilities = None;
+        if self.loaded_model.as_ref() == Some(id) {
+            self.let_go_of_speech_model("deleted");
             self.idle_unload_at = None;
         }
         self.observed_capabilities.remove(id);
@@ -676,23 +724,7 @@ impl EngineActor {
 
                     let spec = match kind {
                         Some(explicit) => match models.inspect_huggingface(&candidate) {
-                            Ok(inspection) => {
-                                let mut s = candidate.to_model_spec(explicit);
-                                if let Some(name) = inspection.name.filter(|n| !n.trim().is_empty())
-                                {
-                                    s.name = name;
-                                }
-                                if !inspection.languages.is_empty() {
-                                    s.languages = inspection.languages;
-                                }
-                                if let Some(license) =
-                                    inspection.license.filter(|l| !l.trim().is_empty())
-                                    && s.license == "unknown"
-                                {
-                                    s.license = license;
-                                }
-                                s
-                            }
+                            Ok(inspection) => candidate.to_model_spec_of(explicit, &inspection),
                             Err(_) => candidate.to_model_spec(explicit),
                         },
                         None => {
@@ -761,10 +793,15 @@ impl EngineActor {
 
     pub(super) fn delete_provider(&mut self, id: &ProviderId) -> Result<()> {
         let mut next = self.settings.clone();
-        let before = next.providers.len();
-        next.providers.retain(|p| &p.id != id);
-        if next.providers.len() == before {
+        let Some(at) = next.providers.iter().position(|p| &p.id == id) else {
             return Err(InflectError::Llm(format!("provider not found: {id}")));
+        };
+        let deleted = next.providers.remove(at);
+        // The key goes first: one that stays behind belongs to nothing anybody can see.
+        if let Some(key) = deleted.kind.key()
+            && next.providers.iter().all(|p| p.kind.key() != Some(key))
+        {
+            self.secrets.delete(key)?;
         }
         for mode in &mut next.modes {
             if matches!(&mode.polish, PolishBackend::Llm(pid) if pid == id) {

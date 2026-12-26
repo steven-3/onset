@@ -314,7 +314,6 @@ const VAGUE: &[&str] = &[
     "yes",
     "currently",
     "existing",
-    "don",
     "back",
     "always",
     "obviously",

@@ -12,9 +12,6 @@ nonisolated enum Tokens {
     }
 
     enum Colors {
-        static let proofPlate = ColorPair(light: 0xD9DBDF, dark: 0xD9DBDF)
-        static let iconPlate = ColorPair(light: 0xE6E6E8, dark: 0xE6E6E8)
-        static let signaturePlate = ColorPair(light: 0x242426, dark: 0x242426)
         static let rail = ColorPair(light: 0xECEDEF, dark: 0x131416)
         static let canvas = ColorPair(light: 0xF8F8F9, dark: 0x1C1D20)
         static let panel = ColorPair(light: 0xFFFFFF, dark: 0x232529)

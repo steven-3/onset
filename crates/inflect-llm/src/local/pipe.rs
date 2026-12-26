@@ -348,7 +348,7 @@ fn watched_write(
                     continue;
                 };
                 if cancel_io {
-                    crate::windows_helper::cancel_pending_io(handle);
+                    inflect_core::windows_helper::cancel_pending_io(handle);
                 }
                 // Ends the helper unless the write went in first. The state stays
                 // ENDING_HELPER once claimed, so a failed attempt is tried again next slice.
@@ -361,7 +361,7 @@ fn watched_write(
                         Ordering::Acquire,
                     ) != Err(WROTE)
                 {
-                    ended = crate::windows_helper::terminate_process(pid);
+                    ended = inflect_core::windows_helper::terminate_process(pid);
                 }
             }
         });

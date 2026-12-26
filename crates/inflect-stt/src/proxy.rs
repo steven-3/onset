@@ -3,6 +3,7 @@ use crate::protocol::{
     LoadedInfo, Request, Response, WireError, WireErrorKind, decode_response, write_request,
     write_stream_feed, write_transcribe_chunk,
 };
+use crate::vad::samples_to_ms;
 use inflect_core::{
     InflectError, LiveText, ModelCapabilities, Result, SttEngine, SttInterrupt, SttOptions,
     SttStream, Transcript,
@@ -36,7 +37,7 @@ pub struct WorkerConfig {
     pub worker_args: Vec<String>,
     /// Timeout for starting the helper and loading a model.
     pub load_timeout: Duration,
-    /// Timeout for a single transcribe, stream, or control RPC.
+    /// Timeout for an answer that takes no decoding. A pass gets more, by its length.
     pub request_timeout: Duration,
     /// Timeout for one-time Metal shader warm-up.
     pub warm_up_timeout: Duration,
@@ -220,8 +221,10 @@ impl LiveWorker {
 
         #[cfg(windows)]
         {
-            crate::windows_helper::ensure_parent_error_mode();
-            crate::windows_helper::configure_command(&mut cmd, config.inherit_stderr);
+            inflect_core::windows_helper::ensure_parent_error_mode();
+            if !config.inherit_stderr {
+                inflect_core::windows_helper::hide_console(&mut cmd);
+            }
         }
 
         let mut child = cmd.spawn().map_err(|err| {
@@ -231,7 +234,7 @@ impl LiveWorker {
             ))
         })?;
         #[cfg(windows)]
-        crate::windows_helper::assign_to_kill_on_close_job(&child);
+        inflect_core::windows_helper::assign_to_kill_on_close_job("stt", &child);
         let pid = child.id();
         let stdin = child
             .stdin
@@ -805,6 +808,7 @@ impl SttEngine for ProxySttEngine {
                     worker_gen: generation,
                     stream_id,
                     request_timeout: self.config.request_timeout,
+                    fed: 0,
                     shutdown_grace: self.config.shutdown_grace,
                     finished: false,
                 }))
@@ -874,6 +878,7 @@ impl ProxySttEngine {
         let ended = || turn.is_some_and(|turn| self.interrupt.ended(turn));
 
         let timeout = self.config.request_timeout;
+        let decoded_by = time_to_decode(audio.len(), timeout);
         let grace = self.config.interrupt_grace;
         let result = (|| -> Result<Option<Transcript>> {
             worker.send(&Request::TranscribeBegin { opts: opts.clone() })?;
@@ -891,7 +896,7 @@ impl ProxySttEngine {
             }
 
             worker.send(&Request::TranscribeFinish)?;
-            match worker.recv_transcript(timeout, grace, ended)? {
+            match worker.recv_transcript(decoded_by, grace, ended)? {
                 Response::Transcript(tx) => Ok(Some(tx)),
                 Response::Error(WireError {
                     kind: WireErrorKind::Interrupted,
@@ -917,6 +922,12 @@ impl ProxySttEngine {
     }
 }
 
+/// How long a pass over `samples` may take before the helper counts as hung. A slow computer needs
+/// longer than the speaker did.
+fn time_to_decode(samples: usize, at_least: Duration) -> Duration {
+    at_least + Duration::from_millis(u64::from(samples_to_ms(samples)) * 2)
+}
+
 /// Active dictation stream talking to `inflect-stt-worker`.
 ///
 /// Calling `finish` consumes `Box<Self>`, so finishing a stream twice is impossible at compile
@@ -937,6 +948,8 @@ pub struct ProxySttStream {
     worker_gen: u64,
     stream_id: u64,
     request_timeout: Duration,
+    /// Samples the helper has of it.
+    fed: usize,
     shutdown_grace: Duration,
     finished: bool,
 }
@@ -982,6 +995,7 @@ impl SttStream for ProxySttStream {
             return Ok(());
         }
         let stream_id = self.stream_id;
+        self.fed += audio.len();
         self.with_worker(|worker, timeout| {
             for chunk in audio.chunks(AUDIO_CHUNK_SAMPLES) {
                 worker.send_stream_feed(stream_id, chunk)?;
@@ -1020,7 +1034,7 @@ impl SttStream for ProxySttStream {
     fn finish(mut self: Box<Self>) -> Result<Transcript> {
         self.finished = true;
         let mut guard = self.slot.lock().unwrap_or_else(|e| e.into_inner());
-        let timeout = self.request_timeout;
+        let timeout = time_to_decode(self.fed, self.request_timeout);
         let stream_id = self.stream_id;
 
         let res = (|| -> Result<Transcript> {

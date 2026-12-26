@@ -171,23 +171,7 @@ final class LiveEngineClient: EngineClient {
         return ModelKind(model.spec.kind)
     }
     func inspect(_ candidate: ModelCandidate, kind: ModelKind) async throws -> ModelSpec {
-        let info = try await run { try $0.inspectHuggingfaceCandidate(candidate: candidate) }
-        let detected: ModelKind = switch info.kind {
-        case .speech: .speech
-        case .llm: .llm
-        case .unknown: kind
-        }
-        let name = URL(filePath: candidate.filename).deletingPathExtension().lastPathComponent
-        // Match HuggingFaceCandidate::model_id so a CLI install and the app share one model.
-        func slug(_ value: String) -> String {
-            value.replacingOccurrences(of: "[^a-zA-Z0-9._]+", with: "-", options: .regularExpression)
-                .trimmingCharacters(in: CharacterSet(charactersIn: "-")).lowercased()
-        }
-        return ModelSpec(id: ModelId(slug(candidate.repo) + "--" + slug(name)), kind: detected, name: name,
-            source: .huggingFace(repo: candidate.repo, revision: candidate.revision, filename: candidate.filename),
-            sha256: candidate.sha256, sizeBytes: candidate.sizeBytes, license: info.license ?? candidate.license,
-            languages: info.languages.isEmpty ? candidate.languages : info.languages, description: info.reason,
-            capabilities: .init(vocabularyHints: false, wordTimings: info.wordTimestamps ?? false, streaming: info.streaming ?? false))
+        ModelSpec(try await run { try $0.describeHuggingfaceCandidate(candidate: candidate, kind: kind.record) })
     }
 
     func createProvider(_ provider: ProviderConfig) throws { _ = try handle.createProvider(config: provider.record) }
@@ -236,7 +220,7 @@ final class LiveEngineClient: EngineClient {
     func beginDictation(_ trigger: RecordingTrigger) throws { try handle.beginDictation(trigger: trigger) }
     func endDictation() throws { try handle.endDictation() }
     func cancelDictation() throws { try handle.cancelDictation() }
-    func diagnostics() -> DiagnosticsSnapshot { DiagnosticsSnapshot(handle.diagnostics()) }
+    func diagnostics() -> FfiDiagnosticsSnapshot { handle.diagnostics() }
     func diagnosticsJSON() throws -> String { try handle.diagnosticsJson() }
     func logHotkeyArmState(_ state: HotkeyArmState, reason: String?) {
         handle.logHotkeyArmState(state: state, reason: reason)

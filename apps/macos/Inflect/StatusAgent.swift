@@ -746,7 +746,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
 
     private func runDiagnosticsCheck() async throws {
         let env = ProcessInfo.processInfo.environment
-        guard engine is LiveEngineClient,
+        guard let engine = engine as? LiveEngineClient,
               let home = env["INFLECT_HOME"], !home.isEmpty,
               let boardName = env["INFLECT_PASTEBOARD"], !boardName.isEmpty,
               let wav = env["INFLECT_AUDIO_WAV"], FileManager.default.fileExists(atPath: wav),

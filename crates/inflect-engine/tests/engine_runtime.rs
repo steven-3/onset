@@ -14,10 +14,9 @@ use inflect_core::{
 };
 use inflect_core::{InputHolder, SecretField, SecretWhy};
 use inflect_engine::{
-    ClassificationConfidence, ClassificationKind, ConnectionVerdict, DiskUsage, DownloadCancel,
-    Engine, EngineAdapters, GgufInspection, HelperPids, HistoryQuery, HistoryStore,
-    HuggingFaceCandidate, HuggingFaceRepo, HuggingFaceSearchResult, LlmProviderFactory, LogMode,
-    ModelRepository,
+    ClassificationKind, ConnectionVerdict, DiskUsage, DownloadCancel, Engine, EngineAdapters,
+    GgufInspection, HelperPids, HistoryQuery, HistoryStore, HuggingFaceCandidate, HuggingFaceRepo,
+    HuggingFaceSearchResult, LlmProviderFactory, LogMode, ModelRepository,
 };
 use std::collections::{HashMap, VecDeque};
 use std::fs;
@@ -211,6 +210,7 @@ struct FakeSttControl {
     finish_started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
     live: Arc<Mutex<LiveText>>,
     transcript_text: Arc<Mutex<String>>,
+    language: Arc<Mutex<String>>,
     fed_sample_counts: Arc<Mutex<Vec<usize>>>,
     live_fed_samples: Arc<AtomicUsize>,
     seen_opts: Arc<Mutex<Vec<SttOptions>>>,
@@ -353,6 +353,7 @@ impl FakeSttControl {
             finish_started: Arc::new(Mutex::new(None)),
             live: Arc::new(Mutex::new(LiveText::default())),
             transcript_text: Arc::new(Mutex::new(transcript.to_owned())),
+            language: Arc::new(Mutex::new("en".to_owned())),
             fed_sample_counts: Arc::new(Mutex::new(Vec::new())),
             live_fed_samples: Arc::new(AtomicUsize::new(0)),
             seen_opts: Arc::new(Mutex::new(Vec::new())),
@@ -518,7 +519,7 @@ impl SttStream for FakeSttStream {
         Ok(Transcript {
             text,
             segments: Vec::new(),
-            language: Some("en".to_owned()),
+            language: Some(self.ctrl.language.lock().unwrap().clone()),
             audio_ms: ((self.fed as u64 * 1_000) / 16_000) as u32,
             infer_ms: 25,
         })
@@ -597,7 +598,7 @@ impl SttEngine for FakeSttEngine {
         Ok(Transcript {
             text,
             segments: Vec::new(),
-            language: Some("en".to_owned()),
+            language: Some(self.ctrl.language.lock().unwrap().clone()),
             audio_ms: ((audio.len() as u64 * 1_000) / 16_000) as u32,
             infer_ms: 30,
         })
@@ -1373,6 +1374,8 @@ struct FakeModelRepo {
     pull_gate: Arc<Mutex<Option<Gate>>>,
     pull_started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
     offline: Arc<AtomicBool>,
+    /// This many downloads find no network. The one after them does.
+    offline_pulls: Arc<AtomicUsize>,
     /// What comes is not the file that was asked for.
     damaged: Arc<AtomicBool>,
     /// Downloads that were begun.
@@ -1397,6 +1400,7 @@ impl FakeModelRepo {
             pull_gate: Arc::new(Mutex::new(None)),
             pull_started: Arc::new(Mutex::new(None)),
             offline: Arc::default(),
+            offline_pulls: Arc::default(),
             damaged: Arc::default(),
             pulls: Arc::default(),
             retry_delays: vec![Duration::from_millis(20); 3],
@@ -1410,6 +1414,7 @@ impl FakeModelRepo {
             pull_gate: Arc::new(Mutex::new(None)),
             pull_started: Arc::new(Mutex::new(None)),
             offline: Arc::default(),
+            offline_pulls: Arc::default(),
             damaged: Arc::default(),
             pulls: Arc::default(),
             retry_delays: vec![Duration::from_millis(20); 3],
@@ -1487,7 +1492,7 @@ impl ModelRepository for FakeModelRepo {
         cancel: &DownloadCancel,
         on_progress: &mut dyn FnMut(DownloadProgress),
     ) -> Result<InstalledModel> {
-        self.pulls.fetch_add(1, Ordering::SeqCst);
+        let before = self.pulls.fetch_add(1, Ordering::SeqCst);
         on_progress(DownloadProgress {
             model_id: spec.id.clone(),
             downloaded_bytes: 0,
@@ -1503,7 +1508,8 @@ impl ModelRepository for FakeModelRepo {
         if cancel.is_cancelled() {
             return Err(InflectError::Network("download cancelled".into()));
         }
-        if self.offline.load(Ordering::SeqCst) {
+        if self.offline.load(Ordering::SeqCst) || before < self.offline_pulls.load(Ordering::SeqCst)
+        {
             return Err(InflectError::Network("no network".into()));
         }
         if self.damaged.load(Ordering::SeqCst) {
@@ -1631,10 +1637,9 @@ impl ModelRepository for FakeModelRepo {
             file_type: None,
             license: Some("MIT".to_owned()),
             languages: vec!["en".to_owned()],
-            word_timestamps: Some(false),
+            word_timestamps: Some(true),
             streaming: Some(false),
             kind: ClassificationKind::Speech,
-            confidence: ClassificationConfidence::High,
             reason: "fake whisper inspection".to_owned(),
         })
     }
@@ -2244,6 +2249,14 @@ fn is_level(e: &ObservedEvent) -> bool {
     matches!(e, ObservedEvent::Level(_))
 }
 
+/// Presses the key and says `audio`, which is heard before this returns.
+fn press(rig: &Rig, audio: Vec<f32>) {
+    let levels = count(rig, is_level);
+    rig.audio.push_chunk(audio);
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(rig, levels + 1, is_level));
+}
+
 fn is_partial(e: &ObservedEvent) -> bool {
     matches!(e, ObservedEvent::Partial(_))
 }
@@ -2261,10 +2274,7 @@ fn saved_cancelled(rig: &Rig, final_text: &str) -> bool {
 
 /// Holds the key while `audio` is captured, then releases it and waits for the delivery.
 fn dictate(rig: &Rig, audio: Vec<f32>, delivered: &str) {
-    let levels = count(rig, is_level);
-    rig.audio.push_chunk(audio);
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(rig, levels + 1, is_level));
+    press(rig, audio);
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
     assert!(
         wait_count(rig, 1, |e| {
@@ -2357,9 +2367,7 @@ fn escape_while_a_model_that_does_not_stream_transcribes_frees_it_at_once() {
     rig.stt.say(0.3, "um the long note");
     rig.stt.turns.hold();
 
-    rig.audio.push_chunk(voice(3_200, 0.3));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, voice(3_200, 0.3));
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
     assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
     rig.hotkey.emit(HotkeyEventKind::Cancel, now_ms());
@@ -2381,9 +2389,7 @@ fn cancel_while_a_model_that_does_not_stream_transcribes_frees_it_at_once() {
     rig.stt.say(0.4, "um the short note");
     rig.stt.turns.hold();
 
-    rig.audio.push_chunk(voice(3_200, 0.3));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, voice(3_200, 0.3));
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
     // Whisper reads the whole recording after release. The cancel ends that pass.
     assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
@@ -2417,9 +2423,7 @@ fn a_key_press_while_a_cancelled_dictation_finishes_its_stream_is_not_held_up() 
     let (started_tx, started_rx) = mpsc::channel();
     *rig.stt.finish_gate.lock().unwrap() = Some(finish_gate.clone());
     *rig.stt.finish_started.lock().unwrap() = Some(started_tx);
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
     started_rx
         .recv_timeout(Duration::from_secs(2))
@@ -2553,9 +2557,7 @@ fn cancelled_audio_waiting_when_the_model_is_switched_is_heard_by_the_new_one() 
     rig.stt.say(0.3, "um the kept words");
     // The pass on the cancelled audio does not end on its own.
     rig.stt.turns.hold();
-    rig.audio.push_chunk(voice(3_200, 0.3));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, voice(3_200, 0.3));
     rig.engine.cancel_dictation().unwrap();
     assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
 
@@ -2657,10 +2659,7 @@ fn nothing_was_pasted_or_copied(rig: &Rig) -> bool {
 
 /// Holds the key while `audio` is captured and releases it.
 fn speak(rig: &Rig, audio: Vec<f32>) {
-    let levels = count(rig, is_level);
-    rig.audio.push_chunk(audio);
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(rig, levels + 1, is_level));
+    press(rig, audio);
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
 }
 
@@ -2777,9 +2776,7 @@ fn another_model_is_not_blamed_for_one_that_did_not_load() {
 fn words_said_before_the_microphone_went_away_are_saved() {
     let rig = Rig::new("mic-lost", "unheard");
     rig.stt.say(0.3, "um half a sentence");
-    rig.audio.push_chunk(voice(3_200, 0.3));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, voice(3_200, 0.3));
     rig.audio.lost.store(true, Ordering::SeqCst);
 
     let InflectError::Audio(shown) = wait_error(&rig) else {
@@ -2796,9 +2793,7 @@ fn words_said_before_the_microphone_went_away_are_saved() {
 #[test]
 fn a_microphone_that_went_away_before_anything_was_said_keeps_nothing() {
     let rig = Rig::new("mic-lost-silent", "unheard");
-    rig.audio.push_chunk(silence_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, silence_samples(3_200));
     rig.audio.lost.store(true, Ordering::SeqCst);
     assert_eq!(
         wait_error(&rig),
@@ -2832,9 +2827,7 @@ fn a_recording_that_always_fails_is_given_up_after_two_more_tries() {
 fn a_helper_that_dies_while_the_key_is_held_does_not_cut_the_recording_short() {
     let rig = Rig::new("dies-while-held", "um the whole sentence");
     let recorded = 3_200 + 6_400;
-    rig.audio.push_chunk(voice(3_200, 0.3));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, voice(3_200, 0.3));
     rig.stt.dies_while_fed.store(true, Ordering::SeqCst);
     rig.audio.push_chunk(voice(6_400, 0.3));
     // Only a failing test waits this long. A busy machine needs more than 3 seconds now and then.
@@ -2862,9 +2855,7 @@ fn a_helper_that_dies_just_before_the_release_costs_time_and_no_paste() {
     let rig = Rig::new("dies-before-release", "um the whole sentence");
     // The new helper takes a moment, so the release comes first.
     let load_gate = Gate::closed();
-    rig.audio.push_chunk(voice(3_200, 0.3));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, voice(3_200, 0.3));
     let deadline = Instant::now() + Duration::from_secs(3);
     while rig.stt.live_fed_samples.load(Ordering::SeqCst) == 0 {
         assert!(Instant::now() < deadline, "no stream");
@@ -2901,16 +2892,11 @@ fn a_dictation_gets_a_new_helper_when_the_old_one_hung_on_words_kept_earlier() {
     rig.stt.say(0.4, "um the new words");
     rig.stt.turns.hold();
     rig.stt.dies_interrupted.store(true, Ordering::SeqCst);
-    rig.audio.push_chunk(voice(3_200, 0.3));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, voice(3_200, 0.3));
     rig.engine.cancel_dictation().unwrap();
     assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
 
-    let levels = count(&rig, is_level);
-    rig.audio.push_chunk(voice(3_200, 0.4));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, levels + 1, is_level));
+    press(&rig, voice(3_200, 0.4));
     // Only a failing test waits this long. A busy machine needs more than 3 seconds now and then.
     let deadline = Instant::now() + Duration::from_secs(30);
     while rig.stt.load_count.load(Ordering::SeqCst) < 2 {
@@ -2978,9 +2964,7 @@ fn the_model_stays_loaded_for_cancelled_audio_and_unloads_once_it_is_kept() {
     rig.engine.update_settings(settings).unwrap();
     rig.stt.turns.hold();
 
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
     rig.engine.cancel_dictation().unwrap();
     assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
     assert!(rig.engine.is_model_loaded());
@@ -3003,9 +2987,7 @@ fn the_model_stays_loaded_for_cancelled_audio_and_unloads_once_it_is_kept() {
 #[test]
 fn stopping_only_when_nothing_waits_leaves_a_dictation_alone() {
     let rig = Rig::new("stop-idle-recording", "um still recording");
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
 
     assert!(!rig.engine.stop_if_nothing_waits().unwrap());
     assert!(rig.hotkey.started.load(Ordering::SeqCst));
@@ -3020,9 +3002,7 @@ fn stopping_only_when_nothing_waits_leaves_a_dictation_alone() {
 fn stopping_only_when_nothing_waits_waits_for_cancelled_audio_to_be_saved() {
     let rig = Rig::new("stop-idle-kept", "um kept first");
     rig.stt.turns.hold();
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
     rig.engine.cancel_dictation().unwrap();
     assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
 
@@ -3077,9 +3057,7 @@ fn stopping_only_when_nothing_waits_counts_a_dictation_history_could_not_save() 
 fn turning_history_off_stops_the_work_on_cancelled_audio() {
     let rig = Rig::new("kept-history-off", "um never kept");
     rig.stt.turns.hold();
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
     rig.engine.cancel_dictation().unwrap();
     assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
 
@@ -3121,9 +3099,7 @@ fn a_cancel_before_the_first_audio_arrives_keeps_the_speech_the_microphone_still
 fn quitting_with_cancelled_audio_in_the_recognizer_does_not_hang() {
     let rig = Rig::new("kept-quit", "um still working");
     rig.stt.turns.hold();
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
     rig.engine.cancel_dictation().unwrap();
     assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
 
@@ -3142,9 +3118,7 @@ fn quitting_with_cancelled_audio_in_the_recognizer_does_not_hang() {
 fn quitting_right_after_a_cancel_saves_the_recording_before_it_returns() {
     let rig = Rig::new("kept-quit-saves", "um still working");
     rig.stt.turns.hold();
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
     rig.engine.cancel_dictation().unwrap();
     assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
 
@@ -3181,9 +3155,7 @@ fn quitting_right_after_a_cancel_saves_the_recording_before_it_returns() {
 fn quitting_tries_a_cancelled_recording_again_when_the_helper_died_on_it() {
     let rig = Rig::new("kept-quit-retry", "um still working");
     rig.stt.turns.hold();
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
     rig.engine.cancel_dictation().unwrap();
     assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
     rig.stt.failing_passes.store(1, Ordering::SeqCst);
@@ -3260,9 +3232,7 @@ fn quitting_while_transcribing_waits_for_the_words_longer_than_for_a_cancelled_d
     rig.stt.streaming.store(false, Ordering::SeqCst);
     rig.stt.say(0.3, "um a long note");
     rig.stt.turns.hold();
-    rig.audio.push_chunk(voice(3_200, 0.3));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, voice(3_200, 0.3));
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
     assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
 
@@ -3285,9 +3255,7 @@ fn quitting_while_the_words_are_pasted_still_records_them() {
     let (started_tx, started_rx) = mpsc::channel();
     *rig.injector.deliver_gate.lock().unwrap() = Some(gate.clone());
     *rig.injector.deliver_started.lock().unwrap() = Some(started_tx);
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
     started_rx
         .recv_timeout(Duration::from_secs(3))
@@ -3312,9 +3280,7 @@ fn quitting_while_recording_with_history_off_keeps_nothing_and_does_not_wait() {
     let mut settings = rig.engine.settings();
     settings.history.enabled = false;
     rig.engine.update_settings(settings).unwrap();
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
 
     assert!(history_after_quitting(&rig).is_empty());
     assert!(rig.stt.transcribed.lock().unwrap().is_empty());
@@ -3326,9 +3292,7 @@ fn quitting_while_the_recognizer_ignores_the_interruption_stops_it_and_returns()
     let rig = Rig::new("kept-quit-deaf", "um still working");
     rig.stt.turns.hold();
     rig.stt.turns.state.lock().unwrap().deaf = true;
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
     rig.engine.cancel_dictation().unwrap();
     assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
 
@@ -3349,9 +3313,7 @@ fn cancel_while_transcribing_keeps_the_transcript_and_never_pastes_it() {
     let (started_tx, started_rx) = mpsc::channel();
     *rig.stt.finish_gate.lock().unwrap() = Some(stt_gate.clone());
     *rig.stt.finish_started.lock().unwrap() = Some(started_tx);
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
     started_rx
         .recv_timeout(Duration::from_secs(2))
@@ -3383,9 +3345,7 @@ fn cancel_while_rewriting_keeps_the_clean_up_and_starts_no_rewrite() {
     *rig.llm.gate.lock().unwrap() = Some(llm_gate.clone());
     *rig.llm.started.lock().unwrap() = Some(llm_tx);
 
-    rig.audio.push_chunk(voice(3_200, 0.3));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, voice(3_200, 0.3));
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
     llm_rx
         .recv_timeout(Duration::from_secs(2))
@@ -3422,9 +3382,7 @@ fn cancel_while_delivering_keeps_the_text_and_never_pastes_it() {
     let lookup_gate = Gate::closed();
     *rig.front_app.lookup_gate.lock().unwrap() = Some(lookup_gate.clone());
 
-    rig.audio.push_chunk(voice(3_200, 0.3));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, voice(3_200, 0.3));
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
     assert!(wait_count(&rig, 1, |e| {
         matches!(e, ObservedEvent::Status(EngineStatus::Delivering))
@@ -3622,6 +3580,105 @@ fn missing_model_reports_no_model_and_notifies_error_on_hotkey() {
     assert_eq!(rig.engine.status(), EngineStatus::NoModel);
 }
 
+/// The helper died and the model file is gone, which the key press does not know.
+#[test]
+fn a_dictation_that_ends_before_it_records_opens_no_microphone() {
+    let rig = Rig::new("no-model-no-mic", "one two");
+    dictate(&rig, speech_samples(3_200), "One two");
+    rig.stt.loaded.store(false, Ordering::SeqCst);
+    rig.models.installed.lock().unwrap().clear();
+
+    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Error(InflectError::NoModel)
+    )));
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(rig.audio.start_count.load(Ordering::SeqCst), 1);
+    assert!(!rig.audio.is_capturing.load(Ordering::SeqCst));
+}
+
+#[test]
+fn a_double_tap_records_hands_free_while_the_model_still_loads() {
+    let rig = Rig::new("tap-tap-loading", "hands free dictation");
+    let load_gate = Gate::closed();
+    *rig.stt.load_gate.lock().unwrap() = Some(load_gate.clone());
+    rig.audio.push_chunk(silence_samples(1_600));
+    let at = now_ms();
+    rig.hotkey.emit(HotkeyEventKind::Down, at);
+    assert!(wait_count(&rig, 1, is_level));
+    rig.hotkey.emit(HotkeyEventKind::Up, at + 100);
+    // The first tap would take these words while its microphone is still open.
+    wait_until("the first tap's microphone stayed open", || {
+        rig.audio.stop_count.load(Ordering::SeqCst) == 1
+    });
+    rig.audio.push_chunk(speech_samples(4_000));
+    rig.hotkey.emit(HotkeyEventKind::DoubleTap, at + 250);
+    rig.hotkey.emit(HotkeyEventKind::Up, at + 350);
+    assert_eq!(
+        rig.engine.status(),
+        EngineStatus::Recording {
+            trigger: RecordingTrigger::HandsFree
+        }
+    );
+    assert!(wait_count(&rig, 2, is_level));
+    load_gate.open();
+    rig.hotkey.emit(HotkeyEventKind::Down, at + 3_000);
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+    assert_eq!(pasted(&rig), ["Hands free dictation"]);
+}
+
+#[test]
+fn the_late_end_of_another_model_s_load_leaves_a_dictation_alone() {
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_speech("whisper-small");
+    let rig = Rig::with_models("late-load", "the words", models, true);
+    let load_gate = Gate::closed();
+    *rig.stt.load_gate.lock().unwrap() = Some(load_gate.clone());
+    rig.stt.unload_models_for_test(&rig.engine);
+    cancel_while_loading(&rig, &[(0.0, 1_600)]);
+    // The first model does not load, and by then the user has picked another.
+    rig.stt.failing_loads.store(1, Ordering::SeqCst);
+    with_settings(&rig, |s| {
+        s.speech_model = Some(ModelId::new("whisper-small"));
+    });
+    press(&rig, speech_samples(3_200));
+    load_gate.open();
+    wait_until("the second model did not load", || {
+        rig.engine.is_model_loaded()
+    });
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+    assert_eq!(pasted(&rig), ["The words"]);
+    assert!(errors(&rig).is_empty());
+}
+
+#[test]
+fn deleting_a_model_does_not_wait_for_a_pass_that_hangs() {
+    let rig = Rig::new("delete-busy", "um still working");
+    rig.stt.turns.hold();
+    rig.stt.turns.state.lock().unwrap().deaf = true;
+    press(&rig, speech_samples(3_200));
+    rig.engine.cancel_dictation().unwrap();
+    assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
+
+    let engine = rig.engine.clone();
+    let (done_tx, done_rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = engine.delete_model(&ModelId::new("cohere-nano"));
+        let _ = done_tx.send(());
+    });
+    let done = done_rx.recv_timeout(Duration::from_secs(2));
+    rig.stt.turns.let_go();
+    done.expect("the engine waited for the pass");
+}
+
 #[test]
 fn model_still_loading_at_key_up_completes_once_loaded() {
     let rig = Rig::new("loading-at-keyup", "overlapped load works");
@@ -3806,11 +3863,8 @@ impl LooksFirst {
 
 /// Dictates once and waits until `count` dictations have been delivered.
 fn dictate_again(rig: &Rig, count: usize) {
-    let levels = self::count(rig, is_level);
     let looks = LooksFirst::new(rig);
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(rig, levels + 1, is_level));
+    press(rig, speech_samples(3_200));
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
     looks.then_the_words(rig);
     assert!(wait_count(rig, count, |e| matches!(
@@ -3828,10 +3882,7 @@ fn a_running_app_is_written_by_its_name_and_the_log_does_not_name_it() {
     *rig.front_app.running.lock().unwrap() = ["Notes", "Ghostfox Nightly", "T3 Code (Nightly)"]
         .map(str::to_owned)
         .into();
-    let levels = count(&rig, is_level);
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, levels + 1, is_level));
+    press(&rig, speech_samples(3_200));
     // The names are read on a thread of their own.
     std::thread::sleep(Duration::from_millis(200));
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
@@ -3893,10 +3944,7 @@ fn dictate_over(rig: &Rig, text: &str, count: usize) {
         pieces: vec![text.to_owned()],
         ..ScreenText::default()
     });
-    let levels = self::count(rig, is_level);
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(rig, levels + 1, is_level));
+    press(rig, speech_samples(3_200));
     std::thread::sleep(Duration::from_millis(50));
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
     assert!(wait_count(rig, count, |e| matches!(
@@ -3937,7 +3985,7 @@ const A_WINDOW: &str = "From: Siobhan Quillfeather\nAssistant   Opus 5.6   High 
 
 #[test]
 fn names_on_the_screen_are_spelled_as_they_are_there_and_kept_nowhere() {
-    let rig = Rig::new("screen-names", "ask shivon to use opus 5.6 for it.");
+    let rig = Rig::logged("screen-names", "ask shivon to use opus 5.6 for it.");
     dictate_over(&rig, A_WINDOW, 1);
     assert_eq!(
         rig.injector.pasted.lock().unwrap().as_slice(),
@@ -3954,7 +4002,8 @@ fn names_on_the_screen_are_spelled_as_they_are_there_and_kept_nowhere() {
         "Ask shivon to use Opus 5.6 for it."
     );
 
-    // What was on the screen and not said is in no file.
+    // What was on the screen and not said is in no file, the log included.
+    assert!(rig.log().contains("dictation"));
     let mut folders = vec![rig.paths.root().to_path_buf()];
     let mut files = 0;
     while let Some(folder) = folders.pop() {
@@ -4294,9 +4343,7 @@ fn words_for_a_password_field_reach_no_language_model_and_no_log_line() {
     rig.engine.update_settings(settings).unwrap();
     rig.front_app.set_secure(true);
 
-    rig.audio.push_chunk(speech_samples(4_800));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(4_800));
     // A pause while the key is held, which a local model rewrites ahead of release.
     rig.stt.settle("my hunter two");
     assert!(wait_count(&rig, 1, |e| matches!(
@@ -4337,9 +4384,7 @@ fn words_for_a_password_field_reach_no_language_model_and_no_log_line() {
 fn a_dictation_cancelled_with_a_password_field_focused_is_kept_out_of_sight() {
     let rig = Rig::new("secure-cancel", "my hunter two");
     rig.front_app.set_secure(true);
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
     rig.engine.cancel_dictation().unwrap();
     assert!(wait_count(&rig, 1, is_saved));
 
@@ -4433,9 +4478,7 @@ fn rig_with_a_chat_box(label: &str) -> Rig {
 /// Holds the key until the look at key down has been made, then calls `at_release` and lets go.
 /// The transcription waits for the look at release, and `at_paste` runs between the two.
 fn hold_through_the_looks(rig: &Rig, at_release: impl Fn(), at_paste: impl Fn()) {
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(rig, 1, is_level));
+    press(rig, speech_samples(3_200));
     rig.front_app.wait_for_the_lookups_at_key_down();
     let held = Gate::closed();
     *rig.stt.finish_gate.lock().unwrap() = Some(held.clone());
@@ -4595,7 +4638,7 @@ fn a_password_field_seen_once_is_not_taken_back_by_an_ordinary_one() {
 #[test]
 fn refused_words_reach_the_app_when_history_does_not_keep_them() {
     let rig = rig_with_a_chat_box("doubt-history-off");
-    rig.engine.set_history_paused(true).unwrap();
+    with_settings(&rig, |s| s.history.enabled = false);
     rig.front_app.set_in_doubt();
     hold_through_the_looks(&rig, || {}, || {});
 
@@ -4638,9 +4681,7 @@ fn with_paste_off_a_password_field_in_front_does_not_stop_the_rewrite() {
     *rig.llm.response.lock().unwrap() = Ok("Send the report on Friday.".to_owned());
     rig.front_app.set_secure(true);
 
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
     assert!(wait_count(&rig, 1, |e| matches!(
         e,
@@ -4873,7 +4914,7 @@ fn management_apis_modes_vocab_learn_providers_models_permissions_and_transcribe
     assert!(rig.engine.delete_vocab(&v.id).unwrap());
 
     // 3. History delete, pause, clear.
-    rig.engine.set_history_paused(true).unwrap();
+    with_settings(&rig, |s| s.history.enabled = false);
     assert!(!rig.engine.settings().history.enabled);
     assert!(rig.engine.delete_history_entry(&hist[0].id).unwrap());
     rig.engine.clear_history().unwrap();
@@ -4911,8 +4952,14 @@ fn management_apis_modes_vocab_learn_providers_models_permissions_and_transcribe
         })
         .unwrap();
     assert_eq!(prov2.name, "OpenAI Prod");
+    let same_key = ProviderConfig {
+        id: ProviderId::new("openai-2"),
+        ..prov2.clone()
+    };
+    rig.engine.create_provider(same_key.clone()).unwrap();
     rig.engine.delete_provider(&prov2.id).unwrap();
-    rig.engine.delete_provider_api_key(&key_ref).unwrap();
+    assert!(rig.engine.has_provider_api_key(&key_ref).unwrap());
+    rig.engine.delete_provider(&same_key.id).unwrap();
     assert!(!rig.engine.has_provider_api_key(&key_ref).unwrap());
 
     // 5. Models: lookup/add HF link, download with progress + cancel, disk usage, delete.
@@ -4927,7 +4974,7 @@ fn management_apis_modes_vocab_learn_providers_models_permissions_and_transcribe
         .engine
         .add_huggingface_model(
             "https://huggingface.co/example/tiny-whisper-gguf/blob/main/tiny.gguf",
-            None,
+            Some(ModelKind::Speech),
         )
         .unwrap();
     let hf_spec = hf_installed.spec.clone();
@@ -5653,9 +5700,7 @@ fn wait_until(what: &str, done: impl Fn() -> bool) {
 
 /// Speaks the first two pieces, pauses, and speaks the last.
 fn speak_in_pieces(rig: &Rig) {
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(rig, 1, is_level));
+    press(rig, speech_samples(3_200));
     let two = format!("{FIRST_PIECE} {SECOND_PIECE}");
     rig.stt.settle(&two);
     wait_until("no piece was edited while the key was held", || {
@@ -5752,9 +5797,7 @@ fn a_correction_reaches_back_over_a_pause_into_a_piece_that_was_edited() {
     let meant = "Many people have asked about it, so we move the big summer party to Monday.";
     let rig = rig_with_a_model("pieces-taken-back", &said, ModeId::professional());
     *rig.llm.edit.lock().unwrap() = Some(|text| text.to_owned());
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
     rig.stt.settle(first);
     wait_until("the first piece was not edited ahead", || {
         !asked(&rig).is_empty()
@@ -5775,9 +5818,7 @@ fn a_connected_service_gets_one_request_with_the_whole_text_after_release() {
     let rig = Rig::new("service-whole", &said);
     use_remote_rewrite(&rig);
     *rig.llm.edit.lock().unwrap() = Some(many);
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
     rig.stt.settle(&said);
     assert!(wait_count(&rig, 1, is_partial));
     std::thread::sleep(Duration::from_millis(50));
@@ -5798,9 +5839,7 @@ fn clean_asks_about_the_messy_pieces_alone_and_only_while_there_is_time() {
     let said = format!("{tidy} {FALSE_START}");
     let rig = rig_with_a_model("clean-pieces", &said, ModeId::clean());
     *rig.llm.edit.lock().unwrap() = Some(without_the_false_start);
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
     rig.stt.settle(&said);
     wait_until("nothing was asked while the key was held", || {
         asked(&rig).len() == 1
@@ -5963,10 +6002,7 @@ fn nobody_waits_twice_for_a_model_that_is_too_slow() {
     *rig.llm.delay.lock().unwrap() = Duration::from_secs(2);
     hold_and_release(&rig);
     assert_eq!(asked(&rig).len(), 1);
-    let levels = count(&rig, is_level);
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, levels + 1, is_level));
+    press(&rig, speech_samples(3_200));
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
     assert!(wait_count(&rig, 2, |e| matches!(
         e,
@@ -5989,10 +6025,7 @@ fn nobody_waits_for_a_piece_under_way_that_would_come_too_late() {
     *rig.llm.delay.lock().unwrap() = Duration::from_secs(3);
     hold_and_release(&rig);
 
-    let levels = count(&rig, is_level);
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, levels + 1, is_level));
+    press(&rig, speech_samples(3_200));
     rig.stt.settle(said);
     wait_until("the piece was not asked about ahead", || {
         asked(&rig).len() == 2
@@ -6033,9 +6066,7 @@ fn clean_sends_no_words_to_a_connected_service() {
 fn clean_asks_no_model_about_words_for_a_password_field() {
     let rig = rig_with_a_model("clean-secret", FALSE_START, ModeId::clean());
     rig.front_app.set_secure(true);
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
     rig.stt.settle(FALSE_START);
     assert!(wait_count(&rig, 1, is_partial));
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
@@ -6165,13 +6196,13 @@ fn downloading(label: &str, models: &FakeModelRepo) -> Rig {
 #[test]
 fn a_download_that_lost_its_network_goes_on_by_itself_and_complains_once() {
     let models = FakeModelRepo::empty();
-    models.offline.store(true, Ordering::SeqCst);
+    models.offline_pulls.store(2, Ordering::SeqCst);
     let rig = downloading("download-goes-on", &models);
-    wait_until("it was not tried again", || download_failures(&rig) == 2);
-    models.offline.store(false, Ordering::SeqCst);
     assert!(wait_count(&rig, 1, |e| {
         matches!(e, ObservedEvent::Download(p) if p.phase == DownloadPhase::Completed)
     }));
+    assert_eq!(download_failures(&rig), 2);
+    assert_eq!(models.pulls.load(Ordering::SeqCst), 3);
     assert_eq!(count(&rig, is_error), 1);
 }
 
@@ -6225,6 +6256,26 @@ fn a_download_that_waits_for_its_network_can_be_cancelled_and_started_at_once() 
     });
     std::thread::sleep(Duration::from_millis(400));
     assert_eq!(models.pulls.load(Ordering::SeqCst), 3, "begun twice");
+}
+
+#[test]
+fn a_download_started_again_right_after_a_cancel_runs_once_the_old_one_has_ended() {
+    let models = FakeModelRepo::empty();
+    let gate = Gate::closed();
+    *models.pull_gate.lock().unwrap() = Some(gate.clone());
+    let id = ModelId::new("cohere-nano");
+    let rig = downloading("download-again", &models);
+    wait_until("it was not begun", || {
+        models.pulls.load(Ordering::SeqCst) == 1
+    });
+    assert!(rig.engine.cancel_model_download(&id).unwrap());
+    rig.engine.start_model_download(&id).unwrap();
+    gate.open();
+    assert!(wait_count(&rig, 1, |e| {
+        matches!(e, ObservedEvent::Download(p) if p.phase == DownloadPhase::Completed)
+    }));
+    assert_eq!(models.pulls.load(Ordering::SeqCst), 2);
+    assert_eq!(download_failures(&rig), 0);
 }
 
 #[test]
@@ -6363,7 +6414,6 @@ fn stt_options_receive_enabled_vocab_hints_and_capabilities_come_from_loaded_mod
         word_timings: true,
         streaming: false,
     };
-    assert_eq!(rig.engine.speech_capabilities(), expected_caps);
     let installed = rig.engine.installed_models().unwrap();
     assert_eq!(installed[0].spec.capabilities, expected_caps);
     let listed = rig.engine.list_models().unwrap();
@@ -6878,9 +6928,7 @@ fn style_choices(rig: &Rig) -> Vec<StyleChoice> {
 }
 
 fn hold_and_release(rig: &Rig) {
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(rig, 1, is_level));
+    press(rig, speech_samples(3_200));
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
     assert!(wait_count(rig, 1, |e| matches!(
         e,
@@ -7126,9 +7174,7 @@ fn words_behind_a_greeting_are_edited_ahead_once() {
     let said = format!("Hi Dana, {first} {SECOND_PIECE} {LAST_PIECE} Best, Robyn.");
     let rig = rig_in_front_of("mail-ahead", &said, "com.apple.mail", "Mail");
     *rig.llm.edit.lock().unwrap() = Some(many);
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
     rig.stt.settle(&format!("Hi Dana, {first}"));
     wait_until("nothing was edited while the key was held", || {
         !asked(&rig).is_empty()
@@ -7251,9 +7297,7 @@ fn words_for_a_password_field_in_a_terminal_reach_no_language_model() {
     );
     rig.front_app.set_secure(true);
 
-    rig.audio.push_chunk(speech_samples(4_800));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(4_800));
     rig.stt.settle("my hunter two");
     assert!(wait_count(&rig, 1, |e| matches!(
         e,
@@ -7287,9 +7331,7 @@ fn a_first_look_at_the_app_that_answers_only_at_the_paste_still_chooses_the_styl
     let lookup_gate = Gate::closed();
     *rig.front_app.lookup_gate.lock().unwrap() = Some(lookup_gate.clone());
 
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
     assert!(wait_count(&rig, 1, |e| {
         matches!(e, ObservedEvent::Status(EngineStatus::Delivering))
@@ -7380,10 +7422,7 @@ fn a_style_a_rule_chose_never_reaches_a_provider_that_is_not_the_local_kind() {
     let mut settings = rig.engine.settings();
     settings.mode = ModeId::professional();
     rig.engine.update_settings(settings).unwrap();
-    let levels = count(&rig, is_level);
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, levels + 1, is_level));
+    press(&rig, speech_samples(3_200));
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
     assert!(wait_count(&rig, 2, |e| matches!(
         e,
@@ -7440,9 +7479,7 @@ fn a_password_field_seen_for_a_dictation_switches_app_styles_off() {
         "com.apple.MobileSMS",
         "Messages",
     );
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
     assert!(wait_count(&rig, 1, |e| matches!(
         e,
         ObservedEvent::Style(_)
@@ -7475,9 +7512,7 @@ fn styles_told(rig: &Rig) -> Vec<Option<AppliedStyle>> {
 /// Dictates with `from` in front at key down, and `to` from then on.
 fn dictate_across(label: &str, said: &str, from: (&str, &str), to: impl Fn(&FakeFrontApp)) -> Rig {
     let rig = rig_in_front_of(label, said, from.0, from.1);
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
     assert!(wait_count(&rig, 1, |e| matches!(
         e,
         ObservedEvent::Style(_)
@@ -7560,9 +7595,7 @@ fn the_app_in_front_at_release_decides_the_style() {
 #[test]
 fn words_that_move_to_a_coding_assistant_are_laid_out_for_it() {
     let rig = rig_in_front_of("style-into-prompt", REQUEST, "com.apple.Notes", "Notes");
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
     rig.front_app
         .set_app("com.anysphere.next", "An assistant", None);
     // The shell reports the change while the key is still held.
@@ -7667,9 +7700,7 @@ fn short_memory_takes_the_language_model_first_and_nothing_during_a_dictation() 
     wait_until("nothing was loaded ahead", || {
         rig.engine.is_model_loaded() && writer(&rig)
     });
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
     rig.memory.says(MemoryPressure::Critical);
     assert!(
         rig.engine.is_model_loaded() && writer(&rig),
@@ -7694,6 +7725,43 @@ fn short_memory_takes_the_language_model_first_and_nothing_during_a_dictation() 
     wait_until("the speech model stayed", || !rig.engine.is_model_loaded());
     rig.engine.shutdown().unwrap();
     assert!(rig.log().contains("reason=memory_short"), "{}", rig.log());
+}
+
+/// Apple's model answering says nothing about the installed one.
+#[test]
+fn an_installed_model_still_counts_as_loading_after_apple_s_has_answered() {
+    let rig = rig_with_a_model("apple-first", REQUEST, ModeId::prompt());
+    *rig.llm.apple.lock().unwrap() = Some(FakeLlmBehavior::immediate("Rewrite the report."));
+    hold_and_release(&rig);
+
+    select_mode(&rig, ModeId::professional());
+    with_settings(&rig, |s| s.llm_timeout_ms = 300);
+    let loading = Gate::closed();
+    *rig.llm.warm_gate.lock().unwrap() = Some(loading.clone());
+    *rig.llm.gate.lock().unwrap() = Some(loading.clone());
+    press(&rig, speech_samples(3_200));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 2, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+    loading.open();
+    assert_eq!(
+        newest_rewrite(&rig),
+        Some(Rewrite::here(RewriteOutcome::StillLoading))
+    );
+}
+
+/// The rules for other languages hold for what a model makes of them.
+#[test]
+fn a_model_may_not_drop_the_not_of_another_language() {
+    let said = "Ich komme morgen nicht ins Büro und arbeite von zu Hause aus.";
+    let rig = Rig::new("german-not", said);
+    *rig.stt.language.lock().unwrap() = "de".to_owned();
+    *rig.llm.response.lock().unwrap() =
+        Ok("Ich komme morgen ins Büro und arbeite von zu Hause aus.".to_owned());
+    use_remote_rewrite(&rig);
+    dictate(&rig, speech_samples(3_200), said);
 }
 
 /// "Keep loaded" and a number of minutes are the user's word, whatever the system says.
@@ -7722,9 +7790,7 @@ fn a_cold_language_model_costs_no_more_than_the_limit_and_history_says_so() {
     let loading = Gate::closed();
     *rig.llm.warm_gate.lock().unwrap() = Some(loading.clone());
     *rig.llm.gate.lock().unwrap() = Some(loading.clone());
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
     let released = Instant::now();
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
     assert!(wait_count(&rig, 1, |e| matches!(
@@ -7854,9 +7920,7 @@ fn a_page_told_late_counts_until_the_text_is_written_and_is_never_waited_for() {
     let page = WebPage::from_addresses(true, [COMPOSE]);
     // The first look only warms up and asks nothing again.
     *rig.front_app.page_told_later.lock().unwrap() = Some((told, Some(page)));
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
     assert!(style_choices(&rig).is_empty());
     rig.front_app.set_page("Quarterly numbers", Some(COMPOSE));
     drop(tell);
@@ -7940,9 +8004,7 @@ fn no_app_changes_a_mode_picked_by_hand() {
         "Notes",
     );
     with_settings(&rig, |s| s.pick(ModePick::Mode(ModeId::casual())));
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
     rig.front_app
         .set_app("com.apple.Terminal", "Terminal", None);
     rig.engine
@@ -8414,9 +8476,7 @@ fn a_dictation_that_met_a_password_field_teaches_nothing() {
     let rig = Rig::new("learn-sensitive", KATELYN);
     rig.front_app.set_secure(true);
     rig.front_app.field.holds(&format!("{KATELYN}|"));
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, 1, is_level));
+    press(&rig, speech_samples(3_200));
     assert!(
         rig.front_app
             .wait_for_a_secure_lookup(Duration::from_secs(3))
@@ -8468,10 +8528,7 @@ fn a_correction_right_before_the_next_dictation_counts_in_it_and_is_told_after_i
     field.wait_for_reads(1);
     assert!(learned(&rig).is_empty(), "the word may not be finished");
 
-    let levels = count(&rig, is_level);
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, levels + 1, is_level));
+    press(&rig, speech_samples(3_200));
     std::thread::sleep(Duration::from_millis(400));
     assert!(learned(&rig).is_empty(), "told while a dictation runs");
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
@@ -8887,10 +8944,7 @@ fn a_helper_that_dies_comes_back_without_the_speaker_model_for_that_dictation() 
     with_settings(&rig, |s| s.own_voice = true);
     wait_own_voice(&rig, &[Some(SPEAKER_FILE)]);
     dictate_again(&rig, 1);
-    let levels = count(&rig, is_level);
-    rig.audio.push_chunk(speech_samples(3_200));
-    rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
-    assert!(wait_count(&rig, levels + 1, is_level));
+    press(&rig, speech_samples(3_200));
     rig.stt.dies_while_fed.store(true, Ordering::SeqCst);
     rig.audio.push_chunk(speech_samples(3_200));
     wait_own_voice(&rig, &[Some(SPEAKER_FILE), None]);
