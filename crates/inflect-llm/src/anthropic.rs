@@ -1,7 +1,7 @@
 use crate::http::{
     ConnectionVerdict, ERROR_BODY_LIMIT, JSON_BODY_LIMIT, RemoteModel, ValidatedBaseUrl,
-    build_agent, classify_http_verdict, elapsed_ms_u32, map_http_status_error, map_transport_error,
-    read_bounded_string, read_sse_events, remaining_or_expired,
+    build_agent, classify_http_verdict, cut_off, elapsed_ms_u32, map_http_status_error,
+    map_transport_error, read_bounded_string, read_sse_events, remaining_or_expired,
 };
 use inflect_core::{InflectError, LlmProvider, LlmRequest, LlmResponse, ProviderId, Result};
 use serde::{Deserialize, Serialize};
@@ -260,6 +260,10 @@ impl LlmProvider for AnthropicProvider {
                     }
                 }
                 "message_delta" => {
+                    let stopped = payload.delta.and_then(|delta| delta.stop_reason);
+                    if stopped.as_deref() == Some("max_tokens") {
+                        return Err(cut_off());
+                    }
                     if let Some(usage) = payload.usage {
                         completion_tokens = usage.output_tokens.or(completion_tokens);
                     }
@@ -333,6 +337,7 @@ struct AnthropicDelta {
     #[serde(rename = "type")]
     kind: Option<String>,
     text: Option<String>,
+    stop_reason: Option<String>,
 }
 
 #[derive(Deserialize)]

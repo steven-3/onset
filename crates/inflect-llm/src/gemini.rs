@@ -1,7 +1,7 @@
 use crate::http::{
     ConnectionVerdict, ERROR_BODY_LIMIT, JSON_BODY_LIMIT, RemoteModel, ValidatedBaseUrl,
-    build_agent, classify_http_verdict, elapsed_ms_u32, map_http_status_error, map_transport_error,
-    read_bounded_string, read_sse_events, remaining_or_expired,
+    build_agent, classify_http_verdict, cut_off, elapsed_ms_u32, map_http_status_error,
+    map_transport_error, read_bounded_string, read_sse_events, remaining_or_expired,
 };
 use inflect_core::{InflectError, LlmProvider, LlmRequest, LlmResponse, ProviderId, Result};
 use serde::{Deserialize, Serialize};
@@ -293,6 +293,9 @@ impl LlmProvider for GeminiProvider {
                         }
                     }
                 }
+                if candidate.finish_reason.as_deref() == Some("MAX_TOKENS") {
+                    return Err(cut_off());
+                }
             }
 
             Ok(ControlFlow::Continue(()))
@@ -353,8 +356,10 @@ struct GenerateContentChunk {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct GeminiCandidate {
     content: Option<GeminiResponseContent>,
+    finish_reason: Option<String>,
 }
 
 #[derive(Deserialize)]

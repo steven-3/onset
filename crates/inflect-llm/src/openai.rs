@@ -1,7 +1,7 @@
 use crate::http::{
     ConnectionVerdict, ERROR_BODY_LIMIT, JSON_BODY_LIMIT, RemoteModel, ValidatedBaseUrl,
-    build_agent, classify_http_verdict, elapsed_ms_u32, map_http_status_error, map_transport_error,
-    read_bounded_string, read_sse_events, remaining_or_expired,
+    build_agent, classify_http_verdict, cut_off, elapsed_ms_u32, map_http_status_error,
+    map_transport_error, read_bounded_string, read_sse_events, remaining_or_expired,
 };
 use inflect_core::{InflectError, LlmProvider, LlmRequest, LlmResponse, ProviderId, Result};
 use serde::{Deserialize, Serialize};
@@ -301,6 +301,9 @@ impl LlmProvider for OpenAiCompatibleProvider {
                     on_token(&text);
                     full_text.push_str(&text);
                 }
+                if choice.finish_reason.as_deref() == Some("length") {
+                    return Err(cut_off());
+                }
             }
 
             Ok(ControlFlow::Continue(()))
@@ -351,6 +354,7 @@ struct ChatCompletionChunk {
 #[derive(Deserialize)]
 struct ChunkChoice {
     delta: Option<ChunkDelta>,
+    finish_reason: Option<String>,
 }
 
 #[derive(Deserialize)]
