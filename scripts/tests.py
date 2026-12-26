@@ -71,6 +71,17 @@ class Gate(Sandbox):
         self.git("commit", "-q", "--allow-empty", "-m", "one")
         self.program("limactl", "echo onset-wine")
 
+    def test_missing_speech_assets_do_not_count_as_full_coverage(self):
+        # The Rust harness reports success even when a model-dependent check returns early.
+        self.program("make", """echo 'skipped: needs a local model and the fixtures (make fixtures)'
+echo 'test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out'""")
+        result = self.run_script("gate.sh", "tag", GATE_ONLY="helpers")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("passed=9", result.stdout)
+        self.assertIn("skipped: live-preview", result.stdout)
+        strict = self.run_script("gate.sh", "strict", GATE_ONLY="helpers", GATE_STRICT="1")
+        self.assertNotEqual(strict.returncode, 0, strict.stdout)
+
     def test_a_wine_run_that_stops_early_shows_no_earlier_result(self):
         old = self.repo / "target/windows-wine/report/summary.md"
         old.parent.mkdir(parents=True)

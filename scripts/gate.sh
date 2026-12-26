@@ -66,7 +66,11 @@ run() {
     "$@" >"$log" 2>&1
     local rc=$?
     local took=$((SECONDS - started))
-    if [[ $rc -eq 0 ]]; then
+    # A preview test that lacks a model or clip returns early. Cargo counts it as a pass.
+    if [[ $rc -eq 0 && "$name" == helpers ]] && grep -q '^skipped: needs ' "$log"; then
+        echo "helpers: partial, missing speech model or fixture, see $log"
+        skipped+=(live-preview)
+    elif [[ $rc -eq 0 ]]; then
         echo "$name: ok$(test_counts "$log") ${took}s"
     else
         echo "$name: FAILED exit=$rc$(test_counts "$log") ${took}s, see $log"

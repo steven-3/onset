@@ -4,6 +4,8 @@ set -euo pipefail
 FIXTURES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VOICE="${INFLECT_SAY_VOICE:-Samantha}"
 
+mode="${1:-}"
+
 command -v say >/dev/null 2>&1 || {
     echo "error: macOS 'say' command is required to generate speech fixtures" >&2
     exit 1
@@ -24,6 +26,7 @@ generate_fixture() {
     local aiff_path="${TMP_DIR}/${name}.aiff"
     local wav_path="${FIXTURES_DIR}/${name}.wav"
 
+    if [[ "$mode" == "--missing" && -s "$wav_path" ]]; then return 0; fi
     if [[ ! -f "$txt_path" ]]; then
         echo "error: missing transcript file $txt_path" >&2
         exit 1

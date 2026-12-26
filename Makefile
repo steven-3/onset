@@ -49,7 +49,10 @@ gate:
 check-helpers:
 	$(CARGO) clippy -p inflect-stt --features native --all-targets -- -D warnings
 	$(CARGO) clippy -p inflect-llm --features local-llama-worker --all-targets -- -D warnings
-	$(CARGO) test -p inflect-stt --features native
+	@if [ -d "$(INFLECT_MODELS_DIR)" ] && command -v say >/dev/null && command -v ffmpeg >/dev/null; then \
+		./fixtures/generate.sh --missing; \
+	fi
+	$(CARGO) test -p inflect-stt --features native -- --show-output
 	$(CARGO) test -p inflect-llm --features local-llama-worker --bin inflect-llm-worker
 
 check-windows:
