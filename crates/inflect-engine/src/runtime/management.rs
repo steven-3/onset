@@ -676,23 +676,7 @@ impl EngineActor {
 
                     let spec = match kind {
                         Some(explicit) => match models.inspect_huggingface(&candidate) {
-                            Ok(inspection) => {
-                                let mut s = candidate.to_model_spec(explicit);
-                                if let Some(name) = inspection.name.filter(|n| !n.trim().is_empty())
-                                {
-                                    s.name = name;
-                                }
-                                if !inspection.languages.is_empty() {
-                                    s.languages = inspection.languages;
-                                }
-                                if let Some(license) =
-                                    inspection.license.filter(|l| !l.trim().is_empty())
-                                    && s.license == "unknown"
-                                {
-                                    s.license = license;
-                                }
-                                s
-                            }
+                            Ok(inspection) => candidate.to_model_spec_of(explicit, &inspection),
                             Err(_) => candidate.to_model_spec(explicit),
                         },
                         None => {
