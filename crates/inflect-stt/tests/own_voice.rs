@@ -25,8 +25,13 @@ fn models() -> Option<(PathBuf, PathBuf)> {
     let dir = std::env::var_os("INFLECT_MODELS_DIR")
         .map(PathBuf::from)
         .or_else(|| {
-            std::env::var_os("HOME")
-                .map(|h| PathBuf::from(h).join("Library/Application Support/Inflect/models"))
+            // As scripts/models-dir.sh: Onset kept its models under its first name once.
+            let support =
+                PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support");
+            ["Onset/models", "Inflect/models"]
+                .map(|folder| support.join(folder))
+                .into_iter()
+                .find(|folder| folder.is_dir())
         })?;
     let voices = PathBuf::from(std::env::var_os("INFLECT_OWN_VOICE_MODEL")?);
     let speech = dir.join(MODEL_FILE);
