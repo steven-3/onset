@@ -1375,6 +1375,8 @@ struct FakeModelRepo {
     pull_gate: Arc<Mutex<Option<Gate>>>,
     pull_started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
     offline: Arc<AtomicBool>,
+    /// This many downloads find no network. The one after them does.
+    offline_pulls: Arc<AtomicUsize>,
     /// What comes is not the file that was asked for.
     damaged: Arc<AtomicBool>,
     /// Downloads that were begun.
@@ -1399,6 +1401,7 @@ impl FakeModelRepo {
             pull_gate: Arc::new(Mutex::new(None)),
             pull_started: Arc::new(Mutex::new(None)),
             offline: Arc::default(),
+            offline_pulls: Arc::default(),
             damaged: Arc::default(),
             pulls: Arc::default(),
             retry_delays: vec![Duration::from_millis(20); 3],
@@ -1412,6 +1415,7 @@ impl FakeModelRepo {
             pull_gate: Arc::new(Mutex::new(None)),
             pull_started: Arc::new(Mutex::new(None)),
             offline: Arc::default(),
+            offline_pulls: Arc::default(),
             damaged: Arc::default(),
             pulls: Arc::default(),
             retry_delays: vec![Duration::from_millis(20); 3],
@@ -1489,7 +1493,7 @@ impl ModelRepository for FakeModelRepo {
         cancel: &DownloadCancel,
         on_progress: &mut dyn FnMut(DownloadProgress),
     ) -> Result<InstalledModel> {
-        self.pulls.fetch_add(1, Ordering::SeqCst);
+        let before = self.pulls.fetch_add(1, Ordering::SeqCst);
         on_progress(DownloadProgress {
             model_id: spec.id.clone(),
             downloaded_bytes: 0,
@@ -1505,7 +1509,8 @@ impl ModelRepository for FakeModelRepo {
         if cancel.is_cancelled() {
             return Err(InflectError::Network("download cancelled".into()));
         }
-        if self.offline.load(Ordering::SeqCst) {
+        if self.offline.load(Ordering::SeqCst) || before < self.offline_pulls.load(Ordering::SeqCst)
+        {
             return Err(InflectError::Network("no network".into()));
         }
         if self.damaged.load(Ordering::SeqCst) {
@@ -6278,13 +6283,13 @@ fn downloading(label: &str, models: &FakeModelRepo) -> Rig {
 #[test]
 fn a_download_that_lost_its_network_goes_on_by_itself_and_complains_once() {
     let models = FakeModelRepo::empty();
-    models.offline.store(true, Ordering::SeqCst);
+    models.offline_pulls.store(2, Ordering::SeqCst);
     let rig = downloading("download-goes-on", &models);
-    wait_until("it was not tried again", || download_failures(&rig) == 2);
-    models.offline.store(false, Ordering::SeqCst);
     assert!(wait_count(&rig, 1, |e| {
         matches!(e, ObservedEvent::Download(p) if p.phase == DownloadPhase::Completed)
     }));
+    assert_eq!(download_failures(&rig), 2);
+    assert_eq!(models.pulls.load(Ordering::SeqCst), 3);
     assert_eq!(count(&rig, is_error), 1);
 }
 
