@@ -9,6 +9,8 @@ use std::time::Instant;
 
 pub(super) struct Download {
     pub(super) cancel: DownloadCancel,
+    /// Asked for again after the cancel: what to fetch once this one has ended.
+    pub(super) then: Option<Option<ModelSpec>>,
     /// What to fetch, for a model the catalog does not have.
     spec: Option<ModelSpec>,
     first_bytes: Option<u64>,
@@ -22,6 +24,7 @@ impl Download {
     pub(super) fn new(cancel: DownloadCancel, spec: Option<ModelSpec>) -> Self {
         Self {
             cancel,
+            then: None,
             spec,
             first_bytes: None,
             moved: false,
@@ -39,6 +42,18 @@ pub(super) struct LostDownload {
 }
 
 impl EngineActor {
+    /// Whether `id` is on its way. One that was cancelled and has not ended yet is fetched again
+    /// after it, as `spec` says.
+    pub(super) fn is_downloading(&mut self, id: &ModelId, spec: Option<&ModelSpec>) -> bool {
+        let Some(download) = self.active_downloads.get_mut(id) else {
+            return false;
+        };
+        if download.cancel.is_cancelled() {
+            download.then = Some(spec.cloned());
+        }
+        true
+    }
+
     pub(super) fn download_progressed(&mut self, progress: &DownloadProgress) {
         let Some(download) = self.active_downloads.get_mut(&progress.model_id) else {
             return;
