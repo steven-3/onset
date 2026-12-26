@@ -2,7 +2,7 @@ mod diagnostics_fakes;
 
 use diagnostics_fakes::*;
 use inflect_core::{
-    DeliveryOutcome, DiagnosticsProcess, DictationOutcome, EngineStatus, FailureKind,
+    DataPaths, DeliveryOutcome, DiagnosticsProcess, DictationOutcome, EngineStatus, FailureKind,
     HotkeyEventKind, HotkeyState, HotkeyTapKind, HotkeyTimestampUnit, InflectError, LastDelivery,
     ModelCapabilities, ModelId, ModelKind, ModelSource, ModelSpec, PermissionKind, PermissionState,
     RecordingTrigger, VocabEntry, VocabId, VocabSource,
@@ -12,7 +12,7 @@ use std::fs;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 // Failure modes covered:
 // 1. Engine fails to deduplicate repeated first-event notifications or omits chosen timestamp unit.
@@ -290,6 +290,17 @@ fn diagnostics_snapshot_and_log_observe_lifecycle_dedup_cancel_and_latency() {
     let _ = fs::remove_dir_all(paths.root());
 }
 
+/// Waits until what the engine has logged so far satisfies `done`.
+fn wait_for_log(paths: &DataPaths, what: &str, done: impl Fn(&[ParsedLogLine]) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !done(&parse_log_lines(
+        &fs::read_to_string(paths.log_path()).unwrap_or_default(),
+    )) {
+        assert!(Instant::now() < deadline, "the log never showed {what}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
 // Failure modes covered:
 // 1. Failed redirect download logs `?sig=SECRET123`, redirect path, or error response body.
 // 2. Missing speech model load logs or snapshots the raw or canonicalized temp home path.
@@ -389,6 +400,16 @@ fn failure_reasons_redact_signed_download_urls_home_paths_and_provider_bodies() 
         "expected home folder replaced with ~, got: {}",
         missing_reason.detail()
     );
+
+    // The engine tries once more by itself, for the recording it kept. A dictation that begins
+    // meanwhile would share the end of that load, which knows nothing of the next error.
+    wait_for_log(&paths, "both loads of the missing model", |records| {
+        records
+            .iter()
+            .filter(|r| r.event == "model.load_failed")
+            .count()
+            == 2
+    });
 
     *fail_stt_slot.lock().unwrap() = Some(InflectError::Llm(
         "OpenAI server error (HTTP 500): {\"error\":{\"message\":\"PROVIDER_BODY_SECRET\"}}"
