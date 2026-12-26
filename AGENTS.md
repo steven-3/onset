@@ -22,6 +22,7 @@
 
 - Run `make check` before committing.
 - Run `make gate` before merging to `main`.
+- When several agents share one Mac, start every build, test, model run and simulator with `scripts/heavy <build|test|bench|sim> <command>`. It queues them so that they fit in memory.
 - After a merge that touches shared crates, design tokens, or parity, run:
   ```sh
   scripts/handoff.sh <old-commit> <new-commit>
