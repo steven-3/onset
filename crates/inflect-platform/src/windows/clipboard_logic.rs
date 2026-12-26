@@ -1,4 +1,4 @@
-use inflect_core::{APP_BUNDLE_ID, DeliveryOutcome, InflectError, PasteBehavior, Result};
+use inflect_core::{APP_BUNDLE_ID, InflectError, PasteBehavior, Result};
 use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
@@ -228,7 +228,6 @@ pub enum ClipboardContent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingRestore {
     pub generation: u64,
-    pub written_seq: u32,
     pub schedule: RestoreSchedule,
     /// A restore failed. It may have emptied the clipboard first, which also took the mark of
     /// the paste away.
@@ -244,6 +243,30 @@ impl PendingRestore {
             ClipboardContent::Other => false,
         }
     }
+
+    /// Puts the next attempt off, a little longer each time, or gives up.
+    fn wait_longer(&mut self, now: Instant, retry_cfg: RestoreRetryConfig) -> BusyRestoreAction {
+        let RestoreSchedule::Scheduled {
+            give_up_at,
+            retry_attempts,
+            ..
+        } = self.schedule
+        else {
+            return BusyRestoreAction::StaleGeneration;
+        };
+        if now >= give_up_at {
+            return BusyRestoreAction::GaveUp;
+        }
+        let next_attempt = retry_attempts.saturating_add(1);
+        let backoff = retry_cfg.backoff_for_attempt(next_attempt);
+        let wait = backoff.min(give_up_at.saturating_duration_since(now));
+        self.schedule = RestoreSchedule::Scheduled {
+            due_at: now + wait,
+            give_up_at,
+            retry_attempts: next_attempt,
+        };
+        BusyRestoreAction::RetryAfter(wait)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -258,14 +281,6 @@ pub enum SnapshotAction {
     ReusePreserved,
     CaptureFresh,
     DropPreserved,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RestoreDecision {
-    Restore(ClipboardSnapshot),
-    SkipUserChanged,
-    SkipUncaptured,
-    NothingPending,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -317,7 +332,6 @@ impl RestoreStateMachine {
         &mut self,
         generation: u64,
         captured: Option<ClipboardSnapshot>,
-        written_seq: u32,
         restore_clipboard: bool,
     ) {
         if restore_clipboard {
@@ -326,14 +340,18 @@ impl RestoreStateMachine {
             }
             self.pending = Some(PendingRestore {
                 generation,
-                written_seq,
                 schedule: RestoreSchedule::InFlight,
                 failed_before: false,
             });
         } else {
-            self.preserved_snapshot = None;
-            self.pending = None;
+            self.forget();
         }
+    }
+
+    /// Nothing comes back any more.
+    pub fn forget(&mut self) {
+        self.pending = None;
+        self.preserved_snapshot = None;
     }
 
     pub fn schedule_restore(
@@ -358,39 +376,17 @@ impl RestoreStateMachine {
         true
     }
 
-    pub fn record_write(
-        &mut self,
-        captured: Option<ClipboardSnapshot>,
-        written_seq: u32,
-        restore_clipboard: bool,
-        now: Instant,
-        restore_delay: Duration,
-    ) -> u64 {
-        let generation = self.next_generation();
-        self.record_in_flight(generation, captured, written_seq, restore_clipboard);
-        if restore_clipboard {
-            self.schedule_restore(generation, now, restore_delay, RESTORE_RETRY_GIVE_UP);
-        }
-        generation
-    }
-
     pub fn cancel_if_generation(&mut self, generation: u64) -> bool {
         if self
             .pending
             .as_ref()
             .is_some_and(|pending| pending.generation == generation)
         {
-            self.pending = None;
-            self.preserved_snapshot = None;
+            self.forget();
             true
         } else {
             false
         }
-    }
-
-    pub fn clear_on_spawn_failure(&mut self) {
-        self.pending = None;
-        self.preserved_snapshot = None;
     }
 
     pub fn next_worker_step(&self, now: Instant) -> WorkerStep {
@@ -423,29 +419,11 @@ impl RestoreStateMachine {
         if pending.generation != generation {
             return BusyRestoreAction::StaleGeneration;
         }
-        let RestoreSchedule::Scheduled {
-            give_up_at,
-            retry_attempts,
-            ..
-        } = pending.schedule
-        else {
-            return BusyRestoreAction::StaleGeneration;
-        };
-        if now >= give_up_at {
-            self.pending = None;
-            self.preserved_snapshot = None;
-            return BusyRestoreAction::GaveUp;
+        let action = pending.wait_longer(now, retry_cfg);
+        if action == BusyRestoreAction::GaveUp {
+            self.forget();
         }
-        let next_attempt = retry_attempts.saturating_add(1);
-        let backoff = retry_cfg.backoff_for_attempt(next_attempt);
-        let remaining = give_up_at.saturating_duration_since(now);
-        let wait = backoff.min(remaining);
-        pending.schedule = RestoreSchedule::Scheduled {
-            due_at: now + wait,
-            give_up_at,
-            retry_attempts: next_attempt,
-        };
-        BusyRestoreAction::RetryAfter(wait)
+        action
     }
 
     pub fn requeue_failed_restore(
@@ -458,56 +436,13 @@ impl RestoreStateMachine {
         if self.pending.is_some() {
             return BusyRestoreAction::StaleGeneration;
         }
-        let RestoreSchedule::Scheduled {
-            give_up_at,
-            retry_attempts,
-            ..
-        } = pending.schedule
-        else {
-            return BusyRestoreAction::StaleGeneration;
-        };
-        if now >= give_up_at {
-            return BusyRestoreAction::GaveUp;
+        let action = pending.wait_longer(now, retry_cfg);
+        if matches!(action, BusyRestoreAction::RetryAfter(_)) {
+            pending.failed_before = true;
+            self.pending = Some(pending);
+            self.preserved_snapshot = Some(snapshot);
         }
-        let next_attempt = retry_attempts.saturating_add(1);
-        let backoff = retry_cfg.backoff_for_attempt(next_attempt);
-        let remaining = give_up_at.saturating_duration_since(now);
-        let wait = backoff.min(remaining);
-        pending.schedule = RestoreSchedule::Scheduled {
-            due_at: now + wait,
-            give_up_at,
-            retry_attempts: next_attempt,
-        };
-        pending.failed_before = true;
-        self.pending = Some(pending);
-        self.preserved_snapshot = Some(snapshot);
-        BusyRestoreAction::RetryAfter(wait)
-    }
-
-    pub fn take_restore_if_generation(
-        &mut self,
-        generation: u64,
-        content: ClipboardContent,
-    ) -> RestoreDecision {
-        if !self
-            .pending
-            .as_ref()
-            .is_some_and(|pending| pending.generation == generation)
-        {
-            return RestoreDecision::NothingPending;
-        }
-        let pending = self.pending.take().expect("checked pending above");
-        let snapshot = self
-            .preserved_snapshot
-            .take()
-            .unwrap_or_else(ClipboardSnapshot::empty);
-        if !pending.may_replace(content) {
-            return RestoreDecision::SkipUserChanged;
-        }
-        if !snapshot.should_restore() {
-            return RestoreDecision::SkipUncaptured;
-        }
-        RestoreDecision::Restore(snapshot)
+        action
     }
 
     pub fn take_restore_entry_if_generation(
@@ -533,20 +468,6 @@ impl RestoreStateMachine {
         Some((pending, snapshot))
     }
 
-    pub fn take_due_restore(
-        &mut self,
-        now: Instant,
-        content: ClipboardContent,
-    ) -> Option<RestoreDecision> {
-        let generation = match self.pending.as_ref()?.schedule {
-            RestoreSchedule::Scheduled { due_at, .. } if now >= due_at => {
-                self.pending.as_ref()?.generation
-            }
-            _ => return None,
-        };
-        Some(self.take_restore_if_generation(generation, content))
-    }
-
     pub fn take_due_for_worker(
         &mut self,
         generation: u64,
@@ -563,15 +484,7 @@ impl RestoreStateMachine {
         if !is_due {
             return None;
         }
-        let pending = self.pending.take().expect("checked pending above");
-        let snapshot = self
-            .preserved_snapshot
-            .take()
-            .unwrap_or_else(ClipboardSnapshot::empty);
-        if !pending.may_replace(content) || !snapshot.should_restore() {
-            return None;
-        }
-        Some((pending, snapshot))
+        self.take_restore_entry_if_generation(generation, content)
     }
 }
 
@@ -645,7 +558,7 @@ impl<Ops: RestoreWorkerOps> RestoreCoordinator<Ops> {
             .spawn_worker(Box::new(move || coordinator.worker_loop()));
         if spawn.is_err() {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            guard.clear_on_spawn_failure();
+            guard.forget();
             self.worker_running.store(false, Ordering::Release);
             self.cvar.notify_all();
         }
@@ -922,17 +835,6 @@ pub enum FormatRead {
     Unavailable { elapsed: Duration },
 }
 
-pub fn capture_snapshot_with<F>(
-    enumerated: &[EnumeratedFormat],
-    budget: CaptureBudget,
-    read_format: F,
-) -> ClipboardSnapshot
-where
-    F: FnMut(&EnumeratedFormat) -> FormatRead,
-{
-    capture_snapshot_with_elapsed(enumerated, Duration::ZERO, budget, read_format)
-}
-
 pub fn capture_snapshot_with_elapsed<F>(
     enumerated: &[EnumeratedFormat],
     initial_elapsed: Duration,
@@ -1118,13 +1020,5 @@ pub fn write_options_for_delivery(behavior: &PasteBehavior) -> WriteOptions {
     WriteOptions {
         exclude_from_history: behavior.paste_at_cursor,
         paste_generation: None,
-    }
-}
-
-pub fn outcome_for_behavior(behavior: &PasteBehavior) -> DeliveryOutcome {
-    if behavior.paste_at_cursor {
-        DeliveryOutcome::Pasted
-    } else {
-        DeliveryOutcome::CopiedToClipboard
     }
 }
