@@ -26,6 +26,15 @@ import Testing
         #expect(list.groups.flatMap(\.items).flatMap(\.toned).allSatisfy { $0.count == 1 })
     }
 
+    @Test func everyEmojiIsFoundInEveryTone() {
+        let all = list.groups.flatMap(\.items)
+        let found = list.plain(all.flatMap { [$0.text] + $0.toned })
+        for emoji in all {
+            #expect(([emoji.text] + emoji.toned).allSatisfy { found[$0]?.text == emoji.text })
+        }
+        #expect(list.plain(["😀", "no emoji"]).keys.sorted() == ["😀"])
+    }
+
     @Test func searchFindsByNameAndByOtherWords() {
         func first(_ text: String) -> [String] { list.found(for: text).prefix(8).map(\.text) }
         #expect(first("dog").contains("🐶"))
