@@ -41,7 +41,8 @@ if [[ -n "$lacks" ]]; then
 fi
 
 python3 scripts/generate-tokens.py --check
-./scripts/build-ios-core.sh
+# CI builds the text engine in a step of its own, or has it from an earlier run.
+[[ -n "${IOS_CORE_IS_BUILT:-}" ]] || ./scripts/build-ios-core.sh
 
 echo "==> Testing what the app and the keyboard share"
 # Swift's backtracer waits for ever on a Mac whose developer mode is off. A crash then never ends.
