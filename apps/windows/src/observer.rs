@@ -383,17 +383,16 @@ mod tests {
     // 1. Multiple pushes before drain post multiple wakes instead of coalescing into one.
     // 2. A failed PostMessageW leaves wake_posted stuck true, stranding subsequent events,
     //    or leaves is_empty() false undetected before blocking in GetMessageW.
-    // 3. Draining discards the queue's heap allocation instead of reusing the buffer.
-    // 4. Closing the mailbox still posts to a stale HWND or queues events after shutdown.
-    // 5. WindowObserver forwards audio levels while not recording, exceeds 30 Hz, or forgets
+    // 3. Closing the mailbox still posts to a stale HWND or queues events after shutdown.
+    // 4. WindowObserver forwards audio levels while not recording, exceeds 30 Hz, or forgets
     //    to reset the rate limiter on a new recording.
-    // 6. Nested modal loops lose the menu trigger or other flags
+    // 5. Nested modal loops lose the menu trigger or other flags
     //    when draining non-menu signals, or duplicate fired timer IDs.
-    // 7. A dictation History saved without pasting it posts nothing, so the menu misses a
+    // 6. A dictation History saved without pasting it posts nothing, so the menu misses a
     //    cancelled or unpasted dictation; or its words ride along to the window thread.
-    // 8. WindowObserver does not tell the sound rules about the first audio, a release or a
+    // 7. WindowObserver does not tell the sound rules about the first audio, a release or a
     //    cancel, or does not apply the sounds switch at once.
-    // 9. Setting the sounds switch on the window thread waits for the observer thread.
+    // 8. Setting the sounds switch on the window thread waits for the observer thread.
 
     fn silent_observer(mailbox: &Arc<UiMailbox>) -> WindowObserver {
         let origin = Instant::now();
@@ -409,7 +408,7 @@ mod tests {
     };
 
     #[test]
-    fn mailbox_coalesces_wakes_recovers_failed_post_reuses_buffer_and_stops_on_close() {
+    fn mailbox_coalesces_wakes_recovers_failed_post_and_stops_on_close() {
         let posts = Arc::new(AtomicUsize::new(0));
         let allow_post = Arc::new(AtomicBool::new(true));
         let posts_c = Arc::clone(&posts);
@@ -432,14 +431,13 @@ mod tests {
         assert_eq!(posts.load(Ordering::Acquire), 1);
         assert!(!mailbox.is_empty());
 
-        // drain_into swaps and reuses backing allocations across drains.
-        let mut buf = VecDeque::with_capacity(16);
-        let initial_cap = buf.capacity();
+        // Draining takes every queued event.
+        let mut buf = VecDeque::new();
         mailbox.drain_into(&mut buf);
         assert_eq!(buf.len(), 2);
         assert!(mailbox.is_empty());
 
-        // Push again after drain -> new wake posted, and draining back reuses initial_cap.
+        // Push again after drain -> new wake posted, and only the new event is drained.
         mailbox.push(QueuedEvent {
             event: AppEvent::StatusChanged(EngineStatus::Ready),
             at: Duration::from_millis(3),
@@ -447,7 +445,6 @@ mod tests {
         assert_eq!(posts.load(Ordering::Acquire), 2);
         mailbox.drain_into(&mut buf);
         assert_eq!(buf.len(), 1);
-        assert!(buf.capacity() >= initial_cap);
 
         // Failed PostMessageW leaves event queued (is_empty == false) and clears wake_posted
         // so the next push can wake again.

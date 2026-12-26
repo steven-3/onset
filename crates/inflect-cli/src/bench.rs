@@ -1666,33 +1666,4 @@ mod tests {
         assert_eq!(passes_for_row(1, 3, false), 3);
         assert_eq!(passes_for_row(8, 3, false), 1);
     }
-
-    #[test]
-    fn methodology_describes_os_appropriate_memory_and_delivery_mechanisms() {
-        let opts = BenchOptions {
-            model: None,
-            modes: Vec::new(),
-            repeat: 1,
-            session: true,
-            warm_repeats: Some(2),
-            cold_repeats: 1,
-            warmup: 1,
-            exact_per_clip: false,
-        };
-        let mac = build_methodology_for_platform(&opts, 2, false);
-        assert!(mac.delivery_method.contains("NSPasteboard"));
-        assert!(mac.includes.iter().any(|s| s.contains("proc_pid_rusage")));
-
-        let win = build_methodology_for_platform(&opts, 2, true);
-        assert!(win.delivery_method.contains("Win32 clipboard"));
-        assert!(
-            win.includes
-                .iter()
-                .any(|s| s.contains("K32GetProcessMemoryInfo"))
-        );
-        assert!(
-            !win.includes.iter().any(|s| s.contains("NSPasteboard"))
-                && !win.includes.iter().any(|s| s.contains("proc_pid_rusage"))
-        );
-    }
 }

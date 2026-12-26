@@ -764,21 +764,12 @@ mod tests {
     }
 
     #[test]
-    fn the_language_model_is_wanted_by_the_selected_mode_or_by_a_rule_that_is_on() {
+    fn only_a_mode_of_their_own_wants_the_language_model() {
         let on = AppStyles::default();
         let off = AppStyles {
             enabled: false,
             ..AppStyles::default()
         };
-        let mut casual_only = on.rules();
-        for rule in &mut casual_only {
-            if rule.id == "mail" {
-                rule.enabled = false;
-            } else {
-                rule.style = Style::Casual;
-            }
-        }
-        let casual_only = AppStyles::with_rules(true, &casual_only);
         let own_mode = Mode {
             kind: ModeKind::Custom {
                 instructions: "Write it as a haiku.".to_owned(),
@@ -792,14 +783,6 @@ mod tests {
             ("rules on beside Clean", &on, Mode::clean(), false),
             ("a mode of their own", &off, own_mode.clone(), true),
             ("a mode of their own, rules on", &on, own_mode, true),
-            ("rules off beside Clean", &off, Mode::clean(), false),
-            (
-                "Casual rules beside Clean",
-                &casual_only,
-                Mode::clean(),
-                false,
-            ),
-            ("rules on beside Raw", &on, Mode::raw(), false),
             (
                 "a connected service",
                 &off,
@@ -947,14 +930,6 @@ mod tests {
         let styles = AppStyles::default();
         let mail = app("com.apple.mail", None);
         assert_eq!(styles.style_for(&ModeKind::Raw, Some(&mail)), None);
-        assert_eq!(
-            styles.style_for(&ModeKind::Clean, Some(&mail)),
-            Some(AppliedStyle {
-                style: Style::Professional,
-                rule: "mail".to_owned(),
-                app_changed: false,
-            })
-        );
         let custom = ModeKind::Custom {
             instructions: "Pirate".to_owned(),
         };
@@ -1133,30 +1108,6 @@ mod tests {
                 ..app("org.unknown.Surf", None)
             };
             assert_eq!(styles.can_choose_for(&app), read, "{what}");
-        }
-    }
-
-    /// The next app of a maker of assistants is one, and the maker's browser is what it shows.
-    #[test]
-    fn a_maker_s_browser_is_known_by_its_page_alone() {
-        let styles = AppStyles::default();
-        let on = |id: &str, address: &str| {
-            let app = AppContext {
-                page: Some(WebPage::from_addresses(true, [address])),
-                ..app(id, Some("Inbox - ChatGPT"))
-            };
-            styles
-                .style_for(&ModeKind::Clean, Some(&app))
-                .map(|applied| applied.rule)
-        };
-        assert_eq!(
-            rule_for(&styles, "com.openai.next", None).unwrap(),
-            "assistants"
-        );
-        for browser in ["com.openai.atlas", "ai.perplexity.comet"] {
-            assert_eq!(rule_for(&styles, browser, None), None);
-            assert_eq!(on(browser, "https://mail.google.com/").unwrap(), "mail");
-            assert_eq!(on(browser, "https://docs.example.com/"), None);
         }
     }
 

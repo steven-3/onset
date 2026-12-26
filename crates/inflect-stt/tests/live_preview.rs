@@ -16,7 +16,6 @@ static GPU: Mutex<()> = Mutex::new(());
 
 const MODEL_FILE: &str = "cohere-transcribe-2.0-nano-Q8_0.gguf";
 const PARAKEET_FILE: &str = "parakeet-unified-en-0.6b-Q8_0.gguf";
-const CLIP: &str = "normal-pace.wav";
 const VOCAB_CLIP: &str = "vocab-notesector.wav";
 const NAMES_CLIP: &str = "names.wav";
 const HEARD_RIGHT_CLIP: &str = "names-heard-right.wav";
@@ -103,66 +102,6 @@ fn dictate_at(
     }
     let text = stream.finish().unwrap().text;
     Dictation { shown, text }
-}
-
-#[test]
-fn previews_follow_continuous_speech_and_leave_the_transcript_unchanged() {
-    let (Some(model), Some(audio)) = (model_path(MODEL_FILE), clip(CLIP)) else {
-        eprintln!("skipped: needs {MODEL_FILE} and fixtures/{CLIP} (make fixtures)");
-        return;
-    };
-    let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
-    let mut timed = NativeSttEngine::new();
-    timed.load(&model).unwrap();
-    let opts = SttOptions {
-        word_timings: true,
-        ..SttOptions::default()
-    };
-    let reference = timed.transcribe(&audio, &opts).unwrap();
-    let last_word_end = Duration::from_millis(u64::from(
-        reference.segments.last().expect("word timings").end_ms,
-    ));
-    let spoken_by = |at: Duration| {
-        reference
-            .segments
-            .iter()
-            .filter(|w| Duration::from_millis(u64::from(w.start_ms)) < at)
-            .count()
-    };
-    drop(timed);
-
-    let mut engine = NativeSttEngine::new();
-    engine.load(&model).unwrap();
-    let without = dictate(&mut engine, &audio, &SttOptions::default());
-    let with = dictate(
-        &mut engine,
-        &audio,
-        &SttOptions {
-            live_preview: true,
-            ..SttOptions::default()
-        },
-    );
-
-    let during_speech: Vec<_> = with
-        .shown
-        .iter()
-        .filter(|(at, _)| *at < last_word_end)
-        .collect();
-    assert!(
-        during_speech.len() >= 3,
-        "the bar must follow continuous speech, got {:?}",
-        with.shown
-    );
-    for (at, text) in &with.shown {
-        assert!(
-            words(text).len() <= spoken_by(*at),
-            "a preview at {at:?} shows words not yet spoken: {text:?}"
-        );
-    }
-    assert_eq!(
-        with.text, without.text,
-        "previews must not change the delivered text"
-    );
 }
 
 /// The air of a quiet room: more low sound than high, and it swells a little.

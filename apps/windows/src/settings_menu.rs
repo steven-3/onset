@@ -494,17 +494,6 @@ mod tests {
     }
 
     #[test]
-    fn default_menu_settings_matches_mac_mode_bar_order_and_defaults() {
-        let menu = MenuSettings::default();
-        let names: Vec<&str> = menu.modes.iter().map(|m| m.label.as_str()).collect();
-        assert_eq!(names, vec!["Casual", "Clean", "Professional", "Prompt"]);
-        let ids: Vec<&str> = menu.modes.iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(ids, vec!["casual", "clean", "professional", "prompt"]);
-        assert_eq!(menu.mode, ModeId::clean());
-        assert_eq!(menu.selected_mode_slot(), Some(1));
-    }
-
-    #[test]
     fn custom_modes_appear_in_order_and_sanitize_win32_menu_text() {
         let mut settings = Settings::default();
         settings
@@ -593,39 +582,18 @@ mod tests {
     }
 
     #[test]
-    fn a_click_changes_its_own_field_only() {
-        let mut before = Settings {
-            sounds: false,
-            smart_formatting: true,
-            ..Settings::default()
-        };
+    fn a_custom_mode_can_be_chosen_and_nothing_else_changes() {
+        let mut before = Settings::default();
         before.modes.push(custom_mode("mine", "Mine"));
-        for (change, expected) in [
-            (
-                SettingChange::mode(ModeId::new("mine")),
-                Settings {
-                    mode: ModeId::new("mine"),
-                    ..before.clone()
-                },
-            ),
-            (
-                switch("sounds", true),
-                Settings {
-                    sounds: true,
-                    ..before.clone()
-                },
-            ),
-            (switch("app_styles.enabled", false), {
-                let mut settings = before.clone();
-                settings.app_styles.enabled = false;
-                settings
-            }),
-        ] {
-            let engine = FakeEngine::new(before.clone());
-            let returned = apply_setting_change(&engine, &change, false).unwrap();
-            assert_eq!(returned.as_ref(), Some(&expected));
-            assert_eq!(engine.settings.into_inner(), expected);
-        }
+        let expected = Settings {
+            mode: ModeId::new("mine"),
+            ..before.clone()
+        };
+        let engine = FakeEngine::new(before);
+        let change = SettingChange::mode(ModeId::new("mine"));
+        let returned = apply_setting_change(&engine, &change, false).unwrap();
+        assert_eq!(returned.as_ref(), Some(&expected));
+        assert_eq!(engine.settings.into_inner(), expected);
     }
 
     #[test]

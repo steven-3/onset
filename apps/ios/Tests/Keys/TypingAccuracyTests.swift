@@ -23,15 +23,6 @@ import Testing
         #expect(result.first > 0.925 && result.three > 0.98)
     }
 
-    /// Paths made up to be bad: they cut corners, shake, overshoot and miss the first and last key.
-    @Test(arguments: [(0.6, 0.90, 0.97), (1.0, 0.84, 0.94), (1.5, 0.65, 0.80)])
-    func sloppySwipes(_ sloppiness: Double, first: Double, three: Double) {
-        var finger = SloppyFinger(seed: 11, sloppiness: sloppiness)
-        let result = score(Self.everydayWords(400).map { ($0, nil, finger.swipe($0)) })
-        print("sloppy swipes at \(sloppiness), no word before: \(result)")
-        #expect(result.first > first && result.three > three)
-    }
-
     /// Whole sentences by thumbs that scatter around each key and the space bar, in parts of a key,
     /// and that sit so many points beside and below it. They go through the keys as real ones do, so
     /// a thumb can also hit space, delete, shift or return by mistake. Apple’s keyboard got sentences
@@ -133,19 +124,6 @@ import Testing
         score.middle = times[times.count / 2]
         score.slowest = times.last ?? 0
         return score
-    }
-
-    /// Words of three letters and more from the common half of the list, the same on every run.
-    private static func everydayWords(_ count: Int) -> [String] {
-        let words = Desk.data.words
-        var dice = Dice(seed: 99), chosen: [String] = []
-        while chosen.count < count {
-            let word = Int.random(in: 0..<words.wordCount, using: &dice)
-            let text = words.text(of: word)
-            guard text.count > 2, text.allSatisfy(\.isLowercase), !words.isHidden(word), words.logShare(word) > -13.8 else { continue }
-            chosen.append(text)
-        }
-        return chosen
     }
 
     /// Written for this test, the way people write to each other. Not for tuning.

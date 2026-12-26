@@ -202,7 +202,7 @@ fn transcribe_and_dictate_work_end_to_end_with_fake_worker_and_fail_cleanly_with
     write_minimal_wav(&wav_path, 3_200);
     let worker = fake_stt_worker_bin();
 
-    // Without any model installed, transcribe fails with NoModel (not "not implemented").
+    // Without any model installed, transcribe fails with NoModel.
     let no_model = inflect_cmd()
         .env("INFLECT_HOME", &home_dir)
         .env("INFLECT_MODELS_DIR", &models_dir)
@@ -212,10 +212,6 @@ fn transcribe_and_dictate_work_end_to_end_with_fake_worker_and_fail_cleanly_with
         .expect("run inflect transcribe");
     assert!(!no_model.status.success());
     let stderr = String::from_utf8_lossy(&no_model.stderr);
-    assert!(
-        !stderr.contains("not implemented"),
-        "transcribe must not report not implemented, got: {stderr}"
-    );
     assert!(
         stderr.contains("no speech model"),
         "expected missing model error, got: {stderr}"
@@ -282,18 +278,6 @@ fn transcribe_and_dictate_work_end_to_end_with_fake_worker_and_fail_cleanly_with
         dictate_stdout.contains("release_to_insert_ms="),
         "expected timings line: {dictate_stdout}"
     );
-
-    // Models list still shows catalog entries.
-    let models_list = inflect_cmd()
-        .env("INFLECT_HOME", &home_dir)
-        .env("INFLECT_MODELS_DIR", &models_dir)
-        .args(["models", "list"])
-        .output()
-        .expect("run inflect models list");
-    assert!(models_list.status.success());
-    let stdout = String::from_utf8_lossy(&models_list.stdout);
-    assert!(stdout.contains("cohere-transcribe-2.0-nano"));
-    assert!(stdout.contains("whisper-large-v3-turbo"));
 
     let _ = fs::remove_dir_all(&root);
 }

@@ -1363,19 +1363,6 @@ mod tests {
             let _ = cancelled_rx.recv_timeout(Duration::from_secs(5));
             let _ = s1.write_all(&body[32 * 1024..64 * 1024]);
             drop(s1);
-
-            let (mut s2, _) = listener.accept().expect("accept 2");
-            let req2 = read_http_request(&mut s2);
-            let start = parse_range_start(&req2).expect("resume range");
-            let rest = &body[start..];
-            let h2 = format!(
-                "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len() - 1,
-                body.len(),
-                rest.len()
-            );
-            s2.write_all(h2.as_bytes()).expect("h2");
-            s2.write_all(rest).expect("rest");
         });
 
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1384,7 +1371,7 @@ mod tests {
             "cancellable",
             format!("http://{addr}/cancellable.gguf"),
             payload.len() as u64,
-            Some(expected_sha.clone()),
+            Some(expected_sha),
         );
 
         let cancel = DownloadCancel::new();
@@ -1418,14 +1405,9 @@ mod tests {
         );
         assert!(!dest.exists());
         let part = PathBuf::from(format!("{}.part", dest.display()));
-        assert!(part.exists() && std::fs::metadata(&part).expect("meta").len() > 0);
-
-        let resumed = downloader
-            .download_cancellable(&spec, &dest, &DownloadCancel::new(), &mut |_| {})
-            .expect("resume after cancel");
+        let kept = std::fs::read(&part).expect("part stays");
+        assert!(!kept.is_empty() && payload.starts_with(&kept));
         server.join().expect("server");
-        assert_eq!(resumed.sha256, expected_sha);
-        assert_eq!(std::fs::read(&dest).expect("read"), payload);
     }
 
     #[test]

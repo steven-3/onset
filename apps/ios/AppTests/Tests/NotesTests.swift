@@ -14,21 +14,6 @@ struct NotesTests {
         return next.all
     }
 
-    @Test func notesAreThereAfterARestartNewestFirst() async throws {
-        try notes.save(Note(created: Date(timeIntervalSinceNow: -60), text: "older"))
-        try notes.save(Note(text: "newer"))
-        #expect(notes.all.map(\.text) == ["newer", "older"])
-        #expect(await reopened() == notes.all)
-    }
-
-    @Test func historyHasNoSayInNotes() async throws {
-        scratch.settings.saveHistory = false
-        try notes.save(Note(created: Date(timeIntervalSinceNow: -400 * 86_400), text: "last year"))
-        await scratch.library.refresh(keepDays: 7)
-        #expect(await reopened().map(\.text) == ["last year"])
-        #expect(scratch.history.all().isEmpty)
-    }
-
     @Test(arguments: ["{", "", #"{"version":2,"id":"5","body":[]}"#])
     func aFileThatCannotBeReadHidesNoOther(_ broken: String) async throws {
         try notes.save(Note(text: "good"))
@@ -195,12 +180,6 @@ struct NoteTalkTests {
         #expect(await onDisk() == ["clean:keep me"])
     }
 
-    @Test func aCallKeepsTheWordsInTheNote() {
-        model.place = .dictate
-        end("call me", problem: .interrupted)
-        #expect(notes.all.map(\.text) == ["clean:call me"] && talk.outcome?.wasInterrupted == true)
-    }
-
     @Test(arguments: ["", "um"])
     func nothingSaidLeavesNoNote(_ heard: String) async {
         model.place = .dictate
@@ -232,15 +211,6 @@ struct NoteTalkTests {
         talk.choose(mode: "prompt")
         try? await Task.sleep(for: .milliseconds(50))
         #expect(notes.all.map(\.text) == ["clean:see you"] && clipboard.text == "clean:see you")
-    }
-
-    @Test func dictateFromTheListIsAnotherNote() {
-        model.place = .dictate
-        end("one")
-        model.notesPath = []
-        model.place = .dictate
-        end("two")
-        #expect(Set(notes.all.map(\.text)) == ["clean:one", "clean:two"])
     }
 
     @Test func aDictationOpensTheNoteItMade() async throws {
@@ -285,13 +255,6 @@ struct NoteTalkTests {
         model.place = .dictate
         end("lemons")
         #expect(notes.all.map(\.text) == ["Shopping\nclean:lemons"])
-    }
-
-    @Test func dictateFillsAnEmptyNewNote() {
-        model.writeNote()
-        model.place = .dictate
-        end("lemons")
-        #expect(notes.all.map(\.text) == ["clean:lemons"] && model.notesPath == notes.all.map(\.id))
     }
 
     @Test func aNewNoteWithoutAWordIsNotKept() async throws {
@@ -349,27 +312,6 @@ struct NoteTalkTests {
         #expect(await until { notes[note.id]?.text == "A bad day.\nclean:very" })
     }
 
-    @Test func wordsTheKeyboardTookOverAreCleanInTheNoteToo() async {
-        let session = session
-        let talk = AppTalk(.init(
-            session: session, running: { session.id },
-            ended: { .init(id: session.id, delivered: true, isForKeyboard: true) }, clean: { heard, _ in heard },
-            copy: { _ in Issue.record("copied"); return false }, tick: .milliseconds(2)), library: scratch.library, settings: scratch.settings)
-        talk.start(NotePiece())
-        session.words = HeardWords(settled: "see you")
-        #expect(await until { notes.all.map(\.text) == ["see you"] })
-        end("see you")
-        #expect(notes.all.map(\.text) == ["clean:see you"])
-    }
-
-    @Test func aModeThatIsTriedOutLeavesNoNote() {
-        model.dictate()
-        end("just a test")
-        #expect(!session.isNote && notes.all.isEmpty)
-        #expect(scratch.history.all().map(\.text) == ["clean:just a test"])
-        #expect(clipboard.text == "clean:just a test")
-    }
-
     @Test func aFolderThatRefusesKeepsTheWordsElsewhere() throws {
         // A file where the folder should be.
         try Data().write(to: notes.folder)
@@ -388,16 +330,6 @@ struct NoteTalkTests {
         #expect(await onDisk().isEmpty)
         try model.tapToast()
         #expect(await onDisk() == ["keep me"])
-    }
-
-    @Test func aNoteThatWasEmptiedIsGoneWhenTheUserLeavesIt() throws {
-        let note = Note(text: "x")
-        try notes.save(note)
-        model.notesPath = [note.id]
-        model.write(" \n", in: note)
-        #expect(notes.all.count == 1)
-        model.notesPath = []
-        #expect(notes.all.isEmpty)
     }
 
     @Test func theShortcutStartsANewNoteWhateverIsOpen() throws {

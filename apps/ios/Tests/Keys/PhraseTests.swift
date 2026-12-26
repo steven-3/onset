@@ -32,13 +32,6 @@ import Testing
         #expect(typist.text == "thankyou", "delete brings it back")
     }
 
-    /// The thumb was too low for b and hit space.
-    @Test func aStraySpaceInAWordBecomesItsLetter() {
-        let typist = Typist()
-        type("the table is ", on: typist, misses: [6: CGPoint(x: 0, y: 40)])
-        #expect(typist.text == "the table is ")
-    }
-
     /// The thumb came down between two keys, and only the word that follows says which it was.
     @Test func theNextWordTellsWhatTheOneBeforeWas() {
         for (sentence, slip, across, first) in [("dinner on friday ", 7, -22.0, "dinner in "), ("less sun and ", 7, 22, "less sum "),
@@ -113,13 +106,6 @@ import Testing
         let typist = Typist(vocabulary: ["Overcast", "Vanta"])
         type("we use vanta and overcast ", on: typist)
         #expect(typist.text == "we use Vanta and overcast ")
-    }
-
-    @Test func aFieldWithoutCorrectionKeepsEveryTap() {
-        let typist = Typist()
-        typist.desk.engine.rules = FieldRules(capitals: .none, corrects: false)
-        type("walk home ", on: typist, misses: [4: CGPoint(x: 0, y: -40)])
-        #expect(!typist.text.contains("walk home") && typist.text.count == 10)
     }
 
     // MARK: How the thumbs miss

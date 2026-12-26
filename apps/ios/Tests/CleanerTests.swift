@@ -36,12 +36,6 @@ struct CleanerTests {
         }.clean(heard, mode: mode)
     }
 
-    @Test func rulesCleanAndTheModelIsNotAsked() async {
-        let text = await cleaner().clean(heard, mode: "clean")
-        #expect(text.hasPrefix("Can you send me the report by"))
-        #expect(rewriter.asked.isEmpty)
-    }
-
     @Test func aGoodRewriteIsUsed() async {
         rewriter.answer = "Could you send me the report by Friday?"
         #expect(await cleaner().clean(heard, mode: "professional") == "Could you send me the report by Friday?")

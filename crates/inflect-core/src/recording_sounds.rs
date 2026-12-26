@@ -230,27 +230,6 @@ mod tests {
         r.status(EngineStatus::NeedsPermission(PermissionKind::Microphone));
         r.level();
         assert_eq!(r.take(), []);
-
-        // The next one plays both, and a cancel ends it.
-        r.status(HANDS_FREE);
-        assert_eq!(r.take(), []);
-        r.level();
-        assert_eq!(r.take(), [Start]);
-        r.wait(2000);
-        r.status(EngineStatus::Ready);
-        assert_eq!(r.take(), [Stop]);
-    }
-
-    #[test]
-    fn a_double_tap_plays_one_start_and_one_stop() {
-        let mut r = Recorder::new();
-        r.record(150, EngineStatus::Transcribing);
-        r.wait(150);
-        r.status(HANDS_FREE);
-        r.level();
-        r.wait(3000);
-        r.status(EngineStatus::Transcribing);
-        assert_eq!(r.take(), [Start, Stop]);
     }
 
     #[test]

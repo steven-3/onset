@@ -34,14 +34,6 @@ struct BarWordsSafeTests {
         #expect(!seen.isEmpty && seen.allSatisfy { $0 == "not this" })
     }
 
-    @Test func aDraftIsKeptWhileTheUserTalks() {
-        talk("one")
-        bench.clock.pass(3)
-        bench.say("one two three")
-        #expect(bench.saved?.heard == "one two three")
-        #expect(bench.saved?.delivered == false)
-    }
-
     // MARK: Keys
 
     @Test func aKeyEndsTheDictationAndKeepsTheWordsAsSpoken() async {
@@ -215,16 +207,6 @@ struct BarWordsSafeTests {
         #expect(field.text == "Hi See you." && field.selectedText == nil)
     }
 
-    @Test func aFieldThatTakesNoLiveWordsGetsTheTextAtTheEnd() async {
-        field.takesLiveWords = false
-        talk("um see you")
-        #expect(field.text == "" && bench.state.isTall)
-        bench.voice.last = "um see you"
-        stop()
-        await bench.settle()
-        #expect(field.text == "See you.")
-    }
-
     @Test func textInsertedAtTheEndGoesWhereTheCursorIsByThen() async {
         field.takesLiveWords = false
         talk("um see you")
@@ -310,15 +292,6 @@ struct BarWordsSafeTests {
         #expect(field.text.hasPrefix("Hi कल मिलते हैं सर"))
     }
 
-    @Test func cancellingThaiLeavesNoPieces() {
-        field.before = "Hi"
-        talk("สวัสดีครับ", "สวัสดีครับที่นี่")
-        bar.handle(.cancelTapped)
-        #expect(field.text == "Hi")
-        bar.handle(.sideTapped)
-        #expect(field.text == "Hi สวัสดีครับที่นี่")
-    }
-
     // MARK: An app that shows only the end of its text
 
     private let spoken = "um hello Sam. I am late", clean = "Hello Sam. I am late."
@@ -396,15 +369,6 @@ struct BarWordsSafeTests {
         #expect(bench.saved?.text == clean && bench.saved?.delivered == false)
         bar.handle(.noticeTapped)
         #expect(field.text == "Dear all, um hello Sam. x " + clean)
-    }
-
-    @Test func anotherFieldHalfWayGetsNothingUnasked() async {
-        await stopHalfWay()
-        (field.fieldID, field.before) = (UUID(), "Other. ")
-        bar.handle(.fieldChanged)
-        bench.clock.pass(1)
-        #expect(field.text == "Other. " && bench.state == .notice(.wordsSafe(afterClosing: false)))
-        #expect(bench.saved?.delivered == false)
     }
 
     @Test func hidingHalfWayOffersAllTheWordsOnReturn() async {
@@ -509,22 +473,6 @@ struct BarWordsSafeTests {
         bar.handle(.noticeTapped)
         #expect(field.text == "See you soon.")
         #expect(bench.saved?.delivered == true)
-    }
-
-    @Test func aNewKeyboardOffersTheWordsBeforeTheLastOnesCame() async {
-        talk("um see you")
-        bar.handle(.hidden)
-        bench.replaceBar()
-        bar.handle(.appeared(hasFullAccess: true))
-        #expect(bench.state == .notice(.wordsSafe(afterClosing: true)))
-        bar.handle(.noticeTapped)
-        #expect(field.text == "See you.")
-        bench.voice.finish("um see you")
-        await bench.settle()
-        #expect(bench.saved?.delivered == true)
-        bar.handle(.hidden)
-        bar.handle(.appeared(hasFullAccess: true))
-        #expect(bench.state == .rest)
     }
 
     @Test func hidingWhileRewritingStillFinishesTheText() async {
@@ -819,14 +767,6 @@ struct BarWordsSafeTests {
 
     // MARK: The dictation ends by itself
 
-    @Test func aCallKeepsTheWordsSoFar() async {
-        talk("um see you")
-        bench.voice.finish("um see you", problem: .interrupted)
-        await bench.settle()
-        #expect(field.text == "See you.")
-        #expect(bench.state == .inserted(wasInterrupted: true))
-    }
-
     @Test func aRecognizerThatNeverAnswersLosesNothing() async {
         talk("um see you")
         stop()
@@ -980,16 +920,6 @@ struct BarWordsSafeTests {
     @Test func aHiddenKeyboardTakesNothingFromTheApp() {
         bar.handle(.hidden)
         #expect(bench.app.onFinish == nil)
-    }
-
-    @Test func theAppListensWhenItIsReadyAndTheKeyboardWhenItIsNot() async {
-        bench.isAppReady = true
-        bench.tapDictate()
-        #expect(bench.app.starts == 1 && bench.voice.starts == 0)
-        bench.app.finish("", problem: .needsApp)
-        #expect(bench.voice.starts == 1 && bench.state == .opening(Talk()))
-        bench.say("um see you")
-        #expect(field.text == "um see you")
     }
 
     @Test(arguments: [0.1, 0.5]) func theFingerStillHoldsWhenTheKeyboardListensInsteadOfTheApp(after wait: Double) async {

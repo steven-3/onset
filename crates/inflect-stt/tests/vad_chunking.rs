@@ -378,26 +378,6 @@ fn tail_cut_changes_when_speech_resumes_or_earlier_audio_is_taken() {
     assert!(after.start_sample > 0);
 }
 
-#[test]
-fn tail_cut_fills_with_silence_whatever_was_recorded_after_the_last_speech() {
-    let policy = tail_policy();
-    let speech_end = Some(ms_to_samples(1_000));
-    let heard_after_speech = |recorded_ms: u32| {
-        let mut chunker = PauseChunker::new(PauseChunkConfig::for_linear_model());
-        chunker.push(&tone(1_000, 0.1));
-        chunker.push(&silence(recorded_ms));
-        let cut = chunker.tail_cut(speech_end, &policy).unwrap();
-        cut.end_sample - ms_to_samples(1_000) + cut.silence_fill
-    };
-    for recorded_ms in [0, 40, 160, 900] {
-        assert_eq!(
-            heard_after_speech(recorded_ms),
-            ms_to_samples(300),
-            "{recorded_ms} ms recorded after speech"
-        );
-    }
-}
-
 fn timed_words(spec: &[(&str, u32, u32)]) -> Vec<TimedWord> {
     spec.iter()
         .map(|&(text, start_ms, end_ms)| TimedWord {

@@ -676,7 +676,8 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(30));
         assert!(stuck.try_wait().unwrap().is_some(), "it runs no more");
 
-        let mut slow = program("2");
+        // `ping -n 1` ends at once, so Windows needs 2.
+        let mut slow = program(if cfg!(windows) { "2" } else { "1" });
         let ended = wait_for_setup(&mut slow, limit, || true).unwrap();
         assert!(ended.is_some_and(|status| status.success()));
     }

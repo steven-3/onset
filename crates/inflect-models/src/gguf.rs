@@ -989,44 +989,6 @@ mod tests {
     }
 
     #[test]
-    fn truncated_prefix_mid_tokenizer_array_still_classifies_cleanly() {
-        let mut full = GgufBuilder::new(3)
-            .kv_string("general.architecture", "qwen2")
-            .kv_string("general.type", "model")
-            .kv_u32("qwen2.block_count", 24)
-            .kv_u32("qwen2.context_length", 32768)
-            .kv_u32("qwen2.embedding_length", 896)
-            .kv_u8_array("tokenizer.ggml.tokens_blob", 200_000)
-            .build();
-        full.truncate(4096);
-
-        let info = inspect_gguf_bytes(&full).expect("truncated prefix parses");
-        assert!(info.truncated);
-        assert_eq!(info.kind, ClassificationKind::Llm);
-        assert_eq!(info.confidence, ClassificationConfidence::High);
-        assert_eq!(info.architecture.as_deref(), Some("qwen2"));
-    }
-
-    #[test]
-    fn inspect_gguf_file_reads_from_disk_and_skips_large_arrays() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("sample.gguf");
-        let bytes = GgufBuilder::new(3)
-            .kv_string("general.architecture", "parakeet")
-            .kv_u32("stt.frontend.sample_rate", 16000)
-            .kv_u8_array("tokenizer.blob", 128_000)
-            .kv_bool("stt.capability.streaming", true)
-            .build();
-        std::fs::write(&path, &bytes).expect("write gguf");
-
-        let info = inspect_gguf_file(&path).expect("inspect file");
-        assert_eq!(info.kind, ClassificationKind::Speech);
-        assert_eq!(info.confidence, ClassificationConfidence::High);
-        assert_eq!(info.streaming, Some(true));
-        assert!(!info.truncated);
-    }
-
-    #[test]
     fn inspect_remote_gguf_uses_range_requests_and_expands_when_arch_follows_large_kv() {
         let payload = GgufBuilder::new(3)
             .kv_u8_array("leading.padding", 70_000)

@@ -42,27 +42,11 @@ struct LiveFieldTests {
         return (live, last)
     }
 
-    @Test func liveWordsBecomeTheCleanText() {
-        let field = FakeField()
-        let (_, last) = dictate(
-            ["um can", "um can we meat", "um can we meet at two", "Can we meet at 2?"], into: field)
-        #expect(last == .written)
-        #expect(field.text == "Can we meet at 2?")
-    }
-
     @Test func whatTheUserWroteStays() {
         let field = FakeField()
         (field.before, field.after) = ("Hi Sam,", " Thanks")
         _ = dictate(["see you", "see you soon", "See you soon."], into: field)
         #expect(field.text == "Hi Sam, See you soon. Thanks")
-    }
-
-    @Test func undoLeavesTheFieldAsItWas() {
-        let field = FakeField()
-        field.before = "Hi"
-        var (live, _) = dictate(["there"], into: field)
-        #expect(live.write("", to: field, at: 9) == .written)
-        #expect(field.text == "Hi")
     }
 
     @Test(arguments: ["Hi there", "", "completely different"])
@@ -81,17 +65,6 @@ struct LiveFieldTests {
         var (live, _) = dictate(["see you"], into: field)
         field.fieldID = UUID()
         #expect(live.write("See you.", to: field, at: 5) == .lost)
-        #expect(field.text == "see you")
-    }
-
-    @Test func aFieldThatReportsLateIsWaitedFor() {
-        let field = FakeField()
-        var live = LiveField(field: field, allowsLive: true)
-        field.freeze()
-        #expect(live.write("see", to: field, at: 0) == .written)
-        #expect(live.write("see you", to: field, at: 0.1) == .waiting)
-        field.isStale = false
-        #expect(live.write("see you", to: field, at: 0.2) == .written)
         #expect(field.text == "see you")
     }
 

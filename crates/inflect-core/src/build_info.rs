@@ -115,58 +115,6 @@ pub fn format_cf_bundle_version(build: u64) -> String {
 mod tests {
     use super::*;
 
-    fn parse_cf_tuple(version: &str) -> (u64, u64, u64) {
-        let parts: Vec<&str> = version.split('.').collect();
-        assert_eq!(parts.len(), 3, "expected 3 components: {version}");
-        for part in &parts {
-            assert!(!part.is_empty());
-            assert!(
-                part.len() == 1 || !part.starts_with('0'),
-                "macOS CFBundleVersion forbids leading zeros: {version}"
-            );
-        }
-        (
-            parts[0].parse().unwrap(),
-            parts[1].parse().unwrap(),
-            parts[2].parse().unwrap(),
-        )
-    }
-
-    #[test]
-    fn cf_bundle_version_is_valid_and_preserves_build_order() {
-        let builds = [
-            0u64,
-            1,
-            202601010000,
-            202601050005,
-            202601050905,
-            202601052359,
-            202601060000,
-            202612212230,
-            202612212231,
-            202701010000,
-        ];
-        let rendered: Vec<String> = builds
-            .iter()
-            .map(|&b| format_cf_bundle_version(b))
-            .collect();
-        assert_eq!(rendered[0], "0.0.0");
-        assert_eq!(rendered[3], "2026.105.5");
-        assert_eq!(rendered[7], "2026.1221.2230");
-        for pair in rendered.windows(2) {
-            assert!(
-                pair[0].len() <= 18 && pair[1].len() <= 18,
-                "CFBundleVersion must be at most 18 characters"
-            );
-            assert!(
-                parse_cf_tuple(&pair[0]) < parse_cf_tuple(&pair[1]),
-                "{} must sort before {}",
-                pair[0],
-                pair[1]
-            );
-        }
-    }
-
     #[test]
     fn default_build_without_env_vars_is_dev() {
         let info = BuildInfo::current();

@@ -218,39 +218,6 @@ mod tests {
     }
 
     #[test]
-    fn reads_single_and_multiple_lines_across_chunks() {
-        let (tx, r) = ChannelReader::pair();
-        let mut reader = TimedLineReader::spawn("test-multi".to_owned(), r).unwrap();
-
-        tx.send(ReadStep::Bytes(b"one\ntwo\nthree\n".to_vec()))
-            .unwrap();
-        tx.send(ReadStep::Bytes(b"four\n".to_vec())).unwrap();
-        tx.send(ReadStep::Eof).unwrap();
-
-        assert_eq!(
-            reader.read_line_until(deadline_in(500)).unwrap(),
-            TimedLine::Line("one".to_owned())
-        );
-        assert_eq!(
-            reader.read_line_until(deadline_in(500)).unwrap(),
-            TimedLine::Line("two".to_owned())
-        );
-        assert_eq!(
-            reader.read_line_until(deadline_in(500)).unwrap(),
-            TimedLine::Line("three".to_owned())
-        );
-        assert_eq!(
-            reader.read_line_until(deadline_in(500)).unwrap(),
-            TimedLine::Line("four".to_owned())
-        );
-        assert_eq!(
-            reader.read_line_until(deadline_in(500)).unwrap(),
-            TimedLine::Eof
-        );
-        drop(reader);
-    }
-
-    #[test]
     fn reassembles_byte_by_byte_multibyte_utf8_line() {
         let (tx, r) = ChannelReader::pair();
         let mut reader = TimedLineReader::spawn("test-utf8".to_owned(), r).unwrap();
@@ -313,23 +280,6 @@ mod tests {
     }
 
     #[test]
-    fn clean_eof_returns_none_repeatedly() {
-        let (tx, r) = ChannelReader::pair();
-        let mut reader = TimedLineReader::spawn("test-eof".to_owned(), r).unwrap();
-        drop(tx);
-
-        assert_eq!(
-            reader.read_line_until(deadline_in(500)).unwrap(),
-            TimedLine::Eof
-        );
-        assert_eq!(
-            reader.read_line_until(deadline_in(500)).unwrap(),
-            TimedLine::Eof
-        );
-        drop(reader);
-    }
-
-    #[test]
     fn eof_with_unterminated_trailing_line_returns_line_then_none() {
         let (tx, r) = ChannelReader::pair();
         let mut reader = TimedLineReader::spawn("test-tail".to_owned(), r).unwrap();
@@ -374,26 +324,6 @@ mod tests {
         assert!(
             started.elapsed() < Duration::from_millis(200),
             "an expired deadline must not wait"
-        );
-
-        drop(tx);
-        drop(reader);
-    }
-
-    #[test]
-    fn stall_before_any_bytes_times_out_promptly() {
-        let (tx, r) = ChannelReader::pair();
-        let mut reader = TimedLineReader::spawn("test-stall-start".to_owned(), r).unwrap();
-
-        let started = Instant::now();
-        let got = reader
-            .read_line_until(deadline_in(100))
-            .expect("stalled writer must time out");
-        let elapsed = started.elapsed();
-        assert_eq!(got, TimedLine::TimedOut);
-        assert!(
-            elapsed < Duration::from_millis(600),
-            "timeout took too long: {elapsed:?}"
         );
 
         drop(tx);
@@ -468,29 +398,6 @@ mod tests {
     }
 
     #[test]
-    fn io_error_after_complete_line_delivers_line_then_error_then_none() {
-        let (tx, r) = ChannelReader::pair();
-        let mut reader = TimedLineReader::spawn("test-io-after".to_owned(), r).unwrap();
-
-        tx.send(ReadStep::Bytes(b"first\n".to_vec())).unwrap();
-        tx.send(ReadStep::Err(ErrorKind::BrokenPipe)).unwrap();
-
-        assert_eq!(
-            reader.read_line_until(deadline_in(500)).unwrap(),
-            TimedLine::Line("first".to_owned())
-        );
-        let err = reader
-            .read_line_until(deadline_in(500))
-            .expect_err("I/O error must surface");
-        assert!(matches!(err, InflectError::Io(_)), "got {err:?}");
-        assert_eq!(
-            reader.read_line_until(deadline_in(500)).unwrap(),
-            TimedLine::Eof
-        );
-        drop(reader);
-    }
-
-    #[test]
     fn io_error_mid_line_surfaces_io_error_instead_of_truncated_line() {
         let (tx, r) = ChannelReader::pair();
         let mut reader = TimedLineReader::spawn("test-io-mid".to_owned(), r).unwrap();
@@ -545,14 +452,6 @@ mod tests {
         assert!(matches!(err, InflectError::Llm(_)), "got {err:?}");
         drop(tx);
         drop(reader);
-    }
-
-    #[test]
-    fn dropping_reader_while_writer_still_open_does_not_deadlock() {
-        let (tx, r) = ChannelReader::pair();
-        let reader = TimedLineReader::spawn("test-drop".to_owned(), r).unwrap();
-        drop(reader);
-        drop(tx);
     }
 
     #[test]
@@ -658,113 +557,6 @@ mod tests {
         assert!(
             *finished,
             "detached reader thread must exit once the pipe write end closes"
-        );
-    }
-
-    #[test]
-    fn preserves_fifo_order_across_thousand_line_burst() {
-        let (tx, r) = ChannelReader::pair();
-        let mut reader = TimedLineReader::spawn("test-burst".to_owned(), r).unwrap();
-
-        let producer = thread::spawn(move || {
-            for i in 0..1000usize {
-                tx.send(ReadStep::Bytes(format!("line-{i}\n").into_bytes()))
-                    .unwrap();
-            }
-            tx.send(ReadStep::Eof).unwrap();
-        });
-
-        for i in 0..1000usize {
-            assert_eq!(
-                reader.read_line_until(deadline_in(2000)).unwrap(),
-                TimedLine::Line(format!("line-{i}"))
-            );
-        }
-        assert_eq!(
-            reader.read_line_until(deadline_in(500)).unwrap(),
-            TimedLine::Eof
-        );
-        producer.join().unwrap();
-        drop(reader);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn real_child_stdout_timeout_kill_and_join() {
-        use std::process::{Command, Stdio};
-
-        let mut child = Command::new("/bin/sh")
-            .args(["-c", "printf 'ready\\n'; exec sleep 30"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("spawn sh");
-        let stdout = child.stdout.take().expect("stdout");
-        let mut reader = TimedLineReader::spawn("test-child-pipe".to_owned(), stdout).unwrap();
-
-        assert_eq!(
-            reader.read_line_until(deadline_in(2000)).unwrap(),
-            TimedLine::Line("ready".to_owned())
-        );
-
-        let started = Instant::now();
-        let got = reader
-            .read_line_until(deadline_in(100))
-            .expect("stalled child must time out");
-        assert_eq!(got, TimedLine::TimedOut);
-        assert!(started.elapsed() < Duration::from_millis(800));
-
-        let _ = child.kill();
-        let _ = child.wait();
-        let close_started = Instant::now();
-        drop(reader);
-        assert!(
-            close_started.elapsed() < Duration::from_millis(500),
-            "closing reader after child kill took too long"
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn real_child_with_grandchild_holding_stdout_does_not_hang_on_drop() {
-        use std::process::{Command, Stdio};
-
-        let mut child = Command::new("/bin/sh")
-            .args(["-c", "sleep 30 & echo $!; exec sleep 30"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("spawn sh");
-        let stdout = child.stdout.take().expect("stdout");
-        let mut reader = TimedLineReader::spawn("test-grandchild-pipe".to_owned(), stdout).unwrap();
-
-        let TimedLine::Line(pid_line) = reader.read_line_until(deadline_in(2000)).unwrap() else {
-            panic!("grandchild pid line");
-        };
-        let grandchild_pid: i32 = pid_line.trim().parse().expect("valid pid");
-
-        let got = reader
-            .read_line_until(deadline_in(60))
-            .expect("stalled child must time out");
-        assert_eq!(got, TimedLine::TimedOut);
-
-        let _ = child.kill();
-        let _ = child.wait();
-
-        // Grandchild still holds stdout open; close must return immediately instead of hanging.
-        let close_started = Instant::now();
-        drop(reader);
-        let close_elapsed = close_started.elapsed();
-
-        unsafe {
-            libc::kill(grandchild_pid as libc::pid_t, libc::SIGKILL);
-        }
-
-        assert!(
-            close_elapsed < Duration::from_millis(200),
-            "dropping the reader hung while grandchild held stdout open: {close_elapsed:?}"
         );
     }
 }

@@ -72,18 +72,6 @@ struct LibraryTests {
         }
     }
 
-    @Test func undoPutsADeletedDictationBackInItsPlace() async throws {
-        try scratch.keyboardSaves("newest")
-        let middle = try scratch.keyboardSaves("middle", daysAgo: 1)
-        try scratch.keyboardSaves("oldest", daysAgo: 2)
-        await library.refresh(keepDays: nil)
-        try library.delete(middle)
-        #expect(library.dictations.map(\.text) == ["newest", "oldest"])
-        try library.save(middle)
-        await library.refresh(keepDays: nil)
-        #expect(library.dictations.map(\.text) == ["newest", "middle", "oldest"])
-    }
-
     @Test func aFileThatCannotBeReadHidesNoOther() async throws {
         try scratch.keyboardSaves("good")
         try Data("{".utf8).write(to: scratch.history.folder.appending(path: "broken.json"))

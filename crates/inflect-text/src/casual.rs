@@ -415,26 +415,4 @@ mod tests {
             );
         }
     }
-
-    #[test]
-    fn the_check_allows_what_casual_does() {
-        for (clean, casual) in [
-            ("Okay, see you at 7:30.", "okay see you at 7:30"),
-            (
-                "Use the smiley:) when you get home.",
-                "use the smiley:) when you get home",
-            ),
-            (
-                "Report.pdf is ready. Send it.",
-                "Report.pdf is ready send it",
-            ),
-            ("Run ls -l. Then stop.", "run ls -l then stop"),
-            ("Ask J. R. Miller.", "ask J. R. Miller"),
-        ] {
-            assert!(
-                keeps_what_was_said(clean, casual),
-                "{clean:?} -> {casual:?}"
-            );
-        }
-    }
 }

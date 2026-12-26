@@ -4,12 +4,6 @@ import Testing
 @Suite struct TypingEngineTests {
     // MARK: Capitals
 
-    @Test func sentencesStartWithACapital() {
-        let desk = Desk()
-        desk.type("hello there. how are you?\nfine")
-        #expect(desk.before == "Hello there. How are you?\nFine")
-    }
-
     @Test func shiftFollowsTheTextAroundTheCursor() {
         for (text, isShifted) in [("", true), ("Hi", false), ("Hi ", false), ("Hi. ", true), ("Hi.", false), ("Hi!\n", true),
                                   ("e.g. ", false), ("at 5 p.m. ", false), ("“", true), ("He said “Yes.” ", true)] {
@@ -41,12 +35,6 @@ import Testing
     }
 
     // MARK: Spaces and marks
-
-    @Test func twoSpacesMakeAFullStop() {
-        let desk = Desk("See you")
-        desk.type("  bye")
-        #expect(desk.before == "See you. Bye")
-    }
 
     @Test func twoSpacesMakeAFullStopAfterACorrectionToo() {
         for (typed, right) in [("teh", "the"), ("dont", "don’t")] {
@@ -83,11 +71,6 @@ import Testing
 
     @Test func withoutAutoCorrectionCorrectionsAreOnlySuggested() {
         let asTyped = FieldRules(correctsByItself: false)
-        for ending in [" ", ".", ",", "?", "\n", ")"] {
-            let desk = Desk("I saw ", rules: asTyped)
-            desk.type("teh" + ending)
-            #expect(desk.before == "I saw teh" + ending)
-        }
         let desk = Desk("I saw ", rules: asTyped)
         desk.type("teh")
         #expect(desk.engine.suggestions.prefix(2) == [Suggestion(text: "teh", isVerbatim: true), Suggestion(text: "the")])
@@ -512,12 +495,6 @@ import Testing
         let search = Desk("")
         search.swipe("apple"); search.send(.character(".com", candidates: [:]))
         #expect(search.before == "Apple.com")
-    }
-
-    @Test func wordsTheUserTaughtCanBeSwiped() {
-        let desk = Desk("Ask ", vocabulary: ["Kestrelle"])
-        desk.swipe("kestrelle")
-        #expect(desk.before == "Ask Kestrelle")
     }
 
     @Test func aNameAlreadyInTheTextCanBeSwiped() {

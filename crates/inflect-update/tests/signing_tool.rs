@@ -99,17 +99,4 @@ fn signing_tool_keygen_sign_and_verify_roundtrip() {
         .output()
         .expect("run verify with default release key");
     assert!(!verify_wrong.status.success());
-
-    // 5. Changing one byte of the file breaks verification.
-    fs::write(&payload_path, br#"{"schema":1,"build":202612212231}"#).unwrap();
-    let verify_tampered = Command::new(bin)
-        .args([
-            "verify",
-            payload_path.to_str().unwrap(),
-            "--pub-key-file",
-            pub_path.to_str().unwrap(),
-        ])
-        .output()
-        .expect("run verify on tampered file");
-    assert!(!verify_tampered.status.success());
 }

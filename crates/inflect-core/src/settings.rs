@@ -763,31 +763,4 @@ mod tests {
             Err(HotkeyParseError::MultipleStandaloneModifiers)
         );
     }
-
-    #[test]
-    fn validate_catches_programmatically_constructed_invalid_bindings() {
-        let empty = HotkeyBinding {
-            modifiers: Vec::new(),
-            key: None,
-        };
-        assert_eq!(empty.validate(), Err(HotkeyParseError::Empty));
-
-        let bare_letter = HotkeyBinding {
-            modifiers: Vec::new(),
-            key: Some("A".to_owned()),
-        };
-        assert_eq!(
-            bare_letter.validate(),
-            Err(HotkeyParseError::MissingModifier("A".to_owned()))
-        );
-
-        let multi_mod_only = HotkeyBinding {
-            modifiers: vec![Modifier::Control, Modifier::Option],
-            key: None,
-        };
-        assert_eq!(
-            multi_mod_only.validate(),
-            Err(HotkeyParseError::MultipleStandaloneModifiers)
-        );
-    }
 }

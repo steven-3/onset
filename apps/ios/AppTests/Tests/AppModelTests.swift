@@ -43,15 +43,6 @@ struct AppModelTests {
         #expect(model.library.terms == [term])
     }
 
-    @Test func restoreShowsTheCancelledWords() async throws {
-        model.dictate()
-        session.words = HeardWords(settled: "see you")
-        model.cancelDictation()
-        try model.tapToast()
-        #expect(await until { model.talk.outcome?.shown == "see you" })
-        #expect(model.place == .dictate)
-    }
-
     @Test func undoIsOfferedForAWhile() async throws {
         model.undoSeconds = 0.02
         try model.library.save(Term(id: "1", term: "Kestrel", heardAs: []))

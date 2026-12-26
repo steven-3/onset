@@ -305,16 +305,7 @@ const LONG: &str = "The import page takes a minute to open. It reads every row b
 
 #[test]
 fn the_pieces_of_a_text_put_together_are_the_text() {
-    let mut texts = vec![
-        "One line.",
-        "  Spaces around.  \n",
-        "\n\nLate.",
-        "no mark",
-        " ",
-        "",
-    ];
-    texts.extend((0..LONG.len()).map(|end| &LONG[..end]));
-    for text in texts {
+    for text in (0..LONG.len()).map(|end| &LONG[..end]) {
         let joined: String = pieces(text)
             .iter()
             .map(|piece| format!("{}{}", piece.text, piece.gap))

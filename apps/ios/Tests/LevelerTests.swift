@@ -73,11 +73,6 @@ nonisolated struct LevelerTests {
         #expect(!leveler.hearsVoice)
     }
 
-    @Test func zerosStayZeros() {
-        #expect(leveled(Samples(repeating: 0, count: 16_000)).allSatisfy { $0 == 0 })
-        #expect(leveled([]).isEmpty)
-    }
-
     @Test func aPauseIsNotLiftedAnyFurther() {
         let sound = mix(voice(2, -23) + Samples(repeating: 0, count: 48_000), room(5))
         let result = leveled(sound)

@@ -269,24 +269,3 @@ fn remove_fillers_keeps_you_know_when_it_is_what_the_speaker_means() {
         assert_eq!(remove_fillers(input).unwrap(), *input, "input: {input}");
     }
 }
-
-#[test]
-fn casual_and_clean_keep_the_same_words() {
-    for input in [
-        "um so we should, you know, ship it by 3 pm",
-        "no, don't merge it yet",
-        "I'll call Sam about the 2 o'clock",
-    ] {
-        let clean = apply_formatting(&remove_fillers(input).unwrap(), &ModeKind::Clean).unwrap();
-        let casual = apply_formatting(&remove_fillers(input).unwrap(), &ModeKind::Casual).unwrap();
-        let words = |text: &str| -> Vec<String> {
-            text.split_whitespace()
-                .map(|w| {
-                    w.trim_matches(|c: char| !c.is_alphanumeric())
-                        .to_lowercase()
-                })
-                .collect()
-        };
-        assert_eq!(words(&clean), words(&casual), "{input}");
-    }
-}

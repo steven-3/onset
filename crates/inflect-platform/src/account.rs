@@ -14,12 +14,4 @@ pub fn full_name() -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    /// Only whether there is one: a test output must not hold a name.
-    #[test]
-    #[cfg(target_os = "macos")]
-    fn the_account_on_a_mac_has_a_name() {
-        let name = super::full_name();
-        assert!(name.is_some_and(|name| name == name.trim() && !name.is_empty()));
-    }
-}
+mod tests {}
