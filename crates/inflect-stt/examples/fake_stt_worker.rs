@@ -344,6 +344,9 @@ fn main() {
             }
             TAG_STREAM_FINISH => {
                 let sid = read_stream_id(rest);
+                if mode == "slow" {
+                    thread::sleep(Duration::from_millis(700));
+                }
                 if mode == "hang_on_finish" {
                     thread::sleep(Duration::from_secs(60));
                     process::exit(0);

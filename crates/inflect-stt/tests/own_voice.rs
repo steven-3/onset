@@ -2,8 +2,8 @@
 //! recognizer and the real speaker model.
 //!
 //! Needs macOS voices, Cohere Transcribe 2 Nano in the models folder, and the path of
-//! `Nemotron-3-Diarization-Q8_0.gguf` in `INFLECT_OWN_VOICE_MODEL`. Without them it says so and
-//! passes. `INFLECT_STT_WORKER` names another helper to test than the one built with the test.
+//! `Nemotron-3-Diarization-Q8_0.gguf` in `INFLECT_OWN_VOICE_MODEL`, so no check runs it by itself:
+//! `cargo test -p inflect-stt --features native --test own_voice -- --ignored`. `INFLECT_STT_WORKER` names another helper to test than the one built with the test.
 #![cfg(all(feature = "native", target_os = "macos"))]
 
 use inflect_core::{SttEngine, SttOptions};
@@ -21,16 +21,16 @@ const MS: usize = 16;
 const USER: &str = "Samantha";
 const OTHER: &str = "Daniel";
 
-fn models() -> Option<(PathBuf, PathBuf)> {
+fn models() -> (PathBuf, PathBuf) {
     let dir = std::env::var_os("INFLECT_MODELS_DIR")
         .map(PathBuf::from)
         .or_else(|| {
             std::env::var_os("HOME")
                 .map(|h| PathBuf::from(h).join("Library/Application Support/Inflect/models"))
-        })?;
-    let voices = PathBuf::from(std::env::var_os("INFLECT_OWN_VOICE_MODEL")?);
-    let speech = dir.join(MODEL_FILE);
-    (speech.is_file() && voices.is_file()).then_some((speech, voices))
+        })
+        .expect("a models folder");
+    let voices = std::env::var_os("INFLECT_OWN_VOICE_MODEL").expect("INFLECT_OWN_VOICE_MODEL");
+    (dir.join(MODEL_FILE), PathBuf::from(voices))
 }
 
 /// `text` in a macOS voice at `level` dBFS.
@@ -98,11 +98,9 @@ fn tell_who_the_user_is(engine: &mut NativeSttEngine) {
 }
 
 #[test]
+#[ignore = "needs two models"]
 fn somebody_across_the_room_is_not_written_down() {
-    let Some((speech, voices)) = models() else {
-        eprintln!("skipped: no models");
-        return;
-    };
+    let (speech, voices) = models();
     let quiet = vec![0.0; 600 * MS];
     let first = say(
         USER,
@@ -241,11 +239,9 @@ fn leave(speech: &Path, voices: &Path, sound: &[f32], after_ms: u64, how: Leaves
 /// The speaker model loads and listens beside the requests, so it may be at work when the helper
 /// has to go.
 #[test]
+#[ignore = "needs two models"]
 fn the_helper_leaves_cleanly_whatever_the_speaker_model_is_doing() {
-    let Some((speech, voices)) = models() else {
-        eprintln!("skipped: no models");
-        return;
-    };
+    let (speech, voices) = models();
     let text = "The first draft of the plan is ready for everybody to read. ";
     let mut sound = say(USER, &text.repeat(9), -26.0);
     sound.truncate(24_000 * MS);
