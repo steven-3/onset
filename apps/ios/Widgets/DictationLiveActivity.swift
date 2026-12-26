@@ -6,14 +6,15 @@ import WidgetKit
 struct DictationLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: DictationActivity.self) { context in
-            LockScreenGlance(glance: context.state, isStale: context.isStale)
+            LockScreenGlance(glance: context.state, said: context.attributes.said, isStale: context.isStale)
                 .widgetURL(link(context.state, isStale: context.isStale))
         } dynamicIsland: { context in
             let glance = context.state
+            let said = context.attributes.said
             let isStale = context.isStale
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    GlanceTitle(glance: glance, isStale: isStale)
+                    GlanceTitle(glance: glance, said: said, isStale: isStale)
                         .padding(.leading, Tokens.Space.small)
                         // While it runs there are words and buttons below, and no height to spare.
                         .dynamicIsland(verticalPlacement: glance.isOver || isStale ? .belowIfTooWide : .default)
@@ -27,7 +28,7 @@ struct DictationLiveActivity: Widget {
             } compactLeading: {
                 GlanceMark(glance: glance, size: Tokens.Size.glanceMark).padding(.leading, Tokens.Space.optical)
             } compactTrailing: {
-                GlanceStatus(glance: glance, isStale: isStale)
+                GlanceStatus(glance: glance, said: said, isStale: isStale)
             } minimal: {
                 GlanceMark(glance: glance, size: Tokens.Size.glanceMark)
             }
