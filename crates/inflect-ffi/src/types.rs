@@ -11,9 +11,8 @@ use inflect_core::{
     WarmPolicy, copy,
 };
 use inflect_engine::{
-    ClassificationConfidence, ClassificationKind, ConnectionVerdict, DiskUsage, GgufInspection,
-    HistoryQuery, HuggingFaceCandidate, HuggingFaceRepo, HuggingFaceSearchResult, ModelList,
-    PolishRun, TranscriptionRun, UpdateStep,
+    ConnectionVerdict, DiskUsage, HistoryQuery, HuggingFaceCandidate, HuggingFaceRepo,
+    HuggingFaceSearchResult, ModelList, PolishRun, TranscriptionRun, UpdateStep,
 };
 use inflect_update::{
     Asset as UpdateAsset, AvailableUpdate, CheckOutcome, StagedUpdate, UpdateError,
@@ -1794,83 +1793,6 @@ impl From<HuggingFaceSearchResult> for FfiHuggingFaceSearchResult {
             pipeline_tag: value.pipeline_tag,
             license: value.license,
             gated: value.gated,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiClassificationKind {
-    Speech,
-    Llm,
-    Unknown,
-}
-
-impl From<ClassificationKind> for FfiClassificationKind {
-    fn from(value: ClassificationKind) -> Self {
-        match value {
-            ClassificationKind::Speech => Self::Speech,
-            ClassificationKind::Llm => Self::Llm,
-            ClassificationKind::Unknown => Self::Unknown,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiClassificationConfidence {
-    High,
-    Medium,
-    Low,
-}
-
-impl From<ClassificationConfidence> for FfiClassificationConfidence {
-    fn from(value: ClassificationConfidence) -> Self {
-        match value {
-            ClassificationConfidence::High => Self::High,
-            ClassificationConfidence::Medium => Self::Medium,
-            ClassificationConfidence::Low => Self::Low,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct FfiGgufInspection {
-    pub version: u32,
-    pub tensor_count: u64,
-    pub kv_count: u64,
-    pub kv_read: u64,
-    pub truncated: bool,
-    pub architecture: Option<String>,
-    pub name: Option<String>,
-    pub general_type: Option<String>,
-    pub file_type: Option<u32>,
-    pub license: Option<String>,
-    pub languages: Vec<String>,
-    pub streaming: Option<bool>,
-    pub word_timestamps: Option<bool>,
-    pub kind: FfiClassificationKind,
-    pub confidence: FfiClassificationConfidence,
-    pub reason: String,
-}
-
-impl From<GgufInspection> for FfiGgufInspection {
-    fn from(value: GgufInspection) -> Self {
-        Self {
-            version: value.version,
-            tensor_count: value.tensor_count,
-            kv_count: value.kv_count,
-            kv_read: value.kv_read,
-            truncated: value.truncated,
-            architecture: value.architecture,
-            name: value.name,
-            general_type: value.general_type,
-            file_type: value.file_type,
-            license: value.license,
-            languages: value.languages,
-            streaming: value.streaming,
-            word_timestamps: value.word_timestamps,
-            kind: value.kind.into(),
-            confidence: value.confidence.into(),
-            reason: value.reason,
         }
     }
 }
