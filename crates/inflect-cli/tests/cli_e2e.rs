@@ -227,6 +227,25 @@ fn doctor_prints_human_checks_json_snapshot_and_reads_app_log_read_only() {
 }
 
 #[test]
+fn doctor_says_which_store_cannot_be_read() {
+    for (file, field) in [("vocab.json", "vocab"), ("history.jsonl", "history")] {
+        let root = temp_dir("doctor-unreadable");
+        let home = root.join("home");
+        // A folder in the file's place cannot be read on any system.
+        fs::create_dir_all(home.join(file)).unwrap();
+        let out = run_cli(&home, &["doctor"]);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stores = stdout
+            .lines()
+            .find(|line| line.contains(" stores "))
+            .unwrap_or_else(|| panic!("no stores line:\n{stdout}"));
+        assert!(stores.starts_with("[FAIL"), "{stores}");
+        assert!(stores.contains(&format!("{field}=unreadable")), "{stores}");
+        let _ = fs::remove_dir_all(&root);
+    }
+}
+
+#[test]
 fn config_modes_vocab_and_models_commands_persist_across_invocations() {
     let root = temp_dir("mgmt");
     let home = root.join("home");
@@ -331,6 +350,11 @@ fn config_modes_vocab_and_models_commands_persist_across_invocations() {
     // Invalid config key fails cleanly.
     let bad_key = run_cli(&home, &["config", "set", "does.not.exist", "1"]);
     assert!(!bad_key.status.success());
+
+    // Only the app can register itself with the system.
+    let login = run_cli(&home, &["config", "set", "launch_at_login", "true"]);
+    assert!(!login.status.success());
+    assert!(String::from_utf8_lossy(&login.stderr).contains("Onset app"));
 
     // Default hotkey matches the platform default (Right Control on Windows, Right Option elsewhere).
     let get_hotkey = run_cli(&home, &["config", "get", "hotkey"]);

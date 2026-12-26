@@ -200,17 +200,21 @@ pub fn run_doctor(engine: &Engine, json: bool) -> Result<()> {
         }),
     }
 
-    let vocab_count = engine.list_vocab().map(|v| v.len()).unwrap_or(0);
-    let history_count = engine.history().map(|h| h.len()).unwrap_or(0);
+    let vocab = engine.list_vocab().map(|entries| entries.len());
+    let history = engine.history().map(|entries| entries.len());
     checks.push(CheckLine {
         name: "stores",
-        verdict: Verdict::Ok,
+        verdict: if vocab.is_ok() && history.is_ok() {
+            Verdict::Ok
+        } else {
+            Verdict::Fail
+        },
         detail: format!(
             "modes={} providers={} vocab={} history={} active_mode={} hotkey={}",
             settings.modes.len(),
             settings.providers.len(),
-            vocab_count,
-            history_count,
+            format_store_count(vocab),
+            format_store_count(history),
             settings.mode,
             settings.hotkey
         ),
@@ -282,6 +286,10 @@ pub fn run_doctor(engine: &Engine, json: bool) -> Result<()> {
     }
 
     Ok(())
+}
+
+fn format_store_count(count: Result<usize>) -> String {
+    count.map_or_else(|err| format!("unreadable ({err})"), |n| n.to_string())
 }
 
 fn read_app_log_summary(log_path: &Path) -> AppLogSummary {
