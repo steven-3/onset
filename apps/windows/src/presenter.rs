@@ -10,11 +10,12 @@ use crate::update_model::UpdateState;
 use crate::{BarState, Levels, Stage};
 use inflect_core::copy::{
     MODEL_NOT_CHOSEN, MODEL_SPEECH_CHECKING, MODEL_SPEECH_CONNECTING, MODEL_SPEECH_QUEUED,
-    STATUS_NO_SPEECH_MODEL_SELECTED, model_speech_downloading,
+    STATUS_NO_SPEECH_MODEL_SELECTED, model_speech_downloading, not_pasted_line,
 };
 use inflect_core::tokens::duration_ms;
 use inflect_core::{
-    EngineStatus, HistoryEntry, InflectError, PermissionKind, RecordingTrigger, Settings,
+    EngineStatus, HistoryEntry, HistoryStatus, InflectError, PermissionKind, RecordingTrigger,
+    Settings,
 };
 use inflect_platform::windows::permissions_logic::MicrophoneSwitch;
 use std::collections::VecDeque;
@@ -33,6 +34,9 @@ pub const CONFIRMATION_DURATION: Duration = Duration::from_millis(duration_ms::C
 /// the next recording starts or a dictation finishes. The tray shows it whenever nothing more
 /// pressing (paused, shortcut unavailable, starting, a paste confirmation) has the status line.
 pub const NOTICE_DURATION: Duration = Duration::from_millis(duration_ms::NOTICE);
+
+/// How long words that are nowhere else stay on the bar, with Copy.
+pub const NOT_PASTED_DURATION: Duration = Duration::from_millis(duration_ms::NOT_PASTED);
 
 /// Poll interval for updating the mm:ss recording timer while actively recording.
 /// Only redraws when the whole-second count changes, and is cancelled immediately on leaving
@@ -124,6 +128,10 @@ pub enum AppEvent {
     DictationFinished(Box<HistoryEntry>),
     /// History kept a dictation that was not delivered: it was cancelled or not pasted.
     DictationSaved,
+    /// A dictation was not pasted, and History does not hold it. This is the last copy.
+    DictationUnsaved(Box<HistoryEntry>),
+    /// Copy on `BarState::NotPasted` worked.
+    UnsavedCopied,
     EngineError(InflectError),
     Paused,
     Resumed {
@@ -258,6 +266,8 @@ pub struct AppPresenter {
     dialog_open: bool,
 
     visible_bar: Option<BarState>,
+    /// What Copy on `BarState::NotPasted` copies, for as long as the bar shows it.
+    unsaved: Option<Box<HistoryEntry>>,
     recording_trigger: Option<RecordingTrigger>,
     recording_started: Option<Duration>,
     recording_seconds: u32,
@@ -323,6 +333,7 @@ impl Default for AppPresenter {
             waiting: VecDeque::new(),
             dialog_open: false,
             visible_bar: None,
+            unsaved: None,
             recording_trigger: None,
             recording_started: None,
             recording_seconds: 0,
@@ -346,6 +357,11 @@ impl Default for AppPresenter {
 impl AppPresenter {
     pub fn visible_bar(&self) -> Option<&BarState> {
         self.visible_bar.as_ref()
+    }
+
+    /// The dictation the bar offers to copy.
+    pub fn unsaved(&self) -> Option<&HistoryEntry> {
+        self.unsaved.as_deref()
     }
 
     pub fn tray_snapshot(&self) -> &TraySnapshot {
@@ -468,6 +484,10 @@ impl AppPresenter {
                 // The bar and the tray already said what became of the dictation.
                 effects.refresh_recent = true;
                 return effects;
+            }
+            AppEvent::DictationUnsaved(entry) => self.handle_unsaved(entry, &mut effects),
+            AppEvent::UnsavedCopied => {
+                self.show_timed(BarState::Copied, CONFIRMATION_DURATION, &mut effects);
             }
             AppEvent::EngineError(err) => {
                 self.handle_engine_error(err, &mut effects);
@@ -953,6 +973,20 @@ impl AppPresenter {
         self.show_timed(state, CONFIRMATION_DURATION, effects);
     }
 
+    fn handle_unsaved(&mut self, entry: Box<HistoryEntry>, effects: &mut PresenterEffects) {
+        // It can arrive after the next dictation has started, which keeps the bar.
+        let HistoryStatus::NotPasted(reason) = entry.status else {
+            return;
+        };
+        if self.delivery != DeliveryTrack::Fallback {
+            return;
+        }
+        self.delivery = DeliveryTrack::Pending;
+        let line = not_pasted_line(reason, entry.blocked_by.as_deref(), false);
+        self.show_timed(BarState::NotPasted(line), NOT_PASTED_DURATION, effects);
+        self.unsaved = Some(entry);
+    }
+
     fn handle_engine_error(&mut self, error: InflectError, effects: &mut PresenterEffects) {
         match error {
             InflectError::NoModel => {
@@ -980,6 +1014,11 @@ impl AppPresenter {
                 let message = user_error_message(&other);
                 self.last_error = Some(message.clone());
                 self.delivery_warning = Some(message);
+            }
+            // History is written after the paste. That it failed does not undo the paste, so the
+            // bar goes on saying where the words went, and the tray says this.
+            InflectError::Io(_) if self.is_completed_bar() => {
+                self.last_error = Some(user_error_message(&error));
             }
             other => {
                 let message = user_error_message(&other);
@@ -1119,6 +1158,7 @@ impl AppPresenter {
 
     fn show_bar(&mut self, state: BarState, effects: &mut PresenterEffects) {
         self.visible_bar = Some(state.clone());
+        self.unsaved = None;
         effects.bar = BarAction::Show(state);
     }
 
@@ -1129,6 +1169,7 @@ impl AppPresenter {
         self.recording_trigger = None;
         self.recording_started = None;
         self.recording_seconds = 0;
+        self.unsaved = None;
         if self.visible_bar.take().is_some() {
             effects.bar = BarAction::Hide;
         }

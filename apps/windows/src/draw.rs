@@ -1,7 +1,7 @@
 use crate::text::{Fonts, Line};
 use crate::{BarButton, BarState, Frame, Stage, Theme};
 use inflect_core::copy::{
-    DOWNLOAD, MICROPHONE_ACCESS_OFF, OPEN_SETTINGS, STATUS_COPYING, STATUS_INSERTING,
+    COPY, DOWNLOAD, MICROPHONE_ACCESS_OFF, OPEN_SETTINGS, STATUS_COPYING, STATUS_INSERTING,
     STATUS_NO_SPEECH_MODEL, STATUS_REWRITING, STATUS_TRANSCRIBING, format_delivery_confirmation,
 };
 use inflect_core::tokens::{ColorPair, bar, colors, layout, radius, space, type_size};
@@ -31,6 +31,7 @@ impl BarState {
             } => Some(BarButton::Stop),
             Self::Permission(PermissionKind::Microphone) => Some(BarButton::OpenMicrophoneSettings),
             Self::ModelMissing => Some(BarButton::GetSpeechModel),
+            Self::NotPasted(_) => Some(BarButton::CopyWords),
             _ => None,
         }
     }
@@ -189,6 +190,7 @@ fn parts(state: &BarState, fonts: &Fonts, scale: f32) -> Vec<Part> {
         }
         BarState::ModelMissing => message(Symbol::Trouble, STATUS_NO_SPEECH_MODEL, Some(DOWNLOAD)),
         BarState::NoModel(text) => message(Symbol::Trouble, text, None),
+        BarState::NotPasted(text) => message(Symbol::Trouble, text, Some(COPY)),
         BarState::Notice(text) => vec![label(text, bar::WINDOWS_WIDTH - 2.0 * bar::INSET)],
         BarState::Error(message_text) => {
             let sentence = message_text.split(". ").next().unwrap_or(message_text);
@@ -503,11 +505,12 @@ mod tests {
     use super::*;
     use crate::first_run::problem_line;
     use crate::model_setup::Problem;
+    use inflect_core::NotPastedReason;
     use inflect_core::copy::{
         DICTATION_KEPT, DICTATION_LOST, DICTATION_LOST_HISTORY_OFF, MIC_BUSY, MIC_CHANGED,
         MIC_CHOSEN_GONE, MIC_DISCONNECTED, MIC_FAILED, MIC_NONE, MODEL_NOT_CHOSEN,
         MODEL_SPEECH_CHECKING, MODEL_SPEECH_CONNECTING, SPEECH_MODEL_NOT_LOADED,
-        SPEECH_MODEL_NOT_LOADED_KEPT, model_speech_downloading,
+        SPEECH_MODEL_NOT_LOADED_KEPT, model_speech_downloading, not_pasted_line,
     };
     use inflect_models::SpaceShort;
 
@@ -548,6 +551,10 @@ mod tests {
                 MICROPHONE_ACCESS_OFF.to_owned(),
             ),
             (BarState::ModelMissing, STATUS_NO_SPEECH_MODEL.to_owned()),
+            {
+                let line = not_pasted_line(NotPastedReason::DeliveryFailed, None, false);
+                (BarState::NotPasted(line.clone()), line)
+            },
         ];
         for text in fixed.into_iter().chain(problems.iter().map(String::as_str)) {
             let sentence = text.split(". ").next().unwrap();

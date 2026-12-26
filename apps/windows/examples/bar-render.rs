@@ -52,6 +52,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         ("copied", Copied),
         ("microphone-off", Permission(PermissionKind::Microphone)),
         ("model-missing", ModelMissing),
+        ("not-pasted", NotPasted("Not pasted".into())),
         ("model-not-chosen", NoModel(MODEL_NOT_CHOSEN.into())),
         (
             "error",
