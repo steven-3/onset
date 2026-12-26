@@ -7,6 +7,9 @@
 //! Words a policy hides leave the disk promptly: after every save under a cap, when the oldest
 //! entry kept passes the retention window, when History starts, and before a delete. When the
 //! policy changes, what the old one hid goes first, so loosening it never brings words back.
+//!
+//! A tidy reads all of History. A delete without a cap or a window has nothing hidden to wait
+//! for, so it answers first, and the tidy follows once the deletes are over.
 
 use super::{EngineMsg, Reply, epoch_ms};
 use crate::history_store::{HistoryQuery, HistoryStore};
@@ -30,6 +33,8 @@ const MAX_UNSAVED: usize = 32;
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
 /// When a save that failed is tried again on its own.
 const RETRY_AFTER: Duration = Duration::from_secs(10);
+/// How long after the last delete the tidy it did not wait for runs.
+const TIDY_AFTER_DELETE: Duration = Duration::from_secs(5);
 
 pub(super) enum HistoryCmd {
     Save(Box<HistoryEntry>),
@@ -84,6 +89,7 @@ impl HistoryWorker {
                     homes,
                     retry_after: RETRY_AFTER,
                     retry_at: None,
+                    tidy_at: None,
                 }
                 .run(&rx);
                 let _ = done_tx.send(());
@@ -138,6 +144,8 @@ struct Keeper {
     retry_after: Duration,
     /// When the saves that failed are tried again on their own.
     retry_at: Option<Instant>,
+    /// When the tidy that a delete did not wait for runs.
+    tidy_at: Option<Instant>,
 }
 
 impl Keeper {
@@ -162,20 +170,21 @@ impl Keeper {
         }
         // The engine is quitting. Saves that failed get one last try.
         self.retry_unsaved();
+        if self.tidy_at.is_some() {
+            self.tidy(self.policy);
+        }
     }
 
-    /// How long until an entry expires or the saves that failed are tried again.
+    /// How long until an entry expires, the saves that failed are tried again, or the tidy
+    /// after a delete is due.
     fn next_wake(&self) -> Option<Duration> {
         let expiry = self
             .next_expiry
             .map(|at| Duration::from_millis(at.saturating_sub(epoch_ms())));
-        let retry = self
-            .retry_at
-            .map(|at| at.saturating_duration_since(Instant::now()));
-        match (expiry, retry) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        let now = Instant::now();
+        let retry = self.retry_at.map(|at| at.saturating_duration_since(now));
+        let tidy = self.tidy_at.map(|at| at.saturating_duration_since(now));
+        [expiry, retry, tidy].into_iter().flatten().min()
     }
 
     fn wake(&mut self) {
@@ -183,7 +192,9 @@ impl Keeper {
             self.retry_at = None;
             self.retry_unsaved();
         }
-        if self.next_expiry.is_some_and(|at| at <= epoch_ms()) {
+        if self.next_expiry.is_some_and(|at| at <= epoch_ms())
+            || self.tidy_at.is_some_and(|at| at <= Instant::now())
+        {
             self.tidy(self.policy);
         }
     }
@@ -199,8 +210,17 @@ impl Keeper {
             }
             HistoryCmd::Delete { id, reply } => {
                 // What the policy hides goes first, so the delete cannot bring it into view.
-                self.tidy(self.policy);
+                // `next_expiry` does not know what other processes saved, so any window counts.
+                let hides =
+                    self.policy.max_entries.is_some() || self.policy.retention_days.is_some();
+                if hides {
+                    self.tidy(self.policy);
+                }
                 let _ = reply.send(self.store.delete(&id));
+                if !hides {
+                    // Another process may have died and left half a line since the last tidy.
+                    self.tidy_at = Some(Instant::now() + TIDY_AFTER_DELETE);
+                }
             }
             HistoryCmd::Clear { reply } => {
                 self.give_up_unsaved();
@@ -289,6 +309,7 @@ impl Keeper {
 
     /// Takes off the disk the words `policy` hides, and works out when the next ones expire.
     fn tidy(&mut self, policy: HistoryPolicy) {
+        self.tidy_at = None;
         match self.store.apply_policy(&policy, epoch_ms()) {
             Ok(purged) => {
                 self.next_expiry = match (self.policy.retention_days, purged.oldest_kept) {
@@ -329,6 +350,7 @@ mod tests {
     use super::*;
     use inflect_core::{ModeId, ModelId, Timings};
     use std::fs;
+    use std::io::Write;
     use std::path::Path;
     use std::time::Instant;
 
@@ -352,7 +374,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     fn unlimited() -> HistoryPolicy {
         HistoryPolicy {
             enabled: true,
@@ -402,6 +423,7 @@ mod tests {
             homes: [dir.to_path_buf(), dir.to_path_buf()],
             retry_after: RETRY_AFTER,
             retry_at: None,
+            tidy_at: None,
         }
     }
 
@@ -444,6 +466,97 @@ mod tests {
         }
         drop(tx);
         handle.join().unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A line another process left when it died in the middle of a save.
+    const HALF_A_LINE: &str = "{\"id\":\"half\",\"raw_text\":\"half a sen";
+
+    /// A History without limits: half a line older than its two entries, `keep` and `drop`.
+    fn history_with_half_a_line(dir: &Path) -> HistoryStore {
+        let path = dir.join("history.jsonl");
+        fs::write(&path, format!("{{\"schema_version\":2}}\n{HALF_A_LINE}\n")).unwrap();
+        let mut store = HistoryStore::new(path);
+        store.append(&entry("keep"), &unlimited()).unwrap();
+        store.append(&entry("drop"), &unlimited()).unwrap();
+        store
+    }
+
+    fn delete(id: &str) -> (HistoryCmd, mpsc::Receiver<Result<bool>>) {
+        let (reply, answer) = mpsc::channel();
+        let id = HistoryId::new(id);
+        (HistoryCmd::Delete { id, reply }, answer)
+    }
+
+    #[test]
+    fn without_a_policy_a_delete_answers_before_all_of_history_is_read() {
+        let dir = temp_folder("delete-first");
+        let mut keeper = keeper(history_with_half_a_line(&dir), unlimited(), &dir);
+        let (cmd, answer) = delete("drop");
+        keeper.handle(cmd);
+        assert!(answer.try_recv().unwrap().unwrap());
+        let text = file_text(&dir);
+        assert!(!text.contains("words of drop"), "deleted words stayed");
+        assert!(
+            text.contains(HALF_A_LINE),
+            "the delete waited for a tidy of the whole file"
+        );
+
+        assert!(keeper.next_wake().unwrap() <= TIDY_AFTER_DELETE);
+        keeper.tidy_at = Some(Instant::now());
+        keeper.wake();
+        let text = file_text(&dir);
+        assert!(!text.contains("half a sen"), "the tidy never came");
+        assert!(text.contains("words of keep"));
+        assert!(keeper.next_wake().is_none(), "one tidy is enough");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quitting_right_after_a_delete_still_tidies() {
+        let dir = temp_folder("delete-quit");
+        let keeper = keeper(history_with_half_a_line(&dir), unlimited(), &dir);
+        let (tx, rx) = mpsc::channel();
+        let handle = thread::spawn(move || keeper.run(&rx));
+        // The first answer comes after the tidy at the start. Then another process dies.
+        let (cmd, answer) = delete("missing");
+        tx.send(cmd).unwrap();
+        assert!(!answer.recv().unwrap().unwrap());
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .open(dir.join("history.jsonl"))
+            .unwrap();
+        writeln!(file, "{HALF_A_LINE}").unwrap();
+        let (cmd, answer) = delete("drop");
+        tx.send(cmd).unwrap();
+        assert!(answer.recv().unwrap().unwrap());
+        drop(tx);
+        handle.join().unwrap();
+        let text = file_text(&dir);
+        assert!(!text.contains("half a sen"), "half a line outlived Onset");
+        assert!(text.contains("words of keep"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn with_a_window_what_another_process_left_expired_goes_before_the_delete_answers() {
+        let dir = temp_folder("delete-window");
+        let policy = HistoryPolicy {
+            retention_days: Some(1),
+            ..unlimited()
+        };
+        let mut store = HistoryStore::new(dir.join("history.jsonl"));
+        let mut old = entry("old");
+        old.created_at = epoch_ms() - 2 * MS_PER_DAY;
+        store.append(&old, &unlimited()).unwrap();
+        store.append(&entry("drop"), &unlimited()).unwrap();
+        let mut keeper = keeper(store, policy, &dir);
+        // As far as this process knows, nothing expires for a day.
+        keeper.next_expiry = Some(epoch_ms() + MS_PER_DAY);
+        let (cmd, answer) = delete("drop");
+        keeper.handle(cmd);
+        assert!(answer.try_recv().unwrap().unwrap());
+        assert!(!file_text(&dir).contains("words of"));
         let _ = fs::remove_dir_all(&dir);
     }
 
