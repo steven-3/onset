@@ -135,6 +135,9 @@ fn sign_of(word: &Word<'_>) -> Option<char> {
     .map(|(_, sign)| *sign)
 }
 
+/// The gap between two words the recognizer joined with a hyphen.
+const HYPHEN: &str = "-";
+
 /// "Dash-dash verbose" and "slash-compact": the recognizer joined words with the sign they name.
 fn sign_words(word: Word<'_>) -> Vec<Word<'_>> {
     let parts: Vec<&str> = word.core.split('-').collect();
@@ -151,7 +154,8 @@ fn sign_words(word: Word<'_>) -> Vec<Word<'_>> {
         .into_iter()
         .enumerate()
         .map(|(k, core)| Word {
-            gap: if k == 0 { word.gap } else { " " },
+            // Written as it was heard when the sign turns out to be a word: "dash-cam".
+            gap: if k == 0 { word.gap } else { HYPHEN },
             lead: if k == 0 { word.lead } else { "" },
             core,
             trail: if k == last { word.trail } else { "" },
