@@ -75,7 +75,7 @@ struct StripExamples: View {
         let mode = store.modeName(store.settings.mode)
         let destination = store.history.lazy.compactMap(\.destinationName).first
         let examples: [(String, PillState, String)] = [
-            ("Idle hint", .hint(store.settings.hotkey.display, store.pickedName), "After setup or shortcut change."),
+            ("Idle hint", .hint(store.settings.hotkey.display, store.pickedName, .hold), "After setup or shortcut change."),
             ("Listening", .listening(.hold, mode), "Release to insert. Esc cancels."),
             ("Hands-free", .listening(.handsFree, mode), "Stop inserts. Cancel discards."),
             ("Processing", .working(CoreCopy.statusTranscribing), "Show the current stage."),

@@ -159,7 +159,11 @@ final class MockEngineClient: EngineClient {
         let found = older.filter { search.isEmpty || $0.finalText.localizedStandardContains(search) || $0.rawText.localizedStandardContains(search) }
         return limit.map { Array(found.prefix($0)) } ?? found
     }
-    func deleteHistory(_ id: HistoryId) { entries.removeAll { $0.id == id } }
+    var failsToDelete = false
+    func deleteHistory(_ id: HistoryId) throws {
+        if failsToDelete { throw EngineFailure(message: "The disk is full.") }
+        entries.removeAll { $0.id == id }
+    }
     func clearHistory() { entries.removeAll() }
 
     func install(_ model: ModelSpec) {

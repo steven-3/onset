@@ -6,14 +6,16 @@ extension HotkeyBinding {
 }
 
 enum Shortcut {
-    static func parse(key: String, flags: NSEvent.ModifierFlags) -> HotkeyBinding? {
-        guard !key.isEmpty else { return nil }
+    /// The key by its place, because that is what the shortcut listens for.
+    static func parse(_ keyCode: UInt16, flags: NSEvent.ModifierFlags) -> HotkeyBinding? {
+        guard let key = hotkeyKeyName(keyCode: keyCode) else { return nil }
         let pairs: [(NSEvent.ModifierFlags, String)] = [
             (.control, "Control"), (.option, "Option"), (.shift, "Shift"), (.command, "Command"), (.function, "Fn")
         ]
-        let modifiers = pairs.compactMap { flags.contains($0.0) ? $0.1 : nil }
-        let tokens = modifiers + [key == " " ? "Space" : key]
-        return try? parseHotkeyBinding(input: tokens.joined(separator: "+"))
+        // macOS sets Fn for these keys by itself.
+        let ownFn = key.count > 1 && !["Space", "Tab"].contains(key) && flags.contains(.function)
+        let modifiers = pairs.compactMap { flags.contains($0.0) && !($0.0 == .function && ownFn) ? $0.1 : nil }
+        return try? parseHotkeyBinding(input: (modifiers + [key]).joined(separator: "+"))
     }
 
     static func modifier(_ event: NSEvent) -> HotkeyBinding? {

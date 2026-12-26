@@ -379,6 +379,20 @@ impl InflectHandle {
             .into())
     }
 
+    /// The model as it would be installed. `kind` counts when the file does not say what it is.
+    pub fn describe_huggingface_candidate(
+        &self,
+        candidate: FfiHuggingFaceCandidate,
+        kind: FfiModelKind,
+    ) -> Result<FfiModelSpec, FfiError> {
+        let candidate = inflect_engine::HuggingFaceCandidate::from(candidate);
+        let found = self
+            .engine
+            .inspect_huggingface_candidate(candidate.clone())?;
+        let kind = found.kind.as_model_kind().unwrap_or(kind.into());
+        Ok(candidate.to_model_spec_inspected(kind, &found).into())
+    }
+
     pub fn add_huggingface_model(
         &self,
         url_or_ref: String,
@@ -670,7 +684,23 @@ pub fn format_hotkey_binding(binding: FfiHotkeyBinding) -> String {
 
 #[uniffi::export]
 pub fn format_hotkey_symbols(binding: FfiHotkeyBinding) -> String {
-    HotkeyBinding::from(binding).display_symbols()
+    let mut binding = HotkeyBinding::from(binding);
+    #[cfg(target_os = "macos")]
+    if let Some(label) = binding
+        .key
+        .as_deref()
+        .and_then(inflect_platform::macos::layout::label)
+    {
+        binding.key = Some(label);
+    }
+    binding.display_symbols()
+}
+
+/// The name a shortcut has for a key, from the number macOS gives its place on the keyboard.
+#[cfg(target_os = "macos")]
+#[uniffi::export]
+pub fn hotkey_key_name(key_code: u16) -> Option<String> {
+    inflect_platform::macos::layout::key_name(key_code)
 }
 
 #[uniffi::export]
@@ -773,6 +803,7 @@ pub fn shared_copy() -> FfiSharedCopy {
         models_speech: copy::MODELS_SPEECH.to_owned(),
         models_rewriting: copy::MODELS_REWRITING.to_owned(),
         models_services: copy::MODELS_SERVICES.to_owned(),
+        mic_not_connected: copy::MIC_NOT_CONNECTED.to_owned(),
         update_restart: copy::UPDATE_RESTART.to_owned(),
         update_open_releases: copy::UPDATE_OPEN_RELEASES.to_owned(),
         update_dictation_unsaved: copy::UPDATE_DICTATION_UNSAVED.to_owned(),
@@ -858,8 +889,8 @@ pub fn learned_word(term: String) -> String {
 }
 
 #[uniffi::export]
-pub fn shortcut_hint(shortcut: String) -> String {
-    copy::shortcut_hint(&shortcut)
+pub fn shortcut_hint(shortcut: String, activation: FfiActivation) -> String {
+    copy::shortcut_hint(&shortcut, activation.into())
 }
 
 #[uniffi::export]

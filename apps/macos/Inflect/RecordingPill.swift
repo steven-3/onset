@@ -10,7 +10,7 @@ extension HistoryEntry {
 }
 
 enum PillState: Equatable {
-    case hint(String, String)
+    case hint(String, String, Activation)
     case listening(RecordingTrigger, String)
     case working(String)
     enum Destination: Equatable {
@@ -39,7 +39,7 @@ enum PillState: Equatable {
     /// The whole message, for VoiceOver and the tooltip.
     var message: String {
         switch self {
-        case let .hint(key, mode): "\(shortcutHint(shortcut: key)), \(mode)"
+        case let .hint(key, mode, activation): "\(shortcutHint(shortcut: key, activation: activation)), \(mode)"
         case let .listening(trigger, mode): (trigger == .handsFree ? "Listening hands-free, " : "Listening, ") + mode
         case .working(let stage): stage
         case .inserted(let destination, let style): destination.title(style: style)
@@ -100,7 +100,7 @@ final class RecordingPill {
 
     func hint() {
         guard state == nil || state?.completed == true else { return }
-        show(.hint(engine.settings.hotkey.display, engine.settings.pickedName), for: .milliseconds(DesignTokens.DurationMs.hint))
+        show(.hint(engine.settings.hotkey.display, engine.settings.pickedName, engine.settings.activation), for: .milliseconds(DesignTokens.DurationMs.hint))
     }
 
     func updated(to version: String) {

@@ -83,6 +83,15 @@ impl HuggingFaceCandidate {
                 self.filename, inspection.reason
             ))
         })?;
+        Ok(self.to_model_spec_inspected(kind, inspection))
+    }
+
+    /// With what its file says about itself, for a kind somebody chose.
+    pub fn to_model_spec_inspected(
+        &self,
+        kind: ModelKind,
+        inspection: &GgufInspection,
+    ) -> ModelSpec {
         let mut spec = self.to_model_spec(kind);
         if let Some(name) = &inspection.name
             && !name.trim().is_empty()
@@ -105,7 +114,7 @@ impl HuggingFaceCandidate {
                 streaming: inspection.streaming.unwrap_or(false),
             };
         }
-        Ok(spec)
+        spec
     }
 }
 
