@@ -34,27 +34,14 @@ final class Live {
 
 private extension SpeechLanguage.Service {
     static func apple() -> Self {
-        let languages = SpeechLanguages()
-        return Self(
-            supported: {
-                await languages.refresh()
-                return languages.all.map(\.locale)
-            },
-            isInstalled: { languages.language(for: $0)?.state == .installed },
-            install: { locale, progress in
-                let watch = Task {
-                    while !Task.isCancelled {
-                        if case .downloading(let share) = languages.language(for: locale)?.state { progress(share) }
-                        try? await Task.sleep(for: .milliseconds(200))
-                    }
+        Self(
+            supported: { await SpeechCatalog.current().languages },
+            isInstalled: { await SpeechCatalog.current().model(for: $0)?.isInstalled == true },
+            install: { language, progress in
+                guard let found = await SpeechCatalog.current().model(for: language) else {
+                    throw ListeningProblem.languageUnavailable
                 }
-                defer { watch.cancel() }
-                await languages.download(locale)
-                switch languages.language(for: locale)?.state {
-                case .installed: return
-                case .failed(let problem): throw problem
-                default: throw ListeningProblem.languageUnavailable
-                }
+                try await found.model.install(progress: progress)
             })
     }
 }

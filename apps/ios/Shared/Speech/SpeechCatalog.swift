@@ -14,6 +14,28 @@ nonisolated struct SpeechModel: Equatable, Sendable {
     var locale: Locale
 }
 
+extension SpeechModel {
+    /// Downloads it from Apple. Reports the share that is done, and returns when it is on the device.
+    func install(progress: @escaping (Double) -> Void) async throws {
+        // iOS keeps a language for an app that reserved it, and an app may hold only a few.
+        let held = await AssetInventory.reservedLocales
+        if held.count >= AssetInventory.maximumReservedLocales,
+           let other = held.first(where: { SpeechCatalog.tag($0) != SpeechCatalog.tag(locale) }) {
+            await AssetInventory.release(reservedLocale: other)
+        }
+        guard let request = try await AssetInventory.assetInstallationRequest(
+            supporting: [SpeechListener(self).module]) else { return }
+        let ticker = Task {
+            while !Task.isCancelled {
+                progress(request.progress.fractionCompleted)
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
+        defer { ticker.cancel() }
+        try await request.downloadAndInstall()
+    }
+}
+
 /// The languages this device can recognize, and those it already has.
 nonisolated struct SpeechCatalog: Equatable, Sendable {
     struct Languages: Equatable, Sendable {

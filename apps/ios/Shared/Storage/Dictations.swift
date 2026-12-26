@@ -39,9 +39,5 @@ struct Dictations {
 
     func delete(_ id: UUID) throws { try FileManager.default.removeItem(at: url(id)) }
 
-    func deleteAll() throws {
-        for dictation in all() { try delete(dictation.id) }
-    }
-
     private func url(_ id: UUID) -> URL { folder.appending(path: "\(id.uuidString).json") }
 }
