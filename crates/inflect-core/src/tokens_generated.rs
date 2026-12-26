@@ -5,9 +5,6 @@ use super::ColorPair;
 pub mod colors {
     use super::ColorPair;
 
-    pub const PROOF_PLATE: ColorPair = ColorPair::new(0xD9DBDF, 0xD9DBDF);
-    pub const ICON_PLATE: ColorPair = ColorPair::new(0xE6E6E8, 0xE6E6E8);
-    pub const SIGNATURE_PLATE: ColorPair = ColorPair::new(0x242426, 0x242426);
     pub const RAIL: ColorPair = ColorPair::new(0xECEDEF, 0x131416);
     pub const CANVAS: ColorPair = ColorPair::new(0xF8F8F9, 0x1C1D20);
     pub const PANEL: ColorPair = ColorPair::new(0xFFFFFF, 0x232529);
