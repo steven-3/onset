@@ -6531,6 +6531,8 @@ fn a_key_press_records_before_macos_answers_about_the_microphone() {
     rig.audio.push_chunk(speech_samples(4_800));
     let answer = Gate::closed();
     *rig.permissions.slow.lock().unwrap() = Some(answer.clone());
+    let asked = || rig.permissions.asked.load(Ordering::SeqCst);
+    let before = asked();
 
     rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
     let heard = rig.observer.wait_for(Duration::from_secs(2), |evs| {
@@ -6541,18 +6543,15 @@ fn a_key_press_records_before_macos_answers_about_the_microphone() {
     answer.open();
     assert!(heard, "the recording waited for the answer");
 
-    let before = rig.permissions.asked.load(Ordering::SeqCst);
+    // Asked on a thread of its own, which may start late.
+    wait_until("macOS was not asked", || asked() > before);
     rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
     assert!(rig.observer.wait_for(Duration::from_secs(2), |evs| {
         evs.iter()
             .any(|e| matches!(e, ObservedEvent::Finished(h) if h.final_text == "Hello world"))
             && matches!(evs.last(), Some(ObservedEvent::Status(EngineStatus::Ready)))
     }));
-    assert_eq!(
-        rig.permissions.asked.load(Ordering::SeqCst),
-        before,
-        "asked again about the same dictation"
-    );
+    assert_eq!(asked(), before + 1, "asked again about the same dictation");
 }
 
 #[test]
